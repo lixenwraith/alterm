@@ -132,7 +132,6 @@ func (v *VT) Resize(cols, rows int) {
 	for _, r := range v.scr {
 		v.changed[r] = true
 	}
-	v.scrolled = 0
 }
 
 // relayout makes every row stride cells long, the cells past a row's old end empty

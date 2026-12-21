@@ -167,8 +167,7 @@ func mend(row []core.Cell, x int, e core.Cell) {
 }
 
 // text writes p's runes of one column from the cursor on, wrapping where a row
-// fills; with DECAWM off what passes a row's end is written over its last
-// column, where the last rune stays
+// fills; with DECAWM off what passes a row's end is written over its last column
 func text[T byte | rune](v *VT, p []T) {
 	for len(p) > 0 {
 		if v.wrapNext {
@@ -176,12 +175,6 @@ func text[T byte | rune](v *VT, p []T) {
 		}
 		x := v.x
 		k := min(len(p), v.cols-x)
-		if v.nowrap && len(p) > k {
-			put(v, x, p[:k-1])
-			put(v, v.cols-1, p[len(p)-1:])
-			v.x = v.cols - 1
-			return
-		}
 		put(v, x, p[:k])
 		p = p[k:]
 		if x+k < v.cols {
@@ -336,9 +329,7 @@ func (v *VT) deleteCells(y, x, n int) {
 	n = min(n, v.cols-x)
 	copy(row[x:], row[x+n:])
 	copy(row[v.cols-n:], v.blank(v.cols-n, v.cols))
-	e := v.erased()
-	mend(row, x, e)
-	mend(row, v.cols-n, e)
+	mend(row, x, v.erased())
 	v.changed[v.scr[y]] = true
 }
 
@@ -384,7 +375,8 @@ func (v *VT) backTab(n int) {
 	v.x, v.wrapNext = x, false
 }
 
-// show shows the alternate screen, erased, or the main one as it was left
+// show shows the alternate screen, erased, or the main one as it was left; the
+// margins stay
 func (v *VT) show(alt bool) {
 	if alt == (v.alt == 1) {
 		return
@@ -403,8 +395,7 @@ func (v *VT) show(alt bool) {
 		v.screens[1], v.alt = v.screens[1][:0], 0
 		v.modes &^= core.ModeAltScreen
 	}
-	v.scr = v.screens[v.alt]
-	v.top, v.bot, v.wrapNext = 0, v.rows-1, false
+	v.scr, v.wrapNext = v.screens[v.alt], false
 	v.touch(0, v.rows-1)
 }
 

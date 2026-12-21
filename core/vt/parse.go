@@ -89,7 +89,7 @@ var table = func() (t [nstates][256]uint8) {
 
 	on(escape, 0x20, 0x2f, collect, escInter)
 	on(escape, 0x30, 0x7e, escDispatch, ground)
-	on(escape, '[', '[', clearSeq, csiEntry)
+	on(escape, '[', '[', none, csiEntry)
 	on(escape, ']', ']', oscStart, oscString)
 	for _, b := range []int{'P', 'X', '^', '_'} {
 		on(escape, b, b, none, strIgnore)
@@ -112,8 +112,6 @@ var table = func() (t [nstates][256]uint8) {
 
 	on(oscString, 0x20, 0xff, oscPut, oscString)
 	on(oscString, 0x07, 0x07, oscEnd, ground)
-	on(oscString, 0x18, 0x18, oscEnd, ground)
-	on(oscString, 0x1a, 0x1a, oscEnd, ground)
 	on(oscString, 0x1b, 0x1b, oscEsc, escape)
 	return t
 }()
@@ -393,11 +391,10 @@ func (v *VT) escDispatch(b byte) {
 	}
 }
 
-// csiDispatch acts on a CSI sequence. One of more parameters than paramMax, or
-// of two intermediates, is no sequence a core takes; a part of a parameter is
-// SGR's alone.
+// csiDispatch acts on a CSI sequence. One of more parameters than paramMax is no
+// sequence a core takes, and a part of a parameter is SGR's alone.
 func (v *VT) csiDispatch(b byte) {
-	if v.drop || v.inter == 0xff || v.colons != 0 && b != 'm' {
+	if v.drop || v.colons != 0 && b != 'm' {
 		return
 	}
 	switch {
@@ -412,7 +409,9 @@ func (v *VT) csiDispatch(b byte) {
 	case v.marker != 0:
 		return
 	case v.inter == ' ' && b == 'q':
-		v.shape = uint8(min(v.arg(0, 0), 6))
+		if n := v.arg(0, 0); n <= 6 {
+			v.shape = uint8(n)
+		}
 		return
 	case v.inter == '!' && b == 'p':
 		v.softReset()
@@ -571,10 +570,10 @@ func (v *VT) mode(p int, on bool) {
 			v.restore()
 		}
 	case 1049:
-		if on && v.alt == 0 {
+		if on {
 			v.save()
 			v.show(true)
-		} else if !on {
+		} else {
 			v.show(false)
 			v.restore()
 		}
