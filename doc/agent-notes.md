@@ -34,6 +34,19 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   good, and a fuzz target that runs `Check` on a goroutine and panics after a
   second turns it into a saved input.
 
+## The suite's conformance runs
+
+- esctest reads every cell by DECRQCRA and the size by CSI 18 t, at each
+  test's reset too: a harness answering them from `Rows` feeds the bytes before
+  the request first, or answers for the screen the test has not yet drawn.
+  `--xterm-checksum=334` sums an erased cell as a space, as the harness does.
+- esctest's `--test-case-dir` leaves out what a test writes past its side
+  channel (window operations, reports): split the stream at the reset's
+  `CSI ! p CSI 8;25;80 t` instead. After an S8C1T test the reset's first
+  DECSCL comes in 8-bit form, so it cannot mark the split.
+- vttest takes its level from DA: the core's VT220 shows menus tmux's VT100 does
+  not, and the walks part. Menu 12's item 4 steps the level down to a VT100.
+
 ## The core
 
 - Go's `|` binds as tightly as `+` and `-`: an eight-byte scan written as C

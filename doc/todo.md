@@ -47,15 +47,31 @@ history erased by ED 3 and a screen reflowed on resize have no case and no
 code; a link and an underline's color need a plane beside the cells. Closes
 with tier 2's cases and a core that passes them.
 
-## The cases are checked against tmux alone
+## What esctest and vttest find the core lacks
 
 - Priority: P2
-- Affected files: `core/coretest/`
+- Affected files: `core/vt/`, `core/coretest/`
 
-21 cases are marked `apart`, where tmux differs from xterm or its capture
-cannot show the screen, and tmux reads no styles back. Closes with esctest and
-vttest run against a core through a pseudo-terminal, as gates that skip where
-they are not installed.
+The core in Go passes 233 of esctest's 640 tests, and each it fails asks for
+what `esctestApart` in `core/coretest` names; vttest's walk differs from tmux
+where `vttestApart` says. Owed, by the tests each holds back, past a window's
+operations and attributes past a VT220's, which no core owes:
+
+- left and right margins, DECLRMM and DECSLRM: 94
+- DECRQSS, DECRQM, DECDSR, XTSAVE and XTREPORTSGR (DECRQM is tier 2's): 66
+- the rectangular areas, DECCARA, DECRARA, DECCRA, DECFRA, DECERA, DECSERA: 51
+- colors set and read, OSC 4, 5, 10 to 19, 104 to 119 (4, 10, 11 tier 2's): 47
+- selective erase and protection, DECSCA, DECSED, DECSEL, SPA, EPA: 22
+- CNL, CPL, HPA, HPR, VPR and CHT: 17
+- DECALN, DECBI, DECFI, DECIC and DECDC: 14, and vttest's first screens
+- reverse wraparound, modes 45 and 1045: 10
+- 132 columns, DECCOLM and modes 40 and 41: 4, and vttest's clear leaving them
+- newline mode, LNM: 1; VT52 mode: vttest's four screens of it
+- tier 1, for the core's owner: the alternate screen of 47 is erased as it is
+  shown, where xterm keeps what it held
+
+Closes as each line's case lands at its tier and its row of `esctestApart` or
+`vttestApart` goes.
 
 ## Windows
 
