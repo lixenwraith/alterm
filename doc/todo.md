@@ -5,17 +5,6 @@ an item when it lands; this file is not a changelog.
 
 Priorities: P1 is wanted next, P2 is convenient follow-up, P3 is an idea.
 
-## The core passes the first tier alone
-
-- Priority: P1
-- Affected files: `core/vt/`, `core/coretest/`
-
-`core/vt` parses a byte at a time, 36 MB of plain text a second, moves every row
-at a scroll and passes tier 0. Closes with a table-driven parser that takes
-plain text a run at a time, the screen as a ring of rows, tier 1 passed, no
-allocation in `Feed`, and its throughput measured on text, on styled text and
-on a full-screen program's frames.
-
 ## No client draws
 
 - Priority: P1
@@ -58,15 +47,14 @@ and server tests with `-race`, as root and as a user. The cases' check against
 tmux skips there with no tmux, and nothing is measured there but a terminal's
 reads. Closes with that check run on FreeBSD, and the benchmarks on bare metal.
 
-## A wide rune takes one cell
+## A cluster keeps its first rune alone
 
-- Priority: P1, after terminal's cell bits
+- Priority: P2, after terminal's cell holds a cluster
 - Affected files: `core/vt/`, `core/coretest/`
 
-A core gives every rune one cell: terminal's cell has no bit yet for a wide
-rune or its spacer. Closes, once terminal has them, with wide runes in two
-cells and a cluster in one, by the width table terminal draws by, and their
-cases in tier 1.
+A cluster takes the cell, or the pair, of its first rune, and its marks are
+dropped: terminal's cell holds one rune. Closes, once it holds a cluster as an
+id past U+10FFFF, with the marks kept and their case in tier 1.
 
 ## Nothing is measured past the server
 
@@ -74,8 +62,8 @@ cases in tier 1.
 - Affected files: `bench/`
 
 An update's making and a session's throughput to its core are measured
-([server.md](server.md)); no benchmark holds a core alone or a client. Closes
-with the throughput of a core alone and of the whole path from a program's
+([server.md](server.md)), and a core alone ([core.md](core.md)); no benchmark
+holds a client. Closes with the throughput of the whole path from a program's
 write to a client's frame, the time from a key to the screen, and the figures
 kept in `doc/` beside what they measure.
 
@@ -94,19 +82,20 @@ Closes with Next refusing a frame of type 0 as `ErrFrame`.
 - Priority: P2
 - Affected files: `core/vt/`, `core/coretest/`
 
-OSC 4, 8, 10, 11 and 52, DECRQM, the key protocol's flags kept by screen, and a
-screen reflowed on resize have no case and no code; a link and an underline's
-color need a plane beside the cells. Closes with tier 2's cases and a core that
-passes them.
+OSC 4, 8, 10, 11 and 52, DECRQM, the key protocol's flags kept by screen,
+history erased by ED 3 and a screen reflowed on resize have no case and no
+code; a link and an underline's color need a plane beside the cells. Closes
+with tier 2's cases and a core that passes them.
 
 ## The cases are checked against tmux alone
 
 - Priority: P2
 - Affected files: `core/coretest/`
 
-tmux differs from xterm on three cases, marked `apart`, and reads no styles
-back. Closes with esctest and vttest run against a core through a
-pseudo-terminal, as gates that skip where they are not installed.
+21 cases are marked `apart`, where tmux differs from xterm or its capture
+cannot show the screen, and tmux reads no styles back. Closes with esctest and
+vttest run against a core through a pseudo-terminal, as gates that skip where
+they are not installed.
 
 ## Windows
 

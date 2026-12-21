@@ -82,7 +82,7 @@ var tier1Cases = []kase{
 			}
 		}},
 	{name: "the cursor's save keeps the character sets", tier: Tier1, in: "\x1b(0\x1b7\x1b(Bq\x1b8\x1b[Cq",
-		screen: []string{"q─"}, cursor: [2]int{2, 0}, apart: "tmux's capture gives a line-drawing rune as the byte sent"},
+		screen: []string{"q─"}, cursor: [2]int{2, 0}, apart: "tmux's capture gives the bytes sent, not the lines drawn"},
 	{name: "a cursor never saved is put back at the top left with the pen a core starts with", tier: Tier1,
 		in: "\x1b[3;3H\x1b[1m\x1b8X", screen: []string{"X"}, cursor: [2]int{1, 0}, check: styles(core.Cell{Rune: 'X', Attrs: own})},
 	{name: "a cursor saved is put back within the screen as it now is", tier: Tier1, in: "\x1b[4;9H\x1b7",
@@ -106,7 +106,7 @@ var tier1Cases = []kase{
 		apart: "tmux leaves a backspace at the last column and keeps the wrap pending past a tab"},
 	{name: "SO and SI shift between G0 and G1, and the British set draws a pound sign", tier: Tier1,
 		in: "\x1b)0a\x0eqx\x0fq\x1b(A#\x1b(B#", screen: []string{"a─│q£#"}, cursor: [2]int{6, 0},
-		apart: "tmux's capture gives a line-drawing rune as the byte sent, and it has no British set"},
+		apart: "tmux's capture gives the bytes sent, not the lines drawn, and it has no British set"},
 	{name: "tab stops lie every eighth column", tier: Tier1, cols: 20, rows: 2, in: "a\t\tb",
 		screen: []string{"a               b"}, cursor: [2]int{17, 0}},
 	{name: "a back tab goes to the stops before the cursor", tier: Tier1, in: "\x1b[1;10H\x1b[ZA\x1b[1;10H\x1b[2ZB",
@@ -119,7 +119,7 @@ var tier1Cases = []kase{
 		screen: []string{"", "ef"}, cursor: [2]int{0, 0}, check: unwrapped(2)},
 	{name: "a repeat with nothing before it does nothing", tier: Tier1, in: "\x1b[3bX", screen: []string{"X"}, cursor: [2]int{1, 0}},
 	{name: "a repeat goes on past a row's end", tier: Tier1, in: "a\x1b[12b", screen: []string{"aaaaaaaaaa", "aaa"},
-		cursor: [2]int{3, 1}, apart: "tmux ends a repeat with its row"},
+		cursor: [2]int{3, 1}, apart: "tmux ends a repeat with its row, where xterm goes on"},
 	{name: "two intermediates drop a sequence", tier: Tier1, in: "abc\x1b[4h\x1b[!!p\x1b[HX", screen: []string{"Xabc"},
 		cursor: [2]int{1, 0}},
 

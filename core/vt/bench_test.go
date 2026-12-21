@@ -32,8 +32,8 @@ func BenchmarkFeed(b *testing.B) {
 		{"frames-plasma", func() []byte { return frames(benchBytes, plasma) }},
 		{"frames-scroll", func() []byte { return frames(benchBytes/4, scroll) }},
 	} {
-		in := w.in()
 		b.Run(w.name, func(b *testing.B) {
+			in := w.in()
 			v := New(benchCols, benchRows, benchHistory)
 			var dirty []uint64
 			feed := func() {

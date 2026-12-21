@@ -36,13 +36,19 @@ liblxt's `lxt_cell`, so a core's rows reach a screen unconverted.
 - An erased cell has no rune (0), the background in force when it was erased and
   no other attribute. A space a program wrote is a rune.
 - A screen starts erased on the terminal's own background.
+- A rune two columns wide by terminal's `RuneWidth` is a pair: the rune under
+  `AttrWide`, then its spacer under `AttrSpacer` with no rune, in its style.
+  What would break a pair (a rune over either half, an edit that moves or
+  erases one half alone, a resize that cuts it) erases what it leaves of it.
+- A rune of no width (a mark, a joiner, a format character) joins the cell
+  before, which holds one rune and so keeps its own.
 
 ## Rows
 
 - Row 0 is the screen's top row. Row -1 is the newest line of history, down to
   `-State().History`. A row past either end reads as blank.
 - A line of history keeps the cells it left the screen with, cut or filled to
-  the screen's width when read.
+  the screen's width when read: a pair the cut splits reads erased.
 - A row wraps when its text goes on in the row below with no line end between:
   a copy joins the two.
 
@@ -55,7 +61,8 @@ liblxt's `lxt_cell`, so a core's rows reach a screen unconverted.
   or on the alternate screen, is changed rows instead.
 - The bits are the rows as they lie after that move. A row not marked holds
   what the row that many lines below it held at the last call.
-- A row a scroll brings in is marked. After a resize every row is.
+- A row a scroll brings in is marked. After a resize every row is, and the
+  lines it moved into history are counted.
 - Nothing is reported twice: a second call with no bytes between reports none.
 
 `State().Lines` counts every line sent to history, kept or not, so a view
@@ -77,16 +84,21 @@ Each tier holds the ones below it. A core says which it passes.
 
 - Tier 0, what lixenwraith/terminal sends and a plain shell's lines: text,
   UTF-8, CR, LF, BS, HT, wrapping and DECAWM; CUP, CUU, CUD, CUF, CUB, CHA,
-  VPA; ED and EL with the background in force; SGR's attributes and colors in
-  every form; DECSTBM with LF and RI; REP; the alternate screen (1049); the
+  VPA; ED and EL with the background in force; SGR's attributes (strikethrough
+  and an underline's shapes among them) and colors in every form, an
+  underline's color read and dropped; DECSTBM with LF and RI; REP; the
+  alternate screen (1049); the
   modes of `core.Mode`; DSR 5 and 6, DA1; the key protocol's push, pop, set and
   query; DECSCUSR; titles; strings and sequences it does not act on read to
   their end; history.
 - Tier 1, what full-screen programs edit the screen with: ICH, DCH, ECH, IL,
-  DL, SU, SD; DECSC and DECRC; tab stops; IND and NEL; the special graphics
-  set; wide runes and clusters.
-- Tier 2: reports and strings (OSC 4, 8, 10, 11, 52, DECRQM), a screen
-  reflowed on resize.
+  DL, SU, SD and the damage they make; DECSC and DECRC, CSI s and u; origin and
+  insert modes; tab stops, HTS, TBC and CBT; IND and NEL; the special graphics
+  and British sets, SO and SI; the alternate screens of 47 and 1047, 1048;
+  DECSTR and RIS; a resize that keeps the cursor's row; wide runes in two cells
+  and a cluster in its first rune's.
+- Tier 2: reports and strings (OSC 4, 8, 10, 11, 52, DECRQM), history erased
+  by ED 3, a screen reflowed on resize.
 
 ## The suite
 
@@ -105,6 +117,47 @@ Package `core/coretest` is the contract as tests:
   on by design says why in `apart`.
 - A new case goes in a file of `core/coretest`, at the lowest tier a terminal
   needs it for.
+
+## The core in Go
+
+`core/vt` passes tier 1:
+
+- `Feed` walks DEC's state machine as Paul Williams drew it, a table of the
+  action and the next state for each state and byte; the strings no core reads
+  (DCS, SOS, PM, APC) are one state. Printable ASCII, found eight bytes at a
+  time, and runes past it are written a run at a time, a CSI's parameters read
+  in one loop.
+- Every row, both screens' and history's, is a row of one pool, a screen the
+  list of its rows' numbers: a scroll moves numbers, a line sent to history
+  keeps its row, and once history is full its oldest comes back erased as the
+  new bottom row.
+- The pool holds at most 2 × rows + history rows as wide as the widest screen
+  yet, 12 bytes a cell, and grows by doubling as history fills: 10,000 lines at
+  120 columns are 14.5 MB. A resize wider than any before copies every row.
+- Once history is full and the alternate screen has shown, `Feed`, `Rows`,
+  `Wraps` and `Damage` allocate nothing (`TestAWarmCoreAllocatesNothing`).
+
+`BenchmarkFeed` feeds each workload 64 KiB at a time to a screen of 120 by 40
+with 10,000 lines of history, taking the damage after each: lines of words,
+plain, styled as ls and compilers color them, and past ASCII; and what terminal
+v0.26.0 writes for a full-screen effect and for a pager scrolling three rows a
+frame. One cloud VM of four cores, the first core's test binary, a copy of it
+as a control and this core's, in turn twelve rounds, pinned to one core;
+benchstat's medians, MiB a second:
+
+```
+                 first core   this core
+plain               27.18      368.81
+styled              36.79      132.46
+utf8                31.28       67.00
+frames, plasma     150.80      408.70
+frames, scroll      81.38      321.28
+```
+
+Every row is p=0.000, and the control read no change. The first core allocated
+once a pass of frames, this one never. A scan of the same runs thirty-two bytes
+at a time with AVX2, under `GOEXPERIMENT=simd`, ran 9 % fewer instructions on
+plain text and no faster, plasma's frames 19 % slower: it is not kept.
 
 ## Behind a C ABI
 

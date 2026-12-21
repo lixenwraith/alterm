@@ -196,9 +196,10 @@ func put[T byte | rune](v *VT, x int, p []T) {
 	}
 	row := v.row(v.y)
 	pen := words(unsafe.Slice(&v.pen, 1))[0]
+	colors, attrs := pen[1], pen[2]
 	out := words(row[x : x+len(p)])[:len(p)]
 	for i, r := range p {
-		out[i] = [3]uint32{uint32(r), pen[1], pen[2]}
+		out[i] = [3]uint32{uint32(r), colors, attrs}
 	}
 	e := v.erased()
 	mend(row, x, e)
