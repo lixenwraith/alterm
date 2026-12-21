@@ -15,13 +15,45 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   terminal's own line discipline makes each LF a CR LF; `wait-for` says the
   bytes are in; its capture gives a line-drawing rune as the byte sent; and it
   reports the cursor one past a full row.
-- Whether a case or a property holds anything is read from mutants: `sed` one
-  line of `core/vt/vt.go`, run `go test ./core/vt`, and a mutant that passes
-  names the case to add. Keep the file's copy outside the tree, never `git
-  checkout` over uncommitted work.
+- Whether a case or a property holds anything is read from mutants: replace one
+  snippet of a file of `core/vt`, run `go test ./core/vt`, and a mutant that
+  passes names the case to add, or code that does nothing. Keep the file's copy
+  outside the tree, never `git checkout` over uncommitted work. A mutant of
+  recycling survived a case that fed ten lines through ten rows: the rows that
+  came back were the ones the case had already erased.
+- A case that names `rows` and not `cols` is 10 by 4: `Run` takes the size
+  whole or not at all.
+- tmux 3.4 takes no DECSTR, 1048 or CHT; inserts and deletes lines below a
+  cursor outside the margins; repeats ASCII alone; leaves a wide rune under
+  ASCII written over its spacer, and the halves an edit splits; moves a
+  backspace at a row's start up a wrapped row; homes DECSTBM to the screen's
+  top in origin mode; pushes the screen into history on ED 2 and RIS. Its
+  capture skips a wide rune's padding, as `text` skips a spacer.
+- The fuzzer counts no execution while it minimizes a new input, up to a minute
+  each: `-fuzzminimizetime=5s` shows the true rate. A hang stalls the count for
+  good, and a fuzz target that runs `Check` on a goroutine and panics after a
+  second turns it into a saved input.
+
+## The core
+
+- Go's `|` binds as tightly as `+` and `-`: an eight-byte scan written as C
+  groups it spun `Feed` forever on a printable byte until parenthesized.
+- Go writes a struct cell field by field and a color byte by byte, about twenty
+  instructions a cell; the same run written as `[3]uint32` words is two stores.
+- Code under `GOEXPERIMENT=simd` leaves the upper halves of the AVX registers
+  set, and the SSE that `memmove` runs after waits on them: `Feed` ran at half
+  speed until `archsimd.ClearAVXUpperBits` ran after the scan.
+- A cloud VM moves `Feed`'s benchmarks by up to 1.8 times run to run: compare
+  builds in rotated rounds with a copy as the A/A control, or count
+  instructions with callgrind, which needs `GODEBUG=asyncpreemptoff=1` and
+  `GOMAXPROCS=1` to run a Go binary at all.
 
 ## Builds
 
+- The module proxy keeps a version's absence for up to 30 minutes, so a tag
+  pushed after someone asked for it stays `unknown revision`: `GONOSUMDB` for
+  the module takes it from the repository meanwhile, and sum.golang.org's
+  lookup gives the same hash once it has it.
 - Until the terminal version `go.mod` names is tagged, build under a `go.work`
   outside the tree that uses alterm, terminal and `terminal/window` and has
   `replace github.com/lixenwraith/terminal vX.Y.Z => <its checkout>`: without
@@ -43,9 +75,6 @@ techniques, a bullet each. Delete a note the code has since made impossible.
 - A server test's client reads each update as it arrives: two clients compared
   are equal only once both have drawn the last, so wait for that, not for a
   string on one.
-- `core/coretest`'s tmux cases fail now and then while the machine is loaded (a
-  VM under TCG is): each case kills tmux's only session, and the next
-  `new-session` can reach the server as it exits.
 
 ## FreeBSD in a machine here
 

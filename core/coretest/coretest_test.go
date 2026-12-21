@@ -28,6 +28,9 @@ func TestTheCasesAreWhatTmuxShows(t *testing.T) {
 		return strings.TrimRight(string(out), "\n")
 	}
 	defer exec.Command(tmux, "-S", filepath.Join(dir, "s"), "kill-server").Run()
+	// A session open to the end: tmux leaves with its last one, and a case's
+	// session started as it leaves finds no server
+	run("new-session", "-d", "-s", "kept", "sleep 600")
 	for i, c := range cases {
 		if c.apart != "" {
 			continue

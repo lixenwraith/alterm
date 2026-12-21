@@ -170,7 +170,9 @@ func text(cells []core.Cell, cols int) []string {
 	for y := 0; y*cols < len(cells); y++ {
 		var b strings.Builder
 		for _, c := range cells[y*cols : (y+1)*cols] {
-			b.WriteRune(max(c.Rune, ' '))
+			if c.Attrs&terminal.AttrSpacer == 0 { // a wide rune's second column adds nothing
+				b.WriteRune(max(c.Rune, ' '))
+			}
 		}
 		rows = append(rows, strings.TrimRight(b.String(), " "))
 	}
@@ -326,9 +328,13 @@ func (l *link) differs(frame []core.Cell) (x, y int, got core.Cell, same bool) {
 }
 
 // shows is whether got is want as a terminal shows it: a blank is its background
-// alone, a palette color its index, and a color the terminal's own no RGB
+// alone, a palette color its index, a color the terminal's own no RGB, and an
+// underline's shape nothing without the underline
 func shows(got, want core.Cell) bool {
-	const marks = terminal.AttrUnderline | terminal.AttrReverse
+	const marks = terminal.AttrUnderline | terminal.AttrReverse | terminal.AttrStrikethrough
+	if want.Attrs&terminal.AttrUnderline == 0 {
+		want.Attrs &^= terminal.AttrUnderlineShape
+	}
 	same := func(a, b color.RGB, kind, index, own terminal.Attr) bool {
 		return kind&own != 0 || a == b || kind&index != 0 && a.R == b.R
 	}

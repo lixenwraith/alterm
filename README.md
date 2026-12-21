@@ -12,14 +12,14 @@ window. The CPU draws; a GPU is used only where one is there already.
 
 ## Status
 
-v0.3.0 runs shells behind the server, which no client draws yet:
+v0.4.0 runs shells behind the server, which no client draws yet:
 
 - `core`: the boundary an emulator core is driven through, flat enough for a
   core in another language behind a C ABI ([doc/core.md](doc/core.md)).
 - `core/coretest`: the conformance suite any core passes: cases by tier,
   checked against tmux, the properties any input holds a core to, and a
   terminal program's frames read back cell for cell.
-- `core/vt`: a first core in Go, which passes the suite's first tier.
+- `core/vt`: a core in Go, which passes the suite to tier 1.
 - `wire`: the messages of a client and the server ([doc/wire.md](doc/wire.md)).
 - `pty`: a program on a pseudo-terminal on Linux and FreeBSD, read through Go's
   poller.
