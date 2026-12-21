@@ -140,10 +140,12 @@ func (f *fake) SetCursorVisible(v bool) {
 	f.cursor.Visible = v
 }
 
+// SetKeyReport grants what is asked, answering as a terminal does
 func (f *fake) SetKeyReport(r terminal.KeyReport, from terminal.KeySource) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.reports = append(f.reports, r.String()+" "+from.String())
+	f.PostEvent(terminal.Event{Type: terminal.EventKeyReport, Report: r})
 	return nil
 }
 
@@ -373,33 +375,49 @@ func TestNothingIsFlushedWhileTheTerminalWaits(t *testing.T) {
 	}
 }
 
-// A server that goes away ends the client, saying so, with the terminal left as
-// it found it: given back once, and drawn on no more
-func TestAServerThatGoesAwayEndsTheClient(t *testing.T) {
-	term := newFake(4, 2)
-	played := listen(t, func(s *script) { s.start(1, 4, 1, make([]core.Cell, 4)) })
-	select {
-	case err := <-running(t, term, played):
-		if err == nil || !strings.Contains(err.Error(), "went away") {
-			t.Errorf("the client ended with %v", err)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("the client did not end")
-	}
-	term.mu.Lock()
-	defer term.mu.Unlock()
-	if want := []string{"init", "fini"}; !slices.Equal(term.calls, want) {
-		t.Errorf("the terminal was called %v, want %v", term.calls, want)
+// A server that goes away ends the client, saying so, and an interrupt from
+// elsewhere ends it, both with the terminal left as it was found: given back
+// once, and drawn on no more
+func TestAClientThatEndsLeavesTheTerminalAsFound(t *testing.T) {
+	for name, c := range map[string]struct {
+		end  func(s *script)
+		says string
+	}{
+		"the server went away": {func(*script) {}, "went away"},
+		"an interrupt": {func(s *script) {
+			self, _ := os.FindProcess(os.Getpid())
+			self.Signal(os.Interrupt)
+			s.r.next() // until the client is gone
+		}, "<nil>"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			term := newFake(4, 2)
+			played := listen(t, func(s *script) {
+				s.start(1, 4, 1, make([]core.Cell, 4))
+				c.end(s)
+			})
+			select {
+			case err := <-running(t, term, played):
+				if !strings.Contains(fmt.Sprint(err), c.says) {
+					t.Errorf("the client ended with %v", err)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("the client did not end")
+			}
+			term.mu.Lock()
+			defer term.mu.Unlock()
+			if want := []string{"init", "fini"}; !slices.Equal(term.calls, want) {
+				t.Errorf("the terminal was called %v, want %v", term.calls, want)
+			}
+		})
 	}
 }
 
 // Keys bound after the prefix run their commands, a key bound to none is
-// dropped, and the prefix pressed twice and every other key are the program's
+// dropped, and the prefix pressed twice and every other key are the program's; a
+// modifier alone, the program's too, leaves the prefix leading
 func TestTheBindingsRunTheirCommands(t *testing.T) {
-	key := func(k terminal.Key, r rune) terminal.Event {
-		return terminal.Event{Type: terminal.EventKey, Key: k, Rune: r}
-	}
-	prefix, char := key(terminal.KeyCtrlB, 0), func(r rune) terminal.Event { return key(terminal.KeyRune, r) }
+	char := func(r rune) terminal.Event { return keyOf(terminal.KeyRune, r) }
 	const cols, rows = 30, 3
 	term := newFake(cols, rows+1)
 	post := func(evs ...terminal.Event) {
@@ -424,12 +442,15 @@ func TestTheBindingsRunTheirCommands(t *testing.T) {
 		s.expect(&wire.List{})
 		s.send(&wire.Sessions{List: []wire.Session{{ID: 1}, {ID: 2}, {ID: 3}}})
 		term.await(t, "2: 0x0, 0 attached")
-		post(key(terminal.KeyDown, 0), key(terminal.KeyEnter, 0))
+		post(keyOf(terminal.KeyLeftShift, 0), keyOf(terminal.KeyDown, 0), keyOf(terminal.KeyKPEnter, 0))
 		s.expect(&wire.Attach{Session: 3, Cols: cols, Rows: rows, Dir: dir})
 		s.attached(3, cols, rows, cells, false)
 		post(prefix, char('n'), prefix, char('d'))
 		s.expect(&wire.Detach{Session: 1})
-		post(prefix, char('&'))
+		seven := keyOf(terminal.KeyRune, '7')
+		seven.Shifted, seven.Text, seven.Modifiers = '&', "&", terminal.ModShift
+		post(prefix, keyOf(terminal.KeyLeftShift, 0), seven)
+		s.expect(&wire.Input{Session: 2, Event: keyOf(terminal.KeyLeftShift, 0)})
 		s.expect(&wire.Kill{Session: 2})
 		post(prefix, char('p'), prefix, char('d'))
 		s.expect(&wire.Detach{Session: 3})
@@ -483,19 +504,27 @@ func TestThePointerIsTheProgramsWhereItsModesAsk(t *testing.T) {
 	running(t, term, played)
 }
 
-// The terminal reports key releases while the shown program's key flags ask
-// for them, and a key the client takes keeps its repeats and release from it
+// The terminal reports keys in full always and their releases while the shown
+// program's key flags ask for them, and a key the client takes keeps its
+// repeats and release from it, however the holds overlap; one the program saw
+// pressed is released to it over the list too
 func TestKeyReleasesAreTheProgramsWhereItAsks(t *testing.T) {
 	term := newFake(4, 3)
-	key := func(k terminal.Key, r rune, a terminal.KeyAction) terminal.Event {
-		return terminal.Event{Type: terminal.EventKey, Key: k, Rune: r, Action: a}
+	const press, repeat, release = terminal.KeyPress, terminal.KeyRepeat, terminal.KeyRelease
+	acts := func(ev terminal.Event, as ...terminal.KeyAction) (evs []terminal.Event) {
+		for _, a := range as {
+			ev.Action = a
+			evs = append(evs, ev)
+		}
+		return evs
 	}
+	a, x, n, ctrl := keyOf(terminal.KeyRune, 'a'), keyOf(terminal.KeyRune, 'x'), keyOf(terminal.KeyRune, 'n'), keyOf(terminal.KeyLeftCtrl, 0)
 	reports := func() []string {
 		term.mu.Lock()
 		defer term.mu.Unlock()
 		return slices.Clone(term.reports)
 	}
-	asked := "Releases Console|Protocol|Host"
+	full, releases := "Presses|Full Console|Protocol|Host", "Releases|Full Console|Protocol|Host"
 	cells := make([]core.Cell, 8)
 	played := listen(t, func(s *script) {
 		s.start(1, 4, 2, cells)
@@ -503,22 +532,30 @@ func TestKeyReleasesAreTheProgramsWhereItAsks(t *testing.T) {
 		u.State.Keys = keyReleases | 1
 		s.send(u)
 		s.expect(&wire.Ack{Session: 1, Seq: 1})
-		if got := reports(); !slices.Equal(got, []string{asked}) {
+		if got := reports(); !slices.Equal(got, []string{full, releases}) {
 			t.Errorf("a program asking for releases: the terminal was asked %q", got)
 		}
-		for _, ev := range []terminal.Event{key(terminal.KeyRune, 'a', terminal.KeyPress), key(terminal.KeyRune, 'a', terminal.KeyRelease),
-			key(terminal.KeyCtrlB, 0, terminal.KeyPress), key(terminal.KeyCtrlB, 0, terminal.KeyRepeat), key(terminal.KeyCtrlB, 0, terminal.KeyRelease),
-			key(terminal.KeyRune, 'n', terminal.KeyPress), key(terminal.KeyRune, 'n', terminal.KeyRelease),
-			key(terminal.KeyRune, 'x', terminal.KeyPress), key(terminal.KeyRune, 'x', terminal.KeyRelease)} {
+		for _, ev := range slices.Concat(acts(a, press, release), acts(ctrl, press), acts(prefix, press, repeat), acts(ctrl, release),
+			acts(n, press), acts(prefix, release), acts(n, repeat, release), acts(x, press, repeat, release)) {
 			term.events <- ev
 		}
-		for _, ev := range []terminal.Event{key(terminal.KeyRune, 'a', terminal.KeyPress), key(terminal.KeyRune, 'a', terminal.KeyRelease),
-			key(terminal.KeyRune, 'x', terminal.KeyPress), key(terminal.KeyRune, 'x', terminal.KeyRelease)} {
+		for _, ev := range slices.Concat(acts(a, press, release), acts(ctrl, press, release), acts(x, press, repeat, release)) {
 			s.expect(&wire.Input{Session: 1, Event: ev})
 		}
+		for _, ev := range slices.Concat(acts(ctrl, press), acts(prefix, press, release), acts(keyOf(terminal.KeyRune, 's'), press)) {
+			term.events <- ev
+		}
+		s.expect(&wire.Input{Session: 1, Event: ctrl})
+		s.expect(&wire.List{})
+		s.send(&wire.Sessions{List: []wire.Session{{ID: 1}}})
+		term.await(t, " 1: ")
+		for _, ev := range slices.Concat(acts(ctrl, release), acts(x, press, release), acts(keyOf(terminal.KeyEscape, 0), press, release)) {
+			term.events <- ev
+		}
+		s.expect(&wire.Input{Session: 1, Event: acts(ctrl, release)[0]})
 		s.send(update(1, 2, 4, 2, cells, 0))
 		s.expect(&wire.Ack{Session: 1, Seq: 2})
-		if got := reports(); !slices.Equal(got, []string{asked, "Presses None"}) {
+		if got := reports(); !slices.Equal(got, []string{full, releases, full}) {
 			t.Errorf("a program no longer asking: the terminal was asked %q", got)
 		}
 	})
@@ -569,9 +606,9 @@ func FuzzAnyBytesFromAServer(f *testing.F) {
 	}
 	acts := []terminal.Event{pointer(3, 1, terminal.MouseBtnWheelUp, terminal.MouseActionPress, 0),
 		left(1, 2, terminal.MouseActionPress), left(11, 0, terminal.MouseActionDrag), {}, left(2, 4, terminal.MouseActionDrag), {},
-		left(2, 4, terminal.MouseActionRelease), keyOf(terminal.KeyCtrlB, 0), keyOf(terminal.KeyPageUp, 0),
+		left(2, 4, terminal.MouseActionRelease), prefix, keyOf(terminal.KeyPageUp, 0),
 		left(5, 1, terminal.MouseActionPress), left(5, 1, terminal.MouseActionRelease), left(5, 1, terminal.MouseActionPress),
-		left(5, 1, terminal.MouseActionRelease), keyOf(terminal.KeyHome, 0), keyOf(terminal.KeyCtrlB, 0), keyOf(terminal.KeyRune, 'y'),
+		left(5, 1, terminal.MouseActionRelease), keyOf(terminal.KeyHome, 0), prefix, keyOf(terminal.KeyRune, 'y'),
 		pointer(3, 1, terminal.MouseBtnWheelDown, terminal.MouseActionPress, terminal.ModShift)}
 	cfg := config.Default()
 	cfg.Pointer = config.PointerAlterm
@@ -795,9 +832,22 @@ func (f *fake) shows(t *testing.T, rows ...string) {
 	t.Errorf("the frame shows %q, want %q", got, rows)
 }
 
+// keyOf is a key pressed, in full: a named one, or one that types r
 func keyOf(k terminal.Key, r rune) terminal.Event {
-	return terminal.Event{Type: terminal.EventKey, Key: k, Rune: r}
+	ev := terminal.Event{Type: terminal.EventKey, Key: k, Rune: r, Report: terminal.KeyReportFull}
+	if r != 0 {
+		ev.Text = string(r)
+	}
+	return ev
 }
+
+// chord is a character pressed with modifiers, which type nothing
+func chord(r rune, m terminal.Modifier) terminal.Event {
+	return terminal.Event{Type: terminal.EventKey, Key: terminal.KeyRune, Rune: r, Modifiers: m, Report: terminal.KeyReportFull}
+}
+
+// prefix is the prefix pressed
+var prefix = chord('b', terminal.ModCtrl)
 
 // A view scrolled back shows the history it asks for, placed by the lines the
 // server had sent to history as it answered, and holds its place as lines
@@ -809,7 +859,7 @@ func TestAViewScrolledBackHoldsItsPlace(t *testing.T) {
 		s.start(1, n.cols, n.rows, make([]core.Cell, n.cols*n.rows))
 		s.send(n.update(1, 0))
 		s.expect(&wire.Ack{Session: 1, Seq: 1})
-		term.events <- keyOf(terminal.KeyCtrlB, 0)
+		term.events <- prefix
 		term.events <- keyOf(terminal.KeyPageUp, 0)
 		h := &wire.History{Session: 1, Row: -4, N: 4}
 		s.expect(h)
@@ -855,7 +905,8 @@ func pointer(x, y int, btn terminal.MouseButton, action terminal.MouseAction, mo
 }
 
 // While the view is scrolled back a scroll's key needs no prefix, and a key the
-// program reads takes the view back to the live screen on its way to it
+// program reads takes the view back to the live screen on its way to it, but a
+// modifier alone
 func TestAKeyTheProgramReadsTakesTheViewLive(t *testing.T) {
 	n := numbered{cols: 12, rows: 3, lines: 6, held: 6}
 	term := newFake(n.cols, n.rows+1)
@@ -863,7 +914,7 @@ func TestAKeyTheProgramReadsTakesTheViewLive(t *testing.T) {
 		s.start(1, n.cols, n.rows, make([]core.Cell, n.cols*n.rows))
 		s.send(n.update(1, 0))
 		s.expect(&wire.Ack{Session: 1, Seq: 1})
-		term.events <- keyOf(terminal.KeyCtrlB, 0)
+		term.events <- prefix
 		term.events <- keyOf(terminal.KeyUp, 0)
 		h := &wire.History{Session: 1, Row: -3, N: 3}
 		s.expect(h)
@@ -871,6 +922,10 @@ func TestAKeyTheProgramReadsTakesTheViewLive(t *testing.T) {
 		term.shows(t, "line 5", "line 6", "line 7")
 		term.events <- keyOf(terminal.KeyUp, 0)
 		term.shows(t, "line 4", "line 5", "line 6")
+		term.events <- keyOf(terminal.KeyLeftShift, 0)
+		s.expect(&wire.Input{Session: 1, Event: keyOf(terminal.KeyLeftShift, 0)})
+		term.events <- keyOf(terminal.KeyKPDown, 0)
+		term.shows(t, "line 5", "line 6", "line 7")
 		term.events <- keyOf(terminal.KeyRune, 'x')
 		s.expect(&wire.Input{Session: 1, Event: keyOf(terminal.KeyRune, 'x')})
 		term.shows(t, "line 6", "line 7", "line 8")
@@ -934,8 +989,8 @@ func TestAltermTakesThePointerWhereTheProgramDoesNot(t *testing.T) {
 
 // A drag selects by the cell, a double press by the word and a triple by the
 // line, and held at the top across the screen's edge into history, each to the
-// primary selection as it is made, a triple's word first; the copy command hands
-// the last to the clipboard
+// primary selection as it is made, a triple's word first; the copy command, or
+// its chord, hands the last to the clipboard
 func TestThePointerSelectsForThePrimarySelection(t *testing.T) {
 	const cols, rows = 12, 3
 	d := newDesk(cols, rows+1)
@@ -961,6 +1016,8 @@ func TestThePointerSelectsForThePrimarySelection(t *testing.T) {
 		s.expect(&wire.Ack{Session: 1, Seq: 1})
 		post(left(0, 1, terminal.MouseActionPress), left(4, 1, terminal.MouseActionDrag), left(4, 1, terminal.MouseActionRelease))
 		d.awaitCopy(t, Primary, "hello")
+		post(chord('c', terminal.ModCtrl|terminal.ModShift))
+		d.awaitCopy(t, Clipboard, "hello")
 		clicks(8, 1, 2)
 		d.awaitCopy(t, Primary, "world")
 		clicks(1, 1, 3)
@@ -973,10 +1030,47 @@ func TestThePointerSelectsForThePrimarySelection(t *testing.T) {
 		d.shows(t, "h0", "h1", "a b")
 		post(left(0, 0, terminal.MouseActionRelease))
 		d.awaitCopy(t, Primary, "h0\nh1\na b\nhello")
-		post(keyOf(terminal.KeyCtrlB, 0), keyOf(terminal.KeyRune, 'y'))
+		post(prefix, keyOf(terminal.KeyRune, 'y'))
 		d.awaitCopy(t, Clipboard, "h0\nh1\na b\nhello")
 	})
 	runningOn(t, d.fake, d.open, config.Default(), played)
+}
+
+// The window's chords run their commands with no prefix, but one that scrolls is
+// the program's on the alternate screen; nested, each is the program's
+func TestTheWindowsChordsRunTheirCommands(t *testing.T) {
+	tab, page := chord('t', terminal.ModCtrl|terminal.ModShift), keyOf(terminal.KeyPageUp, 0)
+	page.Modifiers = terminal.ModShift
+	dir, _ := os.Getwd()
+	t.Run("in the window", func(t *testing.T) {
+		n := numbered{cols: 12, rows: 3, lines: 6, held: 6}
+		d := newDesk(n.cols, n.rows+1)
+		played := listen(t, func(s *script) {
+			s.start(1, n.cols, n.rows, make([]core.Cell, n.cols*n.rows))
+			s.send(n.update(1, 0))
+			s.expect(&wire.Ack{Session: 1, Seq: 1})
+			d.events <- page
+			s.expect(&wire.History{Session: 1, Row: -4, N: 4})
+			s.send(update(1, 2, n.cols, n.rows, make([]core.Cell, n.cols*n.rows), core.ModeAltScreen))
+			s.expect(&wire.Ack{Session: 1, Seq: 2})
+			d.events <- page
+			s.expect(&wire.Input{Session: 1, Event: page})
+			d.events <- tab
+			s.expect(&wire.Attach{Cols: n.cols, Rows: n.rows, Dir: dir})
+		})
+		runningOn(t, d.fake, d.open, config.Default(), played)
+	})
+	t.Run("nested", func(t *testing.T) {
+		term := newFake(4, 3)
+		played := listen(t, func(s *script) {
+			s.start(1, 4, 2, make([]core.Cell, 8))
+			for _, ev := range []terminal.Event{page, tab} {
+				term.events <- ev
+				s.expect(&wire.Input{Session: 1, Event: ev})
+			}
+		})
+		running(t, term, played)
+	})
 }
 
 // The paste commands and a middle press paste the window's selections to the
@@ -990,10 +1084,10 @@ func TestThePasteCommandsPasteTheWindowsSelections(t *testing.T) {
 		d.boards = [2]string{Clipboard: "clipped", Primary: "selected"}
 		played := listen(t, func(s *script) {
 			s.start(1, 30, 2, make([]core.Cell, 60))
-			d.events <- keyOf(terminal.KeyCtrlB, 0)
+			d.events <- prefix
 			d.events <- keyOf(terminal.KeyRune, ']')
 			s.expect(paste("clipped"))
-			d.events <- keyOf(terminal.KeyCtrlB, 0)
+			d.events <- prefix
 			d.events <- keyOf(terminal.KeyRune, '}')
 			s.expect(paste("selected"))
 			d.events <- pointer(1, 1, terminal.MouseBtnMiddle, terminal.MouseActionPress, 0)
@@ -1005,7 +1099,7 @@ func TestThePasteCommandsPasteTheWindowsSelections(t *testing.T) {
 		term := newFake(30, 3)
 		played := listen(t, func(s *script) {
 			s.start(1, 30, 2, make([]core.Cell, 60))
-			term.events <- keyOf(terminal.KeyCtrlB, 0)
+			term.events <- prefix
 			term.events <- keyOf(terminal.KeyRune, ']')
 			term.await(t, noBoard)
 		})
@@ -1021,7 +1115,7 @@ func TestTheWindowsTitleIsTheShownSessions(t *testing.T) {
 	played := listen(t, func(s *script) {
 		s.start(1, 30, 2, make([]core.Cell, 60))
 		s.send(&wire.Title{Session: 1, Text: "one"})
-		d.events <- keyOf(terminal.KeyCtrlB, 0)
+		d.events <- prefix
 		d.events <- keyOf(terminal.KeyRune, 'c')
 		s.awaits(&wire.Attach{Cols: 30, Rows: 2, Dir: dir})
 		s.send(&wire.Attached{Session: 2, Cols: 30, Rows: 2}, update(2, 0, 30, 2, make([]core.Cell, 60), 0), &wire.Title{Session: 2, Text: "two"})
@@ -1040,7 +1134,7 @@ func TestTheWindowsTitleIsTheShownSessions(t *testing.T) {
 			t.Errorf("the window was titled %q, want %q", d.titles, want)
 		}
 		titled("alterm", "one", "alterm", "two")
-		d.events <- keyOf(terminal.KeyCtrlB, 0)
+		d.events <- prefix
 		d.events <- keyOf(terminal.KeyRune, 'p')
 		titled("alterm", "one", "alterm", "two", "one")
 	})

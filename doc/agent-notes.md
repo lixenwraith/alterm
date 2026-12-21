@@ -108,6 +108,23 @@ techniques, a bullet each. Delete a note the code has since made impossible.
 - Under Xvfb a test drives a client by `PostEvent` on the window's terminal,
   and a second `window.Window` pastes what it copied back through the server.
 
+## Keys by hand
+
+- A real terminal's state is read from inside it: `CSI ? u` for its key flags,
+  DECRQM for each mode, `tcgetattr`, ended by a DA; asked before the client and
+  after it, whatever ended it. kitty and Alacritty run under Xvfb with
+  `LIBGL_ALWAYS_SOFTWARE=1`, a display each so both run at once, and answer all
+  three; tmux 3.4 has no key flags.
+- xdotool given raw keycodes locks xkb's group 0 first, so a second layout is
+  never pressed: lock the group with `XkbLockGroup` and send the keycodes by
+  XTest.
+- What the window shows is read as text through a second client of the same
+  server, in tmux with `capture-pane`; it takes the size only once it types.
+- The first key sent to a window just mapped is lost under Xvfb with no window
+  manager: wait a second, or click it.
+- Shift or Ctrl alone is an event of its own, so a hand-made `Input` of a chord
+  is not what the client sees: down Ctrl, down `b`, up `b`, up Ctrl.
+
 ## Builds
 
 - The module proxy keeps a version's absence for up to 30 minutes, so a tag

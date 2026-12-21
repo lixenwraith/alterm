@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/lixenwraith/terminal"
@@ -63,14 +64,24 @@ const (
 	Commands                           // how many there are
 )
 
-// commands are each command's name in the settings file and its default key
-var commands = [Commands]struct{ name, key string }{
-	CommandNew: {"new", "c"}, CommandNext: {"next", "n"}, CommandPrev: {"prev", "p"},
-	CommandDetach: {"detach", "d"}, CommandKill: {"kill", "&"}, CommandList: {"list", "s"},
-	CommandPageUp: {"page_up", "page_up"}, CommandPageDown: {"page_down", "page_down"},
-	CommandLineUp: {"line_up", "up"}, CommandLineDown: {"line_down", "down"},
-	CommandTop: {"top", "home"}, CommandLive: {"live", "end"},
-	CommandCopy: {"copy", "y"}, CommandPaste: {"paste", "]"}, CommandPastePrimary: {"paste_primary", "}"},
+// commands are each command's name in the settings file, its default key after
+// the prefix and its default chord in the window, the one other terminals bind
+var commands = [Commands]struct{ name, key, chord string }{
+	CommandNew:          {"new", "c", "ctrl_shift_t"},
+	CommandNext:         {"next", "n", "ctrl_tab"},
+	CommandPrev:         {"prev", "p", "ctrl_shift_tab"},
+	CommandDetach:       {"detach", "d", "ctrl_shift_w"},
+	CommandKill:         {"kill", "&", ""},
+	CommandList:         {"list", "s", ""},
+	CommandPageUp:       {"page_up", "page_up", "shift_page_up"},
+	CommandPageDown:     {"page_down", "page_down", "shift_page_down"},
+	CommandLineUp:       {"line_up", "up", "ctrl_shift_up"},
+	CommandLineDown:     {"line_down", "down", "ctrl_shift_down"},
+	CommandTop:          {"top", "home", "shift_home"},
+	CommandLive:         {"live", "end", "shift_end"},
+	CommandCopy:         {"copy", "y", "ctrl_shift_c"},
+	CommandPaste:        {"paste", "]", "ctrl_shift_v"},
+	CommandPastePrimary: {"paste_primary", "}", ""},
 }
 
 func (c Command) String() string { return commands[c].name }
@@ -81,13 +92,17 @@ const MaxHistory = 1_000_000
 // Config is every setting
 type Config struct {
 	Frontend Frontend
-	Pointer  Pointer         // who takes the pointer nested
-	Shell    string          // the program a new session runs; empty for the user's shell
-	History  int             // the lines of history a session keeps
-	Prefix   Chord           // the key that leads a command; none, the bindings are pressed alone
-	Bindings [Commands]Chord // each command's key after the prefix; none leaves it unbound
-	File     string          // the settings file read, "" for none
+	Pointer  Pointer // who takes the pointer nested
+	Shell    string  // the program a new session runs; empty for the user's shell
+	History  int     // the lines of history a session keeps
+	Prefix   Chord   // the key that leads a command; none, the bindings are pressed alone
+	Bindings Keys    // each command's key after the prefix
+	Chords   Keys    // each command's key pressed alone in the window
+	File     string  // the settings file read, "" for none
 }
+
+// Keys are a key for each command, none where it is unbound
+type Keys [Commands]Chord
 
 // file is the settings file's keys as it spells them
 type file struct {
@@ -97,14 +112,15 @@ type file struct {
 	History  int               `toml:"history"`
 	Prefix   string            `toml:"prefix"`
 	Bindings map[string]string `toml:"bindings"`
+	Chords   map[string]string `toml:"chords"`
 }
 
 // defaults is every key as a file setting none reads
 func defaults() file {
 	f := file{Frontend: frontends[FrontendAuto], Pointer: pointers[PointerTerminal], History: 10000, Prefix: "ctrl_b",
-		Bindings: make(map[string]string)}
+		Bindings: make(map[string]string), Chords: make(map[string]string)}
 	for _, c := range commands {
-		f.Bindings[c.name] = c.key
+		f.Bindings[c.name], f.Chords[c.name] = c.key, c.chord
 	}
 	return f
 }
@@ -154,29 +170,34 @@ func Load(path string) (Config, error) {
 	return cfg, nil
 }
 
-// read is f with what data sets over it: each binding it names over the default
+// read is f with what data sets over it: each key it names over the default
 func (f file) read(data []byte) (Config, error) {
 	tree, err := toml.NewParser(data).Parse()
 	if err != nil {
 		return Config{}, err
 	}
-	bindings := f.Bindings
-	f.Bindings = nil
+	was := f
+	f.Bindings, f.Chords = nil, nil
 	if err := toml.Decode(tree, &f); err != nil {
 		return Config{}, err
 	}
 	unknown := toml.Unmapped(tree, &f)
-	for name := range f.Bindings {
-		if _, ok := bindings[name]; !ok {
-			unknown = append(unknown, toml.Key{"bindings", name})
+	for _, t := range [...]struct {
+		name     string
+		was, set map[string]string
+	}{{"bindings", was.Bindings, f.Bindings}, {"chords", was.Chords, f.Chords}} {
+		for name := range t.set {
+			if _, ok := t.was[name]; !ok {
+				unknown = append(unknown, toml.Key{t.name, name})
+			}
 		}
+		maps.Copy(t.was, t.set)
 	}
 	if len(unknown) > 0 {
 		slices.SortFunc(unknown, slices.Compare)
 		return Config{}, toml.UnknownKeys(unknown)
 	}
-	maps.Copy(bindings, f.Bindings)
-	f.Bindings = bindings
+	f.Bindings, f.Chords = was.Bindings, was.Chords
 	return f.config()
 }
 
@@ -202,37 +223,52 @@ func (f file) config() (Config, error) {
 	if cfg.Prefix, err = ParseChord(f.Prefix); err != nil {
 		refuse("prefix", "%v", err)
 	}
-	for c := range Commands {
-		key := "bindings." + commands[c].name
-		k, err := ParseChord(f.Bindings[commands[c].name])
-		switch at := slices.Index(cfg.Bindings[:c], k); {
-		case err != nil:
-			refuse(key, "%v", err)
-		case k == (Chord{}):
-		case k == cfg.Prefix:
-			refuse(key, "%s is the prefix, which pressed twice is sent to the program", k)
-		case f.Prefix == "" && k.Types():
-			refuse(key, "%s types, and with no prefix a binding must not", k)
-		case at >= 0:
-			refuse(key, "%s is %s's key", k, Command(at))
+	for _, t := range [...]struct {
+		name    string
+		spelled map[string]string
+		keys    *Keys
+		alone   bool
+	}{{"bindings", f.Bindings, &cfg.Bindings, f.Prefix == ""}, {"chords", f.Chords, &cfg.Chords, true}} {
+		for c := range Commands {
+			key := t.name + "." + commands[c].name
+			k, err := ParseChord(t.spelled[commands[c].name])
+			at := slices.Index(t.keys[:c], k)
+			if at < 0 && t.keys == &cfg.Chords && f.Prefix == "" { // the bindings are pressed alone too
+				at = slices.Index(cfg.Bindings[:], k)
+			}
+			switch {
+			case err != nil:
+				refuse(key, "%v", err)
+			case k == (Chord{}):
+			case k == cfg.Prefix:
+				refuse(key, "%s is the prefix, which pressed twice is sent to the program", k)
+			case t.alone && k.Types():
+				refuse(key, "%s types, which a key pressed alone must not", k)
+			case at >= 0 && Command(at) != c:
+				refuse(key, "%s is %s's key", k, Command(at))
+			}
+			t.keys[c] = k
 		}
-		cfg.Bindings[c] = k
 	}
 	return cfg, errors.Join(errs...)
 }
 
 // Command is the command whose key ev presses
-func (cfg *Config) Command(ev terminal.Event) (Command, bool) {
-	for c, k := range cfg.Bindings {
-		if k.Is(ev) {
+func (k *Keys) Command(ev terminal.Event) (Command, bool) {
+	for _, p := range presses(ev) {
+		if p == (Chord{}) {
+			continue
+		}
+		if c := slices.Index(k[:], p); c >= 0 {
 			return Command(c), true
 		}
 	}
 	return 0, false
 }
 
-// Chord is a key as a setting names it, and as a terminal and a window report it:
-// a named key or a character, with the modifiers held
+// Chord is a key as a setting names it and a terminal reports it in full: a
+// named key or a character unshifted, with the modifiers held, a character no
+// key types unshifted (&) as itself
 type Chord struct {
 	Key  terminal.Key
 	Rune rune // for terminal.KeyRune
@@ -243,21 +279,48 @@ type Chord struct {
 var mods = [...]struct {
 	name string
 	mod  terminal.Modifier
-}{{"ctrl_", terminal.ModCtrl}, {"alt_", terminal.ModAlt}, {"shift_", terminal.ModShift}}
+}{{"ctrl_", terminal.ModCtrl}, {"alt_", terminal.ModAlt}, {"shift_", terminal.ModShift},
+	{"super_", terminal.ModSuper}, {"hyper_", terminal.ModHyper}, {"meta_", terminal.ModMeta}}
+
+// controls are the characters of the keys a legacy terminal folds Ctrl into,
+// from terminal.KeyCtrlA on
+const controls = `abcdefghijklmnopqrstuvwxyz \[]^_`
+
+// twins are the keypad's keys that type nothing, as the main block has them: a
+// chord of the main block's is pressed by either
+var twins = [...]terminal.Key{
+	terminal.KeyKPEnter: terminal.KeyEnter, terminal.KeyKPLeft: terminal.KeyLeft, terminal.KeyKPRight: terminal.KeyRight,
+	terminal.KeyKPUp: terminal.KeyUp, terminal.KeyKPDown: terminal.KeyDown, terminal.KeyKPPageUp: terminal.KeyPageUp,
+	terminal.KeyKPPageDown: terminal.KeyPageDown, terminal.KeyKPHome: terminal.KeyHome, terminal.KeyKPEnd: terminal.KeyEnd,
+	terminal.KeyKPInsert: terminal.KeyInsert, terminal.KeyKPDelete: terminal.KeyDelete,
+}
+
+// Lone reports whether k is a modifier or a lock, which goes with the next key
+// and is no chord by itself
+func Lone(k terminal.Key) bool {
+	return k >= terminal.KeyCapsLock && k <= terminal.KeyNumLock || k >= terminal.KeyLeftShift && k <= terminal.KeyISOLevel5Shift
+}
 
 // ParseChord reads a chord as the settings spell it: terminal's name of a key
-// (ctrl_b, f1, page_up) or one character, after ctrl_, alt_ or shift_ for each
-// modifier held. "" is none.
+// (ctrl_b, f1, page_up), space or one character, after ctrl_, alt_, shift_,
+// super_, hyper_ or meta_ for each modifier held. "" is none.
 func ParseChord(s string) (Chord, error) {
 	var c Chord
 	for spelled := s; spelled != ""; {
-		if k, ok := terminal.KeyByName(spelled); ok {
+		k, named := terminal.KeyByName(spelled)
+		r, n := utf8.DecodeRuneInString(spelled)
+		switch {
+		case named && Lone(k):
+			return Chord{}, fmt.Errorf("%q is a modifier or a lock, no key by itself", s)
+		case named:
 			c.Key = k
-			return c.pressable(s)
-		}
-		if r, n := utf8.DecodeRuneInString(spelled); n == len(spelled) && r != utf8.RuneError {
+			return c.full(), nil
+		case spelled == "space":
+			c.Key, c.Rune = terminal.KeyRune, ' '
+			return c, nil
+		case n == len(spelled) && r != utf8.RuneError:
 			c.Key, c.Rune = terminal.KeyRune, r
-			return c.pressable(s)
+			return c.full(), nil
 		}
 		i := len(mods) - 1
 		for i >= 0 && !strings.HasPrefix(spelled, mods[i].name) {
@@ -275,38 +338,53 @@ func ParseChord(s string) (Chord, error) {
 	return Chord{}, fmt.Errorf("%q names no key", s)
 }
 
-// pressable is c as a terminal and a window report it, or why neither can: Ctrl
-// with a character is the control key its byte is read as (ctrl_h a backspace),
-// Shift with one the character it types, and backtab carries Shift
-func (c Chord) pressable(s string) (Chord, error) {
+// full is c, spelled or pressed as a legacy terminal folds a key, as one in
+// full names it: a control key its character with Ctrl, backtab Tab with Shift,
+// a capital its letter with Shift
+func (c Chord) full() Chord {
+	lower := unicode.ToLower(c.Rune)
 	switch {
-	case c.Key == terminal.KeyRune && c.Mods&terminal.ModCtrl != 0:
-		k, ok := terminal.ControlKey(c.Rune)
-		if !ok {
-			return Chord{}, fmt.Errorf("%q: no terminal sends Ctrl with %q", s, c.Rune)
-		}
-		c.Key, c.Rune, c.Mods = k, 0, c.Mods&^terminal.ModCtrl
-	case c.Key >= terminal.KeyCtrlA && c.Key <= terminal.KeyCtrlZ:
-		c.Key, _ = terminal.ControlKey(rune('a' + c.Key - terminal.KeyCtrlA))
-	case c.Key == terminal.KeyCtrlBracketLeft:
-		c.Key = terminal.KeyEscape
-	}
-	switch control := c.Key >= terminal.KeyCtrlA && c.Key <= terminal.KeyCtrlUnderscore; {
-	case c.Key == terminal.KeyRune && c.Mods&terminal.ModShift != 0:
-		return Chord{}, fmt.Errorf("%q: Shift with a character is the character it types", s)
-	case control && c.Mods&^terminal.ModAlt != 0:
-		return Chord{}, fmt.Errorf("%q: a control key is reported with Alt alone", s)
+	case c.Key >= terminal.KeyCtrlA && c.Key <= terminal.KeyCtrlUnderscore:
+		c.Key, c.Rune, c.Mods = terminal.KeyRune, rune(controls[c.Key-terminal.KeyCtrlA]), c.Mods|terminal.ModCtrl
 	case c.Key == terminal.KeyBacktab:
-		c.Mods |= terminal.ModShift
+		c.Key, c.Mods = terminal.KeyTab, c.Mods|terminal.ModShift
+	case c.Key == terminal.KeyRune && lower != c.Rune:
+		c.Rune, c.Mods = lower, c.Mods|terminal.ModShift
 	}
-	return c, nil
+	return c
+}
+
+// presses are the chords ev presses, the first that is bound the one meant, the
+// locks left out: the character Shift or AltGr makes it type; its key; where
+// that key's layout is not Latin, the one it is in the base layout; and a
+// keypad key's twin. A Latin layout's own keys stay where they are: Ctrl+X on
+// Dvorak is no ctrl_b.
+func presses(ev terminal.Event) (p [4]Chord) {
+	if ev.Type != terminal.EventKey || ev.Action == terminal.KeyRelease {
+		return p
+	}
+	held := ev.Modifiers &^ (terminal.ModCapsLock | terminal.ModNumLock)
+	typed, n := utf8.DecodeRuneInString(ev.Text)
+	if n == 0 || n < len(ev.Text) {
+		typed = ev.Shifted
+	}
+	if typed != 0 && unicode.ToLower(typed) != unicode.ToLower(ev.Rune) {
+		p[0] = Chord{terminal.KeyRune, typed, held &^ terminal.ModShift}
+	}
+	p[1] = Chord{ev.Key, ev.Rune, held}.full()
+	if ev.Base != 0 && ev.Rune > unicode.MaxASCII {
+		p[2] = Chord{terminal.KeyRune, ev.Base, held}
+	}
+	if int(ev.Key) < len(twins) && twins[ev.Key] != terminal.KeyNone {
+		p[3] = Chord{twins[ev.Key], 0, held}
+	}
+	return p
 }
 
 // Is reports whether ev presses c
 func (c Chord) Is(ev terminal.Event) bool {
-	return c.Key != terminal.KeyNone && ev.Type == terminal.EventKey && ev.Action != terminal.KeyRelease &&
-		ev.Key == c.Key && (c.Key != terminal.KeyRune || ev.Rune == c.Rune) &&
-		ev.Modifiers&(terminal.ModShift|terminal.ModAlt|terminal.ModCtrl) == c.Mods
+	p := presses(ev)
+	return c != Chord{} && slices.Contains(p[:], c)
 }
 
 // Types reports whether c is a character typed, which a program reads as text
@@ -316,14 +394,17 @@ func (c Chord) Types() bool { return c.Key == terminal.KeyRune && c.Mods&^termin
 func (c Chord) String() string {
 	var b strings.Builder
 	for _, m := range mods {
-		if c.Mods&m.mod != 0 && (c.Key != terminal.KeyBacktab || m.mod != terminal.ModShift) {
+		if c.Mods&m.mod != 0 {
 			b.WriteString(m.name)
 		}
 	}
-	if c.Key == terminal.KeyRune {
-		b.WriteRune(c.Rune)
-	} else {
+	switch {
+	case c.Key != terminal.KeyRune:
 		b.WriteString(terminal.KeyName(c.Key))
+	case c.Rune == ' ':
+		b.WriteString("space")
+	default:
+		b.WriteRune(c.Rune)
 	}
 	return b.String()
 }
