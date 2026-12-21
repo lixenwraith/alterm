@@ -52,7 +52,7 @@ func Run(cfg config.Config) error {
 	}
 	defer lock.Close()
 	defer ln.Close()
-	return detach(ln, lock)
+	return detach(ln, lock, cfg.File)
 }
 
 // errServing is a server holding the socket's directory already
@@ -112,9 +112,10 @@ func inherited(path string) (*net.UnixListener, *os.File) {
 	return ln.(*net.UnixListener), os.NewFile(4, filepath.Dir(path))
 }
 
-// detach starts this command again as the server, `alterm -server`, in a
-// session of its own with no terminal, holding the socket and its lock
-func detach(ln *net.UnixListener, lock *os.File) error {
+// detach starts this command again as the server, `alterm -server` reading
+// the settings file read here, in a session of its own with no terminal,
+// holding the socket and its lock
+func detach(ln *net.UnixListener, lock *os.File, settings string) error {
 	exe, err := os.Executable()
 	if err != nil {
 		return err
@@ -130,7 +131,11 @@ func detach(ln *net.UnixListener, lock *os.File) error {
 		return err
 	}
 	defer null.Close()
-	p, err := os.StartProcess(exe, []string{exe, "-server"}, &os.ProcAttr{Dir: "/", Env: os.Environ(),
+	argv := []string{exe, "-server"}
+	if settings != "" {
+		argv = append(argv, "-config", settings)
+	}
+	p, err := os.StartProcess(exe, argv, &os.ProcAttr{Dir: "/", Env: os.Environ(),
 		Files: []*os.File{null, null, null, sock, lock}, Sys: &syscall.SysProcAttr{Setsid: true}})
 	if err != nil {
 		return err

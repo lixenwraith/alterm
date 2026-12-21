@@ -1,0 +1,207 @@
+package client
+
+import (
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"net"
+	"os"
+	"os/exec"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/lixenwraith/alterm/config"
+	"github.com/lixenwraith/alterm/wire"
+)
+
+// startWait bounds how long a server started takes to answer at its socket
+const startWait = 5 * time.Second
+
+// List is a line for each of the server's sessions, as alterm ls prints them
+func List(cfg config.Config) ([]string, error) {
+	conn, r, err := connect(false, cfg)
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+	m, err := request(conn, r, wire.TypeSessions, &wire.List{})
+	if err != nil {
+		return nil, err
+	}
+	var lines []string
+	for _, s := range m.(*wire.Sessions).List {
+		lines = append(lines, line(s))
+	}
+	return lines, nil
+}
+
+// Kill ends session id
+func Kill(cfg config.Config, id uint32) error {
+	conn, r, err := connect(false, cfg)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	m, err := request(conn, r, wire.TypeSessions, &wire.List{})
+	if err != nil {
+		return err
+	}
+	if !slices.ContainsFunc(m.(*wire.Sessions).List, func(s wire.Session) bool { return s.ID == id }) {
+		return fmt.Errorf("no session %d", id)
+	}
+	_, err = request(conn, r, wire.TypeSessions, &wire.Kill{Session: id}, &wire.List{})
+	return err
+}
+
+// connect reaches the server, starting one where start is set and none
+// answers, and exchanges hellos with it
+func connect(start bool, cfg config.Config) (net.Conn, *reader, error) {
+	conn, err := reach(start, cfg)
+	if err != nil {
+		return nil, nil, err
+	}
+	r := &reader{src: conn, buf: make([]byte, 0, 64<<10)}
+	if _, err := request(conn, r, wire.TypeHello, &wire.Hello{}); err != nil {
+		conn.Close()
+		if errors.Is(err, wire.ErrPeer) {
+			return nil, nil, errors.New("the server is another version of alterm: leave its sessions or use that version")
+		}
+		return nil, nil, fmt.Errorf("the server's hello: %w", err)
+	}
+	return conn, r, nil
+}
+
+// request sends ms and returns the server's next message of type want, which
+// it must send in answerWait; an Error before it is returned as an error
+func request(conn net.Conn, r *reader, want wire.Type, ms ...wire.Message) (wire.Message, error) {
+	var out []byte
+	for _, m := range ms {
+		out = wire.Append(out, m)
+	}
+	conn.SetDeadline(time.Now().Add(answerWait))
+	defer conn.SetDeadline(time.Time{})
+	if _, err := conn.Write(out); err != nil {
+		return nil, err
+	}
+	for {
+		m, err := r.next()
+		switch {
+		case err != nil:
+			return nil, err
+		case m.Type() == want:
+			return m, nil
+		case m.Type() == wire.TypeError:
+			return nil, errors.New(m.(*wire.Error).Text)
+		}
+	}
+}
+
+// reader splits what the server sends into its messages
+type reader struct {
+	src io.Reader
+	buf []byte // read and not yet split, from at on
+	at  int
+}
+
+// next is the server's next message; the cells of an update or rows are valid
+// until the next call
+func (r *reader) next() (wire.Message, error) {
+	for {
+		kind, payload, rest, err := wire.Next(r.buf[r.at:])
+		if err != nil {
+			return nil, err
+		}
+		if len(rest) < len(r.buf)-r.at { // a whole frame, of type 0 too, which Parse refuses
+			r.at = len(r.buf) - len(rest)
+			return wire.Parse(kind, payload)
+		}
+		n := copy(r.buf, r.buf[r.at:])
+		r.buf, r.at = r.buf[:n], 0
+		if n >= 4 {
+			r.buf = slices.Grow(r.buf, 4+int(binary.LittleEndian.Uint32(r.buf))-n)
+		}
+		got, err := r.src.Read(r.buf[n:cap(r.buf)])
+		r.buf = r.buf[:n+got]
+		if got == 0 && err != nil {
+			return nil, err
+		}
+	}
+}
+
+// reach connects to the server at config.Socket, starting one where start is
+// set and none answers
+func reach(start bool, cfg config.Config) (net.Conn, error) {
+	path := config.Socket()
+	conn, err := net.Dial("unix", path)
+	switch {
+	case err == nil:
+		return conn, nil
+	case errors.Is(err, fs.ErrPermission):
+		return nil, fmt.Errorf("the server's socket: %w", err)
+	case !start:
+		return nil, fmt.Errorf("no sessions: no server answers at %s", path)
+	}
+	return serve(cfg, path)
+}
+
+// serve starts this binary as the server, detached in a session of its own,
+// and connects once its socket answers. Where it never does it says why: what
+// the server wrote as it ended, or that it did not answer in time.
+func serve(cfg config.Config, path string) (net.Conn, error) {
+	self, err := os.Executable()
+	if err != nil {
+		return nil, fmt.Errorf("starting the server: %w", err)
+	}
+	said, err := os.CreateTemp("", "alterm-server-")
+	if err != nil {
+		return nil, fmt.Errorf("starting the server: %w", err)
+	}
+	defer said.Close()
+	defer os.Remove(said.Name()) // the server writes on to it, unnamed
+	args := []string{"-server"}
+	if cfg.File != "" {
+		args = append(args, "-config", cfg.File)
+	}
+	cmd := exec.Command(self, args...)
+	cmd.Stderr, cmd.SysProcAttr = said, detached()
+	if err := cmd.Start(); err != nil {
+		return nil, fmt.Errorf("starting the server: %w", err)
+	}
+	ended := make(chan error, 1)
+	go func() { ended <- cmd.Wait() }()
+	tick, deadline := time.NewTicker(10*time.Millisecond), time.After(startWait)
+	defer tick.Stop()
+	for {
+		if conn, err := net.Dial("unix", path); err == nil {
+			return conn, nil
+		}
+		select {
+		case err := <-ended:
+			if conn, derr := net.Dial("unix", path); derr == nil {
+				return conn, nil // another client's server took the socket
+			}
+			return nil, fmt.Errorf("the server ended as it started: %s", why(said, err))
+		case <-deadline:
+			return nil, fmt.Errorf("the server started, pid %d, and answered at %s in no %v: %s",
+				cmd.Process.Pid, path, startWait, why(said, nil))
+		case <-tick.C:
+		}
+	}
+}
+
+// why is what the server wrote to its standard error, or else err
+func why(said *os.File, err error) string {
+	buf := make([]byte, 4096)
+	n, _ := said.ReadAt(buf, 0)
+	text := strings.TrimPrefix(strings.TrimSpace(string(buf[:n])), "alterm: ")
+	switch {
+	case text != "":
+		return text
+	case err != nil:
+		return err.Error()
+	}
+	return "it wrote nothing"
+}

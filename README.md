@@ -12,7 +12,8 @@ window. The CPU draws; a GPU is used only where one is there already.
 
 ## Status
 
-v0.4.0 runs shells behind the server, which no client draws yet:
+v0.5.0 is a terminal emulator end to end, its shells behind the server and its
+client nested in a terminal or in the window:
 
 - `core`: the boundary an emulator core is driven through, flat enough for a
   core in another language behind a C ABI ([doc/core.md](doc/core.md)).
@@ -27,10 +28,12 @@ v0.4.0 runs shells behind the server, which no client draws yet:
   client sent one update in flight and each program its input as its modes ask;
   `alterm -server` detaches it and it ends with its last session
   ([doc/server.md](doc/server.md)).
-- `cmd/alterm`: the command and its three builds, which choose a front end and
-  then say the client is not built.
+- `client`, `view`, `config`: a client that reaches or starts the server and
+  shows its sessions as tabs, nested or in the window, its keys bound by one
+  settings file ([doc/client.md](doc/client.md)).
+- `cmd/alterm`: the command and its three builds.
 
-[doc/todo.md](doc/todo.md) holds what is owed: the client and its views, and the
+[doc/todo.md](doc/todo.md) holds what is owed: history and selection, and the
 rest of a terminal's sequences.
 
 ## Front ends
@@ -42,7 +45,64 @@ A client draws in one of two places and is the same program in both:
   is reached over SSH from any terminal.
 
 `alterm` picks by where it was started, a terminal or a desktop; `-window` and
-`-nested` ask for one.
+`-nested` ask for one, as the `frontend` setting does. What differs:
+
+- Nested, frames are sent only as fast as the terminal takes them, and the
+  terminal reports the pointer only while the program shown asks for it, so its
+  own selection and wheel work otherwise.
+- The commands follow a prefix key, since an outer terminal keeps most chords.
+  A window has every chord, and with `prefix` set empty the commands are bound
+  to chords alone, in both.
+
+## Using it
+
+```
+alterm                 show the newest session, or a new one where none runs
+alterm attach <id>     show session id
+alterm new [command]   show a new session running command, the shell with none
+alterm ls              list the sessions
+alterm kill <id>       end session id
+```
+
+Each session shown is a tab on the strip at the foot: its number and the title
+its program set, the one shown lit, `!` where a bell rang in another. A client
+ends as its last tab goes; the sessions it left go on, and `alterm` shows them
+again from any terminal. The commands, after the prefix, `ctrl_b`:
+
+- `c` a new session, `n` the next and `p` the one before
+- `d` detach: the session shown goes on, its tab goes
+- `&` kill: the session shown ends
+- `s` the server's sessions, to show one: up and down, enter, escape
+- the prefix again sends it to the program; any other key drops it
+
+The prefix's name shows at the strip's end while it waits for a command's key.
+
+## Settings
+
+One file, `alterm/alterm.toml` in the user's configuration directory
+(`~/.config` on Linux and FreeBSD, `%AppData%` on Windows); `-config` reads
+another. A key it does not set keeps its default, and a key alterm has no
+setting for is refused by name. Every key, at its default:
+
+```toml
+frontend = "auto"   # auto, window or nested
+shell = ""          # the program a new session runs; empty, the user's shell
+history = 10000     # the lines of history a session keeps, up to 1000000
+prefix = "ctrl_b"   # the key that leads a command; empty, the bindings alone
+
+[bindings]          # each command's key after the prefix; empty, none
+new = "c"
+next = "n"
+prev = "p"
+detach = "d"
+kill = "&"
+list = "s"
+```
+
+A key is terminal's name for it (`ctrl_b`, `f1`, `page_up`, `escape`) or one
+character, after `ctrl_`, `alt_` or `shift_` for each modifier held: `alt_n`,
+`ctrl_up`, `shift_f2`. With no prefix, a binding must be a chord, not a
+character a program would read as text.
 
 ## Building
 
@@ -65,7 +125,7 @@ vectors.
 - `pty`: a program on a pseudo-terminal
 - `server`: the sessions and the socket
 - `client`: a connection and its copy of each screen
-- `view`: sessions laid out as tabs, history and selections
+- `view`: a session's screen and the strip of tabs, laid out in cells
 - `config`: the settings and the paths
 - `cmd/alterm`: the command
 

@@ -6,6 +6,7 @@ require (
 	github.com/lixenwraith/color v0.2.1
 	github.com/lixenwraith/terminal v0.26.0
 	github.com/lixenwraith/terminal/window v0.26.0
+	github.com/lixenwraith/toml v0.11.0
 	golang.org/x/sys v0.51.0
 	golang.org/x/term v0.49.0
 )

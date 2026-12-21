@@ -5,25 +5,16 @@ an item when it lands; this file is not a changelog.
 
 Priorities: P1 is wanted next, P2 is convenient follow-up, P3 is an idea.
 
-## No client draws
+## The window neither scrolls back nor selects
 
 - Priority: P1
-- Affected files: `client/`, `view/`, `cmd/alterm/`, `config/`
+- Affected files: `view/`, `client/`, `cmd/alterm/`
 
-`client.Run` returns an error. Closes with a client that reaches or starts the
-server, keeps each session's screen by `Update.Apply`, draws it with a strip of
-tabs nested in a terminal, sends its keys, pointer and pastes as events, and
-reads its settings from one TOML file through `lixenwraith/toml`.
-
-## The window shows no session
-
-- Priority: P1, after the client
-- Affected files: `view/`, `cmd/alterm/`
-
-The window opens and has no client behind it; nothing scrolls back, selects or
-copies. Closes with the client in the window, history scrolled by the wheel and
-by keys, a selection by the pointer copied through the window's `Copy`, and a
-paste.
+The window shows the client as the terminal does and no more: nothing scrolls
+back, selects or copies, and its cursor is unseen on an erased cell, which it
+draws reversed while a core erases a cell with no foreground. Closes with
+history scrolled by the wheel and by keys, a selection by the pointer copied
+through the window's `Copy`, a paste, and the cursor seen on any cell.
 
 ## A program's last output can be lost on FreeBSD
 
@@ -56,16 +47,16 @@ A cluster takes the cell, or the pair, of its first rune, and its marks are
 dropped: terminal's cell holds one rune. Closes, once it holds a cluster as an
 id past U+10FFFF, with the marks kept and their case in tier 1.
 
-## Nothing is measured past the server
+## Nothing is measured end to end
 
 - Priority: P1
 - Affected files: `bench/`
 
 An update's making and a session's throughput to its core are measured
-([server.md](server.md)), and a core alone ([core.md](core.md)); no benchmark
-holds a client. Closes with the throughput of the whole path from a program's
-write to a client's frame, the time from a key to the screen, and the figures
-kept in `doc/` beside what they measure.
+([server.md](server.md)), a core alone ([core.md](core.md)) and a client's frame
+([client.md](client.md)). Closes with the throughput of the whole path from a
+program's write to a client's frame, the time from a key to the screen, and the
+figures kept in `doc/` beside what they measure.
 
 ## A frame of type 0 reads as none
 
@@ -76,6 +67,33 @@ kept in `doc/` beside what they measure.
 whole frame whose type byte is 0, so a reader that reads on at 0 holds a frame
 it will never act on; the server tells the two apart by the bytes Next took.
 Closes with Next refusing a frame of type 0 as `ErrFrame`.
+
+## A program is told of no key's release
+
+- Priority: P2
+- Affected files: `client/`
+
+A client never asks its terminal for releases, so a program whose key flags
+ask for event types gets presses alone. Closes with `SetKeyReport` asked for
+releases while the shown program's flags ask for them, and given up after.
+
+## The cursor's shape and the bell stop at the client
+
+- Priority: P2
+- Affected files: `client/`
+
+`State.Cursor` and a bell rung in the session shown reach no screen:
+`terminal.Terminal` sets no cursor shape and rings nothing. Closes, once
+terminal has both, with the client passing on the shown program's.
+
+## An update's parse allocates
+
+- Priority: P2
+- Affected files: `wire/`
+
+`wire.Parse` makes the message and its marks anew: three allocations an
+update, a client's only ones a frame. Closes with an update parsed into one
+the receiver keeps.
 
 ## The second tier
 

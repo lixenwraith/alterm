@@ -1,8 +1,10 @@
 package main
 
 import (
+	"reflect"
 	"testing"
 
+	"github.com/lixenwraith/alterm/client"
 	"github.com/lixenwraith/alterm/config"
 )
 
@@ -32,6 +34,32 @@ func TestTheFrontEndFollowsTheAskTheBuildAndTheStart(t *testing.T) {
 		got, err := choose(c.asked, c.hasWindow, c.byDefault, c.onTerminal, c.hasDisplay)
 		if got != c.want || (err != nil) != c.refused {
 			t.Errorf("%s: front end %d, %v; want %d, refused %v", c.name, got, err, c.want, c.refused)
+		}
+	}
+}
+
+// The arguments after the flags name a command and what it asks of the server,
+// or are refused
+func TestTheArgumentsNameACommand(t *testing.T) {
+	for _, c := range []struct {
+		args []string
+		verb string
+		ask  client.Ask
+	}{
+		{nil, "", client.Ask{}},
+		{[]string{"attach", "12"}, "attach", client.Ask{Session: 12}},
+		{[]string{"new"}, "new", client.Ask{New: true}},
+		{[]string{"new", "vim", "-u", "NONE"}, "new", client.Ask{New: true, Argv: []string{"vim", "-u", "NONE"}}},
+		{[]string{"ls"}, "ls", client.Ask{}},
+		{[]string{"kill", "3"}, "kill", client.Ask{Session: 3}},
+	} {
+		if v, ask, err := parse(c.args); err != nil || v.name != c.verb || !reflect.DeepEqual(ask, c.ask) {
+			t.Errorf("%q: %q, %+v, %v; want %q, %+v", c.args, v.name, ask, err, c.verb, c.ask)
+		}
+	}
+	for _, args := range [][]string{{"attach"}, {"attach", "x"}, {"attach", "0"}, {"kill", "1", "2"}, {"ls", "-l"}, {"run"}} {
+		if v, _, err := parse(args); err == nil {
+			t.Errorf("%q: read as %q", args, v.name)
 		}
 	}
 }
