@@ -258,7 +258,7 @@ func (ss *session) history(h *wire.History, cells []core.Cell, wraps []uint64) *
 	n := min(max(min(h.Row+h.N, int(ss.state.Rows))-first, 0), frameCells/cols)
 	cells = slices.Grow(cells[:0], n*cols)[:n*cols]
 	ss.core.Rows(cells, first, n)
-	return &wire.Rows{Session: ss.id, Row: first, Cols: cols, Wraps: ss.core.Wraps(wraps, first, n), Cells: cells}
+	return &wire.Rows{Session: ss.id, Row: first, Cols: cols, Lines: ss.state.Lines, Wraps: ss.core.Wraps(wraps, first, n), Cells: cells}
 }
 
 func (ss *session) entry() wire.Session {

@@ -5,15 +5,6 @@ an item when it lands; this file is not a changelog.
 
 Priorities: P1 is wanted next, P2 is convenient follow-up, P3 is an idea.
 
-## The window neither scrolls back nor selects
-
-- Priority: P1
-- Affected files: `view/`, `client/`, `cmd/alterm/`
-
-The window shows the client as the terminal does and no more: nothing scrolls
-back, selects or copies. Closes with history scrolled by the wheel and by keys,
-a selection by the pointer copied through the window's `Copy`, and a paste.
-
 ## A program's last output can be lost on FreeBSD
 
 - Priority: P1
@@ -56,14 +47,16 @@ An update's making and a session's throughput to its core are measured
 program's write to a client's frame, the time from a key to the screen, and the
 figures kept in `doc/` beside what they measure.
 
-## The cursor's shape and the bell stop at the client
+## The cursor's shape, the bell and a copy nested stop at the client
 
 - Priority: P2
 - Affected files: `client/`
 
-`State.Cursor` and a bell rung in the session shown reach no screen:
-`terminal.Terminal` sets no cursor shape and rings nothing. Closes, once
-terminal has both, with the client passing on the shown program's.
+`State.Cursor`, a bell rung in the session shown and, nested, a selection's
+text reach no screen or clipboard: `terminal.Terminal` sets no cursor shape,
+rings nothing and copies nothing to the terminal it runs in. Closes, once
+terminal has the three, with the client passing on the shown program's shape
+and bell, and a selection copied as in the window.
 
 ## The second tier
 

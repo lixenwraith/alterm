@@ -56,10 +56,23 @@ techniques, a bullet each. Delete a note the code has since made impossible.
 - The client's tests start their own binary as the server where none answers:
   `TestMain` plays a server that ends, saying `ALTERM_TEST_SERVER_SAYS`.
 - A client is driven by hand in tmux (`new-session -d -x -y`, `send-keys`,
-  `capture-pane -e`) against a server of a scratch module outside the tree,
-  over `wire` and `core/vt`; the window under Xvfb, drawing by XImage with no
-  GL, `import -window root` taking its picture. tmux `kill-server` races a
+  `capture-pane -e`) against the real server, its `XDG_RUNTIME_DIR` a scratch
+  directory; `send-keys -l $'\e[<64;5;5M'` is the wheel, as an SGR report. The
+  window under Xvfb takes xdotool's keys and clicks with no window manager,
+  warning of `XGetInputFocus`; xclip reads its selections, xprop its title, and
+  `import -window root` takes its picture. tmux `kill-server` races a
   `new-session` right after it.
+- A client scrolled back draws a frame only once the history rows it shows
+  arrive, 50 ms at most, so a test answers each `History` before it waits for
+  the `Ack`; the fuzz target zeroes each session's `since` between two draws
+  to draw what it asked for and a fuzzed server never sends.
+- Every value `view.Draw` holds across its row copies is reloaded after each
+  `memmove`, so code added around them cost every-row frames up to 4 %: the
+  strip and the cursor are drawn apart, in `finish`, and the copies hold the
+  view and the frame alone. Instructions a frame under callgrind settle what
+  timings on a cloud VM leave open, a run's total over its frames.
+- Under Xvfb a test drives a client by `PostEvent` on the window's terminal,
+  and a second `window.Window` pastes what it copied back through the server.
 
 ## Builds
 

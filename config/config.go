@@ -29,23 +29,48 @@ const (
 // frontends are the front ends as the settings file names them
 var frontends = [...]string{FrontendAuto: "auto", FrontendWindow: "window", FrontendNested: "nested"}
 
+// Pointer is who takes the pointer nested: the terminal alterm was started
+// from, for its own selection and wheel, or alterm, as in the window
+type Pointer uint8
+
+const (
+	PointerTerminal Pointer = iota
+	PointerAlterm
+)
+
+// pointers are the pointer's takers as the settings file names them
+var pointers = [...]string{PointerTerminal: "terminal", PointerAlterm: "alterm"}
+
 // Command is what a client's keys ask of it
 type Command uint8
 
 const (
-	CommandNew    Command = iota // start a session and show it
-	CommandNext                  // show the next session
-	CommandPrev                  // show the one before
-	CommandDetach                // leave the session shown, which goes on
-	CommandKill                  // end the session shown
-	CommandList                  // list the server's sessions, to show one
-	Commands                     // how many there are
+	CommandNew          Command = iota // start a session and show it
+	CommandNext                        // show the next session
+	CommandPrev                        // show the one before
+	CommandDetach                      // leave the session shown, which goes on
+	CommandKill                        // end the session shown
+	CommandList                        // list the server's sessions, to show one
+	CommandPageUp                      // scroll history back a page
+	CommandPageDown                    // and forth
+	CommandLineUp                      // back a line
+	CommandLineDown                    // and forth
+	CommandTop                         // to the oldest line held
+	CommandLive                        // back to the live screen
+	CommandCopy                        // the selection to the clipboard
+	CommandPaste                       // the clipboard to the program shown
+	CommandPastePrimary                // the primary selection to it
+	Commands                           // how many there are
 )
 
 // commands are each command's name in the settings file and its default key
 var commands = [Commands]struct{ name, key string }{
 	CommandNew: {"new", "c"}, CommandNext: {"next", "n"}, CommandPrev: {"prev", "p"},
 	CommandDetach: {"detach", "d"}, CommandKill: {"kill", "&"}, CommandList: {"list", "s"},
+	CommandPageUp: {"page_up", "page_up"}, CommandPageDown: {"page_down", "page_down"},
+	CommandLineUp: {"line_up", "up"}, CommandLineDown: {"line_down", "down"},
+	CommandTop: {"top", "home"}, CommandLive: {"live", "end"},
+	CommandCopy: {"copy", "y"}, CommandPaste: {"paste", "]"}, CommandPastePrimary: {"paste_primary", "}"},
 }
 
 func (c Command) String() string { return commands[c].name }
@@ -56,6 +81,7 @@ const MaxHistory = 1_000_000
 // Config is every setting
 type Config struct {
 	Frontend Frontend
+	Pointer  Pointer         // who takes the pointer nested
 	Shell    string          // the program a new session runs; empty for the user's shell
 	History  int             // the lines of history a session keeps
 	Prefix   Chord           // the key that leads a command; none, the bindings are pressed alone
@@ -66,6 +92,7 @@ type Config struct {
 // file is the settings file's keys as it spells them
 type file struct {
 	Frontend string            `toml:"frontend"`
+	Pointer  string            `toml:"pointer"`
 	Shell    string            `toml:"shell"`
 	History  int               `toml:"history"`
 	Prefix   string            `toml:"prefix"`
@@ -74,7 +101,8 @@ type file struct {
 
 // defaults is every key as a file setting none reads
 func defaults() file {
-	f := file{Frontend: frontends[FrontendAuto], History: 10000, Prefix: "ctrl_b", Bindings: make(map[string]string)}
+	f := file{Frontend: frontends[FrontendAuto], Pointer: pointers[PointerTerminal], History: 10000, Prefix: "ctrl_b",
+		Bindings: make(map[string]string)}
 	for _, c := range commands {
 		f.Bindings[c.name] = c.key
 	}
@@ -158,12 +186,15 @@ func (f file) config() (Config, error) {
 	refuse := func(key, format string, v ...any) {
 		errs = append(errs, errors.New(key+": "+fmt.Sprintf(format, v...)))
 	}
-	cfg := Config{Shell: f.Shell, History: f.History}
-	if i := slices.Index(frontends[:], f.Frontend); i >= 0 {
-		cfg.Frontend = Frontend(i)
-	} else {
-		refuse("frontend", "%q is not %s or %s", f.Frontend, strings.Join(frontends[:len(frontends)-1], ", "), frontends[len(frontends)-1])
+	pick := func(key, value string, names []string) int {
+		i := slices.Index(names, value)
+		if i < 0 {
+			refuse(key, "%q is not %s or %s", value, strings.Join(names[:len(names)-1], ", "), names[len(names)-1])
+		}
+		return max(i, 0)
 	}
+	cfg := Config{Shell: f.Shell, History: f.History,
+		Frontend: Frontend(pick("frontend", f.Frontend, frontends[:])), Pointer: Pointer(pick("pointer", f.Pointer, pointers[:]))}
 	if f.History < 0 || f.History > MaxHistory {
 		refuse("history", "%d is not from 0 to %d", f.History, MaxHistory)
 	}

@@ -48,7 +48,8 @@ To the client:
   and the rows that wrap. `Update.Parse` reads one into an update a receiver
   keeps, allocating nothing, and `Update.Apply` brings a client's copy up to
   date.
-- `Rows`: the answer to a `History`.
+- `Rows`: the answer to a `History`, with the `Lines` the core had sent to
+  history as it numbered them, which places them while output flows.
 - `Title`, `Sessions`, `Exited`, `Error`.
 
 ## A session's flow

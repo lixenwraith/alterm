@@ -17,7 +17,7 @@ import (
 )
 
 // Version is the protocol's, which a Hello carries: the two ends must agree
-const Version = 1
+const Version = 2
 
 // MaxFrame bounds a frame's type and payload, so no peer can ask for more memory
 const MaxFrame = 16 << 20
@@ -123,10 +123,12 @@ type Update struct {
 }
 
 // Rows is N rows from Row on, Cols cells each, with those that wrap: History's
-// answer. Cells holds them for a sender, and Copy hands them to a receiver.
+// answer, numbered as the core numbered them with Lines sent to history. Cells
+// holds them for a sender, and Copy hands them to a receiver.
 type Rows struct {
 	Session   uint32
 	Row, Cols int
+	Lines     uint64
 	Wraps     []uint64
 	Cells     []core.Cell
 	cells     []byte
@@ -503,11 +505,12 @@ func (m *Update) Apply(screen []core.Cell) {
 }
 
 func (m *Rows) put(b []byte) []byte {
-	return append(words(u16(i32(u32(b, m.Session), m.Row), m.Cols), m.Wraps), cellBytes(m.Cells)...)
+	b = binary.LittleEndian.AppendUint64(u16(i32(u32(b, m.Session), m.Row), m.Cols), m.Lines)
+	return append(words(b, m.Wraps), cellBytes(m.Cells)...)
 }
 
 func (m *Rows) get(d *dec) {
-	m.Session, m.Row, m.Cols, m.Wraps = d.u32(), d.i32(), d.u16(), d.words(m.Wraps)
+	m.Session, m.Row, m.Cols, m.Lines, m.Wraps = d.u32(), d.i32(), d.u16(), d.u64(), d.words(m.Wraps)
 	if m.cells = d.take(len(d.p)); m.Cols < 1 || len(m.cells)%(m.Cols*cellSize) != 0 {
 		d.err = ErrPayload
 	}
