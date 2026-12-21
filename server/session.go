@@ -131,25 +131,20 @@ func (s *server) open(a *wire.Attach) (*session, error) {
 	return ss, nil
 }
 
-func (ss *session) size() (cols, rows int) {
-	ss.mu.Lock()
-	defer ss.mu.Unlock()
-	return int(ss.state.Cols), int(ss.state.Rows)
-}
-
-// join attaches c, at its size, owed every row; the client that made the
-// session is its typist
-func (ss *session) join(c *conn, cols, rows int, made bool) *view {
+// join attaches c, at its size, owed every row, and returns the session's size;
+// the client that made the session is its typist
+func (ss *session) join(c *conn, cols, rows int, made bool) (*view, int, int) {
 	v := &view{c: c, ss: ss}
 	v.cols, v.rows = clamp(cols, rows)
 	ss.mu.Lock()
 	v.dirty = all(nil, int(ss.state.Rows))
 	ss.views = append(ss.views, v)
+	cols, rows = int(ss.state.Cols), int(ss.state.Rows)
 	ss.mu.Unlock()
 	if made {
 		ss.typist.Store(v)
 	}
-	return v
+	return v, cols, rows
 }
 
 // drop takes v off the session, which goes on at its size

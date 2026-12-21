@@ -412,9 +412,10 @@ func (c *conn) attach(a *wire.Attach) {
 		c.refuse("no session %s", a.Session)
 		return
 	}
-	cols, rows := ss.size()
+	// The view is the session's, marked and counted, before the client hears of
+	// it, and its writer's after: its every row then follows the Attached
+	v, cols, rows := ss.join(c, a.Cols, a.Rows, made)
 	c.send(&wire.Attached{Session: ss.id, Cols: cols, Rows: rows})
-	v := ss.join(c, a.Cols, a.Rows, made)
 	c.mu.Lock()
 	old := c.views[ss.id]
 	c.views[ss.id] = v
