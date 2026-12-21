@@ -77,18 +77,16 @@ func Run(open func() (terminal.Terminal, error), cfg config.Config, ask Ask) err
 	return c.run(r)
 }
 
-// session is a session a client shows, as its last update left it, and its
-// view scrolled back: by back lines, through the history it keeps meanwhile
+// session is a session a client shows, as its last update left it, and the
+// history its view asks for scrolled back
 type session struct {
 	id      uint32
 	screen  view.Screen
 	title   string
-	bell    bool   // its program rang while another session was shown
-	seq     uint32 // the last update applied
-	owes    bool   // which is not acknowledged yet
-	applied bool   // one was
-	back    int
-	hist    view.History
+	bell    bool      // its program rang while another session was shown
+	seq     uint32    // the last update applied
+	owes    bool      // which is not acknowledged yet
+	applied bool      // one was
 	asking  bool      // a History is out
 	asked   bool      // and no other goes until s changes or an answer brings lines
 	since   time.Time // when it went
@@ -122,11 +120,10 @@ type client struct {
 
 	// The pointer: the window's selections and title, none nested; whether
 	// alterm takes the pointer, in the window or nested as the settings ask; the
-	// reports the program shown asks for; the cells selected, whose a button
-	// held is, the last press and a drag held at an edge
+	// cells selected, whose a button held is, the last press and a drag held at
+	// an edge
 	desktop  Desktop
 	pointing bool
-	asks     terminal.MouseMode
 	named    string // the window's title, as set last
 	sel      *selection
 	grab     int
@@ -249,18 +246,18 @@ func (c *client) draw() {
 		return
 	}
 	s := c.shown()
-	if c.term.Waits() || s != nil && (s.back > 0 || c.sel != nil) && c.waits(s) {
+	if c.term.Waits() || s != nil && (s.screen.Back > 0 || c.sel != nil) && c.waits(s) {
 		c.retry.Reset(retryAfter)
 		return
 	}
 	f := &c.frame
 	f.Tabs, f.Current, f.Screen, f.Prefix, f.Message, f.List = f.Tabs[:0], c.current, nil, "", c.message, nil
-	f.History, f.Back, f.Selected = nil, 0, nil
+	f.Selected = nil
 	for _, s := range c.sessions {
 		f.Tabs = append(f.Tabs, view.Tab{ID: s.id, Title: s.title, Bell: s.bell})
 	}
 	if s != nil {
-		f.Screen, f.History, f.Back = &s.screen, &s.hist, s.back
+		f.Screen = &s.screen
 		if c.sel != nil && c.sel.some {
 			f.Selected = &c.sel.cells
 		}
@@ -390,18 +387,16 @@ const keyReleases = 1 << 1
 // alterm takes it; else the terminal's own selection and wheel are left to it.
 // Releases are asked of whatever source it has.
 func (c *client) follow() {
-	release := false
-	c.asks = terminal.MouseModeNone
+	mode, release := terminal.MouseModeNone, false
 	if s := c.shown(); s != nil {
 		for _, p := range pointerModes {
 			if s.screen.State.Modes&p.mode != 0 {
-				c.asks = p.mouse
+				mode = p.mouse
 				break
 			}
 		}
 		release = s.screen.State.Keys&keyReleases != 0
 	}
-	mode := c.asks
 	if c.pointing {
 		mode |= terminal.MouseModeClick | terminal.MouseModeDrag
 	}
@@ -475,8 +470,10 @@ func (c *client) update(m wire.Message) error {
 	if len(s.screen.Wraps) != len(u.Wraps) {
 		s.screen.Wraps = make([]uint64, len(u.Wraps))
 	}
-	copy(s.screen.Wraps, u.Wraps)
-	if s.back > 0 || c.sel != nil || len(s.hist.Rows) > 0 {
+	for i, w := range u.Wraps { // a word or two, which a call to copy costs more than
+		s.screen.Wraps[i] = w
+	}
+	if s.screen.Back > 0 || c.sel != nil || len(s.screen.History.Rows) > 0 {
 		c.arrived(s, cols, modes, lines, u.Dirty)
 	}
 	switch {
@@ -593,7 +590,7 @@ var commands = [config.Commands]struct {
 	config.CommandLineUp:       {func(c *client, s *session) { c.scroll(s, 1) }, true},
 	config.CommandLineDown:     {func(c *client, s *session) { c.scroll(s, -1) }, true},
 	config.CommandTop:          {func(c *client, s *session) { c.scroll(s, held(s)) }, true},
-	config.CommandLive:         {func(c *client, s *session) { c.scroll(s, -s.back) }, true},
+	config.CommandLive:         {func(c *client, s *session) { c.scroll(s, -s.screen.Back) }, true},
 	config.CommandCopy:         {run: func(c *client, _ *session) { c.copied() }},
 	config.CommandPaste:        {run: func(c *client, _ *session) { c.pasted(Clipboard) }},
 	config.CommandPastePrimary: {run: func(c *client, _ *session) { c.pasted(Primary) }},
@@ -686,7 +683,7 @@ func (c *client) choose(ev terminal.Event) {
 func (c *client) input(ev terminal.Event) error {
 	if s := c.shown(); s != nil && c.list == nil {
 		if ev.Type == terminal.EventPaste || ev.Type == terminal.EventKey && ev.Action == terminal.KeyPress {
-			c.scroll(s, -s.back)
+			c.scroll(s, -s.screen.Back)
 		}
 		c.put(&wire.Input{Session: s.id, Event: ev})
 	}

@@ -25,7 +25,8 @@ lays out its frames and `config` reads its settings.
   behind a slow terminal the server gathers what changes, and the terminal is
   sent fewer frames, each whole.
 - `view` keeps the frame and copies into it the rows an update marks alone; a
-  scroll, another session shown, a new size or a list draws it whole.
+  scroll, another session shown, a new size or a list draws it whole. The strip
+  is drawn only when what it shows changes.
 - The terminal reports the pointer only while the shown program's modes ask,
   so its own selection and wheel work otherwise, and key releases while its
   key flags do; a key the client takes keeps its repeats and release from the
@@ -91,17 +92,18 @@ frame over 20,000:
 ```
                                   ns/op              instructions
                               before    after       before    after
-one row                          379      391         3956     4041
-every row                      12360    12390        53832    53853
-one row, every row composed     4305     4388        29387    29345
-one row, a selection               -      516            -     6585
-one row, scrolled back             -     4375            -    32340
+one row                          390      330         3955     3021
+every row                      12390    12510        53831    52836
+one row, every row composed     4285     4187        29386    28328
+one row, a selection               -      458            -     5575
+one row, scrolled back             -     4236            -    30467
 ```
 
-- A live frame keeps the screen's wraps for a selection's text and checks
-  that nothing is scrolled, selected or kept: 85 instructions, +3.2 % on one
-  row (p=0.000). Every row is within noise.
-- Composing every row runs 42 fewer instructions and timed 1.9 % slower
-  (p=0.048): the binary's layout, which the control cannot show.
+- Drawing the strip again took a one-row frame about 1,000 instructions; drawn
+  only when what it shows changes, the frame runs 15 % faster than before
+  history and selection (p=0.000). Every row is within noise, and composing
+  every row 2.3 % faster (p=0.000).
+- That pays for what a live frame now does beside: the screen's wraps kept for
+  a selection's text, and checks that nothing is scrolled, selected or kept.
 - A selection reverses its cells in the rows drawn; scrolled back, every row
   is composed, from history and the screen.

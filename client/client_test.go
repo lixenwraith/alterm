@@ -621,9 +621,10 @@ func BenchmarkFrame(b *testing.B) {
 				some: true, making: true}
 		}},
 		{"one row, scrolled back", 1, false, func(cl *client, s *session) {
-			s.back, s.hist.First = (h-1)/2, lines-h
+			hist := &s.screen.History
+			s.screen.Back, hist.First = (h-1)/2, lines-h
 			for range h {
-				s.hist.Rows, s.hist.Wraps = append(s.hist.Rows, make([]core.Cell, w)), append(s.hist.Wraps, false)
+				hist.Rows, hist.Wraps = append(hist.Rows, make([]core.Cell, w)), append(hist.Wraps, false)
 			}
 		}},
 	} {

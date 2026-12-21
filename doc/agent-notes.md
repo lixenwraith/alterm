@@ -66,10 +66,11 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   arrive, 50 ms at most, so a test answers each `History` before it waits for
   the `Ack`; the fuzz target zeroes each session's `since` between two draws
   to draw what it asked for and a fuzzed server never sends.
-- `BenchmarkFrame` slowed 4 % on every row when `view.Draw` grew: its live
-  loop's registers spilled. A scrolled frame and the marks of a selection are
-  functions of their own, and the client skips what a live view has none of
-  with checks inline, which held every live case within noise.
+- Every value `view.Draw` holds across its row copies is reloaded after each
+  `memmove`, so code added around them cost every-row frames up to 4 %: the
+  strip and the cursor are drawn apart, in `finish`, and the copies hold the
+  view and the frame alone. Instructions a frame under callgrind settle what
+  timings on a cloud VM leave open, a run's total over its frames.
 - Under Xvfb a test drives a client by `PostEvent` on the window's terminal,
   and a second `window.Window` pastes what it copied back through the server.
 

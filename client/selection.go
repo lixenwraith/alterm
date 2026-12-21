@@ -3,6 +3,7 @@ package client
 import (
 	"time"
 
+	"github.com/lixenwraith/alterm/core"
 	"github.com/lixenwraith/alterm/view"
 	"github.com/lixenwraith/terminal"
 )
@@ -68,7 +69,8 @@ type press struct {
 // programs reports whether ev is the shown program's: the live screen is shown,
 // its modes ask for the pointer and Shift is not held
 func (c *client) programs(s *session, ev terminal.Event) bool {
-	return s.back == 0 && c.asks != terminal.MouseModeNone && ev.Modifiers&terminal.ModShift == 0
+	asks := core.ModeMouseClick | core.ModeMouseDrag | core.ModeMouseMotion
+	return s.screen.Back == 0 && s.screen.State.Modes&asks != 0 && ev.Modifiers&terminal.ModShift == 0
 }
 
 // point does what the pointer alterm takes asks: the wheel scrolls history, the
@@ -100,7 +102,7 @@ func (c *client) spot(s *session, x, y int) view.Spot {
 	if y >= rows {
 		x, y = cols-1, rows-1
 	}
-	return view.Spot{Line: s.screen.Top() - int64(s.back) + int64(max(y, 0)), X: min(max(x, 0), cols-1)}
+	return view.Spot{Line: s.screen.Top() - int64(s.screen.Back) + int64(max(y, 0)), X: min(max(x, 0), cols-1)}
 }
 
 // begin starts a selection at the pointer's cell, by the unit its presses ask
@@ -125,7 +127,7 @@ func (c *client) extend(s *session) {
 	sel.some = sel.some || sel.extent != sel.anchor
 	c.reselect(s)
 	rows := min(int(s.screen.State.Rows), c.view.H-1)
-	if y := sel.at[1]; y <= 0 && s.back < held(s) || y >= rows && s.back > 0 {
+	if y := sel.at[1]; y <= 0 && s.screen.Back < held(s) || y >= rows && s.screen.Back > 0 {
 		c.edge.Reset(edgeEvery)
 	} else {
 		c.edge.Stop()
@@ -146,7 +148,7 @@ func (c *client) creep() {
 
 func (c *client) reselect(s *session) {
 	sel := c.sel
-	sel.cells, c.owed = view.Select(&s.screen, &s.hist, sel.anchor, sel.extent, sel.by), true
+	sel.cells, c.owed = view.Select(&s.screen, sel.anchor, sel.extent, sel.by), true
 }
 
 // made ends a drag: a press that selected nothing drops the selection, and any
@@ -156,7 +158,7 @@ func (c *client) made() {
 	sel, s := c.sel, c.shown()
 	if sel.making, sel.taking, c.owed = false, sel.some, true; !sel.some {
 		c.sel = nil
-	} else if lo, hi := c.wanted(s); missing(&s.hist, lo, hi) == 0 {
+	} else if lo, hi := c.wanted(s); missing(&s.screen.History, lo, hi) == 0 {
 		c.take(s)
 	}
 }
@@ -168,7 +170,7 @@ func (c *client) take(s *session) {
 	if sel == nil || !sel.taking {
 		return
 	}
-	sel.taking, sel.text = false, view.Text(&s.screen, &s.hist, sel.cells)
+	sel.taking, sel.text = false, view.Text(&s.screen, sel.cells)
 	if c.desktop != nil {
 		c.desktop.Copy(Primary, sel.text)
 		if sel.clip {
