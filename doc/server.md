@@ -36,8 +36,8 @@ says.
   waits in a read, and feeds the core 64 KiB at most under the session's lock.
   The core's answers and the clients' input queue for the program, past 1 MiB
   waiting dropped, and a writer sends them as the program takes them.
-- A session takes the size of the client that typed last: one that joins keeps
-  it until it types.
+- A session takes the size of the client that typed last, whose key, paste or
+  pointer reached the program: one that joins keeps it until it types.
 - Its program's end, by its exit or a `Kill`'s hang-up, is sent each client once
   the rows it is owed are, as an `Exited` with the status a shell reports.
 
@@ -67,7 +67,8 @@ names, are answered with no bytes.
 ## Input
 
 A client's events are sent through terminal's encoders as the modes the program
-set ask: keys by `AppendKey` with its cursor-key mode and key-protocol flags,
+set ask: keys, which come in full, by `AppendKey` with its cursor-key and keypad
+modes and key-protocol flags, a key those cannot say sent as nothing;
 pastes by `AppendPaste` bracketed or not, focus by `AppendFocus` with mode 1004
 alone, and pointer events by `AppendMouse`, in SGR's form with 1006, only as
 1000, 1002 or 1003 ask: presses and releases, drags, every move.

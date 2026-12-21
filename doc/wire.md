@@ -23,7 +23,7 @@ offset  size  field
 
 Every number in a payload is little-endian. Cells cross as they lie in memory,
 twelve bytes each, and their extras eight, which a `Hello` checks: it carries a
-known cell and a known extra beside the version, 3, and a peer that lays either
+known cell and a known extra beside the version, 4, and a peer that lays either
 out otherwise, or speaks another version, is refused.
 
 ## Messages
@@ -36,7 +36,9 @@ To the server:
 - `Detach`, `Kill`: leave a session, which goes on; end it.
 - `Resize`: the client's size, which the session takes once that client types.
 - `Input`: a key, a pointer event, a paste or a focus change, as an event. The
-  server sends the program its bytes as the modes that program set ask.
+  server sends the program its bytes as the modes that program set ask. A key
+  goes in full, as terminal's `Event` has it: unshifted, with Shift and in the
+  base layout, its text, every modifier, its action, and `Report`, which says so.
 - `Ack`: an update is drawn.
 - `History`: rows asked for, numbered as a core numbers them.
 - `List`: the sessions asked for.

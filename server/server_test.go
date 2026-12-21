@@ -453,12 +453,17 @@ func TestInputIsSentAsTheProgramAsks(t *testing.T) {
 		{Type: terminal.EventMouse, MouseX: 4, MouseY: 5, MouseAction: terminal.MouseActionMove},
 		{Type: terminal.EventPaste, Text: "a\nb"},
 		{Type: terminal.EventFocus, Focused: true},
+		{Type: terminal.EventKey, Key: terminal.KeyKP1, Text: "1", Report: terminal.KeyReportFull},
+		{Type: terminal.EventKey, Key: terminal.KeyRune, Rune: 'с', Shifted: 'С', Base: 'c', Modifiers: terminal.ModCtrl | terminal.ModShift, Report: terminal.KeyReportFull},
+		{Type: terminal.EventKey, Key: terminal.KeyRune, Rune: 'a', Shifted: 'A', Text: "A", Modifiers: terminal.ModShift, Report: terminal.KeyReportFull},
 		{Type: terminal.EventKey, Key: terminal.KeyEscape},
 	}
 	for _, step := range []struct{ modes, want string }{
-		{"", "\x1b[A" + "a\rb" + "\x1b"},
-		{"\x1b[?1h\x1b[?1000h\x1b[?1006h\x1b[?2004h\x1b[?1004h", "\x1bOA" + "\x1b[<0;3;4M" + "\x1b[200~a\nb\x1b[201~" + "\x1b[I" + "\x1b"},
-		{"\x1b[>1u", "\x1b[A" + "\x1b[<0;3;4M" + "\x1b[200~a\nb\x1b[201~" + "\x1b[I" + "\x1b[27u"}, // the protocol's cursor keys are CSI
+		{"", "\x1b[A" + "a\rb" + "1\x03A" + "\x1b"},
+		{"\x1b[?1h\x1b=\x1b[?1000h\x1b[?1006h\x1b[?2004h\x1b[?1004h", "\x1bOA" + "\x1b[<0;3;4M" + "\x1b[200~a\nb\x1b[201~" + "\x1b[I" + "\x1bOq\x03A" + "\x1b"},
+		{"\x1b[>1u", "\x1b[A" + "\x1b[<0;3;4M" + "\x1b[200~a\nb\x1b[201~" + "\x1b[I" + "1\x1b[1089;6uA" + "\x1b[27u"}, // the protocol's cursor keys are CSI
+		{"\x1b[=31u", "\x1b[A" + "\x1b[<0;3;4M" + "\x1b[200~a\nb\x1b[201~" + "\x1b[I" +
+			"\x1b[57400;;49u\x1b[1089:1057:99;6u\x1b[97:65;2;65u" + "\x1b[27u"},
 	} {
 		f.mu.Lock()
 		f.in = nil
@@ -473,7 +478,8 @@ func TestInputIsSentAsTheProgramAsks(t *testing.T) {
 	}
 }
 
-// A session takes the size of the client that typed last
+// A session takes the size of the client that typed last, and a key no program
+// reads types nothing
 func TestASessionTakesTheSizeOfTheClientThatTypedLast(t *testing.T) {
 	start, programs := fakes(1)
 	path := serve(t, config.Default(), start)
@@ -483,6 +489,10 @@ func TestASessionTakesTheSizeOfTheClientThatTypedLast(t *testing.T) {
 	b.send(&wire.Attach{Session: id, Cols: 100, Rows: 30})
 	if m := b.until("an Attached", func(m wire.Message) bool { _, ok := m.(*wire.Attached); return ok }).(*wire.Attached); m.Cols != 80 || m.Rows != 24 {
 		t.Errorf("a client joining at 100x30 finds the session %dx%d", m.Cols, m.Rows)
+	}
+	b.send(key(id, terminal.KeyLeftShift, 0))
+	if l := b.list(); l[0].Cols != 80 || l[0].Rows != 24 {
+		t.Errorf("a modifier alone resizes the session to %dx%d", l[0].Cols, l[0].Rows)
 	}
 	b.send(key(id, terminal.KeyRune, 'x'))
 	b.until("the session at 100x30", func(wire.Message) bool { return b.states[id].Cols == 100 && b.states[id].Rows == 30 })
@@ -707,6 +717,7 @@ func FuzzAnyBytesFromAClient(f *testing.F) {
 	}
 	in := func(ev terminal.Event) *wire.Input { return &wire.Input{Session: 1, Event: ev} }
 	f.Add(frames(&wire.Hello{}, &wire.Attach{Cols: 20, Rows: 5}, in(terminal.Event{Type: terminal.EventKey, Key: terminal.KeyUp}),
+		in(terminal.Event{Type: terminal.EventKey, Key: terminal.KeyRune, Rune: 'a', Shifted: 'A', Text: "A", Modifiers: terminal.ModShift, Report: terminal.KeyReportFull}),
 		in(terminal.Event{Type: terminal.EventPaste, Text: "ls\n"}), in(terminal.Event{Type: terminal.EventMouse, MouseBtn: terminal.MouseBtnLeft}),
 		in(terminal.Event{Type: terminal.EventFocus}), &wire.Resize{Session: 1, Cols: 30, Rows: 9}, &wire.Ack{Session: 1, Seq: 1},
 		&wire.History{Session: 1, Row: -3, N: 9}, &wire.List{}, &wire.Fetch{Session: 1, Kind: wire.FetchLink, N: 1},

@@ -204,20 +204,15 @@ var pointerModes = [...]core.Mode{
 }
 
 // input sends the program an event of v's client as the modes it set ask,
-// encoded in enc's storage, which it returns. A client that types gives the
-// session its size first.
+// encoded in enc's storage, which it returns. A client whose key, paste or
+// pointer reaches the program types, and gives the session its size first.
 func (ss *session) input(v *view, ev *terminal.Event, enc []byte) []byte {
-	if ev.Type != terminal.EventFocus && ss.typist.Load() != v {
-		ss.mu.Lock()
-		ss.typist.Store(v)
-		ss.fit(v)
-		ss.mu.Unlock()
-	}
 	m := ss.modes.Load()
 	modes, keys := core.Mode(m), uint8(m>>32)
 	switch ev.Type {
 	case terminal.EventKey:
-		enc = terminal.AppendKey(enc, *ev, terminal.KeyModes{AppCursor: modes&core.ModeAppCursor != 0, Protocol: keys})
+		enc = terminal.AppendKey(enc, *ev, terminal.KeyModes{AppCursor: modes&core.ModeAppCursor != 0,
+			AppKeypad: modes&core.ModeAppKeypad != 0, Protocol: keys})
 	case terminal.EventMouse:
 		if int(ev.MouseAction) < len(pointerModes) && modes&pointerModes[ev.MouseAction] != 0 {
 			how := terminal.MouseEncodingX10
@@ -234,6 +229,12 @@ func (ss *session) input(v *view, ev *terminal.Event, enc []byte) []byte {
 		}
 	}
 	if len(enc) > 0 {
+		if ev.Type != terminal.EventFocus && ss.typist.Load() != v {
+			ss.mu.Lock()
+			ss.typist.Store(v)
+			ss.fit(v)
+			ss.mu.Unlock()
+		}
 		ss.queue(enc)
 	}
 	if cap(enc) > readSize {
