@@ -222,14 +222,17 @@ type conn struct {
 	views map[uint32]*view // the sessions attached, by number
 
 	// The reader's: the frames read and the most of them held at once, an
-	// answer, an event encoded, history's rows
-	buf   []byte
-	most  int
-	ans   []byte
-	enc   []byte
-	cells []core.Cell
-	wraps []uint64
-	out   []byte // the writer's
+	// answer, an event encoded, history's rows and their extras, a fetch's bytes
+	buf    []byte
+	most   int
+	ans    []byte
+	enc    []byte
+	cells  []core.Cell
+	wraps  []uint64
+	planes []uint64
+	extras []core.Extra
+	data   []byte
+	out    []byte // the writer's
 }
 
 // serveConn serves a client until it leaves, and returns its connection, nil
@@ -383,11 +386,21 @@ func (c *conn) handle(kind wire.Type, payload []byte, hello *bool) bool {
 		}
 	case *wire.History:
 		if ss := c.s.session(m.Session); ss != nil {
-			r := ss.history(m, c.cells, c.wraps)
+			r := ss.history(m, c.cells, c.wraps, c.planes, c.extras)
 			c.send(r)
-			if c.cells, c.wraps = r.Cells, r.Wraps; cap(c.cells) > readSize {
-				c.cells = nil
+			if c.cells, c.wraps, c.planes, c.extras = r.Cells, r.Wraps, r.Planes, r.Extras; cap(c.cells) > readSize {
+				c.cells, c.extras = nil, nil
 			}
+		} else {
+			c.refuse("no session %s", m.Session)
+		}
+	case *wire.Fetch:
+		if ss := c.s.session(m.Session); ss != nil {
+			var f *wire.Fetched
+			if f, c.data = ss.fetch(m, c.data); cap(c.data) > readSize {
+				c.data = nil
+			}
+			c.send(f)
 		} else {
 			c.refuse("no session %s", m.Session)
 		}

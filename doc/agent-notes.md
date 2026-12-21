@@ -15,6 +15,12 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   terminal's own line discipline makes each LF a CR LF; `wait-for` says the
   bytes are in; its capture gives a line-drawing rune as the byte sent; and it
   reports the cursor one past a full row.
+- `testing.AllocsPerRun` divides with integers: a few allocations in many runs
+  read as none, so a leak a warm core grows slowly is found by testing its
+  bound, not its allocations.
+- A wide rune's padding, an erased cell where a row that wraps ends, reads as
+  any erased cell from cells alone: a core needs its own bit, and a property
+  read from outside compares the runes written, not the erased cells.
 - Whether a case or a property holds anything is read from mutants: replace one
   snippet of a file of `core/vt`, run `go test ./core/vt`, and a mutant that
   passes names the case to add, or code that does nothing. Keep the file's copy
@@ -29,6 +35,12 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   backspace at a row's start up a wrapped row; homes DECSTBM to the screen's
   top in origin mode; pushes the screen into history on ED 2 and RIS. Its
   capture skips a wide rune's padding, as `text` skips a spacer.
+- tmux 3.4 moves its cursor down as it reads DECRQSS, answering nothing. On a
+  resize it eats the rows below the cursor, even ones of text, before it
+  reflows; it can leave the cursor's line in history; and leaving the
+  alternate screen it puts a cursor back at a full row's end with no wrap
+  pending. `resize-window` takes effect before tmux's next command, and a
+  pane's history is the `history-limit` set when the pane was made.
 - The fuzzer counts no execution while it minimizes a new input, up to a minute
   each: `-fuzzminimizetime=5s` shows the true rate. A hang stalls the count for
   good, and a fuzz target that runs `Check` on a goroutine and panics after a

@@ -29,8 +29,10 @@ func TestTheCasesAreWhatTmuxShows(t *testing.T) {
 	}
 	defer exec.Command(tmux, "-S", filepath.Join(dir, "s"), "kill-server").Run()
 	// A session open to the end: tmux leaves with its last one, and a case's
-	// session started as it leaves finds no server
+	// session started as it leaves finds no server. Its panes keep the history
+	// the cases' cores keep.
 	run("new-session", "-d", "-s", "kept", "sleep 600")
+	run("set", "-g", "history-limit", "8")
 	for i, c := range cases {
 		if c.apart != "" {
 			continue
@@ -39,13 +41,25 @@ func TestTheCasesAreWhatTmuxShows(t *testing.T) {
 		if cols == 0 {
 			cols, rows = 10, 4
 		}
-		in, name := filepath.Join(dir, fmt.Sprint("in", i)), fmt.Sprint("c", i)
+		in, then, name := filepath.Join(dir, fmt.Sprint("in", i)), filepath.Join(dir, fmt.Sprint("then", i)), fmt.Sprint("c", i)
 		if err := os.WriteFile(in, []byte(c.in), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		// The bytes as written: no line feed made a carriage return and line feed
-		script := fmt.Sprintf("stty raw -echo; cat %s; %s -S %s wait-for -S %s; sleep 600", in, tmux, filepath.Join(dir, "s"), name)
+		if err := os.WriteFile(then, []byte(c.then), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		// The bytes as written: no line feed made a carriage return and line
+		// feed. A case that resizes is resized once they are in, then fed the rest.
+		wait := fmt.Sprintf("%s -S %s wait-for", tmux, filepath.Join(dir, "s"))
+		script := fmt.Sprintf("stty raw -echo; cat %s; %s -S %s; %s %s-resized; cat %s; %s -S %s; sleep 600",
+			in, wait, name, wait, name, then, wait, name)
 		run("new-session", "-d", "-s", name, "-x", fmt.Sprint(cols), "-y", fmt.Sprint(rows), script)
+		run("wait-for", name)
+		if c.resize[0] > 0 {
+			cols = c.resize[0]
+			run("resize-window", "-t", name, "-x", fmt.Sprint(c.resize[0]), "-y", fmt.Sprint(c.resize[1]))
+		}
+		run("wait-for", "-S", name+"-resized")
 		run("wait-for", name)
 		got := strings.Split(run("capture-pane", "-p", "-t", name), "\n")
 		for len(got) > 0 && got[len(got)-1] == "" {

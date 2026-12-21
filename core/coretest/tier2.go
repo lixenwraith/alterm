@@ -1,0 +1,334 @@
+package coretest
+
+import (
+	"encoding/base64"
+	"fmt"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/lixenwraith/alterm/core"
+	"github.com/lixenwraith/color"
+	"github.com/lixenwraith/terminal"
+)
+
+// Tier 2's cases: the reports and strings a program asks for or sets, the
+// extras a cell holds in the plane beside it, history erased, the key
+// protocol's flags by screen, and a screen reflowed as its width changes
+func init() { cases = append(cases, tier2Cases...) }
+
+// answered checks the answers against a pattern
+func answered(pattern string) func(*testing.T, core.Core) {
+	re := regexp.MustCompile(pattern)
+	return func(t *testing.T, k core.Core) {
+		if got := k.Replies(nil); !re.Match(got) {
+			t.Errorf("the answers are %q, want %s", got, pattern)
+		}
+	}
+}
+
+// replied checks the answers are want, where a check stands in for the case's
+func replied(want string) func(*testing.T, core.Core) {
+	return func(t *testing.T, k core.Core) {
+		if got := string(k.Replies(nil)); got != want {
+			t.Errorf("the answers are %q, want %q", got, want)
+		}
+	}
+}
+
+// rgb is a color as OSC 4, 10 and 11 answer it
+func rgb(c color.RGB) string {
+	return fmt.Sprintf("rgb:%02x%02x/%02x%02x/%02x%02x", c.R, c.R, c.G, c.G, c.B, c.B)
+}
+
+// extras is row y's extras
+func extras(k core.Core, y int) []core.Extra {
+	row := make([]core.Extra, k.State().Cols)
+	k.Extras(row, y, 1)
+	return row
+}
+
+// linked checks the links along row y: in want, a dot a cell of no link and a
+// letter one of the link of that letter, the letters' URIs in uris in order of
+// the letters
+func linked(y int, want string, uris ...string) func(*testing.T, core.Core) {
+	return func(t *testing.T, k core.Core) {
+		row, seen := extras(k, y), map[byte]uint32{}
+		for x := range len(want) {
+			n := row[x].Link
+			switch l := want[x]; {
+			case l == '.' && n != 0:
+				t.Errorf("the cell at %d, %d is of link %d, want none", x, y, n)
+			case l == '.':
+			case n == 0:
+				t.Errorf("the cell at %d, %d is of no link, want link %c", x, y, l)
+			case seen[l] == 0:
+				for o, m := range seen {
+					if m == n {
+						t.Errorf("the cell at %d, %d is of link %c's number, want link %c's", x, y, o, l)
+					}
+				}
+				seen[l] = n
+				if got, want := string(k.Link(nil, n)), uris[l-'a']; got != want {
+					t.Errorf("link %c, %d, is %q, want %q", l, n, got, want)
+				}
+			case seen[l] != n:
+				t.Errorf("the cell at %d, %d is of link %d, want link %c's %d", x, y, n, l, seen[l])
+			}
+		}
+	}
+}
+
+// unders checks the underline's colors along the top row, their links aside
+func unders(want ...core.Extra) func(*testing.T, core.Core) {
+	return func(t *testing.T, k core.Core) {
+		for x, w := range want {
+			if e := extras(k, 0)[x]; e.Under != w.Under || e.Kind != w.Kind {
+				t.Errorf("the cell at %d, 0 has the underline color %+v, want %+v", x, e, w)
+			}
+		}
+	}
+}
+
+// selected checks a selection's text and the selections set so far when it was put
+func selected(sel int, want string, at uint32) func(*testing.T, core.Core) {
+	return func(t *testing.T, k core.Core) {
+		if got, set := k.Clipboard(nil, sel); string(got) != want || set != at {
+			t.Errorf("selection %d holds %q, put at %d; want %q at %d", sel, got, set, want, at)
+		}
+	}
+}
+
+// reflowed checks history's lines and the screen's rows, read from row -lines
+// down, after a resize to cols by rows: wrapping rows read as their text
+func reflowed(cols, rows, lines int, want ...string) func(*testing.T, core.Core) {
+	return func(t *testing.T, k core.Core) {
+		k.Resize(cols, rows)
+		cells := make([]core.Cell, (lines+rows)*cols)
+		k.Rows(cells, -lines, lines+rows)
+		if got := text(cells, cols); !equalRows(got, want) {
+			t.Errorf("at %d by %d history and the screen read\n%s\nwant\n%s", cols, rows, show(got), show(want))
+		}
+	}
+}
+
+// ownColor is the terminal's own color of OSC 10 (256) or 11 (257) as terminal draws it
+func ownColor(i int) color.RGB {
+	fg, bg := terminal.CellColors(core.Cell{Attrs: terminal.AttrFgDefault | terminal.AttrBgDefault})
+	if i == 256 {
+		return fg
+	}
+	return bg
+}
+
+var tier2Cases = []kase{
+	// Reports
+	{name: "a mode is reported on, off or as one a core does not take", tier: Tier2,
+		in:      "\x1b[?1h\x1b[?1$p\x1b[?25$p\x1b[?7l\x1b[?7$p\x1b[?2026$p\x1b[?1049$p\x1b[?1048$p\x1b[?9$p\x1b[4h\x1b[4$p\x1b[20$p",
+		replies: "\x1b[?1;1$y\x1b[?25;1$y\x1b[?7;2$y\x1b[?2026;2$y\x1b[?1049;2$y\x1b[?1048;0$y\x1b[?9;0$y\x1b[4;1$y\x1b[20;0$y"},
+	{name: "a setting is reported: the pen, the margins and the cursor's shape, and one a core does not have", tier: Tier2,
+		in: "\x1b[1;4:3;9;38;5;196;48;2;1;2;3;58;5;7m\x1bP$qm\x1b\\\x1b[0;2;94;101m\x1bP$qm\x1b\\\x1b[m\x1bP$qm\x1b\\" +
+			"\x1b[2;3r\x1bP$qr\x1b\\\x1b[5 q\x1bP$q q\x1b\\\x1bP$qx\x1b\\",
+		replies: "\x1bP1$r0;1;4:3;9;38;5;196;48;2;1;2;3;58;5;7m\x1b\\\x1bP1$r0;2;94;101m\x1b\\\x1bP1$r0m\x1b\\" +
+			"\x1bP1$r2;3r\x1b\\\x1bP1$r5 q\x1b\\\x1bP0$r\x1b\\", apart: "tmux moves its cursor down as it reads DECRQSS"},
+	{name: "a DCS longer than a core keeps is read to its end and not answered", tier: Tier2,
+		in: "\x1bP$qm" + strings.Repeat("x", 80) + "\x1b\\a", screen: []string{"a"}, cursor: [2]int{1, 0},
+		apart: "tmux moves its cursor down as it reads DECRQSS"},
+	{name: "the terminal names itself and its version, and answers device attributes as a VT220 of it", tier: Tier2,
+		in:    "\x1b[>q\x1b[>0q\x1b[>c\x1b[>0c\x1b[>1c\x1b[>1q",
+		check: answered(`^(\x1bP>\|alterm( \d+\.\d+\.\d+)?\x1b\\){2}(\x1b\[>1;\d+;0c){2}$`)},
+
+	// Colors
+	{name: "a color of the palette or the terminal's own is set, asked for and reset", tier: Tier2,
+		in: "\x1b]4;1;rgb:12/34/56;2;#abcdef\a\x1b]4;1;?;2;?\a\x1b]10;rgb:f/8/0\x1b\\\x1b]10;?\x1b\\\x1b]11;#102030\a\x1b]11;?\a" +
+			"\x1b]104;1\a\x1b]4;1;?\a\x1b]110\a\x1b]10;?;?\a\x1b]111\a\x1b]4;2;?\a\x1b]104\a\x1b]4;2;?\a",
+		check: all(replied("\x1b]4;1;rgb:1212/3434/5656\a\x1b]4;2;rgb:abab/cdcd/efef\a\x1b]10;rgb:ffff/8888/0000\x1b\\"+
+			"\x1b]11;rgb:1010/2020/3030\a\x1b]4;1;"+rgb(color.Xterm256(1))+"\a\x1b]10;"+rgb(ownColor(256))+"\a\x1b]11;rgb:1010/2020/3030\a"+
+			"\x1b]4;2;rgb:abab/cdcd/efef\a\x1b]4;2;"+rgb(color.Xterm256(2))+"\a"), func(t *testing.T, k core.Core) {
+			if p, n := k.Palette(nil), k.State().Colors; len(p) != 258 || slices.ContainsFunc(p, func(w uint32) bool { return w != 0 }) || n != 8 {
+				t.Errorf("after every color reset the palette is %v, colors set or reset %d times; want none, 8 times", p, n)
+			}
+		})},
+	{name: "a full reset puts the terminal's own colors back", tier: Tier2, in: "\x1b]4;1;#102030\a\x1bc\x1b]4;1;?\a",
+		replies: "\x1b]4;1;" + rgb(color.Xterm256(1)) + "\a"},
+	{name: "a color unset is answered as the terminal's own, xterm's palette and terminal's colors", tier: Tier2,
+		in:      "\x1b]4;196;?;255;?\x1b\\\x1b]11;?\a",
+		replies: "\x1b]4;196;rgb:ffff/0000/0000\x1b\\\x1b]4;255;rgb:eeee/eeee/eeee\x1b\\\x1b]11;" + rgb(ownColor(257)) + "\a"},
+	{name: "a color is read in each of the forms programs send it", tier: Tier2,
+		in: "\x1b]4;0;rgb:f/80/abc;1;rgb:8000/1/00;2;#123;3;#abcdef;4;#abcabcabc;5;#AbCdAbCdAbCd\a", check: func(t *testing.T, k core.Core) {
+			want := []uint32{0xff80ab, 0x801100, 0x102030, 0xabcdef, 0xababab, 0xababab}
+			for i, w := range want {
+				if got := k.Palette(nil)[i]; got != 1<<24|w {
+					t.Errorf("palette color %d is %#x, want %#x", i, got, 1<<24|w)
+				}
+			}
+		}},
+	{name: "a palette index past 255 and a color no form names set nothing", tier: Tier2,
+		in:    "\x1b]4;256;#fff;1;red;2;rgb:1/2;3;#12345;4;?x;0012;#fff;5;rgb:12345/0/0;6;rgb:1/2/3/4\a\x1b]10;#fffff\a\x1b]11;\a",
+		check: all(replied(""), state(core.State{}, func(s *core.State) { *s = core.State{Colors: s.Colors} }))},
+
+	// Selections
+	{name: "a selection is set: the clipboard by c or none named, the primary by p or s", tier: Tier2,
+		in: "\x1b]52;c;aGVsbG8=\a\x1b]52;p;d29ybGQ\a\x1b]52;;Ym90aA==\x1b\\\x1b]52;s;c2VsZWN0\a\x1b]52;cp;dHdv\a\x1b]52;q0;eA==\a",
+		check: all(selected(core.SelClipboard, "two", 5), selected(core.SelPrimary, "two", 5),
+			state(core.State{Copies: 5}, func(s *core.State) { *s = core.State{Copies: s.Copies} }))},
+	{name: "a selection is set by an OSC of 1 MiB at most, and one longer sets nothing", tier: Tier2,
+		check: func(t *testing.T, k core.Core) {
+			text := strings.Repeat("0123456789abcdef", 300<<10/16)
+			k.Feed([]byte("\x1b]52;c;" + base64.StdEncoding.EncodeToString([]byte(text)) + "\a"))
+			k.Feed([]byte("\x1b]52;c;" + strings.Repeat("eHl6", 1<<20/4) + "\a"))
+			if got, at := k.Clipboard(nil, core.SelClipboard); string(got) != text || at != 1 || k.State().Copies != 1 {
+				t.Errorf("the clipboard holds %d bytes put at %d, %d set in all; want %d at 1, once", len(got), at, k.State().Copies, len(text))
+			}
+		}},
+	{name: "a question for a selection is never answered, and data that is no base64 empties one", tier: Tier2,
+		in:    "\x1b]52;c;aGVsbG8=\a\x1b]52;c;?\a\x1b]52;p;?\x1b\\\x1b]52;p;aGk=\a\x1b]52;p;aGVsbG8!\a",
+		check: all(replied(""), selected(core.SelClipboard, "hello", 1), selected(core.SelPrimary, "", 3))},
+
+	// Links and underline colors
+	{name: "a link covers the cells written while it is open", tier: Tier2,
+		in:     "a\x1b]8;;http://a.example/x\x1b\\bc\x1b]8;;\x1b\\d\x1b]8;id=k;file:///etc\aé漢\x1b]8;;\ae",
+		screen: []string{"abcdé漢e"}, cursor: [2]int{8, 0}, check: linked(0, ".aa.bbb.", "http://a.example/x", "file:///etc")},
+	{name: "an id given again with its URI names the same link, and a URI alone a new one", tier: Tier2,
+		in:     "\x1b]8;id=1;u\ax\x1b]8;;\ay\x1b]8;id=1;u\az\x1b]8;;u\aa\x1b]8;;u\ab\x1b]8;id=2;u\ac\x1b]8;id=1;v\ad\x1b]8;;\a",
+		screen: []string{"xyzabcd"}, cursor: [2]int{7, 0}, check: linked(0, "a.abcde", "u", "u", "u", "u", "v")},
+	{name: "an OSC 8 opens no link past its bounds: a URI past 2,048 bytes, or one cut where the string passes 4,096", tier: Tier2,
+		check: func(t *testing.T, k core.Core) {
+			k.Feed([]byte("\x1b]8;;" + strings.Repeat("a", 2048) + "\aw\x1b]8;;" + strings.Repeat("a", 2049) + "\ax\x1b]8;k=" +
+				strings.Repeat("p", 4000) + ";" + strings.Repeat("u", 200) + "\ay\x1b]8;;\a"))
+			linked(0, "a..", strings.Repeat("a", 2048))(t, k)
+		}},
+	{name: "a link's id past 250 bytes names no link but its own", tier: Tier2,
+		in:     "\x1b]8;id=" + strings.Repeat("i", 251) + ";u\ax\x1b]8;id=" + strings.Repeat("i", 251) + ";u\ay\x1b]8;;\a",
+		screen: []string{"xy"}, cursor: [2]int{2, 0}, check: linked(0, "ab", "u", "u")},
+	{name: "a pair a rune breaks takes its link from the half it erases", tier: Tier2,
+		in:     "\x1b]8;;u\a漢字\x1b]8;;\a\x1b[1;2Ha\x1b[1;3Hb",
+		screen: []string{" ab"}, cursor: [2]int{3, 0}, check: linked(0, "...."),
+		apart: "tmux leaves a wide rune under ASCII written over its spacer"},
+	{name: "a row a scroll brings in holds no extra, though it held a link in history", tier: Tier2,
+		in: "\x1b]8;;u\aab\x1b]8;;\a" + strings.Repeat("\r\n", 13), cursor: [2]int{0, 3}, check: func(t *testing.T, k core.Core) {
+			if p := k.Planes(nil, -8, 12); p[0] != 0 {
+				t.Errorf("rows that may hold an extra are %b, want none", p)
+			}
+		}},
+	{name: "the alternate screen cut narrower and widened again holds no link past the cut", tier: Tier2,
+		in: "\x1b[?1049h\x1b]8;;u\aabcdef漢\x1b]8;;\a", resize: [2]int{7, 4}, screen: []string{"abcdef"}, cursor: [2]int{6, 0},
+		check: all(linked(0, "aaaaaa.", "u"), reflowed(10, 4, 0, "abcdef"), linked(0, "aaaaaa....", "u")),
+		apart: "tmux keeps on the alternate screen a pair its edge splits"},
+	{name: "a link's number is never another's: numbers only go up", tier: Tier2, in: "\x1b]8;;first\ax\x1b]8;;\a",
+		screen: []string{"x"}, cursor: [2]int{1, 0}, check: func(t *testing.T, k core.Core) {
+			first, last := extras(k, 0)[0].Link, extras(k, 0)[0].Link
+			for i := range 3000 {
+				k.Feed(fmt.Appendf(nil, "\x1b]8;;u%d\a\x1b[2;1Hy\x1b]8;;\a", i))
+				if n := extras(k, 1)[0].Link; n <= last {
+					t.Fatalf("link %d is numbered %d, after %d", i, n, last)
+				} else {
+					last = n
+				}
+			}
+			if n := extras(k, 0)[0].Link; n != first {
+				t.Errorf("the first link's cell holds link %d, want %d", n, first)
+			}
+			if got := string(k.Link(nil, first)); got != "first" && got != "" {
+				t.Errorf("the first link's number names %q, want it or none", got)
+			}
+		}},
+	{name: "an underline's color is kept where the cell is underlined", tier: Tier2,
+		in:     "\x1b[58;2;1;2;3ma\x1b[4mb\x1b[59mc\x1b[58:5:9md\x1b[24me\x1b[4;58;2;4;5;6mf\x1b[0mg",
+		screen: []string{"abcdefg"}, cursor: [2]int{7, 0},
+		check: unders(core.Extra{}, core.Extra{Under: color.RGB{R: 1, G: 2, B: 3}, Kind: core.UnderRGB}, core.Extra{},
+			core.Extra{Under: color.RGB{R: 9}, Kind: core.UnderIndex}, core.Extra{},
+			core.Extra{Under: color.RGB{R: 4, G: 5, B: 6}, Kind: core.UnderRGB}, core.Extra{})},
+	{name: "rows of no link and no underline's color hold no plane, and a row erased whole none", tier: Tier2,
+		in:     "\x1b[58;5;3m\x1b[1;31mab\x1b]8;;u\a\x1b]8;;\acd\r\n\x1b]8;;u\aef\x1b]8;;\a\x1b[2K",
+		screen: []string{"abcd"}, cursor: [2]int{2, 1}, check: func(t *testing.T, k core.Core) {
+			if p := k.Planes(nil, -8, 12); p[0] != 0 {
+				t.Errorf("rows that may hold an extra are %b, want none", p)
+			}
+		}},
+	{name: "a cell's extras move with it as cells are inserted and deleted, and go as it is erased", tier: Tier2,
+		in:     "\x1b]8;;u\aabcdef\x1b]8;;\a\x1b[1;2H\x1b[2@\x1b[1;7H\x1b[P\x1b[1;4H\x1b[X",
+		screen: []string{"a   cdf"}, cursor: [2]int{3, 0}, check: linked(0, "a...aaa.", "u")},
+
+	// History, and the key protocol's flags by screen
+	{name: "history is erased by ED 3, the screen kept", tier: Tier2, in: "1\r\n2\r\n3\r\n4\r\n5\r\n6\x1b[3J",
+		screen: []string{"3", "4", "5", "6"}, cursor: [2]int{1, 3},
+		check: all(history(2), state(core.State{Lines: 2}, scrollback))},
+	{name: "each screen keeps its key protocol's flags, the alternate's anew each time it shows", tier: Tier2,
+		in:      "\x1b[>1u\x1b[?1049h\x1b[?u\x1b[>4u\x1b[?u\x1b[?1049l\x1b[?u\x1b[?1049h\x1b[?u\x1b[?1049l",
+		replies: "\x1b[?0u\x1b[?4u\x1b[?1u\x1b[?0u"},
+	{name: "answers wait to be taken up to 2 MiB, and are answered again once they are", tier: Tier2,
+		in: "\x1b[38;2;255;255;255m", check: func(t *testing.T, k core.Core) {
+			k.Feed([]byte(strings.Repeat("\x1bP$qm\x1b\\", 100000)))
+			got := k.Replies(nil)
+			if one := len("\x1bP1$r0;38;2;255;255;255m\x1b\\"); len(got) > 2<<20 || len(got) <= 2<<20-one || len(got)%one != 0 {
+				t.Errorf("100,000 questions are answered with %d bytes, want whole answers up to 2 MiB", len(got))
+			}
+			if k.Feed([]byte("\x1b[5n")); string(k.Replies(nil)) != "\x1b[0n" {
+				t.Error("a question once the answers are taken is not answered")
+			}
+		}},
+
+	// A resize that changes the width
+	{name: "a line that wraps is cut anew narrower, history taking what the screen cannot hold", tier: Tier2,
+		in: "abcdefghij12345", resize: [2]int{5, 4}, screen: []string{"fghij", "12345"}, cursor: [2]int{4, 1},
+		check: history(0, "abcde")},
+	{name: "rows that wrap are joined wider, history coming back onto the screen", tier: Tier2, cols: 5, rows: 4,
+		in: "abcdefghij12345", resize: [2]int{10, 4}, screen: []string{"abcdefghij", "12345"}, cursor: [2]int{5, 1},
+		check: history(0)},
+	{name: "history is reflowed with the screen", tier: Tier2, cols: 5, rows: 2, in: "abcdefghij\r\nx",
+		resize: [2]int{10, 2}, screen: []string{"abcdefghij", "x"}, cursor: [2]int{1, 1}, check: history(0)},
+	{name: "blank rows below the cursor stay lines of their own", tier: Tier2, in: "abcdefghij", resize: [2]int{5, 4},
+		screen: []string{"fghij"}, cursor: [2]int{4, 0}, check: history(0, "abcde")},
+	{name: "a wide rune that does not fit at a row's end goes whole to the next", tier: Tier2, in: "abcd漢字ef",
+		resize: [2]int{5, 4}, screen: []string{"f"}, cursor: [2]int{1, 0},
+		check: all(history(0, "漢字e", "abcd"), pairs(-1, "wsws."), reflowed(10, 4, 0, "abcd漢字ef"), pairs(0, "....wsws.."))},
+	{name: "the padding a wide rune leaves as it wraps joins back with no gap", tier: Tier2, cols: 5, rows: 4,
+		in: "abcd漢", resize: [2]int{10, 4}, screen: []string{"abcd漢"}, cursor: [2]int{6, 0}, check: pairs(0, "....ws")},
+	{name: "a row a line wraps again ends with no padding", tier: Tier2, cols: 5, rows: 4,
+		in: "abcd漢\x1b[1;5Hxy\x1b[1;1H\x1b[P", resize: [2]int{10, 4}, screen: []string{"bcdx y"}, cursor: [2]int{0, 0}},
+	{name: "a resize narrower and shorter takes the rows below the cursor's off, and those above to history", tier: Tier2,
+		in: "1\r\n2\r\n3\r\n4\x1b[3;1H", resize: [2]int{5, 2}, screen: []string{"2", "3"}, cursor: [2]int{0, 1},
+		check: history(0, "1")},
+	{name: "a cursor past its row's text goes to its line's end", tier: Tier2, in: "ab\x1b[1;8H", resize: [2]int{5, 4},
+		screen: []string{"ab"}, cursor: [2]int{2, 0}},
+	{name: "a cursor at its line's end stays there, its wrap pending where its row fills", tier: Tier2,
+		in: "abcdefghij", resize: [2]int{12, 4}, then: "X", screen: []string{"abcdefghijX"}, cursor: [2]int{11, 0}},
+	{name: "a cursor at the end of a row a reflow fills wraps at the next rune", tier: Tier2,
+		in: "abcdefghij", resize: [2]int{5, 4}, then: "X", screen: []string{"fghij", "X"}, cursor: [2]int{1, 1}},
+	{name: "the cursor's row stays on the screen where what follows it outgrows the screen", tier: Tier2, cols: 20, rows: 4,
+		in: "x\r\nzzzzzzzzzzzzzzzzzzzz\r\nyyyyyyyyyyyyyyyyyyyy\x1b[1;2H", resize: [2]int{5, 4},
+		screen: []string{"x", "zzzzz", "zzzzz", "zzzzz"}, cursor: [2]int{1, 0},
+		apart: "tmux leaves the cursor's line in history when what follows it outgrows the screen"},
+	{name: "the alternate screen is cut, and the main one behind it reflowed with the cursor it puts back", tier: Tier2,
+		in: "abcdefghij123\x1b[?1049h\x1b[2;1Halt0123456", resize: [2]int{5, 4}, then: "\x1b[?1049lX",
+		screen: []string{"fghij", "123X"}, cursor: [2]int{4, 1}},
+	{name: "a reflow takes a cell's extras with it", tier: Tier2, in: "ab\x1b]8;;u\acdefghij12\x1b]8;;\a345",
+		resize: [2]int{5, 4}, screen: []string{"fghij", "12345"}, cursor: [2]int{4, 1},
+		check: all(linked(-1, "..aaa", "u"), linked(0, "aaaaa", "u"), linked(1, "aa...", "u"), reflowed(20, 4, 0, "abcdefghij12345"),
+			linked(0, "..aaaaaaaaaa...", "u"))},
+	{name: "a reflow never splits a pair, and history keeps the pairs its lines left with", tier: Tier2,
+		in: "ab漢def\r\n\r\n\r\n\r\nab漢cd", screen: []string{"", "", "", "ab漢cd"}, cursor: [2]int{6, 3},
+		check: all(reflowed(3, 4, 1, "", "", "ab", "漢c", "d"), pairs(2, "ws."), reflowed(10, 4, 1, "ab漢def", "", "", "", "ab漢cd"),
+			reflowed(12, 4, 1, "ab漢def", "", "", "", "ab漢cd"), func(t *testing.T, k core.Core) {
+				if c := at(k, 11, 3); !shows(c, core.Cell{Attrs: terminal.AttrBgDefault}) {
+					t.Errorf("the last cell is %+v, want an empty one", c)
+				}
+			})},
+	{name: "a resize that changes the width numbers every row anew, and one that keeps it keeps their numbers", tier: Tier2,
+		cols: 4, rows: 2, in: "1\r\n2\r\n3\r\n4", screen: []string{"3", "4"}, cursor: [2]int{1, 1},
+		check: func(t *testing.T, k core.Core) {
+			k.Damage(nil)
+			before := k.State()
+			k.Resize(5, 2)
+			st := k.State()
+			if d, scrolled := k.Damage(nil); st.Lines < before.Lines+2+uint64(st.History) || d[0] != 0b11 || scrolled != 0 {
+				t.Errorf("a resize to 5 columns moves the lines from %d to %d with %d in history, changes rows %b and scrolls %d;"+
+					" want past %d, every row and none", before.Lines, st.Lines, st.History, d[0], scrolled, before.Lines+2)
+			}
+			if k.Resize(5, 3); k.State().Lines != st.Lines {
+				t.Errorf("a resize to 3 rows moves the lines from %d to %d", st.Lines, k.State().Lines)
+			}
+		}},
+}

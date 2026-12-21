@@ -54,6 +54,22 @@ func BenchmarkFeed(b *testing.B) {
 	}
 }
 
+// A reflow's time: a screen of 240 by 66 and a full history of 10,000 lines of
+// words, styled as ls and compilers color them, made 120 columns wide and 240
+// again, a reflow each
+func BenchmarkReflow(b *testing.B) {
+	v := New(240, 66, benchHistory)
+	for v.State().History < benchHistory {
+		v.Feed(lines(benchBytes, true, plainWords))
+	}
+	cols := 120
+	b.ReportAllocs()
+	for b.Loop() {
+		v.Resize(cols, 66)
+		cols = 360 - cols
+	}
+}
+
 var (
 	plainWords = []string{"the", "quick", "brown", "fox", "func", "return", "err", "!=", "nil", "{", "}", "if", "for",
 		"range", "INFO", "2026-12-21T08:32:20Z", "core/vt/vt.go:142:", "0x7f3a2c", "connection", "established", "--",

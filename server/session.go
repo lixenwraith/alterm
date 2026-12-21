@@ -3,6 +3,7 @@
 package server
 
 import (
+	"encoding/binary"
 	"os"
 	"slices"
 	"sync"
@@ -23,8 +24,9 @@ const (
 	sizeMax  = 1 << 11                // a screen's columns, and its rows
 )
 
-// frameCells is the cells a frame carries beside an update's marks and state
-const frameCells = (wire.MaxFrame - 1<<14) / int(unsafe.Sizeof(core.Cell{}))
+// frameCells is the cells a frame carries, each with its extras, beside an
+// update's marks and state
+const frameCells = (wire.MaxFrame - 1<<14) / int(unsafe.Sizeof(core.Cell{})+unsafe.Sizeof(core.Extra{}))
 
 // program is what a session runs: a pty.PTY, or what a test stands in for one
 type program interface {
@@ -62,8 +64,11 @@ type session struct {
 	status  int
 	dmg     []uint64
 	wraps   []uint64
+	planes  []uint64 // the rows that may hold an extra, and of them those an update sends
+	sent    []uint64
 	row     []core.Cell
-	u       wire.Update // made under the lock, its Row reading the core
+	extras  []core.Extra
+	u       wire.Update // made under the lock, its Row and Extra reading the core
 	replies []byte      // the reader's
 
 	typist atomic.Pointer[view] // the client that typed last, whose size the session takes
@@ -78,13 +83,14 @@ type session struct {
 type view struct {
 	c          *conn
 	ss         *session
-	cols, rows int      // the client's size
-	dirty      []uint64 // the rows changed since its last update, as they lie now
-	scrolled   int      // the lines scrolled since then, at most a screen
-	seq        uint32   // its last update
-	waiting    bool     // that update is not acknowledged yet
-	titles     uint32   // the session's titles as of the last it was sent
-	gone       bool     // detached
+	cols, rows int        // the client's size
+	dirty      []uint64   // the rows changed since its last update, as they lie now
+	scrolled   int        // the lines scrolled since then, at most a screen
+	seq        uint32     // its last update
+	waiting    bool       // that update is not acknowledged yet
+	state      core.State // the session's as that update had it
+	titles     uint32     // the session's titles as of the last it was sent
+	gone       bool       // detached
 }
 
 // clamp is a size a session may take: a cell each way at least, and no more
@@ -119,7 +125,7 @@ func (s *server) open(a *wire.Attach) (*session, error) {
 	}
 	ss := &session{srv: s, prog: prog, done: make(chan struct{}), core: vt.New(cols, rows, s.cfg.History),
 		inKick: make(chan struct{}, 1)}
-	ss.u.Row = ss.rowAt
+	ss.u.Row, ss.u.Extra = ss.rowAt, ss.extraAt
 	ss.collect()
 	s.mu.Lock()
 	s.last++
@@ -249,8 +255,9 @@ func (ss *session) ack(v *view, seq uint32) {
 }
 
 // history is h's rows, as many as the session holds from h.Row on and a frame
-// carries, in the storage of cells and wraps
-func (ss *session) history(h *wire.History, cells []core.Cell, wraps []uint64) *wire.Rows {
+// carries, and their extras where any may hold one, in the storage of cells,
+// wraps, planes and extras
+func (ss *session) history(h *wire.History, cells []core.Cell, wraps, planes []uint64, extras []core.Extra) *wire.Rows {
 	ss.mu.Lock()
 	defer ss.mu.Unlock()
 	cols := int(ss.state.Cols)
@@ -258,7 +265,43 @@ func (ss *session) history(h *wire.History, cells []core.Cell, wraps []uint64) *
 	n := min(max(min(h.Row+h.N, int(ss.state.Rows))-first, 0), frameCells/cols)
 	cells = slices.Grow(cells[:0], n*cols)[:n*cols]
 	ss.core.Rows(cells, first, n)
-	return &wire.Rows{Session: ss.id, Row: first, Cols: cols, Lines: ss.state.Lines, Wraps: ss.core.Wraps(wraps, first, n), Cells: cells}
+	r := &wire.Rows{Session: ss.id, Row: first, Cols: cols, Lines: ss.state.Lines, Wraps: ss.core.Wraps(wraps, first, n),
+		Cells: cells, Planes: ss.core.Planes(planes, first, n), Extras: extras[:0]}
+	if slices.ContainsFunc(r.Planes, func(w uint64) bool { return w != 0 }) {
+		r.Extras = slices.Grow(r.Extras, n*cols)[:n*cols]
+		ss.core.Extras(r.Extras, first, n)
+	} else {
+		r.Planes = r.Planes[:0]
+	}
+	return r
+}
+
+// fetchers read what a Fetch asks for of the core, by its kind: the bytes and
+// the count they were set at, in dst's storage
+var fetchers = [...]func(k core.Core, n uint32, dst []byte) ([]byte, uint32){
+	wire.FetchLink: func(k core.Core, n uint32, dst []byte) ([]byte, uint32) { return k.Link(dst, n), 0 },
+	wire.FetchSelection: func(k core.Core, n uint32, dst []byte) ([]byte, uint32) {
+		return k.Clipboard(dst, int(min(n, core.Selections)))
+	},
+	wire.FetchColors: func(k core.Core, _ uint32, dst []byte) ([]byte, uint32) {
+		for _, w := range k.Palette(make([]uint32, 0, 258)) {
+			dst = binary.LittleEndian.AppendUint32(dst, w)
+		}
+		return dst, k.State().Colors
+	},
+}
+
+// fetch answers f from the core, in dst's storage; a kind no Fetch names is
+// answered with nothing
+func (ss *session) fetch(f *wire.Fetch, dst []byte) (*wire.Fetched, []byte) {
+	ss.mu.Lock()
+	defer ss.mu.Unlock()
+	m := &wire.Fetched{Session: ss.id, Kind: f.Kind, N: f.N}
+	if int(f.Kind) < len(fetchers) && fetchers[f.Kind] != nil {
+		dst, m.Set = fetchers[f.Kind](ss.core, f.N, dst[:0])
+		m.Data = string(dst)
+	}
+	return m, dst
 }
 
 func (ss *session) entry() wire.Session {
@@ -292,19 +335,29 @@ func (ss *session) owed(v *view, dst []byte) (_ []byte, done bool) {
 	return wire.Append(dst, &wire.Exited{Session: ss.id, Status: ss.status}), true
 }
 
-// owes is whether v may be sent an update now; under the lock
+// owes is whether v may be sent an update now, of rows changed or of a state it
+// was not sent; under the lock
 func (ss *session) owes(v *view) bool {
-	return !v.waiting && !ss.held && !v.gone && v.damaged()
+	return !v.waiting && !ss.held && !v.gone && (v.damaged() || v.state != ss.state)
 }
 
 // update appends v's update: the lines scrolled and the rows marked since its
-// last, read from the core now. v is owed nothing then, and waits for its Ack.
+// last, read from the core now with the extras of those that may hold one. v
+// is owed nothing then, and waits for its Ack.
 func (ss *session) update(v *view, dst []byte) []byte {
 	v.seq++
-	v.waiting = true
-	ss.wraps = ss.core.Wraps(ss.wraps, 0, int(ss.state.Rows))
+	v.waiting, v.state = true, ss.state
+	rows := int(ss.state.Rows)
+	ss.wraps, ss.planes = ss.core.Wraps(ss.wraps, 0, rows), ss.core.Planes(ss.planes, 0, rows)
+	ss.sent = slices.Grow(ss.sent[:0], len(v.dirty))[:len(v.dirty)]
+	held := 0 // the words up to the last that marks a row: none where no row sent may hold an extra
+	for i, w := range v.dirty {
+		if ss.sent[i] = w & ss.planes[i]; ss.sent[i] != 0 {
+			held = i + 1
+		}
+	}
 	u := &ss.u
-	u.Session, u.Seq, u.Scrolled, u.State, u.Wraps, u.Dirty = ss.id, v.seq, v.scrolled, ss.state, ss.wraps, v.dirty
+	u.Session, u.Seq, u.Scrolled, u.State, u.Wraps, u.Dirty, u.Planes = ss.id, v.seq, v.scrolled, ss.state, ss.wraps, v.dirty, ss.sent[:held]
 	dst = wire.Append(dst, u)
 	clear(v.dirty)
 	v.scrolled = 0
@@ -314,6 +367,11 @@ func (ss *session) update(v *view, dst []byte) []byte {
 func (ss *session) rowAt(y int) []core.Cell {
 	ss.core.Rows(ss.row, y, 1)
 	return ss.row
+}
+
+func (ss *session) extraAt(y int) []core.Extra {
+	ss.core.Extras(ss.extras, y, 1)
+	return ss.extras
 }
 
 // read feeds the core what the program writes, a read at a time under the
@@ -355,7 +413,7 @@ func (ss *session) collect() {
 		ss.title = ss.core.Title(ss.title[:0])
 	}
 	if resized {
-		ss.row = make([]core.Cell, st.Cols)
+		ss.row, ss.extras = make([]core.Cell, st.Cols), make([]core.Extra, st.Cols)
 	}
 	ss.state = st
 	ss.modes.Store(uint64(st.Modes) | uint64(st.Keys)<<32)

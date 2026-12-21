@@ -5,11 +5,36 @@
 // the same calls through a C ABI. doc/core.md is its contract.
 package core
 
-import "github.com/lixenwraith/terminal"
+import (
+	"github.com/lixenwraith/color"
+	"github.com/lixenwraith/terminal"
+)
 
 // Cell is a screen cell, terminal's own: twelve bytes, a rune, two colors and
 // the attributes that say how to read them
 type Cell = terminal.Cell
+
+// Extra is what a cell holds past its twelve bytes, in a plane beside its row:
+// the link it is part of and its underline's color. Zero is nothing.
+type Extra struct {
+	Link  uint32    // the link's number, 0 for none: Core.Link gives its URI
+	Under color.RGB // the underline's color, as Kind reads it
+	Kind  uint8     // UnderText, UnderRGB or UnderIndex
+}
+
+// How an Extra's Under is read
+const (
+	UnderText  uint8 = iota // the underline takes the text's color
+	UnderRGB                // Under is the color
+	UnderIndex              // Under.R is a palette index
+)
+
+// The selections a program sets, as Clipboard numbers them
+const (
+	SelClipboard = iota // OSC 52's c, and its selection named by none
+	SelPrimary          // its p and s
+	Selections
+)
 
 // Core is one terminal's parser and screen, with the lines that scrolled off it.
 // Rows are numbered from the screen's top row, 0: row -1 is the newest line of
@@ -30,6 +55,17 @@ type Core interface {
 	// i>>6 for row y+i
 	Wraps(dst []uint64, y, n int) []uint64
 
+	// Planes returns, in dst's storage, a bit for each of n rows from row y on
+	// that may hold an Extra, as Wraps numbers them: a row not marked holds none
+	Planes(dst []uint64, y, n int) []uint64
+
+	// Extras copies n rows' extras from row y on into dst, State().Cols each
+	Extras(dst []Extra, y, n int)
+
+	// Link appends to dst the URI of link n, nothing where the core holds no
+	// link of that number
+	Link(dst []byte, n uint32) []byte
+
 	// Damage returns, in dst's storage, a bit for each screen row that changed
 	// since the last call, and the lines the main screen moved up into history
 	// by since then: the bits are the rows as they lie after that move
@@ -44,6 +80,15 @@ type Core interface {
 
 	// Title appends to dst the title the program set
 	Title(dst []byte) []byte
+
+	// Palette returns, in dst's storage, the colors the program set: the
+	// palette's 256, then the terminal's own foreground and background, each
+	// 1<<24 | R<<16 | G<<8 | B where it set one and 0 where it set none
+	Palette(dst []uint32) []uint32
+
+	// Clipboard appends to dst what the program last put on selection sel, and
+	// returns the State().Copies it was put there at, 0 where it put nothing
+	Clipboard(dst []byte, sel int) ([]byte, uint32)
 }
 
 // State is what a view and an input encoder read of a core beside its cells.
@@ -53,10 +98,13 @@ type State struct {
 	CursorX, CursorY int32  // within the screen
 	History          int32  // lines of history held
 	Modes            Mode   // the modes in force
-	Lines            uint64 // lines ever sent to history, held or not
-	Titles, Bells    uint32 // titles set and bells rung so far
-	Keys             uint8  // the key protocol's flags in force
-	Cursor           uint8  // the cursor's shape as DECSCUSR numbers it, 0 the terminal's own
+	Lines            uint64 // the screen's top row's line number: row y is line Lines+y
+
+	// Titles set, bells rung, colors set or reset and selections set so far
+	Titles, Bells, Colors, Copies uint32
+
+	Keys   uint8 // the key protocol's flags in force
+	Cursor uint8 // the cursor's shape as DECSCUSR numbers it, 0 the terminal's own
 }
 
 // Mode is the set of modes a program has turned on
