@@ -43,6 +43,11 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   it erases to its end still wraps, so a reflow joins the next to it or adds a
   blank one. `resize-window` takes effect before tmux's next command, and a pane's
   history is the `history-limit` set when the pane was made.
+- tmux 3.4 reads of DA1 its first number, and a 4 for sixels: 64 turns on side
+  margins and DECFRA, 65 does not, as VTE claims it without them; of DA2 41, 61
+  and 64 turn on both. `list-clients -F '#{client_termfeatures}'` shows it.
+- DEC STD 070 says what each number of DA1 commits a terminal to: EL-00070-04
+  lists them by level, EL-00070-05 marks each control with its extension.
 - Random screens resized in tmux and in the core side by side, a session each,
   take 30 ms apiece: with a shell's cursor at its text's end and no taller
   screen all agree, so a difference there is a fault.
@@ -72,8 +77,8 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   the left one from anywhere right of it, is xterm 390's and the core's; 7, the
   default of 414, takes the cursor from past the right one to column 1.
   `--xterm-reverse-wrap=383` tests by mode 1045 what 45 did before.
-- 44 of esctest's 640 tests are marked as failing on xterm, by a bug or an option
-  off, and count neither as passed nor as failed.
+- 44 of esctest's 640 tests are marked as failing on xterm, by a bug or an
+  option off, and count neither as passed nor as failed.
 - An `esctestApart` pattern that matches what every test sends explains every
   failure: `"p` alone did, as each reset ends in a DECSCL. After a change to the
   table, count what each row explains.
@@ -81,8 +86,8 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   channel (window operations, reports): split the stream at the reset's
   `CSI ! p CSI 8;25;80 t` instead. After an S8C1T test the reset's first
   DECSCL comes in 8-bit form, so it cannot mark the split.
-- vttest takes its level from DA: the core's VT220 shows menus tmux's VT100 does
-  not, and the walks part. Menu 12's item 4 steps the level down to a VT100.
+- vttest takes its level from DA: the core's level 4 shows menus tmux's VT100
+  does not, and the walks part. Menu 12's item 4 steps the level down to a VT100.
 
 ## The core
 

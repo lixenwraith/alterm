@@ -144,7 +144,7 @@ var tier2Cases = []kase{
 		in: "\x1b[?69h\x1b[3;6s\x1bP$qs\x1b\\\x1b[1\"q\x1bP$q\"q\x1b\\\x1b[2\"q\x1bP$q\"q\x1b\\\x1b[2*x\x1bP$q*x\x1b\\\x1b[*x\x1bP$q*x\x1b\\" +
 			"\x1bP$qt\x1b\\\x1bP$q*|\x1b\\\x1bP$q$|\x1b\\\x1bP$q\"p\x1b\\\x1bP$q$}\x1b\\\x1bP$q$~\x1b\\",
 		replies: "\x1bP1$r3;6s\x1b\\\x1bP1$r1\"q\x1b\\\x1bP1$r0\"q\x1b\\\x1bP1$r2*x\x1b\\\x1bP1$r0*x\x1b\\" +
-			"\x1bP1$r4t\x1b\\\x1bP1$r4*|\x1b\\\x1bP1$r10$|\x1b\\\x1bP1$r62;1\"p\x1b\\\x1bP1$r0$}\x1b\\\x1bP1$r0$~\x1b\\",
+			"\x1bP1$r4t\x1b\\\x1bP1$r4*|\x1b\\\x1bP1$r10$|\x1b\\\x1bP1$r64;1\"p\x1b\\\x1bP1$r0$}\x1b\\\x1bP1$r0$~\x1b\\",
 		apart: "tmux moves its cursor down as it reads DECRQSS"},
 	{name: "the palette's colors are counted for XTGETTCAP, and another capability is one a core does not have", tier: Tier2,
 		in: "\x1bP+q436F\x1b\\\x1bP+q436f\x1b\\\x1bP+q524742\x1b\\", replies: "\x1bP1+r436F=323536\x1b\\\x1bP1+r436f=323536\x1b\\\x1bP0+r524742\x1b\\"},
@@ -173,7 +173,7 @@ var tier2Cases = []kase{
 	{name: "a DCS longer than a core keeps is read to its end and not answered", tier: Tier2,
 		in: "\x1bP$qm" + strings.Repeat("x", 80) + "\x1b\\a", screen: []string{"a"}, cursor: [2]int{1, 0},
 		apart: "tmux moves its cursor down as it reads DECRQSS"},
-	{name: "the terminal names itself and its version, and answers device attributes as a VT220 of it", tier: Tier2,
+	{name: "the terminal names itself and its version, and answers secondary device attributes as a VT220 of it", tier: Tier2,
 		in:    "\x1b[>q\x1b[>0q\x1b[>c\x1b[>0c\x1b[>1c\x1b[>1q",
 		check: answered(`^(\x1bP>\|alterm( \d+\.\d+\.\d+)?\x1b\\){2}(\x1b\[>1;\d+;0c){2}$`)},
 

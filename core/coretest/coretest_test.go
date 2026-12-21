@@ -9,25 +9,33 @@ import (
 	"testing"
 )
 
+// tmuxServer starts nothing yet: it gives a call that runs tmux's commands on a
+// server of the test's own, ended with it, and what a shell runs them by there
+func tmuxServer(t *testing.T) (run func(args ...string) string, shell string) {
+	t.Helper()
+	tmux, err := exec.LookPath("tmux")
+	if err != nil {
+		t.Skip("no tmux")
+	}
+	sock := filepath.Join(t.TempDir(), "s")
+	t.Cleanup(func() { exec.Command(tmux, "-S", sock, "kill-server").Run() })
+	return func(args ...string) string {
+		cmd := exec.Command(tmux, append([]string{"-u", "-S", sock, "-f", "/dev/null"}, args...)...)
+		cmd.Env = append(os.Environ(), "LC_ALL=C.UTF-8", "TERM=xterm-256color")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Errorf("tmux %v: %v: %s", args, err, out)
+		}
+		return strings.TrimRight(string(out), "\n")
+	}, tmux + " -u -S " + sock + " -f /dev/null"
+}
+
 // Each case's bytes leave tmux's screen and cursor as the case says they leave
 // a core's: the suite's reading of a terminal, checked against one of other
 // hands. A case tmux is not expected to match says why in apart.
 func TestTheCasesAreWhatTmuxShows(t *testing.T) {
-	tmux, err := exec.LookPath("tmux")
-	if err != nil {
-		t.Skip("no tmux to show the cases")
-	}
+	run, shell := tmuxServer(t)
 	dir := t.TempDir()
-	run := func(args ...string) string {
-		cmd := exec.Command(tmux, append([]string{"-u", "-S", filepath.Join(dir, "s"), "-f", "/dev/null"}, args...)...)
-		cmd.Env = append(os.Environ(), "LC_ALL=C.UTF-8", "TERM=xterm-256color")
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			t.Fatalf("tmux %v: %v: %s", args, err, out)
-		}
-		return strings.TrimRight(string(out), "\n")
-	}
-	defer exec.Command(tmux, "-S", filepath.Join(dir, "s"), "kill-server").Run()
 	// A session open to the end: tmux leaves with its last one, and a case's
 	// session started as it leaves finds no server. Its panes keep the history
 	// the cases' cores keep.
@@ -50,7 +58,7 @@ func TestTheCasesAreWhatTmuxShows(t *testing.T) {
 		}
 		// The bytes as written: no line feed made a carriage return and line
 		// feed. A case that resizes is resized once they are in, then fed the rest.
-		wait := fmt.Sprintf("%s -S %s wait-for", tmux, filepath.Join(dir, "s"))
+		wait := shell + " wait-for"
 		script := fmt.Sprintf("stty raw -echo; cat %s; %s -S %s; %s %s-resized; cat %s; %s -S %s; sleep 600",
 			in, wait, name, wait, name, then, wait, name)
 		run("new-session", "-d", "-s", name, "-x", fmt.Sprint(cols), "-y", fmt.Sprint(rows), script)

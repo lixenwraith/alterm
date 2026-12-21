@@ -379,7 +379,7 @@ func (v *VT) dcsEnd() {
 	case "$}", "$~": // no status line, nor text sent to one
 		v.numbers(0)
 	case "\"p": // the level, as DA1 names it, and 7-bit controls
-		v.numbers(62, 1)
+		v.numbers(64, 1)
 	default:
 		v.replies, t = append(v.replies[:at], "\x1bP0$r"...), t[:2]
 	}

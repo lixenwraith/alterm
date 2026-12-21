@@ -171,25 +171,23 @@ client that typed last.
 
 The core in Go passes 521 of esctest's 640 tests, and each it fails asks for
 what `esctestApart` in `core/coretest` names; vttest's walk differs from tmux
-where `vttestApart` says. Owed, past a window's operations and what a VT220 with
-no keyboard, printer or status line of its own answers:
+where `vttestApart` says. Owed, past a window's operations and what a terminal
+with no keyboard, printer or status line of its own answers:
 
 - 132 columns, DECCOLM and modes 40 and 41: the core cannot ask for a size, so
   the boundary carries the question first; 5 tests, and vttest's clear
-- the colors of OSC 5 and 12 to 19 on the screen: `Palette` holds none, so no
-  client draws the cursor in the color a program set
-- a reversed screen (DECSCNM), DECBKM and X10's mouse mode: a bit of `core.Mode`
-  each
+- the colors of OSC 5 and 12 to 19 reaching a client: `Palette` holds none, so
+  no cursor is drawn in the color a program set
+- a reversed screen, DECSCNM: terminfo's `flash` sets it for a visual bell, so
+  it is the one worth a bit of `core.Mode`
+- DECBKM and X10's mouse mode, a bit each too
 - concealed text: `terminal.Cell` has no bit for it; 1 test
 - colors by CIE, TekHVC and rgbi, which Xlib's color management reads: 21 tests
 - VT52 mode, a second parser and its own keys: vttest's four screens, which no
   program met here sends
 
-tmux 3.4 uses an outer terminal's side margins and DECFRA only where its device
-attributes name a level 4 (`CSI ? 64`), and the core answers a VT220's 62.
 Closes with each line's case at its tier and its row of `esctestApart` or
-`vttestApart` gone, or the line dropped as never owed, and with the level the
-core should claim decided.
+`vttestApart` gone, or the line dropped as never owed.
 
 ## Windows
 

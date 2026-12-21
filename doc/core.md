@@ -130,10 +130,16 @@ The cursor's line stands where tmux leaves it, but where tmux
 - An answer is no longer than sixteen times the bytes that asked for it, and at
   most 2 MiB of answers wait to be taken: past that a core answers nothing more
   until they are. DECRQSS's report of the pen runs to 79 bytes for 7.
-- Device attributes are answered `CSI ? 62 ; 22 c`, a VT220 with color, and the
-  secondary ones `CSI > 1 ; v ; 0 c`, `v` the version as `major × 10000 + minor
-  × 100 + patch`; XTVERSION `DCS > | alterm X.Y.Z ST`, the name alone and 0
-  where the build names no version. DECSCL changes none of it.
+- Device attributes are answered `CSI ? 64 ; 6 ; 21 ; 22 ; 28 c`: level 4 with
+  selective erase, horizontal scrolling (the side margins, DECIC, DECDC, DECBI
+  and DECFI), color and rectangular editing. 132 columns are not named, and of
+  level 4 the core has no pages, macros or DECRQCRA. tmux reads the 64: it then
+  scrolls a pane between side margins and fills one by DECFRA, where it would
+  draw either again.
+- Secondary device attributes are answered `CSI > 1 ; v ; 0 c`, `v` the version
+  as `major × 10000 + minor × 100 + patch`; XTVERSION `DCS > | alterm X.Y.Z ST`,
+  the name alone and 0 where the build names no version. DECSCL changes none of
+  it, nor of the level.
 - DECRQM reports a mode on (1), off (2), always on or off (3, 4) or one the core
   does not take (0). XTSAVE keeps private modes and XTRESTORE puts them back,
   off where none was kept.
@@ -232,6 +238,9 @@ Package `core/coretest` is the contract as tests:
   cases' eight lines and resized as a case is, and compares the screen and the
   cursor, so a case is not one reading of a standard. A case tmux differs on by
   design says why in `apart`.
+- tmux run on the Go core, a pane scrolled and one filled and edited, leaves the
+  cells it leaves where the answer is a VT220's: but that DECFRA writes spaces
+  where the other erases, which draw alike.
 - A new case goes in a file of `core/coretest`, at the lowest tier a terminal
   needs it for.
 

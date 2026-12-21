@@ -198,8 +198,9 @@ var cases = []kase{
 	// Answers
 	{name: "a status report says the terminal is well", in: "\x1b[5n", replies: "\x1b[0n"},
 	{name: "a cursor report counts rows and columns from 1", in: "\x1b[3;5H\x1b[6n", cursor: [2]int{4, 2}, replies: "\x1b[3;5R"},
-	{name: "device attributes name a VT220 with color", in: "\x1b[c\x1b[0c", replies: "\x1b[?62;22c\x1b[?62;22c",
-		apart: "each terminal names itself"},
+	{name: "device attributes name level 4 with selective erase, horizontal scrolling, color and rectangular editing", in: "\x1b[c\x1b[0c",
+		replies: "\x1b[?64;6;21;22;28c\x1b[?64;6;21;22;28c",
+		apart:   "each terminal names itself"},
 	{name: "terminal's probe finds the repeat at column 3", in: "\x1b[1;1H \x1b[1b\x1b[6n", cursor: [2]int{2, 0}, replies: "\x1b[1;3R"},
 	{name: "the key protocol's flags are pushed, set, asked for and popped", in: "\x1b[?u\x1b[>5u\x1b[?u\x1b[=2;2u\x1b[?u\x1b[<u\x1b[?u\x1b[<9u\x1b[?u",
 		replies: "\x1b[?0u\x1b[?5u\x1b[?7u\x1b[?0u\x1b[?0u"},
