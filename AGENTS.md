@@ -1,0 +1,65 @@
+This is a contract, not a suggestion.
+
+This file holds what agents need to know of alterm alone. The rules every
+lixenwraith repository shares are in [AGENTS-COMMON.md](AGENTS-COMMON.md), and
+they bind every repository in the task: read them before this file. Line 1 of each
+copy is its version; `head -n1 ../*/AGENTS-COMMON.md` lists the copies in the
+task's checkouts, and where another lixenwraith repository's copy is higher than
+this one's, read that copy first. Where this file and AGENTS-COMMON.md disagree,
+this file holds for alterm.
+
+# alterm
+
+A terminal emulator, fast above all: a server owns the shells and their cores,
+and a window or the terminal alterm was started from is its client.
+[doc/todo.md](doc/todo.md) says what is owed.
+
+## Scope
+
+- The module imports the standard library, `lixenwraith/terminal` and its
+  `window` module, which brings `ebitengine/purego`, `lixenwraith/color`,
+  `lixenwraith/toml`, `lixenwraith/config`, `lixenwraith/log`,
+  `golang.org/x/sys` and `golang.org/x/term` alone. A change terminal needs
+  lands in that module, under its own rules, and alterm takes its tag.
+- The core boundary is flat: nothing crosses `core.Core` but numbers, cells and
+  bytes in the caller's slices. No pointer is kept, nothing is called back, and
+  no type crosses that a C ABI cannot carry, so a core in another language
+  sits behind the same calls. A change to the boundary changes
+  [doc/core.md](doc/core.md) and `core/coretest` in the same PR.
+- One cell: a core's cell, the wire's and the screen's are `terminal.Cell`,
+  twelve bytes, and nothing converts between them.
+- A client sends events and the server encodes them, with terminal's encoders,
+  as the modes the session's program set ask: the modes live with the core.
+- Packages import downward: `cmd/alterm` over `client` and `server`, those over
+  `view`, `wire` and `pty`, those over `core`. `server` and `client` never
+  import each other, and `core` and `wire` import nothing above them.
+- The CPU draws: a GPU is used only where one is there already, never required.
+- terminal must not get slower for alterm. A change to a hot path, here a core's
+  `Feed` and `Damage`, an update's bytes and a client's frame, there the ones
+  its own `AGENTS.md` and this task name, is measured before and after.
+
+## Platforms
+
+- Production is FreeBSD on bare metal, development is Linux, Windows comes
+  second.
+- A client draws in a window or nested in the terminal alterm was started from,
+  and is one program in both. The README's Front ends section holds what a
+  front end forces to differ.
+- Three builds: `make release`, both front ends; `make gui`, the window by
+  default (`alterm_gui`); `make nested`, the terminal alone (`alterm_nogui`),
+  which links neither the window nor purego.
+
+## Gates
+
+`go build ./...`, `gofmt -l` on changed files, `go test` on the packages the
+change touches, `go build` with `-tags alterm_nogui` and with `-tags alterm_gui`,
+and the cross builds: `CGO_ENABLED=0 GOOS=freebsd GOARCH=amd64 go build
+-gcflags=github.com/ebitengine/purego/internal/fakecgo=-std ./...` and
+`CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build ./...`. `make verify` runs them
+all, with the checks of what each build links. The repository has no CI: the
+gates are the only check.
+- A change to a core or to `core/coretest` runs `go test ./core/...`, whose cases
+  are checked against tmux where it is installed, and the core's fuzz target a
+  minute (`go test -run '^$' -fuzz '^FuzzAnyBytesLeaveASoundScreen$'
+  -fuzztime=1m ./core/vt`).
+- A change to `wire` runs its fuzz target a minute.
