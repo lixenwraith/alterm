@@ -5,18 +5,6 @@ an item when it lands; this file is not a changelog.
 
 Priorities: P1 is wanted next, P2 is convenient follow-up, P3 is an idea.
 
-## A program's last output can be lost on FreeBSD
-
-- Priority: P1
-- Affected files: `pty/`
-
-FreeBSD revokes a terminal as its session's leader exits, and flushes the output
-of a terminal revoked: what the leader wrote and the master has not read yet is
-dropped. In qemu, under load, `sh -c 'echo hello'` lost it 2 runs in 200, and
-none where it slept 50 ms after; Linux keeps it. Closes with the program
-started under a leader of the server's that leaves the session only once the
-terminal's output is read (`TIOCOUTQ` at 0).
-
 ## FreeBSD is run in qemu alone
 
 - Priority: P2
@@ -25,7 +13,9 @@ terminal's output is read (`TIOCOUTQ` at 0).
 `make verify` passes on FreeBSD 15.1 in qemu under its own make, and the pty
 and server tests with `-race`, as root and as a user. The cases' check against
 tmux skips there with no tmux, and nothing is measured there but a terminal's
-reads. Closes with that check run on FreeBSD, and the benchmarks on bare metal.
+reads and a session's start, under emulation, where its leader nearly doubles it.
+Closes with that check run on FreeBSD, and the benchmarks and the start on bare
+metal.
 
 ## A cluster keeps its first rune alone
 

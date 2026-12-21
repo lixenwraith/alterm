@@ -113,3 +113,21 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   `$GOMODCACHE/cache/download` of the modules `go.mod` names, with
   `GOSUMDB=off` and `GOTOOLCHAIN=local`. `make verify` there takes twenty
   minutes; under `nohup`, as a long run is started, SIGHUP is ignored.
+- A cloud session's image has no qemu: apt's `qemu-system-x86`, `qemu-utils`,
+  `genisoimage` and `openssh-client` (for `ssh-keygen`) bring the machine up, and
+  Go's FreeBSD tarball from go.dev goes in over `ssh`. The guest has no python.
+- A command over `ssh` starts with SIGTSTP, SIGTTIN and SIGTTOU ignored, and
+  `signal.Ignored` reports none of the three: Go sees an inherited ignore of
+  SIGHUP and SIGINT alone. A test of a program's signals runs itself again
+  under `trap ''`, as an ignore set in the process is one Go sees.
+- FreeBSD flags a process group orphaned only as one becomes so: a group that
+  `setsid` made is not, so a typed stop at its default stops a session's leader,
+  and `TIOCDRAIN` from the background signals its group unless SIGTTOU is
+  ignored. A master's close sends SIGHUP to the session's leader alone; `TIOCSIG`
+  on the master signals the foreground group at once. The release's own source,
+  freebsd-src at `releng/15.1`, settles what a terminal does.
+- A reader that starts only once the program's pid is gone (`kill -0` fails)
+  finds the program's last output lost on every run where nothing waits for it,
+  where readers racing the program lost 0.2 to 1.6 % of runs under load.
+- Under emulation a Go binary's start and a fork of a Go process take about 25 ms
+  each: the session leader's cost, where a shell's start to its prompt is 130.

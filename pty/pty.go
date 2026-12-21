@@ -1,9 +1,10 @@
 //go:build linux || freebsd
 
 // Package pty runs a program on a pseudo-terminal: it opens the pair, starts the
-// program as the leader of a session of its own with the terminal as its
-// controlling one and nothing else, and hands the server the side it reads and
-// writes through Go's poller, the program's size to set and its end to wait for.
+// program in a session of its own with the terminal as its controlling one and
+// nothing else, led by the program or, on FreeBSD, by this binary run again, and
+// hands the server the side it reads and writes through Go's poller, the
+// program's size to set and its end to wait for.
 package pty
 
 import (
@@ -60,19 +61,27 @@ func Start(argv []string, dir string, cols, rows int) (*PTY, error) {
 		return nil, err
 	}
 	watch()
-	// The program may end before it is watched: its reaping waits on the lock
-	reaper.Lock()
-	defer reaper.Unlock()
-	proc, err := os.StartProcess(path, argv, &os.ProcAttr{Dir: dir, Env: env(os.Environ()),
-		Files: []*os.File{slave, slave, slave}, Sys: &syscall.SysProcAttr{Setsid: true, Setctty: true}})
-	if err != nil {
+	if err = p.start(path, argv, &os.ProcAttr{Dir: dir, Env: env(os.Environ()), Files: []*os.File{slave, slave, slave},
+		Sys: &syscall.SysProcAttr{Setsid: true, Setctty: true}}); err != nil {
 		master.Close()
 		return nil, err
+	}
+	return p, nil
+}
+
+// run starts exe as the leader of p's session, reaped as p's program
+func (p *PTY) run(exe string, args []string, attr *os.ProcAttr) error {
+	// It may end before it is watched: its reaping waits on the lock
+	reaper.Lock()
+	defer reaper.Unlock()
+	proc, err := os.StartProcess(exe, args, attr)
+	if err != nil {
+		return err
 	}
 	p.pid = proc.Pid
 	proc.Release()
 	reaper.ptys[p.pid] = p
-	return p, nil
+	return nil
 }
 
 // Read reads what the program wrote: io.EOF once every holder of the terminal
@@ -117,8 +126,15 @@ func (p *PTY) Wait() int {
 	return p.status
 }
 
-// Close hangs the terminal up, which sends its program SIGHUP
-func (p *PTY) Close() error { return p.master.Close() }
+func shellStatus(ws unix.WaitStatus) int {
+	switch {
+	case ws.Exited():
+		return ws.ExitStatus()
+	case ws.Signaled():
+		return 128 + int(ws.Signal())
+	}
+	return -1
+}
 
 // reaper reaps the programs started, by pid, on each SIGCHLD: no thread waits
 // for each, and no child of anyone else is taken
@@ -129,10 +145,14 @@ var reaper struct {
 	drop chan os.Signal
 }
 
-// defaulted are the signals a program on a terminal takes at their default,
-// which Go leaves ignored where this process started with them so, as nohup
-// starts it with SIGHUP
-var defaulted = [...]os.Signal{syscall.SIGHUP, syscall.SIGINT, syscall.SIGTSTP, syscall.SIGTTIN, syscall.SIGTTOU}
+// The signals a program on a terminal takes at their default. An ignored one
+// stays ignored across exec, where a caught one starts at its default: each is
+// caught, and dropped, where this process ignores it, as nohup starts it with
+// SIGHUP, and jobControl always, as Go cannot tell an inherited ignore of them.
+var (
+	defaulted  = [...]os.Signal{syscall.SIGHUP, syscall.SIGINT}
+	jobControl = [...]os.Signal{syscall.SIGTSTP, syscall.SIGTTIN, syscall.SIGTTOU}
+)
 
 func watch() {
 	reaper.once.Do(func() {
@@ -145,8 +165,7 @@ func watch() {
 			}
 		}()
 	})
-	// An ignored signal stays ignored across exec, where a caught one starts at
-	// its default: each is caught, and dropped
+	signal.Notify(reaper.drop, jobControl[:]...)
 	for _, sig := range defaulted {
 		if signal.Ignored(sig) {
 			signal.Notify(reaper.drop, sig)
@@ -167,14 +186,7 @@ func reap() {
 			continue
 		}
 		delete(reaper.ptys, pid)
-		switch {
-		case ws.Exited():
-			p.status = ws.ExitStatus()
-		case ws.Signaled():
-			p.status = 128 + int(ws.Signal())
-		default:
-			p.status = -1
-		}
+		p.status = shellStatus(ws)
 		close(p.ended)
 		p.master.SetReadDeadline(time.Unix(1, 0)) // a read waiting on a terminal another holds returns
 	}

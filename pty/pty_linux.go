@@ -32,3 +32,11 @@ func open() (master, slave *os.File, err error) {
 // closeOthers marks every descriptor past the three a program is handed to close
 // as it starts: Go opens its own so, and one the server inherited is not
 func closeOthers() error { return unix.CloseRange(3, math.MaxUint32, unix.CLOSE_RANGE_CLOEXEC) }
+
+// start runs the program as its session's leader
+func (p *PTY) start(path string, argv []string, attr *os.ProcAttr) error {
+	return p.run(path, argv, attr)
+}
+
+// Close hangs the terminal up, which sends its program SIGHUP
+func (p *PTY) Close() error { return p.master.Close() }
