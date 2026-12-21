@@ -75,9 +75,6 @@ techniques, a bullet each. Delete a note the code has since made impossible.
 - A server test's client reads each update as it arrives: two clients compared
   are equal only once both have drawn the last, so wait for that, not for a
   string on one.
-- `core/coretest`'s tmux cases fail now and then while the machine is loaded (a
-  VM under TCG is): each case kills tmux's only session, and the next
-  `new-session` can reach the server as it exits.
 
 ## FreeBSD in a machine here
 
