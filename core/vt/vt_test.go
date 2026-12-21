@@ -9,8 +9,8 @@ import (
 
 func newCore(cols, rows, history int) core.Core { return New(cols, rows, history) }
 
-// The core passes the conformance suite's first tier
-func TestTheCoreConforms(t *testing.T) { coretest.Run(t, coretest.Tier0, newCore) }
+// The core passes the conformance suite to tier 1
+func TestTheCoreConforms(t *testing.T) { coretest.Run(t, coretest.Tier1, newCore) }
 
 // Whatever bytes arrive, however they are cut, the core holds to what the
 // suite checks of any input
