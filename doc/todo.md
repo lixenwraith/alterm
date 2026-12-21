@@ -11,10 +11,8 @@ Priorities: P1 is wanted next, P2 is convenient follow-up, P3 is an idea.
 - Affected files: `view/`, `client/`, `cmd/alterm/`
 
 The window shows the client as the terminal does and no more: nothing scrolls
-back, selects or copies, and its cursor is unseen on an erased cell, which it
-draws reversed while a core erases a cell with no foreground. Closes with
-history scrolled by the wheel and by keys, a selection by the pointer copied
-through the window's `Copy`, a paste, and the cursor seen on any cell.
+back, selects or copies. Closes with history scrolled by the wheel and by keys,
+a selection by the pointer copied through the window's `Copy`, and a paste.
 
 ## A program's last output can be lost on FreeBSD
 

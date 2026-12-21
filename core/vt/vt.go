@@ -73,8 +73,8 @@ func New(cols, rows, history int) *VT {
 	return v
 }
 
-// empty is a cell of no row: no rune, on the terminal's own background
-var empty = core.Cell{Attrs: terminal.AttrBgDefault}
+// empty is a cell of no row: no rune, in the terminal's own colors
+var empty = core.Cell{Attrs: terminal.AttrFgDefault | terminal.AttrBgDefault}
 
 // reset is the state a core starts in and RIS leaves, its rows aside
 func (v *VT) reset() {

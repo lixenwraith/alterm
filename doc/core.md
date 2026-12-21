@@ -33,8 +33,9 @@ liblxt's `lxt_cell`, so a core's rows reach a screen unconverted.
   `AttrBgDefault` is set and the three bytes mean nothing.
 - SGR 30 to 37 and 40 to 47 are indexes 0 to 7; 90 to 97 and 100 to 107 are 8
   to 15.
-- An erased cell has no rune (0), the background in force when it was erased and
-  no other attribute. A space a program wrote is a rune.
+- An erased cell has no rune (0), the background in force when it was erased,
+  the terminal's own foreground, which a cursor drawn as its cell reversed
+  shows in, and no other attribute. A space a program wrote is a rune.
 - A screen starts erased on the terminal's own background.
 - A rune two columns wide by terminal's `RuneWidth` is a pair: the rune under
   `AttrWide`, then its spacer under `AttrSpacer` with no rune, in its style.
