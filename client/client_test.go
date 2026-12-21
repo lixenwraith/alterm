@@ -504,7 +504,7 @@ func FuzzAnyBytesFromAServer(f *testing.F) {
 		stream = append(stream, frame...)
 	}
 	f.Add(stream)
-	f.Add([]byte{1, 0, 0, 0, 0, 1, 0, 0, 0}) // a whole frame of no type, then a frame cut short
+	f.Add([]byte{1, 0, 0, 0, 0, 1, 0, 0, 0}) // a frame of no type, then one cut short
 	f.Fuzz(func(t *testing.T, data []byte) {
 		term := newFake(12, 5)
 		term.keep = false
@@ -549,13 +549,14 @@ func BenchmarkFrame(b *testing.B) {
 				u.Dirty[y>>6] |= 1 << (y & 63)
 			}
 			_, payload, _, _ := wire.Next(wire.Append(nil, u))
-			m, _ := wire.Parse(wire.TypeUpdate, payload)
-			cl.handle(m)
+			var kept wire.Update
+			kept.Parse(payload)
+			cl.handle(&kept)
 			cl.draw()
 			b.ReportAllocs()
 			for b.Loop() {
-				m, _ := wire.Parse(wire.TypeUpdate, payload)
-				cl.handle(m)
+				kept.Parse(payload)
+				cl.handle(&kept)
 				if c.composeEvery {
 					cl.view.Damage(nil, 1)
 				}

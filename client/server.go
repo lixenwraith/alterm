@@ -101,20 +101,27 @@ func request(conn net.Conn, r *reader, want wire.Type, ms ...wire.Message) (wire
 
 // reader splits what the server sends into its messages
 type reader struct {
-	src io.Reader
-	buf []byte // read and not yet split, from at on
-	at  int
+	src    io.Reader
+	buf    []byte // read and not yet split, from at on
+	at     int
+	update wire.Update // each update is parsed into, its marks' storage kept
 }
 
-// next is the server's next message; the cells of an update or rows are valid
-// until the next call
+// next is the server's next message, valid until the next call
 func (r *reader) next() (wire.Message, error) {
 	for {
 		kind, payload, rest, err := wire.Next(r.buf[r.at:])
 		if err != nil {
 			return nil, err
 		}
-		if len(rest) < len(r.buf)-r.at { // a whole frame, of type 0 too, which Parse refuses
+		if kind == wire.TypeUpdate {
+			r.at = len(r.buf) - len(rest)
+			if err := r.update.Parse(payload); err != nil {
+				return nil, err
+			}
+			return &r.update, nil
+		}
+		if kind != 0 {
 			r.at = len(r.buf) - len(rest)
 			return wire.Parse(kind, payload)
 		}

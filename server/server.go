@@ -313,8 +313,6 @@ func (c *conn) read() {
 		switch {
 		case err != nil:
 			return
-		case kind == 0 && len(rest) < len(c.buf)-at: // a whole frame of type 0, told from none by what Next took
-			return
 		case kind != 0:
 			if !c.handle(kind, payload, &hello) {
 				return

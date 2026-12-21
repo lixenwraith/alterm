@@ -34,15 +34,19 @@ lays out its frames and `config` reads its settings.
 `BenchmarkFrame` in `client`: an update of the session shown parsed and
 applied and the frame composed, at 240x66, its screen 240x65; the terminal's
 own diff and encoding left out. Go 1.27.5 on a shared 4-vCPU VM, the median
-of five rounds:
+of six rounds, the two builds in turn:
 
 ```
-                                ns/op   B/op   allocs/op
-one row                           485    208           3
-every row                       13471    208           3
-one row, every row composed      4733    208           3
+                               each update parsed anew    into one kept
+                                  ns/op    allocs/op     ns/op  allocs/op
+one row                             531            3       333          0
+every row                         13619            3     14205          0
+one row, every row composed        4754            3      4607          0
 ```
 
-- Composing only the rows an update marks takes a one-row frame from 4.7 µs
-  to 0.5 µs.
-- The three allocations are `wire.Parse`'s: the message and its marks.
+- Parsing each update into one the client keeps (`Update.Parse`) takes a
+  one-row frame from 531 to 333 ns and its allocations, the message and its
+  marks, to none. With every row the copies dominate, and the two builds are
+  within the rounds' spread.
+- Composing only the rows an update marks takes a one-row frame from 4.6 µs
+  to 0.33 µs.

@@ -50,9 +50,6 @@ techniques, a bullet each. Delete a note the code has since made impossible.
 
 ## The client
 
-- `wire.Next` returns type 0 both for no whole frame yet and for a whole frame
-  whose type byte is 0: tell them apart by `rest`, shorter for a frame split.
-  A reader that loops on type 0 waits on a frame it already holds.
 - A test's socket goes under `os.MkdirTemp("", ...)` named in
   `XDG_RUNTIME_DIR`: `t.TempDir()` holds the test's name, and a Unix socket's
   path is at most 104 bytes on FreeBSD.

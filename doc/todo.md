@@ -58,16 +58,6 @@ An update's making and a session's throughput to its core are measured
 program's write to a client's frame, the time from a key to the screen, and the
 figures kept in `doc/` beside what they measure.
 
-## A frame of type 0 reads as none
-
-- Priority: P2
-- Affected files: `wire/`
-
-`wire.Next` returns type 0 both for bytes that hold no whole frame yet and for a
-whole frame whose type byte is 0, so a reader that reads on at 0 holds a frame
-it will never act on; the server tells the two apart by the bytes Next took.
-Closes with Next refusing a frame of type 0 as `ErrFrame`.
-
 ## A program is told of no key's release
 
 - Priority: P2
@@ -85,15 +75,6 @@ releases while the shown program's flags ask for them, and given up after.
 `State.Cursor` and a bell rung in the session shown reach no screen:
 `terminal.Terminal` sets no cursor shape and rings nothing. Closes, once
 terminal has both, with the client passing on the shown program's.
-
-## An update's parse allocates
-
-- Priority: P2
-- Affected files: `wire/`
-
-`wire.Parse` makes the message and its marks anew: three allocations an
-update, a client's only ones a frame. Closes with an update parsed into one
-the receiver keeps.
 
 ## The second tier
 
