@@ -4,6 +4,7 @@ package pty
 
 import (
 	"io"
+	"os/signal"
 	"strconv"
 	"strings"
 	"sync"
@@ -109,8 +110,11 @@ func TestAProgramsStatusIsAsAShellReportsIt(t *testing.T) {
 	}
 }
 
-// Closing the terminal hangs its program up
+// Closing the terminal hangs its program up, though its parent ignores hang-ups
+// as nohup starts it
 func TestClosingTheTerminalHangsItsProgramUp(t *testing.T) {
+	signal.Ignore(unix.SIGHUP)
+	defer signal.Reset(unix.SIGHUP)
 	p, o := start(t, 80, 24, "sh", "-c", "echo ready; exec cat")
 	o.wait(t, "ready")
 	p.Close()

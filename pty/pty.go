@@ -126,11 +126,17 @@ var reaper struct {
 	sync.Mutex
 	ptys map[int]*PTY
 	once sync.Once
+	drop chan os.Signal
 }
+
+// defaulted are the signals a program on a terminal takes at their default,
+// which Go leaves ignored where this process started with them so, as nohup
+// starts it with SIGHUP
+var defaulted = [...]os.Signal{syscall.SIGHUP, syscall.SIGINT, syscall.SIGTSTP, syscall.SIGTTIN, syscall.SIGTTOU}
 
 func watch() {
 	reaper.once.Do(func() {
-		reaper.ptys = make(map[int]*PTY)
+		reaper.ptys, reaper.drop = make(map[int]*PTY), make(chan os.Signal, 1)
 		ch := make(chan os.Signal, 1)
 		signal.Notify(ch, syscall.SIGCHLD)
 		go func() {
@@ -139,6 +145,13 @@ func watch() {
 			}
 		}()
 	})
+	// An ignored signal stays ignored across exec, where a caught one starts at
+	// its default: each is caught, and dropped
+	for _, sig := range defaulted {
+		if signal.Ignored(sig) {
+			signal.Notify(reaper.drop, sig)
+		}
+	}
 }
 
 func reap() {
