@@ -12,7 +12,7 @@ window. The CPU draws; a GPU is used only where one is there already.
 
 ## Status
 
-v0.6.0 is a terminal emulator end to end, its shells behind the server and its
+v0.7.0 is a terminal emulator end to end, its shells behind the server and its
 client nested in a terminal or in the window:
 
 - `core`: the boundary an emulator core is driven through, flat enough for a
@@ -33,9 +33,21 @@ client nested in a terminal or in the window:
   history and selected by the pointer, its keys bound by one settings file
   ([doc/client.md](doc/client.md)).
 - `cmd/alterm`: the command and its three builds.
+- `bench`: the whole path measured, a program's bytes to a nested client's
+  frames, a key to the screen and an idle session, beside tmux
+  ([doc/bench.md](doc/bench.md)).
 
 [doc/todo.md](doc/todo.md) holds what is owed: the rest of a terminal's
 sequences, and what waits on terminal.
+
+## Speed
+
+Nested on a terminal that takes every byte at once, each process on a core of
+its own of a 4-vCPU VM: a session takes a program's text as fast as the
+pseudo-terminal carries it, 83 to 91 MB/s, 11 to 12 times tmux nested alike, and
+a full-screen program's frames at 128 MB/s; a key reaches the screen in 0.84 ms,
+tmux's in 0.51; idle, neither the server nor the client wakes.
+[doc/bench.md](doc/bench.md) holds the tables and where the time goes.
 
 ## Front ends
 
@@ -165,5 +177,6 @@ vectors.
 - `view`: a session's screen and the strip of tabs, laid out in cells
 - `config`: the settings and the paths
 - `cmd/alterm`: the command
+- `bench`: the whole path's measurements
 
 [AGENTS.md](AGENTS.md) holds the rules a change keeps to.

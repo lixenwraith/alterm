@@ -14,8 +14,8 @@ Priorities: P1 is wanted next, P2 is convenient follow-up, P3 is an idea.
 and server tests with `-race`, as root and as a user. The cases' check against
 tmux skips there with no tmux, and nothing is measured there but a terminal's
 reads and a session's start, under emulation, where its leader nearly doubles it.
-Closes with that check run on FreeBSD, and the benchmarks and the start on bare
-metal.
+Closes with that check run on FreeBSD, and the benchmarks, bench and the start
+on bare metal (lixenwraith/scratch's `alterm-eval/bench.sh`).
 
 ## A cluster keeps its first rune alone
 
@@ -25,17 +25,6 @@ metal.
 A cluster takes the cell, or the pair, of its first rune, and its marks are
 dropped: terminal's cell holds one rune. Closes, once it holds a cluster as an
 id past U+10FFFF, with the marks kept and their case in tier 1.
-
-## Nothing is measured end to end
-
-- Priority: P1
-- Affected files: `bench/`
-
-An update's making and a session's throughput to its core are measured
-([server.md](server.md)), a core alone ([core.md](core.md)) and a client's frame
-([client.md](client.md)). Closes with the throughput of the whole path from a
-program's write to a client's frame, the time from a key to the screen, and the
-figures kept in `doc/` beside what they measure.
 
 ## The cursor's shape, the bell and a copy nested stop at the client
 

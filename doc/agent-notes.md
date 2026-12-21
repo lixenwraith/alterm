@@ -102,6 +102,24 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   are equal only once both have drawn the last, so wait for that, not for a
   string on one.
 
+## bench
+
+- A pseudo-terminal's read brings what its line discipline has passed on: 1.4
+  to 1.7 KB of cooked text to a reader that keeps up, 100 B of a number a
+  line, 8 KB raw; a slower reader gets more a read. A benchmark that feeds 64
+  KiB at a time is not the session's path.
+- `taskset` pins a process only when it starts pinned: Go's
+  `SchedSetaffinity(0)` pins the calling thread alone, so bench starts itself
+  again under `taskset` or `cpuset`, and each process it runs under its own.
+- This kernel's `/proc/<pid>/schedstat` reads 0 (no schedstats): CPU comes
+  from `stat`'s ticks, which keep an ended thread's time, and wakeups from each
+  thread's `voluntary_ctxt_switches` under `task/`, which `status` gives the
+  main thread's alone.
+- tmux 3.4 holds a synchronized update around a whole redraw alone, and writes
+  each line as it parses it: its frames cannot be counted from its output.
+- SIGUSR1 ends a process that has not asked for it: bench signals for a
+  profile only its own processes, which register before they announce.
+
 ## FreeBSD in a machine here
 
 - The cloud image's `nuageinit` takes `users:` from `user-data`: root with a key,
