@@ -280,13 +280,16 @@ func (v *VT) control(b byte) {
 	case 0x07:
 		v.bells++
 	case 0x08:
-		v.x, v.wrapNext = max(v.x-1, 0), false
+		v.back(1)
 	case 0x09:
 		v.tab(1)
 	case 0x0a, 0x0b, 0x0c:
 		v.lineFeed()
+		if v.newline {
+			v.carriageReturn()
+		}
 	case 0x0d:
-		v.x, v.wrapNext = 0, false
+		v.carriageReturn()
 	case 0x0e:
 		v.gl = 1
 	case 0x0f:
@@ -370,25 +373,44 @@ func (v *VT) escDispatch(b byte) {
 	switch v.inter {
 	case 0:
 		switch b {
+		case '6':
+			if v.inside() && v.x == v.lft {
+				v.shiftColumns(v.lft, 1)
+			} else {
+				v.back(1)
+			}
 		case '7':
 			v.save()
 		case '8':
 			v.restore()
+		case '9':
+			if v.x == v.rgt-1 {
+				v.shiftColumns(v.lft, -1)
+			} else {
+				v.moveTo(min(v.x+1, v.end()-1), v.y)
+			}
 		case 'D':
 			v.lineFeed()
 		case 'E':
-			v.x = 0
 			v.lineFeed()
+			v.carriageReturn()
 		case 'H':
 			v.tabs[v.x>>6] |= 1 << (v.x & 63)
 		case 'M':
 			v.reverseIndex()
+		case 'V', 'W':
+			v.guard, v.shield = b == 'V', v.shield || b == 'V'
+			v.mix()
 		case 'c':
 			v.fullReset()
 		case '=':
 			v.modes |= core.ModeAppKeypad
 		case '>':
 			v.modes &^= core.ModeAppKeypad
+		}
+	case '#':
+		if b == '8' {
+			v.align()
 		}
 	case '(', ')':
 		v.g[v.inter-'('] = ascii
@@ -407,10 +429,8 @@ func (v *VT) csiDispatch(b byte) {
 		return
 	}
 	switch {
-	case v.marker == '?' && (b == 'h' || b == 'l'):
-		for i := range max(v.n, 1) {
-			v.mode(int(v.params[i]), b == 'h')
-		}
+	case v.marker == '?' && v.inter == 0:
+		v.private(b)
 		return
 	case v.marker != 0 && b == 'u':
 		v.keyFlags()
@@ -423,15 +443,8 @@ func (v *VT) csiDispatch(b byte) {
 		return
 	case v.marker != 0:
 		return
-	case v.inter == ' ' && b == 'q':
-		if n := v.arg(0, 0); n <= 6 {
-			v.shape = uint8(n)
-		}
-		return
-	case v.inter == '!' && b == 'p':
-		v.softReset()
-		return
 	case v.inter != 0:
+		v.intermediate(b)
 		return
 	}
 	n := v.arg(0, 1)
@@ -440,45 +453,32 @@ func (v *VT) csiDispatch(b byte) {
 		v.insertCells(v.y, v.x, n)
 		v.wrapNext = false
 	case 'A':
-		v.moveTo(v.x, max(v.y-n, v.within(v.top, 0, v.y >= v.top)))
+		v.up(n)
 	case 'B':
-		v.moveTo(v.x, min(v.y+n, v.within(v.bot, v.rows-1, v.y <= v.bot)))
+		v.down(n)
 	case 'C':
-		v.moveTo(min(v.x+n, v.cols-1), v.y)
+		v.moveTo(min(v.x+n, v.end()-1), v.y)
 	case 'D':
-		v.moveTo(max(v.x-n, 0), v.y)
-	case 'G':
-		v.moveTo(min(n, v.cols)-1, v.y)
+		v.back(n)
+	case 'E':
+		v.down(n)
+		v.carriageReturn()
+	case 'F':
+		v.up(n)
+		v.carriageReturn()
+	case 'G', '`':
+		_, y := v.at()
+		v.place(n-1, y)
 	case 'H', 'f':
-		v.moveTo(min(v.arg(1, 1), v.cols)-1, v.rowAt(n))
-	case 'd':
-		v.moveTo(v.x, v.rowAt(n))
+		v.place(v.arg(1, 1)-1, n-1)
+	case 'I':
+		v.tab(n)
 	case 'J':
-		v.wrapNext = false
-		switch v.arg(0, 0) {
-		case 0:
-			v.erase(v.y, v.x, v.cols)
-			v.eraseRows(v.y+1, v.rows-1)
-		case 1:
-			v.eraseRows(0, v.y-1)
-			v.erase(v.y, 0, v.x+1)
-		case 2:
-			v.eraseRows(0, v.rows-1)
-		case 3:
-			v.eraseHistory()
-		}
+		v.eraseDisplay(v.arg(0, 0), false)
 	case 'K':
-		v.wrapNext = false
-		switch v.arg(0, 0) {
-		case 0:
-			v.erase(v.y, v.x, v.cols)
-		case 1:
-			v.erase(v.y, 0, v.x+1)
-		case 2:
-			v.erase(v.y, 0, v.cols)
-		}
+		v.eraseLine(v.arg(0, 0), false)
 	case 'L', 'M':
-		if v.y < v.top || v.y > v.bot {
+		if v.y < v.top || v.y > v.bot || !v.inside() {
 			return
 		}
 		if b == 'L' {
@@ -486,7 +486,7 @@ func (v *VT) csiDispatch(b byte) {
 		} else {
 			v.scrollUp(v.y, v.bot, n, false)
 		}
-		v.x, v.wrapNext = 0, false
+		v.x, v.wrapNext = v.lft, false
 	case 'P':
 		v.deleteCells(v.y, v.x, n)
 		v.wrapNext = false
@@ -497,16 +497,26 @@ func (v *VT) csiDispatch(b byte) {
 			v.scrollDown(v.top, v.bot, n)
 		}
 	case 'X':
-		v.erase(v.y, v.x, min(v.x+n, v.cols))
+		v.wipe(v.y, v.x, min(v.x+n, v.cols), false)
 		v.wrapNext = false
 	case 'Z':
 		v.backTab(n)
+	case 'a':
+		x, y := v.at()
+		v.place(x+n, y)
 	case 'b':
 		v.repeat(n)
 	case 'c':
 		if v.arg(0, 0) == 0 {
-			v.reply(len(v.replies), "\x1b[?62;22c") // a VT220 with color
+			// Level 4, with selective erase, horizontal scrolling, color and rectangles
+			v.reply(len(v.replies), "\x1b[?64;6;21;22;28c")
 		}
+	case 'd':
+		x, _ := v.at()
+		v.place(x, n-1)
+	case 'e':
+		x, y := v.at()
+		v.place(x, y+n)
 	case 'g':
 		switch v.arg(0, 0) {
 		case 0:
@@ -516,8 +526,11 @@ func (v *VT) csiDispatch(b byte) {
 		}
 	case 'h', 'l':
 		for i := range max(v.n, 1) {
-			if v.params[i] == 4 {
+			switch v.params[i] {
+			case 4:
 				v.insert = b == 'h'
+			case 20:
+				v.newline = b == 'h'
 			}
 		}
 	case 'm':
@@ -527,23 +540,85 @@ func (v *VT) csiDispatch(b byte) {
 		case 5:
 			v.reply(at, "\x1b[0n")
 		case 6:
-			y := v.y
-			if v.origin {
-				y -= v.top
-			}
-			v.replies = strconv.AppendInt(append(v.replies, "\x1b["...), int64(y+1), 10)
-			v.replies = strconv.AppendInt(append(v.replies, ';'), int64(v.x+1), 10)
+			x, y := v.at()
+			v.replies = append(v.replies, "\x1b["...)
+			v.numbers(y+1, x+1)
 			v.reply(at, "R")
 		}
 	case 'r':
 		if top, bot := n-1, min(v.arg(1, v.rows), v.rows)-1; top < bot {
 			v.top, v.bot = top, bot
-			v.moveTo(0, v.within(top, 0, v.origin))
+			v.place(0, 0)
 		}
 	case 's':
-		v.save()
+		if !v.sides {
+			v.save()
+		} else if lft, rgt := n-1, min(v.arg(1, v.cols), v.cols); lft < rgt-1 {
+			v.lft, v.rgt = lft, rgt
+			v.place(0, 0)
+		}
 	case 'u':
 		v.restore()
+	}
+}
+
+// private acts on a CSI sequence with a question mark and no intermediate
+func (v *VT) private(b byte) {
+	switch b {
+	case 'h', 'l':
+		for i := range max(v.n, 1) {
+			v.mode(int(v.params[i]), b == 'h')
+		}
+	case 's', 'r':
+		for i := range max(v.n, 1) {
+			v.keepMode(int(v.params[i]), b == 's')
+		}
+	case 'J':
+		v.eraseDisplay(v.arg(0, 0), true)
+	case 'K':
+		v.eraseLine(v.arg(0, 0), true)
+	case 'n':
+		v.reportDevice(v.arg(0, 0))
+	case 'u':
+		v.keyFlags()
+	}
+}
+
+// intermediate acts on a CSI sequence with an intermediate and no marker
+func (v *VT) intermediate(b byte) {
+	switch string([]byte{v.inter, b}) {
+	case " q":
+		if n := v.arg(0, 0); n <= 6 {
+			v.shape = uint8(n)
+		}
+	case "!p":
+		v.softReset()
+	case "'}":
+		v.shiftColumns(v.x, v.arg(0, 1))
+	case "'~":
+		v.shiftColumns(v.x, -v.arg(0, 1))
+	case "\"q":
+		switch v.shield = false; v.arg(0, 0) {
+		case 0, 2:
+			v.guard = false
+		case 1:
+			v.guard = true
+		}
+		v.mix()
+	case "*x":
+		if n := v.arg(0, 0); n <= 2 {
+			v.extent = uint8(n)
+		}
+	case "$v":
+		v.copyArea()
+	case "$x":
+		v.fillArea()
+	case "$z", "${":
+		v.eraseArea(b == '{')
+	case "$r", "$t":
+		v.markArea(b == 't')
+	case "#|":
+		v.reportStyle()
 	}
 }
 
@@ -555,56 +630,93 @@ func (v *VT) within(margin, edge int, in bool) int {
 	return edge
 }
 
-// rowAt is the screen row of row n counted from 1, from the top margin and no
-// further than the bottom one in origin mode
-func (v *VT) rowAt(n int) int {
+// place moves the cursor to column x and row y as programs count them: from the
+// margins and no further than them in origin mode
+func (v *VT) place(x, y int) {
 	if v.origin {
-		return min(v.top+n, v.bot+1) - 1
+		v.moveTo(min(v.lft+x, v.rgt-1), min(v.top+y, v.bot))
+	} else {
+		v.moveTo(min(x, v.cols-1), min(y, v.rows-1))
 	}
-	return min(n, v.rows) - 1
+}
+
+// at is the cursor's column and row as programs count them
+func (v *VT) at() (x, y int) {
+	if v.origin {
+		return max(v.x-v.lft, 0), max(v.y-v.top, 0)
+	}
+	return v.x, v.y
 }
 
 func (v *VT) moveTo(x, y int) { v.x, v.y, v.wrapNext = x, y, false }
 
-// privateModes is what each private mode a core takes sets, by its number: a
-// bit of core.Mode, or set and on where it is more, which DECRQM reads
-var privateModes = map[int]struct {
+// privateModes are the private modes a core takes, by number: each a bit of
+// core.Mode, or set and on where it is more, which DECRQM and XTSAVE read
+var privateModes = [...]struct {
+	p   int
 	bit core.Mode
 	set func(v *VT, on bool)
 	on  func(v *VT) bool
 }{
-	1: {bit: core.ModeAppCursor}, 25: {bit: core.ModeCursorVisible}, 1000: {bit: core.ModeMouseClick},
-	1002: {bit: core.ModeMouseDrag}, 1003: {bit: core.ModeMouseMotion}, 1004: {bit: core.ModeFocusReports},
-	1006: {bit: core.ModeMouseSGR}, 2004: {bit: core.ModeBracketedPaste}, 2026: {bit: core.ModeSynchronized},
-	6: {set: func(v *VT, on bool) { v.origin = on; v.moveTo(0, v.within(v.top, 0, on)) },
-		on: func(v *VT) bool { return v.origin }},
-	7:  {set: func(v *VT, on bool) { v.nowrap, v.wrapNext = !on, false }, on: func(v *VT) bool { return !v.nowrap }},
-	47: {set: (*VT).show, on: shown}, 1047: {set: (*VT).show, on: shown},
-	1048: {set: func(v *VT, on bool) {
+	{p: 1, bit: core.ModeAppCursor}, {p: 25, bit: core.ModeCursorVisible}, {p: 66, bit: core.ModeAppKeypad},
+	{p: 1000, bit: core.ModeMouseClick}, {p: 1002, bit: core.ModeMouseDrag}, {p: 1003, bit: core.ModeMouseMotion},
+	{p: 1004, bit: core.ModeFocusReports}, {p: 1006, bit: core.ModeMouseSGR}, {p: 2004, bit: core.ModeBracketedPaste},
+	{p: 2026, bit: core.ModeSynchronized},
+	{p: 6, set: func(v *VT, on bool) { v.origin = on; v.place(0, 0) }, on: func(v *VT) bool { return v.origin }},
+	{p: 7, set: func(v *VT, on bool) { v.nowrap, v.wrapNext = !on, false }, on: func(v *VT) bool { return !v.nowrap }},
+	{p: 45, set: func(v *VT, on bool) { v.rewrap = on }, on: func(v *VT) bool { return v.rewrap }},
+	{p: 69, set: func(v *VT, on bool) {
+		if v.sides = on; !on {
+			v.lft, v.rgt = 0, v.cols
+		}
+	}, on: func(v *VT) bool { return v.sides }},
+	{p: 1045, set: func(v *VT, on bool) { v.rewrapTo = on }, on: func(v *VT) bool { return v.rewrapTo }},
+	{p: 47, set: (*VT).show, on: shown},
+	{p: 1047, set: func(v *VT, on bool) {
+		if !on && v.alt == 1 {
+			v.eraseRows(0, v.rows-1)
+		}
+		v.show(on)
+	}, on: shown},
+	{p: 1049, set: func(v *VT, on bool) {
+		if on {
+			if v.save(); v.alt == 0 {
+				v.show(true)
+				v.eraseRows(0, v.rows-1)
+			}
+		} else {
+			v.show(false)
+			v.restore()
+		}
+	}, on: shown},
+	{p: 1048, set: func(v *VT, on bool) {
 		if on {
 			v.save()
 		} else {
 			v.restore()
 		}
 	}},
-	1049: {set: func(v *VT, on bool) {
-		if on {
-			v.save()
-			v.show(true)
-		} else {
-			v.show(false)
-			v.restore()
-		}
-	}, on: shown},
 }
 
 func shown(v *VT) bool { return v.alt == 1 }
 
+// findMode is private mode p's place among privateModes, -1 for none
+func findMode(p int) int {
+	for i := range privateModes {
+		if privateModes[i].p == p {
+			return i
+		}
+	}
+	return -1
+}
+
 // mode turns a private mode on or off
 func (v *VT) mode(p int, on bool) {
-	m, ok := privateModes[p]
-	switch {
-	case !ok:
+	i := findMode(p)
+	if i < 0 {
+		return
+	}
+	switch m := &privateModes[i]; {
 	case m.set != nil:
 		m.set(v, on)
 	case on:
@@ -614,29 +726,67 @@ func (v *VT) mode(p int, on bool) {
 	}
 }
 
+// isOn is whether private mode i of privateModes is on
+func (v *VT) isOn(i int) bool {
+	if m := &privateModes[i]; m.on != nil {
+		return m.on(v)
+	} else {
+		return v.modes&m.bit != 0
+	}
+}
+
+// keepMode keeps private mode p as it is (XTSAVE), or puts it back as it was
+// last kept (XTRESTORE), off where it never was: 1048's is the cursor, and the
+// alternate screen's go back with no cursor
+func (v *VT) keepMode(p int, keep bool) {
+	i := findMode(p)
+	switch {
+	case i < 0:
+	case p == 1048:
+		v.mode(p, keep)
+	case keep:
+		v.kept &^= 1 << i
+		if v.isOn(i) {
+			v.kept |= 1 << i
+		}
+	case p == 1049:
+		v.show(v.kept>>i&1 != 0)
+	default:
+		v.mode(p, v.kept>>i&1 != 0)
+	}
+}
+
+// ansiOff are the ANSI modes no terminal turns on, a bit each: 1 to 3, 5, 7, 10,
+// 11 and 13 to 19
+const ansiOff = 0b1111_1110_1100_1010_1110
+
 // reportMode answers DECRQM for mode p, a private one or not: 1 where it is on,
-// 2 off and 0 for one a core does not take
+// 2 off, 3 always on, 4 always off and 0 for one a core does not take
 func (v *VT) reportMode(p int, private bool) {
-	state := 0
-	if m, ok := privateModes[p]; private && ok {
-		switch on := m.on; {
-		case on != nil && on(v), on == nil && m.bit != 0 && v.modes&m.bit != 0:
-			state = 1
-		case on != nil || m.bit != 0:
-			state = 2
-		}
-	} else if !private && p == 4 {
-		state = 2
-		if v.insert {
-			state = 1
-		}
+	on, state := false, 2
+	switch i := findMode(p); {
+	case private && i >= 0 && p != 1048:
+		on = v.isOn(i)
+	case !private && p == 4:
+		on = v.insert
+	case !private && p == 20:
+		on = v.newline
+	case !private && p == 12: // SRM: what is typed is never echoed here
+		state = 3
+	case !private && ansiOff>>p&1 != 0:
+		state = 4
+	default:
+		state = 0
+	}
+	if on {
+		state = 1
 	}
 	at := len(v.replies)
 	v.replies = append(v.replies, "\x1b["...)
 	if private {
 		v.replies = append(v.replies, '?')
 	}
-	v.replies = strconv.AppendInt(append(strconv.AppendInt(v.replies, int64(p), 10), ';'), int64(state), 10)
+	v.numbers(p, state)
 	v.reply(at, "$y")
 }
 

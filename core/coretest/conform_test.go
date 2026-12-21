@@ -1,6 +1,7 @@
 package coretest
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"os"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/lixenwraith/alterm/core"
 	"github.com/lixenwraith/alterm/core/vt"
+	"github.com/lixenwraith/terminal"
 )
 
 // relay runs a program on a pseudo-terminal of cols by rows and copies what
@@ -62,7 +64,7 @@ sys.exit(main())
 // program writes is fed to it and its answers written back. What a suite asks
 // to read the screen, its size (CSI 18 t) and the sum of a rectangle's runes as
 // xterm sums them (DECRQCRA), is answered from the core's state and rows, and a
-// size asked for (CSI 8 t) is taken: no core need report its screen.
+// size asked for (CSI 8 t, DECSLPP, DECSNLS) is taken: no core need do either.
 type conversation struct {
 	k      core.Core
 	w      io.Writer
@@ -88,7 +90,7 @@ func (c *conversation) feed(p []byte) {
 			c.params = append(c.params, b)
 		case c.state == 2:
 			c.state = 0
-			if b == 't' || b == 'y' { // a reader's request, answered once what came before is fed
+			if b == 't' || b == 'y' || b == '|' { // a reader's request, answered once what came before is fed
 				c.k.Feed(p[from : i+1])
 				from = i + 1
 				c.reply()
@@ -106,9 +108,18 @@ func (c *conversation) reply() {
 	}
 }
 
+// setting is the first number of the core's answer to ask, of that form, 0 for
+// none
+func (c *conversation) setting(ask, form string) (n int) {
+	c.k.Feed([]byte(ask))
+	fmt.Sscanf(string(c.k.Replies(nil)), form, &n)
+	return n
+}
+
 // read answers a request to read the screen, or takes a size asked for
 func (c *conversation) read(params string, final byte) string {
 	st := c.k.State()
+	starred := strings.HasSuffix(params, "*")
 	f := strings.Split(strings.TrimSuffix(params, "*"), ";")
 	n := func(i, def int) int {
 		if i < len(f) {
@@ -123,12 +134,18 @@ func (c *conversation) read(params string, final byte) string {
 		return fmt.Sprintf("\x1b[8;%d;%dt", st.Rows, st.Cols)
 	case final == 't' && len(f) == 3 && f[0] == "8":
 		c.k.Resize(n(2, int(st.Cols)), n(1, int(st.Rows)))
-	case final == 'y' && strings.HasSuffix(params, "*"):
-		bottom, right := min(n(4, int(st.Rows)), int(st.Rows)), min(n(5, int(st.Cols)), int(st.Cols))
+	case final == 't' && len(f) == 1 && n(0, 0) >= 24, final == '|' && starred:
+		c.k.Resize(int(st.Cols), n(0, int(st.Rows)))
+	case final == 'y' && starred:
+		top, left, bottom, right := 0, 0, int(st.Rows), int(st.Cols)
+		if c.setting("\x1b[?6$p", "\x1b[?6;%d$y") == 1 { // origin mode counts from the margins
+			top = max(c.setting("\x1bP$qr\x1b\\", "\x1bP1$r%d;")-1, 0)
+			left = max(c.setting("\x1bP$qs\x1b\\", "\x1bP1$r%d;")-1, 0)
+		}
 		row, sum := make([]core.Cell, st.Cols), 0
-		for y := n(2, 1); y <= bottom; y++ {
+		for y := top + n(2, 1); y <= min(top+n(4, bottom), bottom); y++ {
 			c.k.Rows(row, y-1, 1)
-			for x := n(3, 1); x <= right; x++ {
+			for x := left + n(3, 1); x <= min(left+n(5, right), right); x++ {
 				sum += int(max(row[x-1].Rune, ' ')) // xterm sums an erased cell as a space
 			}
 		}
@@ -137,7 +154,7 @@ func (c *conversation) read(params string, final byte) string {
 	return ""
 }
 
-// played is a program on a terminal a core of vt plays, its output fed as it comes
+// played is a program on a terminal a core plays, its output fed as it comes
 type played struct {
 	in   io.WriteCloser
 	mu   sync.Mutex
@@ -146,10 +163,11 @@ type played struct {
 	done chan struct{}
 }
 
-// play runs argv on a terminal of cols by rows that a core of vt plays
-func play(t *testing.T, cols, rows int, argv ...string) *played {
+// play runs argv on the terminal k plays, of k's size
+func play(t *testing.T, k core.Core, argv ...string) *played {
 	t.Helper()
-	cmd := exec.Command("python3", append([]string{"-c", relay, strconv.Itoa(cols), strconv.Itoa(rows)}, argv...)...)
+	st := k.State()
+	cmd := exec.Command("python3", append([]string{"-c", relay, fmt.Sprint(st.Cols), fmt.Sprint(st.Rows)}, argv...)...)
 	cmd.Env = append(os.Environ(), "TERM=xterm", "LC_ALL=C.UTF-8")
 	in, err := cmd.StdinPipe()
 	if err != nil {
@@ -162,7 +180,7 @@ func play(t *testing.T, cols, rows int, argv ...string) *played {
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	p := &played{in: in, c: &conversation{k: vt.New(cols, rows, 100), w: in}, last: time.Now(), done: make(chan struct{})}
+	p := &played{in: in, c: &conversation{k: k, w: in}, last: time.Now(), done: make(chan struct{})}
 	go func() {
 		defer close(p.done)
 		buf := make([]byte, 64<<10)
@@ -189,19 +207,13 @@ func play(t *testing.T, cols, rows int, argv ...string) *played {
 // the bytes a test sends to ask: a failing test that sends none of them is
 // the core's to fix. doc/todo.md owes each, or the contract sets it.
 var esctestApart = [...]struct{ lacks, sends string }{
-	{"left and right margins: DECLRMM, DECSLRM", `\x1b\[\?69h`},
-	{"rectangular areas: DECCARA, DECRARA, DECCRA, DECFRA, DECERA, DECSERA", `\x1b\[[0-9;]*(\$[rtvxz{]|\*x)`},
-	{"selective erase and protection: DECSCA, DECSED, DECSEL, SPA, EPA", `\x1b\[[0-9;]*"q|\x1b\[\?[0-9]*[JK]|\x1b[VW]`},
-	{"reports of settings, modes and styles: DECRQSS, DECRQM, DECDSR, XTSAVE, XTREPORTSGR", `\x1bP\$q|\x1b\[\??[0-9;]*\$p|\x1b\[\?[0-9;]+[nsr]|\x1b\[[0-9;]*#\|`},
-	{"attributes but a VT220's, by the contract: DA2, DECID, a level past 2", `\x1b\[>0?c|\x1bZ|\x1b\[0?c`},
-	{"colors set and read: OSC 4, 5, 10 to 19, 104 to 119", `\x1b\](4|5|1[0-9]|10[4-9]|11[0-9]);`},
+	{"attributes but the contract's: DA1, DA2, DECID, DECSCL", `\x1b\[>0?c|\x1bZ|\x1b\[0?c|\x1b\[6[1-4];1"p|\$q"p`},
+	{"modes with nothing behind them here: a keyboard's, a printer's, a smooth scroll and a reversed screen", `\x1b\[(2|12|\?(4|5|18|19|35|42|60|67))\$p`},
+	{"concealed text, which terminal's cell has no bit for", `\x1b\[8m`},
+	{"colors in a space Xlib reads, not RGB", `(CIE[A-Za-z]+|TekHVC|rgbi):`},
+	{"a foreground of its own as black as the one esctest sets", `\x1b\]110\x1b`},
 	{"window operations, a front end's, and title modes", `\x1b\[([0-9]|1[0-79]|2[0-9])(;[0-9]*)*t|\x1b\[>[0-9;]*[tT]`},
-	{"132 columns: DECCOLM, modes 40 and 41", `\x1b\[\?(3|40|41)[hl]`},
-	{"reverse wraparound: modes 45 and 1045", `\x1b\[\?(10)?45h`},
-	{"newline mode: LNM", `\x1b\[20h`},
-	{"CNL, CPL, HPA, HPR, VPR, CHT", "\x1b\\[[0-9;]*[EF`aeI]"},
-	{"DECALN, DECBI, DECFI, DECIC, DECDC", `\x1b#8|\x1b[69]|\x1b\[[0-9;]*'[}~]`},
-	{"the alternate screen of 47 kept, as xterm keeps it", `\x1b\[\?47h`},
+	{"132 columns: DECCOLM, modes 40 and 41", `\x1b\[\?(3|40|41)([hl]|\$p)`},
 }
 
 // esctest's reset of the terminal before each test holds this once its
@@ -223,8 +235,8 @@ func TestEsctestFailsOnlyWhatTheCoreLacks(t *testing.T) {
 		t.Skip("no python3 to run esctest")
 	}
 	log := filepath.Join(t.TempDir(), "log")
-	p := play(t, 80, 25, "python3", script, "--expected-terminal=xterm", "--xterm-checksum=334", "--max-vt-level=5",
-		"--timeout=0.1", "--no-print-logs", "--logfile="+log)
+	p := play(t, vt.New(80, 25, 100), "python3", script, "--expected-terminal=xterm", "--xterm-checksum=334", "--max-vt-level=5",
+		"--xterm-margin-opts=5", "--xterm-reverse-wrap=383", "--timeout=0.1", "--no-print-logs", "--logfile="+log)
 	<-p.done
 	data, err := os.ReadFile(log)
 	if err != nil {
@@ -289,14 +301,13 @@ var (
 // vttestApart are the screens of the walk the core and tmux differ on, named
 // by the choices to them and their place after, and why; vttest 2.7 (20230201)
 var vttestApart = map[string]string{
-	"1#1":   "the core has no DECALN to fill the screen with the frame's E",
-	"1#2":   "the core has no DECALN, nor 132 columns",
+	"1#2":   "the core has no 132 columns",
 	"1#3":   "xterm and tmux clear the screen as DECCOLM leaves 132 columns, the core takes no DECCOLM; tmux breaks rows the core keeps",
 	"1#4":   "as 1#3",
 	"2#11":  "tmux homes DECSTBM to the screen's top in origin mode",
 	"3#1":   "tmux's capture shows the British pound as the '#' that chose it",
 	"6.3#1": "tmux reports the cursor as though origin mode were off",
-	"6.4#1": "the core answers as a VT220, by the contract, tmux as a VT100",
+	"6.4#1": "the core answers as a terminal of level 4, by the contract, tmux as a VT100",
 	"7#1":   "the core has no VT52 mode",
 	"7#2":   "the core has no VT52 mode",
 	"7#3":   "the core has no VT52 mode",
@@ -425,31 +436,17 @@ func TestVttestShowsWhatTmuxShows(t *testing.T) {
 	if err != nil {
 		t.Skip("no vttest")
 	}
-	tmux, err := exec.LookPath("tmux")
-	if err != nil {
-		t.Skip("no tmux to compare vttest's screens with")
-	}
 	if _, err := exec.LookPath("python3"); err != nil {
 		t.Skip("no python3 to run vttest on the core's terminal")
 	}
-	sock := filepath.Join(t.TempDir(), "s")
-	run := func(args ...string) string {
-		cmd := exec.Command(tmux, append([]string{"-u", "-S", sock, "-f", "/dev/null"}, args...)...)
-		cmd.Env = append(os.Environ(), "LC_ALL=C.UTF-8", "TERM=xterm-256color")
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			t.Errorf("tmux %v: %v: %s", args, err, out)
-		}
-		return strings.TrimRight(string(out), "\n")
-	}
-	defer exec.Command(tmux, "-S", sock, "kill-server").Run()
+	run, _ := tmuxServer(t)
 	run("new-session", "-d", "-s", "vt", "-x", "80", "-y", "24", "env", "LC_ALL=C", vttest)
 	run("set-option", "-t", "vt", "remain-on-exit", "on")
 	var theirs, ours []string
 	var want, got [][]string
 	var wg sync.WaitGroup
 	wg.Go(func() { theirs, want = walk(tmuxPlayer{t, run}, nil) })
-	ours, got = walk(corePlayer{play(t, 80, 24, "env", "LC_ALL=C", vttest)}, vttestVT100)
+	ours, got = walk(corePlayer{play(t, vt.New(80, 24, 100), "env", "LC_ALL=C", vttest)}, vttestVT100)
 	wg.Wait()
 	if !slices.Equal(ours, theirs) {
 		t.Fatalf("the walk met these screens on the core and in tmux:\n%v\n%v", ours, theirs)
@@ -461,6 +458,101 @@ func TestVttestShowsWhatTmuxShows(t *testing.T) {
 			t.Errorf("vttest's screen %s on the core:\n%s\nin tmux:\n%s", name, show(got[i]), show(want[i]))
 		case same && apart:
 			t.Errorf("vttest's screen %s is tmux's, though vttestApart says %s", name, why)
+		}
+	}
+}
+
+// tmuxLeft and tmuxRight are what the panes of a tmux on the core's terminal
+// show, W its wait-for: the left one's lines scroll; the right one is filled,
+// scrolls, and is edited between margins of its own
+const (
+	tmuxLeft = `for i in $(seq 24); do printf '\r\n%03d before' $i; done; W -S ready; W scroll
+for i in $(seq 40); do printf '\r\n\033[3%dm%03d\033[0m scrolled 漢字 in the left pane' $((i % 8)) $i; sleep 0.02; done
+sleep 600`
+	tmuxRight = `printf right; W fill; printf '\033[44m\033[2J\033[3;5Hfilled 漢字'; W edit
+for i in $(seq 30); do printf '\r\n%d in the right pane 漢字' $i; sleep 0.02; done
+printf '\033[5;12r\033[5;1H\033M\033M\033Mup\033[8;3H\033[2Ladded\033[10;1H\033[M\033[12;1H\n\nend\033[r'
+printf '\033[20;4H\033[0m\033[3Pcut\033[2@\033[21;9H\033[K\033[22;5H\033[J'; sleep 600`
+)
+
+// asVT220 is a core that answers primary device attributes as a VT220 with color
+type asVT220 struct{ core.Core }
+
+func (k asVT220) Replies(dst []byte) []byte {
+	return bytes.ReplaceAll(k.Core.Replies(dst), []byte("\x1b[?64;6;21;22;28c"), []byte("\x1b[?62;22c"))
+}
+
+// tmux in a session of the core, told of level 4, scrolls a pane between side
+// margins and fills one by DECFRA, and leaves the cells it leaves where it was
+// told of a VT220 and so draws the pane again: but that DECFRA writes spaces
+// where the other erases, which are drawn alike.
+func TestTmuxLeavesTheSameScreenAtLevelFour(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("no python3 to run tmux on the core's terminal")
+	}
+	type left struct {
+		cells        []core.Cell
+		state        core.State
+		sent         string
+		scroll, fill int // the bytes tmux wrote for each
+	}
+	draw := func(k core.Core, run func(args ...string) string, shell string) (l left) {
+		pane := func(s string) []string { return []string{"sh", "-c", strings.ReplaceAll(s, "W ", shell+" wait-for ")} }
+		argv := append([]string{"new-session", "-d", "-x", "80", "-y", "24"}, pane(tmuxLeft)...)
+		argv = append(append(argv, ";", "set", "status", "off", ";", "split-window", "-h"), pane(tmuxRight)...)
+		run(argv...)
+		run("wait-for", "ready")
+		p := play(t, k, append([]string{"env", "-u", "TMUX", "TERM=xterm-256color"}, append(strings.Fields(shell), "attach")...)...)
+		drawn := func(shows string) int { // the bytes written once tmux has drawn that and is done
+			for range 100 {
+				time.Sleep(vttestPause / 4)
+				if strings.Contains(strings.Join(corePlayer{p}.quiet(), "\n"), shows) {
+					p.mu.Lock()
+					defer p.mu.Unlock()
+					return len(p.c.sent)
+				}
+			}
+			t.Errorf("tmux never drew %q", shows)
+			return 0
+		}
+		from := drawn("right")
+		run("wait-for", "-S", "scroll")
+		l.scroll = drawn("040") - from
+		run("wait-for", "-S", "fill")
+		l.fill = drawn("filled") - from - l.scroll
+		run("wait-for", "-S", "edit")
+		drawn("cut")
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		l.state, l.sent = k.State(), string(p.c.sent)
+		l.cells = make([]core.Cell, l.state.Cols*l.state.Rows)
+		k.Rows(l.cells, 0, int(l.state.Rows))
+		for i := range l.cells {
+			if c := &l.cells[i]; c.Rune == 0 && c.Attrs&terminal.AttrSpacer == 0 {
+				c.Rune = ' '
+			}
+		}
+		return l
+	}
+	run, shell := tmuxServer(t)
+	run220, shell220 := tmuxServer(t)
+	var four, two left
+	var wg sync.WaitGroup
+	wg.Go(func() { four = draw(vt.New(80, 24, 100), run, shell) })
+	wg.Go(func() { two = draw(asVT220{vt.New(80, 24, 100)}, run220, shell220) })
+	wg.Wait()
+	t.Logf("tmux writes %d bytes for 40 lines scrolled and %d for a pane filled, as a VT220 %d and %d", four.scroll, four.fill, two.scroll, two.fill)
+	for _, by := range []string{`\x1b\[\d+;\d+s`, `\x1b\[32;[\d;]+\$x`} {
+		if re := regexp.MustCompile(by); !re.MatchString(four.sent) || re.MatchString(two.sent) {
+			t.Errorf("tmux draws by %s at level 4: %t, as a VT220: %t; want it at level 4 alone", by, re.MatchString(four.sent), re.MatchString(two.sent))
+		}
+	}
+	if four.state != two.state {
+		t.Errorf("tmux leaves at level 4 the state\n%+v\nas a VT220\n%+v", four.state, two.state)
+	}
+	for i, c := range four.cells {
+		if w := two.cells[i]; c != w {
+			t.Errorf("tmux leaves at level 4 the cell at %d, %d %+v, as a VT220 %+v", i%80, i/80, c, w)
 		}
 	}
 }

@@ -25,7 +25,7 @@ type VT struct {
 	padded         []bool // the row wrapped at a wide rune that did not fit, its last cell padding
 	stride         int
 	free           []int32
-	screens        [2][]int32 // main, then the alternate while it shows
+	screens        [2][]int32 // main, then the alternate from when it shows until it is erased
 	scr            []int32    // the one shown
 	alt            int
 	spare          []int32     // the rows a scroll takes out, while it moves the rest
@@ -47,11 +47,19 @@ type VT struct {
 	cursor
 	saved    [2]cursor // what DECSC keeps, by screen
 	top, bot int       // the scrolling rows, first and last
+	lft, rgt int       // the side margins: the first column text keeps to, and the one past the last
+	sides    bool      // DECLRMM is on, and DECSLRM sets the side margins
 	tabs     []uint64
-	insert   bool // IRM: text moves the rest of its row right
-	nowrap   bool // DECAWM is off: the last column is written over
+	insert   bool  // IRM: text moves the rest of its row right
+	nowrap   bool  // DECAWM is off: the last column is written over
+	newline  bool  // LNM: a line feed returns the carriage too
+	rewrap   bool  // mode 45: a backspace goes back over a row's start to one that wraps into it
+	rewrapTo bool  // mode 1045: to any row, and from the top margin to the bottom one
+	shield   bool  // SPA last protected cells, not DECSCA: from every erase, not a selective one's alone
+	extent   uint8 // DECSACE's: 2 where DECCARA and DECRARA change a rectangle, else the text it ends
 	modes    core.Mode
-	last     rune // the last rune printed, REP's
+	kept     uint32 // the private modes XTSAVE kept as on, a bit each as privateModes has them
+	last     rune   // the last rune printed, REP's
 	keys     [2][16]uint8
 	depth    [2]int // the key protocol's flags on each screen's stack, the last in force
 	shape    uint8
@@ -63,8 +71,9 @@ type VT struct {
 	replies  []byte
 	buf      [64]rune // runes of one column on their way to the screen
 
-	// The colors the program set, as Palette has them, and the selections it put
-	colors  [258]uint32
+	// The colors the program set: as Palette has them, then those of OSC 12 to 19
+	// and of OSC 5, which it has not; and the selections it put
+	colors  [shades + 5]uint32
 	colorsN uint32
 	clip    [core.Selections][]byte
 	clipAt  [core.Selections]uint32
@@ -80,6 +89,7 @@ type cursor struct {
 	origin   bool // DECOM: rows count from the top margin, the cursor kept between the margins
 	pen      core.Cell
 	ink      core.Extra // the link open and the underline's color SGR 58 set
+	guard    bool       // DECSCA or SPA protects what is written
 	g        [2]uint8   // the character sets G0 and G1 hold
 	gl       uint8      // the one text is read in
 }
@@ -101,13 +111,11 @@ var empty = core.Cell{Attrs: terminal.AttrFgDefault | terminal.AttrBgDefault}
 func (v *VT) reset() {
 	v.cursor = cursor{pen: core.Cell{Attrs: terminal.AttrFgDefault | terminal.AttrBgDefault}}
 	v.saved = [2]cursor{v.cursor, v.cursor}
-	v.modes, v.insert, v.nowrap = core.ModeCursorVisible, false, false
-	v.top, v.bot = 0, max(v.rows-1, 0)
+	v.modes, v.insert, v.nowrap, v.newline = core.ModeCursorVisible, false, false, false
+	v.rewrap, v.rewrapTo, v.shield, v.extent = false, false, false, 0
+	v.sides, v.top, v.bot, v.lft, v.rgt = false, 0, max(v.rows-1, 0), 0, v.cols
 	v.keys, v.depth, v.shape, v.last = [2][16]uint8{}, [2]int{1, 1}, 0, 0
-	if v.colors != [258]uint32{} {
-		v.colors = [258]uint32{}
-		v.colorsN++
-	}
+	v.unset(0, len(v.colors))
 	v.setTabs()
 	v.mix()
 }
@@ -125,12 +133,16 @@ func (v *VT) Resize(cols, rows int) {
 		v.relayout(cols)
 	}
 	v.rows = rows
-	for s := range 1 + v.alt { // the alternate screen has no rows while the main one shows
+	for s := range v.screens {
 		scr, cur := v.screens[s], &v.cursor
 		if s != v.alt {
-			cur = &v.saved[0] // what leaving the alternate screen puts back
+			cur = &v.saved[s] // the main screen's is what leaving the alternate one puts back
+		}
+		if s == 1 && len(scr) == 0 {
+			break // never shown, or erased since
 		}
 		cur.y = min(cur.y, max(height-1, 0))
+		cur.wrapNext = cur.wrapNext && cur.x == old-1 // one pending at a side margin goes with it
 		n := min(height, max(rows, cur.y+1))
 		if s == 0 && cols != old && old > 0 {
 			v.reflow(cur, old, cols, n)
@@ -165,7 +177,7 @@ func (v *VT) Resize(cols, rows int) {
 	if v.alt == 1 && cols != old {
 		v.x, v.wrapNext = min(v.x, cols-1), false
 	}
-	v.top, v.bot = 0, rows-1
+	v.top, v.bot, v.lft, v.rgt = 0, rows-1, 0, cols
 	for _, r := range v.scr {
 		v.changed[r] = true
 	}
@@ -492,7 +504,7 @@ func (v *VT) State() core.State {
 
 func (v *VT) Title(dst []byte) []byte { return append(dst, v.title...) }
 
-func (v *VT) Palette(dst []uint32) []uint32 { return append(dst[:0], v.colors[:]...) }
+func (v *VT) Palette(dst []uint32) []uint32 { return append(dst[:0], v.colors[:paletteMax]...) }
 
 func (v *VT) Clipboard(dst []byte, sel int) ([]byte, uint32) {
 	if sel < 0 || sel >= core.Selections {

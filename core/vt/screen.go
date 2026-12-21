@@ -102,9 +102,15 @@ func (v *VT) keep(r int32) int32 {
 // row moving so is a scroll, not changed rows.
 func (v *VT) scrollUp(top, bot, n int, keep bool) {
 	n = min(n, bot-top+1)
+	if v.narrow() {
+		v.shiftRows(top, bot, n)
+		return
+	}
 	keep = keep && top == 0 && v.alt == 0
 	gone := v.spare[:n]
-	copy(gone, v.scr[top:top+n])
+	for i, r := range v.scr[top : top+n] {
+		gone[i] = r // mostly one row, which costs less than a call of copy
+	}
 	copy(v.scr[top:], v.scr[top+n:bot+1])
 	for i, r := range gone {
 		if keep {
@@ -123,6 +129,10 @@ func (v *VT) scrollUp(top, bot, n int, keep bool) {
 // scrollDown moves rows top to bot-n down n and brings in n erased rows at top
 func (v *VT) scrollDown(top, bot, n int) {
 	n = min(n, bot-top+1)
+	if v.narrow() {
+		v.shiftRows(top, bot, -n)
+		return
+	}
 	gone := v.spare[:n]
 	copy(gone, v.scr[bot-n+1:bot+1])
 	copy(v.scr[top+n:], v.scr[top:bot-n+1])
@@ -133,35 +143,136 @@ func (v *VT) scrollDown(top, bot, n int) {
 	v.touch(top, bot)
 }
 
-// lineFeed moves down a row, scrolling the rows between the margins up at the
+// narrow is whether the side margins keep text to fewer columns than the
+// screen's: read once a line, so by one bit where DECLRMM is off, as inside is
+func (v *VT) narrow() bool { return v.sides && v.rgt-v.lft < v.cols }
+
+// inside is whether the cursor is between the side margins
+func (v *VT) inside() bool { return !v.sides || v.x >= v.lft && v.x < v.rgt }
+
+// end is the column past the last one the cursor's text takes: the right
+// margin's, or the screen's from past it
+func (v *VT) end() int {
+	if v.sides && v.x < v.rgt {
+		return v.rgt
+	}
+	return v.cols
+}
+
+// shiftRows moves the cells between the side margins of rows top to bot up n
+// rows, or down where n is negative, and erases the rows' left behind. No row it
+// moves a part of wraps any longer.
+func (v *VT) shiftRows(top, bot, n int) {
+	first, last, step := top, bot, 1
+	if n < 0 {
+		first, last, step = bot, top, -1
+	}
+	for y := first; y != last+step; y += step {
+		v.wraps[v.scr[y]] = false
+		if from := y + n; from >= top && from <= bot {
+			v.copyCells(y, v.lft, from, v.lft, v.rgt-v.lft)
+		} else {
+			v.erase(y, v.lft, v.rgt)
+		}
+	}
+}
+
+// split erases the pair column x of row y begins in the middle of
+func (v *VT) split(y, x int) {
+	if x < v.cols && v.row(y)[x].Attrs&terminal.AttrSpacer != 0 {
+		v.erase(y, x-1, x+1)
+	}
+}
+
+// shiftColumns moves the cells from column x to the right margin, of the rows
+// between the margins, n columns right, or left where n is negative, with the
+// cursor between them too
+func (v *VT) shiftColumns(x, n int) {
+	if v.y < v.top || v.y > v.bot || !v.inside() {
+		return
+	}
+	for y := v.top; y <= v.bot; y++ {
+		if n > 0 {
+			v.insertCells(y, x, n)
+		} else {
+			v.deleteCells(y, x, -n)
+		}
+	}
+}
+
+// lineFeed moves down a row, scrolling what is between the margins up at the
 // bottom one
 func (v *VT) lineFeed() {
 	switch v.wrapNext = false; {
 	case v.y == v.bot:
-		v.scrollUp(v.top, v.bot, 1, true)
+		if v.inside() {
+			v.scrollUp(v.top, v.bot, 1, true)
+		}
 	case v.y < v.rows-1:
 		v.y++
 	}
 }
 
-// reverseIndex moves up a row, scrolling the rows between the margins down at
+// reverseIndex moves up a row, scrolling what is between the margins down at
 // the top one
 func (v *VT) reverseIndex() {
 	switch v.wrapNext = false; {
 	case v.y == v.top:
-		v.scrollDown(v.top, v.bot, 1)
+		if v.inside() {
+			v.scrollDown(v.top, v.bot, 1)
+		}
 	case v.y > 0:
 		v.y--
 	}
 }
 
-// wrap takes the cursor to the start of the next row, the row it leaves wrapping
-// with no wide rune's padding
+// up and down move the cursor n rows, no further than the margin ahead of it
+func (v *VT) up(n int)   { v.moveTo(v.x, max(v.y-n, v.within(v.top, 0, v.y >= v.top))) }
+func (v *VT) down(n int) { v.moveTo(v.x, min(v.y+n, v.within(v.bot, v.rows-1, v.y <= v.bot))) }
+
+// carriageReturn moves to the left margin, or from left of it to the first
+// column, which origin mode keeps the cursor from
+func (v *VT) carriageReturn() {
+	x := 0
+	if v.sides && (v.origin || v.x >= v.lft) {
+		x = v.lft
+	}
+	v.x, v.wrapNext = x, false
+}
+
+// back moves the cursor n columns left, no further than the left margin from
+// right of it. Reverse wraparound goes on from the right margin of the row
+// above, where that wraps into the row or mode 1045 takes any, and spends a
+// column on a wrap pending.
+func (v *VT) back(n int) {
+	lft := v.within(v.lft, 0, v.x >= v.lft)
+	over := !v.nowrap && (v.rewrap || v.rewrapTo)
+	if over && v.wrapNext {
+		n--
+	}
+	for v.wrapNext = false; over && v.x-n < lft; {
+		if !v.rewrapTo && (v.y == 0 || !v.wraps[v.scr[v.y-1]]) {
+			break
+		}
+		n -= v.x - lft + 1
+		if v.x = v.rgt - 1; v.rewrapTo && (v.y == v.top || v.y == 0) {
+			v.y = v.bot
+			n %= (v.bot - v.top + 1) * (v.rgt - lft) // each time round ends where it began
+		} else {
+			v.y--
+		}
+	}
+	v.x = max(v.x-n, lft)
+}
+
+// wrap takes the cursor to the left margin of the next row, the row it leaves
+// wrapping, with no wide rune's padding, where text took the screen's width
 func (v *VT) wrap() {
-	r := v.scr[v.y]
-	v.wraps[r], v.padded[r] = true, false
-	v.x = 0
+	if r := v.scr[v.y]; v.x == v.cols-1 && !v.narrow() {
+		v.wraps[r], v.padded[r] = true, false
+	}
 	v.lineFeed()
+	v.x = v.lft
 }
 
 // mend erases what the boundary before column x leaves of a pair: a wide rune
@@ -176,20 +287,21 @@ func mend(row []core.Cell, x int, e core.Cell) {
 }
 
 // text writes p's runes of one column from the cursor on, wrapping where a row
-// fills; with DECAWM off what passes a row's end is written over its last column
+// fills to the right margin, or to the screen's edge from past it; with DECAWM
+// off what passes that is written over the last column before it
 func text[T byte | rune](v *VT, p []T) {
 	for len(p) > 0 {
 		if v.wrapNext {
 			v.wrap()
 		}
-		x := v.x
-		k := min(len(p), v.cols-x)
+		x, end := v.x, v.end()
+		k := min(len(p), end-x)
 		put(v, x, p[:k])
 		p = p[k:]
-		if x+k < v.cols {
+		if x+k < end {
 			v.x = x + k
 		} else {
-			v.x, v.wrapNext = v.cols-1, !v.nowrap
+			v.x, v.wrapNext = end-1, !v.nowrap
 		}
 	}
 }
@@ -251,13 +363,17 @@ func (v *VT) wide(r rune) {
 	if v.wrapNext {
 		v.wrap()
 	}
-	if v.x == v.cols-1 {
+	end := v.end()
+	if v.x == end-1 {
 		if v.nowrap {
 			return
 		}
 		last, r := v.row(v.y)[v.x], v.scr[v.y]
 		v.wrap()
-		v.padded[r] = last.Rune == 0 && last.Attrs&terminal.AttrSpacer == 0
+		end = v.rgt
+		if last.Rune == 0 && last.Attrs&terminal.AttrSpacer == 0 && !v.narrow() {
+			v.padded[r] = true
+		}
 	}
 	if v.insert {
 		v.insertCells(v.y, v.x, 2)
@@ -276,10 +392,10 @@ func (v *VT) wide(r rune) {
 	}
 	v.changed[v.scr[v.y]] = true
 	v.last = r
-	if x+2 < v.cols {
+	if x+2 < end {
 		v.x = x + 2
 	} else {
-		v.x, v.wrapNext = v.cols-1, !v.nowrap
+		v.x, v.wrapNext = end-1, !v.nowrap
 	}
 }
 
@@ -327,44 +443,67 @@ func (v *VT) repeat(n int) {
 	}
 }
 
-// insertCells puts n erased cells at column x of row y, moving the rest of the
-// row right and off its end
+// insertCells puts n erased cells at column x of row y, moving the rest up to
+// the right margin right and off it; at a column no margin takes, nothing
 func (v *VT) insertCells(y, x, n int) {
+	if x < v.lft || x >= v.rgt {
+		return
+	}
+	v.split(y, v.rgt)
 	row := v.row(y)
-	n = min(n, v.cols-x)
-	copy(row[x+n:], row[x:])
+	n = min(n, v.rgt-x)
+	copy(row[x+n:v.rgt], row[x:])
 	copy(row[x:x+n], v.blank(x, x+n))
 	e := v.erased()
 	mend(row, x, e)
 	mend(row, x+n, e)
-	mend(row, v.cols, e)
+	mend(row, v.rgt, e)
 	r := v.scr[y]
 	if v.planed(r) {
 		ext := v.extraRow(r)[:v.cols]
-		copy(ext[x+n:], ext[x:])
+		copy(ext[x+n:v.rgt], ext[x:])
 		clear(ext[x : x+n])
 		v.unmend(row, ext, x, x+n)
-		v.unmend(row, ext, v.cols, v.cols)
+		v.unmend(row, ext, v.rgt, v.cols)
 	}
 	v.changed[r] = true
 }
 
-// deleteCells takes n cells out at column x of row y, moving the rest of the row
-// left and bringing in erased cells at its end
+// deleteCells takes n cells out at column x of row y, moving the rest up to the
+// right margin left and bringing in erased cells there
 func (v *VT) deleteCells(y, x, n int) {
+	if x < v.lft || x >= v.rgt {
+		return
+	}
+	v.split(y, v.rgt)
 	row := v.row(y)
-	n = min(n, v.cols-x)
-	copy(row[x:], row[x+n:])
-	copy(row[v.cols-n:], v.blank(v.cols-n, v.cols))
+	n = min(n, v.rgt-x)
+	copy(row[x:v.rgt], row[x+n:])
+	copy(row[v.rgt-n:v.rgt], v.blank(v.rgt-n, v.rgt))
 	mend(row, x, v.erased())
 	r := v.scr[y]
 	if v.planed(r) {
 		ext := v.extraRow(r)[:v.cols]
-		copy(ext[x:], ext[x+n:])
-		clear(ext[v.cols-n:])
+		copy(ext[x:v.rgt], ext[x+n:])
+		clear(ext[v.rgt-n : v.rgt])
 		v.unmend(row, ext, x, x)
 	}
 	v.changed[r] = true
+}
+
+// align is DECALN: every cell an E in the terminal's own colors, the margins and
+// origin mode reset and the cursor at the first
+func (v *VT) align() {
+	v.top, v.bot, v.lft, v.rgt = 0, v.rows-1, 0, v.cols
+	v.origin, v.pen.Attrs = false, v.pen.Attrs&(terminal.AttrFgColor|terminal.AttrBgColor)
+	v.mix()
+	v.moveTo(0, 0)
+	v.eraseRows(0, v.rows-1)
+	e := empty
+	e.Rune = 'E'
+	for y := range v.rows {
+		fill(v.row(y), e)
+	}
 }
 
 // erase erases cells from to to of row y, and what it leaves of a pair; a row
@@ -390,49 +529,79 @@ func (v *VT) eraseRows(first, last int) {
 	}
 }
 
-// tab moves to the n-th stop on, or the last column where there are fewer
+// eraseDisplay is ED, or DECSED where it is selective: the screen from the
+// cursor on (0), to it (1) or whole (2), or history (3)
+func (v *VT) eraseDisplay(what int, selective bool) {
+	first, last := v.y+1, v.rows-1
+	switch v.wrapNext = false; what {
+	case 0, 1:
+		if what == 1 {
+			first, last = 0, v.y-1
+		}
+		v.eraseLine(what, selective)
+	case 2:
+		first = 0
+	case 3:
+		v.eraseHistory()
+		return
+	default:
+		return
+	}
+	for y := first; y <= last; y++ {
+		v.wipe(y, 0, v.cols, selective)
+	}
+}
+
+// eraseLine is EL, or DECSEL where it is selective: the cursor's row from it on
+// (0), to it (1) or whole (2)
+func (v *VT) eraseLine(what int, selective bool) {
+	switch v.wrapNext = false; what {
+	case 0:
+		v.wipe(v.y, v.x, v.cols, selective)
+	case 1:
+		v.wipe(v.y, 0, v.x+1, selective)
+	case 2:
+		v.wipe(v.y, 0, v.cols, selective)
+	}
+}
+
+// tab moves to the n-th stop on, or the right margin where there are fewer,
+// back to it from past it as xterm does
 func (v *VT) tab(n int) {
-	x := v.x
-	for ; n > 0 && x < v.cols-1; n-- {
-		for x++; x < v.cols-1 && v.tabs[x>>6]&(1<<(x&63)) == 0; x++ {
+	last := v.rgt - 1
+	x := min(v.x, last)
+	for ; n > 0 && x < last; n-- {
+		for x++; x < last && v.tabs[x>>6]&(1<<(x&63)) == 0; x++ {
 		}
 	}
 	v.x, v.wrapNext = x, false
 }
 
-// backTab moves to the n-th stop back, or the first column where there are fewer
+// backTab moves to the n-th stop back, or the first column where there are
+// fewer, the left margin in origin mode
 func (v *VT) backTab(n int) {
-	x := v.x
-	for ; n > 0 && x > 0; n-- {
-		for x--; x > 0 && v.tabs[x>>6]&(1<<(x&63)) == 0; x-- {
+	x, first := v.x, v.within(v.lft, 0, v.origin)
+	for ; n > 0 && x > first; n-- {
+		for x--; x > first && v.tabs[x>>6]&(1<<(x&63)) == 0; x-- {
 		}
 	}
 	v.x, v.wrapNext = x, false
 }
 
-// show shows the alternate screen, erased, or the main one as it was left; the
-// margins stay
+// show shows the alternate screen as it was left, blank where it never was, or
+// the main one; the margins stay
 func (v *VT) show(alt bool) {
 	if alt == (v.alt == 1) {
 		return
 	}
-	if alt {
-		scr := v.screens[1][:0]
-		for range v.rows {
-			r := v.take()
-			v.recycle(r)
-			scr = append(scr, r)
+	if v.alt = 0; alt {
+		v.alt = 1
+		for len(v.screens[1]) < v.rows {
+			v.screens[1] = append(v.screens[1], v.blankRow())
 		}
-		v.screens[1], v.alt = scr, 1
 		v.keys[1], v.depth[1] = [16]uint8{}, 1
-		v.modes |= core.ModeAltScreen
-	} else {
-		for _, r := range v.screens[1] {
-			v.release(r)
-		}
-		v.screens[1], v.alt = v.screens[1][:0], 0
-		v.modes &^= core.ModeAltScreen
 	}
+	v.modes ^= core.ModeAltScreen
 	v.scr, v.wrapNext = v.screens[v.alt], false
 	v.touch(0, v.rows-1)
 }
@@ -457,15 +626,20 @@ func (v *VT) softReset() {
 	v.cursor = cursor{x: x, y: y, pen: core.Cell{Attrs: terminal.AttrFgDefault | terminal.AttrBgDefault}}
 	v.saved = [2]cursor{{pen: v.pen}, {pen: v.pen}}
 	v.modes = v.modes&^(core.ModeAppCursor|core.ModeAppKeypad) | core.ModeCursorVisible
-	v.insert, v.nowrap = false, false
-	v.top, v.bot = 0, v.rows-1
+	v.insert, v.nowrap, v.rewrap, v.rewrapTo, v.shield, v.extent = false, false, false, false, false, 0
+	v.sides, v.top, v.bot, v.lft, v.rgt = false, 0, v.rows-1, 0, v.cols
 	v.mix()
 }
 
-// fullReset is RIS: the main screen erased, every mode and the colors the
-// program set as a core starts; history, its links and the selections stay
+// fullReset is RIS: both screens erased, the main one shown, every mode and the
+// colors the program set as a core starts; history, its links and the selections
+// stay
 func (v *VT) fullReset() {
 	v.show(false)
+	for _, r := range v.screens[1] {
+		v.release(r)
+	}
+	v.screens[1] = v.screens[1][:0]
 	v.reset()
 	v.eraseRows(0, v.rows-1)
 }

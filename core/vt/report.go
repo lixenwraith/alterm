@@ -32,8 +32,8 @@ func (v *VT) clipping() bool { return len(v.osc) >= 3 && string(v.osc[:3]) == "5
 func cut(b []byte) (before, after []byte, found bool) { return bytes.Cut(b, []byte{';'}) }
 
 // oscEnd acts on an OSC string, answering in st as the string ended: 0 and 2
-// set the title, 4, 10 and 11 set or ask for colors, 104, 110 and 111 reset
-// them, 8 opens or closes a link and 52 sets a selection
+// set the title, 4, 5 and 10 to 19 set or ask for colors, 104, 105 and 110 to
+// 119 reset them, 8 opens or closes a link and 52 sets a selection
 func (v *VT) oscEnd(st string) {
 	t := v.osc
 	n, i := 0, 0
@@ -50,27 +50,29 @@ func (v *VT) oscEnd(st string) {
 			v.title = append(v.title[:0], arg...)
 			v.titles++
 		}
-	case 4:
-		v.recolor(arg, st)
-	case 10, 11:
-		for k := n; args && k <= 11; k++ {
+	case 4, 5:
+		v.recolor(n, arg, st)
+	case 10, 11, 12, 13, 14, 15, 16, 17, 18, 19:
+		for k := n; args && k <= 19; k++ {
 			var spec []byte
 			spec, arg, args = cut(arg)
 			v.setColor(k, k-10+256, spec, st)
 		}
-	case 104:
-		if len(arg) == 0 {
-			v.unset(v.colors[:256])
+	case 104, 105:
+		if len(arg) == 0 && n == 104 {
+			v.unset(0, 256)
+		} else if len(arg) == 0 {
+			v.unset(shades, len(v.colors))
 		}
 		for args {
 			var c []byte
 			c, arg, args = cut(arg)
-			if p, ok := index(c); ok {
-				v.unset(v.colors[p : p+1])
+			if i, ok := index(n-100, c); ok {
+				v.unset(i, i+1)
 			}
 		}
-	case 110, 111:
-		v.unset(v.colors[n-110+256 : n-110+257])
+	case 110, 111, 112, 113, 114, 115, 116, 117, 118, 119:
+		v.unset(n-110+256, n-110+257)
 	case 8:
 		if params, uri, ok := cut(arg); ok {
 			v.ink.Link = 0
@@ -102,25 +104,32 @@ func linkID(params []byte) []byte {
 	return nil
 }
 
-// recolor sets or asks for the palette's colors OSC 4 names, by index and color
-func (v *VT) recolor(arg []byte, st string) {
+// The colors kept by number: the palette's 256, OSC 10 to 19's, the first two of
+// which Palette has with them, and from shades on OSC 5's, which OSC 4 numbers
+// from 256: those of bold, underlined, blinking, reversed and italic text
+const paletteMax, shades = 258, 256 + 10
+
+// recolor sets or asks for the colors OSC 4 or 5 names, by index and color
+func (v *VT) recolor(osc int, arg []byte, st string) {
 	for len(arg) > 0 {
 		var c, spec []byte
 		c, arg, _ = cut(arg)
 		spec, arg, _ = cut(arg)
-		if p, ok := index(c); ok {
-			v.setColor(4, p, spec, st)
+		if i, ok := index(osc, c); ok {
+			v.setColor(osc, i, spec, st)
 		}
 	}
 }
 
-// setColor sets color i, as Palette numbers it, to spec, or answers as OSC osc
-// where spec is a question
+// setColor sets color i, as colors has it, to spec, or answers as OSC osc where
+// spec is a question
 func (v *VT) setColor(osc, i int, spec []byte, st string) {
 	if string(spec) != "?" {
 		if c, ok := parseColor(spec); ok {
 			v.colors[i] = 1<<24 | uint32(c.R)<<16 | uint32(c.G)<<8 | uint32(c.B)
-			v.colorsN++
+			if i < paletteMax {
+				v.colorsN++
+			}
 		}
 		return
 	}
@@ -129,9 +138,17 @@ func (v *VT) setColor(osc, i int, spec []byte, st string) {
 		c = color.RGB{R: uint8(w >> 16), G: uint8(w >> 8), B: uint8(w)}
 	}
 	at := len(v.replies)
-	v.replies = strconv.AppendInt(append(v.replies, "\x1b]"...), int64(osc), 10)
-	if osc == 4 {
-		v.replies = strconv.AppendInt(append(v.replies, ';'), int64(i), 10)
+	v.replies = append(v.replies, "\x1b]"...)
+	switch v.numbers(osc); {
+	case osc == 4 && i >= shades:
+		v.replies = append(v.replies, ';')
+		v.numbers(i - shades + 256)
+	case osc == 4:
+		v.replies = append(v.replies, ';')
+		v.numbers(i)
+	case osc == 5:
+		v.replies = append(v.replies, ';')
+		v.numbers(i - shades)
 	}
 	v.replies = append(v.replies, ";rgb:"...)
 	const h = "0123456789abcdef"
@@ -144,13 +161,14 @@ func (v *VT) setColor(osc, i int, spec []byte, st string) {
 	v.reply(at, st)
 }
 
-// unset resets colors the program set to the terminal's own
-func (v *VT) unset(colors []uint32) {
-	for i, w := range colors {
-		if w != 0 {
-			colors[i] = 0
+// unset resets the colors from from to to that the program set to the
+// terminal's own
+func (v *VT) unset(from, to int) {
+	for i := from; i < to; i++ {
+		if v.colors[i] != 0 && i < paletteMax {
 			v.colorsN++
 		}
+		v.colors[i] = 0
 	}
 }
 
@@ -158,19 +176,22 @@ func (v *VT) unset(colors []uint32) {
 var ownFg, ownBg = terminal.CellColors(core.Cell{Attrs: terminal.AttrFgDefault | terminal.AttrBgDefault})
 
 // own is color i as the terminal has it where the program set none: xterm's
-// palette, and the foreground and background terminal draws
+// palette, the background terminal draws for its own, the pointer's (OSC 14),
+// Tektronix's (16) and selected text (19), and the foreground for the rest
 func own(i int) color.RGB {
-	switch i {
-	case 256:
-		return ownFg
-	case 257:
+	switch i - 256 + 10 {
+	case 11, 14, 16, 19:
 		return ownBg
+	}
+	if i >= 256 {
+		return ownFg
 	}
 	return color.Xterm256(uint8(i))
 }
 
-// index is a palette index, 0 to 255, as one to three decimal digits
-func index(b []byte) (int, bool) {
+// index is where colors has the color OSC osc, 4 or 5, numbers b, one to three
+// decimal digits
+func index(osc int, b []byte) (int, bool) {
 	n := 0
 	for _, c := range b {
 		if c-'0' > 9 {
@@ -178,7 +199,14 @@ func index(b []byte) (int, bool) {
 		}
 		n = n*10 + int(c-'0')
 	}
-	return n, len(b) >= 1 && len(b) <= 3 && n <= 255
+	ok := len(b) >= 1 && len(b) <= 3
+	switch {
+	case osc == 5:
+		return n + shades, ok && n < 5
+	case n >= 256:
+		return n - 256 + shades, ok && n < 256+5
+	}
+	return n, ok
 }
 
 // parseColor reads a color in the forms programs send, as XParseColor does:
@@ -265,27 +293,97 @@ func (v *VT) setSelections(sels, data []byte) {
 	}
 }
 
-// dcsEnd answers a DCS that is DECRQSS's question for the pen (m), the margins
-// (r) or the cursor's shape ( q); a question for another setting is answered
-// as one a core does not have
+// numbers appends ns to the answer begun, semicolons between them
+func (v *VT) numbers(ns ...int) {
+	for i, n := range ns {
+		if i > 0 {
+			v.replies = append(v.replies, ';')
+		}
+		v.replies = strconv.AppendInt(v.replies, int64(n), 10)
+	}
+}
+
+// deviceReports are DECDSR's answers, by what it asks for, of what a core does
+// not have: a printer, keys a program sets, a keyboard to choose, a locator and
+// its kind, room for macros, a line that fails and sessions to switch
+var deviceReports = [...]struct {
+	ask    int
+	answer string
+}{
+	{15, "\x1b[?13n"}, {25, "\x1b[?20n"}, {26, "\x1b[?27;1n"}, {53, "\x1b[?53n"}, {55, "\x1b[?53n"}, {56, "\x1b[?57;0n"},
+	{62, "\x1b[0*{"}, {75, "\x1b[?70n"}, {85, "\x1b[?83n"},
+}
+
+// reportDevice answers DECDSR's question ask: 6 the cursor, 63 the macros' sum
+// under the number that came with it
+func (v *VT) reportDevice(ask int) {
+	at := len(v.replies)
+	switch ask {
+	case 6:
+		x, y := v.at()
+		v.replies = append(v.replies, "\x1b[?"...)
+		v.numbers(y+1, x+1)
+		v.reply(at, "R")
+	case 63:
+		v.replies = append(v.replies, "\x1bP"...)
+		v.numbers(v.arg(1, 0))
+		v.reply(at, "!~0000\x1b\\")
+	}
+	for _, r := range deviceReports {
+		if r.ask == ask {
+			v.reply(at, r.answer)
+		}
+	}
+}
+
+// dcsEnd answers a DCS that is DECRQSS's question for a setting by the final
+// bytes that set it, or XTGETTCAP's for a capability by its name in hex, of
+// which a core knows the palette's colors, Co, alone; what a core does not have
+// is answered so
 func (v *VT) dcsEnd() {
-	t := v.osc
-	if len(t) < 2 || t[0] != '$' || t[1] != 'q' {
+	at, t := len(v.replies), v.osc
+	switch {
+	case bytes.HasPrefix(t, []byte("+q")):
+		known, value := "\x1bP0+r", ""
+		if bytes.EqualFold(t[2:], []byte("436f")) {
+			known, value = "\x1bP1+r", "=323536"
+		}
+		v.replies = append(append(append(v.replies, known...), t[2:]...), value...)
+		v.reply(at, "\x1b\\")
+		return
+	case !bytes.HasPrefix(t, []byte("$q")):
 		return
 	}
-	at := len(v.replies)
 	v.replies = append(v.replies, "\x1bP1$r"...)
 	switch string(t[2:]) {
 	case "m":
-		v.replies = append(v.sgrOf(v.replies), 'm')
+		v.replies = sgrOf(v.replies, v.pen, v.ink)
 	case "r":
-		v.replies = strconv.AppendInt(v.replies, int64(v.top+1), 10)
-		v.replies = append(strconv.AppendInt(append(v.replies, ';'), int64(v.bot+1), 10), 'r')
+		v.numbers(v.top+1, v.bot+1)
+	case "s":
+		v.numbers(v.lft+1, v.rgt)
 	case " q":
-		v.replies = append(strconv.AppendInt(v.replies, int64(v.shape), 10), " q"...)
+		v.numbers(int(v.shape))
+	case "t", "*|": // the rows of a page, and of a screen
+		v.numbers(v.rows)
+	case "$|":
+		v.numbers(v.cols)
+	case "\"q":
+		n := 0
+		if v.guard {
+			n = 1
+		}
+		v.numbers(n)
+	case "*x":
+		v.numbers(int(v.extent))
+	case "$}", "$~": // no status line, nor text sent to one
+		v.numbers(0)
+	case "\"p": // the level, as DA1 names it, and 7-bit controls
+		v.numbers(64, 1)
 	default:
-		v.replies = append(v.replies[:at], "\x1bP0$r"...)
+		v.replies, t = append(v.replies[:at], "\x1bP0$r"...), t[:2]
 	}
+	v.replies = append(v.replies, t[2:]...)
 	v.reply(at, "\x1b\\")
 }
 
@@ -298,30 +396,31 @@ var sgrNames = [...]struct {
 	{terminal.AttrBold, terminal.AttrBold, ";1"}, {terminal.AttrDim, terminal.AttrDim, ";2"},
 	{terminal.AttrItalic, terminal.AttrItalic, ";3"},
 	{terminal.AttrUnderline, terminal.AttrUnderline | terminal.AttrUnderlineShape, ";4"},
-	{terminal.AttrUnderlineDouble, terminal.AttrUnderline | terminal.AttrUnderlineShape, ";4:2"},
+	{terminal.AttrUnderlineDouble, terminal.AttrUnderline | terminal.AttrUnderlineShape, ";21"},
 	{terminal.AttrUnderlineCurly, terminal.AttrUnderline | terminal.AttrUnderlineShape, ";4:3"},
 	{terminal.AttrUnderlineDotted, terminal.AttrUnderline | terminal.AttrUnderlineShape, ";4:4"},
 	{terminal.AttrBlink, terminal.AttrBlink, ";5"}, {terminal.AttrReverse, terminal.AttrReverse, ";7"},
 	{terminal.AttrStrikethrough, terminal.AttrStrikethrough, ";9"},
 }
 
-// sgrOf appends the pen and the ink's underline color as SGR's parameters
-func (v *VT) sgrOf(b []byte) []byte {
+// sgrOf appends the style of pen and ink's underline color as SGR's parameters
+func sgrOf(b []byte, pen core.Cell, ink core.Extra) []byte {
 	b = append(b, '0')
-	a := v.pen.Attrs
+	a := pen.Attrs
 	for _, s := range sgrNames {
 		if a&s.mask == s.attr {
 			b = append(b, s.sgr...)
 		}
 	}
-	b = sgrColor(b, v.pen.Fg, a&terminal.AttrFg256 != 0, a&terminal.AttrFgDefault != 0, 30)
-	b = sgrColor(b, v.pen.Bg, a&terminal.AttrBg256 != 0, a&terminal.AttrBgDefault != 0, 40)
-	return sgrColor(b, v.ink.Under, v.ink.Kind == core.UnderIndex, v.ink.Kind == core.UnderText, 50)
+	b = sgrColor(b, pen.Fg, a&terminal.AttrFg256 != 0, a&terminal.AttrFgDefault != 0, 30)
+	b = sgrColor(b, pen.Bg, a&terminal.AttrBg256 != 0, a&terminal.AttrBgDefault != 0, 40)
+	return sgrColor(b, ink.Under, ink.Kind == core.UnderIndex, ink.Kind == core.UnderText, 50)
 }
 
 // sgrColor appends c as SGR sets it from base (30 a foreground, 40 a
 // background, 50 an underline): nothing for the terminal's own, the sixteen
-// colors as 30 to 37 and 90 to 97 or their like, an index or RGB after base+8
+// colors as 30 to 37 and 90 to 97 or their like, an index or RGB as parts of
+// base+8, by which programs asking for a color they set tell it from the rest
 func sgrColor(b []byte, c color.RGB, indexed, own bool, base int) []byte {
 	switch {
 	case own:
@@ -332,11 +431,11 @@ func sgrColor(b []byte, c color.RGB, indexed, own bool, base int) []byte {
 		return strconv.AppendInt(append(b, ';'), int64(base+60+int(c.R)-8), 10)
 	case indexed:
 		b = strconv.AppendInt(append(b, ';'), int64(base+8), 10)
-		return strconv.AppendInt(append(b, ";5;"...), int64(c.R), 10)
+		return strconv.AppendInt(append(b, ":5:"...), int64(c.R), 10)
 	}
-	b = append(strconv.AppendInt(append(b, ';'), int64(base+8), 10), ";2"...)
+	b = append(strconv.AppendInt(append(b, ';'), int64(base+8), 10), ":2:"...)
 	for _, ch := range [3]uint8{c.R, c.G, c.B} {
-		b = strconv.AppendInt(append(b, ';'), int64(ch), 10)
+		b = strconv.AppendInt(append(b, ':'), int64(ch), 10)
 	}
 	return b
 }

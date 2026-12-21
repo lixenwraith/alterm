@@ -77,8 +77,11 @@ marked.
   resize that keeps the width keeping every number: a view scrolled back holds
   its place as lines arrive.
 - A row wraps when its text goes on in the row below with no line end between:
-  a copy joins the two.
+  a copy joins the two. Text that wraps between side margins wraps no row.
 - History is erased by ED 3, the screen kept.
+- The alternate screen left by mode 47 is shown again as it was, a resize
+  cutting it meanwhile; it is erased as 1049 shows it, as 1047 leaves it and by
+  RIS.
 
 A shorter screen loses the rows below the cursor's first, then its top ones,
 which the main screen sends to history; a taller one gains blank rows below.
@@ -114,7 +117,7 @@ The cursor's line stands where tmux leaves it, but where tmux
 
 - The count is the lines the main screen moved up into history by: every row
   moved, as a line feed on the last row moves them. A scroll between margins,
-  or on the alternate screen, is changed rows instead.
+  the side ones among them, or on the alternate screen, is changed rows instead.
 - The bits are the rows as they lie after that move. A row not marked holds
   what the row that many lines below it held at the last call, its extras too.
 - A row a scroll brings in is marked. After a resize every row is; a resize
@@ -126,20 +129,37 @@ The cursor's line stands where tmux leaves it, but where tmux
 
 - An answer is no longer than sixteen times the bytes that asked for it, and at
   most 2 MiB of answers wait to be taken: past that a core answers nothing more
-  until they are. DECRQSS's report of the pen runs to 76 bytes for 7.
-- Device attributes are answered `CSI ? 62 ; 22 c`, a VT220 with color, and the
-  secondary ones `CSI > 1 ; v ; 0 c`, `v` the version as `major × 10000 + minor
-  × 100 + patch`; XTVERSION `DCS > | alterm X.Y.Z ST`, the name alone and 0
-  where the build names no version.
-- DECRQM reports a mode on (1), off (2) or one the core does not take (0);
-  DECRQSS the pen (`m`), the margins (`r`) and the cursor's shape (` q`), any
-  other setting as one it does not have.
+  until they are. DECRQSS's report of the pen runs to 79 bytes for 7.
+- Device attributes are answered `CSI ? 64 ; 6 ; 21 ; 22 ; 28 c`: level 4 with
+  selective erase, horizontal scrolling (the side margins, DECIC, DECDC, DECBI
+  and DECFI), color and rectangular editing. 132 columns are not named, and of
+  level 4 the core has no pages, macros or DECRQCRA. tmux reads the 64: it then
+  scrolls a pane between side margins and fills one by DECFRA, where it would
+  draw either again.
+- Secondary device attributes are answered `CSI > 1 ; v ; 0 c`, `v` the version
+  as `major × 10000 + minor × 100 + patch`; XTVERSION `DCS > | alterm X.Y.Z ST`,
+  the name alone and 0 where the build names no version. DECSCL changes none of
+  it, nor of the level.
+- DECRQM reports a mode on (1), off (2), always on or off (3, 4) or one the core
+  does not take (0). XTSAVE keeps private modes and XTRESTORE puts them back,
+  off where none was kept.
+- DECRQSS reports the pen (`m`), the margins (`r`, `s`), the cursor's shape
+  (` q`), the size (`t`, `$|`, `*|`), protection (`"q`), DECSACE (`*x`), the
+  level (`"p`) and no status line (`$}`, `$~`), any other setting as one it does
+  not have; XTREPORTSGR the style a rectangle's cells share, either with a color
+  past the first sixteen in its colon form, as xterm reports it. XTGETTCAP knows
+  `Co`, 256, alone.
+- DECDSR reports the cursor, and that there is no printer, locator, keyboard to
+  choose or macro.
 - OSC 4, 10 and 11 set colors of the palette and the terminal's own foreground
   and background, and are answered `rgb:RRRR/GGGG/BBBB` in the string's own
   end; OSC 104, 110 and 111 reset them, and so does RIS. A color the program set
   none of is answered as xterm's palette and terminal's own colors have it.
   `Palette` gives what the program set, `State().Colors` counts the sets and
   resets.
+- OSC 5 and 12 to 19, bold text's colors and the cursor's among them, are set,
+  answered and reset the same way, but `Palette` holds none of them: a client
+  cannot draw them.
 - OSC 52 puts the bytes its base64 carries, a string of 1 MiB at most, on the
   clipboard (`c`, or none named) or the primary selection (`p`, `s`); data that
   is no base64 empties them. Its question is never answered: the system's
@@ -151,6 +171,21 @@ The cursor's line stands where tmux leaves it, but where tmux
   asked for.
 - `Titles` and `Bells` count: a caller that sees one move reads the title, or
   rings.
+
+## Side margins, rectangles and protection
+
+- DECLRMM (mode 69) turns the side margins on and DECSLRM sets them, CSI s
+  saving the cursor while it is off. Text, tabs, scrolls, inserts and deletes
+  from between them stay between them; from outside, a scroll, an insert or a
+  delete does nothing. A resize, DECSTR and RIS take them to the screen's edges.
+- A rectangle is counted from the margins in origin mode and cut at them, else
+  at the screen's edges. An edge that cuts a pair erases what is left of it, but
+  DECCARA and DECRARA change a pair whole. Those two change the text from the
+  rectangle's first cell to its last, passing over erased cells, unless DECSACE
+  asks for the rectangle.
+- DECSCA protects cells from DECSED, DECSEL and DECSERA, and SPA from ED, EL and
+  ECH too; whichever came last says which for all of them. Protection moves with
+  its cell, and is the core's alone: no call hands it out.
 
 ## Tiers
 
@@ -164,16 +199,20 @@ Each tier holds the ones below it. A core says which it passes.
   (1049); the modes of `core.Mode`; DSR 5 and 6, DA1; the key protocol's push,
   pop, set and query; DECSCUSR; titles; strings and sequences it does not act
   on read to their end; history.
-- Tier 1, what full-screen programs edit the screen with: ICH, DCH, ECH, IL,
-  DL, SU, SD and the damage they make; DECSC and DECRC, CSI s and u; origin and
-  insert modes; tab stops, HTS, TBC and CBT; IND and NEL; the special graphics
-  and British sets, SO and SI; the alternate screens of 47 and 1047, 1048;
-  DECSTR and RIS; a resize that keeps the cursor's row; wide runes in two cells
-  and a cluster in its first rune's.
-- Tier 2, reports and strings: OSC 4, 10, 11 and their resets, OSC 52 set,
-  OSC 8, DECRQM, DECRQSS, XTVERSION, DA2; a link and an underline's color in
-  the plane; history erased by ED 3; the key protocol's flags by screen; a
-  screen reflowed on a resize that changes its width.
+- Tier 1, what full-screen programs edit the screen with: ICH, DCH, ECH, IL, DL,
+  SU, SD and the damage they make; DECSC and DECRC, CSI s and u; origin, insert
+  and newline modes; CNL, CPL, HPA, HPR and VPR; tab stops, HTS, TBC, CHT and
+  CBT; IND and NEL; the special graphics and British sets, SO and SI; the side
+  margins, DECIC, DECDC, DECBI and DECFI; reverse wraparound (45, 1045); DECALN;
+  the rectangles of DECFRA, DECERA, DECSERA, DECCRA, DECCARA and DECRARA;
+  DECSCA, SPA and the selective erases; the alternate screens of 47 and 1047,
+  1048; DECSTR and RIS; a resize that keeps the cursor's row; wide runes in two
+  cells and a cluster in its first rune's.
+- Tier 2, reports and strings: OSC 4, 5, 10 to 19 and their resets, OSC 52 set,
+  OSC 8, DECRQM, DECRQSS, DECDSR, XTSAVE, XTREPORTSGR, XTGETTCAP, XTVERSION,
+  DA2; a link and an underline's color in the plane; history erased by ED 3; the
+  key protocol's flags by screen; a screen reflowed on a resize that changes its
+  width.
 
 ## The suite
 
@@ -199,12 +238,17 @@ Package `core/coretest` is the contract as tests:
   cases' eight lines and resized as a case is, and compares the screen and the
   cursor, so a case is not one reading of a standard. A case tmux differs on by
   design says why in `apart`.
+- tmux run on the Go core, a pane scrolled and one filled and edited, leaves the
+  cells it leaves where the answer is a VT220's: but that DECFRA writes spaces
+  where the other erases, which draw alike.
 - A new case goes in a file of `core/coretest`, at the lowest tier a terminal
   needs it for.
 
 ## The core in Go
 
-`core/vt` passes tier 2:
+`core/vt` passes tier 2, and 521 of esctest's 640 tests where the core before
+side margins, rectangles and protection passed 260, both under one harness;
+[todo.md](todo.md) says what the rest ask for. It is made so:
 
 - `Feed` walks DEC's state machine as Paul Williams drew it, a table of the
   action and the next state for each state and byte; a DCS is kept while it is
@@ -224,6 +268,10 @@ Package `core/coretest` is the contract as tests:
   one, never more rows than the pool's, given back as the row is erased whole
   or comes back as a new one. 10,000 lines at 240 columns are 29.4 MB with no
   link and 49.0 MB with one in every line; at 120, 15.1 and 25.0 MB.
+- Protection is a bit of a cell's extra that `Extras` hands out cleared, so a
+  protected cell takes a row of the plane and the cell stays twelve bytes.
+- Side margins cost a line one test of DECLRMM's bit: a scroll between them
+  copies cells, where one of the screen's width moves row numbers.
 - A reflow is two walks of the pool's rows, history's then the screen's: one
   counts the rows each line takes and finds the cursor's, the other cuts the
   lines kept into rows the pool gives, each old row given back once read. A
@@ -238,24 +286,27 @@ Package `core/coretest` is the contract as tests:
 `BenchmarkFeed` feeds each workload 64 KiB at a time to a screen of 120 by 40
 with 10,000 lines of history, taking the damage after each: lines of words,
 plain, styled as ls and compilers color them, and past ASCII; and what terminal
-v0.26.0 writes for a full-screen effect and for a pager scrolling three rows a
-frame. One cloud VM of four cores, the tier 1 core's test binary, a copy of it
-as a control and this core's, in turn twelve rounds, pinned to one core;
-benchstat's medians, MiB a second:
+v0.27.0 writes for a full-screen effect and for a pager scrolling three rows a
+frame. One cloud VM of four cores, the test binary of the core before side
+margins, a copy of it as a control and this core's, in turn twelve rounds,
+pinned to one core: benchstat's medians, MiB a second, and the millions of
+instructions a pass takes under callgrind.
 
 ```
-                 tier 1 core   control   this core
-plain               379.0       372.8      385.4
-styled              201.0       187.3      196.3
-utf8                104.0       104.1      103.5
-frames, plasma      441.6       452.0      462.7
-frames, scroll      349.7       409.8      362.2
+                 MiB a second                      instructions
+                 before   control   this core      before   this core
+plain             271.4     273.7       258.4       131.0       131.0
+styled            102.6     100.8        99.2       259.6       260.0
+utf8               55.8      54.0        52.7       570.4       574.7
+frames, plasma    253.3     250.0       257.3       193.8       193.9
+frames, scroll    240.2     249.4       226.8        45.9        45.9
 ```
 
-No row moves past the control's spread: every one reads p ≥ 0.16 against the
-tier 1 core, and the control read 17 % from the binary it copies. A first build
-mixed the pen's extras at every SGR, 7 % slower on plasma's frames (p = 0.03);
-they are mixed only where a link or an underline's color is in force.
+Time cannot tell the builds apart: every row reads p ≥ 0.07, a row's rounds
+spread 5 to 45 % about its median, and in another fourteen rounds the control
+read 29 % from the binary it copies. Instructions can: none moves by more than
+the 0.8 % of utf8, whose short runs each test DECLRMM's bit. With both margins
+compared where that bit alone is read now, plain took 2.3 % more.
 
 ## Behind a C ABI
 

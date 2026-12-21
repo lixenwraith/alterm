@@ -52,11 +52,14 @@ func (v *VT) Link(dst []byte, n uint32) []byte {
 }
 
 // mix sets what a cell written now takes past its twelve bytes: the ink's
-// link, and its underline's color where the pen underlines
+// link, its underline's color where the pen underlines, and its protection
 func (v *VT) mix() {
 	v.wet = v.ink
 	if v.pen.Attrs&terminal.AttrUnderline == 0 {
 		v.wet.Under, v.wet.Kind = color.RGB{}, core.UnderText
+	}
+	if v.guard {
+		v.wet.Kind |= guarded
 	}
 	v.inked = !dry(&v.wet)
 }
@@ -96,6 +99,9 @@ func (v *VT) Extras(dst []core.Extra, y, n int) {
 		out := dst[i*v.cols : (i+1)*v.cols]
 		if r, ok := v.pooled(y + i); ok && v.planed(r) {
 			copy(out, v.extraRow(r))
+			for x := range out {
+				out[x].Kind &^= guarded
+			}
 		} else {
 			clear(out)
 		}
