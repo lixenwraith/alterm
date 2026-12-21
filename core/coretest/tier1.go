@@ -214,6 +214,11 @@ var tier1Cases = []kase{
 				}
 			}
 		}},
+	{name: "a resize of the height alone keeps a wrap pending", tier: Tier1, in: "1\r\n2\r\n3\r\nabcdefghij", resize: [2]int{10, 2},
+		then: "X", screen: []string{"abcdefghij", "X"}, cursor: [2]int{1, 1}},
+	{name: "behind the alternate screen a resize keeps the row of the cursor leaving puts back, those above going to history",
+		tier: Tier1, in: "1\r\n2\r\n3\r\n4\x1b[?1049halt", resize: [2]int{10, 2}, then: "\x1b[?1049lX", screen: []string{"3", "4X"},
+		cursor: [2]int{2, 1}, check: history(2, "2", "1")},
 	{name: "rows a scroll brings in after a resize narrower are erased past its width", tier: Tier1, cols: 10, rows: 2,
 		in: strings.Repeat("abcdefghij\r\n", 11), screen: []string{"abcdefghij"}, cursor: [2]int{0, 1},
 		check: func(t *testing.T, k core.Core) {

@@ -1,11 +1,11 @@
 // Package vt is alterm's core in Go: the parser of what a program writes, the
 // screen it writes to and the history its lines scroll into, behind the
-// boundary of package core. It passes core/coretest's tier 1, what full-screen
-// programs edit the screen with; doc/core.md says how it parses and keeps its
-// rows, and what they cost.
+// boundary of package core. It passes core/coretest's every tier; doc/core.md
+// says how it parses and keeps its rows, and what they cost.
 package vt
 
 import (
+	"slices"
 	"unsafe"
 
 	"github.com/lixenwraith/alterm/core"
@@ -112,42 +112,49 @@ func (v *VT) reset() {
 	v.mix()
 }
 
-// Resize keeps the rows that fit from the top, moving the screen up into
-// history where the cursor's row would fall off it; a new width reflows the
-// main screen and history, and cuts the alternate screen's rows
+// Resize takes the rows below the cursor's off a screen made shorter, then the
+// top ones, the main screen's into history; a new width reflows the main screen
+// and history, and cuts the alternate screen's rows
 func (v *VT) Resize(cols, rows int) {
 	cols, rows = max(cols, 1), max(rows, 1)
 	if cols == v.cols && rows == v.rows {
 		return
 	}
 	old, height := v.cols, v.rows
-	reflowed := cols != old && old > 0
-	if v.y >= rows {
-		v.scrollUp(0, v.rows-1, v.y-rows+1, true)
-		v.y = rows - 1
-	}
 	if cols > v.stride {
 		v.relayout(cols)
 	}
-	for s, scr := range v.screens {
-		if s == 1 && v.alt == 0 || s == 0 && reflowed {
-			continue // the alternate screen has no rows while the main one shows; a reflow lays the main one out
+	v.rows = rows
+	for s := range 1 + v.alt { // the alternate screen has no rows while the main one shows
+		scr, cur := v.screens[s], &v.cursor
+		if s != v.alt {
+			cur = &v.saved[0] // what leaving the alternate screen puts back
 		}
-		for _, r := range scr[min(rows, len(scr)):] {
+		cur.y = min(cur.y, max(height-1, 0))
+		n := min(height, max(rows, cur.y+1))
+		if s == 0 && cols != old && old > 0 {
+			v.reflow(cur, old, cols, n)
+			continue
+		}
+		for _, r := range scr[n:] {
 			v.release(r)
 		}
-		scr = scr[:min(rows, len(scr))]
+		scr = scr[:n]
+		over := max(n-rows, 0)
+		for _, r := range scr[:over] {
+			if s == 0 {
+				r = v.keep(r)
+				v.scrolled++
+			}
+			v.release(r)
+		}
+		cur.y -= over
+		scr = slices.Delete(scr, 0, over)
 		for len(scr) < rows {
 			scr = append(scr, v.blankRow())
 		}
+		v.cut(scr, old, cols)
 		v.screens[s] = scr
-	}
-	v.rows = rows
-	if reflowed {
-		v.reflow(old, cols, height)
-		if v.alt == 1 {
-			v.cut(v.screens[1], old, cols)
-		}
 	}
 	v.cols = cols
 	v.scr = v.screens[v.alt]
@@ -155,7 +162,7 @@ func (v *VT) Resize(cols, rows int) {
 	v.blanks = make([]core.Cell, cols)
 	fill(v.blanks, empty)
 	v.setTabs()
-	if !reflowed || v.alt == 1 {
+	if v.alt == 1 && cols != old {
 		v.x, v.wrapNext = min(v.x, cols-1), false
 	}
 	v.top, v.bot = 0, rows-1
@@ -191,37 +198,34 @@ func (v *VT) cut(scr []int32, old, cols int) {
 	}
 }
 
-// reflow lays history and the main screen, height rows of old columns, out
-// anew at v.rows rows of cols: a line's rows that wrap joined and cut again, a
-// wide rune that does not fit at a row's end taken to the next. The screen
-// shows the last rows, or keeps the cursor at its row where what follows it
-// outgrows the screen; every row is numbered past those numbered before.
-func (v *VT) reflow(old, cols, height int) {
-	cur := &v.cursor
-	if v.alt == 1 {
-		cur = &v.saved[0] // what leaving the alternate screen puts back
-	}
-	seq := make([]int32, 0, len(v.hist)+v.rows)
+// reflow lays history and the main screen's rows of old columns out anew at
+// v.rows rows of cols: a line's rows that wrap joined and cut again, a wide rune
+// that does not fit at a row's end taken to the next. The screen shows the last
+// of its first n rows, or keeps cur at its row where what follows it outgrows
+// the screen; every row is numbered past those numbered before.
+func (v *VT) reflow(cur *cursor, old, cols, n int) {
+	scr := v.screens[0]
+	height := len(scr)
+	seq := make([]int32, 0, len(v.hist)+height)
 	for i := range len(v.hist) {
 		seq = append(seq, v.line(i))
 	}
-	seq = append(seq, v.screens[0]...)
-	y := min(cur.y, height-1)
-	f := flow{v: v, seq: seq, old: old, cols: cols, cy: len(v.hist) + y, cx: cur.x}
+	seq = append(seq, scr...)
+	f := flow{v: v, seq: seq, old: old, cols: cols, cy: len(v.hist) + cur.y, cx: cur.x, n: len(v.hist) + n}
 	if cur.wrapNext {
 		f.cx = old
 	}
 	f.walk(false)
-	top := f.k - v.rows
+	top := max(f.nk, f.row+1) - v.rows
 	if f.row < top {
-		top = f.row - min(y, v.rows-1)
+		top = f.row - min(cur.y, v.rows-1)
 	}
 	top = max(top, 0)
 	f.from, f.to = max(top-v.limit, 0), min(top+v.rows, f.k)
 	f.out = make([]int32, 0, f.to-f.from)
 	f.walk(true)
 	v.hist, v.start = append(v.hist[:0], f.out[:top-f.from]...), 0
-	scr := append(v.screens[0][:0], f.out[top-f.from:]...)
+	scr = append(scr[:0], f.out[top-f.from:]...)
 	for len(scr) < v.rows {
 		scr = append(scr, v.blankRow())
 	}
@@ -238,7 +242,8 @@ type flow struct {
 	seq       []int32 // the rows in order, history's then the screen's
 	old, cols int
 	cy, cx    int // the cursor's row in seq and its column, old for a wrap pending
-	k, col    int // the rows begun, and the cells in the last
+	n, nk     int // the first rows of seq the screen shows the last of, and the rows they take
+	k, col    int // the rows ended, and the cells in the one begun
 	row, x    int // the cursor's row in the new layout and its column
 	pending   bool
 	from, to  int
@@ -265,6 +270,9 @@ func (f *flow) walk(write bool) {
 		f.begin()
 		at, cursor := 0, -1
 		for r := i; r <= last; r++ {
+			if r == f.n {
+				f.nk = f.k + min(f.col, 1)
+			}
 			src, ext := f.content(r, last)
 			n := len(src)
 			if r == f.cy && !write {
@@ -307,6 +315,9 @@ func (f *flow) walk(write bool) {
 		}
 		f.end(false)
 		i = last + 1
+	}
+	if f.n == len(f.seq) {
+		f.nk = f.k
 	}
 }
 

@@ -39,8 +39,13 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   resize it eats the rows below the cursor, even ones of text, before it
   reflows; it can leave the cursor's line in history; and leaving the
   alternate screen it puts a cursor back at a full row's end with no wrap
-  pending. `resize-window` takes effect before tmux's next command, and a
-  pane's history is the `history-limit` set when the pane was made.
+  pending, and splits a line that went on from history into the screen. A row
+  it erases to its end still wraps, so a reflow joins the next to it or adds a
+  blank one. `resize-window` takes effect before tmux's next command, and a pane's
+  history is the `history-limit` set when the pane was made.
+- Random screens resized in tmux and in the core side by side, a session each,
+  take 30 ms apiece: with a shell's cursor at its text's end and no taller
+  screen all agree, so a difference there is a fault.
 - The fuzzer counts no execution while it minimizes a new input, up to a minute
   each: `-fuzzminimizetime=5s` shows the true rate. A hang stalls the count for
   good, and a fuzz target that runs `Check` on a goroutine and panics after a
@@ -72,6 +77,10 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   builds in rotated rounds with a copy as the A/A control, or count
   instructions with callgrind, which needs `GODEBUG=asyncpreemptoff=1` and
   `GOMAXPROCS=1` to run a Go binary at all.
+- Any function of `core/vt` that changes size may move all of them by 32 bytes,
+  half a cache line, and terminal's frames then feed 3 to 6 % slower on the same
+  instructions. Where `go tool nm` gives `Feed` another address modulo 64 in the
+  two builds, pad one with a function of a file named to sort first.
 
 ## The client
 

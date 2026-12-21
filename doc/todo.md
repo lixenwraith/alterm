@@ -57,6 +57,16 @@ every number before, and a view scrolled back moves back by that growth, to
 the oldest line held. Closes with the view kept as far from the screen's top
 across a change of width as it was.
 
+## A screen made taller alone brings no line back from history
+
+- Priority: P2, after the item above
+- Affected files: `core/vt/`, `core/coretest/`, `doc/core.md`
+
+A window made shorter and taller again by its edge leaves the prompt where it
+stood, blank rows below it and its lines in history, where tmux, and here a
+drag that changes the width too, brings them back. Closes with the rows brought
+back numbered anew, as a new width numbers them.
+
 ## A program's links open nowhere
 
 - Priority: P2

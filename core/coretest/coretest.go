@@ -70,10 +70,10 @@ func Run(t *testing.T, tier Tier, new New) {
 }
 
 // Check holds a core of tier to what any bytes must leave, for a core's own
-// fuzz target: the same screen, history, extras, state and answers however the
-// bytes are cut; rows not reported changed unchanged, and nothing reported
-// twice; a cursor on the screen; answers bounded; a row that holds an extra
-// marked so; and any size taken after, as the resizes the contract says
+// fuzz target: the same screen, extras, state and answers however they are cut;
+// rows not marked unchanged, and nothing reported twice; a cursor on the screen;
+// answers bounded; extras marked; and any size taken after by the contract's
+// resize, the main screen behind the alternate one as it is with that one left
 func Check(t testing.TB, tier Tier, new New, in []byte, cut int) {
 	t.Helper()
 	const cols, rows, history = 12, 5, 4
@@ -119,9 +119,17 @@ func Check(t testing.TB, tier Tier, new New, in []byte, cut int) {
 		}
 	}
 	a.sound(t, in)
-	for _, size := range [][2]int{{cols/2 + 1, rows + 2}, {1, 1}, {cols + 9, rows - 1}} {
+	const leave = "\x1b[?1049l"
+	behind := tier >= Tier2 && st.Modes&core.ModeAltScreen != 0
+	if behind {
+		parts.Feed([]byte(leave))
+	}
+	// Both ways smaller and back, then each way with the other, alone and to one cell
+	for _, size := range [][2]int{{cols/2 + 1, rows - 2}, {cols, rows}, {cols + 9, rows - 1}, {cols/2 + 1, rows + 2},
+		{cols, rows - 2}, {cols, rows}, {1, 1}, {cols + 9, rows - 1}} {
 		was := snap(whole)
 		whole.Resize(size[0], size[1])
+		parts.Resize(size[0], size[1])
 		st := whole.State()
 		if int(st.Cols) != size[0] || int(st.Rows) != size[1] || st.CursorX < 0 || int(st.CursorX) >= size[0] ||
 			st.CursorY < 0 || int(st.CursorY) >= size[1] || st.History > history {
@@ -134,7 +142,14 @@ func Check(t testing.TB, tier Tier, new New, in []byte, cut int) {
 		now := snap(whole)
 		now.sound(t, in)
 		if tier >= Tier2 {
-			reflows(t, in, was, now)
+			resizes(t, in, was, now, history)
+		}
+	}
+	if behind {
+		whole.Feed([]byte(leave))
+		a, b := snap(whole), snap(parts)
+		if a.replies, b.replies = "", ""; !a.equal(b) {
+			t.Fatalf("%q resized behind the alternate screen, and once it is left, differ:\n%s\nand\n%s", in, a, b)
 		}
 	}
 }
@@ -170,35 +185,55 @@ func (s snapshot) sound(t testing.TB, in []byte) {
 	}
 }
 
-// reflows holds a resize that changes the width to the contract's reflow: the
-// runes written in the main screen and history kept, but those of lines history
-// no longer holds or that follow the cursor's row off the screen, and a pair no
-// column holds;
-// the cursor on what it stood on before its line's end; every row numbered anew
-func reflows(t testing.TB, in []byte, was, now snapshot) {
+// resizes holds a resize of the main screen to the contract: no line doubled,
+// and none lost but the oldest of a history then full at limit, what a shorter
+// screen has no room for below the cursor's row or a reflow takes past its last
+// one, and a pair no column holds; no row blank below the text that history
+// could fill; the cursor on what it stood on; and rows numbered as they moved
+func resizes(t testing.TB, in []byte, was, now snapshot, limit int) {
 	t.Helper()
-	if was.state.Cols == now.state.Cols || (was.state.Modes|now.state.Modes)&core.ModeAltScreen != 0 {
+	if (was.state.Modes|now.state.Modes)&core.ModeAltScreen != 0 {
 		return
 	}
-	old, kept := was.lines(), strings.TrimRight(now.lines(), "\n")
-	if now.state.Cols < 2 { // no row holds a pair
-		old = strings.Map(func(r rune) rune {
+	old, st := was.state, now.state
+	stay := int(old.History + min(old.Rows, max(st.Rows, old.CursorY+1))) // the rows that do not leave below the cursor's
+	text, held := was.lines(int(old.History+old.Rows)), was.lines(stay)
+	kept := strings.TrimRight(now.lines(int(st.History+st.Rows)), "\n")
+	if st.Cols < 2 { // no row holds a pair
+		narrow := func(r rune) rune {
 			if terminal.RuneWidth(r) == 2 {
 				return -1
 			}
 			return r
-		}, old)
+		}
+		text, held = strings.Map(narrow, text), strings.Map(narrow, held)
 	}
-	if !strings.Contains(old, kept) {
-		t.Fatalf("%q at %d columns reads\n%s\nand at %d\n%s", in, was.state.Cols, old, now.state.Cols, kept)
+	at := strings.LastIndex(text, kept)
+	if int(st.History) < limit && strings.HasPrefix(text, kept) {
+		at = 0
 	}
-	if now.state.Lines-uint64(now.state.History) < was.state.Lines+uint64(was.state.Rows) {
-		t.Fatalf("%q at %d columns numbers its rows from %d, at %d from %d with %d of history", in, was.state.Cols,
-			was.state.Lines, now.state.Cols, now.state.Lines, now.state.History)
+	row := min(old.CursorY, st.Rows-1) // the cursor's where the screen moves no further than it must
+	short := at+len(kept) < len(strings.TrimRight(held, "\n"))
+	switch over := old.CursorY - row; {
+	case at < 0, at > 0 && int(st.History) < limit, short && (st.Cols == old.Cols || st.CursorY != row):
+		t.Fatalf("%q at %d by %d, the cursor on row %d, reads\n%s\nand at %d by %d, on row %d with %d lines of history\n%s", in,
+			old.Cols, old.Rows, old.CursorY, text, st.Cols, st.Rows, st.CursorY, st.History, kept)
+	case st.Cols == old.Cols:
+		if st.CursorY != row || st.Lines != old.Lines+uint64(over) || int(st.History) != min(int(old.History+over), limit) {
+			t.Fatalf("%q at %d rows then %d moves the cursor from row %d to %d, the lines from %d to %d and history's from %d to %d", in,
+				old.Rows, st.Rows, old.CursorY, st.CursorY, old.Lines, st.Lines, old.History, st.History)
+		}
+		return
+	case st.History > 0 && now.below(int(st.History+st.Rows)) > was.below(stay):
+		t.Fatalf("%q at %d by %d has %d lines below the cursor's, and at %d by %d %d, with %d in history", in, old.Cols, old.Rows,
+			was.below(stay), st.Cols, st.Rows, now.below(int(st.History+st.Rows)), st.History)
+	case st.Lines-uint64(st.History) < old.Lines+uint64(old.Rows):
+		t.Fatalf("%q at %d columns numbers its rows from %d, at %d from %d with %d of history", in, old.Cols, old.Lines,
+			st.Cols, st.Lines, st.History)
 	}
-	if c, ok := was.under(); ok && (now.state.Cols >= 2 || c.Attrs&(terminal.AttrWide|terminal.AttrSpacer) == 0) {
+	if c, ok := was.under(); ok && (st.Cols >= 2 || c.Attrs&(terminal.AttrWide|terminal.AttrSpacer) == 0) {
 		if got, _ := now.under(); got.Rune != c.Rune || got.Attrs&terminal.AttrSpacer != c.Attrs&terminal.AttrSpacer {
-			t.Fatalf("%q leaves the cursor at %d columns on %+v, and at %d on %+v", in, was.state.Cols, c, now.state.Cols, got)
+			t.Fatalf("%q leaves the cursor at %d columns on %+v, and at %d on %+v", in, old.Cols, c, st.Cols, got)
 		}
 	}
 }
@@ -258,24 +293,38 @@ func (s snapshot) row(i int) int {
 	return i
 }
 
-// lines is history's lines and the screen's as the runes written in them, a
-// line of the string to a line: rows that wrap joined, and no erased cell,
-// which a reflow may keep or, as a wide rune's padding, drop
-func (s snapshot) lines() string {
-	cols, rows, hist := int(s.state.Cols), int(s.state.Rows), int(s.state.History)
+// lines is the first n rows, history's and then the screen's, as the runes
+// written in them, a line of the string to a line: rows that wrap joined, and no
+// erased cell, which a reflow may keep or, as a wide rune's padding, drop
+func (s snapshot) lines(n int) string {
+	cols, rows := int(s.state.Cols), int(s.state.Rows)
 	ordered := append(slices.Clone(s.cells[rows*cols:]), s.cells[:rows*cols]...)
 	var b strings.Builder
-	for y := range hist + rows {
+	for y := range n {
 		for _, c := range ordered[y*cols : (y+1)*cols] {
 			if c.Rune != 0 {
 				b.WriteRune(c.Rune)
 			}
 		}
-		if s.wraps[y>>6]>>(y&63)&1 == 0 || y+1 == hist+rows {
+		if !s.wrap(y) || y+1 == n {
 			b.WriteByte('\n')
 		}
 	}
 	return b.String()
+}
+
+// wrap is whether row y of history's and then the screen's wraps
+func (s snapshot) wrap(y int) bool { return s.wraps[y>>6]>>(y&63)&1 != 0 }
+
+// below is the lines that start below the cursor's row in the first n rows,
+// history's and then the screen's
+func (s snapshot) below(n int) (lines int) {
+	for y := int(s.state.History + s.state.CursorY); y+1 < n; y++ {
+		if !s.wrap(y) {
+			lines++
+		}
+	}
+	return lines
 }
 
 // under is the cell under the cursor where it stands before its line's end, and
@@ -287,8 +336,7 @@ func (s snapshot) under() (core.Cell, bool) {
 	for n > 0 && row[n-1].Rune == 0 && row[n-1].Attrs&terminal.AttrSpacer == 0 {
 		n--
 	}
-	hist := int(s.state.History)
-	wraps := s.wraps[(hist+y)>>6]>>((hist+y)&63)&1 != 0 && y+1 < int(s.state.Rows)
+	wraps := s.wrap(int(s.state.History)+y) && y+1 < int(s.state.Rows)
 	return row[x], x < cols-1 && (x < n || wraps)
 }
 
