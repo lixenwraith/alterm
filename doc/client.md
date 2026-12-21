@@ -27,7 +27,9 @@ lays out its frames and `config` reads its settings.
 - `view` keeps the frame and copies into it the rows an update marks alone; a
   scroll, another session shown, a new size or a list draws it whole.
 - The terminal reports the pointer only while the shown program's modes ask,
-  so its own selection and wheel work otherwise, and pastes arrive whole.
+  so its own selection and wheel work otherwise, and key releases while its
+  key flags do; a key the client takes keeps its repeats and release from the
+  program. Pastes arrive whole.
 
 ## Measured
 

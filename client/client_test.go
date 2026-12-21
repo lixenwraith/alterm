@@ -35,18 +35,19 @@ func TestMain(m *testing.M) {
 // fake is a terminal of the test's own: it keeps the frames flushed, holds
 // them while waits is set and passes on the events a test posts
 type fake struct {
-	mu     sync.Mutex
-	w, h   int
-	waits  bool
-	keep   bool // each frame flushed is kept
-	frames [][]terminal.Cell
-	cursor terminal.Cursor
-	mouse  terminal.MouseMode
-	calls  []string // init, fini, and what was called after fini
-	wrong  []string // frames past the terminal's size, cursors off it
-	events chan terminal.Event
-	ended  chan struct{}
-	drawn  chan struct{}
+	mu      sync.Mutex
+	w, h    int
+	waits   bool
+	keep    bool // each frame flushed is kept
+	frames  [][]terminal.Cell
+	cursor  terminal.Cursor
+	mouse   terminal.MouseMode
+	reports []string // each key report asked, and its sources
+	calls   []string // init, fini, and what was called after fini
+	wrong   []string // frames past the terminal's size, cursors off it
+	events  chan terminal.Event
+	ended   chan struct{}
+	drawn   chan struct{}
 }
 
 func newFake(w, h int) *fake {
@@ -137,6 +138,13 @@ func (f *fake) SetCursorVisible(v bool) {
 	f.cursor.Visible = v
 }
 
+func (f *fake) SetKeyReport(r terminal.KeyReport, from terminal.KeySource) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.reports = append(f.reports, r.String()+" "+from.String())
+	return nil
+}
+
 func (f *fake) PostEvent(ev terminal.Event) {
 	select {
 	case f.events <- ev:
@@ -144,16 +152,15 @@ func (f *fake) PostEvent(ev terminal.Event) {
 	}
 }
 
-func (f *fake) Suspend() error                                            { return nil }
-func (f *fake) ResizeChan() <-chan terminal.ResizeEvent                   { return nil }
-func (f *fake) ColorMode() terminal.ColorMode                             { return terminal.ColorModeTrueColor }
-func (f *fake) Blocked() time.Duration                                    { return 0 }
-func (f *fake) Clear(color.RGB)                                           {}
-func (f *fake) Sync()                                                     {}
-func (f *fake) SetPasteMode(bool) error                                   { return nil }
-func (f *fake) SetFocusMode(bool) error                                   { return nil }
-func (f *fake) SetSignalMode(bool) error                                  { return nil }
-func (f *fake) SetKeyReport(terminal.KeyReport, terminal.KeySource) error { return nil }
+func (f *fake) Suspend() error                          { return nil }
+func (f *fake) ResizeChan() <-chan terminal.ResizeEvent { return nil }
+func (f *fake) ColorMode() terminal.ColorMode           { return terminal.ColorModeTrueColor }
+func (f *fake) Blocked() time.Duration                  { return 0 }
+func (f *fake) Clear(color.RGB)                         {}
+func (f *fake) Sync()                                   {}
+func (f *fake) SetPasteMode(bool) error                 { return nil }
+func (f *fake) SetFocusMode(bool) error                 { return nil }
+func (f *fake) SetSignalMode(bool) error                { return nil }
 
 // last is the frame flushed last, and how many were
 func (f *fake) last() ([]terminal.Cell, int) {
@@ -465,6 +472,48 @@ func TestThePointerIsTheProgramsWhereItsModesAsk(t *testing.T) {
 		term.events <- press(3, 2) // on the strip
 		term.events <- press(3, 1)
 		s.expect(&wire.Input{Session: 1, Event: press(3, 1)})
+	})
+	running(t, term, played)
+}
+
+// The terminal reports key releases while the shown program's key flags ask
+// for them, and a key the client takes keeps its repeats and release from it
+func TestKeyReleasesAreTheProgramsWhereItAsks(t *testing.T) {
+	term := newFake(4, 3)
+	key := func(k terminal.Key, r rune, a terminal.KeyAction) terminal.Event {
+		return terminal.Event{Type: terminal.EventKey, Key: k, Rune: r, Action: a}
+	}
+	reports := func() []string {
+		term.mu.Lock()
+		defer term.mu.Unlock()
+		return slices.Clone(term.reports)
+	}
+	asked := "Releases Console|Protocol|Host"
+	cells := make([]core.Cell, 8)
+	played := listen(t, func(s *script) {
+		s.start(1, 4, 2, cells)
+		u := update(1, 1, 4, 2, cells, 0)
+		u.State.Keys = keyReleases | 1
+		s.send(u)
+		s.expect(&wire.Ack{Session: 1, Seq: 1})
+		if got := reports(); !slices.Equal(got, []string{asked}) {
+			t.Errorf("a program asking for releases: the terminal was asked %q", got)
+		}
+		for _, ev := range []terminal.Event{key(terminal.KeyRune, 'a', terminal.KeyPress), key(terminal.KeyRune, 'a', terminal.KeyRelease),
+			key(terminal.KeyCtrlB, 0, terminal.KeyPress), key(terminal.KeyCtrlB, 0, terminal.KeyRepeat), key(terminal.KeyCtrlB, 0, terminal.KeyRelease),
+			key(terminal.KeyRune, 'n', terminal.KeyPress), key(terminal.KeyRune, 'n', terminal.KeyRelease),
+			key(terminal.KeyRune, 'x', terminal.KeyPress), key(terminal.KeyRune, 'x', terminal.KeyRelease)} {
+			term.events <- ev
+		}
+		for _, ev := range []terminal.Event{key(terminal.KeyRune, 'a', terminal.KeyPress), key(terminal.KeyRune, 'a', terminal.KeyRelease),
+			key(terminal.KeyRune, 'x', terminal.KeyPress), key(terminal.KeyRune, 'x', terminal.KeyRelease)} {
+			s.expect(&wire.Input{Session: 1, Event: ev})
+		}
+		s.send(update(1, 2, 4, 2, cells, 0))
+		s.expect(&wire.Ack{Session: 1, Seq: 2})
+		if got := reports(); !slices.Equal(got, []string{asked, "Presses None"}) {
+			t.Errorf("a program no longer asking: the terminal was asked %q", got)
+		}
 	})
 	running(t, term, played)
 }

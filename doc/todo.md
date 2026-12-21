@@ -56,15 +56,6 @@ An update's making and a session's throughput to its core are measured
 program's write to a client's frame, the time from a key to the screen, and the
 figures kept in `doc/` beside what they measure.
 
-## A program is told of no key's release
-
-- Priority: P2
-- Affected files: `client/`
-
-A client never asks its terminal for releases, so a program whose key flags
-ask for event types gets presses alone. Closes with `SetKeyReport` asked for
-releases while the shown program's flags ask for them, and given up after.
-
 ## The cursor's shape and the bell stop at the client
 
 - Priority: P2

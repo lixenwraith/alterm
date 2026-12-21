@@ -108,9 +108,17 @@ type client struct {
 	message string   // the server's refusal, shown until a key
 	list    *listing // the server's sessions, shown for one to be chosen
 	mouse   terminal.MouseMode
+	release bool    // the terminal reports releases, as the program shown asks
+	taken   heldKey // while it does, the key down last that was the client's
 	focused bool
 	done    bool     // the last session shown ended or was left, or the screen closed
 	acked   wire.Ack // the ack put last, kept so putting one allocates nothing
+}
+
+// heldKey is a key as its press, repeats and release name it
+type heldKey struct {
+	key  terminal.Key
+	char rune
 }
 
 // listing is the server's sessions listed for the user to choose one
@@ -310,7 +318,7 @@ func (c *client) reveal() {
 		c.put(&wire.Input{Session: s.id, Event: terminal.Event{Type: terminal.EventFocus, Focused: true}})
 	}
 	s.bell, c.owed = false, true
-	c.pointer()
+	c.follow()
 }
 
 // drop takes session i's tab away; with the last gone the client is done
@@ -339,10 +347,15 @@ var pointerModes = [...]struct {
 	{core.ModeMouseClick, terminal.MouseModeClick},
 }
 
-// pointer has the terminal report the pointer as the shown session's program
-// asks, and else not: the terminal's own selection and wheel are left to it
-func (c *client) pointer() {
-	mode := terminal.MouseModeNone
+// keyReleases is the key protocol's flag by which a program asks for its keys'
+// repeats and releases
+const keyReleases = 1 << 1
+
+// follow has the terminal report the pointer and key releases as the shown
+// session's program asks, and else not: the terminal's own selection and wheel
+// are left to it, and releases are asked of whatever source it has
+func (c *client) follow() {
+	mode, release := terminal.MouseModeNone, false
 	if s := c.shown(); s != nil {
 		for _, p := range pointerModes {
 			if s.screen.State.Modes&p.mode != 0 {
@@ -350,11 +363,21 @@ func (c *client) pointer() {
 				break
 			}
 		}
+		release = s.screen.State.Keys&keyReleases != 0
 	}
 	if mode != c.mouse {
 		c.mouse = mode
 		c.term.SetMouseMode(mode)
 	}
+	switch {
+	case release == c.release:
+	case release:
+		c.term.SetKeyReport(terminal.KeyReportReleases, terminal.KeySourceConsole|terminal.KeySourceProtocol|terminal.KeySourceHost)
+	default:
+		c.term.SetKeyReport(terminal.KeyReportPresses, 0)
+		c.taken = heldKey{}
+	}
+	c.release = release
 }
 
 // handlers are what a client does with each message a server sends it; a type
@@ -412,7 +435,7 @@ func (c *client) update(m wire.Message) error {
 	case i == c.current:
 		c.view.Damage(u.Dirty, u.Scrolled)
 		c.owed = true
-		c.pointer()
+		c.follow()
 	case rang && !s.bell:
 		s.bell, c.owed = true, true
 	default:
@@ -521,15 +544,35 @@ func (c *client) step(d int) {
 	}
 }
 
-// key runs the command a key is bound to after the prefix, or alone with no
-// prefix; the prefix pressed twice, and every other key, is the program's
+// key hands the program a key the client does not take, and a key's repeats
+// and release where its press was the program's
 func (c *client) key(ev terminal.Event) error {
-	if ev.Action == terminal.KeyRelease {
-		return c.input(ev)
+	held := heldKey{ev.Key, ev.Rune}
+	switch {
+	case ev.Action != terminal.KeyPress && held == c.taken:
+		if ev.Action == terminal.KeyRelease {
+			c.taken = heldKey{}
+		}
+		return nil
+	case ev.Action != terminal.KeyPress:
+	case c.take(ev):
+		if c.release {
+			c.taken = held
+		}
+		return nil
+	case held == c.taken:
+		c.taken = heldKey{}
 	}
+	return c.input(ev)
+}
+
+// take runs the command a key is bound to after the prefix, or alone with no
+// prefix, and reports whether the key was the client's: the prefix pressed
+// twice, and every other key, is the program's
+func (c *client) take(ev terminal.Event) bool {
 	if c.list != nil {
 		c.choose(ev)
-		return nil
+		return true
 	}
 	if c.message != "" {
 		c.message, c.owed = "", true
@@ -543,12 +586,12 @@ func (c *client) key(ev terminal.Event) error {
 		if bound && c.shown() != nil {
 			commands[cmd](c)
 		}
-		return nil
+		return true
 	case c.cfg.Prefix.Is(ev):
 		c.leading, c.owed = true, true
-		return nil
+		return true
 	}
-	return c.input(ev)
+	return false
 }
 
 // choose moves through the listed sessions, shows the one chosen or leaves
