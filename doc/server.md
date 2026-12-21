@@ -70,13 +70,15 @@ a line scrolled       277          2,975
 
 A session's throughput from its terminal's read to its core, `BenchmarkThroughput`:
 a program writing 16 MiB of text, words of 1 to 9 letters, one in six colored, in
-lines of 20 to 200 columns, at 240x66. The core's `Feed` takes 80 % of it, most of
-that moving every row at each line feed.
+lines of 20 to 200 columns, at 240x66. v0.3.0's core took 80 % of it in `Feed`,
+most of that moving every row at each line feed; v0.4.0's moves row numbers. On
+4 vCPUs of a Xeon at 2.3 GHz, the two builds and a copy of the first in turn six
+rounds, benchstat's medians in MB/s:
 
 ```
-client                       MB/s
-none                         9.48
-one acknowledging each       8.71
+client                    v0.3.0   v0.4.0
+none                       11.99    44.90
+one acknowledging each     11.18    45.98
 ```
 
 A FreeBSD terminal starts at 38400 baud, Linux's, where its own is 9600: its
