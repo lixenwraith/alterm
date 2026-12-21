@@ -1,0 +1,77 @@
+// Package core is the boundary an emulator core is driven through: the bytes a
+// program writes go in, and the screen's cells, the rows that changed and the
+// bytes that answer the program come out. Nothing crosses it but numbers, cells
+// and bytes in the caller's slices, so a core in another language sits behind
+// the same calls through a C ABI. doc/core.md is its contract.
+package core
+
+import "github.com/lixenwraith/terminal"
+
+// Cell is a screen cell, terminal's own: twelve bytes, a rune, two colors and
+// the attributes that say how to read them
+type Cell = terminal.Cell
+
+// Core is one terminal's parser and screen, with the lines that scrolled off it.
+// Rows are numbered from the screen's top row, 0: row -1 is the newest line of
+// history, down to -State().History. A Core is not safe for concurrent use.
+type Core interface {
+	// Feed parses p, what the program wrote, and applies it. p is not kept, and a
+	// sequence cut at its end goes on with the next call's bytes.
+	Feed(p []byte)
+
+	// Resize makes the screen cols by rows, at least one each
+	Resize(cols, rows int)
+
+	// Rows copies n rows from row y on into dst, State().Cols cells each
+	Rows(dst []Cell, y, n int)
+
+	// Wraps returns, in dst's storage, a bit for each of n rows from row y on whose
+	// text goes on in the row below with no line end between: bit i&63 of word
+	// i>>6 for row y+i
+	Wraps(dst []uint64, y, n int) []uint64
+
+	// Damage returns, in dst's storage, a bit for each screen row that changed
+	// since the last call, and the lines the main screen moved up into history
+	// by since then: the bits are the rows as they lie after that move
+	Damage(dst []uint64) (rows []uint64, scrolled int)
+
+	// Replies appends to dst the bytes that answer the program, the reports it
+	// asked for since the last call
+	Replies(dst []byte) []byte
+
+	// State is the screen's size, its cursor and the modes the program set
+	State() State
+
+	// Title appends to dst the title the program set
+	Title(dst []byte) []byte
+}
+
+// State is what a view and an input encoder read of a core beside its cells.
+// It is laid out as its C struct: fixed-width fields and no pointers.
+type State struct {
+	Cols, Rows       int32
+	CursorX, CursorY int32  // within the screen
+	History          int32  // lines of history held
+	Modes            Mode   // the modes in force
+	Lines            uint64 // lines ever sent to history, held or not
+	Titles, Bells    uint32 // titles set and bells rung so far
+	Keys             uint8  // the key protocol's flags in force
+	Cursor           uint8  // the cursor's shape as DECSCUSR numbers it, 0 the terminal's own
+}
+
+// Mode is the set of modes a program has turned on
+type Mode uint32
+
+const (
+	ModeCursorVisible  Mode = 1 << iota // DECTCEM, 25
+	ModeAltScreen                       // the alternate screen, 1049
+	ModeAppCursor                       // DECCKM, 1: cursor keys as SS3
+	ModeAppKeypad                       // DECKPAM
+	ModeBracketedPaste                  // 2004
+	ModeFocusReports                    // 1004
+	ModeMouseClick                      // 1000: presses and releases
+	ModeMouseDrag                       // 1002: and moves with a button held
+	ModeMouseMotion                     // 1003: and every move
+	ModeMouseSGR                        // 1006: reports in SGR's encoding
+	ModeSynchronized                    // 2026: an update is open, its frame not yet whole
+)

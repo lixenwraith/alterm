@@ -1,0 +1,344 @@
+// Package coretest is the conformance suite a core passes, whatever language it
+// is written in: cases by tier, each a program's bytes and the screen they
+// leave, the properties any bytes hold a core to, and the frames of a
+// lixenwraith/terminal program read back cell for cell. doc/core.md names the
+// tiers and the contract they test.
+package coretest
+
+import (
+	"fmt"
+	"math/rand/v2"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/lixenwraith/alterm/core"
+	"github.com/lixenwraith/color"
+	"github.com/lixenwraith/terminal"
+)
+
+// Tier is how much of a terminal a core claims: each tier holds the ones below it
+type Tier int
+
+const (
+	Tier0 Tier = iota // what lixenwraith/terminal sends, and a plain shell's lines
+	Tier1             // what full-screen programs edit the screen with
+	Tier2             // reports, strings and a screen reflowed
+)
+
+// New makes a core of cols by rows that keeps up to history lines
+type New func(cols, rows, history int) core.Core
+
+// Run holds the cores new makes to every case up to tier, to Check on each
+// case's bytes however they are cut, and to a terminal program's frames
+func Run(t *testing.T, tier Tier, new New) {
+	for _, c := range cases {
+		if c.tier > tier {
+			continue
+		}
+		cols, rows := c.cols, c.rows
+		if cols == 0 {
+			cols, rows = 10, 4
+		}
+		t.Run(c.name, func(t *testing.T) {
+			k := new(cols, rows, 8)
+			k.Feed([]byte(c.in))
+			if got := screen(k); !equalRows(got, c.screen) {
+				t.Errorf("%q leaves the screen\n%s\nwant\n%s", c.in, show(got), show(c.screen))
+			}
+			if st := k.State(); c.cursor != [2]int{int(st.CursorX), int(st.CursorY)} {
+				t.Errorf("%q leaves the cursor at %d, %d; want %v", c.in, st.CursorX, st.CursorY, c.cursor)
+			}
+			if c.check != nil {
+				c.check(t, k)
+			} else if got := string(k.Replies(nil)); got != c.replies {
+				t.Errorf("%q is answered %q, want %q", c.in, got, c.replies)
+			}
+			for cut := range len(c.in) + 1 {
+				Check(t, new, []byte(c.in), cut)
+			}
+		})
+	}
+	t.Run("a terminal program's frames", func(t *testing.T) { frames(t, new) })
+}
+
+// Check holds a core to what any bytes must leave, for a core's own fuzz target:
+// the same screen, history, state and answers however the bytes are cut; rows
+// not reported changed unchanged, and nothing reported twice; a cursor on the
+// screen; answers no longer than what asked for them; and any size taken after
+func Check(t testing.TB, new New, in []byte, cut int) {
+	t.Helper()
+	const cols, rows, history = 12, 5, 4
+	cut = max(min(cut, len(in)), 0)
+	whole, parts := new(cols, rows, history), new(cols, rows, history)
+	whole.Damage(nil)
+	parts.Damage(nil)
+	before := snap(whole)
+	whole.Feed(in)
+	parts.Feed(in[:cut])
+	parts.Feed(in[cut:])
+	dirty, scrolled := whole.Damage(nil)
+	dirtyParts, scrolledParts := parts.Damage(nil)
+	a, b := snap(whole), snap(parts)
+	if again, moved := whole.Damage(nil); moved != 0 || slices.ContainsFunc(again, func(w uint64) bool { return w != 0 }) ||
+		len(whole.Replies(nil)) != 0 {
+		t.Fatalf("%q: changed rows %b, %d lines scrolled or answers are handed over twice", in, again, moved)
+	}
+	if !a.equal(b) || !slices.Equal(dirty, dirtyParts) || scrolled != scrolledParts {
+		t.Fatalf("%q whole and cut at %d differ:\n%s\nchanged %b, scrolled %d, and\n%s\nchanged %b, scrolled %d",
+			in, cut, a, dirty, scrolled, b, dirtyParts, scrolledParts)
+	}
+	st := whole.State()
+	switch {
+	case st.Cols != cols || st.Rows != rows:
+		t.Fatalf("%q leaves a screen of %d by %d, made %d by %d", in, st.Cols, st.Rows, cols, rows)
+	case st.CursorX < 0 || st.CursorX >= cols || st.CursorY < 0 || st.CursorY >= rows:
+		t.Fatalf("%q leaves the cursor at %d, %d, off the screen", in, st.CursorX, st.CursorY)
+	case st.History < 0 || st.History > history || uint64(st.History) > st.Lines:
+		t.Fatalf("%q leaves %d lines of history of %d sent, kept to %d", in, st.History, st.Lines, history)
+	case scrolled < 0 || uint64(scrolled) > st.Lines-before.state.Lines:
+		t.Fatalf("%q scrolled %d lines and sent %d to history", in, scrolled, st.Lines-before.state.Lines)
+	case len(a.replies) > 8*len(in):
+		t.Fatalf("%d bytes are answered with %d", len(in), len(a.replies))
+	}
+	for y := range rows {
+		if dirty[y>>6]>>(y&63)&1 != 0 {
+			continue
+		}
+		if from := y + scrolled; from >= rows || !slices.Equal(a.cells[y*cols:(y+1)*cols], before.cells[from*cols:(from+1)*cols]) {
+			t.Fatalf("%q changed row %d, scrolled %d, and reports it unchanged", in, y, scrolled)
+		}
+	}
+	for _, size := range [][2]int{{cols/2 + 1, rows + 2}, {1, 1}, {cols + 9, rows - 1}} {
+		whole.Resize(size[0], size[1])
+		st := whole.State()
+		if int(st.Cols) != size[0] || int(st.Rows) != size[1] || st.CursorX < 0 || int(st.CursorX) >= size[0] ||
+			st.CursorY < 0 || int(st.CursorY) >= size[1] {
+			t.Fatalf("%q then a resize to %v leaves %d by %d, the cursor at %d, %d", in, size, st.Cols, st.Rows, st.CursorX, st.CursorY)
+		}
+		whole.Rows(make([]core.Cell, size[0]*(size[1]+int(st.History))), -int(st.History), size[1]+int(st.History))
+		if d, _ := whole.Damage(nil); len(d) != (size[1]+63)>>6 {
+			t.Fatalf("%q then a resize to %v reports %d words of changed rows", in, size, len(d))
+		}
+	}
+}
+
+// snapshot is what a core holds: its screen's cells and then its history's, the
+// rows that wrap, its state, title and answers
+type snapshot struct {
+	cells   []core.Cell
+	wraps   []uint64
+	state   core.State
+	title   string
+	replies string
+}
+
+func snap(k core.Core) snapshot {
+	st := k.State()
+	cols, rows, hist := int(st.Cols), int(st.Rows), int(st.History)
+	s := snapshot{cells: make([]core.Cell, (rows+hist)*cols), state: st, title: string(k.Title(nil)), replies: string(k.Replies(nil))}
+	k.Rows(s.cells, 0, rows)
+	k.Rows(s.cells[rows*cols:], -hist, hist)
+	s.wraps = k.Wraps(nil, -hist, rows+hist)
+	return s
+}
+
+func (s snapshot) equal(o snapshot) bool {
+	return s.state == o.state && s.title == o.title && s.replies == o.replies &&
+		slices.Equal(s.cells, o.cells) && slices.Equal(s.wraps, o.wraps)
+}
+
+func (s snapshot) String() string {
+	cols := int(s.state.Cols)
+	return fmt.Sprintf("%s\nstate %+v, title %q, answers %q, wraps %b", show(text(s.cells[:int(s.state.Rows)*cols], cols)),
+		s.state, s.title, s.replies, s.wraps)
+}
+
+// screen is a core's screen as rows of text, the blanks after each row's last
+// rune and the blank rows after the last one cut
+func screen(k core.Core) []string {
+	st := k.State()
+	cells := make([]core.Cell, st.Cols*st.Rows)
+	k.Rows(cells, 0, int(st.Rows))
+	return text(cells, int(st.Cols))
+}
+
+func text(cells []core.Cell, cols int) []string {
+	var rows []string
+	for y := 0; y*cols < len(cells); y++ {
+		var b strings.Builder
+		for _, c := range cells[y*cols : (y+1)*cols] {
+			b.WriteRune(max(c.Rune, ' '))
+		}
+		rows = append(rows, strings.TrimRight(b.String(), " "))
+	}
+	for len(rows) > 0 && rows[len(rows)-1] == "" {
+		rows = rows[:len(rows)-1]
+	}
+	return rows
+}
+
+func equalRows(got, want []string) bool {
+	for len(want) > 0 && want[len(want)-1] == "" {
+		want = want[:len(want)-1]
+	}
+	return strings.Join(got, "\n") == strings.Join(want, "\n")
+}
+
+func show(rows []string) string {
+	if len(rows) == 0 {
+		return "  (blank)"
+	}
+	return "  |" + strings.Join(rows, "|\n  |") + "|"
+}
+
+// at is the cell at column x of row y
+func at(k core.Core, x, y int) core.Cell {
+	row := make([]core.Cell, k.State().Cols)
+	k.Rows(row, y, 1)
+	return row[x]
+}
+
+// link is a core as the terminal a Terminal draws on: what is written to it the
+// core parses
+type link struct {
+	mu         sync.Mutex
+	core       core.Core
+	cols, rows int
+	woken      chan struct{}
+}
+
+func (l *link) Init() error                     { return nil }
+func (l *link) Fini()                           {}
+func (l *link) Size() (int, int)                { return l.cols, l.rows }
+func (l *link) SetResizeHandler(func(int, int)) {}
+
+func (l *link) Write(p []byte) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.core.Feed(p)
+	return nil
+}
+
+func (l *link) Read(wait time.Duration) ([]byte, error) {
+	var passed <-chan time.Time
+	if wait >= 0 {
+		passed = time.After(wait)
+	}
+	select {
+	case <-l.woken:
+	case <-passed:
+	}
+	return nil, nil
+}
+
+func (l *link) Wake() {
+	select {
+	case l.woken <- struct{}{}:
+	default:
+	}
+}
+
+// frames draws a program's frames through lixenwraith/terminal onto a core and
+// reads each back: cells of every style and color kind, changed a few at a time,
+// in runs, and by rows that scroll, at three sizes
+func frames(t *testing.T, new New) {
+	runes := []rune{' ', 0, 'a', 'é', '█', '─', '~'}
+	colors := []color.RGB{{}, {R: 1, G: 2, B: 3}, {R: 200, G: 10, B: 10}, {R: 9}, {R: 196}}
+	for _, size := range [][2]int{{7, 5}, {33, 8}, {80, 24}} {
+		w, h := size[0], size[1]
+		rng := rand.New(rand.NewPCG(uint64(w), uint64(h)))
+		l := &link{core: new(w, h, 0), cols: w, rows: h, woken: make(chan struct{}, 1)}
+		term := terminal.NewWithBackend(l, terminal.ColorModeTrueColor)
+		if err := term.Init(); err != nil {
+			t.Fatal(err)
+		}
+		// A color is RGB, a palette index or the terminal's own, never two of them
+		fgs := []terminal.Attr{0, terminal.AttrFg256, terminal.AttrFgDefault}
+		bgs := []terminal.Attr{0, terminal.AttrBg256, terminal.AttrBgDefault}
+		cell := func() core.Cell {
+			return core.Cell{Rune: runes[rng.IntN(len(runes))], Fg: colors[rng.IntN(len(colors))], Bg: colors[rng.IntN(len(colors))],
+				Attrs: terminal.Attr(rng.Uint32()&rng.Uint32())&terminal.AttrStyle | fgs[rng.IntN(3)] | bgs[rng.IntN(3)]}
+		}
+		frame := make([]core.Cell, w*h)
+		for i := range frame {
+			frame[i] = cell()
+		}
+		for n := range 60 {
+			switch rng.IntN(4) {
+			case 0: // rows move up or down, as text scrolls, and the rows left take new cells
+				k := 1 + rng.IntN(min(3, h-1))
+				if rng.IntN(2) == 0 {
+					copy(frame, frame[k*w:])
+					for i := (h - k) * w; i < h*w; i++ {
+						frame[i] = cell()
+					}
+				} else {
+					copy(frame[k*w:], frame[:(h-k)*w])
+					for i := range k * w {
+						frame[i] = cell()
+					}
+				}
+			case 1: // a run of one cell
+				c, i := cell(), rng.IntN(len(frame))
+				for k := i; k < min(i+1+rng.IntN(2*w), len(frame)); k++ {
+					frame[k] = c
+				}
+			default:
+				for range 1 + rng.IntN(len(frame)/4+1) {
+					frame[rng.IntN(len(frame))] = cell()
+				}
+			}
+			if n%20 == 19 {
+				term.Sync()
+			}
+			term.Flush(frame, w, h)
+			var x, y int
+			var got core.Cell
+			shown := false
+			for until := time.Now().Add(5 * time.Second); !shown && time.Now().Before(until); time.Sleep(50 * time.Microsecond) {
+				x, y, got, shown = l.differs(frame)
+			}
+			if !shown {
+				term.Fini()
+				t.Fatalf("%dx%d, frame %d: the cell at %d, %d is %+v, drawn %+v", w, h, n, x, y, got, frame[y*w+x])
+			}
+		}
+		term.Fini()
+	}
+}
+
+// differs is the first cell of the core's screen that does not show frame's, and
+// whether none does
+func (l *link) differs(frame []core.Cell) (x, y int, got core.Cell, same bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	cells := make([]core.Cell, len(frame))
+	l.core.Rows(cells, 0, l.rows)
+	for i, c := range cells {
+		if !shows(c, frame[i]) {
+			return i % l.cols, i / l.cols, c, false
+		}
+	}
+	return 0, 0, core.Cell{}, true
+}
+
+// shows is whether got is want as a terminal shows it: a blank is its background
+// alone, a palette color its index, and a color the terminal's own no RGB
+func shows(got, want core.Cell) bool {
+	const marks = terminal.AttrUnderline | terminal.AttrReverse
+	same := func(a, b color.RGB, kind, index, own terminal.Attr) bool {
+		return kind&own != 0 || a == b || kind&index != 0 && a.R == b.R
+	}
+	if got.Attrs&terminal.AttrBgColor != want.Attrs&terminal.AttrBgColor ||
+		!same(got.Bg, want.Bg, want.Attrs, terminal.AttrBg256, terminal.AttrBgDefault) {
+		return false
+	}
+	if want.Rune&^' ' == 0 && want.Attrs&marks == 0 {
+		return got.Rune&^' ' == 0 && got.Attrs&marks == 0
+	}
+	return got.Rune == max(terminal.CellRune(want.Rune), ' ') && got.Attrs == want.Attrs &&
+		same(got.Fg, want.Fg, want.Attrs, terminal.AttrFg256, terminal.AttrFgDefault)
+}
