@@ -495,7 +495,7 @@ func TestASessionTakesTheSizeOfTheClientThatTypedLast(t *testing.T) {
 }
 
 // History is sent as asked: rows numbered as the core numbers them, held from
-// the oldest line on
+// the oldest line on, with the lines sent to history they are numbered against
 func TestHistoryIsSentAsAsked(t *testing.T) {
 	start, programs := fakes(1)
 	path := serve(t, config.Default(), start)
@@ -521,8 +521,8 @@ func TestHistoryIsSentAsAsked(t *testing.T) {
 			}
 			lines = append(lines, line)
 		}
-		if got := strings.TrimSpace(strings.Join(lines, " ")); r.Row != c.first || got != c.want {
-			t.Errorf("history from %d, %d rows: from %d, %q; want from %d, %q", c.row, c.n, r.Row, got, c.first, c.want)
+		if got := strings.TrimSpace(strings.Join(lines, " ")); r.Row != c.first || r.Lines != 41 || got != c.want {
+			t.Errorf("history from %d, %d rows: from %d of %d lines, %q; want from %d of 41, %q", c.row, c.n, r.Row, r.Lines, got, c.first, c.want)
 		}
 	}
 }

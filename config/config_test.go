@@ -70,6 +70,7 @@ func TestANamedFileMustBeThere(t *testing.T) {
 func TestAValueAltermCannotUseIsRefusedByItsKey(t *testing.T) {
 	for text, key := range map[string]string{
 		`frontend = "tab"`:                    "frontend: ",
+		`pointer = "window"`:                  "pointer: \"window\" is not terminal or alterm",
 		`history = -1`:                        "history: ",
 		`history = "many"`:                    "history: ",
 		`prefix = "ctrl_shift_b"`:             "prefix: ",
@@ -92,7 +93,9 @@ func TestAValueAltermCannotUseIsRefusedByItsKey(t *testing.T) {
 }
 
 // alone binds every command to a chord, as a window may with no prefix
-const alone = "new = \"alt_c\"\nnext = \"alt_n\"\nprev = \"alt_p\"\ndetach = \"alt_d\"\nkill = \"\"\nlist = \"f2\"\n"
+const alone = "new = \"alt_c\"\nnext = \"alt_n\"\nprev = \"alt_p\"\ndetach = \"alt_d\"\nkill = \"\"\nlist = \"f2\"\n" +
+	"page_up = \"shift_page_up\"\npage_down = \"shift_page_down\"\nline_up = \"shift_up\"\nline_down = \"shift_down\"\n" +
+	"top = \"shift_home\"\nlive = \"shift_end\"\ncopy = \"ctrl_insert\"\npaste = \"\"\npaste_primary = \"alt_insert\"\n"
 
 // A chord is pressed by the event a terminal and a window report for its keys,
 // and its spelling reads back as itself

@@ -1,0 +1,220 @@
+package client
+
+import (
+	"time"
+
+	"github.com/lixenwraith/alterm/view"
+	"github.com/lixenwraith/terminal"
+)
+
+// Desktop is what a window has beside its terminal: the system's selections,
+// which a copy hands text to and a paste reads, and its title. A client finds it
+// on the terminal open gives; nested, there is none.
+type Desktop interface {
+	Copy(b Board, text string)
+	Paste(b Board) // its text posted as the terminal's EventPaste
+	SetTitle(title string)
+}
+
+// Board is what the system keeps for a copy and a paste: the clipboard, or the
+// primary selection, the text last selected, which a middle press pastes
+type Board uint8
+
+const (
+	Clipboard Board = iota
+	Primary
+)
+
+// The pointer alterm takes: how soon a press after another at its cell counts
+// as a double or a triple, the lines a wheel's step scrolls, and how often a
+// drag held at the view's edge scrolls on
+const (
+	pressWait  = 400 * time.Millisecond
+	wheelLines = 3
+	edgeEvery  = 50 * time.Millisecond
+)
+
+// Whose a button held is: no one's, the program's, or alterm's, as its press was
+const (
+	grabNone = iota
+	grabProgram
+	grabAlterm
+)
+
+// units are what a selection grows by after one, two and three presses
+var units = [...]view.Unit{1: view.ByCell, 2: view.ByWord, 3: view.ByLine}
+
+// selection is the cells the pointer selects on the shown session's lines,
+// from a press's cell to its drag's, grown by the unit its presses ask
+type selection struct {
+	anchor, extent view.Spot
+	by             view.Unit
+	cells          view.Selection // what anchor, extent and by select
+	at             [2]int         // the pointer's cell, which a scroll under a drag selects to
+	some           bool           // cells are selected: a drag left the press's cell, or it took a word or a line
+	making         bool           // the button is held
+	taking         bool           // its text is to be taken, once the history it spans is kept
+	clip           bool           // and copied to the clipboard as well as the primary selection
+	text           string         // what was taken
+}
+
+// press is a left press of alterm's, from which the next counts on
+type press struct {
+	at    time.Time
+	spot  view.Spot
+	count int
+}
+
+// programs reports whether ev is the shown program's: the live screen is shown,
+// its modes ask for the pointer and Shift is not held
+func (c *client) programs(s *session, ev terminal.Event) bool {
+	return s.back == 0 && c.asks != terminal.MouseModeNone && ev.Modifiers&terminal.ModShift == 0
+}
+
+// point does what the pointer alterm takes asks: the wheel scrolls history, the
+// left button selects, a press by the cell, a double by the word and a triple
+// by the line, and the middle pastes the primary selection
+func (c *client) point(s *session, ev terminal.Event) {
+	press := ev.MouseAction == terminal.MouseActionPress
+	switch {
+	case press && ev.MouseBtn == terminal.MouseBtnWheelUp:
+		c.scroll(s, wheelLines)
+	case press && ev.MouseBtn == terminal.MouseBtnWheelDown:
+		c.scroll(s, -wheelLines)
+	case press && ev.MouseBtn == terminal.MouseBtnLeft:
+		c.begin(s, ev.MouseX, ev.MouseY)
+	case press && ev.MouseBtn == terminal.MouseBtnMiddle && c.desktop != nil:
+		c.desktop.Paste(Primary)
+	case ev.MouseAction == terminal.MouseActionDrag && c.sel != nil && c.sel.making:
+		c.sel.at = [2]int{ev.MouseX, ev.MouseY}
+		c.extend(s)
+	case ev.MouseAction == terminal.MouseActionRelease && ev.MouseBtn == terminal.MouseBtnLeft && c.sel != nil && c.sel.making:
+		c.made()
+	}
+}
+
+// spot is the cell of s's lines under the pointer at x, y; from the strip
+// down, the last row's last cell
+func (c *client) spot(s *session, x, y int) view.Spot {
+	cols, rows := max(int(s.screen.State.Cols), 1), max(min(int(s.screen.State.Rows), c.view.H-1), 1)
+	if y >= rows {
+		x, y = cols-1, rows-1
+	}
+	return view.Spot{Line: s.screen.Top() - int64(s.back) + int64(max(y, 0)), X: min(max(x, 0), cols-1)}
+}
+
+// begin starts a selection at the pointer's cell, by the unit its presses ask
+func (c *client) begin(s *session, x, y int) {
+	spot, now, p := c.spot(s, x, y), time.Now(), &c.pressed
+	if now.Sub(p.at) < pressWait && spot == p.spot {
+		p.count = p.count%3 + 1
+	} else {
+		p.count = 1
+	}
+	p.at, p.spot = now, spot
+	by := units[p.count]
+	c.sel = &selection{anchor: spot, extent: spot, by: by, at: [2]int{x, y}, some: by != view.ByCell, making: true}
+	c.reselect(s)
+}
+
+// extend selects to the pointer's cell; held at the view's top with lines above,
+// or below it scrolled back, the view scrolls on under it
+func (c *client) extend(s *session) {
+	sel := c.sel
+	sel.extent = c.spot(s, sel.at[0], sel.at[1])
+	sel.some = sel.some || sel.extent != sel.anchor
+	c.reselect(s)
+	rows := min(int(s.screen.State.Rows), c.view.H-1)
+	if y := sel.at[1]; y <= 0 && s.back < held(s) || y >= rows && s.back > 0 {
+		c.edge.Reset(edgeEvery)
+	} else {
+		c.edge.Stop()
+	}
+}
+
+// creep scrolls a drag held at the view's top a line back, or one held below
+// it a line forth
+func (c *client) creep() {
+	if s, sel := c.shown(), c.sel; s != nil && sel != nil && sel.making {
+		if sel.at[1] <= 0 {
+			c.scroll(s, 1)
+		} else {
+			c.scroll(s, -1)
+		}
+	}
+}
+
+func (c *client) reselect(s *session) {
+	sel := c.sel
+	sel.cells, c.owed = view.Select(&s.screen, &s.hist, sel.anchor, sel.extent, sel.by), true
+}
+
+// made ends a drag: a press that selected nothing drops the selection, and any
+// other's text is taken, at once where the history it spans is kept
+func (c *client) made() {
+	c.edge.Stop()
+	sel, s := c.sel, c.shown()
+	if sel.making, sel.taking, c.owed = false, sel.some, true; !sel.some {
+		c.sel = nil
+	} else if lo, hi := c.wanted(s); missing(&s.hist, lo, hi) == 0 {
+		c.take(s)
+	}
+}
+
+// take takes the text of the selection made, for the primary selection, and the
+// clipboard where a copy waited for it
+func (c *client) take(s *session) {
+	sel := c.sel
+	if sel == nil || !sel.taking {
+		return
+	}
+	sel.taking, sel.text = false, view.Text(&s.screen, &s.hist, sel.cells)
+	if c.desktop != nil {
+		c.desktop.Copy(Primary, sel.text)
+		if sel.clip {
+			c.desktop.Copy(Clipboard, sel.text)
+		}
+	}
+	c.trim(s)
+}
+
+// noBoard is said where a copy or a paste is asked for nested
+const noBoard = "no clipboard nested"
+
+// copied hands the selection's text to the clipboard, once it is taken
+func (c *client) copied() {
+	switch sel := c.sel; {
+	case c.desktop == nil:
+		c.message, c.owed = noBoard, true
+	case sel == nil || !sel.some:
+	case sel.making || sel.taking:
+		sel.clip = true
+	default:
+		c.desktop.Copy(Clipboard, sel.text)
+	}
+}
+
+// pasted has b's text pasted to the program shown, as a paste that arrives
+func (c *client) pasted(b Board) {
+	if c.desktop == nil {
+		c.message, c.owed = noBoard, true
+		return
+	}
+	c.desktop.Paste(b)
+}
+
+// entitle names the window for the session shown: the title its program set,
+// or alterm where it set none
+func (c *client) entitle() {
+	if c.desktop == nil {
+		return
+	}
+	title := "alterm"
+	if s := c.shown(); s != nil && s.title != "" {
+		title = s.title
+	}
+	if title != c.named {
+		c.named = title
+		c.desktop.SetTitle(title)
+	}
+}

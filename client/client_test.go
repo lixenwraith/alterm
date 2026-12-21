@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/lixenwraith/alterm/config"
 	"github.com/lixenwraith/alterm/core"
+	"github.com/lixenwraith/alterm/view"
 	"github.com/lixenwraith/alterm/wire"
 	"github.com/lixenwraith/color"
 	"github.com/lixenwraith/terminal"
@@ -282,10 +284,15 @@ func update(id, seq uint32, cols, rows int, cells []core.Cell, modes core.Mode) 
 
 // running is the client of a test, which ends it once played is closed
 func running(t *testing.T, term *fake, played <-chan struct{}) <-chan error {
+	return runningOn(t, term, term.open, config.Default(), played)
+}
+
+// runningOn is the client of a test on what open gives, with cfg
+func runningOn(t *testing.T, term *fake, open func() (terminal.Terminal, error), cfg config.Config, played <-chan struct{}) <-chan error {
 	ended, result := make(chan struct{}), make(chan error, 1)
 	go func() {
 		defer close(ended)
-		result <- Run(term.open, config.Default(), Ask{})
+		result <- Run(open, cfg, Ask{})
 	}()
 	t.Cleanup(func() {
 		select {
@@ -534,7 +541,8 @@ func TestAServerThatEndsAsItStartsIsSaidWhy(t *testing.T) {
 }
 
 // Whatever bytes a server sends, the client neither panics nor draws past its
-// screen: each frame is the terminal's size, and the cursor on it
+// screen, scrolled back and selecting as it goes: each frame is the terminal's
+// size, and the cursor on it
 func FuzzAnyBytesFromAServer(f *testing.F) {
 	cells := make([]core.Cell, 20*8)
 	for i := range cells {
@@ -542,9 +550,11 @@ func FuzzAnyBytesFromAServer(f *testing.F) {
 	}
 	moved := update(1, 1, 20, 8, cells, core.ModeCursorVisible|core.ModeMouseClick)
 	moved.Scrolled, moved.Dirty, moved.State.CursorX, moved.State.CursorY, moved.State.Bells = 2, []uint64{0xc0}, 19, 7, 1
+	moved.State.Lines, moved.State.History, moved.Wraps = 30, 30, []uint64{0x5}
 	var stream []byte
 	for _, m := range []wire.Message{
 		&wire.Attached{Session: 1, Cols: 20, Rows: 8}, update(1, 0, 20, 8, cells, core.ModeCursorVisible), moved,
+		&wire.Rows{Session: 1, Row: -8, Cols: 20, Lines: 31, Wraps: []uint64{0x3}, Cells: cells},
 		&wire.Title{Session: 1, Text: "a title"}, &wire.Attached{Session: 2, Cols: 3, Rows: 2}, update(2, 0, 3, 2, cells, 0),
 		&wire.Sessions{List: []wire.Session{{ID: 1, Title: "x"}, {ID: 2}}}, &wire.Exited{Session: 1}, &wire.Error{Text: "no"},
 	} {
@@ -554,15 +564,35 @@ func FuzzAnyBytesFromAServer(f *testing.F) {
 	}
 	f.Add(stream)
 	f.Add([]byte{1, 0, 0, 0, 0, 1, 0, 0, 0}) // a frame of no type, then one cut short
+	left := func(x, y int, action terminal.MouseAction) terminal.Event {
+		return pointer(x, y, terminal.MouseBtnLeft, action, 0)
+	}
+	acts := []terminal.Event{pointer(3, 1, terminal.MouseBtnWheelUp, terminal.MouseActionPress, 0),
+		left(1, 2, terminal.MouseActionPress), left(11, 0, terminal.MouseActionDrag), {}, left(2, 4, terminal.MouseActionDrag), {},
+		left(2, 4, terminal.MouseActionRelease), keyOf(terminal.KeyCtrlB, 0), keyOf(terminal.KeyPageUp, 0),
+		left(5, 1, terminal.MouseActionPress), left(5, 1, terminal.MouseActionRelease), left(5, 1, terminal.MouseActionPress),
+		left(5, 1, terminal.MouseActionRelease), keyOf(terminal.KeyHome, 0), keyOf(terminal.KeyCtrlB, 0), keyOf(terminal.KeyRune, 'y'),
+		pointer(3, 1, terminal.MouseBtnWheelDown, terminal.MouseActionPress, terminal.ModShift)}
+	cfg := config.Default()
+	cfg.Pointer = config.PointerAlterm
 	f.Fuzz(func(t *testing.T, data []byte) {
 		term := newFake(12, 5)
 		term.keep = false
-		c := newClient(term, io.Discard, config.Default())
+		c := newClient(term, io.Discard, cfg)
 		r := &reader{src: bytes.NewReader(data), buf: make([]byte, 0, 1<<16)}
-		for !c.done {
+		for i := 0; !c.done; i++ {
 			m, err := r.next()
 			if err != nil || c.handle(m) != nil {
 				break
+			}
+			if ev := acts[i%len(acts)]; ev.Type == terminal.EventKey && ev.Key == terminal.KeyNone {
+				c.creep() // the edge's timer
+			} else {
+				c.event(ev)
+			}
+			c.draw()
+			for _, s := range c.sessions { // the frame waits for no rows
+				s.since = time.Time{}
 			}
 			c.draw()
 			c.out = c.out[:0]
@@ -575,14 +605,28 @@ func FuzzAnyBytesFromAServer(f *testing.F) {
 
 // A frame's making at 240x66, as a client makes one for each update of the
 // session shown: the update parsed and applied and the frame composed, one row
-// changed or every row, and one row with every row composed
+// changed or every row, one row with every row composed, one row with a
+// selection over it being made, and one row with the view scrolled back half
+// a page, half of what it shows history kept
 func BenchmarkFrame(b *testing.B) {
-	const w, h = 240, 66
+	const w, h, lines = 240, 66, 1000
 	for _, c := range []struct {
 		name         string
 		changed      int
 		composeEvery bool
-	}{{"one row", 1, false}, {"every row", h - 1, false}, {"one row, every row composed", 1, true}} {
+		set          func(cl *client, s *session)
+	}{{"one row", 1, false, nil}, {"every row", h - 1, false, nil}, {"one row, every row composed", 1, true, nil},
+		{"one row, a selection", 1, false, func(cl *client, s *session) {
+			cl.sel = &selection{cells: view.Selection{Start: view.Spot{Line: lines, X: 3}, End: view.Spot{Line: lines + 20, X: 50}},
+				some: true, making: true}
+		}},
+		{"one row, scrolled back", 1, false, func(cl *client, s *session) {
+			s.back, s.hist.First = (h-1)/2, lines-h
+			for range h {
+				s.hist.Rows, s.hist.Wraps = append(s.hist.Rows, make([]core.Cell, w)), append(s.hist.Wraps, false)
+			}
+		}},
+	} {
 		b.Run(c.name, func(b *testing.B) {
 			term := newFake(w, h)
 			term.keep = false
@@ -593,6 +637,7 @@ func BenchmarkFrame(b *testing.B) {
 				cells[i] = core.Cell{Rune: rune('a' + i%26), Fg: color.RGB{R: uint8(i)}}
 			}
 			u := update(1, 0, w, h-1, cells, core.ModeCursorVisible)
+			u.State.Lines, u.State.History = lines, lines
 			u.Dirty = make([]uint64, 2)
 			for y := range c.changed {
 				u.Dirty[y>>6] |= 1 << (y & 63)
@@ -601,6 +646,9 @@ func BenchmarkFrame(b *testing.B) {
 			var kept wire.Update
 			kept.Parse(payload)
 			cl.handle(&kept)
+			if c.set != nil {
+				c.set(cl, cl.sessions[0])
+			}
 			cl.draw()
 			b.ReportAllocs()
 			for b.Loop() {
@@ -614,4 +662,386 @@ func BenchmarkFrame(b *testing.B) {
 			}
 		})
 	}
+}
+
+// desk is a window of the test's own: the fake terminal with the system's
+// selections, a paste of one posted as the window posts it, and the titles set
+type desk struct {
+	*fake
+	boards [2]string
+	copied chan string // each copy, its board and its text
+	titles []string
+}
+
+func newDesk(w, h int) *desk { return &desk{fake: newFake(w, h), copied: make(chan string, 16)} }
+
+func (d *desk) open() (terminal.Terminal, error) { return d, nil }
+
+func (d *desk) Copy(b Board, text string) {
+	d.mu.Lock()
+	d.boards[b] = text
+	d.mu.Unlock()
+	d.copied <- fmt.Sprintf("%d %s", b, text)
+}
+
+func (d *desk) Paste(b Board) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.events <- terminal.Event{Type: terminal.EventPaste, Text: d.boards[b]}
+}
+
+func (d *desk) SetTitle(title string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.titles = append(d.titles, title)
+}
+
+// awaitCopy waits for the next copy, which must be text to b
+func (d *desk) awaitCopy(t *testing.T, b Board, text string) {
+	t.Helper()
+	select {
+	case got := <-d.copied:
+		if want := fmt.Sprintf("%d %s", b, text); got != want {
+			t.Errorf("copied %q, want %q", got, want)
+		}
+	case <-time.After(5 * time.Second):
+		t.Errorf("no copy of %q", text)
+	}
+}
+
+// text is rows of cols cells, each holding its text from its first cell
+func text(cols int, rows ...string) []core.Cell {
+	cells := make([]core.Cell, cols*len(rows))
+	for y, row := range rows {
+		for x, r := range []rune(row) {
+			cells[y*cols+x] = core.Cell{Rune: r}
+		}
+	}
+	return cells
+}
+
+// says is the client's next message but its acks
+func (s *script) says() wire.Message {
+	s.t.Helper()
+	for {
+		s.conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+		m, err := s.r.next()
+		if err != nil {
+			s.t.Fatalf("the client said nothing more: %v", err)
+		}
+		if _, ok := m.(*wire.Ack); !ok {
+			return m
+		}
+	}
+}
+
+// numbered is a session of cols by rows whose every line, history's and the
+// screen's, reads "line" and its number: after lines sent to history, of
+// which it holds the newest held
+type numbered struct {
+	cols, rows  int
+	lines, held int
+}
+
+func (n numbered) line(i int) string { return "line " + strconv.Itoa(i) }
+
+// screen is its screen, the lines from lines on
+func (n numbered) screen() []core.Cell {
+	rows := make([]string, n.rows)
+	for y := range rows {
+		rows[y] = n.line(n.lines + y)
+	}
+	return text(n.cols, rows...)
+}
+
+// update is its update seq, every row sent, after scrolled lines
+func (n numbered) update(seq uint32, scrolled int) *wire.Update {
+	u := update(1, seq, n.cols, n.rows, n.screen(), 0)
+	u.Scrolled, u.State.Lines, u.State.History = scrolled, uint64(n.lines), int32(n.held)
+	return u
+}
+
+// answer is its answer to h, numbered after lines sent to history
+func (n numbered) answer(h *wire.History, lines int) *wire.Rows {
+	first := max(h.Row, -n.held-(lines-n.lines))
+	var rows []string
+	for i := first; i < min(h.Row+h.N, 0); i++ {
+		rows = append(rows, n.line(lines+i))
+	}
+	return &wire.Rows{Session: h.Session, Row: first, Cols: n.cols, Lines: uint64(lines), Cells: text(n.cols, rows...)}
+}
+
+// shows waits until the frame flushed last holds rows, each a row's text from
+// its first cell
+func (f *fake) shows(t *testing.T, rows ...string) {
+	t.Helper()
+	var got []string
+	for range 5000 {
+		frame, _ := f.last()
+		got = got[:0]
+		for y := range min(len(rows), len(frame)/f.w) {
+			var b strings.Builder
+			for _, c := range frame[y*f.w : (y+1)*f.w] {
+				b.WriteRune(max(c.Rune, ' '))
+			}
+			got = append(got, strings.TrimRight(b.String(), " "))
+		}
+		if slices.Equal(got, rows) {
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Errorf("the frame shows %q, want %q", got, rows)
+}
+
+func keyOf(k terminal.Key, r rune) terminal.Event {
+	return terminal.Event{Type: terminal.EventKey, Key: k, Rune: r}
+}
+
+// A view scrolled back shows the history it asks for, placed by the lines the
+// server had sent to history as it answered, and holds its place as lines
+// arrive and as history drops its oldest, saying on the strip where it stands
+func TestAViewScrolledBackHoldsItsPlace(t *testing.T) {
+	n := numbered{cols: 12, rows: 3, lines: 20, held: 20}
+	term := newFake(n.cols, n.rows+1)
+	played := listen(t, func(s *script) {
+		s.start(1, n.cols, n.rows, make([]core.Cell, n.cols*n.rows))
+		s.send(n.update(1, 0))
+		s.expect(&wire.Ack{Session: 1, Seq: 1})
+		term.events <- keyOf(terminal.KeyCtrlB, 0)
+		term.events <- keyOf(terminal.KeyPageUp, 0)
+		h := &wire.History{Session: 1, Row: -4, N: 4}
+		s.expect(h)
+		s.send(n.answer(h, 20))
+		term.shows(t, "line 18", "line 19", "line 20", " 1     2/20")
+		n.lines, n.held = 21, 21 // a line arrives, and the server one more as it answers
+		s.send(n.update(2, 1))
+		h = &wire.History{Session: 1, Row: -3, N: 3}
+		s.expect(h)
+		s.send(n.answer(h, 22))
+		s.expect(&wire.Ack{Session: 1, Seq: 2})
+		term.shows(t, "line 18", "line 19", "line 20", " 1     3/21")
+		n.lines = 45 // history full, its oldest dropped past all kept: the view at the oldest held
+		s.send(n.update(3, 3))
+		h = &wire.History{Session: 1, Row: -21, N: 5}
+		s.expect(h)
+		s.send(n.answer(h, 45))
+		s.expect(&wire.Ack{Session: 1, Seq: 3})
+		term.shows(t, "line 24", "line 25", "line 26", " 1    21/21")
+	})
+	running(t, term, played)
+}
+
+// awaits reads the client's messages until one is want
+func (s *script) awaits(want wire.Message) {
+	s.t.Helper()
+	for {
+		if m := s.says(); reflect.DeepEqual(m, want) {
+			return
+		}
+	}
+}
+
+func (f *fake) mode() terminal.MouseMode {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.mouse
+}
+
+// pointer is the pointer's event at x, y
+func pointer(x, y int, btn terminal.MouseButton, action terminal.MouseAction, mods terminal.Modifier) terminal.Event {
+	return terminal.Event{Type: terminal.EventMouse, MouseX: x, MouseY: y, MouseBtn: btn, MouseAction: action, Modifiers: mods}
+}
+
+// While the view is scrolled back a scroll's key needs no prefix, and a key the
+// program reads takes the view back to the live screen on its way to it
+func TestAKeyTheProgramReadsTakesTheViewLive(t *testing.T) {
+	n := numbered{cols: 12, rows: 3, lines: 6, held: 6}
+	term := newFake(n.cols, n.rows+1)
+	played := listen(t, func(s *script) {
+		s.start(1, n.cols, n.rows, make([]core.Cell, n.cols*n.rows))
+		s.send(n.update(1, 0))
+		s.expect(&wire.Ack{Session: 1, Seq: 1})
+		term.events <- keyOf(terminal.KeyCtrlB, 0)
+		term.events <- keyOf(terminal.KeyUp, 0)
+		h := &wire.History{Session: 1, Row: -3, N: 3}
+		s.expect(h)
+		s.send(n.answer(h, 6))
+		term.shows(t, "line 5", "line 6", "line 7")
+		term.events <- keyOf(terminal.KeyUp, 0)
+		term.shows(t, "line 4", "line 5", "line 6")
+		term.events <- keyOf(terminal.KeyRune, 'x')
+		s.expect(&wire.Input{Session: 1, Event: keyOf(terminal.KeyRune, 'x')})
+		term.shows(t, "line 6", "line 7", "line 8")
+	})
+	running(t, term, played)
+}
+
+// Alterm takes the pointer in the window, and nested where the settings give
+// it, where the program shown does not take it or Shift is held: the wheel
+// scrolls history there, and else a press and its release are the program's
+func TestAltermTakesThePointerWhereTheProgramDoesNot(t *testing.T) {
+	given := config.Default()
+	given.Pointer = config.PointerAlterm
+	for _, c := range []struct {
+		name   string
+		window bool
+		cfg    config.Config
+	}{{"in the window", true, config.Default()}, {"nested, given it", false, given}} {
+		t.Run(c.name, func(t *testing.T) {
+			n := numbered{cols: 12, rows: 3, lines: 6, held: 6}
+			d := newDesk(n.cols, n.rows+1)
+			open := d.fake.open
+			if c.window {
+				open = d.open
+			}
+			at := func(btn terminal.MouseButton, action terminal.MouseAction, mods terminal.Modifier) terminal.Event {
+				return pointer(2, 1, btn, action, mods)
+			}
+			played := listen(t, func(s *script) {
+				s.start(1, n.cols, n.rows, make([]core.Cell, n.cols*n.rows))
+				s.send(n.update(1, 0))
+				s.expect(&wire.Ack{Session: 1, Seq: 1})
+				if m := d.mode(); m != terminal.MouseModeClick|terminal.MouseModeDrag {
+					t.Errorf("the terminal reports the pointer as %v", m)
+				}
+				d.events <- at(terminal.MouseBtnWheelUp, terminal.MouseActionPress, 0)
+				h := &wire.History{Session: 1, Row: -5, N: 5}
+				s.expect(h)
+				s.send(n.answer(h, 6))
+				d.shows(t, "line 3", "line 4", "line 5")
+				d.events <- at(terminal.MouseBtnWheelDown, terminal.MouseActionPress, 0)
+				d.shows(t, "line 6", "line 7", "line 8")
+				u := n.update(2, 0)
+				u.State.Modes = core.ModeMouseClick
+				s.send(u)
+				s.expect(&wire.Ack{Session: 1, Seq: 2})
+				theirs := []terminal.Event{at(terminal.MouseBtnLeft, terminal.MouseActionPress, 0),
+					at(terminal.MouseBtnLeft, terminal.MouseActionRelease, 0), at(terminal.MouseBtnWheelUp, terminal.MouseActionPress, 0)}
+				for _, ev := range append([]terminal.Event{at(terminal.MouseBtnLeft, terminal.MouseActionPress, terminal.ModShift),
+					at(terminal.MouseBtnLeft, terminal.MouseActionRelease, terminal.ModShift)}, theirs...) {
+					d.events <- ev
+				}
+				for _, ev := range theirs {
+					s.expect(&wire.Input{Session: 1, Event: ev})
+				}
+			})
+			runningOn(t, d.fake, open, c.cfg, played)
+		})
+	}
+}
+
+// A drag selects by the cell, a double press by the word and a triple by the
+// line, and held at the top across the screen's edge into history, each to the
+// primary selection as it is made, a triple's word first; the copy command hands
+// the last to the clipboard
+func TestThePointerSelectsForThePrimarySelection(t *testing.T) {
+	const cols, rows = 12, 3
+	d := newDesk(cols, rows+1)
+	left := func(x, y int, action terminal.MouseAction) terminal.Event {
+		return pointer(x, y, terminal.MouseBtnLeft, action, 0)
+	}
+	post := func(evs ...terminal.Event) {
+		for _, ev := range evs {
+			d.events <- ev
+		}
+	}
+	clicks := func(x, y, n int) {
+		for range n {
+			post(left(x, y, terminal.MouseActionPress), left(x, y, terminal.MouseActionRelease))
+		}
+	}
+	played := listen(t, func(s *script) {
+		screen := text(cols, "a b", "hello world", "x")
+		s.start(1, cols, rows, screen)
+		u := update(1, 1, cols, rows, screen, 0)
+		u.State.Lines, u.State.History = 2, 2
+		s.send(u)
+		s.expect(&wire.Ack{Session: 1, Seq: 1})
+		post(left(0, 1, terminal.MouseActionPress), left(4, 1, terminal.MouseActionDrag), left(4, 1, terminal.MouseActionRelease))
+		d.awaitCopy(t, Primary, "hello")
+		clicks(8, 1, 2)
+		d.awaitCopy(t, Primary, "world")
+		clicks(1, 1, 3)
+		d.awaitCopy(t, Primary, "hello")
+		d.awaitCopy(t, Primary, "hello world")
+		post(left(4, 1, terminal.MouseActionPress), left(0, 0, terminal.MouseActionDrag))
+		h := &wire.History{Session: 1, Row: -2, N: 2}
+		s.expect(h)
+		s.send(&wire.Rows{Session: 1, Row: -2, Cols: cols, Lines: 2, Cells: text(cols, "h0", "h1")})
+		d.shows(t, "h0", "h1", "a b")
+		post(left(0, 0, terminal.MouseActionRelease))
+		d.awaitCopy(t, Primary, "h0\nh1\na b\nhello")
+		post(keyOf(terminal.KeyCtrlB, 0), keyOf(terminal.KeyRune, 'y'))
+		d.awaitCopy(t, Clipboard, "h0\nh1\na b\nhello")
+	})
+	runningOn(t, d.fake, d.open, config.Default(), played)
+}
+
+// The paste commands and a middle press paste the window's selections to the
+// program shown; nested, with no selections to paste from, the strip says so
+func TestThePasteCommandsPasteTheWindowsSelections(t *testing.T) {
+	paste := func(text string) *wire.Input {
+		return &wire.Input{Session: 1, Event: terminal.Event{Type: terminal.EventPaste, Text: text}}
+	}
+	t.Run("in the window", func(t *testing.T) {
+		d := newDesk(30, 3)
+		d.boards = [2]string{Clipboard: "clipped", Primary: "selected"}
+		played := listen(t, func(s *script) {
+			s.start(1, 30, 2, make([]core.Cell, 60))
+			d.events <- keyOf(terminal.KeyCtrlB, 0)
+			d.events <- keyOf(terminal.KeyRune, ']')
+			s.expect(paste("clipped"))
+			d.events <- keyOf(terminal.KeyCtrlB, 0)
+			d.events <- keyOf(terminal.KeyRune, '}')
+			s.expect(paste("selected"))
+			d.events <- pointer(1, 1, terminal.MouseBtnMiddle, terminal.MouseActionPress, 0)
+			s.expect(paste("selected"))
+		})
+		runningOn(t, d.fake, d.open, config.Default(), played)
+	})
+	t.Run("nested", func(t *testing.T) {
+		term := newFake(30, 3)
+		played := listen(t, func(s *script) {
+			s.start(1, 30, 2, make([]core.Cell, 60))
+			term.events <- keyOf(terminal.KeyCtrlB, 0)
+			term.events <- keyOf(terminal.KeyRune, ']')
+			term.await(t, noBoard)
+		})
+		running(t, term, played)
+	})
+}
+
+// The window's title is the title the shown session's program set, and
+// alterm's where it set none
+func TestTheWindowsTitleIsTheShownSessions(t *testing.T) {
+	d := newDesk(30, 3)
+	dir, _ := os.Getwd()
+	played := listen(t, func(s *script) {
+		s.start(1, 30, 2, make([]core.Cell, 60))
+		s.send(&wire.Title{Session: 1, Text: "one"})
+		d.events <- keyOf(terminal.KeyCtrlB, 0)
+		d.events <- keyOf(terminal.KeyRune, 'c')
+		s.awaits(&wire.Attach{Cols: 30, Rows: 2, Dir: dir})
+		s.send(&wire.Attached{Session: 2, Cols: 30, Rows: 2}, update(2, 0, 30, 2, make([]core.Cell, 60), 0), &wire.Title{Session: 2, Text: "two"})
+		titled := func(want ...string) {
+			for range 5000 {
+				d.mu.Lock()
+				got := slices.Clone(d.titles)
+				d.mu.Unlock()
+				if slices.Equal(got, want) {
+					return
+				}
+				time.Sleep(time.Millisecond)
+			}
+			d.mu.Lock()
+			defer d.mu.Unlock()
+			t.Errorf("the window was titled %q, want %q", d.titles, want)
+		}
+		titled("alterm", "one", "alterm", "two")
+		d.events <- keyOf(terminal.KeyCtrlB, 0)
+		d.events <- keyOf(terminal.KeyRune, 'p')
+		titled("alterm", "one", "alterm", "two", "one")
+	})
+	runningOn(t, d.fake, d.open, config.Default(), played)
 }

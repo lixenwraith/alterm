@@ -3,6 +3,7 @@ package view
 import (
 	"math/rand/v2"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/lixenwraith/alterm/core"
@@ -128,21 +129,30 @@ func TestAListIsShownInTheScreensPlace(t *testing.T) {
 
 // A frame drawn from the rows damaged since the last is the frame a new view
 // draws whole, whatever changes between: rows, scrolls, the session shown, the
-// screen's size, the terminal's, a list over it
+// screen's size, the terminal's, a list over it, the cells selected, the view
+// scrolled back, the lines kept above the screen
 func TestAFrameDrawnFromDamageIsTheFrameDrawnWhole(t *testing.T) {
 	rng := rand.New(rand.NewPCG(5, 6))
 	cell := func() core.Cell {
 		return core.Cell{Rune: rune('a' + rng.IntN(26)), Bg: color.RGB{B: uint8(rng.IntN(256))}, Attrs: terminal.Attr(rng.IntN(1 << 10))}
 	}
 	screens := [2]*Screen{screen(7, "", "", "", ""), screen(7, "", "", "", "")}
+	held := func(s *Screen) *History { // four lines above the screen, as wide as it
+		h := &History{First: s.Top() - 4, Wraps: make([]bool, 4)}
+		for range 4 {
+			h.Rows = append(h.Rows, slices.Repeat([]core.Cell{cell()}, int(s.State.Cols)))
+		}
+		return h
+	}
+	hists := [2]*History{held(screens[0]), held(screens[1])}
 	var v View
 	v.Resize(9, 5)
-	shown, list := 0, (*List)(nil)
-	for step := range 2000 {
+	shown, list, back, sel := 0, (*List)(nil), 0, (*Selection)(nil)
+	for step := range 4000 {
 		s := screens[shown]
 		cols, rows := int(s.State.Cols), int(s.State.Rows)
 		dirty := make([]uint64, (rows+63)>>6)
-		switch rng.IntN(7) {
+		switch rng.IntN(10) {
 		case 0, 1: // rows change
 			for range 1 + rng.IntN(3) {
 				y := rng.IntN(rows)
@@ -170,14 +180,27 @@ func TestAFrameDrawnFromDamageIsTheFrameDrawnWhole(t *testing.T) {
 			for i := range s.Cells {
 				s.Cells[i] = cell()
 			}
+			hists[shown] = held(s)
 			v.Damage(slices.Repeat([]uint64{^uint64(0)}, 1), 0)
 		case 6: // a list opens, changes or closes
 			if list = nil; rng.IntN(3) > 0 {
 				list = &List{Title: "t", Lines: []string{"a", "b", "c"}[:1+rng.IntN(3)], Selected: rng.IntN(3)}
 			}
+		case 7: // cells are selected, or none
+			if sel = nil; rng.IntN(3) > 0 {
+				a, b := Spot{s.Top() - 4 + int64(rng.IntN(rows+4)), rng.IntN(cols)}, Spot{s.Top() - 4 + int64(rng.IntN(rows+4)), rng.IntN(cols)}
+				sel = new(Select(s, hists[shown], a, b, Unit(rng.IntN(3))))
+			}
+		case 8: // the view scrolls back or forth
+			back = rng.IntN(5)
+		case 9: // the lines kept above are let go, or kept anew
+			if hists[shown] = nil; rng.IntN(2) == 0 {
+				hists[shown] = held(s)
+			}
 		}
 		s.State.CursorX, s.State.CursorY, s.State.Modes = int32(rng.IntN(12)), int32(rng.IntN(8)), core.Mode(rng.IntN(2))
-		f := &Frame{Screen: screens[shown], Tabs: []Tab{{ID: 1, Title: "one"}, {ID: 2, Bell: step%2 == 0}}, Current: shown, List: list}
+		f := &Frame{Screen: screens[shown], History: hists[shown], Back: back, Selected: sel,
+			Tabs: []Tab{{ID: 1, Title: "one"}, {ID: 2, Bell: step%2 == 0}}, Current: shown, List: list}
 		cursor := v.Draw(f)
 		var whole View
 		whole.Resize(v.W, v.H)
@@ -198,5 +221,111 @@ func TestATitleTakesTheColumnsItIsDrawnIn(t *testing.T) {
 		row(6, onBar, seg{"b ", lit}))
 	if !slices.Equal(v.Cells, want) {
 		t.Errorf("strip:\n%v\nwant\n%v", v.Cells, want)
+	}
+}
+
+// lines is a screen of cols holding rows below the history kept of above, from
+// line first on; a row ending in '\\' wraps, and '·' is an erased cell
+func lines(cols int, first int64, above []string, rows ...string) (*Screen, *History) {
+	h := &History{First: first}
+	held := make([][]core.Cell, 0, len(above)+len(rows))
+	var wraps []bool
+	for _, text := range append(append([]string{}, above...), rows...) {
+		cells, wrap := make([]core.Cell, cols), strings.HasSuffix(text, "\\")
+		text = strings.TrimSuffix(text, "\\")
+		x := 0
+		for _, r := range text {
+			switch {
+			case r == '·':
+			case terminal.RuneWidth(r) == 2:
+				cells[x], cells[x+1] = core.Cell{Rune: r, Attrs: terminal.AttrWide}, core.Cell{Attrs: terminal.AttrSpacer}
+				x++
+			default:
+				cells[x].Rune = r
+			}
+			x++
+		}
+		held, wraps = append(held, cells), append(wraps, wrap)
+	}
+	h.Rows, h.Wraps = held[:len(above)], wraps[:len(above)]
+	s := &Screen{State: core.State{Cols: int32(cols), Rows: int32(len(rows)), Lines: uint64(first) + uint64(len(above)),
+		History: int32(len(above))}, Wraps: make([]uint64, 1)}
+	for y, row := range held[len(above):] {
+		s.Cells = append(s.Cells, row...)
+		if wraps[len(above)+y] {
+			s.Wraps[0] |= 1 << y
+		}
+	}
+	return s, h
+}
+
+// A selection's text over a screen and the history kept above it: a row that
+// wraps joined to the next, the erased cells after a row's last rune cut, a
+// wide rune once however its pair is cut, by cell, by word and by line
+func TestASelectionsTextIsTheTextItHolds(t *testing.T) {
+	s, h := lines(10, 2, []string{"see http:/\\", "/x.y/z end", "中文·ab"}, "$ ls -la", "x··y", "")
+	at := func(line int64, x int) Spot { return Spot{line, x} }
+	for _, c := range []struct {
+		name string
+		a, b Spot
+		by   Unit
+		want string
+	}{
+		{"a wrapped row joined", at(2, 4), at(3, 5), ByCell, "http://x.y/z"},
+		{"history into the screen", at(3, 7), at(5, 3), ByCell, "end\n中文 ab\n$ ls"},
+		{"the erased cells before a rune kept", at(6, 0), at(6, 9), ByCell, "x  y"},
+		{"to the next line's start", at(5, 5), at(6, 0), ByCell, "-la\nx"},
+		{"backwards, a pair cut at each end", at(4, 3), at(4, 1), ByCell, "中文"},
+		{"a word through a wrap", at(3, 1), at(3, 1), ByWord, "http://x.y/z"},
+		{"a word ended by blanks", at(5, 6), at(5, 6), ByWord, "-la"},
+		{"a wide rune's word from its spacer", at(4, 3), at(4, 3), ByWord, "中文"},
+		{"a line through a wrap", at(3, 8), at(3, 8), ByLine, "see http://x.y/z end"},
+		{"no line past the screen's last", at(6, 2), at(9, 0), ByLine, "x  y\n"},
+	} {
+		if got := Text(s, h, Select(s, h, c.a, c.b, c.by)); got != c.want {
+			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+// A view shows the cells selected in reverse video, a wide rune's pair whole
+// at either end; scrolled back, the lines kept above the screen over its top
+// rows, the cursor with its cell, and on the strip the lines back of those held
+func TestAViewShowsTheCellsSelectedAndTheLinesAbove(t *testing.T) {
+	s, h := lines(6, 10, []string{"one", "two", "a中b"}, "f中r", "five")
+	s.State.CursorX, s.State.Modes = 1, core.ModeCursorVisible
+	rev := func(cells []core.Cell) []core.Cell {
+		cells = slices.Clone(cells)
+		for i := range cells {
+			cells[i].Attrs ^= terminal.AttrReverse
+		}
+		return cells
+	}
+	blank := row(6, none)
+	for _, c := range []struct {
+		name   string
+		back   int
+		a, b   Spot
+		want   []terminal.Cell
+		strip  []terminal.Cell
+		cursor terminal.Cursor
+	}{
+		{"live, to a wide rune", 0, Spot{13, 0}, Spot{13, 1},
+			slices.Concat(rev(s.Cells[:3]), s.Cells[3:6], blank, s.Cells[6:], blank),
+			row(12, onBar, seg{" 1 ", lit}), terminal.Cursor{X: 1, Y: 0, Visible: true}},
+		{"scrolled back, from a spacer", 1, Spot{12, 2}, Spot{13, 0},
+			slices.Concat(h.Rows[2][:1], rev(h.Rows[2][1:]), blank, rev(s.Cells[:1]), s.Cells[1:6], blank),
+			row(12, onBar, seg{" 1 ", lit}, seg{"    ", bar}, seg{" 1/3 ", lit}), terminal.Cursor{X: 1, Y: 1, Visible: true}},
+	} {
+		sel := Select(s, h, c.a, c.b, ByCell)
+		var v View
+		v.Resize(12, 3)
+		cursor := v.Draw(&Frame{Screen: s, History: h, Back: c.back, Selected: &sel, Tabs: []Tab{{ID: 1}}})
+		if want := append(c.want, c.strip...); !slices.Equal(v.Cells, want) {
+			t.Errorf("%s: frame\n%v\nwant\n%v", c.name, v.Cells, want)
+		}
+		if cursor != c.cursor {
+			t.Errorf("%s: cursor %+v, want %+v", c.name, cursor, c.cursor)
+		}
 	}
 }

@@ -20,10 +20,43 @@ type Tab struct {
 }
 
 // Screen is a session's screen as a client keeps it: State.Cols by State.Rows
-// cells and the state beside them
+// cells, a bit for each row that wraps, and the state beside them
 type Screen struct {
 	State core.State
 	Cells []core.Cell
+	Wraps []uint64
+}
+
+// History is lines above a screen a client keeps while a view shows them: Rows
+// from line First on, each the screen's width, and whether each wraps
+type History struct {
+	First int64
+	Rows  [][]core.Cell
+	Wraps []bool
+}
+
+// lastLine bounds the lines a view numbers, so no count a server sends overflows
+const lastLine = 1 << 62
+
+// Top is the line of the screen's top row: the lines sent to history before it
+func (s *Screen) Top() int64 { return int64(min(s.State.Lines, lastLine)) }
+
+// Row is a line's cells and whether its text goes on in the line below: a
+// screen row from line Top on, a line h holds above it; ok is false for a line
+// neither holds
+func (s *Screen) Row(h *History, line int64) (cells []core.Cell, wraps, ok bool) {
+	cols, rows := int(s.State.Cols), int(s.State.Rows)
+	if y := line - s.Top(); y >= 0 {
+		if y >= int64(rows) || len(s.Cells) != cols*rows {
+			return nil, false, false
+		}
+		i := int(y)
+		return s.Cells[i*cols : (i+1)*cols], i>>6 < len(s.Wraps) && s.Wraps[i>>6]>>(i&63)&1 != 0, true
+	}
+	if h == nil || line < h.First || line-h.First >= int64(len(h.Rows)) {
+		return nil, false, false
+	}
+	return h.Rows[line-h.First], h.Wraps[line-h.First], true
 }
 
 // List is lines shown in the screen's place under a title, Selected marked
@@ -33,16 +66,20 @@ type List struct {
 	Selected int
 }
 
-// Frame is what a frame shows: a session's screen, nil for none, and its tab,
+// Frame is what a frame shows: a session's screen, nil for none, scrolled Back
+// lines into the History kept above it, the cells Selected, and its tab,
 // Current, among Tabs; on the strip the prefix's name while it leads a command,
 // and a message in the tabs' place
 type Frame struct {
-	Screen  *Screen
-	Tabs    []Tab
-	Current int
-	Prefix  string
-	Message string
-	List    *List
+	Screen   *Screen
+	History  *History
+	Back     int
+	Selected *Selection
+	Tabs     []Tab
+	Current  int
+	Prefix   string
+	Message  string
+	List     *List
 }
 
 // View is a frame W by H cells and what drawing the next one needs: the rows of
@@ -56,6 +93,9 @@ type View struct {
 	shown      *Screen  // the screen the last Draw showed, and its size
 	cols, rows int
 	listed     bool
+	back       int       // the lines it was scrolled back by
+	sel        Selection // and the cells selected, where selected is set
+	selected   bool
 }
 
 // The cells a view draws: the terminal's own colors, the strip in reverse
@@ -95,34 +135,36 @@ func (v *View) Damage(rows []uint64, scrolled int) {
 }
 
 // Draw makes Cells the frame f shows and returns where its cursor is. A screen
-// is drawn whole when it is not the one drawn last or its size changed, and
-// else only its rows damaged since.
+// is drawn whole when it is not the one drawn last, its size changed or what
+// is selected did, and else only its rows damaged since; scrolled back, every
+// row is drawn, each line from the screen or the history kept.
 func (v *View) Draw(f *Frame) terminal.Cursor {
 	rows := max(v.H-1, 0)
-	s, listed := f.Screen, f.List != nil
+	s, listed, back := f.Screen, f.List != nil, max(f.Back, 0)
 	cols, srows := 0, 0
 	if s != nil {
 		cols, srows = int(s.State.Cols), int(s.State.Rows)
 	}
-	if v.whole || listed || listed != v.listed || s != v.shown || cols != v.cols || srows != v.rows {
+	selected := f.Selected != nil
+	if v.whole || listed || listed != v.listed || s != v.shown || cols != v.cols || srows != v.rows ||
+		back != v.back || selected != v.selected || selected && *f.Selected != v.sel {
 		fill(v.Cells[:rows*v.W], terminal.Cell{Attrs: plain})
 		for i := range v.damaged {
 			v.damaged[i] = ^uint64(0)
 		}
 	}
-	v.whole, v.listed, v.shown, v.cols, v.rows = false, listed, s, cols, srows
+	v.whole, v.listed, v.shown, v.cols, v.rows, v.back, v.selected = false, listed, s, cols, srows, back, selected
+	if selected {
+		v.sel = *f.Selected
+	}
 	w, h := min(cols, v.W), min(srows, rows)
 	switch {
 	case listed:
 		v.list(f.List, rows)
+	case s != nil && len(s.Cells) == cols*srows && back == 0:
+		v.live(s, w, h)
 	case s != nil && len(s.Cells) == cols*srows:
-		for i, word := range v.damaged {
-			for ; word != 0; word &= word - 1 {
-				if y := i<<6 | bits.TrailingZeros64(word); y < h {
-					copy(v.Cells[y*v.W:y*v.W+w], s.Cells[y*cols:y*cols+w])
-				}
-			}
-		}
+		v.scrolled(s, f.History, s.Top()-int64(back), w, h)
 	}
 	clear(v.damaged)
 	if v.H > 0 {
@@ -131,12 +173,80 @@ func (v *View) Draw(f *Frame) terminal.Cursor {
 	if s == nil || listed || s.State.Modes&core.ModeCursorVisible == 0 {
 		return terminal.Cursor{}
 	}
-	x, y := int(s.State.CursorX), int(s.State.CursorY)
+	x, y := int(s.State.CursorX), int(s.State.CursorY)+v.back
 	return terminal.Cursor{X: x, Y: y, Visible: x >= 0 && y >= 0 && x < w && y < h}
 }
 
+// live draws the rows of a live screen w by h damaged since the last Draw,
+// the cells selected marked
+func (v *View) live(s *Screen, w, h int) {
+	cols := int(s.State.Cols)
+	for i, word := range v.damaged {
+		for ; word != 0; word &= word - 1 {
+			if y := i<<6 | bits.TrailingZeros64(word); y < h {
+				copy(v.Cells[y*v.W:y*v.W+w], s.Cells[y*cols:y*cols+w])
+			}
+		}
+	}
+	if v.selected {
+		v.marks(s.Top(), w, h)
+	}
+}
+
+// scrolled draws every row of a screen w by h scrolled back to line top: the
+// lines hist keeps above it, then its own, the cells selected marked
+func (v *View) scrolled(s *Screen, hist *History, top int64, w, h int) {
+	for y := range h {
+		out := v.Cells[y*v.W : y*v.W+w]
+		if cells, _, ok := s.Row(hist, top+int64(y)); ok && len(cells) >= w {
+			copy(out, cells)
+		} else {
+			fill(out, terminal.Cell{Attrs: plain})
+		}
+		if v.selected {
+			v.mark(y, top+int64(y), w)
+		}
+	}
+}
+
+// marks marks the cells selected of the rows damaged, w by h of a live screen
+// whose top row is line top
+func (v *View) marks(top int64, w, h int) {
+	for i, word := range v.damaged {
+		for ; word != 0; word &= word - 1 {
+			if y := i<<6 | bits.TrailingZeros64(word); y < h {
+				v.mark(y, top+int64(y), w)
+			}
+		}
+	}
+}
+
+// mark shows the cells selected of frame row y, which shows line, in reverse
+// video, as far as w columns
+func (v *View) mark(y int, line int64, w int) {
+	sel := v.sel
+	if line < sel.Start.Line || line > sel.End.Line {
+		return
+	}
+	x0, x1 := 0, w-1
+	if line == sel.Start.Line {
+		x0 = max(sel.Start.X, 0)
+	}
+	if line == sel.End.Line {
+		x1 = min(sel.End.X, w-1)
+	}
+	if x0 > x1 {
+		return
+	}
+	row := v.Cells[y*v.W+x0 : y*v.W+x1+1]
+	for i := range row {
+		row[i].Attrs ^= terminal.AttrReverse
+	}
+}
+
 // strip draws the last row: the tabs from one that keeps the shown tab in view,
-// a bell marked, or a message in their place, and the prefix's name at its end
+// a bell marked, or a message in their place, and at its end where the view
+// stands scrolled back, the lines back of those held, and the prefix's name
 func (v *View) strip(f *Frame, row []terminal.Cell) {
 	fill(row, terminal.Cell{Rune: ' ', Attrs: bar})
 	end := len(row)
@@ -144,6 +254,17 @@ func (v *View) strip(f *Frame, row []terminal.Cell) {
 		end = max(end-columns(f.Prefix, end)-2, 0)
 		fill(row[end:], terminal.Cell{Rune: ' ', Attrs: lit})
 		put(row[min(end+1, len(row)):], f.Prefix, lit)
+	}
+	if f.Back > 0 && f.Screen != nil && f.List == nil {
+		held := int(max(f.Screen.State.History, 0))
+		at := max(end-digits(uint32(min(f.Back, 1<<31)))-digits(uint32(held))-3, 0)
+		fill(row[at:end], terminal.Cell{Rune: ' ', Attrs: lit})
+		n := number(row[min(at+1, end):end], f.Back)
+		if at+1+n < end {
+			row[at+1+n].Rune = '/'
+			number(row[at+2+n:end], held)
+		}
+		end = at
 	}
 	row = row[:end]
 	if f.Message != "" {
@@ -279,4 +400,16 @@ func digits(id uint32) int {
 		n++
 	}
 	return n
+}
+
+// number writes n in decimal into cells from the first, as far as they go, and
+// returns the cells it takes
+func number(cells []terminal.Cell, n int) int {
+	d := digits(uint32(min(n, 1<<31)))
+	for i, m := d-1, n; i >= 0; i, m = i-1, m/10 {
+		if i < len(cells) {
+			cells[i].Rune = rune('0' + m%10)
+		}
+	}
+	return d
 }

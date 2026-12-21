@@ -185,15 +185,16 @@ func TestAnUpdateParsedIntoOneKeptAllocatesNothing(t *testing.T) {
 	}
 }
 
-// History's rows are copied out as they were sent
+// History's rows are copied out as they were sent, with the lines they are
+// numbered against
 func TestRowsAreCopiedOutAsSent(t *testing.T) {
 	cells := make([]core.Cell, 3*5)
 	for i := range cells {
 		cells[i] = core.Cell{Rune: rune('a' + i), Bg: color.RGB{B: uint8(i)}}
 	}
-	r := parsed(t, Append(nil, &Rows{Session: 4, Row: -9, Cols: 5, Wraps: []uint64{2}, Cells: cells})).(*Rows)
+	r := parsed(t, Append(nil, &Rows{Session: 4, Row: -9, Cols: 5, Lines: 1<<40 + 3, Wraps: []uint64{2}, Cells: cells})).(*Rows)
 	got := make([]core.Cell, len(cells))
-	if r.Copy(got); r.Session != 4 || r.Row != -9 || r.N() != 3 || !slices.Equal(r.Wraps, []uint64{2}) || !slices.Equal(got, cells) {
+	if r.Copy(got); r.Session != 4 || r.Row != -9 || r.Lines != 1<<40+3 || r.N() != 3 || !slices.Equal(r.Wraps, []uint64{2}) || !slices.Equal(got, cells) {
 		t.Errorf("parsed %+v holding %d rows, its cells %v", r, r.N(), got)
 	}
 }

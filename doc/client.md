@@ -31,6 +31,35 @@ lays out its frames and `config` reads its settings.
   key flags do; a key the client takes keeps its repeats and release from the
   program. Pastes arrive whole.
 
+## History scrolled back
+
+- A view scrolls back through the lines a core holds: rows asked for by
+  `History`, each answer placed by the `Lines` its core had sent to history as
+  it numbered them, so lines that arrive meanwhile shift nothing. They are kept
+  while the view shows them, a page past it each way, and while a selection
+  being made or taken spans them; on the live screen they go.
+- One `History` is out at a time, and none goes again until the session
+  changes or an answer brings lines. A frame that shows rows on their way waits
+  for them, 50 ms at most, so a scroll draws no blank rows.
+- Scrolled back, a view holds its place as `State.Lines` moves, never past the
+  oldest line held. A new width lets the rows kept go, and the alternate
+  screen, whose program draws every row, takes the view live.
+
+## The pointer and a selection
+
+- A window reports the pointer always, as a terminal does nested where
+  `pointer = "alterm"`. The program shown takes it on the live screen where its
+  modes ask and Shift is not held; a press's drags and release go where it
+  went.
+- A selection is cells of a session's lines, numbered from the first ever sent
+  to history, so it holds its place as lines arrive. A change to a line it
+  spans, the alternate screen or another session shown drops it.
+- Its text is taken as it is made, once the lines it spans are kept: a row that
+  wraps joins the next, the erased cells after a row's last rune are cut, and a
+  line feed ends each other row but the last.
+- `Desktop` is the window's `Copy`, `Paste` and `SetTitle`, which the window's
+  terminal carries for the client to find; nested there is none.
+
 ## Measured
 
 `BenchmarkFrame` in `client`: an update of the session shown parsed and
@@ -52,3 +81,27 @@ one row, every row composed        4754            3      4607          0
   within the rounds' spread.
 - Composing only the rows an update marks takes a one-row frame from 4.6 µs
   to 0.33 µs.
+
+History and selection against the build before them, the same benchmark with
+a selection being made over 21 rows and a view scrolled back half a page:
+twenty rounds pinned to one core, the two builds in turn and a copy of the
+first as the control; benchstat's medians, and callgrind's instructions a
+frame over 20,000:
+
+```
+                                  ns/op              instructions
+                              before    after       before    after
+one row                          379      391         3956     4041
+every row                      12360    12390        53832    53853
+one row, every row composed     4305     4388        29387    29345
+one row, a selection               -      516            -     6585
+one row, scrolled back             -     4375            -    32340
+```
+
+- A live frame keeps the screen's wraps for a selection's text and checks
+  that nothing is scrolled, selected or kept: 85 instructions, +3.2 % on one
+  row (p=0.000). Every row is within noise.
+- Composing every row runs 42 fewer instructions and timed 1.9 % slower
+  (p=0.048): the binary's layout, which the control cannot show.
+- A selection reverses its cells in the rows drawn; scrolled back, every row
+  is composed, from history and the screen.
