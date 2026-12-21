@@ -15,9 +15,10 @@ func (v *VT) row(y int) []core.Cell {
 	return v.cells[r : r+v.cols : r+v.cols]
 }
 
-// erased is a cell as the pen erases it: no rune, on the pen's background
+// erased is a cell as the pen erases it: no rune, on the pen's background, in
+// the terminal's own foreground
 func (v *VT) erased() core.Cell {
-	return core.Cell{Bg: v.pen.Bg, Attrs: v.pen.Attrs & terminal.AttrBgColor}
+	return core.Cell{Bg: v.pen.Bg, Attrs: v.pen.Attrs&terminal.AttrBgColor | terminal.AttrFgDefault}
 }
 
 // blank is cells from to to of a row erased as the pen erases them

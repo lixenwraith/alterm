@@ -45,7 +45,9 @@ To the client:
 
 - `Attached`: the session an `Attach` joined, and its size.
 - `Update`: the lines the screen scrolled by, the rows that changed, the state
-  and the rows that wrap. `Update.Apply` brings a client's copy up to date.
+  and the rows that wrap. `Update.Parse` reads one into an update a receiver
+  keeps, allocating nothing, and `Update.Apply` brings a client's copy up to
+  date.
 - `Rows`: the answer to a `History`.
 - `Title`, `Sessions`, `Exited`, `Error`.
 
@@ -61,6 +63,6 @@ To the client:
 
 ## What is refused
 
-A frame of no length or past 16 MiB; a payload cut short or with bytes left
-over; an `Update` whose marks lie off its screen or whose cells are not its
-marked rows'. A peer that sends one is disconnected.
+A frame of no length, of no type or past 16 MiB; a payload cut short or with
+bytes left over; an `Update` whose marks lie off its screen or whose cells are
+not its marked rows'. A peer that sends one is disconnected.

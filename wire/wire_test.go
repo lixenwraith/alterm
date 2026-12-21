@@ -60,12 +60,17 @@ func TestAMessageParsesBackAsItWasSent(t *testing.T) {
 	}
 }
 
-// A frame of no length or past MaxFrame is refused, and so is a peer of another
-// version or one that lays a cell out otherwise
+// A frame of no length, of no type or past MaxFrame is refused, and so is a
+// peer of another version or one that lays a cell out otherwise
 func TestAFrameOrAPeerOfAnotherKindIsRefused(t *testing.T) {
 	for _, n := range []uint32{0, MaxFrame + 1} {
 		if _, _, _, err := Next(binary.LittleEndian.AppendUint32(nil, n)); err != ErrFrame {
 			t.Errorf("a frame of length %d: %v, want %v", n, err, ErrFrame)
+		}
+	}
+	for _, frame := range [][]byte{{1, 0, 0, 0, 0}, {5, 0, 0, 0, 0, 1}} { // whole, and cut short
+		if _, _, _, err := Next(frame); err != ErrFrame {
+			t.Errorf("a frame of type 0, %d bytes: %v, want %v", len(frame), err, ErrFrame)
 		}
 	}
 	hello := Append(nil, &Hello{})
@@ -155,6 +160,29 @@ func shifted(dirty []uint64, rows int) []uint64 {
 		}
 	}
 	return out
+}
+
+// An update parsed into one kept is the update Parse makes, in the storage of
+// the one kept: it allocates nothing
+func TestAnUpdateParsedIntoOneKeptAllocatesNothing(t *testing.T) {
+	cells := make([]core.Cell, 4*70)
+	frames := [][]byte{
+		Append(nil, &Update{Session: 1, State: core.State{Cols: 4, Rows: 70}, Dirty: []uint64{1 << 3, 1 << 5}, Wraps: []uint64{8},
+			Row: func(y int) []core.Cell { return cells[y*4:] }}),
+		Append(nil, &Update{Session: 2, Seq: 9, Scrolled: 2, State: core.State{Cols: 4, Rows: 3, Bells: 1}, Dirty: []uint64{2},
+			Row: func(y int) []core.Cell { return cells[y*4:] }}),
+	}
+	var kept Update
+	for _, frame := range frames {
+		err, u := kept.Parse(frame[5:]), parsed(t, frame).(*Update)
+		if err != nil || kept.Session != u.Session || kept.Seq != u.Seq || kept.Scrolled != u.Scrolled || kept.State != u.State ||
+			!slices.Equal(kept.Wraps, u.Wraps) || !slices.Equal(kept.Dirty, u.Dirty) || !slices.Equal(kept.cells, u.cells) {
+			t.Errorf("parsed into one kept as %+v, %v; Parse makes %+v", kept, err, u)
+		}
+	}
+	if n := testing.AllocsPerRun(100, func() { kept.Parse(frames[0][5:]) }); n != 0 {
+		t.Errorf("an update parsed into one kept: %v allocations", n)
+	}
 }
 
 // History's rows are copied out as they were sent

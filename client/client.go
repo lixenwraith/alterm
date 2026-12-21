@@ -1,18 +1,675 @@
 // Package client is a connection to the server and the copy it keeps of each
 // session's screen, drawn through package view on the terminal.Terminal a front
-// end opened: the terminal alterm was started from, or a window.
+// end opened: the terminal alterm was started from, or a window. A frame goes
+// only when the terminal takes it at once, and an update is acknowledged once
+// the frame showing it is flushed: a slow terminal is sent fewer, whole frames.
 package client
 
 import (
 	"errors"
+	"fmt"
+	"io"
+	"os"
+	"slices"
+	"strings"
+	"time"
+	"unicode/utf8"
+	"unsafe"
 
 	"github.com/lixenwraith/alterm/config"
+	"github.com/lixenwraith/alterm/core"
+	"github.com/lixenwraith/alterm/view"
+	"github.com/lixenwraith/alterm/wire"
 	"github.com/lixenwraith/terminal"
 )
 
+// Ask is what a client asks of the server as it starts: session Session, or
+// with 0 the newest, a new one where none runs; with New a new one running
+// Argv, the server's shell with none
+type Ask struct {
+	Session uint32
+	New     bool
+	Argv    []string
+}
+
+// The bounds a client keeps to: the server's answers as it starts, a write the
+// server must take, a frame tried again while the terminal would hold it, a
+// paste's part, a title, a screen's cells (what one update can hold)
+const (
+	answerWait = 5 * time.Second
+	writeWait  = 10 * time.Second
+	retryAfter = 4 * time.Millisecond
+	pasteBytes = 1 << 20
+	titleBytes = 256
+	maxCells   = wire.MaxFrame / int(unsafe.Sizeof(core.Cell{}))
+)
+
 // Run is a client from start to end: it reaches the server, starting one where
-// none runs, opens the front end's screen and shows the sessions on it until its
-// user leaves. It is not built yet, and opens nothing.
-func Run(open func() (terminal.Terminal, error), cfg config.Config) error {
-	return errors.New("the client is not built yet")
+// none runs, shows what ask names on the screen open makes, sends its keys,
+// pointer, pastes and focus there, and ends as the last session it shows ends
+// or is left, or the screen closes. The screen is left as it was found.
+func Run(open func() (terminal.Terminal, error), cfg config.Config, ask Ask) error {
+	conn, r, err := connect(true, cfg)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	id := ask.Session
+	if !ask.New && id == 0 {
+		list, err := request(conn, r, wire.TypeSessions, &wire.List{})
+		if err != nil {
+			return err
+		}
+		for _, s := range list.(*wire.Sessions).List {
+			id = max(id, s.ID)
+		}
+	}
+	term, err := open()
+	if err != nil {
+		return err
+	}
+	if err := term.Init(); err != nil {
+		return err
+	}
+	defer term.Fini()
+	c := newClient(term, conn, cfg)
+	c.attach(id, ask.Argv)
+	return c.run(r)
+}
+
+// session is a session a client shows, as its last update left it
+type session struct {
+	id      uint32
+	screen  view.Screen
+	title   string
+	bell    bool   // its program rang while another session was shown
+	seq     uint32 // the last update applied
+	owes    bool   // which is not acknowledged yet
+	applied bool   // one was
+}
+
+// client is a client's state between a message and a frame
+type client struct {
+	term terminal.Terminal
+	w    io.Writer // to the server
+	out  []byte    // what the next write sends it
+	cfg  config.Config
+	dir  string // where a new session starts: where alterm was started
+
+	sessions []*session // the tabs, in order
+	current  int        // the one shown
+	view     view.View
+	frame    view.Frame
+	owed     bool        // something shown changed since the last frame
+	retry    *time.Timer // a frame tried again, while the terminal would hold it
+
+	leading bool     // the prefix was pressed: a command's key is next
+	prefix  string   // its name, shown while it leads
+	message string   // the server's refusal, shown until a key
+	list    *listing // the server's sessions, shown for one to be chosen
+	mouse   terminal.MouseMode
+	release bool    // the terminal reports releases, as the program shown asks
+	taken   heldKey // while it does, the key down last that was the client's
+	focused bool
+	done    bool     // the last session shown ended or was left, or the screen closed
+	acked   wire.Ack // the ack put last, kept so putting one allocates nothing
+}
+
+// heldKey is a key as its press, repeats and release name it
+type heldKey struct {
+	key  terminal.Key
+	char rune
+}
+
+// listing is the server's sessions listed for the user to choose one
+type listing struct {
+	ids  []uint32
+	view view.List
+}
+
+func newClient(term terminal.Terminal, w io.Writer, cfg config.Config) *client {
+	c := &client{term: term, w: w, cfg: cfg, prefix: cfg.Prefix.String(), retry: time.NewTimer(time.Hour), focused: true}
+	c.retry.Stop()
+	c.dir, _ = os.Getwd()
+	c.view.Resize(term.Size())
+	term.SetPasteMode(true)
+	term.SetFocusMode(true)
+	return c
+}
+
+// run takes the server's messages and the terminal's events in turn, each
+// message handled before the next is read, until the client is done
+func (c *client) run(r *reader) error {
+	msgs, handled, quit := make(chan wire.Message), make(chan struct{}), make(chan struct{})
+	var readErr error
+	go func() {
+		defer close(msgs)
+		for {
+			m, err := r.next()
+			if err != nil {
+				readErr = err
+				return
+			}
+			select {
+			case msgs <- m:
+			case <-quit:
+				return
+			}
+			select {
+			case <-handled:
+			case <-quit:
+				return
+			}
+		}
+	}()
+	events := make(chan terminal.Event, 1)
+	go func() {
+		for {
+			ev := c.term.PollEvent()
+			select {
+			case events <- ev:
+			case <-quit:
+				return
+			}
+		}
+	}()
+	defer c.term.PostEvent(terminal.Event{Type: terminal.EventClosed}) // for the poll, if Fini leaves it waiting
+	defer close(quit)
+	if err := c.write(); err != nil {
+		return err
+	}
+	for {
+		var err error
+		select {
+		case m, ok := <-msgs:
+			if !ok {
+				return gone(readErr)
+			}
+			err = c.handle(m)
+			handled <- struct{}{}
+		case ev := <-events:
+			err = c.event(ev)
+		case <-c.retry.C:
+		}
+		if err != nil {
+			return err
+		}
+		if !c.done {
+			c.draw()
+		}
+		if err := c.write(); err != nil || c.done {
+			return err
+		}
+	}
+}
+
+// gone words why the server's connection ended
+func gone(err error) error {
+	switch {
+	case errors.Is(err, io.EOF):
+		return errors.New("the server went away")
+	case errors.Is(err, wire.ErrFrame), errors.Is(err, wire.ErrPayload), errors.Is(err, wire.ErrPeer):
+		return fmt.Errorf("the server sent what no alterm server sends: %w", err)
+	}
+	return fmt.Errorf("the server's connection failed: %w", err)
+}
+
+// draw flushes the frame owed where the terminal takes it at once, then
+// acknowledges every update it shows; while the terminal would hold it, it is
+// tried again shortly, and the server gathers what changes meanwhile
+func (c *client) draw() {
+	if !c.owed {
+		return
+	}
+	if c.term.Waits() {
+		c.retry.Reset(retryAfter)
+		return
+	}
+	f := &c.frame
+	f.Tabs, f.Current, f.Screen, f.Prefix, f.Message, f.List = f.Tabs[:0], c.current, nil, "", c.message, nil
+	for _, s := range c.sessions {
+		f.Tabs = append(f.Tabs, view.Tab{ID: s.id, Title: s.title, Bell: s.bell})
+	}
+	if s := c.shown(); s != nil {
+		f.Screen = &s.screen
+	}
+	if c.leading {
+		f.Prefix = c.prefix
+	}
+	if c.list != nil {
+		f.List = &c.list.view
+	}
+	cursor := c.view.Draw(f)
+	c.term.Flush(c.view.Cells, c.view.W, c.view.H)
+	if cursor.Visible {
+		c.term.MoveCursor(cursor.X, cursor.Y)
+	}
+	c.term.SetCursorVisible(cursor.Visible)
+	c.owed = false
+	for _, s := range c.sessions {
+		if s.owes {
+			c.ack(s)
+		}
+	}
+}
+
+// ack acknowledges s's last update
+func (c *client) ack(s *session) {
+	s.owes, c.acked = false, wire.Ack{Session: s.id, Seq: s.seq}
+	c.put(&c.acked)
+}
+
+// put queues m for the next write
+func (c *client) put(m wire.Message) { c.out = wire.Append(c.out, m) }
+
+// write sends the server what was queued, which it must take in writeWait
+func (c *client) write() error {
+	if len(c.out) == 0 {
+		return nil
+	}
+	if d, ok := c.w.(interface{ SetWriteDeadline(time.Time) error }); ok {
+		d.SetWriteDeadline(time.Now().Add(writeWait))
+	}
+	_, err := c.w.Write(c.out)
+	c.out = c.out[:0]
+	if err != nil {
+		return fmt.Errorf("the server took nothing more: %w", err)
+	}
+	return nil
+}
+
+// shown is the session shown, nil before the first is attached
+func (c *client) shown() *session {
+	if c.current < len(c.sessions) {
+		return c.sessions[c.current]
+	}
+	return nil
+}
+
+func (c *client) find(id uint32) int {
+	return slices.IndexFunc(c.sessions, func(s *session) bool { return s.id == id })
+}
+
+// area is a session's screen in the frame, all of it but the strip's row
+func (c *client) area() (cols, rows int) { return max(c.view.W, 1), max(c.view.H-1, 1) }
+
+// attach asks for session id, or with 0 a new one running argv, the server's
+// shell with none, started where alterm was
+func (c *client) attach(id uint32, argv []string) {
+	cols, rows := c.area()
+	c.put(&wire.Attach{Session: id, Cols: cols, Rows: rows, Dir: c.dir, Argv: argv})
+}
+
+// show makes session i the one shown: as a terminal tells its program, the one
+// shown before loses focus and i gains it
+func (c *client) show(i int) {
+	if s := c.shown(); s != nil && i != c.current && c.focused {
+		c.put(&wire.Input{Session: s.id, Event: terminal.Event{Type: terminal.EventFocus}})
+	}
+	c.current = i
+	c.reveal()
+}
+
+// reveal follows the session now shown: its focus, its bell mark cleared, the
+// pointer its program asks for
+func (c *client) reveal() {
+	s := c.sessions[c.current]
+	if c.focused {
+		c.put(&wire.Input{Session: s.id, Event: terminal.Event{Type: terminal.EventFocus, Focused: true}})
+	}
+	s.bell, c.owed = false, true
+	c.follow()
+}
+
+// drop takes session i's tab away; with the last gone the client is done
+func (c *client) drop(i int) {
+	c.sessions = slices.Delete(c.sessions, i, i+1)
+	c.owed = true
+	switch {
+	case len(c.sessions) == 0:
+		c.current, c.done = 0, true
+	case i < c.current:
+		c.current--
+	case i == c.current:
+		c.current = min(i, len(c.sessions)-1)
+		c.reveal()
+	}
+}
+
+// pointerModes are the pointer reports each mode a program set asks of the
+// terminal, the widest first
+var pointerModes = [...]struct {
+	mode  core.Mode
+	mouse terminal.MouseMode
+}{
+	{core.ModeMouseMotion, terminal.MouseModeClick | terminal.MouseModeDrag | terminal.MouseModeMotion},
+	{core.ModeMouseDrag, terminal.MouseModeClick | terminal.MouseModeDrag},
+	{core.ModeMouseClick, terminal.MouseModeClick},
+}
+
+// keyReleases is the key protocol's flag by which a program asks for its keys'
+// repeats and releases
+const keyReleases = 1 << 1
+
+// follow has the terminal report the pointer and key releases as the shown
+// session's program asks, and else not: the terminal's own selection and wheel
+// are left to it, and releases are asked of whatever source it has
+func (c *client) follow() {
+	mode, release := terminal.MouseModeNone, false
+	if s := c.shown(); s != nil {
+		for _, p := range pointerModes {
+			if s.screen.State.Modes&p.mode != 0 {
+				mode = p.mouse
+				break
+			}
+		}
+		release = s.screen.State.Keys&keyReleases != 0
+	}
+	if mode != c.mouse {
+		c.mouse = mode
+		c.term.SetMouseMode(mode)
+	}
+	switch {
+	case release == c.release:
+	case release:
+		c.term.SetKeyReport(terminal.KeyReportReleases, terminal.KeySourceConsole|terminal.KeySourceProtocol|terminal.KeySourceHost)
+	default:
+		c.term.SetKeyReport(terminal.KeyReportPresses, 0)
+		c.taken = heldKey{}
+	}
+	c.release = release
+}
+
+// handlers are what a client does with each message a server sends it; a type
+// with none is a message no server sends
+var handlers = [...]func(*client, wire.Message) error{
+	wire.TypeAttached: (*client).attached, wire.TypeUpdate: (*client).update,
+	wire.TypeRows:  func(*client, wire.Message) error { return nil },
+	wire.TypeTitle: (*client).titled, wire.TypeSessions: (*client).listed,
+	wire.TypeExited: (*client).exited, wire.TypeError: (*client).refused,
+}
+
+func (c *client) handle(m wire.Message) error {
+	if t := int(m.Type()); t < len(handlers) && handlers[t] != nil {
+		return handlers[t](c, m)
+	}
+	return fmt.Errorf("the server sent a message no server sends, of type %d", m.Type())
+}
+
+// attached shows the session an Attach joined, a tab of its own unless it has one
+func (c *client) attached(m wire.Message) error {
+	a := m.(*wire.Attached)
+	i := c.find(a.Session)
+	if i < 0 {
+		c.sessions = append(c.sessions, &session{id: a.Session})
+		i = len(c.sessions) - 1
+	}
+	c.show(i)
+	return nil
+}
+
+// update brings a session's screen up to date. The shown one's is owed a frame;
+// another's whose bell rang marks its tab; one that shows nothing new is
+// acknowledged at once.
+func (c *client) update(m wire.Message) error {
+	u := m.(*wire.Update)
+	i := c.find(u.Session)
+	if i < 0 {
+		return nil // left, with this update in flight
+	}
+	s := c.sessions[i]
+	n := int(u.State.Cols) * int(u.State.Rows)
+	if n > maxCells {
+		return errors.New("the server sent a screen larger than an update holds")
+	}
+	if len(s.screen.Cells) != n {
+		s.screen.Cells = slices.Grow(s.screen.Cells[:0], n)[:n]
+		for i := range s.screen.Cells {
+			s.screen.Cells[i] = core.Cell{Attrs: terminal.AttrFgDefault | terminal.AttrBgDefault}
+		}
+	}
+	u.Apply(s.screen.Cells)
+	rang := s.applied && u.State.Bells != s.screen.State.Bells
+	s.screen.State, s.seq, s.owes, s.applied = u.State, u.Seq, true, true
+	switch {
+	case i == c.current:
+		c.view.Damage(u.Dirty, u.Scrolled)
+		c.owed = true
+		c.follow()
+	case rang && !s.bell:
+		s.bell, c.owed = true, true
+	default:
+		c.ack(s)
+	}
+	return nil
+}
+
+// titled puts the title a session's program set on its tab
+func (c *client) titled(m wire.Message) error {
+	t := m.(*wire.Title)
+	if i := c.find(t.Session); i >= 0 {
+		text := t.Text
+		if n := len(text); n > titleBytes {
+			for n = titleBytes; n > 0 && !utf8.RuneStart(text[n]); n-- {
+			}
+			text = strings.Clone(text[:n])
+		}
+		c.sessions[i].title, c.owed = text, true
+	}
+	return nil
+}
+
+// listed shows the server's sessions, the one shown chosen, for one to be shown
+func (c *client) listed(m wire.Message) error {
+	list := m.(*wire.Sessions).List
+	if len(list) == 0 {
+		c.message, c.owed = "no sessions", true
+		return nil
+	}
+	l := &listing{view: view.List{Title: "sessions: enter shows one, escape leaves"}}
+	for i, s := range list {
+		l.ids, l.view.Lines = append(l.ids, s.ID), append(l.view.Lines, line(s))
+		if sh := c.shown(); sh != nil && s.ID == sh.id {
+			l.view.Selected = i
+		}
+	}
+	c.list, c.owed = l, true
+	return nil
+}
+
+// line is a session as alterm ls and the list show it
+func line(s wire.Session) string {
+	text := fmt.Sprintf("%d: %dx%d, %d attached", s.ID, s.Cols, s.Rows, s.Clients)
+	if s.Title != "" {
+		text += ": " + s.Title
+	}
+	return text
+}
+
+// exited takes away the tab of a session whose program ended
+func (c *client) exited(m wire.Message) error {
+	if i := c.find(m.(*wire.Exited).Session); i >= 0 {
+		c.drop(i)
+	}
+	return nil
+}
+
+// refused shows why the server refused what the client asked, or with no
+// session shown, as the start was refused, ends the client with it
+func (c *client) refused(m wire.Message) error {
+	text := m.(*wire.Error).Text
+	if len(c.sessions) == 0 {
+		return errors.New(text)
+	}
+	c.message, c.owed = text, true
+	return nil
+}
+
+// reactions are what a client does with each event of its terminal; a type
+// with none is passed over
+var reactions = [...]func(*client, terminal.Event) error{
+	terminal.EventKey: (*client).key, terminal.EventResize: (*client).resized,
+	terminal.EventPaste: (*client).paste, terminal.EventMouse: (*client).pointed,
+	terminal.EventFocus: (*client).focus, terminal.EventClosed: (*client).closed,
+	terminal.EventError: func(_ *client, ev terminal.Event) error { return fmt.Errorf("the terminal's input: %w", ev.Err) },
+}
+
+func (c *client) event(ev terminal.Event) error {
+	if t := int(ev.Type); t < len(reactions) && reactions[t] != nil {
+		return reactions[t](c, ev)
+	}
+	return nil
+}
+
+// commands are what each command does
+var commands = [config.Commands]func(*client){
+	config.CommandNew:  func(c *client) { c.attach(0, nil) },
+	config.CommandNext: func(c *client) { c.step(1) },
+	config.CommandPrev: func(c *client) { c.step(-1) },
+	config.CommandDetach: func(c *client) {
+		c.put(&wire.Detach{Session: c.sessions[c.current].id})
+		c.drop(c.current)
+	},
+	config.CommandKill: func(c *client) {
+		c.put(&wire.Kill{Session: c.sessions[c.current].id})
+		c.drop(c.current)
+	},
+	config.CommandList: func(c *client) { c.put(&wire.List{}) },
+}
+
+// step shows the session d tabs on, around the strip's ends
+func (c *client) step(d int) {
+	if n := len(c.sessions); n > 1 {
+		c.show((c.current + d + n) % n)
+	}
+}
+
+// key hands the program a key the client does not take, and a key's repeats
+// and release where its press was the program's
+func (c *client) key(ev terminal.Event) error {
+	held := heldKey{ev.Key, ev.Rune}
+	switch {
+	case ev.Action != terminal.KeyPress && held == c.taken:
+		if ev.Action == terminal.KeyRelease {
+			c.taken = heldKey{}
+		}
+		return nil
+	case ev.Action != terminal.KeyPress:
+	case c.take(ev):
+		if c.release {
+			c.taken = held
+		}
+		return nil
+	case held == c.taken:
+		c.taken = heldKey{}
+	}
+	return c.input(ev)
+}
+
+// take runs the command a key is bound to after the prefix, or alone with no
+// prefix, and reports whether the key was the client's: the prefix pressed
+// twice, and every other key, is the program's
+func (c *client) take(ev terminal.Event) bool {
+	if c.list != nil {
+		c.choose(ev)
+		return true
+	}
+	if c.message != "" {
+		c.message, c.owed = "", true
+	}
+	lead := c.leading
+	c.leading, c.owed = false, c.owed || lead
+	cmd, bound := c.cfg.Command(ev)
+	switch none := c.cfg.Prefix == (config.Chord{}); {
+	case lead && c.cfg.Prefix.Is(ev):
+	case lead || none && bound:
+		if bound && c.shown() != nil {
+			commands[cmd](c)
+		}
+		return true
+	case c.cfg.Prefix.Is(ev):
+		c.leading, c.owed = true, true
+		return true
+	}
+	return false
+}
+
+// choose moves through the listed sessions, shows the one chosen or leaves
+func (c *client) choose(ev terminal.Event) {
+	l, typed := c.list, rune(0)
+	if ev.Key == terminal.KeyRune {
+		typed = ev.Rune
+	}
+	switch {
+	case ev.Key == terminal.KeyUp || typed == 'k':
+		l.view.Selected = max(l.view.Selected-1, 0)
+	case ev.Key == terminal.KeyDown || typed == 'j':
+		l.view.Selected = min(l.view.Selected+1, len(l.ids)-1)
+	case ev.Key == terminal.KeyEnter:
+		c.list = nil
+		if i := c.find(l.ids[l.view.Selected]); i >= 0 {
+			c.show(i)
+		} else {
+			c.attach(l.ids[l.view.Selected], nil)
+		}
+	case ev.Key == terminal.KeyEscape || typed == 'q':
+		c.list = nil
+	}
+	c.owed = true
+}
+
+// input hands ev to the shown session's program
+func (c *client) input(ev terminal.Event) error {
+	if s := c.shown(); s != nil && c.list == nil {
+		c.put(&wire.Input{Session: s.id, Event: ev})
+	}
+	return nil
+}
+
+// paste hands a paste to the program in parts no message is too long for
+func (c *client) paste(ev terminal.Event) error {
+	c.leading, c.owed = false, c.owed || c.leading
+	for text := ev.Text; text != ""; {
+		n := min(len(text), pasteBytes)
+		for n < len(text) && n > 0 && !utf8.RuneStart(text[n]) {
+			n--
+		}
+		if n == 0 {
+			n = min(len(text), pasteBytes)
+		}
+		c.input(terminal.Event{Type: terminal.EventPaste, Text: text[:n]})
+		text = text[n:]
+	}
+	return nil
+}
+
+// pointed hands the program the pointer on its screen; the strip's and a
+// list's are no program's
+func (c *client) pointed(ev terminal.Event) error {
+	if s := c.shown(); s != nil && ev.MouseX < int(s.screen.State.Cols) && ev.MouseY < min(int(s.screen.State.Rows), c.view.H-1) {
+		return c.input(ev)
+	}
+	return nil
+}
+
+func (c *client) focus(ev terminal.Event) error {
+	c.focused = ev.Focused
+	return c.input(ev)
+}
+
+// resized draws the frame at the terminal's new size and gives each session it
+func (c *client) resized(ev terminal.Event) error {
+	c.view.Resize(ev.Width, ev.Height)
+	c.owed = true
+	cols, rows := c.area()
+	for _, s := range c.sessions {
+		c.put(&wire.Resize{Session: s.id, Cols: cols, Rows: rows})
+	}
+	return nil
+}
+
+// closed ends the client as its screen closes: every session goes on
+func (c *client) closed(terminal.Event) error {
+	c.done = true
+	return nil
 }

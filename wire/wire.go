@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"math/bits"
+	"slices"
 	"unsafe"
 
 	"github.com/lixenwraith/alterm/core"
@@ -45,7 +46,7 @@ const (
 
 // Errors a frame or a payload is refused with
 var (
-	ErrFrame   = errors.New("wire: a frame of no length, or past MaxFrame")
+	ErrFrame   = errors.New("wire: a frame of no length or no type, or past MaxFrame")
 	ErrPayload = errors.New("wire: a payload cut short or of the wrong shape")
 	ErrPeer    = errors.New("wire: the peer is no alterm of this version and cell layout")
 )
@@ -168,6 +169,16 @@ func (*History) Type() Type  { return TypeHistory }
 func (*List) Type() Type     { return TypeList }
 func (*Attached) Type() Type { return TypeAttached }
 func (*Update) Type() Type   { return TypeUpdate }
+
+// Parse reads an update's payload into m, as the package's Parse does, in the
+// storage of m's marks: an update parsed into one kept allocates nothing
+func (m *Update) Parse(payload []byte) error {
+	d := dec{p: payload}
+	if m.get(&d); d.err == nil && len(d.p) != 0 {
+		d.err = ErrPayload
+	}
+	return d.err
+}
 func (*Rows) Type() Type     { return TypeRows }
 func (*Title) Type() Type    { return TypeTitle }
 func (*Sessions) Type() Type { return TypeSessions }
@@ -195,13 +206,14 @@ func Append(dst []byte, m Message) []byte {
 }
 
 // Next splits the first frame off buf: its type and payload, and what follows
-// it. A type of 0 means buf holds no whole frame yet. The payload lies in buf.
+// it. A type of 0 means buf holds no whole frame yet, a frame of type 0 being
+// refused. The payload lies in buf.
 func Next(buf []byte) (t Type, payload, rest []byte, err error) {
 	if len(buf) < 4 {
 		return 0, nil, buf, nil
 	}
 	n := int(binary.LittleEndian.Uint32(buf))
-	if n < 1 || n > MaxFrame {
+	if n < 1 || n > MaxFrame || len(buf) > 4 && buf[4] == 0 {
 		return 0, nil, buf, ErrFrame
 	}
 	if len(buf) < 4+n {
@@ -298,13 +310,14 @@ func (d *dec) u64() uint64 {
 func (d *dec) i32() int    { return int(int32(d.u32())) }
 func (d *dec) str() string { return string(d.take(int(d.u32()))) }
 
-func (d *dec) words() []uint64 {
+// words reads n words into dst's storage
+func (d *dec) words(dst []uint64) []uint64 {
 	n := d.u16()
 	if 8*n > len(d.p) {
 		d.take(8 * n)
 		return nil
 	}
-	w := make([]uint64, n)
+	w := slices.Grow(dst[:0], n)[:n]
 	for i := range w {
 		w[i] = d.u64()
 	}
@@ -452,7 +465,7 @@ func (m *Update) put(b []byte) []byte {
 // An Update is refused unless its screen is a screen, its marks lie on it and
 // its cells are those of the rows marked
 func (m *Update) get(d *dec) {
-	m.Session, m.Seq, m.Scrolled, m.State, m.Wraps, m.Dirty = d.u32(), d.u32(), int(d.u32()), d.state(), d.words(), d.words()
+	m.Session, m.Seq, m.Scrolled, m.State, m.Wraps, m.Dirty = d.u32(), d.u32(), int(d.u32()), d.state(), d.words(m.Wraps), d.words(m.Dirty)
 	cols, rows := int(m.State.Cols), int(m.State.Rows)
 	m.cells = d.take(len(d.p))
 	if d.err != nil {
@@ -494,7 +507,7 @@ func (m *Rows) put(b []byte) []byte {
 }
 
 func (m *Rows) get(d *dec) {
-	m.Session, m.Row, m.Cols, m.Wraps = d.u32(), d.i32(), d.u16(), d.words()
+	m.Session, m.Row, m.Cols, m.Wraps = d.u32(), d.i32(), d.u16(), d.words(m.Wraps)
 	if m.cells = d.take(len(d.p)); m.Cols < 1 || len(m.cells)%(m.Cols*cellSize) != 0 {
 		d.err = ErrPayload
 	}

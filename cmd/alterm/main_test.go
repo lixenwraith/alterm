@@ -1,10 +1,34 @@
 package main
 
 import (
+	"fmt"
+	"net"
+	"os"
+	"path/filepath"
+	"reflect"
+	"runtime"
+	"strconv"
+	"strings"
+	"sync"
 	"testing"
+	"time"
 
+	"github.com/lixenwraith/alterm/client"
 	"github.com/lixenwraith/alterm/config"
+	"github.com/lixenwraith/alterm/core"
+	"github.com/lixenwraith/alterm/core/vt"
+	"github.com/lixenwraith/terminal"
 )
+
+// TestMain is the command where a client starts it as the server, as the
+// client of the shell's test does
+func TestMain(m *testing.M) {
+	if len(os.Args) > 1 && os.Args[1] == "-server" {
+		main()
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
+}
 
 // The front end is the one asked for, where the build and the start have it;
 // unasked, a build that has both nests from a terminal and opens the window
@@ -34,4 +58,154 @@ func TestTheFrontEndFollowsTheAskTheBuildAndTheStart(t *testing.T) {
 			t.Errorf("%s: front end %d, %v; want %d, refused %v", c.name, got, err, c.want, c.refused)
 		}
 	}
+}
+
+// The arguments after the flags name a command and what it asks of the server,
+// or are refused
+func TestTheArgumentsNameACommand(t *testing.T) {
+	for _, c := range []struct {
+		args []string
+		verb string
+		ask  client.Ask
+	}{
+		{nil, "", client.Ask{}},
+		{[]string{"attach", "12"}, "attach", client.Ask{Session: 12}},
+		{[]string{"new"}, "new", client.Ask{New: true}},
+		{[]string{"new", "vim", "-u", "NONE"}, "new", client.Ask{New: true, Argv: []string{"vim", "-u", "NONE"}}},
+		{[]string{"ls"}, "ls", client.Ask{}},
+		{[]string{"kill", "3"}, "kill", client.Ask{Session: 3}},
+	} {
+		if v, ask, err := parse(c.args); err != nil || v.name != c.verb || !reflect.DeepEqual(ask, c.ask) {
+			t.Errorf("%q: %q, %+v, %v; want %q, %+v", c.args, v.name, ask, err, c.verb, c.ask)
+		}
+	}
+	for _, args := range [][]string{{"attach"}, {"attach", "x"}, {"attach", "0"}, {"kill", "1", "2"}, {"ls", "-l"}, {"run"}} {
+		if v, _, err := parse(args); err == nil {
+			t.Errorf("%q: read as %q", args, v.name)
+		}
+	}
+}
+
+// outer is the terminal alterm is nested in: what it is written is fed to a
+// core, whose screen a test reads, and what a test types is read from it
+type outer struct {
+	mu   sync.Mutex
+	core *vt.VT
+	keys chan []byte
+	wake chan struct{}
+}
+
+func (o *outer) Init() error                     { return nil }
+func (o *outer) Fini()                           {}
+func (o *outer) Size() (int, int)                { return 80, 24 }
+func (o *outer) SetResizeHandler(func(int, int)) {}
+
+func (o *outer) Write(p []byte) error {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.core.Feed(p)
+	return nil
+}
+
+func (o *outer) Read(wait time.Duration) ([]byte, error) {
+	var passed <-chan time.Time
+	if wait >= 0 {
+		passed = time.After(wait)
+	}
+	select {
+	case p := <-o.keys:
+		return p, nil
+	case <-o.wake:
+	case <-passed:
+	}
+	return nil, nil
+}
+
+func (o *outer) Wake() {
+	select {
+	case o.wake <- struct{}{}:
+	default:
+	}
+}
+
+// await waits until the screen shows text
+func (o *outer) await(t *testing.T, text string) {
+	t.Helper()
+	cells := make([]core.Cell, 80*24)
+	for range 1000 {
+		o.mu.Lock()
+		o.core.Rows(cells, 0, 24)
+		o.mu.Unlock()
+		var b strings.Builder
+		for _, c := range cells {
+			b.WriteRune(max(c.Rune, ' '))
+		}
+		if strings.Contains(b.String(), text) {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("the screen never showed %q", text)
+}
+
+// A shell runs end to end: the client, nested in a terminal, starts the
+// server, which runs the shell its settings file names; what is typed reaches
+// the shell and what it writes the terminal, and its end ends both
+func TestAShellRunsEndToEnd(t *testing.T) {
+	if runtime.GOOS != "linux" && runtime.GOOS != "freebsd" {
+		t.Skip("the server runs on Linux and FreeBSD")
+	}
+	dir, err := os.MkdirTemp("", "alt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	t.Setenv("XDG_RUNTIME_DIR", dir)
+	shell, settings := filepath.Join(dir, "shell"), filepath.Join(dir, "alterm.toml")
+	if err := os.WriteFile(shell, []byte("#!/bin/sh\necho the shell of the settings\nexec /bin/sh\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(settings, []byte(fmt.Sprintf("shell = %q\n", shell)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { // a test that fails leaves no server behind
+		lines, _ := client.List(cfg)
+		for _, l := range lines {
+			if id, err := strconv.ParseUint(l[:strings.IndexByte(l, ':')], 10, 32); err == nil {
+				client.Kill(cfg, uint32(id))
+			}
+		}
+	})
+	o := &outer{core: vt.New(80, 24, 0), keys: make(chan []byte, 8), wake: make(chan struct{}, 1)}
+	ended := make(chan error, 1)
+	go func() {
+		ended <- client.Run(func() (terminal.Terminal, error) {
+			return terminal.NewWithBackend(o, terminal.ColorModeTrueColor), nil
+		}, cfg, client.Ask{New: true})
+	}()
+	o.await(t, "the shell of the settings")
+	o.keys <- []byte("echo end to $((1+1))\r")
+	o.await(t, "end to 2")
+	o.keys <- []byte("exit\r")
+	select {
+	case err := <-ended:
+		if err != nil {
+			t.Fatalf("the client ended with %v as its shell did", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the client went on past its shell's end")
+	}
+	for range 500 {
+		conn, err := net.Dial("unix", config.Socket())
+		if err != nil {
+			return
+		}
+		conn.Close()
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Error("the server went on past its last session")
 }

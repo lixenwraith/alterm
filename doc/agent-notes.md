@@ -48,6 +48,19 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   instructions with callgrind, which needs `GODEBUG=asyncpreemptoff=1` and
   `GOMAXPROCS=1` to run a Go binary at all.
 
+## The client
+
+- A test's socket goes under `os.MkdirTemp("", ...)` named in
+  `XDG_RUNTIME_DIR`: `t.TempDir()` holds the test's name, and a Unix socket's
+  path is at most 104 bytes on FreeBSD.
+- The client's tests start their own binary as the server where none answers:
+  `TestMain` plays a server that ends, saying `ALTERM_TEST_SERVER_SAYS`.
+- A client is driven by hand in tmux (`new-session -d -x -y`, `send-keys`,
+  `capture-pane -e`) against a server of a scratch module outside the tree,
+  over `wire` and `core/vt`; the window under Xvfb, drawing by XImage with no
+  GL, `import -window root` taking its picture. tmux `kill-server` races a
+  `new-session` right after it.
+
 ## Builds
 
 - The module proxy keeps a version's absence for up to 30 minutes, so a tag

@@ -125,12 +125,13 @@ var cases = []kase{
 	{name: "the screen is erased up to the cursor", in: "ab\r\ncd\r\nef\x1b[2;2H\x1b[1J",
 		screen: []string{"", "", "ef"}, cursor: [2]int{1, 1}},
 	{name: "the screen is erased whole", in: "ab\r\ncd\x1b[2J", cursor: [2]int{2, 1}},
-	{name: "an erased cell takes the background in force", in: "\x1b[2;1H\x1b[41m\x1b[2J\x1b[H\x1b[48;2;1;2;3m\x1b[K\x1b[2;1H\x1b[49m\x1b[K",
+	{name: "an erased cell takes the background in force and the terminal's own foreground",
+		in:     "\x1b[2;1H\x1b[41m\x1b[2J\x1b[H\x1b[31;48;2;1;2;3m\x1b[K\x1b[2;1H\x1b[49m\x1b[K",
 		cursor: [2]int{0, 1}, check: func(t *testing.T, k core.Core) {
 			for y, want := range []core.Cell{{Bg: color.RGB{R: 1, G: 2, B: 3}}, {Attrs: terminal.AttrBgDefault},
 				{Bg: color.RGB{R: 1}, Attrs: terminal.AttrBg256}} {
-				if got := at(k, 9, y); !shows(got, want) {
-					t.Errorf("the cell at 9, %d is %+v, want %+v", y, got, want)
+				if got := at(k, 9, y); !shows(got, want) || got.Attrs&terminal.AttrFgColor != terminal.AttrFgDefault {
+					t.Errorf("the cell at 9, %d is %+v, want %+v in the terminal's own foreground", y, got, want)
 				}
 			}
 		}},

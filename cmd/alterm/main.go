@@ -8,6 +8,9 @@ import (
 	"fmt"
 	"os"
 	"runtime"
+	"slices"
+	"strconv"
+	"strings"
 
 	"github.com/lixenwraith/alterm/client"
 	"github.com/lixenwraith/alterm/config"
@@ -19,40 +22,72 @@ import (
 // The window, in a build that has it (gui.go), and whether that build opens it
 // wherever it is started (gui_default.go)
 var (
-	openWindow      func(config.Config) (terminal.Terminal, error)
+	openWindow      func() (terminal.Terminal, error)
 	windowByDefault bool
 )
+
+// verb is a command of alterm's, after its flags: the arguments it takes as
+// usage shows them, what it does, how it reads them and what it runs
+type verb struct {
+	name, args, does string
+	parse            func(ask *client.Ask, args []string) error
+	run              func(cfg config.Config, ask client.Ask) error
+}
+
+// verbs are alterm's commands; the first, of no name, is alterm alone
+var verbs = [...]verb{
+	{"", "", "show the newest session, or a new one where none runs", none, show},
+	{"attach", "<id>", "show session id", session, show},
+	{"new", "[command]", "show a new session running command, the shell with none", func(ask *client.Ask, args []string) error {
+		if ask.New = true; len(args) > 0 {
+			ask.Argv = args
+		}
+		return nil
+	}, show},
+	{"ls", "", "list the sessions", none, func(cfg config.Config, _ client.Ask) error {
+		lines, err := client.List(cfg)
+		for _, l := range lines {
+			fmt.Println(l)
+		}
+		return err
+	}},
+	{"kill", "<id>", "end session id", session, func(cfg config.Config, ask client.Ask) error {
+		return client.Kill(cfg, ask.Session)
+	}},
+}
 
 func main() {
 	window := flag.Bool("window", false, "open a window")
 	nested := flag.Bool("nested", false, "draw in the terminal alterm was started from")
 	serve := flag.Bool("server", false, "be the server: a client starts one where none runs")
+	file := flag.String("config", "", "read the settings from `file`, not "+config.Path())
+	flag.Usage = usage
 	flag.Parse()
-	cfg := config.Default()
+	v, ask, err := parse(flag.Args())
 	switch {
-	case *serve:
-		if err := server.Run(cfg); err != nil {
-			fail(err)
-		}
-		return
+	case err != nil:
+		fmt.Fprintln(os.Stderr, "alterm:", err)
+		usage()
+		os.Exit(2)
+	case *serve && flag.NArg() > 0:
+		fail(errors.New("-server takes no command"))
 	case *window && *nested:
 		fail(errors.New("-window and -nested are one or the other"))
+	}
+	cfg, err := config.Load(*file)
+	if err != nil {
+		fail(err)
+	}
+	run := v.run
+	switch {
+	case *serve:
+		run = func(cfg config.Config, _ client.Ask) error { return server.Run(cfg) }
 	case *window:
 		cfg.Frontend = config.FrontendWindow
 	case *nested:
 		cfg.Frontend = config.FrontendNested
 	}
-	onTerminal := term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd()))
-	display := runtime.GOOS == "windows" || os.Getenv("DISPLAY") != "" || os.Getenv("WAYLAND_DISPLAY") != ""
-	front, err := choose(cfg.Frontend, openWindow != nil, windowByDefault, onTerminal, display)
-	if err != nil {
-		fail(err)
-	}
-	open := func() (terminal.Terminal, error) { return terminal.New(), nil }
-	if front == config.FrontendWindow {
-		open = func() (terminal.Terminal, error) { return openWindow(cfg) }
-	}
-	if err := client.Run(open, cfg); err != nil {
+	if err := run(cfg, ask); err != nil {
 		fail(err)
 	}
 }
@@ -60,6 +95,69 @@ func main() {
 func fail(err error) {
 	fmt.Fprintln(os.Stderr, "alterm:", err)
 	os.Exit(1)
+}
+
+func usage() {
+	w := flag.CommandLine.Output()
+	fmt.Fprintln(w, "usage: alterm [-config file] [-window | -nested] [command]")
+	for _, v := range verbs {
+		fmt.Fprintf(w, "  %-22s %s\n", strings.Join(strings.Fields("alterm "+v.name+" "+v.args), " "), v.does)
+	}
+	flag.PrintDefaults()
+}
+
+// parse is the verb args name and what it asks of the server
+func parse(args []string) (verb, client.Ask, error) {
+	name := ""
+	if len(args) > 0 {
+		name, args = args[0], args[1:]
+	}
+	i := slices.IndexFunc(verbs[:], func(v verb) bool { return v.name == name })
+	if i < 0 {
+		return verb{}, client.Ask{}, fmt.Errorf("no command %q", name)
+	}
+	var ask client.Ask
+	if err := verbs[i].parse(&ask, args); err != nil {
+		return verb{}, client.Ask{}, fmt.Errorf("%s: %w", name, err)
+	}
+	return verbs[i], ask, nil
+}
+
+// none takes no argument
+func none(_ *client.Ask, args []string) error {
+	if len(args) > 0 {
+		return fmt.Errorf("%q is past what it takes", args[0])
+	}
+	return nil
+}
+
+// session takes a session's id, a number from 1
+func session(ask *client.Ask, args []string) error {
+	if len(args) != 1 {
+		return errors.New("it takes a session's id")
+	}
+	id, err := strconv.ParseUint(args[0], 10, 32)
+	if err != nil || id == 0 {
+		return fmt.Errorf("%q is no session's id", args[0])
+	}
+	ask.Session = uint32(id)
+	return nil
+}
+
+// show is a client in the front end the settings, the flags, this build and
+// this start choose
+func show(cfg config.Config, ask client.Ask) error {
+	onTerminal := term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd()))
+	display := runtime.GOOS == "windows" || os.Getenv("DISPLAY") != "" || os.Getenv("WAYLAND_DISPLAY") != ""
+	front, err := choose(cfg.Frontend, openWindow != nil, windowByDefault, onTerminal, display)
+	if err != nil {
+		return err
+	}
+	open := func() (terminal.Terminal, error) { return terminal.New(), nil }
+	if front == config.FrontendWindow {
+		open = openWindow
+	}
+	return client.Run(open, cfg, ask)
 }
 
 // choose is the front end a client draws in: the one asked for where this build
