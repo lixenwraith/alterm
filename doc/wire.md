@@ -22,9 +22,9 @@ offset  size  field
 ```
 
 Every number in a payload is little-endian. Cells cross as they lie in memory,
-twelve bytes each, which a `Hello` checks: it carries a known cell beside the
-version, and a peer that lays it out otherwise, or speaks another version, is
-refused.
+twelve bytes each, and their extras eight, which a `Hello` checks: it carries a
+known cell and a known extra beside the version, 3, and a peer that lays either
+out otherwise, or speaks another version, is refused.
 
 ## Messages
 
@@ -40,21 +40,35 @@ To the server:
 - `Ack`: an update is drawn.
 - `History`: rows asked for, numbered as a core numbers them.
 - `List`: the sessions asked for.
+- `Fetch`: a session's link by its number, a selection, or its colors.
 
 To the client:
 
 - `Attached`: the session an `Attach` joined, and its size.
 - `Update`: the lines the screen scrolled by, the rows that changed, the state
-  and the rows that wrap. `Update.Parse` reads one into an update a receiver
-  keeps, allocating nothing, and `Update.Apply` brings a client's copy up to
-  date.
+  and the rows that wrap, and the extras of the rows changed that may hold one.
+  `Update.Parse` reads one into an update a receiver keeps, allocating nothing,
+  and `Update.Apply` and `ApplyExtras` bring a client's copy of the cells and
+  of their extras up to date.
 - `Rows`: the answer to a `History`, with the `Lines` the core had sent to
-  history as it numbered them, which places them while output flows.
+  history as it numbered them, which places them while output flows, and the
+  extras of its rows that may hold one beside their cells.
+- `Fetched`: the answer to a `Fetch`, and sent only so: a link's URI, empty
+  where the session holds no link of that number; a selection's bytes with the
+  `Copies` it was put at; the 258 colors `Palette` gives, four bytes each, with
+  the state's `Colors`.
 - `Title`, `Sessions`, `Exited`, `Error`.
+
+A client places history's rows by `State.Lines`, row `y` line `Lines + y`. A
+resize that changes the width numbers every row anew, past every number before,
+so rows a client holds or has asked for are behind the oldest line held after
+it: it drops them and asks again.
 
 ## A session's flow
 
 - An `Attach` is answered by an `Attached` and an `Update` of every row.
+- An update goes where rows changed or the state alone moved: a cursor, a mode,
+  a count. A session no byte reaches sends nothing.
 - The server sends a session's next `Update` to a client only once that client
   acknowledged the one before, so one is in flight: what changes meanwhile is
   gathered into the next. A slow client is sent fewer frames, each whole, and
@@ -65,5 +79,7 @@ To the client:
 ## What is refused
 
 A frame of no length, of no type or past 16 MiB; a payload cut short or with
-bytes left over; an `Update` whose marks lie off its screen or whose cells are
-not its marked rows'. A peer that sends one is disconnected.
+bytes left over; an `Update` whose marks lie off its screen, whose extras are of
+rows it does not mark, or whose cells and extras are not its marked rows'; a
+`Rows` whose extras are of rows it does not hold. A peer that sends one is
+disconnected.

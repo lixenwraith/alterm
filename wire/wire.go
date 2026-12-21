@@ -1,7 +1,8 @@
 // Package wire is the messages a client and the server pass over their socket,
 // and their bytes: a frame is a length, a type and a payload. Both ends are one
-// user's processes on one machine, so cells cross as they lie in memory; every
-// number beside them is little-endian. doc/wire.md lists the messages.
+// user's processes on one machine, so cells and their extras cross as they lie
+// in memory; every number beside them is little-endian. doc/wire.md lists the
+// messages.
 package wire
 
 import (
@@ -17,7 +18,7 @@ import (
 )
 
 // Version is the protocol's, which a Hello carries: the two ends must agree
-const Version = 2
+const Version = 3
 
 // MaxFrame bounds a frame's type and payload, so no peer can ask for more memory
 const MaxFrame = 16 << 20
@@ -42,6 +43,8 @@ const (
 	TypeSessions
 	TypeExited
 	TypeError
+	TypeFetch   // to the server
+	TypeFetched // to the client, only in answer to a Fetch
 )
 
 // Errors a frame or a payload is refused with
@@ -111,27 +114,32 @@ type Attached struct {
 }
 
 // Update is what changed on a session's screen: the lines it scrolled by, then
-// the rows Dirty marks, with its state and the rows that wrap. Row gives a
-// sender each marked row's cells; a receiver calls Apply.
+// the rows Dirty marks, with its state and the rows that wrap, and the extras
+// of those of them Planes marks. Row and Extra give a sender each marked row's
+// cells and extras; a receiver calls Apply, and ApplyExtras to keep the extras.
 type Update struct {
-	Session, Seq uint32
-	Scrolled     int
-	State        core.State
-	Wraps, Dirty []uint64
-	Row          func(y int) []core.Cell
-	cells        []byte
+	Session, Seq  uint32
+	Scrolled      int
+	State         core.State
+	Wraps, Dirty  []uint64
+	Planes        []uint64 // rows of Dirty that may hold an extra
+	Row           func(y int) []core.Cell
+	Extra         func(y int) []core.Extra
+	cells, extras []byte
 }
 
-// Rows is N rows from Row on, Cols cells each, with those that wrap: History's
-// answer, numbered as the core numbered them with Lines sent to history. Cells
-// holds them for a sender, and Copy hands them to a receiver.
+// Rows is N rows from Row on, Cols cells each, with those that wrap and the
+// extras of those Planes marks: History's answer, numbered as the core numbered
+// them with Lines sent to history. Cells and Extras, Cols a row, hold them for a
+// sender; Copy and CopyExtras hand them to a receiver.
 type Rows struct {
-	Session   uint32
-	Row, Cols int
-	Lines     uint64
-	Wraps     []uint64
-	Cells     []core.Cell
-	cells     []byte
+	Session       uint32
+	Row, Cols     int
+	Lines         uint64
+	Wraps, Planes []uint64
+	Cells         []core.Cell
+	Extras        []core.Extra
+	cells, extras []byte
 }
 
 // Title is the title a session's program set
@@ -160,6 +168,29 @@ type Exited struct {
 // Error is why the server refused what a client asked
 type Error struct{ Text string }
 
+// What a Fetch asks for, and its Fetched holds, by kind
+const (
+	FetchLink      uint8 = iota + 1 // N a link's number; Data its URI, none where the session holds no such link
+	FetchSelection                  // N a selection, as core numbers them; Set the Copies it was put at; Data its text
+	FetchColors                     // Set the State's Colors read; Data Palette's 258 colors, four bytes each
+)
+
+// Fetch asks for one of a session's links, selections or colors, as Kind says
+type Fetch struct {
+	Session uint32
+	Kind    uint8
+	N       uint32
+}
+
+// Fetched is what a Fetch asked for, and comes only so: N as asked, Set the
+// count it was set at where its kind counts, Data its bytes
+type Fetched struct {
+	Session uint32
+	Kind    uint8
+	N, Set  uint32
+	Data    string
+}
+
 func (*Hello) Type() Type    { return TypeHello }
 func (*Attach) Type() Type   { return TypeAttach }
 func (*Detach) Type() Type   { return TypeDetach }
@@ -186,6 +217,8 @@ func (*Title) Type() Type    { return TypeTitle }
 func (*Sessions) Type() Type { return TypeSessions }
 func (*Exited) Type() Type   { return TypeExited }
 func (*Error) Type() Type    { return TypeError }
+func (*Fetch) Type() Type    { return TypeFetch }
+func (*Fetched) Type() Type  { return TypeFetched }
 
 // news makes an empty message of each type
 var news = [...]func() Message{
@@ -197,6 +230,7 @@ var news = [...]func() Message{
 	TypeUpdate: func() Message { return new(Update) }, TypeRows: func() Message { return new(Rows) },
 	TypeTitle: func() Message { return new(Title) }, TypeSessions: func() Message { return new(Sessions) },
 	TypeExited: func() Message { return new(Exited) }, TypeError: func() Message { return new(Error) },
+	TypeFetch: func() Message { return new(Fetch) }, TypeFetched: func() Message { return new(Fetched) },
 }
 
 // Append appends m's frame to dst
@@ -225,7 +259,7 @@ func Next(buf []byte) (t Type, payload, rest []byte, err error) {
 }
 
 // Parse is the message of type t that payload holds. An Update's and a Rows'
-// cells stay in payload, to be copied out while it is valid.
+// cells and extras stay in payload, to be copied out while it is valid.
 func Parse(t Type, payload []byte) (Message, error) {
 	if int(t) >= len(news) || news[t] == nil {
 		return nil, ErrPayload
@@ -240,14 +274,23 @@ func Parse(t Type, payload []byte) (Message, error) {
 	return m, nil
 }
 
-// cellSize is a cell's bytes, and probe a cell whose every byte differs
-const cellSize = int(unsafe.Sizeof(core.Cell{}))
+// cellSize and extraSize are a cell's bytes and an extra's, and probe and
+// probeExtra one whose every byte differs
+const cellSize, extraSize = int(unsafe.Sizeof(core.Cell{})), int(unsafe.Sizeof(core.Extra{}))
 
-var probe = [1]core.Cell{{Rune: 0x01020304, Fg: color.RGB{R: 5, G: 6, B: 7}, Bg: color.RGB{R: 8, G: 9, B: 10}, Attrs: 0x0b0c}}
+var (
+	probe      = [1]core.Cell{{Rune: 0x01020304, Fg: color.RGB{R: 5, G: 6, B: 7}, Bg: color.RGB{R: 8, G: 9, B: 10}, Attrs: 0x0b0c}}
+	probeExtra = [1]core.Extra{{Link: 0x0d0e0f10, Under: color.RGB{R: 0x11, G: 0x12, B: 0x13}, Kind: 0x14}}
+)
 
 // cellBytes is cells as the bytes they lie in
 func cellBytes(cells []core.Cell) []byte {
 	return unsafe.Slice((*byte)(unsafe.Pointer(unsafe.SliceData(cells))), len(cells)*cellSize)
+}
+
+// extraBytes is extras as the bytes they lie in
+func extraBytes(extras []core.Extra) []byte {
+	return unsafe.Slice((*byte)(unsafe.Pointer(unsafe.SliceData(extras))), len(extras)*extraSize)
 }
 
 func u16(b []byte, v int) []byte    { return binary.LittleEndian.AppendUint16(b, uint16(v)) }
@@ -327,11 +370,12 @@ func (d *dec) words(dst []uint64) []uint64 {
 }
 
 func (*Hello) put(b []byte) []byte {
-	return append(u16(append(b, "altm"...), Version), cellBytes(probe[:])...)
+	return append(append(u16(append(b, "altm"...), Version), cellBytes(probe[:])...), extraBytes(probeExtra[:])...)
 }
 
 func (*Hello) get(d *dec) {
-	if string(d.take(4)) != "altm" || d.u16() != Version || string(d.take(cellSize)) != string(cellBytes(probe[:])) {
+	if string(d.take(4)) != "altm" || d.u16() != Version || string(d.take(cellSize)) != string(cellBytes(probe[:])) ||
+		string(d.take(extraSize)) != string(extraBytes(probeExtra[:])) {
 		d.err = ErrPeer
 	}
 }
@@ -420,6 +464,17 @@ func (m *Exited) get(d *dec)          { m.Session, m.Status = d.u32(), d.i32() }
 func (m *Error) put(b []byte) []byte { return str(b, m.Text) }
 func (m *Error) get(d *dec)          { m.Text = d.str() }
 
+func (m *Fetch) put(b []byte) []byte { return u32(append(u32(b, m.Session), m.Kind), m.N) }
+func (m *Fetch) get(d *dec)          { m.Session, m.Kind, m.N = d.u32(), d.u8(), d.u32() }
+
+func (m *Fetched) put(b []byte) []byte {
+	return str(u32(u32(append(u32(b, m.Session), m.Kind), m.N), m.Set), m.Data)
+}
+
+func (m *Fetched) get(d *dec) {
+	m.Session, m.Kind, m.N, m.Set, m.Data = d.u32(), d.u8(), d.u32(), d.u32(), d.str()
+}
+
 func (m *Sessions) put(b []byte) []byte {
 	b = u16(b, len(m.List))
 	for _, s := range m.List {
@@ -437,13 +492,13 @@ func (m *Sessions) get(d *dec) {
 func putState(b []byte, s core.State) []byte {
 	b = i32(i32(i32(i32(i32(b, int(s.Cols)), int(s.Rows)), int(s.CursorX)), int(s.CursorY)), int(s.History))
 	b = u32(u32(binary.LittleEndian.AppendUint64(u32(b, uint32(s.Modes)), s.Lines), s.Titles), s.Bells)
-	return append(b, s.Keys, s.Cursor)
+	return append(u32(u32(b, s.Colors), s.Copies), s.Keys, s.Cursor)
 }
 
 func (d *dec) state() core.State {
 	return core.State{Cols: int32(d.i32()), Rows: int32(d.i32()), CursorX: int32(d.i32()), CursorY: int32(d.i32()),
 		History: int32(d.i32()), Modes: core.Mode(d.u32()), Lines: d.u64(), Titles: d.u32(), Bells: d.u32(),
-		Keys: d.u8(), Cursor: d.u8()}
+		Colors: d.u32(), Copies: d.u32(), Keys: d.u8(), Cursor: d.u8()}
 }
 
 // marked counts the bits set in m
@@ -455,21 +510,29 @@ func marked(m []uint64) (n int) {
 }
 
 func (m *Update) put(b []byte) []byte {
-	b = words(words(putState(u32(u32(u32(b, m.Session), m.Seq), uint32(m.Scrolled)), m.State), m.Wraps), m.Dirty)
+	b = words(putState(u32(u32(u32(b, m.Session), m.Seq), uint32(m.Scrolled)), m.State), m.Wraps)
+	b = words(words(b, m.Dirty), m.Planes)
 	for w, word := range m.Dirty {
 		for ; word != 0; word &= word - 1 {
 			b = append(b, cellBytes(m.Row(w<<6 | bits.TrailingZeros64(word))[:m.State.Cols])...)
 		}
 	}
+	for w, word := range m.Planes {
+		for ; word != 0; word &= word - 1 {
+			b = append(b, extraBytes(m.Extra(w<<6 | bits.TrailingZeros64(word))[:m.State.Cols])...)
+		}
+	}
 	return b
 }
 
-// An Update is refused unless its screen is a screen, its marks lie on it and
-// its cells are those of the rows marked
+// An Update is refused unless its screen is a screen, its marks lie on it, the
+// rows whose extras it carries are rows it marks, and its cells and extras are
+// those of the rows marked
 func (m *Update) get(d *dec) {
-	m.Session, m.Seq, m.Scrolled, m.State, m.Wraps, m.Dirty = d.u32(), d.u32(), int(d.u32()), d.state(), d.words(m.Wraps), d.words(m.Dirty)
+	m.Session, m.Seq, m.Scrolled, m.State, m.Wraps = d.u32(), d.u32(), int(d.u32()), d.state(), d.words(m.Wraps)
+	m.Dirty, m.Planes = d.words(m.Dirty), d.words(m.Planes)
 	cols, rows := int(m.State.Cols), int(m.State.Rows)
-	m.cells = d.take(len(d.p))
+	rest := d.take(len(d.p))
 	if d.err != nil {
 		return
 	}
@@ -478,9 +541,17 @@ func (m *Update) get(d *dec) {
 			d.err = ErrPayload
 		}
 	}
-	if cols < 1 || rows < 1 || cols > 1<<15 || rows > 1<<15 || len(m.cells) != marked(m.Dirty)*cols*cellSize {
-		d.err = ErrPayload
+	for w, word := range m.Planes {
+		if w >= len(m.Dirty) && word != 0 || w < len(m.Dirty) && word&^m.Dirty[w] != 0 {
+			d.err = ErrPayload
+		}
 	}
+	n := marked(m.Dirty) * cols * cellSize
+	if cols < 1 || rows < 1 || cols > 1<<15 || rows > 1<<15 || len(rest) != n+marked(m.Planes)*cols*extraSize {
+		d.err = ErrPayload
+		return
+	}
+	m.cells, m.extras = rest[:n], rest[n:]
 }
 
 // Apply brings screen, the receiver's copy of the session's screen, State.Cols
@@ -504,16 +575,67 @@ func (m *Update) Apply(screen []core.Cell) {
 	}
 }
 
-func (m *Rows) put(b []byte) []byte {
-	b = binary.LittleEndian.AppendUint64(u16(i32(u32(b, m.Session), m.Row), m.Cols), m.Lines)
-	return append(words(b, m.Wraps), cellBytes(m.Cells)...)
+// ApplyExtras brings plane, the receiver's copy of the session's extras,
+// State.Cols by State.Rows, up to date as Apply does the cells: its rows moved
+// up by the lines scrolled, then each changed row's extras, none where the
+// update carries none. A plane of another size is left alone.
+func (m *Update) ApplyExtras(plane []core.Extra) {
+	cols, rows := int(m.State.Cols), int(m.State.Rows)
+	if len(plane) != cols*rows {
+		return
+	}
+	if s := m.Scrolled; s > 0 && s < rows {
+		copy(plane, plane[s*cols:])
+	}
+	at, size := 0, cols*extraSize
+	for w, word := range m.Dirty {
+		for ; word != 0; word &= word - 1 {
+			y := w<<6 | bits.TrailingZeros64(word)
+			row := plane[y*cols : (y+1)*cols]
+			if w < len(m.Planes) && m.Planes[w]>>(y&63)&1 != 0 {
+				copy(extraBytes(row), m.extras[at:at+size])
+				at += size
+			} else {
+				clear(row)
+			}
+		}
+	}
 }
 
-func (m *Rows) get(d *dec) {
-	m.Session, m.Row, m.Cols, m.Lines, m.Wraps = d.u32(), d.i32(), d.u16(), d.u64(), d.words(m.Wraps)
-	if m.cells = d.take(len(d.p)); m.Cols < 1 || len(m.cells)%(m.Cols*cellSize) != 0 {
-		d.err = ErrPayload
+func (m *Rows) put(b []byte) []byte {
+	b = binary.LittleEndian.AppendUint64(u16(i32(u32(b, m.Session), m.Row), m.Cols), m.Lines)
+	b = words(words(b, m.Wraps), m.Planes)
+	b = append(b, cellBytes(m.Cells)...)
+	for w, word := range m.Planes {
+		for ; word != 0; word &= word - 1 {
+			y := w<<6 | bits.TrailingZeros64(word)
+			b = append(b, extraBytes(m.Extras[y*m.Cols:(y+1)*m.Cols])...)
+		}
 	}
+	return b
+}
+
+// A Rows is refused unless its rows are whole, and the rows whose extras it
+// carries are among them
+func (m *Rows) get(d *dec) {
+	m.Session, m.Row, m.Cols, m.Lines = d.u32(), d.i32(), d.u16(), d.u64()
+	m.Wraps, m.Planes = d.words(m.Wraps), d.words(m.Planes)
+	rest := d.take(len(d.p))
+	if d.err != nil {
+		return
+	}
+	n := len(rest) - marked(m.Planes)*m.Cols*extraSize
+	if m.Cols < 1 || n < 0 || n%(m.Cols*cellSize) != 0 {
+		d.err = ErrPayload
+		return
+	}
+	for w, word := range m.Planes {
+		if word != 0 && w<<6|(63-bits.LeadingZeros64(word)) >= n/(m.Cols*cellSize) {
+			d.err = ErrPayload
+			return
+		}
+	}
+	m.cells, m.extras = rest[:n], rest[n:]
 }
 
 // N is the rows a received Rows holds
@@ -521,3 +643,18 @@ func (m *Rows) N() int { return len(m.cells) / (m.Cols * cellSize) }
 
 // Copy copies a received Rows' cells into dst, as many as both hold
 func (m *Rows) Copy(dst []core.Cell) { copy(cellBytes(dst), m.cells) }
+
+// CopyExtras copies a received Rows' extras into dst, N rows of Cols, none for
+// a row whose extras it does not carry
+func (m *Rows) CopyExtras(dst []core.Extra) {
+	at, size := 0, m.Cols*extraSize
+	for y := range min(m.N(), len(dst)/m.Cols) {
+		row := dst[y*m.Cols : (y+1)*m.Cols]
+		if w := y >> 6; w < len(m.Planes) && m.Planes[w]>>(y&63)&1 != 0 {
+			copy(extraBytes(row), m.extras[at:at+size])
+			at += size
+		} else {
+			clear(row)
+		}
+	}
+}

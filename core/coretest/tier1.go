@@ -214,8 +214,6 @@ var tier1Cases = []kase{
 				}
 			}
 		}},
-	{name: "a resize ends the wrap a full row left pending", tier: Tier1, in: "abcdefghij", screen: []string{"abcdefghij"},
-		cursor: [2]int{9, 0}, check: resized(12, 4, "X", []string{"abcdefghiX"}, 10, 0)},
 	{name: "rows a scroll brings in after a resize narrower are erased past its width", tier: Tier1, cols: 10, rows: 2,
 		in: strings.Repeat("abcdefghij\r\n", 11), screen: []string{"abcdefghij"}, cursor: [2]int{0, 1},
 		check: func(t *testing.T, k core.Core) {
@@ -258,23 +256,4 @@ var tier1Cases = []kase{
 		screen: []string{"漢ab"}, cursor: [2]int{2, 0}, check: pairs(0, "ws..")},
 	{name: "a wide rune is repeated as a pair", tier: Tier1, in: "漢\x1b[2b", screen: []string{"漢漢漢"}, cursor: [2]int{6, 0},
 		check: pairs(0, "wswsws"), apart: "tmux repeats ASCII alone"},
-	{name: "a resize cuts a pair at its edge, and history keeps the cells its lines left with", tier: Tier1,
-		in: "ab漢def\r\n\r\n\r\n\r\nab漢cd", screen: []string{"", "", "", "ab漢cd"}, cursor: [2]int{6, 3},
-		check: func(t *testing.T, k core.Core) {
-			for _, size := range []struct {
-				cols         int
-				line, bottom string
-			}{{3, "ab", "ab"}, {10, "ab漢def", "ab"}, {12, "ab漢def", "ab"}} {
-				k.Resize(size.cols, 4)
-				cells := make([]core.Cell, 5*size.cols)
-				k.Rows(cells, -1, 5)
-				if got := text(cells, size.cols); len(got) != 5 || got[0] != size.line || got[4] != size.bottom {
-					t.Errorf("at %d columns history and the screen read %q, want %q above and %q at the bottom",
-						size.cols, got, size.line, size.bottom)
-				}
-				if c := cells[len(cells)-1]; !shows(c, core.Cell{Attrs: terminal.AttrBgDefault}) {
-					t.Errorf("at %d columns the last cell is %+v, want an empty one", size.cols, c)
-				}
-			}
-		}},
 }

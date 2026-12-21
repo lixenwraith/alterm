@@ -37,15 +37,71 @@ rings nothing and copies nothing to the terminal it runs in. Closes, once
 terminal has the three, with the client passing on the shown program's shape
 and bell, and a selection copied as in the window.
 
-## The second tier
+## A program's selection reaches no clipboard
+
+- Priority: P1
+- Affected files: `client/`
+
+A program sets a selection with OSC 52 and the session counts it
+(`State.Copies`); nothing copies it. Closes with the client fetching a
+selection (`Fetch` kind 2) as `Copies` moves past the count its first update
+showed, and handing it to the window's `Copy`, nested as the item above copies.
+
+## A view scrolled back goes to history's oldest line on a new width
 
 - Priority: P2
-- Affected files: `core/vt/`, `core/coretest/`
+- Affected files: `client/`
 
-OSC 4, 8, 10, 11 and 52, DECRQM, the key protocol's flags kept by screen,
-history erased by ED 3 and a screen reflowed on resize have no case and no
-code; a link and an underline's color need a plane beside the cells. Closes
-with tier 2's cases and a core that passes them.
+A resize that changes the width numbers every row anew, `Lines` growing past
+every number before, and a view scrolled back moves back by that growth, to
+the oldest line held. Closes with the view kept as far from the screen's top
+across a change of width as it was.
+
+## A program's links open nowhere
+
+- Priority: P2
+- Affected files: `client/`, `view/`
+
+A link's cells reach the client in its plane (`ApplyExtras`, `CopyExtras`)
+and nothing shows or opens one. Closes with the link under the pointer shown,
+its URI fetched (`Fetch` kind 1), and opened by a click with a modifier.
+
+## A program's colors draw nothing
+
+- Priority: P2
+- Affected files: `client/`, `view/`
+
+OSC 4, 10 and 11 set a session's colors (`State.Colors`, `Fetch` kind 3) and a
+client draws a palette index and the terminal's own colors by its own. Closes
+with the shown session's colors drawn where its program set them.
+
+## An underline's color draws nothing
+
+- Priority: P3, after terminal draws one
+- Affected files: `client/`, `view/`
+
+The plane carries an underline's color (SGR 58) and terminal's cell holds
+none. Closes, once terminal draws an underline's color beside a cell, with the
+client passing on the shown session's.
+
+## A program reads no selection
+
+- Priority: P3
+- Affected files: `server/`, `client/`, `core/`
+
+OSC 52's question is never answered: the system's selections are the client's.
+Closes with the question passed to the client, answered where a setting allows
+it, and the answer sent the program.
+
+## Colors are answered as terminal's own
+
+- Priority: P3
+- Affected files: `core/`, `server/`, `client/`
+
+A color a program set none of is answered as xterm's palette and terminal's own
+foreground and background have it, not as the client draws it. Closes with a
+client telling the server its colors and the core answering by those of the
+client that typed last.
 
 ## What esctest and vttest find the core lacks
 
@@ -58,9 +114,9 @@ where `vttestApart` says. Owed, by the tests each holds back, past a window's
 operations and attributes past a VT220's, which no core owes:
 
 - left and right margins, DECLRMM and DECSLRM: 94
-- DECRQSS, DECRQM, DECDSR, XTSAVE and XTREPORTSGR (DECRQM is tier 2's): 66
+- DECRQSS, DECRQM, DECDSR, XTSAVE and XTREPORTSGR: 66
 - the rectangular areas, DECCARA, DECRARA, DECCRA, DECFRA, DECERA, DECSERA: 51
-- colors set and read, OSC 4, 5, 10 to 19, 104 to 119 (4, 10, 11 tier 2's): 47
+- colors set and read, OSC 4, 5, 10 to 19, 104 to 119: 47
 - selective erase and protection, DECSCA, DECSED, DECSEL, SPA, EPA: 22
 - CNL, CPL, HPA, HPR, VPR and CHT: 17
 - DECALN, DECBI, DECFI, DECIC and DECDC: 14, and vttest's first screens
@@ -70,8 +126,10 @@ operations and attributes past a VT220's, which no core owes:
 - tier 1, for the core's owner: the alternate screen of 47 is erased as it is
   shown, where xterm keeps what it held
 
-Closes as each line's case lands at its tier and its row of `esctestApart` or
-`vttestApart` goes.
+The counts were taken before tier 2 answered DECRQM, DECRQSS's pen, margins
+and cursor's shape, and OSC 4, 10, 11 and their resets: esctest's next run
+counts them again. Closes as each line's case lands at its tier and its row of
+`esctestApart` or `vttestApart` goes.
 
 ## Windows
 

@@ -42,7 +42,7 @@ var tier0Cases = []kase{
 			core.Cell{Rune: 'e', Attrs: own | terminal.AttrUnderlineDotted}, core.Cell{Rune: 'f', Attrs: own | terminal.AttrUnderlineDotted},
 			core.Cell{Rune: 'g', Attrs: own | terminal.AttrUnderlineDouble}, core.Cell{Rune: 'h', Attrs: own},
 			core.Cell{Rune: 'i', Attrs: own | under}, core.Cell{Rune: 'j', Attrs: own | blink}, core.Cell{Rune: 'k', Attrs: own})},
-	{name: "an underline's color is read and kept nowhere", in: "\x1b[58;2;1;2;3ma\x1b[58:5:9mb\x1b[58;5;7;1mc",
+	{name: "an underline's color changes no cell's twelve bytes", in: "\x1b[58;2;1;2;3ma\x1b[58:5:9mb\x1b[58;5;7;1mc",
 		screen: []string{"abc"}, cursor: [2]int{3, 0},
 		check: styles(core.Cell{Rune: 'a', Attrs: own}, core.Cell{Rune: 'b', Attrs: own}, core.Cell{Rune: 'c', Attrs: own | bold})},
 	{name: "a color past what SGR names is none", in: "\x1b[38;5;300ma\x1b[38;2;300;0;0mb\x1b[38;7mc",

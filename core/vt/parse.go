@@ -20,7 +20,8 @@ type parser struct {
 	n             int  // its parameters so far
 	params        [paramMax]int32
 	colons        uint32 // bit i: parameter i follows a colon, a part of the one before
-	osc           []byte
+	osc           []byte // an OSC's bytes, or a DCS's
+	long          bool   // more of the string came than was kept
 
 	// A rune cut short: the bytes it still needs, its bits so far, and the
 	// range its next byte lies in
@@ -29,8 +30,9 @@ type parser struct {
 	lo, hi byte
 }
 
-// The states, Williams's but that every string a core does not read (DCS, SOS,
-// PM, APC) is one
+// The states, Williams's but that a DCS is kept whole as a string for DECRQSS
+// while it is short, and every string a core does not read (a DCS past that,
+// SOS, PM, APC) is one
 const (
 	ground    uint8 = iota
 	escape          // after ESC
@@ -39,7 +41,8 @@ const (
 	csiParam        // in a CSI's parameters
 	csiInter        // after a CSI's intermediate
 	csiIgnore       // in a CSI no core takes, to its final byte
-	oscString       // in an OSC, kept for a title
+	oscString       // in an OSC, kept to be acted on at its end
+	dcsString       // in a DCS, kept to be answered at its end
 	strIgnore       // in a string no core reads
 	nstates
 )
@@ -59,11 +62,13 @@ const (
 	oscEsc            // it ends at an ESC, which starts a sequence
 	plain             // printable ASCII in ground, which starts a run of it
 	runes             // a byte past ASCII in ground, which starts a rune
+	dcsPut            // a byte of a DCS
+	dcsEsc            // it ends at an ESC
 )
 
-// stringMax bounds an OSC's bytes kept, paramMax a CSI's parameters and
-// paramCap a parameter
-const stringMax, paramMax, paramCap = 4096, 32, 1 << 20
+// stringMax bounds an OSC's bytes kept but OSC 52's, clipMax that one's, dcsMax a
+// DCS's, paramMax a CSI's parameters and paramCap a parameter
+const stringMax, clipMax, dcsMax, paramMax, paramCap = 4096, 1 << 20, 64, 32, 1 << 20
 
 // table holds, for each state and byte, the action the byte takes in the high
 // four bits and the state it leads to in the low four
@@ -75,7 +80,7 @@ var table = func() (t [nstates][256]uint8) {
 	}
 	for s := range nstates {
 		on(s, 0x00, 0xff, none, s)
-		if s != oscString && s != strIgnore {
+		if s != oscString && s != dcsString && s != strIgnore {
 			on(s, 0x00, 0x17, execute, s)
 			on(s, 0x19, 0x19, execute, s)
 			on(s, 0x1c, 0x1f, execute, s)
@@ -91,7 +96,8 @@ var table = func() (t [nstates][256]uint8) {
 	on(escape, 0x30, 0x7e, escDispatch, ground)
 	on(escape, '[', '[', none, csiEntry)
 	on(escape, ']', ']', oscStart, oscString)
-	for _, b := range []int{'P', 'X', '^', '_'} {
+	on(escape, 'P', 'P', oscStart, dcsString)
+	for _, b := range []int{'X', '^', '_'} {
 		on(escape, b, b, none, strIgnore)
 	}
 	on(escInter, 0x20, 0x2f, collect, escInter)
@@ -113,6 +119,8 @@ var table = func() (t [nstates][256]uint8) {
 	on(oscString, 0x20, 0xff, oscPut, oscString)
 	on(oscString, 0x07, 0x07, oscEnd, ground)
 	on(oscString, 0x1b, 0x1b, oscEsc, escape)
+	on(dcsString, 0x20, 0x7e, dcsPut, dcsString)
+	on(dcsString, 0x1b, 0x1b, dcsEsc, escape)
 	return t
 }()
 
@@ -155,15 +163,24 @@ func (v *VT) Feed(p []byte) {
 		case csiDispatch:
 			v.csiDispatch(b)
 		case oscStart:
-			v.osc = v.osc[:0]
+			v.osc, v.long = v.osc[:0], false
 		case oscPut:
-			if len(v.osc) < stringMax {
+			if len(v.osc) < stringMax || len(v.osc) < clipMax && v.clipping() {
 				v.osc = append(v.osc, b)
+			} else {
+				v.long = true
 			}
 		case oscEnd:
-			v.oscEnd()
+			v.oscEnd("\a")
 		case oscEsc:
-			v.oscEnd()
+			v.oscEnd("\x1b\\")
+			v.clearSeq()
+		case dcsPut:
+			if v.osc = append(v.osc, b); len(v.osc) == dcsMax {
+				v.state = strIgnore // no DCS a core answers is so long
+			}
+		case dcsEsc:
+			v.dcsEnd()
 			v.clearSeq()
 		}
 		i++
@@ -330,14 +347,6 @@ func (v *VT) arg(i int, def int) int {
 // parts is how many parameters after parameter i are parts of it
 func (v *VT) parts(i int) int { return bits.TrailingZeros32(^(v.colons >> (i + 1))) }
 
-// oscEnd acts on an OSC string: 0 and 2 set the title
-func (v *VT) oscEnd() {
-	if t := v.osc; len(t) >= 2 && (t[0] == '0' || t[0] == '2') && t[1] == ';' {
-		v.title = append(v.title[:0], t[2:]...)
-		v.titles++
-	}
-}
-
 // Character sets, by what designates them: each maps a byte from a space to a
 // tilde to the rune it shows
 const (
@@ -406,6 +415,12 @@ func (v *VT) csiDispatch(b byte) {
 	case v.marker != 0 && b == 'u':
 		v.keyFlags()
 		return
+	case v.inter == '$' && b == 'p' && (v.marker == 0 || v.marker == '?'):
+		v.reportMode(v.arg(0, 0), v.marker == '?')
+		return
+	case v.marker == '>' && v.inter == 0 && v.arg(0, 0) == 0 && (b == 'c' || b == 'q'):
+		v.identify(b)
+		return
 	case v.marker != 0:
 		return
 	case v.inter == ' ' && b == 'q':
@@ -449,6 +464,8 @@ func (v *VT) csiDispatch(b byte) {
 			v.erase(v.y, 0, v.x+1)
 		case 2:
 			v.eraseRows(0, v.rows-1)
+		case 3:
+			v.eraseHistory()
 		}
 	case 'K':
 		v.wrapNext = false
@@ -488,7 +505,7 @@ func (v *VT) csiDispatch(b byte) {
 		v.repeat(n)
 	case 'c':
 		if v.arg(0, 0) == 0 {
-			v.replies = append(v.replies, "\x1b[?62;22c"...) // a VT220 with color
+			v.reply(len(v.replies), "\x1b[?62;22c") // a VT220 with color
 		}
 	case 'g':
 		switch v.arg(0, 0) {
@@ -506,16 +523,17 @@ func (v *VT) csiDispatch(b byte) {
 	case 'm':
 		v.sgr()
 	case 'n':
-		switch v.arg(0, 0) {
+		switch at := len(v.replies); v.arg(0, 0) {
 		case 5:
-			v.replies = append(v.replies, "\x1b[0n"...)
+			v.reply(at, "\x1b[0n")
 		case 6:
 			y := v.y
 			if v.origin {
 				y -= v.top
 			}
 			v.replies = strconv.AppendInt(append(v.replies, "\x1b["...), int64(y+1), 10)
-			v.replies = append(strconv.AppendInt(append(v.replies, ';'), int64(v.x+1), 10), 'R')
+			v.replies = strconv.AppendInt(append(v.replies, ';'), int64(v.x+1), 10)
+			v.reply(at, "R")
 		}
 	case 'r':
 		if top, bot := n-1, min(v.arg(1, v.rows), v.rows)-1; top < bot {
@@ -548,28 +566,28 @@ func (v *VT) rowAt(n int) int {
 
 func (v *VT) moveTo(x, y int) { v.x, v.y, v.wrapNext = x, y, false }
 
-// mode turns a private mode on or off
-func (v *VT) mode(p int, on bool) {
-	var bit core.Mode
-	switch p {
-	case 1:
-		bit = core.ModeAppCursor
-	case 6:
-		v.origin = on
-		v.moveTo(0, v.within(v.top, 0, on))
-	case 7:
-		v.nowrap, v.wrapNext = !on, false
-	case 25:
-		bit = core.ModeCursorVisible
-	case 47, 1047:
-		v.show(on)
-	case 1048:
+// privateModes is what each private mode a core takes sets, by its number: a
+// bit of core.Mode, or set and on where it is more, which DECRQM reads
+var privateModes = map[int]struct {
+	bit core.Mode
+	set func(v *VT, on bool)
+	on  func(v *VT) bool
+}{
+	1: {bit: core.ModeAppCursor}, 25: {bit: core.ModeCursorVisible}, 1000: {bit: core.ModeMouseClick},
+	1002: {bit: core.ModeMouseDrag}, 1003: {bit: core.ModeMouseMotion}, 1004: {bit: core.ModeFocusReports},
+	1006: {bit: core.ModeMouseSGR}, 2004: {bit: core.ModeBracketedPaste}, 2026: {bit: core.ModeSynchronized},
+	6: {set: func(v *VT, on bool) { v.origin = on; v.moveTo(0, v.within(v.top, 0, on)) },
+		on: func(v *VT) bool { return v.origin }},
+	7:  {set: func(v *VT, on bool) { v.nowrap, v.wrapNext = !on, false }, on: func(v *VT) bool { return !v.nowrap }},
+	47: {set: (*VT).show, on: shown}, 1047: {set: (*VT).show, on: shown},
+	1048: {set: func(v *VT, on bool) {
 		if on {
 			v.save()
 		} else {
 			v.restore()
 		}
-	case 1049:
+	}},
+	1049: {set: func(v *VT, on bool) {
 		if on {
 			v.save()
 			v.show(true)
@@ -577,44 +595,71 @@ func (v *VT) mode(p int, on bool) {
 			v.show(false)
 			v.restore()
 		}
-	case 1000:
-		bit = core.ModeMouseClick
-	case 1002:
-		bit = core.ModeMouseDrag
-	case 1003:
-		bit = core.ModeMouseMotion
-	case 1004:
-		bit = core.ModeFocusReports
-	case 1006:
-		bit = core.ModeMouseSGR
-	case 2004:
-		bit = core.ModeBracketedPaste
-	case 2026:
-		bit = core.ModeSynchronized
-	}
-	if on {
-		v.modes |= bit
-	} else {
-		v.modes &^= bit
+	}, on: shown},
+}
+
+func shown(v *VT) bool { return v.alt == 1 }
+
+// mode turns a private mode on or off
+func (v *VT) mode(p int, on bool) {
+	m, ok := privateModes[p]
+	switch {
+	case !ok:
+	case m.set != nil:
+		m.set(v, on)
+	case on:
+		v.modes |= m.bit
+	default:
+		v.modes &^= m.bit
 	}
 }
 
-// keyFlags pushes (>), pops (<), sets (=) or reports (?) the key protocol's flags
+// reportMode answers DECRQM for mode p, a private one or not: 1 where it is on,
+// 2 off and 0 for one a core does not take
+func (v *VT) reportMode(p int, private bool) {
+	state := 0
+	if m, ok := privateModes[p]; private && ok {
+		switch on := m.on; {
+		case on != nil && on(v), on == nil && m.bit != 0 && v.modes&m.bit != 0:
+			state = 1
+		case on != nil || m.bit != 0:
+			state = 2
+		}
+	} else if !private && p == 4 {
+		state = 2
+		if v.insert {
+			state = 1
+		}
+	}
+	at := len(v.replies)
+	v.replies = append(v.replies, "\x1b["...)
+	if private {
+		v.replies = append(v.replies, '?')
+	}
+	v.replies = strconv.AppendInt(append(strconv.AppendInt(v.replies, int64(p), 10), ';'), int64(state), 10)
+	v.reply(at, "$y")
+}
+
+// keyFlags pushes (>), pops (<), sets (=) or reports (?) the key protocol's
+// flags, on the stack of the screen shown
 func (v *VT) keyFlags() {
-	top := &v.keys[v.depth-1]
+	keys, depth := &v.keys[v.alt], &v.depth[v.alt]
+	top := &keys[*depth-1]
 	switch v.marker {
 	case '?':
-		v.replies = append(strconv.AppendInt(append(v.replies, "\x1b[?"...), int64(*top), 10), 'u')
+		at := len(v.replies)
+		v.replies = strconv.AppendInt(append(v.replies, "\x1b[?"...), int64(*top), 10)
+		v.reply(at, "u")
 	case '>':
-		if v.depth < len(v.keys) {
-			v.keys[v.depth] = uint8(v.arg(0, 0) & 31)
-			v.depth++
+		if *depth < len(keys) {
+			keys[*depth] = uint8(v.arg(0, 0) & 31)
+			*depth++
 		}
 	case '<':
-		if n := v.arg(0, 1); n < v.depth {
-			v.depth -= n
+		if n := v.arg(0, 1); n < *depth {
+			*depth -= n
 		} else {
-			v.keys[0], v.depth = 0, 1
+			keys[0], *depth = 0, 1
 		}
 	case '=':
 		switch flags := uint8(v.arg(0, 0) & 31); v.arg(1, 1) {
@@ -644,13 +689,14 @@ var sgrAttrs = [...]struct{ on, off terminal.Attr }{
 var shapes = [...]terminal.Attr{0, terminal.AttrUnderline, terminal.AttrUnderlineDouble, terminal.AttrUnderlineCurly,
 	terminal.AttrUnderlineDotted, terminal.AttrUnderlineDotted}
 
-// sgr sets the pen from an SGR's parameters
+// sgr sets the pen from an SGR's parameters, and the ink's underline color
 func (v *VT) sgr() {
 	for i := 0; i < max(v.n, 1); i++ {
 		p, parts := int(v.params[i]), v.parts(i)
 		switch {
 		case p == 0:
 			v.pen = core.Cell{Attrs: terminal.AttrFgDefault | terminal.AttrBgDefault}
+			v.ink.Under, v.ink.Kind = color.RGB{}, core.UnderText
 		case p == 4 && parts > 0:
 			v.pen.Attrs = v.pen.Attrs&^(terminal.AttrUnderline|terminal.AttrUnderlineShape) | shapes[min(v.params[i+1], 5)]
 		case p < len(sgrAttrs) && sgrAttrs[p].on|sgrAttrs[p].off != 0:
@@ -663,25 +709,35 @@ func (v *VT) sgr() {
 			v.pen.Fg, v.pen.Attrs = color.RGB{}, v.pen.Attrs&^terminal.AttrFgColor|terminal.AttrFgDefault
 		case p == 49:
 			v.pen.Bg, v.pen.Attrs = color.RGB{}, v.pen.Attrs&^terminal.AttrBgColor|terminal.AttrBgDefault
+		case p == 59:
+			v.ink.Under, v.ink.Kind = color.RGB{}, core.UnderText
 		case p == 38 || p == 48 || p == 58:
 			c, indexed, ok, used := v.color(i+1, parts)
-			if i += used; !ok || p == 58 {
+			if i += used; !ok {
 				continue
 			}
-			if p == 38 {
+			switch {
+			case p == 38:
 				v.pen.Fg, v.pen.Attrs = c, v.pen.Attrs&^terminal.AttrFgColor
 				if indexed {
 					v.pen.Attrs |= terminal.AttrFg256
 				}
-			} else {
+			case p == 48:
 				v.pen.Bg, v.pen.Attrs = c, v.pen.Attrs&^terminal.AttrBgColor
 				if indexed {
 					v.pen.Attrs |= terminal.AttrBg256
 				}
+			case indexed:
+				v.ink.Under, v.ink.Kind = c, core.UnderIndex
+			default:
+				v.ink.Under, v.ink.Kind = c, core.UnderRGB
 			}
 			continue
 		}
 		i += parts
+	}
+	if v.inked || !dry(&v.ink) {
+		v.mix() // what a cell takes moves with the pen only where there is ink
 	}
 }
 

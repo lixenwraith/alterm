@@ -22,6 +22,7 @@ type VT struct {
 	// top to bottom, so a scroll moves numbers and no cells.
 	cells          []core.Cell
 	wraps, changed []bool
+	padded         []bool // the row wrapped at a wide rune that did not fit, its last cell padding
 	stride         int
 	free           []int32
 	screens        [2][]int32 // main, then the alternate while it shows
@@ -32,6 +33,17 @@ type VT struct {
 	hist           []int32     // history's rows, the oldest at start once full
 	start, limit   int
 
+	// The plane beside the pool, nil until a cell first takes an Extra: plane[r]
+	// is pool row r's row of extras plus one, 0 for none, and the links the
+	// extras name, by number, the newest held
+	plane    []int32
+	extras   []core.Extra // the plane's rows, stride each
+	spares   []int32      // its rows no pool row holds
+	links    []link
+	lastLink uint32
+	wet      core.Extra // what a cell written now takes: the ink, its color where the pen underlines
+	inked    bool       // wet is not zero
+
 	cursor
 	saved    [2]cursor // what DECSC keeps, by screen
 	top, bot int       // the scrolling rows, first and last
@@ -40,8 +52,8 @@ type VT struct {
 	nowrap   bool // DECAWM is off: the last column is written over
 	modes    core.Mode
 	last     rune // the last rune printed, REP's
-	keys     [16]uint8
-	depth    int // the key protocol's flags on the stack, the last in force
+	keys     [2][16]uint8
+	depth    [2]int // the key protocol's flags on each screen's stack, the last in force
 	shape    uint8
 	lines    uint64
 	titles   uint32
@@ -50,6 +62,13 @@ type VT struct {
 	scrolled int
 	replies  []byte
 	buf      [64]rune // runes of one column on their way to the screen
+
+	// The colors the program set, as Palette has them, and the selections it put
+	colors  [258]uint32
+	colorsN uint32
+	clip    [core.Selections][]byte
+	clipAt  [core.Selections]uint32
+	copies  uint32
 
 	parser
 }
@@ -60,8 +79,9 @@ type cursor struct {
 	wrapNext bool // the last column is written: the next rune wraps first
 	origin   bool // DECOM: rows count from the top margin, the cursor kept between the margins
 	pen      core.Cell
-	g        [2]uint8 // the character sets G0 and G1 hold
-	gl       uint8    // the one text is read in
+	ink      core.Extra // the link open and the underline's color SGR 58 set
+	g        [2]uint8   // the character sets G0 and G1 hold
+	gl       uint8      // the one text is read in
 }
 
 // New is a screen of cols by rows, at least one each, that keeps up to history
@@ -76,71 +96,291 @@ func New(cols, rows, history int) *VT {
 // empty is a cell of no row: no rune, in the terminal's own colors
 var empty = core.Cell{Attrs: terminal.AttrFgDefault | terminal.AttrBgDefault}
 
-// reset is the state a core starts in and RIS leaves, its rows aside
+// reset is the state a core starts in and RIS leaves, its rows, links and
+// selections aside
 func (v *VT) reset() {
 	v.cursor = cursor{pen: core.Cell{Attrs: terminal.AttrFgDefault | terminal.AttrBgDefault}}
 	v.saved = [2]cursor{v.cursor, v.cursor}
 	v.modes, v.insert, v.nowrap = core.ModeCursorVisible, false, false
 	v.top, v.bot = 0, max(v.rows-1, 0)
-	v.keys, v.depth, v.shape, v.last = [16]uint8{}, 1, 0, 0
+	v.keys, v.depth, v.shape, v.last = [2][16]uint8{}, [2]int{1, 1}, 0, 0
+	if v.colors != [258]uint32{} {
+		v.colors = [258]uint32{}
+		v.colorsN++
+	}
 	v.setTabs()
+	v.mix()
 }
 
-// Resize keeps what fits from the top left, and moves the screen up into history
-// where the cursor's row would fall off it
+// Resize keeps the rows that fit from the top, moving the screen up into
+// history where the cursor's row would fall off it; a new width reflows the
+// main screen and history, and cuts the alternate screen's rows
 func (v *VT) Resize(cols, rows int) {
 	cols, rows = max(cols, 1), max(rows, 1)
 	if cols == v.cols && rows == v.rows {
 		return
 	}
+	old, height := v.cols, v.rows
+	reflowed := cols != old && old > 0
 	if v.y >= rows {
 		v.scrollUp(0, v.rows-1, v.y-rows+1, true)
 		v.y = rows - 1
 	}
-	old := v.cols
-	v.cols, v.rows = cols, rows
 	if cols > v.stride {
 		v.relayout(cols)
 	}
 	for s, scr := range v.screens {
-		if s == 1 && v.alt == 0 {
-			continue // the alternate screen has no rows while the main one shows
+		if s == 1 && v.alt == 0 || s == 0 && reflowed {
+			continue // the alternate screen has no rows while the main one shows; a reflow lays the main one out
 		}
-		v.free = append(v.free, scr[min(rows, len(scr)):]...)
+		for _, r := range scr[min(rows, len(scr)):] {
+			v.release(r)
+		}
 		scr = scr[:min(rows, len(scr))]
-		for _, r := range scr {
-			if row := v.cells[int(r)*v.stride:][:v.stride]; cols < old {
-				fill(row[cols:old], empty)
-				mend(row[:cols], cols, empty)
-			}
-		}
 		for len(scr) < rows {
-			r := v.take()
-			fill(v.cells[int(r)*v.stride:][:v.stride], empty)
-			v.wraps[r] = false
-			scr = append(scr, r)
+			scr = append(scr, v.blankRow())
 		}
 		v.screens[s] = scr
 	}
+	v.rows = rows
+	if reflowed {
+		v.reflow(old, cols, height)
+		if v.alt == 1 {
+			v.cut(v.screens[1], old, cols)
+		}
+	}
+	v.cols = cols
 	v.scr = v.screens[v.alt]
 	v.spare = make([]int32, rows)
 	v.blanks = make([]core.Cell, cols)
 	fill(v.blanks, empty)
 	v.setTabs()
-	v.x, v.wrapNext = min(v.x, cols-1), false
+	if !reflowed || v.alt == 1 {
+		v.x, v.wrapNext = min(v.x, cols-1), false
+	}
 	v.top, v.bot = 0, rows-1
 	for _, r := range v.scr {
 		v.changed[r] = true
 	}
 }
 
-// relayout makes every row stride cells long, the cells past a row's old end empty
+// blankRow is a row of the pool erased empty, no wrap
+func (v *VT) blankRow() int32 {
+	r := v.take()
+	fill(v.cells[int(r)*v.stride:][:v.stride], empty)
+	v.wraps[r] = false
+	return r
+}
+
+// cut cuts the rows of scr from old columns to cols, a pair the cut splits erased
+func (v *VT) cut(scr []int32, old, cols int) {
+	if cols >= old {
+		return
+	}
+	for _, r := range scr {
+		row := v.cells[int(r)*v.stride:][:v.stride]
+		fill(row[cols:old], empty)
+		mend(row[:cols], cols, empty)
+		if v.planed(r) {
+			ext := v.extraRow(r)
+			clear(ext[cols:old])
+			if row[cols-1] == empty { // what mend erased of a pair the cut split
+				ext[cols-1] = core.Extra{}
+			}
+		}
+	}
+}
+
+// reflow lays history and the main screen, height rows of old columns, out
+// anew at v.rows rows of cols: a line's rows that wrap joined and cut again, a
+// wide rune that does not fit at a row's end taken to the next. The screen
+// shows the last rows, or keeps the cursor at its row where what follows it
+// outgrows the screen; every row is numbered past those numbered before.
+func (v *VT) reflow(old, cols, height int) {
+	cur := &v.cursor
+	if v.alt == 1 {
+		cur = &v.saved[0] // what leaving the alternate screen puts back
+	}
+	seq := make([]int32, 0, len(v.hist)+v.rows)
+	for i := range len(v.hist) {
+		seq = append(seq, v.line(i))
+	}
+	seq = append(seq, v.screens[0]...)
+	y := min(cur.y, height-1)
+	f := flow{v: v, seq: seq, old: old, cols: cols, cy: len(v.hist) + y, cx: cur.x}
+	if cur.wrapNext {
+		f.cx = old
+	}
+	f.walk(false)
+	top := f.k - v.rows
+	if f.row < top {
+		top = f.row - min(y, v.rows-1)
+	}
+	top = max(top, 0)
+	f.from, f.to = max(top-v.limit, 0), min(top+v.rows, f.k)
+	f.out = make([]int32, 0, f.to-f.from)
+	f.walk(true)
+	v.hist, v.start = append(v.hist[:0], f.out[:top-f.from]...), 0
+	scr := append(v.screens[0][:0], f.out[top-f.from:]...)
+	for len(scr) < v.rows {
+		scr = append(scr, v.blankRow())
+	}
+	v.screens[0] = scr
+	cur.x, cur.y, cur.wrapNext = f.x, f.row-top, f.pending
+	v.lines += uint64(max(height, v.rows) + len(v.hist))
+	v.scrolled = 0
+}
+
+// flow cuts lines of old columns into rows of cols: it counts the rows and
+// finds the cursor's place, or writes the rows from from to to
+type flow struct {
+	v         *VT
+	seq       []int32 // the rows in order, history's then the screen's
+	old, cols int
+	cy, cx    int // the cursor's row in seq and its column, old for a wrap pending
+	k, col    int // the rows begun, and the cells in the last
+	row, x    int // the cursor's row in the new layout and its column
+	pending   bool
+	from, to  int
+	out       []int32 // the rows written
+	r         int32   // the one being written, -1 for none
+	dst       []core.Cell
+	ext       []core.Extra
+	writing   bool
+	placed    bool
+	padding   bool // the row ends at a wide rune that does not fit
+}
+
+// walk cuts every line of seq into rows: it counts them and finds the cursor's
+// place, or writes the rows from from to to and gives each old row back once
+// it is read
+func (f *flow) walk(write bool) {
+	v := f.v
+	f.k, f.writing = 0, write
+	for i := 0; i < len(f.seq); {
+		last := i
+		for last+1 < len(f.seq) && v.wraps[f.seq[last]] {
+			last++
+		}
+		f.begin()
+		at, cursor := 0, -1
+		for r := i; r <= last; r++ {
+			src, ext := f.content(r, last)
+			n := len(src)
+			if r == f.cy && !write {
+				cursor = at + min(f.cx, n) // past the row's text, the next row's start or the line's end
+			}
+			for x := 0; x < n; {
+				m := min(n-x, f.cols-f.col)
+				if m < n-x && src[x+m-1].Attrs&terminal.AttrWide != 0 {
+					m-- // the pair goes whole to the next row
+				}
+				switch {
+				case m == 0 && f.col == 0: // no row holds a pair at one column
+					x, at = x+2, at+2
+					continue
+				case m == 0:
+					f.padding = true
+					f.end(true)
+					f.begin()
+					continue
+				}
+				if cursor >= at && cursor < at+m {
+					f.row, f.x, f.pending, f.placed = f.k, f.col+cursor-at, false, true
+				}
+				f.put(src[x:x+m], ext, x)
+				f.col, x, at = f.col+m, x+m, at+m
+				if f.col == f.cols && (x < n || r < last) {
+					f.end(true)
+					f.begin()
+				}
+			}
+			if write {
+				v.release(f.seq[r])
+			}
+		}
+		if cursor >= 0 && !f.placed {
+			f.row, f.x, f.pending, f.placed = f.k, f.col, false, true
+			if f.col == f.cols {
+				f.x, f.pending = f.cols-1, true
+			}
+		}
+		f.end(false)
+		i = last + 1
+	}
+}
+
+// content is row r of seq's cells its line holds, last the line's last row:
+// all but a wide rune's padding where the line goes on, and up to its last
+// rune where it ends; and the row's extras, nil where it has none
+func (f *flow) content(r, last int) ([]core.Cell, []core.Extra) {
+	v, p := f.v, f.seq[r]
+	row := v.cells[int(p)*v.stride:][:f.old]
+	n := f.old
+	if r < last {
+		if c := row[n-1]; v.padded[p] && c.Rune == 0 && c.Attrs&terminal.AttrSpacer == 0 {
+			n--
+		}
+	} else {
+		for n > 0 && row[n-1].Rune == 0 && row[n-1].Attrs&terminal.AttrSpacer == 0 {
+			n--
+		}
+	}
+	if v.planed(p) {
+		return row[:n], v.extraRow(p)[:n]
+	}
+	return row[:n], nil
+}
+
+// begin starts the next row of the new layout, a row of the pool where it is
+// written
+func (f *flow) begin() {
+	f.col, f.r, f.dst, f.ext = 0, -1, nil, nil
+	if f.writing && f.k >= f.from && f.k < f.to {
+		f.r = f.v.take()
+		f.dst = f.v.cells[int(f.r)*f.v.stride:][:f.v.stride]
+	}
+}
+
+// put writes cells, those at x of a row whose extras are ext, at the row's end
+func (f *flow) put(cells []core.Cell, ext []core.Extra, x int) {
+	if f.r < 0 {
+		return
+	}
+	copy(f.dst[f.col:], cells)
+	if ext != nil {
+		if f.ext == nil {
+			f.ext = f.v.extraRow(f.r)
+		}
+		copy(f.ext[f.col:], ext[x:x+len(cells)])
+	}
+}
+
+// end ends the row begun, wrapping into the next or not
+func (f *flow) end(wrap bool) {
+	if f.r >= 0 {
+		fill(f.dst[f.col:], empty)
+		f.v.wraps[f.r], f.v.padded[f.r], f.v.changed[f.r] = wrap, f.padding, true
+		f.out = append(f.out, f.r)
+	}
+	f.k, f.padding = f.k+1, false
+}
+
+// relayout makes every row stride cells long, the cells past a row's old end
+// empty, and the plane's rows with them
 func (v *VT) relayout(stride int) {
 	n := len(v.wraps)
 	cells := make([]core.Cell, n*stride)
 	for r := range n {
 		row := cells[r*stride : (r+1)*stride]
 		fill(row[copy(row, v.cells[r*v.stride:(r+1)*v.stride]):], empty)
+	}
+	if k := len(v.extras) / max(v.stride, 1); k > 0 {
+		extras := make([]core.Extra, k*stride)
+		for e := range k {
+			copy(extras[e*stride:], v.extras[e*v.stride:(e+1)*v.stride])
+		}
+		v.extras = extras
 	}
 	v.cells, v.stride = cells, stride
 }
@@ -223,17 +463,29 @@ func (v *VT) Damage(dst []uint64) ([]uint64, int) {
 	return dst, scrolled
 }
 
-// Replies hands over the answers gathered, and forgets them
+// Replies hands over the answers gathered, and forgets them, and the storage
+// of more than a few
 func (v *VT) Replies(dst []byte) []byte {
 	dst = append(dst, v.replies...)
-	v.replies = v.replies[:0]
+	if v.replies = v.replies[:0]; cap(v.replies) > 64<<10 {
+		v.replies = nil
+	}
 	return dst
 }
 
 func (v *VT) State() core.State {
 	return core.State{Cols: int32(v.cols), Rows: int32(v.rows), CursorX: int32(v.x), CursorY: int32(v.y),
 		History: int32(len(v.hist)), Modes: v.modes, Lines: v.lines, Titles: v.titles, Bells: v.bells,
-		Keys: v.keys[v.depth-1], Cursor: v.shape}
+		Colors: v.colorsN, Copies: v.copies, Keys: v.keys[v.alt][v.depth[v.alt]-1], Cursor: v.shape}
 }
 
 func (v *VT) Title(dst []byte) []byte { return append(dst, v.title...) }
+
+func (v *VT) Palette(dst []uint32) []uint32 { return append(dst[:0], v.colors[:]...) }
+
+func (v *VT) Clipboard(dst []byte, sel int) ([]byte, uint32) {
+	if sel < 0 || sel >= core.Selections {
+		return dst, 0
+	}
+	return append(dst, v.clip[sel]...), v.clipAt[sel]
+}

@@ -44,14 +44,25 @@ says.
 ## Updates
 
 - Each client is owed, for each session, the rows changed since its last update
-  and the lines scrolled since. A scroll moves those marks up with the rows, so a
-  row changed and then scrolled is owed where it lies.
-- An update reads the owed rows from the core as it is made. One is in flight a
-  client: the next goes once an `Ack` names it, carrying all that changed
-  meanwhile, so a client that never acknowledges is sent nothing more and costs
-  its marks alone.
+  and the lines scrolled since, and the state where it moved since: a cursor, a
+  mode or a count with no row is an update of no rows. A scroll moves the marks
+  up with the rows, so a row changed and then scrolled is owed where it lies. A
+  session whose program writes nothing owes nothing.
+- An update reads the owed rows from the core as it is made, and the extras of
+  those the core marks as holding any. One is in flight a client: the next goes
+  once an `Ack` names it, carrying all that changed meanwhile, so a client that
+  never acknowledges is sent nothing more and costs its marks alone.
+- A screen is no larger than an update of every row, each cell with its extras,
+  carries in a frame.
 - While the program holds a synchronized update open (mode 2026) the updates
   wait, up to 150 ms.
+
+## Fetches
+
+A `Fetch` is answered from the core under the session's lock, as the reader
+answers a `History`: a link's URI, a selection with the count it was put at,
+or the colors the program set. A link no longer held, and a kind no `Fetch`
+names, are answered with no bytes.
 
 ## Input
 
@@ -65,14 +76,21 @@ alone, and pointer events by `AppendMouse`, in SGR's form with 1006, only as
 
 Linux, 4 vCPUs of a Xeon at 2.1 GHz, `go test -bench`, the median of five runs.
 
-An update's making at 240x66, `BenchmarkUpdate`, no allocation:
+An update's making at 240x66, `BenchmarkUpdate`, no allocation, on 4 vCPUs of
+a Xeon at 2.3 GHz, the v0.6.1 server's test binary, a copy of it as a control
+and this one's, in turn twelve rounds, pinned to one core; benchstat's medians
+in ns, the bytes an update takes, and callgrind's count of instructions:
 
 ```
-change          ns/update   bytes/update
-one row               252          2,975
-every row           8,155        190,175
-a line scrolled       277          2,975
+change          v0.6.1   control   this   bytes/update        instructions
+one row            166       204    204   2,975 -> 2,985      3,271 -> 3,490
+every row        5,851     6,762  6,171   190,175 -> 190,185  56,245 -> 56,584
+a line scrolled    178       191    199   2,975 -> 2,985      3,269 -> 3,484
 ```
+
+The control read 22 % from the binary it copies, and this one reads within it.
+The ten bytes are the state's two counts and the planes' none; the instructions,
+some 220 an update, are the planes asked for and the state kept to owe by.
 
 A session's throughput from its terminal's read to its core, `BenchmarkThroughput`:
 a program writing 16 MiB of text, words of 1 to 9 letters, one in six colored, in
@@ -86,6 +104,18 @@ client                    v0.3.0   v0.4.0
 none                       11.99    44.90
 one acknowledging each     11.18    45.98
 ```
+
+The same with the v0.6.1 server, a copy of it as a control and this one, in
+turn twelve rounds, pinned to three cores, MiB/s:
+
+```
+client                    v0.6.1   control    this
+none                       55.78     56.11   67.30
+one acknowledging each     43.79     48.38   51.79
+```
+
+This one read faster than both, p ≤ 0.007, as it did in a first run; nothing
+in it makes a session faster, so it is read as no slowdown and no gain.
 
 A session's start, from an `Attach` to the update that first shows `/bin/sh`'s
 prompt, the median of four rounds of 60 with the two builds in turn: on FreeBSD

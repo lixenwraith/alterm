@@ -12,7 +12,7 @@ window. The CPU draws; a GPU is used only where one is there already.
 
 ## Status
 
-v0.7.0 is a terminal emulator end to end, its shells behind the server and its
+v0.8.0 is a terminal emulator end to end, its shells behind the server and its
 client nested in a terminal or in the window:
 
 - `core`: the boundary an emulator core is driven through, flat enough for a
@@ -20,7 +20,7 @@ client nested in a terminal or in the window:
 - `core/coretest`: the conformance suite any core passes: cases by tier,
   checked against tmux, the properties any input holds a core to, and a
   terminal program's frames read back cell for cell.
-- `core/vt`: a core in Go, which passes the suite to tier 1.
+- `core/vt`: a core in Go, which passes the suite to tier 2.
 - `wire`: the messages of a client and the server ([doc/wire.md](doc/wire.md)).
 - `pty`: a program on a pseudo-terminal on Linux and FreeBSD, read through Go's
   poller.

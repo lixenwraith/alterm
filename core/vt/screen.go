@@ -39,6 +39,7 @@ func (v *VT) touch(first, last int) {
 // recycle erases row r whole, the cells past the screen's width empty, for a
 // row a scroll brings in
 func (v *VT) recycle(r int32) {
+	v.unplane(r)
 	row := v.cells[int(r)*v.stride:][:v.stride]
 	copy(row, v.blank(0, v.cols))
 	if v.stride > v.cols {
@@ -64,6 +65,11 @@ func (v *VT) grow() {
 	v.cells = slices.Grow(v.cells, (m-n)*v.stride)[:m*v.stride]
 	v.wraps = slices.Grow(v.wraps, m-n)[:m]
 	v.changed = slices.Grow(v.changed, m-n)[:m]
+	v.padded = slices.Grow(v.padded, m-n)[:m]
+	if v.plane != nil {
+		v.plane = slices.Grow(v.plane, m-n)[:m]
+		clear(v.plane[n:])
+	}
 	for r := m - 1; r >= n; r-- {
 		v.free = append(v.free, int32(r))
 	}
@@ -150,8 +156,10 @@ func (v *VT) reverseIndex() {
 }
 
 // wrap takes the cursor to the start of the next row, the row it leaves wrapping
+// with no wide rune's padding
 func (v *VT) wrap() {
-	v.wraps[v.scr[v.y]] = true
+	r := v.scr[v.y]
+	v.wraps[r], v.padded[r] = true, false
 	v.x = 0
 	v.lineFeed()
 }
@@ -205,7 +213,11 @@ func put[T byte | rune](v *VT, x int, p []T) {
 	e := v.erased()
 	mend(row, x, e)
 	mend(row, x+len(p), e)
-	v.changed[v.scr[v.y]] = true
+	r := v.scr[v.y]
+	if v.inked || v.plane != nil {
+		v.paint(r, row, x, len(p))
+	}
+	v.changed[r] = true
 	v.last = rune(p[len(p)-1])
 }
 
@@ -243,7 +255,9 @@ func (v *VT) wide(r rune) {
 		if v.nowrap {
 			return
 		}
+		last, r := v.row(v.y)[v.x], v.scr[v.y]
 		v.wrap()
+		v.padded[r] = last.Rune == 0 && last.Attrs&terminal.AttrSpacer == 0
 	}
 	if v.insert {
 		v.insertCells(v.y, v.x, 2)
@@ -257,6 +271,9 @@ func (v *VT) wide(r rune) {
 	e := v.erased()
 	mend(row, x, e)
 	mend(row, x+2, e)
+	if v.inked || v.plane != nil {
+		v.paint(v.scr[v.y], row, x, 2)
+	}
 	v.changed[v.scr[v.y]] = true
 	v.last = r
 	if x+2 < v.cols {
@@ -321,7 +338,15 @@ func (v *VT) insertCells(y, x, n int) {
 	mend(row, x, e)
 	mend(row, x+n, e)
 	mend(row, v.cols, e)
-	v.changed[v.scr[y]] = true
+	r := v.scr[y]
+	if v.planed(r) {
+		ext := v.extraRow(r)[:v.cols]
+		copy(ext[x+n:], ext[x:])
+		clear(ext[x : x+n])
+		v.unmend(row, ext, x, x+n)
+		v.unmend(row, ext, v.cols, v.cols)
+	}
+	v.changed[r] = true
 }
 
 // deleteCells takes n cells out at column x of row y, moving the rest of the row
@@ -332,7 +357,14 @@ func (v *VT) deleteCells(y, x, n int) {
 	copy(row[x:], row[x+n:])
 	copy(row[v.cols-n:], v.blank(v.cols-n, v.cols))
 	mend(row, x, v.erased())
-	v.changed[v.scr[y]] = true
+	r := v.scr[y]
+	if v.planed(r) {
+		ext := v.extraRow(r)[:v.cols]
+		copy(ext[x:], ext[x+n:])
+		clear(ext[v.cols-n:])
+		v.unmend(row, ext, x, x)
+	}
+	v.changed[r] = true
 }
 
 // erase erases cells from to to of row y, and what it leaves of a pair; a row
@@ -344,6 +376,7 @@ func (v *VT) erase(y, from, to int) {
 	mend(row, from, e)
 	mend(row, to, e)
 	r := v.scr[y]
+	v.unpaint(r, row, from, to)
 	v.changed[r] = true
 	if to == v.cols {
 		v.wraps[r] = false
@@ -391,9 +424,12 @@ func (v *VT) show(alt bool) {
 			scr = append(scr, r)
 		}
 		v.screens[1], v.alt = scr, 1
+		v.keys[1], v.depth[1] = [16]uint8{}, 1
 		v.modes |= core.ModeAltScreen
 	} else {
-		v.free = append(v.free, v.screens[1]...)
+		for _, r := range v.screens[1] {
+			v.release(r)
+		}
 		v.screens[1], v.alt = v.screens[1][:0], 0
 		v.modes &^= core.ModeAltScreen
 	}
@@ -411,6 +447,7 @@ func (v *VT) restore() {
 		c.x, c.y, c.wrapNext = min(c.x, v.cols-1), min(c.y, v.rows-1), false
 	}
 	v.cursor = c
+	v.mix()
 }
 
 // softReset is DECSTR: the modes and the pen as a core starts, the screen and
@@ -422,12 +459,22 @@ func (v *VT) softReset() {
 	v.modes = v.modes&^(core.ModeAppCursor|core.ModeAppKeypad) | core.ModeCursorVisible
 	v.insert, v.nowrap = false, false
 	v.top, v.bot = 0, v.rows-1
+	v.mix()
 }
 
-// fullReset is RIS: the main screen erased and every mode as a core starts;
-// history stays
+// fullReset is RIS: the main screen erased, every mode and the colors the
+// program set as a core starts; history, its links and the selections stay
 func (v *VT) fullReset() {
 	v.show(false)
 	v.reset()
 	v.eraseRows(0, v.rows-1)
+}
+
+// eraseHistory gives every line of history back to the pool, as ED 3 does: the
+// rows keep their numbers
+func (v *VT) eraseHistory() {
+	for _, r := range v.hist {
+		v.release(r)
+	}
+	v.hist, v.start = v.hist[:0], 0
 }

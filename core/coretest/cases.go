@@ -9,14 +9,17 @@ import (
 )
 
 // kase is a program's bytes and what they leave on a screen of cols by rows, 10
-// by 4 where none is named: the rows' text, the cursor's column and row, the
-// answers, and whatever else check reads. apart says why another terminal is
-// not expected to show the same.
+// by 4 where none is named, resized to resize where it names a size and then
+// fed then: the rows' text, the cursor's column and row, the answers, and
+// whatever else check reads. apart says why another terminal is not expected
+// to show the same.
 type kase struct {
 	name       string
 	tier       Tier
 	cols, rows int
 	in         string
+	resize     [2]int
+	then       string
 	screen     []string
 	cursor     [2]int
 	replies    string

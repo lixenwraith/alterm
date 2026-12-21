@@ -162,7 +162,8 @@ func (f *fake) sent(t *testing.T, n int) string {
 }
 
 // client is a test's end of a connection: it keeps each session's screen by
-// Update.Apply, acknowledging each update where acks is set
+// Update.Apply and its extras by ApplyExtras, acknowledging each update where
+// acks is set
 type client struct {
 	t       testing.TB
 	nc      *net.UnixConn
@@ -170,6 +171,7 @@ type client struct {
 	buf     []byte
 	eof     bool
 	screens map[uint32][]core.Cell
+	planes  map[uint32][]core.Extra
 	states  map[uint32]core.State
 }
 
@@ -180,7 +182,8 @@ func dial(t testing.TB, path string, acks bool) *client {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { nc.Close() })
-	c := &client{t: t, nc: nc, acks: acks, screens: make(map[uint32][]core.Cell), states: make(map[uint32]core.State)}
+	c := &client{t: t, nc: nc, acks: acks, screens: make(map[uint32][]core.Cell), planes: make(map[uint32][]core.Extra),
+		states: make(map[uint32]core.State)}
 	c.send(&wire.Hello{})
 	if _, ok := c.next(10 * time.Second).(*wire.Hello); !ok {
 		t.Fatal("the server sent no Hello")
@@ -214,8 +217,9 @@ func (c *client) next(wait time.Duration) wire.Message {
 			case *wire.Update:
 				c.apply(m)
 			case *wire.Rows:
-				m.Cells = make([]core.Cell, m.N()*m.Cols)
+				m.Cells, m.Extras = make([]core.Cell, m.N()*m.Cols), make([]core.Extra, m.N()*m.Cols)
 				m.Copy(m.Cells)
+				m.CopyExtras(m.Extras)
 			}
 			c.buf = append(c.buf[:0], rest...)
 			return m
@@ -235,9 +239,10 @@ func (c *client) next(wait time.Duration) wire.Message {
 
 func (c *client) apply(u *wire.Update) {
 	if n := int(u.State.Cols) * int(u.State.Rows); len(c.screens[u.Session]) != n {
-		c.screens[u.Session] = make([]core.Cell, n)
+		c.screens[u.Session], c.planes[u.Session] = make([]core.Cell, n), make([]core.Extra, n)
 	}
 	u.Apply(c.screens[u.Session])
+	u.ApplyExtras(c.planes[u.Session])
 	c.states[u.Session] = u.State
 	if c.acks {
 		c.send(&wire.Ack{Session: u.Session, Seq: u.Seq})
@@ -580,6 +585,72 @@ func TestASynchronizedUpdateHoldsTheUpdates(t *testing.T) {
 	}
 }
 
+// An idle session sends nothing: once a client has drawn what it was sent, a
+// program that writes nothing more has it sent nothing more
+func TestAnIdleSessionSendsNothing(t *testing.T) {
+	start, programs := fakes(1)
+	path := serve(t, config.Default(), start)
+	a := dial(t, path, true)
+	id := a.attach(0, 20, 5)
+	f := <-programs
+	f.write("ready")
+	a.shows(id, "ready")
+	if m := a.next(300 * time.Millisecond); m != nil {
+		t.Errorf("an idle session sent %T", m)
+	}
+}
+
+// A state that moves with no row is sent: a cursor moved back and a mode set
+// reach a client in an update of no rows
+func TestAStateAloneIsSent(t *testing.T) {
+	start, programs := fakes(1)
+	path := serve(t, config.Default(), start)
+	a := dial(t, path, true)
+	id := a.attach(0, 20, 5)
+	f := <-programs
+	f.write("abc")
+	a.shows(id, "abc")
+	f.write("\b\x1b[?1h")
+	if u := a.update(); u.State.CursorX != 2 || u.State.Modes&core.ModeAppCursor == 0 ||
+		slices.ContainsFunc(u.Dirty, func(w uint64) bool { return w != 0 }) {
+		t.Errorf("a backspace and a mode set are sent as %+v, rows %b", u.State, u.Dirty)
+	}
+}
+
+// What a program sets beside its cells is fetched: a link its cells name, on
+// the screen and in history's rows, a selection it put and the colors it set
+func TestWhatAProgramSetsIsFetched(t *testing.T) {
+	start, programs := fakes(1)
+	path := serve(t, config.Default(), start)
+	a := dial(t, path, true)
+	id := a.attach(0, 20, 3)
+	f := <-programs
+	f.write("\x1b]8;;https://example.org/\x1b\\link\x1b]8;;\x1b\\\r\n\x1b]52;c;aGVsbG8=\a\x1b]52;p;d29ybGQ=\a\x1b]4;1;#102030\a")
+	a.shows(id, "link")
+	fetched := func(kind uint8, n uint32) *wire.Fetched {
+		a.send(&wire.Fetch{Session: id, Kind: kind, N: n})
+		return a.until("a fetch's answer", func(m wire.Message) bool { _, ok := m.(*wire.Fetched); return ok }).(*wire.Fetched)
+	}
+	n := a.planes[id][0].Link
+	if l := fetched(wire.FetchLink, n); n == 0 || l.Data != "https://example.org/" {
+		t.Errorf("the cell at 0, 0 is of link %d, fetched as %+v", n, l)
+	}
+	s, p, st := fetched(wire.FetchSelection, core.SelClipboard), fetched(wire.FetchSelection, core.SelPrimary), a.states[id]
+	if s.Data != "hello" || s.Set != 1 || p.Data != "world" || p.Set != 2 || st.Copies != 2 {
+		t.Errorf("the selections are fetched as %+v and %+v, the state having set %d", s, p, st.Copies)
+	}
+	if c, st := fetched(wire.FetchColors, 0), a.states[id]; len(c.Data) != 258*4 || c.Set != 1 || st.Colors != 1 ||
+		binary.LittleEndian.Uint32([]byte(c.Data[4:])) != 1<<24|0x102030 {
+		t.Errorf("the colors are fetched as %d bytes, set %d times, the state having %d", len(c.Data), c.Set, st.Colors)
+	}
+	f.write("\r\n\r\n\r\n")
+	a.send(&wire.History{Session: id, Row: -2, N: 1})
+	r := a.until("rows", func(m wire.Message) bool { _, ok := m.(*wire.Rows); return ok }).(*wire.Rows)
+	if r.N() != 1 || r.Cells[0].Rune != 'l' || r.Extras[0].Link != n || r.Extras[4].Link != 0 {
+		t.Errorf("history's line -2 is %d rows, %+v with extras %+v", r.N(), r.Cells, r.Extras)
+	}
+}
+
 // A client that detaches is sent nothing more, and the session goes on
 func TestADetachedSessionGoesOn(t *testing.T) {
 	start, programs := fakes(1)
@@ -638,7 +709,9 @@ func FuzzAnyBytesFromAClient(f *testing.F) {
 	f.Add(frames(&wire.Hello{}, &wire.Attach{Cols: 20, Rows: 5}, in(terminal.Event{Type: terminal.EventKey, Key: terminal.KeyUp}),
 		in(terminal.Event{Type: terminal.EventPaste, Text: "ls\n"}), in(terminal.Event{Type: terminal.EventMouse, MouseBtn: terminal.MouseBtnLeft}),
 		in(terminal.Event{Type: terminal.EventFocus}), &wire.Resize{Session: 1, Cols: 30, Rows: 9}, &wire.Ack{Session: 1, Seq: 1},
-		&wire.History{Session: 1, Row: -3, N: 9}, &wire.List{}, &wire.Attach{Session: 1, Cols: 3, Rows: 3}, &wire.Detach{Session: 1}, &wire.Kill{Session: 1}))
+		&wire.History{Session: 1, Row: -3, N: 9}, &wire.List{}, &wire.Fetch{Session: 1, Kind: wire.FetchLink, N: 1},
+		&wire.Fetch{Session: 1, Kind: wire.FetchSelection, N: 9}, &wire.Fetch{Session: 1, Kind: wire.FetchColors},
+		&wire.Fetch{Session: 1, Kind: 200}, &wire.Attach{Session: 1, Cols: 3, Rows: 3}, &wire.Detach{Session: 1}, &wire.Kill{Session: 1}))
 	f.Add(frames(&wire.Hello{}, &wire.Attach{Cols: 1 << 15, Rows: 1 << 15, Argv: []string{"x"}}, &wire.History{Session: 1, Row: -1 << 30, N: 1 << 15}))
 	f.Add(frames(&wire.Hello{}, &wire.Attach{Cols: 9, Rows: 3}, in(terminal.Event{Type: terminal.EventPaste, Text: strings.Repeat("y", 3*readSize/2)}), &wire.List{}))
 	f.Add(frames(&wire.Hello{}, &wire.Attached{}, &wire.Hello{}))

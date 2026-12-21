@@ -7,6 +7,7 @@ package coretest
 
 import (
 	"fmt"
+	"math/bits"
 	"math/rand/v2"
 	"slices"
 	"strings"
@@ -45,6 +46,10 @@ func Run(t *testing.T, tier Tier, new New) {
 		t.Run(c.name, func(t *testing.T) {
 			k := new(cols, rows, 8)
 			k.Feed([]byte(c.in))
+			if c.resize[0] > 0 {
+				k.Resize(c.resize[0], c.resize[1])
+				k.Feed([]byte(c.then))
+			}
 			if got := screen(k); !equalRows(got, c.screen) {
 				t.Errorf("%q leaves the screen\n%s\nwant\n%s", c.in, show(got), show(c.screen))
 			}
@@ -57,18 +62,19 @@ func Run(t *testing.T, tier Tier, new New) {
 				t.Errorf("%q is answered %q, want %q", c.in, got, c.replies)
 			}
 			for cut := range len(c.in) + 1 {
-				Check(t, new, []byte(c.in), cut)
+				Check(t, tier, new, []byte(c.in), cut)
 			}
 		})
 	}
 	t.Run("a terminal program's frames", func(t *testing.T) { frames(t, new) })
 }
 
-// Check holds a core to what any bytes must leave, for a core's own fuzz target:
-// the same screen, history, state and answers however the bytes are cut; rows
-// not reported changed unchanged, and nothing reported twice; a cursor on the
-// screen; answers no longer than what asked for them; and any size taken after
-func Check(t testing.TB, new New, in []byte, cut int) {
+// Check holds a core of tier to what any bytes must leave, for a core's own
+// fuzz target: the same screen, history, extras, state and answers however the
+// bytes are cut; rows not reported changed unchanged, and nothing reported
+// twice; a cursor on the screen; answers bounded; a row that holds an extra
+// marked so; and any size taken after, as the resizes the contract says
+func Check(t testing.TB, tier Tier, new New, in []byte, cut int) {
 	t.Helper()
 	const cols, rows, history = 12, 5, 4
 	cut = max(min(cut, len(in)), 0)
@@ -100,60 +106,202 @@ func Check(t testing.TB, new New, in []byte, cut int) {
 		t.Fatalf("%q leaves %d lines of history of %d sent, kept to %d", in, st.History, st.Lines, history)
 	case scrolled < 0 || uint64(scrolled) > st.Lines-before.state.Lines:
 		t.Fatalf("%q scrolled %d lines and sent %d to history", in, scrolled, st.Lines-before.state.Lines)
-	case len(a.replies) > 8*len(in):
+	case len(a.replies) > 16*len(in):
 		t.Fatalf("%d bytes are answered with %d", len(in), len(a.replies))
 	}
 	for y := range rows {
 		if dirty[y>>6]>>(y&63)&1 != 0 {
 			continue
 		}
-		if from := y + scrolled; from >= rows || !slices.Equal(a.cells[y*cols:(y+1)*cols], before.cells[from*cols:(from+1)*cols]) {
+		if from := y + scrolled; from >= rows || !slices.Equal(a.cells[y*cols:(y+1)*cols], before.cells[from*cols:(from+1)*cols]) ||
+			!slices.Equal(a.extras[y*cols:(y+1)*cols], before.extras[from*cols:(from+1)*cols]) {
 			t.Fatalf("%q changed row %d, scrolled %d, and reports it unchanged", in, y, scrolled)
 		}
 	}
+	a.sound(t, in)
 	for _, size := range [][2]int{{cols/2 + 1, rows + 2}, {1, 1}, {cols + 9, rows - 1}} {
+		was := snap(whole)
 		whole.Resize(size[0], size[1])
 		st := whole.State()
 		if int(st.Cols) != size[0] || int(st.Rows) != size[1] || st.CursorX < 0 || int(st.CursorX) >= size[0] ||
-			st.CursorY < 0 || int(st.CursorY) >= size[1] {
-			t.Fatalf("%q then a resize to %v leaves %d by %d, the cursor at %d, %d", in, size, st.Cols, st.Rows, st.CursorX, st.CursorY)
+			st.CursorY < 0 || int(st.CursorY) >= size[1] || st.History > history {
+			t.Fatalf("%q then a resize to %v leaves %d by %d, the cursor at %d, %d, %d lines of history", in, size,
+				st.Cols, st.Rows, st.CursorX, st.CursorY, st.History)
 		}
-		whole.Rows(make([]core.Cell, size[0]*(size[1]+int(st.History))), -int(st.History), size[1]+int(st.History))
-		if d, _ := whole.Damage(nil); len(d) != (size[1]+63)>>6 {
-			t.Fatalf("%q then a resize to %v reports %d words of changed rows", in, size, len(d))
+		if d, _ := whole.Damage(nil); len(d) != (size[1]+63)>>6 || ones(d) != size[1] {
+			t.Fatalf("%q then a resize to %v reports rows %b changed, want every one", in, size, d)
+		}
+		now := snap(whole)
+		now.sound(t, in)
+		if tier >= Tier2 {
+			reflows(t, in, was, now)
 		}
 	}
 }
 
-// snapshot is what a core holds: its screen's cells and then its history's, the
-// rows that wrap, its state, title and answers
+// ones counts the bits set in m
+func ones(m []uint64) (n int) {
+	for _, w := range m {
+		n += bits.OnesCount64(w)
+	}
+	return n
+}
+
+// sound holds a snapshot to what any core's rows hold: every pair whole, no
+// extra in an erased cell, and a row that holds an extra marked as one that may
+func (s snapshot) sound(t testing.TB, in []byte) {
+	t.Helper()
+	cols, n := int(s.state.Cols), len(s.cells)/int(s.state.Cols)
+	for i, c := range s.cells {
+		wide, spacer := c.Attrs&terminal.AttrWide != 0, c.Attrs&terminal.AttrSpacer != 0
+		if wide && (i%cols == cols-1 || s.cells[i+1].Attrs&terminal.AttrSpacer == 0) ||
+			spacer && (i%cols == 0 || s.cells[i-1].Attrs&terminal.AttrWide == 0) {
+			t.Fatalf("%q leaves at %d columns the cell at %d of row %d half a pair: %+v", in, cols, i%cols, s.row(i/cols), c)
+		}
+		if c.Rune == 0 && !spacer && s.extras[i] != (core.Extra{}) {
+			t.Fatalf("%q leaves at %d columns the erased cell at %d of row %d holding %+v", in, cols, i%cols, s.row(i/cols), s.extras[i])
+		}
+	}
+	for y := range n {
+		held := slices.ContainsFunc(s.extras[y*cols:(y+1)*cols], func(e core.Extra) bool { return e != core.Extra{} })
+		if held && s.planes[y>>6]>>(y&63)&1 == 0 {
+			t.Fatalf("%q leaves row %d holding an extra, marked as one that holds none", in, s.row(y))
+		}
+	}
+}
+
+// reflows holds a resize that changes the width to the contract's reflow: the
+// runes written in the main screen and history kept, but those of lines history
+// no longer holds or that follow the cursor's row off the screen, and a pair no
+// column holds;
+// the cursor on what it stood on before its line's end; every row numbered anew
+func reflows(t testing.TB, in []byte, was, now snapshot) {
+	t.Helper()
+	if was.state.Cols == now.state.Cols || (was.state.Modes|now.state.Modes)&core.ModeAltScreen != 0 {
+		return
+	}
+	old, kept := was.lines(), strings.TrimRight(now.lines(), "\n")
+	if now.state.Cols < 2 { // no row holds a pair
+		old = strings.Map(func(r rune) rune {
+			if terminal.RuneWidth(r) == 2 {
+				return -1
+			}
+			return r
+		}, old)
+	}
+	if !strings.Contains(old, kept) {
+		t.Fatalf("%q at %d columns reads\n%s\nand at %d\n%s", in, was.state.Cols, old, now.state.Cols, kept)
+	}
+	if now.state.Lines-uint64(now.state.History) < was.state.Lines+uint64(was.state.Rows) {
+		t.Fatalf("%q at %d columns numbers its rows from %d, at %d from %d with %d of history", in, was.state.Cols,
+			was.state.Lines, now.state.Cols, now.state.Lines, now.state.History)
+	}
+	if c, ok := was.under(); ok && (now.state.Cols >= 2 || c.Attrs&(terminal.AttrWide|terminal.AttrSpacer) == 0) {
+		if got, _ := now.under(); got.Rune != c.Rune || got.Attrs&terminal.AttrSpacer != c.Attrs&terminal.AttrSpacer {
+			t.Fatalf("%q leaves the cursor at %d columns on %+v, and at %d on %+v", in, was.state.Cols, c, now.state.Cols, got)
+		}
+	}
+}
+
+// snapshot is what a core holds: its screen's cells and then its history's,
+// their extras, the rows that wrap and those that may hold an extra, its state,
+// title, answers, colors, selections and the links its cells name
 type snapshot struct {
-	cells   []core.Cell
-	wraps   []uint64
-	state   core.State
-	title   string
-	replies string
+	cells          []core.Cell
+	extras         []core.Extra
+	wraps, planes  []uint64
+	state          core.State
+	title, replies string
+	palette        []uint32
+	selections     string
+	links          string
 }
 
 func snap(k core.Core) snapshot {
 	st := k.State()
 	cols, rows, hist := int(st.Cols), int(st.Rows), int(st.History)
-	s := snapshot{cells: make([]core.Cell, (rows+hist)*cols), state: st, title: string(k.Title(nil)), replies: string(k.Replies(nil))}
+	s := snapshot{cells: make([]core.Cell, (rows+hist)*cols), extras: make([]core.Extra, (rows+hist)*cols), state: st,
+		title: string(k.Title(nil)), replies: string(k.Replies(nil)), palette: k.Palette(nil)}
 	k.Rows(s.cells, 0, rows)
 	k.Rows(s.cells[rows*cols:], -hist, hist)
+	k.Extras(s.extras, 0, rows)
+	k.Extras(s.extras[rows*cols:], -hist, hist)
 	s.wraps = k.Wraps(nil, -hist, rows+hist)
+	shown, held := k.Planes(nil, 0, rows), k.Planes(nil, -hist, hist)
+	s.planes = make([]uint64, (rows+hist+63)>>6) // the screen's marks, then history's, as the cells lie
+	for y := range rows + hist {
+		m, i := shown, y
+		if y >= rows {
+			m, i = held, y-rows
+		}
+		s.planes[y>>6] |= m[i>>6] >> (i & 63) & 1 << (y & 63)
+	}
+	for sel := range core.Selections {
+		text, at := k.Clipboard(nil, sel)
+		s.selections += fmt.Sprintf("%d: %q at %d; ", sel, text, at)
+	}
+	seen := map[uint32]bool{}
+	for _, e := range s.extras {
+		if e.Link != 0 && !seen[e.Link] {
+			seen[e.Link] = true
+			s.links += fmt.Sprintf("%d: %q; ", e.Link, k.Link(nil, e.Link))
+		}
+	}
 	return s
 }
 
+// row is the row of the core cells' row i is: the screen's from 0, then history's
+func (s snapshot) row(i int) int {
+	if rows := int(s.state.Rows); i >= rows {
+		return i - rows - int(s.state.History)
+	}
+	return i
+}
+
+// lines is history's lines and the screen's as the runes written in them, a
+// line of the string to a line: rows that wrap joined, and no erased cell,
+// which a reflow may keep or, as a wide rune's padding, drop
+func (s snapshot) lines() string {
+	cols, rows, hist := int(s.state.Cols), int(s.state.Rows), int(s.state.History)
+	ordered := append(slices.Clone(s.cells[rows*cols:]), s.cells[:rows*cols]...)
+	var b strings.Builder
+	for y := range hist + rows {
+		for _, c := range ordered[y*cols : (y+1)*cols] {
+			if c.Rune != 0 {
+				b.WriteRune(c.Rune)
+			}
+		}
+		if s.wraps[y>>6]>>(y&63)&1 == 0 || y+1 == hist+rows {
+			b.WriteByte('\n')
+		}
+	}
+	return b.String()
+}
+
+// under is the cell under the cursor where it stands before its line's end, and
+// not in the last column, where a wrap pending is not told from none
+func (s snapshot) under() (core.Cell, bool) {
+	cols, x, y := int(s.state.Cols), int(s.state.CursorX), int(s.state.CursorY)
+	row := s.cells[y*cols : (y+1)*cols]
+	n := cols
+	for n > 0 && row[n-1].Rune == 0 && row[n-1].Attrs&terminal.AttrSpacer == 0 {
+		n--
+	}
+	hist := int(s.state.History)
+	wraps := s.wraps[(hist+y)>>6]>>((hist+y)&63)&1 != 0 && y+1 < int(s.state.Rows)
+	return row[x], x < cols-1 && (x < n || wraps)
+}
+
 func (s snapshot) equal(o snapshot) bool {
-	return s.state == o.state && s.title == o.title && s.replies == o.replies &&
-		slices.Equal(s.cells, o.cells) && slices.Equal(s.wraps, o.wraps)
+	return s.state == o.state && s.title == o.title && s.replies == o.replies && s.selections == o.selections &&
+		s.links == o.links && slices.Equal(s.cells, o.cells) && slices.Equal(s.extras, o.extras) &&
+		slices.Equal(s.wraps, o.wraps) && slices.Equal(s.planes, o.planes) && slices.Equal(s.palette, o.palette)
 }
 
 func (s snapshot) String() string {
 	cols := int(s.state.Cols)
-	return fmt.Sprintf("%s\nstate %+v, title %q, answers %q, wraps %b", show(text(s.cells[:int(s.state.Rows)*cols], cols)),
-		s.state, s.title, s.replies, s.wraps)
+	return fmt.Sprintf("%s\nstate %+v, title %q, answers %q, wraps %b, planes %b, links %s, selections %s",
+		show(text(s.cells[:int(s.state.Rows)*cols], cols)), s.state, s.title, s.replies, s.wraps, s.planes, s.links, s.selections)
 }
 
 // screen is a core's screen as rows of text, the blanks after each row's last

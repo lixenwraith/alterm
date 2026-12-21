@@ -47,7 +47,7 @@ func BenchmarkUpdate(b *testing.B) {
 	} {
 		b.Run(c.name, func(b *testing.B) {
 			ss := &session{core: vt.New(240, 66, 1000)}
-			ss.u.Row = ss.rowAt
+			ss.u.Row, ss.u.Extra = ss.rowAt, ss.extraAt
 			ss.core.Feed(text(240 * 66))
 			ss.collect()
 			v := &view{ss: ss, dirty: make([]uint64, 2)}
