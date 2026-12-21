@@ -11,6 +11,7 @@ import (
 
 	"github.com/lixenwraith/alterm/client"
 	"github.com/lixenwraith/alterm/config"
+	"github.com/lixenwraith/alterm/server"
 	"github.com/lixenwraith/terminal"
 	"golang.org/x/term"
 )
@@ -25,9 +26,15 @@ var (
 func main() {
 	window := flag.Bool("window", false, "open a window")
 	nested := flag.Bool("nested", false, "draw in the terminal alterm was started from")
+	serve := flag.Bool("server", false, "be the server: a client starts one where none runs")
 	flag.Parse()
 	cfg := config.Default()
 	switch {
+	case *serve:
+		if err := server.Run(cfg); err != nil {
+			fail(err)
+		}
+		return
 	case *window && *nested:
 		fail(errors.New("-window and -nested are one or the other"))
 	case *window:
