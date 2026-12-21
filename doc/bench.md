@@ -77,7 +77,7 @@ bare metal.
 ## Measured
 
 On Linux, 4 vCPUs of a Xeon at 2.1 GHz in a cloud VM; go1.27.5 with
-`GOEXPERIMENT=simd`, as `make release` builds; v0.5.0's packages and tmux 3.4.
+`GOEXPERIMENT=simd`, as `make release` builds; this version, and tmux 3.4.
 Every process pinned to a core of its own (the screen 0, the program 1, the
 server 2, the client 3), the rows in turn six rounds, each round one row later;
 medians of the six. A frame's figure is `-` where the row sends none:
@@ -85,52 +85,54 @@ medians of the six. A frame's figure is `-` where the row sends none:
 ```
                                                               CPU, % of a core
                MB/s in    out frames/s  B/read  program  server its sys client
-plain  pty        76.5   77.2        -   1,445     98.6
-       alterm     90.6   2.40      256   2,944     91.4    76.0    27.5    6.2
-       control    94.4   2.37      254   2,891     90.3    76.1    30.5    6.5
-       tmux       7.37   7.71        -   4,089     14.9    98.6     6.3    0.0
-styled pty        72.7   73.2        -   1,722     98.2
-       alterm     82.9   2.23      197   2,933     89.9    84.1    24.4    5.1
-       control    79.5   1.86      166   3,531     87.1    86.8    23.0    5.0
-       tmux       7.22   7.83        -   4,090     14.5    98.7     5.6    0.0
-scroll pty        15.0   16.9        -     100     98.8
-       alterm     20.1   0.25      360     403     98.1    65.6    20.7    5.9
-       control    19.9   0.27      389     422     98.0    64.8    21.1    6.4
-       tmux       6.75   1.60        -   3,878     62.2    98.9     6.6    0.0
-frames pty         159    159      322   7,884     45.1
-       alterm      128   27.0     59.6   6,296     38.8    94.6    50.8    9.0
-       control     129   26.4     59.0   6,284     39.5    93.9    56.0    9.7
-       tmux       14.0   14.7        -   4,091      5.6    98.7     9.3    0.0
+plain  pty        79.1   79.8        -   1,508     97.5
+       alterm      100   3.08      328   2,537     92.3    68.7    31.7    6.4
+       control    96.7   3.20      341   2,661     91.7    70.6    29.2    7.8
+       tmux       7.91   8.27        -   4,090     15.6    99.1     6.3    0.0
+styled pty        75.6   76.1        -   1,615     97.9
+       alterm     88.4   1.84      164   3,165     87.7    85.8    24.2    4.7
+       control    92.7   2.22      198   3,019     90.4    86.0    23.0    4.6
+       tmux       7.69   8.34        -   4,090     14.1    99.2     5.8    0.0
+scroll pty        15.6   17.5        -      98     99.2
+       alterm     21.5   0.27      386     423     98.0    65.1    20.6    5.5
+       control    20.6   0.28      404     421     98.0    65.2    21.8    6.1
+       tmux       7.96   1.88        -   3,957     63.3    99.3     7.0    0.0
+frames pty         148    148      301   8,404     44.2
+       alterm      125   26.3     57.4   6,223     37.4    93.7    47.1    8.5
+       control     139   25.8     58.6   6,670     39.0    95.8    53.8    8.1
+       tmux       14.9   15.7        -   4,092      5.6    98.7     9.9    0.0
 ```
 
-The control's median is 1.0 to 4.2 % from alterm's in MB/s in, up to 16 % in
-frames a second and 20 % in bytes a read (`styled`), up to 11 % in the server's
-system time: a difference within those is none.
+The control's median is 3.3 to 4.9 % from alterm's in MB/s in on text and 11 %
+on `frames`, up to 21 % in frames a second (`styled`), 7 % in bytes a read and
+14 % in the server's system time: a difference within those is none. A run of
+v0.5.0's packages an hour before read alterm's text at 79 to 94 MB/s: runs
+apart differ by more than rows in turn.
 
 A key to the screen, in milliseconds:
 
 ```
           p50    p90    p99    max
-pty      0.21   0.34   0.74   1.52
-alterm   0.84   1.05   2.68   3.54
-control  0.81   1.04   2.85   3.05
-tmux     0.51   0.70   2.19   2.77
+pty      0.27   0.38   1.03   1.89
+alterm   0.74   0.99   2.48   2.77
+control  0.74   0.93   2.06   2.72
+tmux     0.48   0.64   1.35   2.60
 ```
 
-The control's median is 1.7 to 6.3 % from alterm's but for the most, 14 %.
+The control's median is within 6 % of alterm's but for the 99th percentile,
+17 %.
 
 Idle, over 20 s each round: neither alterm's server nor its client woke once,
 nor the control's, nor spent a tick of `/proc`'s 10 ms (500 µs a second);
-tmux's server woke twice, for its status line, and spent a tick in two rounds
-of six; its client never woke.
+tmux's server woke twice, for its status line, and its client never.
 
-- alterm takes text at the speed of the terminal it reads: 83 to 91 MB/s, 11
-  to 12 times tmux's, whose server is a whole core on every workload, as it
+- alterm takes text at the speed of the terminal it reads: 88 to 100 MB/s, 11
+  to 13 times tmux's, whose server is a whole core on every workload, as it
   writes every line it is sent on to the screen. The program alone runs slower
   than under alterm's server: a reader that takes the terminal's bytes as they
-  come, the screen here, gets 1.4 to 1.7 KB of text a read and wakes its writer
+  come, the screen here, gets 1.5 to 1.6 KB of text a read and wakes its writer
   the more often.
-- A key reaches the screen 0.6 ms later than on the terminal alone, 0.3 ms
+- A key reaches the screen 0.5 ms later than on the terminal alone, 0.3 ms
   later than through tmux, whose server writes to the outer terminal itself:
   alterm's goes client, server, program, server, client.
 
@@ -142,24 +144,24 @@ workload (`-profile`), as shares of each process's samples:
 - The program writes every workload in `write(2)` alone: the line discipline
   turning each LF into CR LF and waking the reader. It holds a core on text
   (98 %), so no reader of a pseudo-terminal takes text faster here, and on
-  short lines it caps every row at 15 to 20 MB/s.
-- The server's read of the program's terminal, a system call a read: 22 % of
-  its samples on `styled`, 34 % on `plain`, 32 % on `scroll`, 56 % on `frames`,
-  which come raw, 6.3 KB a read. There the server is the bound, at 95 % of its
-  core and half of it in the kernel, and alterm takes frames at 128 MB/s to the
-  program's 159 alone.
-- The core's `Feed`: 64 % on `plain` (`put`, writing cells, 42 %), 77 % on
-  `styled`, 44 % on `frames` (SGR's parameters, `param`, 13 %), 63 % on
+  short lines it caps every row at 16 to 22 MB/s.
+- The server's read of the program's terminal, a system call a read: 24 % of
+  its samples on `styled`, 32 % on `plain`, 26 % on `scroll`, 55 % on `frames`,
+  which come raw, 6.2 KB a read. There the server is the bound, at 94 % of its
+  core and half of it in the kernel, and alterm takes frames at 125 MB/s to the
+  program's 148 alone.
+- The core's `Feed`: 65 % on `plain` (`put`, writing cells, 41 %), 75 % on
+  `styled`, 45 % on `frames` (SGR's parameters, `param`, 14 %), 70 % on
   `scroll`, where a line feed's moving of the screen's row numbers and the row
-  it erases (`scrollUp`, `recycle`) are 47 %. The session's collection, its
-  updates and the socket are under 5 %; the client 4 to 11 % of a core, half
-  of it in its reads and writes.
+  it erases (`scrollUp` with `recycle`) are 40 %. The session's collection, its
+  updates and the socket are 3 % or less; the client 4 to 9 % of a core, a third
+  to two thirds of it in its reads and writes.
 
 The session that took 45 MB/s from its terminal to its core over a core of 130
 to 370 (`BenchmarkThroughput`, [server.md](server.md)) is a server whose time
 goes to `Feed` and its terminal's reads, behind a writer that holds a core
-itself: the core parses `styled` at 130 MB/s in the session, 64 % of a core for
-83 MB/s. That benchmark runs unpinned, `cat`, the server and the test sharing
-four cores, and here took 42 to 63 MB/s. Unpinned (`-cpus ''`), three rounds of
-`styled`: the program alone 97 MB/s; alterm 68 MB/s, its server at 96 % of a
-core and its client drawing 623 frames a second for 197 pinned.
+itself: the core parses `styled` at about 140 MB/s in the session, 64 % of a
+core for 88 MB/s. That benchmark runs unpinned, `cat`, the server and the test
+sharing four cores, and here took 42 to 63 MB/s. Unpinned (`-cpus ''`), three
+rounds of `styled`: the program alone 82 MB/s; alterm 62 MB/s, its server at 93
+% of a core and its client drawing 664 frames a second for 164 pinned.
