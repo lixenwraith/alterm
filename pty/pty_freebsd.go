@@ -27,11 +27,29 @@ func open() (master, slave *os.File, err error) {
 	if err == nil {
 		s, err = unix.Open("/dev/"+name, unix.O_RDWR|unix.O_NOCTTY|unix.O_CLOEXEC, 0)
 	}
+	if err == nil {
+		err = fast(s)
+	}
 	if err != nil {
 		unix.Close(m)
+		if s > 0 {
+			unix.Close(s)
+		}
 		return nil, nil, err
 	}
 	return os.NewFile(uintptr(m), "/dev/ptmx"), os.NewFile(uintptr(s), "/dev/"+name), nil
+}
+
+// fast gives the terminal Linux's speed, 38400 baud, for its 9600: its output
+// queue holds what two seconds send at its speed, and a master reads it 4 KiB
+// at a time where it read 1.4
+func fast(fd int) error {
+	t, err := unix.IoctlGetTermios(fd, unix.TIOCGETA)
+	if err != nil {
+		return err
+	}
+	t.Ispeed, t.Ospeed = 38400, 38400
+	return unix.IoctlSetTermios(fd, unix.TIOCSETA, t)
 }
 
 // devName is the name under /dev of the device fd is open on, as fdevname(3)
