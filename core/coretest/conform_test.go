@@ -62,7 +62,7 @@ sys.exit(main())
 // program writes is fed to it and its answers written back. What a suite asks
 // to read the screen, its size (CSI 18 t) and the sum of a rectangle's runes as
 // xterm sums them (DECRQCRA), is answered from the core's state and rows, and a
-// size asked for (CSI 8 t) is taken: no core need report its screen.
+// size asked for (CSI 8 t, DECSLPP, DECSNLS) is taken: no core need do either.
 type conversation struct {
 	k      core.Core
 	w      io.Writer
@@ -88,7 +88,7 @@ func (c *conversation) feed(p []byte) {
 			c.params = append(c.params, b)
 		case c.state == 2:
 			c.state = 0
-			if b == 't' || b == 'y' { // a reader's request, answered once what came before is fed
+			if b == 't' || b == 'y' || b == '|' { // a reader's request, answered once what came before is fed
 				c.k.Feed(p[from : i+1])
 				from = i + 1
 				c.reply()
@@ -106,9 +106,18 @@ func (c *conversation) reply() {
 	}
 }
 
+// setting is the first number of the core's answer to ask, of that form, 0 for
+// none
+func (c *conversation) setting(ask, form string) (n int) {
+	c.k.Feed([]byte(ask))
+	fmt.Sscanf(string(c.k.Replies(nil)), form, &n)
+	return n
+}
+
 // read answers a request to read the screen, or takes a size asked for
 func (c *conversation) read(params string, final byte) string {
 	st := c.k.State()
+	starred := strings.HasSuffix(params, "*")
 	f := strings.Split(strings.TrimSuffix(params, "*"), ";")
 	n := func(i, def int) int {
 		if i < len(f) {
@@ -123,12 +132,18 @@ func (c *conversation) read(params string, final byte) string {
 		return fmt.Sprintf("\x1b[8;%d;%dt", st.Rows, st.Cols)
 	case final == 't' && len(f) == 3 && f[0] == "8":
 		c.k.Resize(n(2, int(st.Cols)), n(1, int(st.Rows)))
-	case final == 'y' && strings.HasSuffix(params, "*"):
-		bottom, right := min(n(4, int(st.Rows)), int(st.Rows)), min(n(5, int(st.Cols)), int(st.Cols))
+	case final == 't' && len(f) == 1 && n(0, 0) >= 24, final == '|' && starred:
+		c.k.Resize(int(st.Cols), n(0, int(st.Rows)))
+	case final == 'y' && starred:
+		top, left, bottom, right := 0, 0, int(st.Rows), int(st.Cols)
+		if c.setting("\x1b[?6$p", "\x1b[?6;%d$y") == 1 { // origin mode counts from the margins
+			top = max(c.setting("\x1bP$qr\x1b\\", "\x1bP1$r%d;")-1, 0)
+			left = max(c.setting("\x1bP$qs\x1b\\", "\x1bP1$r%d;")-1, 0)
+		}
 		row, sum := make([]core.Cell, st.Cols), 0
-		for y := n(2, 1); y <= bottom; y++ {
+		for y := top + n(2, 1); y <= min(top+n(4, bottom), bottom); y++ {
 			c.k.Rows(row, y-1, 1)
-			for x := n(3, 1); x <= right; x++ {
+			for x := left + n(3, 1); x <= min(left+n(5, right), right); x++ {
 				sum += int(max(row[x-1].Rune, ' ')) // xterm sums an erased cell as a space
 			}
 		}
@@ -189,19 +204,13 @@ func play(t *testing.T, cols, rows int, argv ...string) *played {
 // the bytes a test sends to ask: a failing test that sends none of them is
 // the core's to fix. doc/todo.md owes each, or the contract sets it.
 var esctestApart = [...]struct{ lacks, sends string }{
-	{"left and right margins: DECLRMM, DECSLRM", `\x1b\[\?69h`},
-	{"rectangular areas: DECCARA, DECRARA, DECCRA, DECFRA, DECERA, DECSERA", `\x1b\[[0-9;]*(\$[rtvxz{]|\*x)`},
-	{"selective erase and protection: DECSCA, DECSED, DECSEL, SPA, EPA", `\x1b\[[0-9;]*"q|\x1b\[\?[0-9]*[JK]|\x1b[VW]`},
-	{"reports of settings, modes and styles: DECRQSS, DECRQM, DECDSR, XTSAVE, XTREPORTSGR", `\x1bP\$q|\x1b\[\??[0-9;]*\$p|\x1b\[\?[0-9;]+[nsr]|\x1b\[[0-9;]*#\|`},
-	{"attributes but a VT220's, by the contract: DA2, DECID, a level past 2", `\x1b\[>0?c|\x1bZ|\x1b\[0?c`},
-	{"colors set and read: OSC 4, 5, 10 to 19, 104 to 119", `\x1b\](4|5|1[0-9]|10[4-9]|11[0-9]);`},
+	{"attributes but a VT220's, by the contract: DA2, DECID, DECSCL", `\x1b\[>0?c|\x1bZ|\x1b\[0?c|\x1b\[6[1-4];1"p|\$q"p`},
+	{"modes with nothing behind them here: a keyboard's, a printer's, a smooth scroll and a reversed screen", `\x1b\[(2|12|\?(4|5|18|19|35|42|60|67))\$p`},
+	{"concealed text, which terminal's cell has no bit for", `\x1b\[8m`},
+	{"colors in a space Xlib reads, not RGB", `(CIE[A-Za-z]+|TekHVC|rgbi):`},
+	{"a foreground of its own as black as the one esctest sets", `\x1b\]110\x1b`},
 	{"window operations, a front end's, and title modes", `\x1b\[([0-9]|1[0-79]|2[0-9])(;[0-9]*)*t|\x1b\[>[0-9;]*[tT]`},
-	{"132 columns: DECCOLM, modes 40 and 41", `\x1b\[\?(3|40|41)[hl]`},
-	{"reverse wraparound: modes 45 and 1045", `\x1b\[\?(10)?45h`},
-	{"newline mode: LNM", `\x1b\[20h`},
-	{"CNL, CPL, HPA, HPR, VPR, CHT", "\x1b\\[[0-9;]*[EF`aeI]"},
-	{"DECALN, DECBI, DECFI, DECIC, DECDC", `\x1b#8|\x1b[69]|\x1b\[[0-9;]*'[}~]`},
-	{"the alternate screen of 47 kept, as xterm keeps it", `\x1b\[\?47h`},
+	{"132 columns: DECCOLM, modes 40 and 41", `\x1b\[\?(3|40|41)([hl]|\$p)`},
 }
 
 // esctest's reset of the terminal before each test holds this once its
@@ -224,7 +233,7 @@ func TestEsctestFailsOnlyWhatTheCoreLacks(t *testing.T) {
 	}
 	log := filepath.Join(t.TempDir(), "log")
 	p := play(t, 80, 25, "python3", script, "--expected-terminal=xterm", "--xterm-checksum=334", "--max-vt-level=5",
-		"--timeout=0.1", "--no-print-logs", "--logfile="+log)
+		"--xterm-margin-opts=5", "--xterm-reverse-wrap=383", "--timeout=0.1", "--no-print-logs", "--logfile="+log)
 	<-p.done
 	data, err := os.ReadFile(log)
 	if err != nil {
@@ -289,8 +298,7 @@ var (
 // vttestApart are the screens of the walk the core and tmux differ on, named
 // by the choices to them and their place after, and why; vttest 2.7 (20230201)
 var vttestApart = map[string]string{
-	"1#1":   "the core has no DECALN to fill the screen with the frame's E",
-	"1#2":   "the core has no DECALN, nor 132 columns",
+	"1#2":   "the core has no 132 columns",
 	"1#3":   "xterm and tmux clear the screen as DECCOLM leaves 132 columns, the core takes no DECCOLM; tmux breaks rows the core keeps",
 	"1#4":   "as 1#3",
 	"2#11":  "tmux homes DECSTBM to the screen's top in origin mode",

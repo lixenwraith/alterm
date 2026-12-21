@@ -130,3 +130,9 @@ one row, scrolled back             -     4236            -    30467
   a selection's text, and checks that nothing is scrolled, selected or kept.
 - A selection reverses its cells in the rows drawn; scrolled back, every row
   is composed, from history and the screen.
+
+Keys in full against the build before them, the builds in turn and a copy of
+the first as the control: a key to the screen 1.02 ms before, 1.04 after, the
+control 1.04, twelve rounds, on an outer terminal with no key protocol. A
+one-row frame takes 336 ns for 329 on as many instructions, 2874 for 2881;
+the other frames but a selection's, 483 ns for 476, are within noise.

@@ -125,8 +125,8 @@ var cases = []kase{
 	{name: "a row is erased whole", in: "abc\r\ndef\x1b[2K", screen: []string{"abc"}, cursor: [2]int{3, 1}},
 	{name: "the screen is erased from the cursor on", in: "ab\r\ncd\r\nef\x1b[2;2H\x1b[J",
 		screen: []string{"ab", "c"}, cursor: [2]int{1, 1}},
-	{name: "the screen is erased up to the cursor", in: "ab\r\ncd\r\nef\x1b[2;2H\x1b[1J",
-		screen: []string{"", "", "ef"}, cursor: [2]int{1, 1}},
+	{name: "the screen is erased up to the cursor", in: "ab\r\ncde\r\nef\x1b[2;2H\x1b[1J",
+		screen: []string{"", "  e", "ef"}, cursor: [2]int{1, 1}},
 	{name: "the screen is erased whole", in: "ab\r\ncd\x1b[2J", cursor: [2]int{2, 1}},
 	{name: "an erased cell takes the background in force and the terminal's own foreground",
 		in:     "\x1b[2;1H\x1b[41m\x1b[2J\x1b[H\x1b[31;48;2;1;2;3m\x1b[K\x1b[2;1H\x1b[49m\x1b[K",
@@ -206,7 +206,7 @@ var cases = []kase{
 
 	// Whatever else arrives
 	{name: "a sequence no terminal acts on is read to its end and dropped",
-		in:     "a\x1b[?9999hb\x1b[1;2;3zc\x1b_TBF\x1b\\d\x1bP+q544e\x1b\\e\x1b]52;c;?\af\x1b(Bg\x1b[>4;2mh\x1b[8li",
+		in:     "a\x1b[?9999hb\x1b[1;2;3zc\x1b_TBF\x1b\\d\x1bP1;2|544e\x1b\\e\x1b]52;c;?\af\x1b(Bg\x1b[>4;2mh\x1b[8li",
 		screen: []string{"abcdefghi"}, cursor: [2]int{9, 0}},
 	{name: "a control acts inside a sequence", in: "a\x1b[2\rCb", screen: []string{"a b"}, cursor: [2]int{3, 0}},
 	{name: "CAN and SUB end a sequence where it stands", in: "a\x1b[2\x18Cb\x1b[2\x1aCd", screen: []string{"aCbCd"}, cursor: [2]int{5, 0}},

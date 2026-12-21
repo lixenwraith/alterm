@@ -166,31 +166,30 @@ client that typed last.
 
 ## What esctest and vttest find the core lacks
 
-- Priority: P2
-- Affected files: `core/vt/`, `core/coretest/`
+- Priority: P3
+- Affected files: `core/`, `server/`, `client/`
 
-The core in Go passes 233 of esctest's 640 tests, and each it fails asks for
+The core in Go passes 521 of esctest's 640 tests, and each it fails asks for
 what `esctestApart` in `core/coretest` names; vttest's walk differs from tmux
-where `vttestApart` says. Owed, by the tests each holds back, past a window's
-operations and attributes past a VT220's, which no core owes:
+where `vttestApart` says. Owed, past a window's operations and what a VT220 with
+no keyboard, printer or status line of its own answers:
 
-- left and right margins, DECLRMM and DECSLRM: 94
-- DECRQSS, DECRQM, DECDSR, XTSAVE and XTREPORTSGR: 66
-- the rectangular areas, DECCARA, DECRARA, DECCRA, DECFRA, DECERA, DECSERA: 51
-- colors set and read, OSC 4, 5, 10 to 19, 104 to 119: 47
-- selective erase and protection, DECSCA, DECSED, DECSEL, SPA, EPA: 22
-- CNL, CPL, HPA, HPR, VPR and CHT: 17
-- DECALN, DECBI, DECFI, DECIC and DECDC: 14, and vttest's first screens
-- reverse wraparound, modes 45 and 1045: 10
-- 132 columns, DECCOLM and modes 40 and 41: 4, and vttest's clear leaving them
-- newline mode, LNM: 1; VT52 mode: vttest's four screens of it
-- tier 1, for the core's owner: the alternate screen of 47 is erased as it is
-  shown, where xterm keeps what it held
+- 132 columns, DECCOLM and modes 40 and 41: the core cannot ask for a size, so
+  the boundary carries the question first; 5 tests, and vttest's clear
+- the colors of OSC 5 and 12 to 19 on the screen: `Palette` holds none, so no
+  client draws the cursor in the color a program set
+- a reversed screen (DECSCNM), DECBKM and X10's mouse mode: a bit of `core.Mode`
+  each
+- concealed text: `terminal.Cell` has no bit for it; 1 test
+- colors by CIE, TekHVC and rgbi, which Xlib's color management reads: 21 tests
+- VT52 mode, a second parser and its own keys: vttest's four screens, which no
+  program met here sends
 
-The counts were taken before tier 2 answered DECRQM, DECRQSS's pen, margins
-and cursor's shape, and OSC 4, 10, 11 and their resets: esctest's next run
-counts them again. Closes as each line's case lands at its tier and its row of
-`esctestApart` or `vttestApart` goes.
+tmux 3.4 uses an outer terminal's side margins and DECFRA only where its device
+attributes name a level 4 (`CSI ? 64`), and the core answers a VT220's 62.
+Closes with each line's case at its tier and its row of `esctestApart` or
+`vttestApart` gone, or the line dropped as never owed, and with the level the
+core should claim decided.
 
 ## Windows
 

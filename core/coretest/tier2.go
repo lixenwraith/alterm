@@ -113,6 +113,14 @@ func reflowed(cols, rows, lines int, want ...string) func(*testing.T, core.Core)
 	}
 }
 
+// unseen checks that no color Palette has was set or reset
+func unseen(t *testing.T, k core.Core) {
+	p, n := k.Palette(nil), k.State().Colors
+	if len(p) != 258 || slices.ContainsFunc(p, func(w uint32) bool { return w != 0 }) || n != 0 {
+		t.Errorf("the palette is %v and its colors set or reset %d times, want none", p, n)
+	}
+}
+
 // ownColor is the terminal's own color of OSC 10 (256) or 11 (257) as terminal draws it
 func ownColor(i int) color.RGB {
 	fg, bg := terminal.CellColors(core.Cell{Attrs: terminal.AttrFgDefault | terminal.AttrBgDefault})
@@ -124,14 +132,44 @@ func ownColor(i int) color.RGB {
 
 var tier2Cases = []kase{
 	// Reports
-	{name: "a mode is reported on, off or as one a core does not take", tier: Tier2,
-		in:      "\x1b[?1h\x1b[?1$p\x1b[?25$p\x1b[?7l\x1b[?7$p\x1b[?2026$p\x1b[?1049$p\x1b[?1048$p\x1b[?9$p\x1b[4h\x1b[4$p\x1b[20$p",
-		replies: "\x1b[?1;1$y\x1b[?25;1$y\x1b[?7;2$y\x1b[?2026;2$y\x1b[?1049;2$y\x1b[?1048;0$y\x1b[?9;0$y\x1b[4;1$y\x1b[20;0$y"},
+	{name: "a mode is reported on, off, always so or as one a core does not take", tier: Tier2,
+		in:      "\x1b[?1h\x1b[?1$p\x1b[?25$p\x1b[?7l\x1b[?7$p\x1b[?2026$p\x1b[?1049$p\x1b[?1048$p\x1b[?9$p\x1b[4h\x1b[4$p\x1b[20$p\x1b=\x1b[?66$p\x1b[12$p\x1b[19$p\x1b[8$p",
+		replies: "\x1b[?1;1$y\x1b[?25;1$y\x1b[?7;2$y\x1b[?2026;2$y\x1b[?1049;2$y\x1b[?1048;0$y\x1b[?9;0$y\x1b[4;1$y\x1b[20;2$y\x1b[?66;1$y\x1b[12;3$y\x1b[19;4$y\x1b[8;0$y"},
 	{name: "a setting is reported: the pen, the margins and the cursor's shape, and one a core does not have", tier: Tier2,
 		in: "\x1b[1;4:3;9;38;5;196;48;2;1;2;3;58;5;7m\x1bP$qm\x1b\\\x1b[0;2;94;101m\x1bP$qm\x1b\\\x1b[m\x1bP$qm\x1b\\" +
 			"\x1b[2;3r\x1bP$qr\x1b\\\x1b[5 q\x1bP$q q\x1b\\\x1bP$qx\x1b\\",
-		replies: "\x1bP1$r0;1;4:3;9;38;5;196;48;2;1;2;3;58;5;7m\x1b\\\x1bP1$r0;2;94;101m\x1b\\\x1bP1$r0m\x1b\\" +
+		replies: "\x1bP1$r0;1;4:3;9;38:5:196;48:2::1:2:3;58:5:7m\x1b\\\x1bP1$r0;2;94;101m\x1b\\\x1bP1$r0m\x1b\\" +
 			"\x1bP1$r2;3r\x1b\\\x1bP1$r5 q\x1b\\\x1bP0$r\x1b\\", apart: "tmux moves its cursor down as it reads DECRQSS"},
+	{name: "a setting is reported: the side margins, the size, the level, protection, DECSACE and no status line", tier: Tier2,
+		in: "\x1b[?69h\x1b[3;6s\x1bP$qs\x1b\\\x1b[1\"q\x1bP$q\"q\x1b\\\x1b[2\"q\x1bP$q\"q\x1b\\\x1b[2*x\x1bP$q*x\x1b\\\x1b[*x\x1bP$q*x\x1b\\" +
+			"\x1bP$qt\x1b\\\x1bP$q*|\x1b\\\x1bP$q$|\x1b\\\x1bP$q\"p\x1b\\\x1bP$q$}\x1b\\\x1bP$q$~\x1b\\",
+		replies: "\x1bP1$r3;6s\x1b\\\x1bP1$r1\"q\x1b\\\x1bP1$r0\"q\x1b\\\x1bP1$r2*x\x1b\\\x1bP1$r0*x\x1b\\" +
+			"\x1bP1$r4t\x1b\\\x1bP1$r4*|\x1b\\\x1bP1$r10$|\x1b\\\x1bP1$r62;1\"p\x1b\\\x1bP1$r0$}\x1b\\\x1bP1$r0$~\x1b\\",
+		apart: "tmux moves its cursor down as it reads DECRQSS"},
+	{name: "the palette's colors are counted for XTGETTCAP, and another capability is one a core does not have", tier: Tier2,
+		in: "\x1bP+q436F\x1b\\\x1bP+q436f\x1b\\\x1bP+q524742\x1b\\", replies: "\x1bP1+r436F=323536\x1b\\\x1bP1+r436f=323536\x1b\\\x1bP0+r524742\x1b\\"},
+	{name: "DECDSR reports the cursor and each device a core does not have", tier: Tier2,
+		in: "\x1b[2;3r\x1b[?6h\x1b[2;4H\x1b[?6n\x1b[?15n\x1b[?25n\x1b[?26n\x1b[?53n\x1b[?55n\x1b[?56n\x1b[?62n\x1b[?63;7n\x1b[?63n\x1b[?75n\x1b[?85n\x1b[?5n",
+		replies: "\x1b[?2;4R\x1b[?13n\x1b[?20n\x1b[?27;1n\x1b[?53n\x1b[?53n\x1b[?57;0n\x1b[0*{\x1bP7!~0000\x1b\\\x1bP0!~0000\x1b\\" +
+			"\x1b[?70n\x1b[?83n", cursor: [2]int{3, 2}},
+	{name: "modes are kept by XTSAVE and put back as last kept, off where never kept", tier: Tier2,
+		in: "\x1b[?1;69;2004s\x1b[?1;69;2004h\x1b[?69;2004s\x1b[?69;2004l\x1b[?1;69;2004;7;9999r" +
+			"\x1b[?1$p\x1b[?69$p\x1b[?2004$p\x1b[?7$p" +
+			"\x1b[?1006h\x1b[?1006s\x1b[?1006l\x1b[?1006s\x1b[?1006h\x1b[?1006r\x1b[?1006$p",
+		replies: "\x1b[?1;2$y\x1b[?69;1$y\x1b[?2004;1$y\x1b[?7;2$y\x1b[?1006;2$y"},
+	{name: "a soft reset and a full one turn the modes off that no other report shows", tier: Tier2,
+		in: "\x1b[?45;69;1045h\x1b[!p\x1b[?45$p\x1b[?69$p\x1b[?1045$p\x1b[20h\x1b[?45;69;1045h\x1b[2*x\x1bc" +
+			"\x1b[20$p\x1b[?45$p\x1b[?69$p\x1b[?1045$p\x1bP$q*x\x1b\\",
+		replies: "\x1b[?45;2$y\x1b[?69;2$y\x1b[?1045;2$y" +
+			"\x1b[20;2$y\x1b[?45;2$y\x1b[?69;2$y\x1b[?1045;2$y\x1bP1$r0*x\x1b\\", apart: "tmux takes neither mode"},
+	{name: "a mode put back acts as one set: origin mode homes the cursor, 1048 is the cursor, 1049 the screen alone", tier: Tier2,
+		in:     "main\x1b[?1048;1049s\x1b[?1049h\x1b[4;6Halt\x1b[?1049rX\x1b[?1048rY\x1b[2;3r\x1b[?6h\x1b[?6s\x1b[?6l\x1b[?6rZ",
+		screen: []string{"mainY", "Z", "", "        X"}, cursor: [2]int{1, 1}, apart: "tmux takes no XTSAVE"},
+	{name: "the style a rectangle's cells share is reported as SGR sets it", tier: Tier2,
+		in: "\x1b[1;2;4:3;31;48;5;200ma\x1b[22;1;3;32mb\x1b[0;21;38;2;1;2;3;104mc\x1b[1;1;1;1#|\x1b[1;1;1;2#|\x1b[1;1;1;3#|\x1b[1;3;1;3#|" +
+			"\x1b[#|\x1b[2;1;1;1#|",
+		replies: "\x1b[0;1;2;4:3;31;48:5:200m\x1b[0;1;4:3;48:5:200m\x1b[0;4m\x1b[0;21;38:2::1:2:3;104m\x1b[0m\x1b[0m",
+		screen:  []string{"abc"}, cursor: [2]int{3, 0}},
 	{name: "a DCS longer than a core keeps is read to its end and not answered", tier: Tier2,
 		in: "\x1bP$qm" + strings.Repeat("x", 80) + "\x1b\\a", screen: []string{"a"}, cursor: [2]int{1, 0},
 		apart: "tmux moves its cursor down as it reads DECRQSS"},
@@ -150,8 +188,21 @@ var tier2Cases = []kase{
 				t.Errorf("after every color reset the palette is %v, colors set or reset %d times; want none, 8 times", p, n)
 			}
 		})},
-	{name: "a full reset puts the terminal's own colors back", tier: Tier2, in: "\x1b]4;1;#102030\a\x1bc\x1b]4;1;?\a",
-		replies: "\x1b]4;1;" + rgb(color.Xterm256(1)) + "\a"},
+	{name: "a full reset puts the terminal's own colors back", tier: Tier2,
+		in:      "\x1b]4;1;#102030\a\x1b]12;#102030\a\x1b]5;4;#102030\a\x1bc\x1b]4;1;?\a\x1b]12;?\a\x1b]5;4;?\a",
+		replies: "\x1b]4;1;" + rgb(color.Xterm256(1)) + "\a\x1b]12;" + rgb(ownColor(256)) + "\a\x1b]5;4;" + rgb(ownColor(256)) + "\a"},
+	{name: "the cursor's color and those past it to OSC 19 are set, asked for in a row and reset", tier: Tier2,
+		in: "\x1b]12;#111;#222;#333;#444;#555;#666;#777;#888;#999\a\x1b]12;?\x1b\\\x1b]18;?;?;?\a\x1b]112\a\x1b]119\a\x1b]12;?;?\a" +
+			"\x1b]19;?\a\x1b]14;#123\a\x1b]114\a\x1b]14;?\a\x1b]116\a\x1b]16;?\a\x1b]117\a\x1b]17;?\a",
+		check: all(replied("\x1b]12;rgb:1010/1010/1010\x1b\\\x1b]18;rgb:7070/7070/7070\a\x1b]19;rgb:8080/8080/8080\a"+
+			"\x1b]12;"+rgb(ownColor(256))+"\a\x1b]13;rgb:2020/2020/2020\a\x1b]19;"+rgb(ownColor(257))+"\a\x1b]14;"+rgb(ownColor(257))+"\a"+
+			"\x1b]16;"+rgb(ownColor(257))+"\a\x1b]17;"+rgb(ownColor(256))+"\a"), unseen)},
+	{name: "the colors of bold and other text are set and asked for by OSC 5, or by OSC 4 from 256, and reset by 105 or 104", tier: Tier2,
+		in: "\x1b]5;0;#111;4;#222;5;#333\a\x1b]4;257;#444;261;#555\a\x1b]5;0;?;1;?;4;?;5;?\a\x1b]4;256;?;260;?;261;?\a" +
+			"\x1b]104\a\x1b]105;1\a\x1b]104;256\a\x1b]5;0;?;1;?;4;?\a\x1b]105\a\x1b]5;4;?\a",
+		check: all(replied("\x1b]5;0;rgb:1010/1010/1010\a\x1b]5;1;rgb:4040/4040/4040\a\x1b]5;4;rgb:2020/2020/2020\a"+
+			"\x1b]4;256;rgb:1010/1010/1010\a\x1b]4;260;rgb:2020/2020/2020\a\x1b]5;0;"+rgb(ownColor(256))+"\a\x1b]5;1;"+rgb(ownColor(256))+"\a"+
+			"\x1b]5;4;rgb:2020/2020/2020\a\x1b]5;4;"+rgb(ownColor(256))+"\a"), unseen)},
 	{name: "a color unset is answered as the terminal's own, xterm's palette and terminal's colors", tier: Tier2,
 		in:      "\x1b]4;196;?;255;?\x1b\\\x1b]11;?\a",
 		replies: "\x1b]4;196;rgb:ffff/0000/0000\x1b\\\x1b]4;255;rgb:eeee/eeee/eeee\x1b\\\x1b]11;" + rgb(ownColor(257)) + "\a"},
@@ -164,8 +215,8 @@ var tier2Cases = []kase{
 				}
 			}
 		}},
-	{name: "a palette index past 255 and a color no form names set nothing", tier: Tier2,
-		in:    "\x1b]4;256;#fff;1;red;2;rgb:1/2;3;#12345;4;?x;0012;#fff;5;rgb:12345/0/0;6;rgb:1/2/3/4\a\x1b]10;#fffff\a\x1b]11;\a",
+	{name: "a color past the last and a color no form names set nothing", tier: Tier2,
+		in:    "\x1b]4;261;#fff;1;red;2;rgb:1/2;3;#12345;4;?x;0012;#fff;5;rgb:12345/0/0;6;rgb:1/2/3/4\a\x1b]10;#fffff\a\x1b]11;\a",
 		check: all(replied(""), state(core.State{}, func(s *core.State) { *s = core.State{Colors: s.Colors} }))},
 
 	// Selections
@@ -250,6 +301,32 @@ var tier2Cases = []kase{
 	{name: "a cell's extras move with it as cells are inserted and deleted, and go as it is erased", tier: Tier2,
 		in:     "\x1b]8;;u\aabcdef\x1b]8;;\a\x1b[1;2H\x1b[2@\x1b[1;7H\x1b[P\x1b[1;4H\x1b[X",
 		screen: []string{"a   cdf"}, cursor: [2]int{3, 0}, check: linked(0, "a...aaa.", "u")},
+	{name: "a cell's extras move with it as the cells between the side margins scroll and its column moves", tier: Tier2,
+		in:     "1\r\n\x1b]8;;u\aabcdefgh\x1b]8;;\a" + sides + "\x1b[S\x1b[1;4H\x1b['}",
+		screen: []string{"1 c de", "ab    gh"}, cursor: [2]int{3, 0},
+		check: all(linked(0, "..a.aa..", "u"), linked(1, "aa....aa", "u")), apart: noSides},
+	{name: "a pair the right margin cuts takes its link with it, and a cell brought in there holds none", tier: Tier2,
+		in:     "\x1b]8;;u\aabc漢字e\r\nabc漢字e\r\nabcdefgh\x1b]8;;\a" + sides + "\x1b[1;3H\x1b[2@\x1b[2;3H\x1b[P\x1b[3;3H\x1b[P",
+		screen: []string{"ab  c  e", "ab漢   e", "abdef gh"}, cursor: [2]int{2, 2},
+		check: all(linked(0, "aa..a..a", "u"), linked(1, "aaaa...a", "u"), linked(2, "aaaaa.aa", "u")), apart: noSides},
+	{name: "DECALN's cells hold no extra, nor the next written where it took the pen's underline off", tier: Tier2,
+		in:     "\x1b[4;58;5;3ma\x1b#8b",
+		screen: []string{"bEEEEEEEEE", "EEEEEEEEEE", "EEEEEEEEEE", "EEEEEEEEEE"}, cursor: [2]int{1, 0}, check: unders(core.Extra{}, core.Extra{})},
+	{name: "a rectangle is filled with the pen's link or none, and a pair it cuts keeps none", tier: Tier2,
+		in:     "\x1b]8;;u\aabcd\x1b]8;;\a\x1b[88;1;2;1;3$x\x1b]8;;v\a\x1b[89;2;2;2;3$x\r\n\n漢字\x1b]8;;\a\x1b[88;3;2;3;3$x",
+		screen: []string{"aXXd", " YY", " XX"}, cursor: [2]int{4, 2},
+		check: all(linked(0, "a..a", "u"), linked(1, ".aa.", "v"), linked(2, "....")), apart: noAreas},
+	{name: "an underline's color goes as DECCARA takes the underline off, and stays as it changes another attribute", tier: Tier2,
+		in:     "\x1b[4;58;5;3mabc\x1b[0m\x1b[1;1;1;1;24$r\x1b[1;2;1;2;1$r",
+		screen: []string{"abc"}, cursor: [2]int{3, 0},
+		check: unders(core.Extra{}, core.Extra{Under: color.RGB{R: 3}, Kind: core.UnderIndex}, core.Extra{Under: color.RGB{R: 3}, Kind: core.UnderIndex}),
+		apart: noAreas},
+	{name: "a rectangle is copied with its cells' extras or none, and no erased half of a pair keeps its own", tier: Tier2,
+		in: "\x1b]8;;u\aab\x1b]8;;\acd\r\nefgh\r\n\x1b]8;;v\aijkl\r\n漢字仮\x1b]8;;\a" +
+			"\x1b[2;2;2;3;;3;2$v\x1b[1;1;1;4;;2;3$v\x1b[4;2;4;3;;4;8$v\x1b[1;4;1;4;;4;2$v\x1b[1;4;1;4;;4;3$v",
+		screen: []string{"abcd", "efabcd", "ifgl", " dd 仮"}, cursor: [2]int{6, 3},
+		check: all(linked(0, "aa..", "u"), linked(1, "..aa..", "u"), linked(2, "a..a", "v"), linked(3, "....aa...", "v")),
+		apart: noAreas},
 
 	// History, and the key protocol's flags by screen
 	{name: "history is erased by ED 3, the screen kept", tier: Tier2, in: "1\r\n2\r\n3\r\n4\r\n5\r\n6\x1b[3J",
@@ -262,7 +339,7 @@ var tier2Cases = []kase{
 		in: "\x1b[38;2;255;255;255m", check: func(t *testing.T, k core.Core) {
 			k.Feed([]byte(strings.Repeat("\x1bP$qm\x1b\\", 100000)))
 			got := k.Replies(nil)
-			if one := len("\x1bP1$r0;38;2;255;255;255m\x1b\\"); len(got) > 2<<20 || len(got) <= 2<<20-one || len(got)%one != 0 {
+			if one := len("\x1bP1$r0;38:2::255:255:255m\x1b\\"); len(got) > 2<<20 || len(got) <= 2<<20-one || len(got)%one != 0 {
 				t.Errorf("100,000 questions are answered with %d bytes, want whole answers up to 2 MiB", len(got))
 			}
 			if k.Feed([]byte("\x1b[5n")); string(k.Replies(nil)) != "\x1b[0n" {
@@ -286,6 +363,8 @@ var tier2Cases = []kase{
 		check: all(history(0, "漢字e", "abcd"), pairs(-1, "wsws."), reflowed(10, 4, 0, "abcd漢字ef"), pairs(0, "....wsws.."))},
 	{name: "the padding a wide rune leaves as it wraps joins back with no gap", tier: Tier2, cols: 5, rows: 4,
 		in: "abcd漢", resize: [2]int{10, 4}, screen: []string{"abcd漢"}, cursor: [2]int{6, 0}, check: pairs(0, "....ws")},
+	{name: "a cell erased where a wide rune found the row full is no padding", tier: Tier2,
+		in: "0123456789\x1b[1;10H漢\x1b[1;1H\x1b[P", resize: [2]int{13, 4}, screen: []string{"123456789 漢"}, cursor: [2]int{0, 0}},
 	{name: "a row a line wraps again ends with no padding", tier: Tier2, cols: 5, rows: 4,
 		in: "abcd漢\x1b[1;5Hxy\x1b[1;1H\x1b[P", resize: [2]int{10, 4}, screen: []string{"bcdx y"}, cursor: [2]int{0, 0}},
 	{name: "a resize narrower and shorter takes the rows below the cursor's off, and those above to history", tier: Tier2,

@@ -46,6 +46,17 @@ techniques, a bullet each. Delete a note the code has since made impossible.
 - Random screens resized in tmux and in the core side by side, a session each,
   take 30 ms apiece: with a shell's cursor at its text's end and no taller
   screen all agree, so a difference there is a fault.
+- xterm checks what tmux is `apart` on: Ubuntu's package, xterm 390, under Xvfb
+  with `allowWindowOps`, `decTerminalID` 525 and `checksumExtension` 31. A
+  script it runs sizes it by CSI 8 t, writes a case's bytes and reads each cell
+  back by a DECRQCRA of that cell alone, all the cases in seconds.
+- xterm 390 is no judge where a rectangle or a margin cuts a pair, half of which
+  it may leave; of DECFRA's rune, which it writes past the character set; or of
+  a RIS from the main screen, which keeps the alternate one. On rectangles
+  esctest and the source of xterm 414 agree, and the cases follow them.
+- A case whose later bytes erase, scroll or write over what an earlier one
+  tested proves nothing, and mutants live behind it: test each effect in a row
+  or a column the rest leaves alone.
 - The fuzzer counts no execution while it minimizes a new input, up to a minute
   each: `-fuzzminimizetime=5s` shows the true rate. A hang stalls the count for
   good, and a fuzz target that runs `Check` on a goroutine and panics after a
@@ -57,6 +68,15 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   test's reset too: a harness answering them from `Rows` feeds the bytes before
   the request first, or answers for the screen the test has not yet drawn.
   `--xterm-checksum=334` sums an erased cell as a space, as the harness does.
+- `--xterm-margin-opts` says where a carriage return goes under side margins: 5,
+  the left one from anywhere right of it, is xterm 390's and the core's; 7, the
+  default of 414, takes the cursor from past the right one to column 1.
+  `--xterm-reverse-wrap=383` tests by mode 1045 what 45 did before.
+- 44 of esctest's 640 tests are marked as failing on xterm, by a bug or an option
+  off, and count neither as passed nor as failed.
+- An `esctestApart` pattern that matches what every test sends explains every
+  failure: `"p` alone did, as each reset ends in a DECSCL. After a change to the
+  table, count what each row explains.
 - esctest's `--test-case-dir` leaves out what a test writes past its side
   channel (window operations, reports): split the stream at the reset's
   `CSI ! p CSI 8;25;80 t` instead. After an S8C1T test the reset's first
@@ -107,6 +127,8 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   timings on a cloud VM leave open, a run's total over its frames.
 - Under Xvfb a test drives a client by `PostEvent` on the window's terminal,
   and a second `window.Window` pastes what it copied back through the server.
+- The client's fuzz target stops counting at some 80 runs while the fuzzer
+  minimizes: `-fuzzminimizetime=20x` runs it 570,000 times in its minute.
 
 ## Keys by hand
 
