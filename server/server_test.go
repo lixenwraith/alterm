@@ -47,7 +47,7 @@ func shortDir(t testing.TB) string {
 
 // serve is a server on a socket of its own, its sessions run by start or as
 // pty runs them where start is nil, made as each of set has it
-func serve(t *testing.T, cfg config.Config, start func([]string, string, int, int) (program, error), set ...func(*server)) string {
+func serve(t testing.TB, cfg config.Config, start func([]string, string, int, int) (program, error), set ...func(*server)) string {
 	t.Helper()
 	path := filepath.Join(shortDir(t), "alterm", "server.sock")
 	ln, lock, err := listen(path)
@@ -164,7 +164,7 @@ func (f *fake) sent(t *testing.T, n int) string {
 // client is a test's end of a connection: it keeps each session's screen by
 // Update.Apply, acknowledging each update where acks is set
 type client struct {
-	t       *testing.T
+	t       testing.TB
 	nc      *net.UnixConn
 	acks    bool
 	buf     []byte
@@ -173,7 +173,7 @@ type client struct {
 	states  map[uint32]core.State
 }
 
-func dial(t *testing.T, path string, acks bool) *client {
+func dial(t testing.TB, path string, acks bool) *client {
 	t.Helper()
 	nc, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: path, Net: "unix"})
 	if err != nil {

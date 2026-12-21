@@ -48,14 +48,15 @@ none where it slept 50 ms after; Linux keeps it. Closes with the program
 started under a leader of the server's that leaves the session only once the
 terminal's output is read (`TIOCOUTQ` at 0).
 
-## Nothing is run on FreeBSD
+## FreeBSD is run in qemu alone
 
-- Priority: P1
-- Affected files: `Makefile`, `pty/`, `server/`
+- Priority: P2
+- Affected files: `core/coretest/`, `server/`
 
-Every build crosses to FreeBSD and none has run there; the Makefile has run
-under GNU make alone. Closes with `make verify` and the tests on FreeBSD 15,
-and what the run finds as items of their own.
+`make verify` passes on FreeBSD 15.1 in qemu under its own make, and the pty
+and server tests with `-race`, as root and as a user. The cases' check against
+tmux skips there with no tmux, and nothing is measured there but a terminal's
+reads. Closes with that check run on FreeBSD, and the benchmarks on bare metal.
 
 ## A wide rune takes one cell
 
