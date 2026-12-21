@@ -1,18 +1,481 @@
+//go:build linux || freebsd
+
 // Package server owns the sessions: each a program on a pseudo-terminal and the
-// core that reads it. Clients reach it over a socket in the user's runtime
-// directory, the user's alone, and speak package wire; it sends each client the
-// rows that changed, one update in flight, and sends a session's program the
-// input it is handed as the modes that program set ask. doc/todo.md has what is owed.
+// core that reads it. Clients reach it over a socket in a directory the user's
+// alone and speak package wire; each is sent the rows that changed, one update
+// in flight, and a program is sent its input as the modes it set ask. It ends
+// with its last session. doc/server.md has its flow.
 package server
 
 import (
+	"cmp"
+	"encoding/binary"
 	"errors"
+	"fmt"
+	"io/fs"
+	"net"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"sync"
+	"syscall"
+	"time"
 
 	"github.com/lixenwraith/alterm/config"
+	"github.com/lixenwraith/alterm/core"
+	"github.com/lixenwraith/alterm/wire"
+	"golang.org/x/sys/unix"
 )
 
-// Run is the server from its socket's making to its last session's end. It is
-// not built yet.
+const (
+	readSize   = 64 << 10         // a connection's reads, and a session's: what its core is fed under the lock at a time
+	startGrace = 10 * time.Second // how long a server no client has reached waits for one
+)
+
+// Run is the server from its socket's making to its last session's end. Run as
+// `alterm -server`, it makes the socket, hands it to that command started again
+// in a session of its own, detached from whoever started it, and returns: the
+// copy serves. Where a server holds the socket already, it returns at once.
 func Run(cfg config.Config) error {
-	return errors.New("the server is not built yet")
+	path := config.Socket()
+	if ln, lock := inherited(path); ln != nil {
+		defer lock.Close()
+		return newServer(cfg, ln).serve(path)
+	}
+	ln, lock, err := listen(path)
+	if errors.Is(err, errServing) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	defer ln.Close()
+	return detach(ln, lock)
+}
+
+// errServing is a server holding the socket's directory already
+var errServing = errors.New("a server holds the socket")
+
+// listen makes the socket's directory the user's alone, or refuses one that is
+// not, locks it against a second server, and listens on the socket. The lock is
+// the directory itself, held open.
+func listen(path string) (*net.UnixListener, *os.File, error) {
+	dir := filepath.Dir(path)
+	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+		return nil, nil, err
+	}
+	fd, err := unix.Open(dir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, nil, fmt.Errorf("the socket's directory %s: %w", dir, err)
+	}
+	lock := os.NewFile(uintptr(fd), dir)
+	var st unix.Stat_t
+	if err = unix.Fstat(fd, &st); err == nil && (int(st.Uid) != os.Getuid() || st.Mode&0o077 != 0) {
+		err = fmt.Errorf("the socket's directory %s is not the user's alone", dir)
+	}
+	if err == nil {
+		if err = unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB); errors.Is(err, unix.EWOULDBLOCK) {
+			err = errServing
+		}
+	}
+	var ln *net.UnixListener
+	if err == nil {
+		os.Remove(path) // left by a server that ended without removing it
+		ln, err = net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	}
+	if err != nil {
+		lock.Close()
+		return nil, nil, err
+	}
+	return ln, lock, nil
+}
+
+// inherited is the socket and the lock Run hands the server it starts, as its
+// descriptors 3 and 4, or nil where this process was handed none
+func inherited(path string) (*net.UnixListener, *os.File) {
+	sa, err := unix.Getsockname(3)
+	if un, ok := sa.(*unix.SockaddrUnix); err != nil || !ok || un.Name != path {
+		return nil, nil
+	}
+	if on, err := unix.GetsockoptInt(3, unix.SOL_SOCKET, unix.SO_ACCEPTCONN); err != nil || on == 0 {
+		return nil, nil
+	}
+	f := os.NewFile(3, path)
+	ln, err := net.FileListener(f)
+	f.Close()
+	if err != nil {
+		return nil, nil
+	}
+	unix.CloseOnExec(4)
+	return ln.(*net.UnixListener), os.NewFile(4, filepath.Dir(path))
+}
+
+// detach starts this command again as the server, `alterm -server`, in a
+// session of its own with no terminal, holding the socket and its lock
+func detach(ln *net.UnixListener, lock *os.File) error {
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	sock, err := ln.File()
+	if err != nil {
+		return err
+	}
+	defer sock.Close()
+	ln.SetUnlinkOnClose(false) // the socket is the server's now
+	null, err := os.OpenFile(os.DevNull, os.O_RDWR, 0)
+	if err != nil {
+		return err
+	}
+	defer null.Close()
+	p, err := os.StartProcess(exe, []string{exe, "-server"}, &os.ProcAttr{Dir: "/", Env: os.Environ(),
+		Files: []*os.File{null, null, null, sock, lock}, Sys: &syscall.SysProcAttr{Setsid: true}})
+	if err != nil {
+		return err
+	}
+	return p.Release()
+}
+
+// server is the sessions and the clients connected
+type server struct {
+	cfg   config.Config
+	uid   int // the user served: a peer of any other is refused
+	ln    *net.UnixListener
+	start func(argv []string, dir string, cols, rows int) (program, error)
+
+	mu       sync.Mutex
+	sessions map[uint32]*session
+	conns    map[*conn]bool
+	last     uint32 // the last session's number
+	closing  bool
+}
+
+func newServer(cfg config.Config, ln *net.UnixListener) *server {
+	return &server{cfg: cfg, uid: os.Getuid(), ln: ln, start: startProgram,
+		sessions: make(map[uint32]*session), conns: make(map[*conn]bool)}
+}
+
+// serve accepts clients until no session and no client is left
+func (s *server) serve(path string) error {
+	defer os.Remove(path)
+	time.AfterFunc(startGrace, s.idle)
+	for {
+		nc, err := s.ln.AcceptUnix()
+		switch {
+		case errors.Is(err, net.ErrClosed):
+			return nil
+		case err != nil: // out of descriptors, say: the sessions go on
+			time.Sleep(10 * time.Millisecond)
+		default:
+			go s.serveConn(nc)
+		}
+	}
+}
+
+// idle ends the server where it holds no session and no client
+func (s *server) idle() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.sessions) == 0 && len(s.conns) == 0 && !s.closing {
+		s.closing = true
+		s.ln.Close()
+	}
+}
+
+func (s *server) session(id uint32) *session {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.sessions[id]
+}
+
+// peerUID is the user of the process at the other end of nc, as the kernel had
+// it when that process connected
+func peerUID(nc *net.UnixConn) (int, error) {
+	raw, err := nc.SyscallConn()
+	if err != nil {
+		return 0, err
+	}
+	uid, perr := -1, error(nil)
+	if err := raw.Control(func(fd uintptr) { uid, perr = peer(int(fd)) }); err != nil {
+		return 0, err
+	}
+	return uid, perr
+}
+
+// conn is a client's connection: what it asks, read on one goroutine and
+// answered there, and what it is owed, written on another
+type conn struct {
+	s    *server
+	nc   *net.UnixConn
+	wmu  sync.Mutex    // one frame on the socket at a time
+	kick chan struct{} // something may be owed
+	done chan struct{} // the connection ended
+
+	mu    sync.Mutex
+	views map[uint32]*view // the sessions attached, by number
+
+	// The reader's: the frames read and the most of them held at once, an
+	// answer, an event encoded, history's rows
+	buf   []byte
+	most  int
+	ans   []byte
+	enc   []byte
+	cells []core.Cell
+	wraps []uint64
+	out   []byte // the writer's
+}
+
+// serveConn serves a client until it leaves, and returns its connection, nil
+// for a peer refused
+func (s *server) serveConn(nc *net.UnixConn) *conn {
+	if uid, err := peerUID(nc); err != nil || uid != s.uid {
+		nc.Close()
+		return nil
+	}
+	c := &conn{s: s, nc: nc, kick: make(chan struct{}, 1), done: make(chan struct{}), views: make(map[uint32]*view)}
+	s.mu.Lock()
+	if s.closing {
+		s.mu.Unlock()
+		nc.Close()
+		return nil
+	}
+	s.conns[c] = true
+	s.mu.Unlock()
+	go c.write()
+	c.read()
+	c.close()
+	s.mu.Lock()
+	delete(s.conns, c)
+	s.mu.Unlock()
+	s.idle()
+	return c
+}
+
+// wake tells the writer something may be owed
+func (c *conn) wake() {
+	select {
+	case c.kick <- struct{}{}:
+	default:
+	}
+}
+
+func (c *conn) view(id uint32) *view {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.views[id]
+}
+
+// close ends the connection and takes it off every session it was attached to
+func (c *conn) close() {
+	c.nc.Close()
+	close(c.done)
+	c.mu.Lock()
+	views := c.views
+	c.views = nil
+	c.mu.Unlock()
+	for _, v := range views {
+		v.ss.drop(v)
+	}
+}
+
+// send writes m to the client from the reader: an answer, which waits while the
+// client reads nothing, and so does what it would ask next
+func (c *conn) send(m wire.Message) {
+	c.wmu.Lock()
+	defer c.wmu.Unlock()
+	c.ans = wire.Append(c.ans[:0], m)
+	c.nc.Write(c.ans)
+	if cap(c.ans) > readSize {
+		c.ans = nil
+	}
+}
+
+func (c *conn) refuse(format string, id uint32) {
+	c.send(&wire.Error{Text: fmt.Sprintf(format, strconv.FormatUint(uint64(id), 10))})
+}
+
+// read reads the client's frames, a Hello first, and acts on each until the
+// client leaves or sends what wire refuses. It holds no more than a frame of
+// the client's bytes: its buffer grows toward a frame only as the frame arrives.
+func (c *conn) read() {
+	c.send(&wire.Hello{})
+	c.buf = make([]byte, 0, readSize)
+	hello, at := false, 0
+	for {
+		kind, payload, rest, err := wire.Next(c.buf[at:])
+		switch {
+		case err != nil:
+			return
+		case kind == 0 && len(rest) < len(c.buf)-at: // a whole frame of type 0, told from none by what Next took
+			return
+		case kind != 0:
+			if !c.handle(kind, payload, &hello) {
+				return
+			}
+			at = len(c.buf) - len(rest)
+			continue
+		}
+		// What is left is a frame begun: it moves to the front, into a buffer of
+		// the usual size once the one a long frame needed is let go
+		left := c.buf[at:]
+		if cap(c.buf) > readSize && len(left) < readSize {
+			c.buf = make([]byte, 0, readSize)
+		}
+		c.buf, at = c.buf[:copy(c.buf[:cap(c.buf)], left)], 0
+		if len(c.buf) == cap(c.buf) {
+			need := 4 + int(binary.LittleEndian.Uint32(c.buf)) // Next checked it is a frame's
+			grown := make([]byte, len(c.buf), min(need, 2*cap(c.buf)))
+			c.buf = grown[:copy(grown, c.buf)]
+			c.most = max(c.most, cap(c.buf))
+		}
+		n, err := c.nc.Read(c.buf[len(c.buf):cap(c.buf)])
+		c.buf = c.buf[:len(c.buf)+n]
+		if err != nil {
+			return
+		}
+	}
+}
+
+// handle acts on one message, and reports whether the connection goes on: a
+// message only a server sends, or none before a Hello, ends it
+func (c *conn) handle(kind wire.Type, payload []byte, hello *bool) bool {
+	m, err := wire.Parse(kind, payload)
+	if err != nil {
+		return false
+	}
+	if !*hello {
+		_, *hello = m.(*wire.Hello)
+		return *hello
+	}
+	switch m := m.(type) {
+	case *wire.Attach:
+		c.attach(m)
+	case *wire.Detach:
+		c.mu.Lock()
+		v := c.views[m.Session]
+		delete(c.views, m.Session)
+		c.mu.Unlock()
+		if v != nil {
+			v.ss.drop(v)
+		}
+	case *wire.Kill:
+		if ss := c.s.session(m.Session); ss != nil {
+			ss.kill()
+		} else {
+			c.refuse("no session %s to kill", m.Session)
+		}
+	case *wire.Resize:
+		if v := c.view(m.Session); v != nil {
+			v.ss.resize(v, m.Cols, m.Rows)
+		}
+	case *wire.Input:
+		if v := c.view(m.Session); v != nil {
+			c.enc = v.ss.input(v, &m.Event, c.enc[:0])
+		}
+	case *wire.Ack:
+		if v := c.view(m.Session); v != nil {
+			v.ss.ack(v, m.Seq)
+		}
+	case *wire.History:
+		if ss := c.s.session(m.Session); ss != nil {
+			r := ss.history(m, c.cells, c.wraps)
+			c.send(r)
+			if c.cells, c.wraps = r.Cells, r.Wraps; cap(c.cells) > readSize {
+				c.cells = nil
+			}
+		} else {
+			c.refuse("no session %s", m.Session)
+		}
+	case *wire.List:
+		c.send(c.s.list())
+	default:
+		return false
+	}
+	return true
+}
+
+// attach joins the connection to a session, a new one for session 0, and owes
+// the client every row; an Attached goes first
+func (c *conn) attach(a *wire.Attach) {
+	ss, made := c.s.session(a.Session), false
+	if a.Session == 0 {
+		var err error
+		if ss, err = c.s.open(a); err != nil {
+			c.send(&wire.Error{Text: err.Error()})
+			return
+		}
+		made = true
+	}
+	if ss == nil {
+		c.refuse("no session %s", a.Session)
+		return
+	}
+	// The view is the session's, marked and counted, before the client hears of
+	// it, and its writer's after: its every row then follows the Attached
+	v, cols, rows := ss.join(c, a.Cols, a.Rows, made)
+	c.send(&wire.Attached{Session: ss.id, Cols: cols, Rows: rows})
+	c.mu.Lock()
+	old := c.views[ss.id]
+	c.views[ss.id] = v
+	c.mu.Unlock()
+	if old != nil {
+		ss.drop(old)
+	}
+	c.wake()
+}
+
+// list is every session, by number
+func (s *server) list() *wire.Sessions {
+	s.mu.Lock()
+	all := make([]*session, 0, len(s.sessions))
+	for _, ss := range s.sessions {
+		all = append(all, ss)
+	}
+	s.mu.Unlock()
+	l := &wire.Sessions{List: make([]wire.Session, 0, len(all))}
+	for _, ss := range all {
+		l.List = append(l.List, ss.entry())
+	}
+	slices.SortFunc(l.List, func(a, b wire.Session) int { return cmp.Compare(a.ID, b.ID) })
+	return l
+}
+
+// write sends the client what each session it is attached to owes it, each
+// time it is woken, one session's at a time
+func (c *conn) write() {
+	var views []*view
+	for {
+		select {
+		case <-c.kick:
+		case <-c.done:
+			return
+		}
+		c.mu.Lock()
+		views = views[:0]
+		for _, v := range c.views {
+			views = append(views, v)
+		}
+		c.mu.Unlock()
+		for _, v := range views {
+			var gone bool
+			if c.out, gone = v.ss.owed(v, c.out[:0]); gone {
+				c.mu.Lock()
+				if c.views[v.ss.id] == v {
+					delete(c.views, v.ss.id)
+				}
+				c.mu.Unlock()
+			}
+			if len(c.out) == 0 {
+				continue
+			}
+			c.wmu.Lock()
+			_, err := c.nc.Write(c.out)
+			c.wmu.Unlock()
+			if err != nil {
+				return
+			}
+		}
+	}
 }

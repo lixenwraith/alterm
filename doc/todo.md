@@ -16,18 +16,6 @@ plain text a run at a time, the screen as a ring of rows, tier 1 passed, no
 allocation in `Feed`, and its throughput measured on text, on styled text and
 on a full-screen program's frames.
 
-## No program runs
-
-- Priority: P1
-- Affected files: `pty/`, `server/`
-
-Nothing opens a pseudo-terminal or owns a session. Closes with a program
-started on one on Linux and FreeBSD, read through Go's poller; the server on
-its socket, the directory the user's alone and each peer's user checked;
-sessions listed, attached, detached and killed; one update in flight a client;
-input encoded by terminal's encoders; the server started by the first client
-and gone with the last session.
-
 ## No client draws
 
 - Priority: P1
@@ -48,14 +36,27 @@ copies. Closes with the client in the window, history scrolled by the wheel and
 by keys, a selection by the pointer copied through the window's `Copy`, and a
 paste.
 
-## Nothing is run on FreeBSD
+## A program's last output can be lost on FreeBSD
 
 - Priority: P1
-- Affected files: `Makefile`, `pty/`, `server/`
+- Affected files: `pty/`
 
-Every build crosses to FreeBSD and none has run there; the Makefile has run
-under GNU make alone. Closes with `make verify` and the tests on FreeBSD 15,
-and what the run finds as items of their own.
+FreeBSD revokes a terminal as its session's leader exits, and flushes the output
+of a terminal revoked: what the leader wrote and the master has not read yet is
+dropped. In qemu, under load, `sh -c 'echo hello'` lost it 2 runs in 200, and
+none where it slept 50 ms after; Linux keeps it. Closes with the program
+started under a leader of the server's that leaves the session only once the
+terminal's output is read (`TIOCOUTQ` at 0).
+
+## FreeBSD is run in qemu alone
+
+- Priority: P2
+- Affected files: `core/coretest/`, `server/`
+
+`make verify` passes on FreeBSD 15.1 in qemu under its own make, and the pty
+and server tests with `-race`, as root and as a user. The cases' check against
+tmux skips there with no tmux, and nothing is measured there but a terminal's
+reads. Closes with that check run on FreeBSD, and the benchmarks on bare metal.
 
 ## A wide rune takes one cell
 
@@ -67,14 +68,26 @@ rune or its spacer. Closes, once terminal has them, with wide runes in two
 cells and a cluster in one, by the width table terminal draws by, and their
 cases in tier 1.
 
-## Nothing is measured
+## Nothing is measured past the server
 
 - Priority: P1
 - Affected files: `bench/`
 
-No benchmark holds a hot path. Closes with the throughput of a core alone and
-of the whole path from a program's write to a client's frame, the time from a
-key to the screen, and the figures kept in `doc/` beside what they measure.
+An update's making and a session's throughput to its core are measured
+([server.md](server.md)); no benchmark holds a core alone or a client. Closes
+with the throughput of a core alone and of the whole path from a program's
+write to a client's frame, the time from a key to the screen, and the figures
+kept in `doc/` beside what they measure.
+
+## A frame of type 0 reads as none
+
+- Priority: P2
+- Affected files: `wire/`
+
+`wire.Next` returns type 0 both for bytes that hold no whole frame yet and for a
+whole frame whose type byte is 0, so a reader that reads on at 0 holds a frame
+it will never act on; the server tells the two apart by the bytes Next took.
+Closes with Next refusing a frame of type 0 as `ErrFrame`.
 
 ## The second tier
 

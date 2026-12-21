@@ -12,7 +12,7 @@ window. The CPU draws; a GPU is used only where one is there already.
 
 ## Status
 
-v0.2.0 is the foundations, and runs no shell yet:
+v0.3.0 runs shells behind the server, which no client draws yet:
 
 - `core`: the boundary an emulator core is driven through, flat enough for a
   core in another language behind a C ABI ([doc/core.md](doc/core.md)).
@@ -21,11 +21,17 @@ v0.2.0 is the foundations, and runs no shell yet:
   terminal program's frames read back cell for cell.
 - `core/vt`: a first core in Go, which passes the suite's first tier.
 - `wire`: the messages of a client and the server ([doc/wire.md](doc/wire.md)).
+- `pty`: a program on a pseudo-terminal on Linux and FreeBSD, read through Go's
+  poller.
+- `server`: the sessions, on a socket in a directory the user's alone, each
+  client sent one update in flight and each program its input as its modes ask;
+  `alterm -server` detaches it and it ends with its last session
+  ([doc/server.md](doc/server.md)).
 - `cmd/alterm`: the command and its three builds, which choose a front end and
   then say the client is not built.
 
-[doc/todo.md](doc/todo.md) holds what is owed: the pseudo-terminal, the server,
-the client and its views, and the rest of a terminal's sequences.
+[doc/todo.md](doc/todo.md) holds what is owed: the client and its views, and the
+rest of a terminal's sequences.
 
 ## Front ends
 

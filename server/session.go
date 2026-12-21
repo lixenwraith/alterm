@@ -1,0 +1,499 @@
+//go:build linux || freebsd
+
+package server
+
+import (
+	"os"
+	"slices"
+	"sync"
+	"sync/atomic"
+	"time"
+	"unsafe"
+
+	"github.com/lixenwraith/alterm/core"
+	"github.com/lixenwraith/alterm/core/vt"
+	"github.com/lixenwraith/alterm/pty"
+	"github.com/lixenwraith/alterm/wire"
+	"github.com/lixenwraith/terminal"
+)
+
+const (
+	inputMax = 1 << 20                // a program's input waiting past which more is dropped
+	syncMax  = 150 * time.Millisecond // how long a synchronized update holds a session's updates
+	sizeMax  = 1 << 11                // a screen's columns, and its rows
+)
+
+// frameCells is the cells a frame carries beside an update's marks and state
+const frameCells = (wire.MaxFrame - 1<<14) / int(unsafe.Sizeof(core.Cell{}))
+
+// program is what a session runs: a pty.PTY, or what a test stands in for one
+type program interface {
+	Read(p []byte) (int, error)
+	Write(p []byte) (int, error)
+	Resize(cols, rows int) error
+	Wait() int
+	Close() error
+}
+
+func startProgram(argv []string, dir string, cols, rows int) (program, error) {
+	p, err := pty.Start(argv, dir, cols, rows)
+	if err != nil {
+		return nil, err
+	}
+	return p, nil
+}
+
+// session is a program, the core that reads it and the clients attached
+type session struct {
+	id   uint32
+	srv  *server
+	prog program
+	done chan struct{} // the program ended
+
+	mu      sync.Mutex
+	core    core.Core
+	state   core.State // as of the core's last bytes
+	title   []byte
+	views   []*view
+	syncOn  bool   // the program holds a synchronized update open
+	held    bool   // and its bound has not passed: updates wait
+	syncGen uint32 // the one open, which the timer of an earlier one does not end
+	ended   bool
+	status  int
+	dmg     []uint64
+	wraps   []uint64
+	row     []core.Cell
+	u       wire.Update // made under the lock, its Row reading the core
+	replies []byte      // the reader's
+
+	typist atomic.Pointer[view] // the client that typed last, whose size the session takes
+	modes  atomic.Uint64        // State's modes, and its key flags above them, read by input without the lock
+
+	inMu   sync.Mutex
+	in     []byte // input the program has not taken
+	inKick chan struct{}
+}
+
+// view is a client's place in a session: what it is owed
+type view struct {
+	c          *conn
+	ss         *session
+	cols, rows int      // the client's size
+	dirty      []uint64 // the rows changed since its last update, as they lie now
+	scrolled   int      // the lines scrolled since then, at most a screen
+	seq        uint32   // its last update
+	waiting    bool     // that update is not acknowledged yet
+	titles     uint32   // the session's titles as of the last it was sent
+	gone       bool     // detached
+}
+
+// clamp is a size a session may take: a cell each way at least, and no more
+// than an update of every row carries in a frame
+func clamp(cols, rows int) (int, int) {
+	cols, rows = min(max(cols, 1), sizeMax), min(max(rows, 1), sizeMax)
+	return cols, min(rows, frameCells/cols)
+}
+
+// open starts a session: a's program, the user's shell where it names none, in
+// a's directory or the user's home, at a's size
+func (s *server) open(a *wire.Attach) (*session, error) {
+	argv, dir := a.Argv, a.Dir
+	if len(argv) == 0 {
+		argv = []string{s.cfg.Shell}
+		if argv[0] == "" {
+			argv[0] = os.Getenv("SHELL")
+		}
+		if argv[0] == "" {
+			argv[0] = "/bin/sh"
+		}
+	}
+	if dir == "" {
+		if dir, _ = os.UserHomeDir(); dir == "" {
+			dir = "/"
+		}
+	}
+	cols, rows := clamp(a.Cols, a.Rows)
+	prog, err := s.start(argv, dir, cols, rows)
+	if err != nil {
+		return nil, err
+	}
+	ss := &session{srv: s, prog: prog, done: make(chan struct{}), core: vt.New(cols, rows, s.cfg.History),
+		inKick: make(chan struct{}, 1)}
+	ss.u.Row = ss.rowAt
+	ss.collect()
+	s.mu.Lock()
+	s.last++
+	ss.id = s.last
+	s.sessions[ss.id] = ss
+	s.mu.Unlock()
+	go ss.read()
+	go ss.write()
+	return ss, nil
+}
+
+// join attaches c, at its size, owed every row, and returns the session's size;
+// the client that made the session is its typist
+func (ss *session) join(c *conn, cols, rows int, made bool) (*view, int, int) {
+	v := &view{c: c, ss: ss}
+	v.cols, v.rows = clamp(cols, rows)
+	ss.mu.Lock()
+	v.dirty = all(nil, int(ss.state.Rows))
+	ss.views = append(ss.views, v)
+	cols, rows = int(ss.state.Cols), int(ss.state.Rows)
+	ss.mu.Unlock()
+	if made {
+		ss.typist.Store(v)
+	}
+	return v, cols, rows
+}
+
+// drop takes v off the session, which goes on at its size
+func (ss *session) drop(v *view) {
+	ss.typist.CompareAndSwap(v, nil)
+	ss.mu.Lock()
+	v.gone = true
+	ss.views = slices.DeleteFunc(ss.views, func(w *view) bool { return w == v })
+	ss.mu.Unlock()
+}
+
+// kill takes the session off the server's list and hangs its program up; its
+// clients are sent its end once the program ends
+func (ss *session) kill() {
+	srv := ss.srv
+	srv.mu.Lock()
+	if srv.sessions[ss.id] == ss {
+		delete(srv.sessions, ss.id)
+	}
+	srv.mu.Unlock()
+	ss.prog.Close()
+}
+
+// resize is v's client at a new size, which the session takes where that
+// client typed last
+func (ss *session) resize(v *view, cols, rows int) {
+	ss.mu.Lock()
+	defer ss.mu.Unlock()
+	v.cols, v.rows = clamp(cols, rows)
+	if ss.typist.Load() == v {
+		ss.fit(v)
+	}
+}
+
+// fit gives the session v's size; under the lock
+func (ss *session) fit(v *view) {
+	if ss.ended || int(ss.state.Cols) == v.cols && int(ss.state.Rows) == v.rows {
+		return
+	}
+	ss.core.Resize(v.cols, v.rows)
+	ss.prog.Resize(v.cols, v.rows)
+	ss.collect()
+}
+
+// pointerModes are the modes under which a program is sent each pointer action
+var pointerModes = [...]core.Mode{
+	terminal.MouseActionPress:   core.ModeMouseClick | core.ModeMouseDrag | core.ModeMouseMotion,
+	terminal.MouseActionRelease: core.ModeMouseClick | core.ModeMouseDrag | core.ModeMouseMotion,
+	terminal.MouseActionDrag:    core.ModeMouseDrag | core.ModeMouseMotion,
+	terminal.MouseActionMove:    core.ModeMouseMotion,
+}
+
+// input sends the program an event of v's client as the modes it set ask,
+// encoded in enc's storage, which it returns. A client that types gives the
+// session its size first.
+func (ss *session) input(v *view, ev *terminal.Event, enc []byte) []byte {
+	if ev.Type != terminal.EventFocus && ss.typist.Load() != v {
+		ss.mu.Lock()
+		ss.typist.Store(v)
+		ss.fit(v)
+		ss.mu.Unlock()
+	}
+	m := ss.modes.Load()
+	modes, keys := core.Mode(m), uint8(m>>32)
+	switch ev.Type {
+	case terminal.EventKey:
+		enc = terminal.AppendKey(enc, *ev, terminal.KeyModes{AppCursor: modes&core.ModeAppCursor != 0, Protocol: keys})
+	case terminal.EventMouse:
+		if int(ev.MouseAction) < len(pointerModes) && modes&pointerModes[ev.MouseAction] != 0 {
+			how := terminal.MouseEncodingX10
+			if modes&core.ModeMouseSGR != 0 {
+				how = terminal.MouseEncodingSGR
+			}
+			enc = terminal.AppendMouse(enc, *ev, how)
+		}
+	case terminal.EventPaste:
+		enc = terminal.AppendPaste(enc, ev.Text, modes&core.ModeBracketedPaste != 0)
+	case terminal.EventFocus:
+		if modes&core.ModeFocusReports != 0 {
+			enc = terminal.AppendFocus(enc, ev.Focused)
+		}
+	}
+	if len(enc) > 0 {
+		ss.queue(enc)
+	}
+	if cap(enc) > readSize {
+		return nil
+	}
+	return enc
+}
+
+// ack is v's client having drawn update seq: the next may go
+func (ss *session) ack(v *view, seq uint32) {
+	ss.mu.Lock()
+	defer ss.mu.Unlock()
+	if v.waiting && seq == v.seq {
+		v.waiting = false
+		if ss.owes(v) || ss.ended {
+			v.c.wake()
+		}
+	}
+}
+
+// history is h's rows, as many as the session holds from h.Row on and a frame
+// carries, in the storage of cells and wraps
+func (ss *session) history(h *wire.History, cells []core.Cell, wraps []uint64) *wire.Rows {
+	ss.mu.Lock()
+	defer ss.mu.Unlock()
+	cols := int(ss.state.Cols)
+	first := max(h.Row, -int(ss.state.History))
+	n := min(max(min(h.Row+h.N, int(ss.state.Rows))-first, 0), frameCells/cols)
+	cells = slices.Grow(cells[:0], n*cols)[:n*cols]
+	ss.core.Rows(cells, first, n)
+	return &wire.Rows{Session: ss.id, Row: first, Cols: cols, Wraps: ss.core.Wraps(wraps, first, n), Cells: cells}
+}
+
+func (ss *session) entry() wire.Session {
+	ss.mu.Lock()
+	defer ss.mu.Unlock()
+	return wire.Session{ID: ss.id, Cols: int(ss.state.Cols), Rows: int(ss.state.Rows), Clients: len(ss.views), Title: string(ss.title)}
+}
+
+// owed appends to dst what v may be sent now: a title that moved; the rows
+// changed, unless its last update waits for an Ack or a synchronized update
+// holds them; and once the program ended and v is owed no rows, its status, after
+// which v is done
+func (ss *session) owed(v *view, dst []byte) (_ []byte, done bool) {
+	ss.mu.Lock()
+	defer ss.mu.Unlock()
+	if v.gone {
+		return dst, false
+	}
+	if v.titles != ss.state.Titles {
+		v.titles = ss.state.Titles
+		dst = wire.Append(dst, &wire.Title{Session: ss.id, Text: string(ss.title)})
+	}
+	if ss.owes(v) {
+		dst = ss.update(v, dst)
+	}
+	if !ss.ended || v.damaged() {
+		return dst, false
+	}
+	v.gone = true
+	ss.views = slices.DeleteFunc(ss.views, func(w *view) bool { return w == v })
+	return wire.Append(dst, &wire.Exited{Session: ss.id, Status: ss.status}), true
+}
+
+// owes is whether v may be sent an update now; under the lock
+func (ss *session) owes(v *view) bool {
+	return !v.waiting && !ss.held && !v.gone && v.damaged()
+}
+
+// update appends v's update: the lines scrolled and the rows marked since its
+// last, read from the core now. v is owed nothing then, and waits for its Ack.
+func (ss *session) update(v *view, dst []byte) []byte {
+	v.seq++
+	v.waiting = true
+	ss.wraps = ss.core.Wraps(ss.wraps, 0, int(ss.state.Rows))
+	u := &ss.u
+	u.Session, u.Seq, u.Scrolled, u.State, u.Wraps, u.Dirty = ss.id, v.seq, v.scrolled, ss.state, ss.wraps, v.dirty
+	dst = wire.Append(dst, u)
+	clear(v.dirty)
+	v.scrolled = 0
+	return dst
+}
+
+func (ss *session) rowAt(y int) []core.Cell {
+	ss.core.Rows(ss.row, y, 1)
+	return ss.row
+}
+
+// read feeds the core what the program writes, a read at a time under the
+// lock, until the program ends
+func (ss *session) read() {
+	buf := make([]byte, readSize)
+	for {
+		n, err := ss.prog.Read(buf)
+		if n > 0 {
+			ss.feed(buf[:n])
+		}
+		if err != nil {
+			break
+		}
+	}
+	ss.end(ss.prog.Wait())
+}
+
+func (ss *session) feed(p []byte) {
+	ss.mu.Lock()
+	ss.core.Feed(p)
+	ss.replies = ss.core.Replies(ss.replies[:0])
+	ss.collect()
+	ss.mu.Unlock()
+	if len(ss.replies) > 0 {
+		ss.queue(ss.replies)
+	}
+}
+
+// collect takes the core's damage into every view and wakes the clients that
+// may be sent something; under the lock
+func (ss *session) collect() {
+	var scrolled int
+	ss.dmg, scrolled = ss.core.Damage(ss.dmg)
+	st := ss.core.State()
+	resized := st.Cols != ss.state.Cols || st.Rows != ss.state.Rows
+	titled := st.Titles != ss.state.Titles
+	if titled {
+		ss.title = ss.core.Title(ss.title[:0])
+	}
+	if resized {
+		ss.row = make([]core.Cell, st.Cols)
+	}
+	ss.state = st
+	ss.modes.Store(uint64(st.Modes) | uint64(st.Keys)<<32)
+	if on := st.Modes&core.ModeSynchronized != 0; on != ss.syncOn {
+		ss.syncOn, ss.held = on, on
+		ss.syncGen++
+		if gen := ss.syncGen; on {
+			time.AfterFunc(syncMax, func() { ss.release(gen) })
+		}
+	}
+	rows := int(st.Rows)
+	for _, v := range ss.views {
+		if resized {
+			v.dirty, v.scrolled = all(v.dirty, rows), 0
+		} else {
+			v.owe(ss.dmg, scrolled, rows)
+		}
+		if titled || ss.owes(v) {
+			v.c.wake()
+		}
+	}
+}
+
+// release lets the updates go, though the synchronized update gen is open still
+func (ss *session) release(gen uint32) {
+	ss.mu.Lock()
+	defer ss.mu.Unlock()
+	if gen != ss.syncGen || !ss.held {
+		return
+	}
+	ss.held = false
+	for _, v := range ss.views {
+		if ss.owes(v) {
+			v.c.wake()
+		}
+	}
+}
+
+// end follows the program's: the session leaves the server, and each client is
+// sent the rows it is owed and the status
+func (ss *session) end(status int) {
+	ss.prog.Close()
+	close(ss.done)
+	srv := ss.srv
+	srv.mu.Lock()
+	if srv.sessions[ss.id] == ss {
+		delete(srv.sessions, ss.id)
+	}
+	srv.mu.Unlock()
+	ss.mu.Lock()
+	ss.ended, ss.status, ss.held = true, status, false
+	ss.syncGen++
+	for _, v := range ss.views {
+		v.c.wake()
+	}
+	ss.mu.Unlock()
+	srv.idle()
+}
+
+// queue sends p to the program after what it has not taken: with inputMax
+// waiting, more is dropped, as a program that reads nothing would never take it
+func (ss *session) queue(p []byte) {
+	ss.inMu.Lock()
+	if len(ss.in) < inputMax {
+		ss.in = append(ss.in, p...)
+	}
+	ss.inMu.Unlock()
+	select {
+	case ss.inKick <- struct{}{}:
+	default:
+	}
+}
+
+// write writes the input queued as the program takes it, waiting in the poller
+// while its terminal's input is full
+func (ss *session) write() {
+	for {
+		select {
+		case <-ss.inKick:
+		case <-ss.done:
+			return
+		}
+		for {
+			ss.inMu.Lock()
+			p := ss.in
+			ss.inMu.Unlock()
+			if len(p) == 0 {
+				break
+			}
+			n, err := ss.prog.Write(p)
+			ss.inMu.Lock()
+			if ss.in = ss.in[n:]; err != nil || len(ss.in) == 0 && cap(ss.in) > readSize {
+				ss.in = nil
+			}
+			ss.inMu.Unlock()
+			if err != nil {
+				break
+			}
+		}
+	}
+}
+
+// all is m as n bits, every one set
+func all(m []uint64, n int) []uint64 {
+	m = slices.Grow(m[:0], (n+63)>>6)[:(n+63)>>6]
+	for i := range m {
+		m[i] = ^uint64(0)
+	}
+	if n&63 != 0 {
+		m[len(m)-1] = 1<<(n&63) - 1
+	}
+	return m
+}
+
+// owe adds damage to what v is owed: its marks move up by the lines the screen
+// scrolled, so they stay those of the rows as they lie, and the rows changed
+// are marked
+func (v *view) owe(rows []uint64, scrolled, n int) {
+	if scrolled > 0 {
+		w, b := scrolled>>6, uint(scrolled&63)
+		for i := range v.dirty {
+			var lo, hi uint64
+			if i+w < len(v.dirty) {
+				lo = v.dirty[i+w]
+			}
+			if i+w+1 < len(v.dirty) {
+				hi = v.dirty[i+w+1]
+			}
+			v.dirty[i] = lo>>b | hi<<(64-b) // past 63, a shift is 0
+		}
+		v.scrolled = min(v.scrolled+scrolled, n)
+	}
+	for i, w := range rows {
+		v.dirty[i] |= w
+	}
+}
+
+// damaged is whether v is owed rows
+func (v *view) damaged() bool {
+	return v.scrolled > 0 || slices.ContainsFunc(v.dirty, func(w uint64) bool { return w != 0 })
+}

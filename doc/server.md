@@ -1,0 +1,84 @@
+# The server
+
+What `alterm -server` does between its socket and its sessions. Package `server`
+holds it, package `pty` the programs it runs; [wire.md](wire.md) holds what it
+says.
+
+## Its socket and its life
+
+- The socket's directory is made the user's alone, mode 0700; one that exists
+  owned by another user, or that its group or others can reach, is refused. The
+  server holds the directory open and locked (`flock`) while it runs, so a second
+  server finds it and leaves.
+- Each peer's user is read from the kernel (`SO_PEERCRED` on Linux,
+  `LOCAL_PEERCRED` on FreeBSD) and any other user's is closed before a Hello.
+- `alterm -server` makes the socket, then starts itself again in a session of its
+  own, with no terminal, `/` its directory and nothing open but the socket, the
+  lock and `/dev/null`, and returns: a client that ran it can connect at once.
+  Where a server holds the socket already, it returns at once.
+- It ends once it holds no session and no client, or ten seconds after it starts
+  where no client came.
+
+## Sessions
+
+- A session is a program on a pseudo-terminal and a core of `cfg.History` lines.
+  Its program is a session's leader with the terminal as its controlling one,
+  nothing else open, its signals at their default though the server ignores some
+  (as under `nohup`), `TERM=xterm-256color` and `COLORTERM=truecolor`, and none
+  of what named the terminal the server was started in (`TMUX`, `TERM_PROGRAM`).
+- One reader a session reads the terminal through Go's poller, so no thread
+  waits in a read, and feeds the core 64 KiB at most under the session's lock.
+  The core's answers and the clients' input queue for the program, past 1 MiB
+  waiting dropped, and a writer sends them as the program takes them.
+- A session takes the size of the client that typed last: one that joins keeps
+  it until it types.
+- Its program's end, by its exit or a `Kill`'s hang-up, is sent each client once
+  the rows it is owed are, as an `Exited` with the status a shell reports.
+
+## Updates
+
+- Each client is owed, for each session, the rows changed since its last update
+  and the lines scrolled since. A scroll moves those marks up with the rows, so a
+  row changed and then scrolled is owed where it lies.
+- An update reads the owed rows from the core as it is made. One is in flight a
+  client: the next goes once an `Ack` names it, carrying all that changed
+  meanwhile, so a client that never acknowledges is sent nothing more and costs
+  its marks alone.
+- While the program holds a synchronized update open (mode 2026) the updates
+  wait, up to 150 ms.
+
+## Input
+
+A client's events are sent through terminal's encoders as the modes the program
+set ask: keys by `AppendKey` with its cursor-key mode and key-protocol flags,
+pastes by `AppendPaste` bracketed or not, focus by `AppendFocus` with mode 1004
+alone, and pointer events by `AppendMouse`, in SGR's form with 1006, only as
+1000, 1002 or 1003 ask: presses and releases, drags, every move.
+
+## Measured
+
+Linux, 4 vCPUs of a Xeon at 2.1 GHz, `go test -bench`, the median of five runs.
+
+An update's making at 240x66, `BenchmarkUpdate`, no allocation:
+
+```
+change          ns/update   bytes/update
+one row               252          2,975
+every row           8,155        190,175
+a line scrolled       277          2,975
+```
+
+A session's throughput from its terminal's read to its core, `BenchmarkThroughput`:
+a program writing 16 MiB of text, words of 1 to 9 letters, one in six colored, in
+lines of 20 to 200 columns, at 240x66. The core's `Feed` takes 80 % of it, most of
+that moving every row at each line feed.
+
+```
+client                       MB/s
+none                         9.48
+one acknowledging each       8.71
+```
+
+A FreeBSD terminal starts at 38400 baud, Linux's, where its own is 9600: its
+output queue holds two seconds at its speed. On FreeBSD 15.1 in qemu, 4 MiB that
+`cat` writes take a master 2,995 reads at 9600 and 958 at 38400 (Linux: 928).
