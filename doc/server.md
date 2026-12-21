@@ -22,10 +22,16 @@ says.
 ## Sessions
 
 - A session is a program on a pseudo-terminal and a core of `cfg.History` lines.
-  Its program is a session's leader with the terminal as its controlling one,
-  nothing else open, its signals at their default though the server ignores some
-  (as under `nohup`), `TERM=xterm-256color` and `COLORTERM=truecolor`, and none
-  of what named the terminal the server was started in (`TMUX`, `TERM_PROGRAM`).
+  Its program is the terminal's foreground job, in a session of its own with the
+  terminal as its controlling one, nothing else open, its signals at their
+  default though the server ignores some (as under `nohup`),
+  `TERM=xterm-256color` and `COLORTERM=truecolor`, and none of what named the
+  terminal the server was started in (`TMUX`, `TERM_PROGRAM`).
+- On Linux the program leads its session. FreeBSD drops what a terminal holds
+  unread as its session's leader exits, so there the server's binary, run again,
+  leads it, and the program is its child, in its group: the leader leaves once
+  the program has ended and the terminal holds nothing unread (`TIOCDRAIN`), with
+  the program's status, and passes it the hang-up that reaches the leader alone.
 - One reader a session reads the terminal through Go's poller, so no thread
   waits in a read, and feeds the core 64 KiB at most under the session's lock.
   The core's answers and the clients' input queue for the program, past 1 MiB
@@ -80,6 +86,11 @@ client                    v0.3.0   v0.4.0
 none                       11.99    44.90
 one acknowledging each     11.18    45.98
 ```
+
+A session's start, from an `Attach` to the update that first shows `/bin/sh`'s
+prompt, the median of four rounds of 60 with the two builds in turn: on FreeBSD
+15.1 in qemu under emulation, 133 ms where the shell leads its session and 244 ms
+under the leader, which adds a start of Go and a fork; on Linux, 1.4 ms.
 
 A FreeBSD terminal starts at 38400 baud, Linux's, where its own is 9600: its
 output queue holds two seconds at its speed. On FreeBSD 15.1 in qemu, 4 MiB that

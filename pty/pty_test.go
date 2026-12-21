@@ -4,19 +4,19 @@ package pty
 
 import (
 	"io"
-	"os/signal"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"golang.org/x/sys/unix"
 )
-
-// linger keeps a program a moment past its last output: FreeBSD drops what a
-// terminal holds unread as its session's leader exits (doc/todo.md)
-const linger = "; sleep 0.1"
 
 // out gathers what a program writes until it ends
 type out struct {
@@ -82,7 +82,7 @@ func (o *out) end(t *testing.T, p *PTY) (string, int) {
 
 // A program reads what is written to it, and what it writes is read up to its end
 func TestAProgramReadsWhatIsWrittenAndIsRead(t *testing.T) {
-	p, o := start(t, 80, 24, "sh", "-c", `read x; echo "got $x"`+linger)
+	p, o := start(t, 80, 24, "sh", "-c", `read x; echo "got $x"`)
 	if _, err := p.Write([]byte("abc\n")); err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +93,7 @@ func TestAProgramReadsWhatIsWrittenAndIsRead(t *testing.T) {
 
 // A program starts at the size it was given and reads a new one back
 func TestAProgramReadsItsSize(t *testing.T) {
-	p, o := start(t, 100, 30, "sh", "-c", "stty size; read x; stty size"+linger)
+	p, o := start(t, 100, 30, "sh", "-c", "stty size; read x; stty size")
 	o.wait(t, "30 100\r\n")
 	if err := p.Resize(120, 40); err != nil {
 		t.Fatal(err)
@@ -114,22 +114,70 @@ func TestAProgramsStatusIsAsAShellReportsIt(t *testing.T) {
 	}
 }
 
-// Closing the terminal hangs its program up, though its parent ignores hang-ups
-// as nohup starts it
+// A key's signal reaches the program, and nothing that would end its session
+func TestAKeysSignalReachesTheProgram(t *testing.T) {
+	for key, sig := range map[string]string{"\x03": "INT", "\x1c": "QUIT"} {
+		p, o := start(t, 80, 24, "sh", "-c", "trap 'exit 7' "+sig+"; echo ready; read x")
+		o.wait(t, "ready")
+		// A shell takes a trap between its commands: a key before its read blocks
+		// leaves it reading, so the key goes again until the program ends
+		go func() {
+			for {
+				p.Write([]byte(key))
+				select {
+				case <-o.done:
+					return
+				case <-time.After(200 * time.Millisecond):
+				}
+			}
+		}()
+		if _, status := o.end(t, p); status != 7 {
+			t.Errorf("SIG%s: status %d, want the program's trap's 7", sig, status)
+		}
+	}
+}
+
+// A program takes the terminal's signals at their default, though the server
+// started with them ignored, as nohup starts it with SIGHUP
+func TestAProgramTakesTheTerminalsSignalsAtTheirDefault(t *testing.T) {
+	const again = "PTY_TEST_SIGNALS_IGNORED"
+	sigs := []string{"HUP", "INT", "QUIT", "TSTP", "TTIN", "TTOU"}
+	if os.Getenv(again) == "" {
+		cmd := exec.Command("sh", "-c", `trap "" `+strings.Join(sigs, " ")+`; exec "$0" -test.run '^`+t.Name()+`$'`, os.Args[0])
+		cmd.Env = append(os.Environ(), again+"=1")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%v, under signals ignored:\n%s", err, out)
+		}
+		return
+	}
+	var script string
+	for _, sig := range sigs {
+		script += "trap 'echo took " + sig + "' " + sig + "; kill -" + sig + " $$; "
+	}
+	p, o := start(t, 80, 24, "sh", "-c", script)
+	got, _ := o.end(t, p)
+	for _, sig := range sigs {
+		if !strings.Contains(got, "took "+sig) {
+			t.Errorf("the program ignores SIG%s", sig)
+		}
+	}
+}
+
+// Closing the terminal hangs its program up
 func TestClosingTheTerminalHangsItsProgramUp(t *testing.T) {
-	signal.Ignore(unix.SIGHUP)
-	defer signal.Reset(unix.SIGHUP)
-	p, o := start(t, 80, 24, "sh", "-c", "echo ready; exec cat")
-	o.wait(t, "ready")
-	p.Close()
-	if status := p.Wait(); status != 128+int(unix.SIGHUP) {
-		t.Errorf("status %d, want %d", status, 128+int(unix.SIGHUP))
+	for script, want := range map[string]int{"echo ready; exec cat": 128 + int(unix.SIGHUP), "trap 'exit 3' HUP; echo ready; read x": 3} {
+		p, o := start(t, 80, 24, "sh", "-c", script)
+		o.wait(t, "ready")
+		p.Close()
+		if status := p.Wait(); status != want {
+			t.Errorf("%s: status %d, want %d", script, status, want)
+		}
 	}
 }
 
 // A program's output ends with it, though one it left behind holds the terminal
 func TestAProgramsOutputEndsWithIt(t *testing.T) {
-	p, o := start(t, 80, 24, "sh", "-c", "trap '' HUP; sleep 60 & echo left $!"+linger)
+	p, o := start(t, 80, 24, "sh", "-c", "trap '' HUP; sleep 60 & echo left $!")
 	got, status := o.end(t, p)
 	_, pid, _ := strings.Cut(strings.TrimSpace(got), "left ")
 	if n, err := strconv.Atoi(pid); err != nil || status != 0 {
@@ -139,13 +187,75 @@ func TestAProgramsOutputEndsWithIt(t *testing.T) {
 	}
 }
 
+// A program's last write is read, though its session ends with it and its
+// reader comes only once it is gone: many at once, to load the machine, one in
+// two ending in the foreground it took for a group of its own
+func TestAProgramsLastWriteIsRead(t *testing.T) {
+	const runs = 200
+	dir := t.TempDir()
+	var lost atomic.Int32
+	var wg sync.WaitGroup
+	slots := make(chan struct{}, 4*runtime.GOMAXPROCS(0))
+	for i := range runs {
+		wg.Go(func() {
+			slots <- struct{}{}
+			defer func() { <-slots }()
+			pidFile := filepath.Join(dir, strconv.Itoa(i))
+			argv := []string{"sh", "-c", "echo $$ >" + pidFile + "; echo hello"}
+			if i%2 == 1 {
+				argv = []string{"sh", "-m", "-c", argv[2] + "; kill -9 $$"}
+			}
+			p, err := Start(argv, dir, 80, 24)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			defer p.Close()
+			if !gone(pidFile) {
+				t.Errorf("the program of run %d never ended", i)
+				return
+			}
+			hung := time.AfterFunc(10*time.Second, func() { p.Close() })
+			var got []byte
+			buf := make([]byte, 256)
+			for err == nil {
+				var n int
+				n, err = p.Read(buf)
+				got = append(got, buf[:n]...)
+			}
+			if !hung.Stop() {
+				t.Errorf("the terminal of run %d never ended", i)
+			}
+			if p.Wait(); !strings.Contains(string(got), "hello\r\n") {
+				lost.Add(1)
+			}
+		})
+	}
+	wg.Wait()
+	if n := lost.Load(); n > 0 {
+		t.Errorf("%d of %d runs lost their output", n, runs)
+	}
+}
+
+// gone waits until the process whose pid is in file has ended and been reaped
+func gone(file string) bool {
+	for range 10000 {
+		b, _ := os.ReadFile(file)
+		if pid, err := strconv.Atoi(strings.TrimSpace(string(b))); err == nil && unix.Kill(pid, 0) == unix.ESRCH {
+			return true
+		}
+		time.Sleep(time.Millisecond)
+	}
+	return false
+}
+
 // A program's environment names its terminal and none it was started from
 func TestAProgramsEnvironmentNamesItsTerminal(t *testing.T) {
 	for _, kv := range []string{"TERM=screen", "COLORTERM=24bit", "TERM_PROGRAM=other", "TMUX=/tmp/s,1,0", "KITTY_WINDOW_ID=3", "ALTERM_KEPT=1"} {
 		name, value, _ := strings.Cut(kv, "=")
 		t.Setenv(name, value)
 	}
-	p, o := start(t, 80, 24, "sh", "-c", "env"+linger)
+	p, o := start(t, 80, 24, "sh", "-c", "env")
 	got, _ := o.end(t, p)
 	vars := strings.Split(strings.ReplaceAll(got, "\r\n", "\n"), "\n")
 	for _, want := range []string{"TERM=xterm-256color", "COLORTERM=truecolor", "ALTERM_KEPT=1"} {
@@ -169,8 +279,8 @@ func contains(list []string, s string) bool {
 	return false
 }
 
-// A program is handed its terminal alone: a descriptor its parent did not mark
-// to close is closed in it
+// A program is handed its terminal alone: no descriptor past the three is open
+// in it, though its parent left one open across exec
 func TestAProgramHasItsTerminalAlone(t *testing.T) {
 	null, err := unix.Open("/dev/null", unix.O_RDONLY, 0)
 	if err != nil {
@@ -185,9 +295,8 @@ func TestAProgramHasItsTerminalAlone(t *testing.T) {
 	if fd > 9 {
 		t.Skipf("descriptor %d is past what a shell redirects", fd)
 	}
-	n := strconv.Itoa(fd)
-	p, o := start(t, 80, 24, "sh", "-c", "(: <&"+n+") 2>/dev/null && echo open || echo closed"+linger)
-	if got, _ := o.end(t, p); !strings.Contains(got, "closed") {
-		t.Errorf("descriptor %s in the program: %q", n, got)
+	p, o := start(t, 80, 24, "sh", "-c", "for n in 3 4 5 6 7 8 9; do (: <&$n) 2>/dev/null && echo open $n; done; echo checked")
+	if got, _ := o.end(t, p); !strings.Contains(got, "checked") || strings.Contains(got, "open") {
+		t.Errorf("the program wrote %q", got)
 	}
 }
