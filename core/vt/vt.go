@@ -50,12 +50,17 @@ type VT struct {
 	scrolled int
 }
 
-// ring is the lines that scrolled off the screen, the newest last, at most max
+// ring is the lines that scrolled off the screen, at most max: once full, the
+// oldest lies at start and a new line takes its place
 type ring struct {
 	lines [][]core.Cell
 	wraps []bool
+	start int
 	max   int
 }
+
+// at is where the i-th line from the oldest lies
+func (h *ring) at(i int) int { return (h.start + i) % len(h.lines) }
 
 // Parser states
 const (
@@ -148,7 +153,7 @@ func (v *VT) Rows(dst []core.Cell, y, n int) {
 		case row >= 0 && row < v.rows:
 			copy(out, v.cells[row*v.cols:])
 		case row < 0 && at >= 0:
-			fill(out[copy(out, v.history.lines[at]):])
+			fill(out[copy(out, v.history.lines[v.history.at(at)]):])
 		default:
 			fill(out)
 		}
@@ -167,7 +172,7 @@ func (v *VT) Wraps(dst []uint64, y, n int) []uint64 {
 	for i := range n {
 		row := y + i
 		at := len(v.history.lines) + row
-		if row >= 0 && row < v.rows && v.wraps[row] || row < 0 && at >= 0 && v.history.wraps[at] {
+		if row >= 0 && row < v.rows && v.wraps[row] || row < 0 && at >= 0 && v.history.wraps[v.history.at(at)] {
 			dst[i>>6] |= 1 << (i & 63)
 		}
 	}
@@ -614,17 +619,16 @@ func (v *VT) scrollDown(top, bot int) {
 	v.touch(top, bot)
 }
 
-// push keeps a copy of line as the newest, dropping the oldest past max
+// push keeps a copy of line as the newest, in the oldest's storage once full
 func (h *ring) push(line []core.Cell, wraps bool) {
-	if h.max == 0 {
-		return
+	switch {
+	case h.max == 0:
+	case len(h.lines) < h.max:
+		h.lines, h.wraps = append(h.lines, append([]core.Cell(nil), line...)), append(h.wraps, wraps)
+	default:
+		h.lines[h.start], h.wraps[h.start] = append(h.lines[h.start][:0], line...), wraps
+		h.start = (h.start + 1) % h.max
 	}
-	if len(h.lines) == h.max {
-		copy(h.lines, h.lines[1:])
-		copy(h.wraps, h.wraps[1:])
-		h.lines, h.wraps = h.lines[:h.max-1], h.wraps[:h.max-1]
-	}
-	h.lines, h.wraps = append(h.lines, append([]core.Cell(nil), line...)), append(h.wraps, wraps)
 }
 
 // sgrBits are the attributes SGR turns on and, 20 higher, off; 22 turns off

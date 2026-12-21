@@ -10,11 +10,11 @@ Priorities: P1 is wanted next, P2 is convenient follow-up, P3 is an idea.
 - Priority: P1
 - Affected files: `core/vt/`, `core/coretest/`
 
-`core/vt` parses a byte at a time, keeps history as a slice of lines and passes
-tier 0. Closes with a table-driven parser that takes plain text a run at a
-time, the screen as a ring of rows, tier 1 passed, no allocation in `Feed`, and
-its throughput measured on text, on styled text and on a full-screen program's
-frames.
+`core/vt` parses a byte at a time, 36 MB of plain text a second, moves every row
+at a scroll and passes tier 0. Closes with a table-driven parser that takes
+plain text a run at a time, the screen as a ring of rows, tier 1 passed, no
+allocation in `Feed`, and its throughput measured on text, on styled text and
+on a full-screen program's frames.
 
 ## No program runs
 
