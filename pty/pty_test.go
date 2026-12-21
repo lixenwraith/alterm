@@ -14,6 +14,10 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// linger keeps a program a moment past its last output: FreeBSD drops what a
+// terminal holds unread as its session's leader exits (doc/todo.md)
+const linger = "; sleep 0.1"
+
 // out gathers what a program writes until it ends
 type out struct {
 	mu   sync.Mutex
@@ -78,7 +82,7 @@ func (o *out) end(t *testing.T, p *PTY) (string, int) {
 
 // A program reads what is written to it, and what it writes is read up to its end
 func TestAProgramReadsWhatIsWrittenAndIsRead(t *testing.T) {
-	p, o := start(t, 80, 24, "sh", "-c", `read x; echo "got $x"`)
+	p, o := start(t, 80, 24, "sh", "-c", `read x; echo "got $x"`+linger)
 	if _, err := p.Write([]byte("abc\n")); err != nil {
 		t.Fatal(err)
 	}
@@ -89,7 +93,7 @@ func TestAProgramReadsWhatIsWrittenAndIsRead(t *testing.T) {
 
 // A program starts at the size it was given and reads a new one back
 func TestAProgramReadsItsSize(t *testing.T) {
-	p, o := start(t, 100, 30, "sh", "-c", "stty size; read x; stty size")
+	p, o := start(t, 100, 30, "sh", "-c", "stty size; read x; stty size"+linger)
 	o.wait(t, "30 100\r\n")
 	if err := p.Resize(120, 40); err != nil {
 		t.Fatal(err)
@@ -125,7 +129,7 @@ func TestClosingTheTerminalHangsItsProgramUp(t *testing.T) {
 
 // A program's output ends with it, though one it left behind holds the terminal
 func TestAProgramsOutputEndsWithIt(t *testing.T) {
-	p, o := start(t, 80, 24, "sh", "-c", "trap '' HUP; sleep 60 & echo left $!")
+	p, o := start(t, 80, 24, "sh", "-c", "trap '' HUP; sleep 60 & echo left $!"+linger)
 	got, status := o.end(t, p)
 	_, pid, _ := strings.Cut(strings.TrimSpace(got), "left ")
 	if n, err := strconv.Atoi(pid); err != nil || status != 0 {
@@ -141,7 +145,7 @@ func TestAProgramsEnvironmentNamesItsTerminal(t *testing.T) {
 		name, value, _ := strings.Cut(kv, "=")
 		t.Setenv(name, value)
 	}
-	p, o := start(t, 80, 24, "env")
+	p, o := start(t, 80, 24, "sh", "-c", "env"+linger)
 	got, _ := o.end(t, p)
 	vars := strings.Split(strings.ReplaceAll(got, "\r\n", "\n"), "\n")
 	for _, want := range []string{"TERM=xterm-256color", "COLORTERM=truecolor", "ALTERM_KEPT=1"} {
@@ -182,7 +186,7 @@ func TestAProgramHasItsTerminalAlone(t *testing.T) {
 		t.Skipf("descriptor %d is past what a shell redirects", fd)
 	}
 	n := strconv.Itoa(fd)
-	p, o := start(t, 80, 24, "sh", "-c", "(: <&"+n+") 2>/dev/null && echo open || echo closed")
+	p, o := start(t, 80, 24, "sh", "-c", "(: <&"+n+") 2>/dev/null && echo open || echo closed"+linger)
 	if got, _ := o.end(t, p); !strings.Contains(got, "closed") {
 		t.Errorf("descriptor %s in the program: %q", n, got)
 	}
