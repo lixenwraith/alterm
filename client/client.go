@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"slices"
 	"strings"
 	"time"
@@ -112,8 +113,9 @@ type client struct {
 	message string   // the server's refusal, shown until a key
 	list    *listing // the server's sessions, shown for one to be chosen
 	mouse   terminal.MouseMode
-	release bool    // the terminal reports releases, as the program shown asks
-	taken   heldKey // while it does, the key down last that was the client's
+	asked   terminal.KeyReport // what the terminal was asked to report of each key
+	reports terminal.KeyReport // what it answered that it does
+	taken   []heldKey          // while it reports releases, the keys down that are the client's
 	focused bool
 	done    bool     // the last session shown ended or was left, or the screen closed
 	acked   wire.Ack // the ack put last, kept so putting one allocates nothing
@@ -196,6 +198,13 @@ func (c *client) run(r *reader) error {
 	}()
 	defer c.term.PostEvent(terminal.Event{Type: terminal.EventClosed}) // for the poll, if Fini leaves it waiting
 	defer close(quit)
+	// Terminal ends the client by SIGTERM and SIGHUP alone; dead by an interrupt
+	// from elsewhere it would leave the terminal its keys in full, which no shell reads
+	interrupt := make(chan os.Signal, 1)
+	if !signal.Ignored(os.Interrupt) {
+		signal.Notify(interrupt, os.Interrupt)
+		defer signal.Stop(interrupt)
+	}
 	if err := c.write(); err != nil {
 		return err
 	}
@@ -213,6 +222,8 @@ func (c *client) run(r *reader) error {
 		case <-c.retry.C:
 		case <-c.edge.C:
 			c.creep()
+		case <-interrupt:
+			c.done = true
 		}
 		if err != nil {
 			return err
@@ -382,12 +393,16 @@ var pointerModes = [...]struct {
 // repeats and releases
 const keyReleases = 1 << 1
 
+// keySources are where keys in full and their releases may come from: whatever
+// the terminal has
+const keySources = terminal.KeySourceConsole | terminal.KeySourceProtocol | terminal.KeySourceHost
+
 // follow has the terminal report the pointer and key releases as the shown
 // session's program asks, and the pointer's buttons and drags as well where
 // alterm takes it; else the terminal's own selection and wheel are left to it.
-// Releases are asked of whatever source it has.
+// Keys are asked for in full whatever the program asks.
 func (c *client) follow() {
-	mode, release := terminal.MouseModeNone, false
+	mode, keys := terminal.MouseModeNone, terminal.KeyReportFull
 	if s := c.shown(); s != nil {
 		for _, p := range pointerModes {
 			if s.screen.State.Modes&p.mode != 0 {
@@ -395,7 +410,9 @@ func (c *client) follow() {
 				break
 			}
 		}
-		release = s.screen.State.Keys&keyReleases != 0
+		if s.screen.State.Keys&keyReleases != 0 {
+			keys |= terminal.KeyReportReleases
+		}
 	}
 	if c.pointing {
 		mode |= terminal.MouseModeClick | terminal.MouseModeDrag
@@ -404,15 +421,19 @@ func (c *client) follow() {
 		c.mouse = mode
 		c.term.SetMouseMode(mode)
 	}
-	switch {
-	case release == c.release:
-	case release:
-		c.term.SetKeyReport(terminal.KeyReportReleases, terminal.KeySourceConsole|terminal.KeySourceProtocol|terminal.KeySourceHost)
-	default:
-		c.term.SetKeyReport(terminal.KeyReportPresses, 0)
-		c.taken = heldKey{}
+	if keys != c.asked {
+		c.asked = keys
+		c.term.SetKeyReport(keys, keySources)
 	}
-	c.release = release
+}
+
+// reported takes what the terminal answers it reports of each key; with no
+// releases to come, no key is held
+func (c *client) reported(ev terminal.Event) error {
+	if c.reports = ev.Report; c.reports&terminal.KeyReportReleases == 0 {
+		c.taken = c.taken[:0]
+	}
+	return nil
 }
 
 // handlers are what a client does with each message a server sends it; a type
@@ -557,7 +578,8 @@ var reactions = [...]func(*client, terminal.Event) error{
 	terminal.EventKey: (*client).key, terminal.EventResize: (*client).resized,
 	terminal.EventPaste: (*client).paste, terminal.EventMouse: (*client).pointed,
 	terminal.EventFocus: (*client).focus, terminal.EventClosed: (*client).closed,
-	terminal.EventError: func(_ *client, ev terminal.Event) error { return fmt.Errorf("the terminal's input: %w", ev.Err) },
+	terminal.EventKeyReport: (*client).reported,
+	terminal.EventError:     func(_ *client, ev terminal.Event) error { return fmt.Errorf("the terminal's input: %w", ev.Err) },
 }
 
 func (c *client) event(ev terminal.Event) error {
@@ -607,29 +629,34 @@ func (c *client) step(d int) {
 // and release where its press was the program's
 func (c *client) key(ev terminal.Event) error {
 	held := heldKey{ev.Key, ev.Rune}
+	at := slices.Index(c.taken, held)
 	switch {
-	case ev.Action != terminal.KeyPress && held == c.taken:
+	case ev.Action != terminal.KeyPress && at >= 0:
 		if ev.Action == terminal.KeyRelease {
-			c.taken = heldKey{}
+			c.taken = slices.Delete(c.taken, at, at+1)
 		}
 		return nil
 	case ev.Action != terminal.KeyPress:
 	case c.claim(ev):
-		if c.release {
-			c.taken = held
+		if c.reports&terminal.KeyReportReleases != 0 && at < 0 {
+			c.taken = append(c.taken, held)
 		}
 		return nil
-	case held == c.taken:
-		c.taken = heldKey{}
+	case at >= 0:
+		c.taken = slices.Delete(c.taken, at, at+1)
 	}
 	return c.input(ev)
 }
 
-// claim runs the command a key is bound to after the prefix, or alone with no
-// prefix or with the view scrolled back and the command a scroll, and reports
-// whether the key was the client's: the prefix pressed twice, and every other
-// key, is the program's
+// claim runs the command a key is bound to after the prefix, or alone: with no
+// prefix, with the view scrolled back and the command a scroll, or by its chord
+// in the window. It reports whether the key was the client's: the prefix pressed
+// twice, a chord that scrolls the alternate screen, which has no history, and
+// every other key are the program's. A modifier alone goes with the next key.
 func (c *client) claim(ev terminal.Event) bool {
+	if config.Lone(ev.Key) {
+		return c.list != nil
+	}
 	if c.list != nil {
 		c.choose(ev)
 		return true
@@ -637,52 +664,80 @@ func (c *client) claim(ev terminal.Event) bool {
 	if c.message != "" {
 		c.message, c.owed = "", true
 	}
-	lead := c.leading
+	s, lead := c.shown(), c.leading
 	c.leading, c.owed = false, c.owed || lead
-	cmd, bound := c.cfg.Command(ev)
-	switch none := c.cfg.Prefix == (config.Chord{}); {
+	cmd, bound := c.cfg.Bindings.Command(ev)
+	switch {
 	case lead && c.cfg.Prefix.Is(ev):
-	case lead || none && bound || bound && commands[cmd].back && c.scrolled():
-		if s := c.shown(); bound && s != nil {
-			commands[cmd].run(c, s)
-		}
-		return true
+		return false
+	case lead, bound && commands[cmd].back && c.scrolled():
 	case c.cfg.Prefix.Is(ev):
 		c.leading, c.owed = true, true
 		return true
+	default:
+		if bound = bound && c.cfg.Prefix == (config.Chord{}); !bound && c.desktop != nil {
+			cmd, bound = c.cfg.Chords.Command(ev)
+		}
+		if !bound || commands[cmd].back && s != nil && s.screen.State.Modes&core.ModeAltScreen != 0 {
+			return false
+		}
 	}
-	return false
+	if bound && s != nil {
+		commands[cmd].run(c, s)
+	}
+	return true
+}
+
+// choices are what each key does to the sessions listed
+var choices = [...]struct {
+	keys []config.Chord
+	run  func(*client, *listing)
+}{
+	{chords("up", "k"), func(_ *client, l *listing) { l.view.Selected = max(l.view.Selected-1, 0) }},
+	{chords("down", "j"), func(_ *client, l *listing) { l.view.Selected = min(l.view.Selected+1, len(l.ids)-1) }},
+	{chords("enter"), (*client).chosen},
+	{chords("escape", "q", "ctrl_c"), func(c *client, _ *listing) { c.list = nil }},
+}
+
+// chords are the chords the settings would spell so
+func chords(spelled ...string) (cs []config.Chord) {
+	for _, s := range spelled {
+		c, err := config.ParseChord(s)
+		if err != nil {
+			panic("client: a key of its own is refused: " + err.Error())
+		}
+		cs = append(cs, c)
+	}
+	return cs
 }
 
 // choose moves through the listed sessions, shows the one chosen or leaves
 func (c *client) choose(ev terminal.Event) {
-	l, typed := c.list, rune(0)
-	if ev.Key == terminal.KeyRune {
-		typed = ev.Rune
-	}
-	switch {
-	case ev.Key == terminal.KeyUp || typed == 'k':
-		l.view.Selected = max(l.view.Selected-1, 0)
-	case ev.Key == terminal.KeyDown || typed == 'j':
-		l.view.Selected = min(l.view.Selected+1, len(l.ids)-1)
-	case ev.Key == terminal.KeyEnter:
-		c.list = nil
-		if i := c.find(l.ids[l.view.Selected]); i >= 0 {
-			c.show(i)
-		} else {
-			c.attach(l.ids[l.view.Selected], nil)
+	for _, choice := range choices {
+		if slices.ContainsFunc(choice.keys, func(k config.Chord) bool { return k.Is(ev) }) {
+			choice.run(c, c.list)
+			c.owed = true
+			return
 		}
-	case ev.Key == terminal.KeyEscape || typed == 'q':
-		c.list = nil
 	}
-	c.owed = true
 }
 
-// input hands ev to the shown session's program; a key it reads and a paste
-// take the view back to the live screen
+// chosen shows the session chosen of those listed
+func (c *client) chosen(l *listing) {
+	c.list = nil
+	if i := c.find(l.ids[l.view.Selected]); i >= 0 {
+		c.show(i)
+	} else {
+		c.attach(l.ids[l.view.Selected], nil)
+	}
+}
+
+// input hands ev to the shown session's program, over a list only the release
+// of a key it saw pressed; a key it reads and a paste take the view back to the
+// live screen
 func (c *client) input(ev terminal.Event) error {
-	if s := c.shown(); s != nil && c.list == nil {
-		if ev.Type == terminal.EventPaste || ev.Type == terminal.EventKey && ev.Action == terminal.KeyPress {
+	if s := c.shown(); s != nil && (c.list == nil || ev.Action == terminal.KeyRelease) {
+		if ev.Type == terminal.EventPaste || ev.Type == terminal.EventKey && ev.Action == terminal.KeyPress && !config.Lone(ev.Key) {
 			c.scroll(s, -s.screen.Back)
 		}
 		c.put(&wire.Input{Session: s.id, Event: ev})

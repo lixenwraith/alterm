@@ -28,9 +28,32 @@ lays out its frames and `config` reads its settings.
   scroll, another session shown, a new size or a list draws it whole. The strip
   is drawn only when what it shows changes.
 - The terminal reports the pointer only while the shown program's modes ask,
-  so its own selection and wheel work otherwise, and key releases while its
-  key flags do; a key the client takes keeps its repeats and release from the
-  program. Pastes arrive whole.
+  so its own selection and wheel work otherwise. Pastes arrive whole.
+
+## Keys
+
+- The terminal is asked for each key in full, from any source it has, for as
+  long as the client runs, and for releases too while the shown program's key
+  flags ask. `EventKeyReport` answers what it does report: the client tests
+  its bits and never what it asked for.
+- A key crosses the wire as it was reported, and the server encodes it by the
+  program's own modes: one that asks for nothing reads a legacy key.
+- `config` matches a key by the character it types with Shift or AltGr, by the
+  key itself, by the base layout's where the layout's character is not ASCII,
+  then by the main block's twin of a keypad key; the first bound is the
+  command. Matching by the base layout everywhere would take Ctrl+X from a
+  Dvorak layout as `ctrl_b`.
+- A key typed before the answer arrives in legacy form, so a chord matches
+  both: `KeyCtrlC` is `c` with Ctrl.
+- Each key the client takes, however many are down, keeps its repeats and its
+  release from the program; a press the program saw is always released to it.
+- A modifier or a lock alone goes to the program, drops no prefix, leaves a
+  scrolled view where it is, and types nothing that would make its client the
+  session's size.
+- The client puts the terminal back as it ends, on SIGTERM, SIGHUP and SIGINT
+  too. SIGKILL and SIGQUIT leave it raw, on the alternate screen and, where it
+  has the protocol, still sending keys in full, so nothing typed there is read:
+  `reset >/dev/pts/N </dev/pts/N 2>&1` from another terminal puts it back.
 
 ## History scrolled back
 

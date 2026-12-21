@@ -37,6 +37,57 @@ rings nothing and copies nothing to the terminal it runs in. Closes, once
 terminal has the three, with the client passing on the shown program's shape
 and bell, and a selection copied as in the window.
 
+## A client killed outright leaves its terminal's keys in full
+
+- Priority: P2, after terminal guards any terminal
+- Affected files: `client/`
+
+SIGKILL, SIGQUIT and a panic off the client's own goroutine leave the outer
+terminal raw and its key protocol on, and a shell there reads no key. Closes
+once terminal's guard, which restores a console alone, restores any terminal
+(its item on a program's own panic), with the client asking for it.
+
+## Nested in Alacritty, a layout that is not Latin has no Ctrl chords
+
+- Priority: P2
+- Affected files: `client/`, `server/`
+
+Alacritty 0.13 reports a key in full with no base-layout key, so Ctrl+г is a
+`г` with Ctrl: no legacy control byte is made of it and `ctrl_b` is not found,
+where the legacy form it sent before was ^U and ^B. kitty reports the base key
+and works. Closes with a setting that asks for legacy keys, or with Alacritty
+reporting the key.
+
+## The window types no Cyrillic or Greek
+
+- Priority: P2, after terminal's keysyms
+- Affected files: `client/`
+
+xkb's ru and gr layouts use keysyms terminal's X window does not read: it
+posts Ctrl's chords there and none of the letters, a binding's after the prefix
+among them. Closes once terminal reads them, with a letter after the prefix
+checked on a Russian layout in the window.
+
+## The window keeps chords no setting moves
+
+- Priority: P2
+- Affected files: `cmd/alterm/`, `config/`
+
+terminal's window takes Ctrl+Shift+V and Shift+Insert as a paste, and Ctrl with
+`=`, `+`, `-` and `0` as a zoom even where it is given no range, as alterm gives
+none: they reach no program and `[chords]` cannot bind them. Closes with a range
+of cell sizes given to the window, and with terminal leaving to its program the
+chords its `Config` turns off.
+
+## Terminal's folds of a key are written twice
+
+- Priority: P3, after terminal exports them
+- Affected files: `config/`
+
+`Chord.full`, `twins` and `Lone` say again what terminal knows: the key a legacy
+control byte folds, the main block's twin of a keypad key, and which keys are
+modifiers or locks. Closes with terminal's own used in their place.
+
 ## A program's selection reaches no clipboard
 
 - Priority: P1

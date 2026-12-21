@@ -35,6 +35,8 @@ func TestAMessageParsesBackAsItWasSent(t *testing.T) {
 		&Detach{Session: 3}, &Kill{Session: 4},
 		&Resize{Session: 3, Cols: 80, Rows: 24},
 		&Input{Session: 1, Event: terminal.Event{Type: terminal.EventKey, Key: terminal.KeyRune, Rune: '€', Modifiers: terminal.ModAlt, Action: terminal.KeyRepeat}},
+		&Input{Session: 1, Event: terminal.Event{Type: terminal.EventKey, Key: terminal.KeyRune, Rune: 'с', Shifted: 'С', Base: 'c', Text: "С",
+			Modifiers: terminal.ModShift | terminal.ModNumLock, Report: terminal.KeyReportFull}},
 		&Input{Session: 1, Event: terminal.Event{Type: terminal.EventMouse, MouseX: 300, MouseY: 2, MouseBtn: terminal.MouseBtnWheelUp,
 			MouseAction: terminal.MouseActionPress, Modifiers: terminal.ModCtrl}},
 		&Input{Session: 1, Event: terminal.Event{Type: terminal.EventPaste, Text: "ls\n\x1b[201~"}},
@@ -238,6 +240,7 @@ func FuzzAnyBytesAreMessagesOrRefused(f *testing.F) {
 	extras := make([]core.Extra, 6)
 	for _, m := range []Message{&Hello{}, &Attach{Argv: []string{"a"}}, &Sessions{List: []Session{{Title: "t"}}},
 		&Rows{Cols: 3, Planes: []uint64{2}, Cells: cells, Extras: extras}, &Input{Event: terminal.Event{Type: terminal.EventPaste, Text: "x"}},
+		&Input{Event: terminal.Event{Type: terminal.EventKey, Key: terminal.KeyRune, Rune: 'x', Text: "x", Report: terminal.KeyReportFull}},
 		&Fetch{Kind: FetchColors}, &Fetched{Kind: FetchLink, Data: "u"},
 		&Update{State: core.State{Cols: 3, Rows: 2}, Dirty: []uint64{3}, Planes: []uint64{1}, Row: func(int) []core.Cell { return cells },
 			Extra: func(int) []core.Extra { return extras }}} {

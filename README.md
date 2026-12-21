@@ -12,7 +12,7 @@ window. The CPU draws; a GPU is used only where one is there already.
 
 ## Status
 
-v0.8.0 is a terminal emulator end to end, its shells behind the server and its
+v0.9.0 is a terminal emulator end to end, its shells behind the server and its
 client nested in a terminal or in the window:
 
 - `core`: the boundary an emulator core is driven through, flat enough for a
@@ -68,9 +68,12 @@ A client draws in one of two places and is the same program in both:
   copy and paste commands say so.
 - Windows has no primary selection: a selection reaches the clipboard by the
   copy command alone, and the middle button pastes nothing.
-- The commands follow a prefix key, since an outer terminal keeps most chords.
-  A window has every chord, and with `prefix` set empty the commands are bound
-  to chords alone, in both.
+- The commands follow a prefix key in both. A window also binds them to the
+  chords other terminals have, which nested the outer terminal keeps; with
+  `prefix` set empty the commands' keys are pressed alone, in both.
+- Nested, the outer terminal is asked for its keys in full for as long as the
+  client runs (the kitty keyboard protocol). One without it folds chords into
+  a byte: `ctrl_i` is `tab`, `ctrl_shift_c` is `ctrl_c`.
 
 ## Using it
 
@@ -91,7 +94,8 @@ commands, after the prefix, `ctrl_b`:
 - `c` a new session, `n` the next and `p` the one before
 - `d` detach: the session shown goes on, its tab goes
 - `&` kill: the session shown ends
-- `s` the server's sessions, to show one: up and down, enter, escape
+- `s` the server's sessions, to show one: `up` and `down` or `k` and `j`,
+  `enter`, and `escape`, `q` or `ctrl_c` to leave
 - `page_up` and `page_down` scroll history a page back and forth, `up` and
   `down` a line, `home` to the oldest line held, `end` back to the live screen
 - `y` copies the selection to the clipboard, `]` pastes the clipboard and `}`
@@ -102,6 +106,17 @@ The prefix's name shows at the strip's end while it waits for a command's key.
 Scrolled back, the strip shows the lines back of those held, the view holds its
 place as lines arrive, the keys that scroll need no prefix, and any key the
 program reads takes the view back to the live screen on its way to it.
+
+In the window these chords need no prefix:
+
+- `ctrl_shift_t` a new session, `ctrl_tab` the next, `ctrl_shift_tab` the one
+  before, `ctrl_shift_w` detach
+- `ctrl_shift_c` copies the selection, `ctrl_shift_v` pastes the clipboard
+- `shift_page_up`, `shift_page_down`, `ctrl_shift_up`, `ctrl_shift_down`,
+  `shift_home` and `shift_end` scroll, and are the program's on the alternate
+  screen, which has no history
+- the window's own, which no setting moves: `ctrl_shift_v` and `shift_insert`
+  paste, and Ctrl with `=`, `+`, `-` or `0` is kept for a zoom alterm has not
 
 In the window, where the program shown does not take the pointer, or with
 Shift held where it does: the wheel scrolls history; a drag selects by the
@@ -139,19 +154,39 @@ live = "end"
 copy = "y"
 paste = "]"
 paste_primary = "}"
+
+[chords]             # each command's key alone, in the window; empty, none
+new = "ctrl_shift_t"
+next = "ctrl_tab"
+prev = "ctrl_shift_tab"
+detach = "ctrl_shift_w"
+kill = ""
+list = ""
+page_up = "shift_page_up"
+page_down = "shift_page_down"
+line_up = "ctrl_shift_up"
+line_down = "ctrl_shift_down"
+top = "shift_home"
+live = "shift_end"
+copy = "ctrl_shift_c"
+paste = "ctrl_shift_v"
+paste_primary = ""
 ```
 
-A key is terminal's name for it (`ctrl_b`, `f1`, `page_up`, `escape`) or one
-character, after `ctrl_`, `alt_` or `shift_` for each modifier held: `alt_n`,
-`ctrl_up`, `shift_f2`. With no prefix, a binding must be a chord, not a
-character a program would read as text, and a key bound is the client's alone:
-`shift_page_up` scrolls and leaves `page_up` to the program.
+A key is terminal's name for it (`ctrl_b`, `f1`, `page_up`, `escape`), `space`
+or one character, after `ctrl_`, `alt_`, `shift_`, `super_`, `hyper_` or `meta_`
+for each modifier held: `alt_n`, `ctrl_shift_c`, `super_1`. It matches so:
 
-Ctrl+Shift+C reads as Ctrl+C, and Ctrl+Shift+V as Ctrl+V, until terminal
-reports a key apart from the character it types: a binding of either is
-refused, and `ctrl_insert` is a copy's chord today. Once terminal tells them
-apart, `copy = "ctrl_shift_c"` binds the chord other terminals copy with. The
-window pastes the clipboard on Ctrl+Shift+V and Shift+Insert itself.
+- A character is the one its key types unshifted, and a capital its letter with
+  Shift; one typed only with Shift or AltGr, as `&`, matches as typed.
+- Where the layout's own character is not ASCII, the key matches by its place
+  in the US layout: `ctrl_b` is Ctrl+и on a Russian one.
+- Caps Lock and Num Lock change nothing, the keypad's arrows, Enter and paging
+  keys match as the main block's, and a modifier alone is no key.
+
+A key pressed alone, a chord or any binding with no prefix, must not be a
+character a program would read as text, and is the client's alone:
+`shift_page_up` scrolls and leaves `page_up` to the program.
 
 ## Building
 

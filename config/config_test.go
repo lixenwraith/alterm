@@ -29,7 +29,7 @@ func TestAKeyNotSetKeepsItsDefault(t *testing.T) {
 		t.Errorf("no settings file: %+v, %v; want the defaults", cfg, err)
 	}
 	empty := settings(t, "")
-	some := settings(t, "history = 5\n\n[bindings]\nnext = \"alt_n\"\n")
+	some := settings(t, "history = 5\n\n[bindings]\nnext = \"alt_n\"\n\n[chords]\ncopy = \"\"\n")
 	for _, c := range []struct {
 		path string
 		set  func(*Config)
@@ -37,6 +37,7 @@ func TestAKeyNotSetKeepsItsDefault(t *testing.T) {
 		{empty, func(*Config) {}},
 		{some, func(cfg *Config) {
 			cfg.History, cfg.Bindings[CommandNext] = 5, Chord{Key: terminal.KeyRune, Rune: 'n', Mods: terminal.ModAlt}
+			cfg.Chords[CommandCopy] = Chord{}
 		}},
 	} {
 		want := Default()
@@ -50,8 +51,8 @@ func TestAKeyNotSetKeepsItsDefault(t *testing.T) {
 
 // A key alterm has no setting for is refused by its name, under a table too
 func TestAKeyWithNoSettingIsNamed(t *testing.T) {
-	_, err := Load(settings(t, "histroy = 5\n\n[bindings]\nnew = \"c\"\nnwe = \"x\"\n\n[window]\ncols = 80\n"))
-	for _, key := range []string{`"bindings.nwe"`, `"histroy"`, `"window"`} {
+	_, err := Load(settings(t, "histroy = 5\n\n[bindings]\nnew = \"c\"\nnwe = \"x\"\n\n[chords]\nzoom = \"f2\"\n\n[window]\ncols = 80\n"))
+	for _, key := range []string{`"bindings.nwe"`, `"chords.zoom"`, `"histroy"`, `"window"`} {
 		if err == nil || !strings.Contains(err.Error(), key) {
 			t.Errorf("unknown key %s: refused with %v", key, err)
 		}
@@ -65,22 +66,27 @@ func TestANamedFileMustBeThere(t *testing.T) {
 	}
 }
 
-// A value alterm cannot use is refused, naming its key; with no prefix, chords
-// are bound alone
+// A value alterm cannot use is refused, naming its key; a key pressed alone, the
+// window's or with no prefix any, is a chord
 func TestAValueAltermCannotUseIsRefusedByItsKey(t *testing.T) {
 	for text, key := range map[string]string{
 		`frontend = "tab"`:                    "frontend: ",
 		`pointer = "window"`:                  "pointer: \"window\" is not terminal or alterm",
 		`history = -1`:                        "history: ",
 		`history = "many"`:                    "history: ",
-		`prefix = "ctrl_shift_b"`:             "prefix: ",
-		`prefix = "hyper_b"`:                  "prefix: ",
+		`prefix = "alt_alt_b"`:                "prefix: ",
+		`prefix = "fn_b"`:                     "prefix: ",
+		`prefix = "left_super"`:               "prefix: \"left_super\" is a modifier",
 		"[bindings]\nkill = \"c\"":            "bindings.kill: c is new's key",
 		"[bindings]\nnew = \"ctrl_b\"":        "bindings.new: ctrl_b is the prefix",
 		`prefix = ""`:                         "bindings.new: c types",
 		"[bindings]\nlist = 3":                "bindings.list: ",
+		"[chords]\nlist = \"L\"":              "chords.list: shift_l types",
+		"[chords]\nlist = \"ctrl_tab\"":       "chords.list: ctrl_tab is next's key",
+		`prefix = "ctrl_tab"`:                 "chords.next: ctrl_tab is the prefix",
 		"prefix = ":                           "",
 		"prefix = \"\"\n[bindings]\n" + alone: "-",
+		"prefix = \"\"\n[bindings]\n" + alone + "[chords]\nlist = \"alt_c\"": "chords.list: alt_c is new's key",
 	} {
 		_, err := Load(settings(t, text))
 		switch {
@@ -97,40 +103,79 @@ const alone = "new = \"alt_c\"\nnext = \"alt_n\"\nprev = \"alt_p\"\ndetach = \"a
 	"page_up = \"shift_page_up\"\npage_down = \"shift_page_down\"\nline_up = \"shift_up\"\nline_down = \"shift_down\"\n" +
 	"top = \"shift_home\"\nlive = \"shift_end\"\ncopy = \"ctrl_insert\"\npaste = \"\"\npaste_primary = \"alt_insert\"\n"
 
-// A chord is pressed by the event a terminal and a window report for its keys,
-// and its spelling reads back as itself
+// event is a key in full: its character unshifted or its name, what it types
+// with Shift and in the base layout, and its text
+func event(k terminal.Key, r, shifted, base rune, text string, m terminal.Modifier) terminal.Event {
+	return terminal.Event{Type: terminal.EventKey, Key: k, Rune: r, Shifted: shifted, Base: base, Text: text, Modifiers: m, Report: terminal.KeyReportFull}
+}
+
+// folded is a key as a legacy terminal sends it, which one asked for keys in
+// full sends until it has answered
+func folded(k terminal.Key, r rune, m terminal.Modifier) terminal.Event {
+	return terminal.Event{Type: terminal.EventKey, Key: k, Rune: r, Modifiers: m}
+}
+
+const (
+	shift, ctrl, alt = terminal.ModShift, terminal.ModCtrl, terminal.ModAlt
+	locks            = terminal.ModCapsLock | terminal.ModNumLock
+	char             = terminal.KeyRune
+)
+
+// A chord is pressed by each event a terminal reports for its key, the locks
+// left out, and by no other's; its spelling reads back as itself
 func TestAChordIsTheKeyATerminalReports(t *testing.T) {
-	key := func(k terminal.Key, m terminal.Modifier) terminal.Event {
-		return terminal.Event{Type: terminal.EventKey, Key: k, Modifiers: m}
-	}
-	char := func(r rune, m terminal.Modifier) terminal.Event {
-		return terminal.Event{Type: terminal.EventKey, Key: terminal.KeyRune, Rune: r, Modifiers: m}
-	}
-	for spelled, ev := range map[string]terminal.Event{
-		"ctrl_b":     key(terminal.KeyCtrlB, 0),
-		"ctrl_h":     key(terminal.KeyBackspace, 0),
-		"ctrl_[":     key(terminal.KeyEscape, 0),
-		"alt_ctrl_x": key(terminal.KeyCtrlX, terminal.ModAlt),
-		"ctrl_alt_x": key(terminal.KeyCtrlX, terminal.ModAlt),
-		"ctrl_space": key(terminal.KeyCtrlSpace, 0),
-		"ctrl_up":    key(terminal.KeyUp, terminal.ModCtrl),
-		"shift_f1":   key(terminal.KeyF1, terminal.ModShift),
-		"backtab":    key(terminal.KeyBacktab, terminal.ModShift),
-		"alt_x":      char('x', terminal.ModAlt),
-		"A":          char('A', 0),
-		"&":          char('&', 0),
+	for spelled, evs := range map[string]struct{ pressed, not []terminal.Event }{
+		"ctrl_b": {[]terminal.Event{event(char, 'b', 0, 0, "", ctrl), event(char, 'b', 0, 0, "", ctrl|locks),
+			event(char, 'и', 0, 'b', "", ctrl), folded(terminal.KeyCtrlB, 0, 0)},
+			[]terminal.Event{event(char, 'b', 'B', 0, "", ctrl|shift), event(char, 'b', 0, 0, "b", 0), event(char, 'x', 0, 'b', "", ctrl)}}, // Dvorak's x
+		"ctrl_shift_c": {[]terminal.Event{event(char, 'c', 'C', 0, "", ctrl|shift), event(char, 'с', 'С', 'c', "", ctrl|shift)},
+			[]terminal.Event{event(char, 'c', 0, 0, "", ctrl), folded(terminal.KeyCtrlC, 0, 0)}},
+		"ctrl_1":          {[]terminal.Event{event(char, '1', 0, 0, "", ctrl)}, []terminal.Event{event(char, '1', '!', 0, "", ctrl|shift)}},
+		"ctrl_h":          {[]terminal.Event{event(char, 'h', 0, 0, "", ctrl)}, []terminal.Event{event(terminal.KeyBackspace, 0, 0, 0, "", 0)}},
+		"shift_alt_x":     {[]terminal.Event{event(char, 'x', 'X', 0, "X", alt|shift), folded(char, 'X', alt)}, []terminal.Event{event(char, 'x', 0, 0, "", alt)}},
+		"super_v":         {[]terminal.Event{event(char, 'v', 0, 0, "v", terminal.ModSuper)}, []terminal.Event{event(char, 'v', 0, 0, "v", 0)}},
+		"hyper_meta_f1":   {[]terminal.Event{event(terminal.KeyF1, 0, 0, 0, "", terminal.ModHyper|terminal.ModMeta)}, nil},
+		"ctrl_space":      {[]terminal.Event{event(char, ' ', 0, 0, "", ctrl), folded(terminal.KeyCtrlSpace, 0, 0)}, nil},
+		"ctrl_backslash":  {[]terminal.Event{event(char, '\\', 0, 0, "", ctrl)}, nil},
+		"ctrl_underscore": {[]terminal.Event{event(char, '-', '_', 0, "", ctrl|shift), folded(terminal.KeyCtrlUnderscore, 0, 0)}, nil},
+		"backtab":         {[]terminal.Event{event(terminal.KeyTab, 0, 0, 0, "", shift), folded(terminal.KeyBacktab, 0, shift)}, nil},
+		"page_up": {[]terminal.Event{event(terminal.KeyPageUp, 0, 0, 0, "", locks), event(terminal.KeyKPPageUp, 0, 0, 0, "", 0)},
+			[]terminal.Event{event(terminal.KeyPageUp, 0, 0, 0, "", shift), event(terminal.KeyKP9, 0, 0, 0, "9", terminal.ModNumLock)}},
+		"kp_enter": {[]terminal.Event{event(terminal.KeyKPEnter, 0, 0, 0, "", 0)}, []terminal.Event{event(terminal.KeyEnter, 0, 0, 0, "", 0)}},
+		"n":        {[]terminal.Event{event(char, 'n', 0, 0, "N", terminal.ModCapsLock)}, []terminal.Event{event(char, 'n', 'N', 0, "n", shift|terminal.ModCapsLock)}},
+		"A":        {[]terminal.Event{event(char, 'a', 'A', 0, "A", shift), folded(char, 'A', 0)}, []terminal.Event{event(char, 'a', 0, 0, "a", 0)}},
+		"&": {[]terminal.Event{event(char, '7', '&', 0, "&", shift), event(char, '&', 0, '1', "&", 0), folded(char, '&', 0)}, // US's, then French
+			[]terminal.Event{event(char, '7', 0, 0, "7", 0), event(char, '7', '&', 0, "", ctrl|shift)}},
+		"]": {[]terminal.Event{event(char, '9', 0, 0, "]", 0), event(char, 'ъ', 0, ']', "ъ", 0)}, nil}, // German's AltGr+9, then Russian
 	} {
 		c, err := ParseChord(spelled)
-		if err != nil || !c.Is(ev) {
-			t.Errorf("%s: %+v, %v; not pressed by %+v", spelled, c, err, ev)
+		if back, again := ParseChord(c.String()); err != nil || again != nil || back != c {
+			t.Errorf("%s: %+v, %v; spelled %q reads back as %+v, %v", spelled, c, err, c.String(), back, again)
 		}
-		if back, err := ParseChord(c.String()); err != nil || back != c {
-			t.Errorf("%s spelled %q reads back as %+v, %v", spelled, c.String(), back, err)
+		for _, ev := range evs.pressed {
+			released := ev
+			if released.Action = terminal.KeyRelease; !c.Is(ev) || c.Is(released) {
+				t.Errorf("%s is not pressed by %+v, or is by its release", spelled, ev)
+			}
 		}
-		released := ev
-		released.Action = terminal.KeyRelease
-		if c.Is(released) || c.Is(char(ev.Rune+1, ev.Modifiers)) {
-			t.Errorf("%s is pressed by its release or by another key", spelled)
+		for _, ev := range evs.not {
+			if c.Is(ev) {
+				t.Errorf("%s is pressed by %+v", spelled, ev)
+			}
+		}
+	}
+}
+
+// A key bound by its own name runs its command, not its twin's nor the one of
+// the character it types
+func TestAKeysOwnBindingComesBeforeItsTwins(t *testing.T) {
+	cfg, err := Load(settings(t, "[bindings]\npage_up = \"page_up\"\nlive = \"kp_page_up\"\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for k, want := range map[terminal.Key]Command{terminal.KeyPageUp: CommandPageUp, terminal.KeyKPPageUp: CommandLive} {
+		if got, ok := cfg.Bindings.Command(event(k, 0, 0, 0, "", 0)); !ok || got != want {
+			t.Errorf("%s runs %v, %v; want %v", terminal.KeyName(k), got, ok, want)
 		}
 	}
 }

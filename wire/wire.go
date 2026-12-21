@@ -18,7 +18,7 @@ import (
 )
 
 // Version is the protocol's, which a Hello carries: the two ends must agree
-const Version = 3
+const Version = 4
 
 // MaxFrame bounds a frame's type and payload, so no peer can ask for more memory
 const MaxFrame = 16 << 20
@@ -406,14 +406,15 @@ func (m *Resize) get(d *dec)          { m.Session, m.Cols, m.Rows = d.u32(), d.u
 func (m *Attached) put(b []byte) []byte { return u16(u16(u32(b, m.Session), m.Cols), m.Rows) }
 func (m *Attached) get(d *dec)          { m.Session, m.Cols, m.Rows = d.u32(), d.u16(), d.u16() }
 
-// An Input carries the fields of its event's type alone: a key's, a pointer's,
-// a paste's text or a focus
+// An Input carries the fields of its event's type alone: a key's, in full where
+// its Report says so, a pointer's, a paste's text or a focus
 func (m *Input) put(b []byte) []byte {
 	ev := &m.Event
 	b = append(u32(b, m.Session), byte(ev.Type), byte(ev.Modifiers))
 	switch ev.Type {
 	case terminal.EventKey:
-		b = append(i32(u16(b, int(ev.Key)), int(ev.Rune)), byte(ev.Action))
+		b = append(i32(u16(b, int(ev.Key)), int(ev.Rune)), byte(ev.Action), byte(ev.Report))
+		b = str(i32(i32(b, int(ev.Shifted)), int(ev.Base)), ev.Text)
 	case terminal.EventMouse:
 		b = append(i32(i32(b, ev.MouseX), ev.MouseY), byte(ev.MouseBtn), byte(ev.MouseAction))
 	case terminal.EventPaste:
@@ -434,6 +435,7 @@ func (m *Input) get(d *dec) {
 	switch ev.Type {
 	case terminal.EventKey:
 		ev.Key, ev.Rune, ev.Action = terminal.Key(d.u16()), rune(d.i32()), terminal.KeyAction(d.u8())
+		ev.Report, ev.Shifted, ev.Base, ev.Text = terminal.KeyReport(d.u8()), rune(d.i32()), rune(d.i32()), d.str()
 	case terminal.EventMouse:
 		ev.MouseX, ev.MouseY = d.i32(), d.i32()
 		ev.MouseBtn, ev.MouseAction = terminal.MouseButton(d.u8()), terminal.MouseAction(d.u8())

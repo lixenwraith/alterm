@@ -55,10 +55,10 @@ func xvfb(t *testing.T) {
 	t.Setenv("LIBGL_ALWAYS_SOFTWARE", "1")
 }
 
-// In the window, the text a double press selects is the primary selection,
-// which another window pastes back through the X server; the paste command
-// pastes the clipboard another window copied to the program shown; and the
-// window's title, read from the X server, is the one that program sets
+// In the window, the text a double press selects is the primary selection, and
+// Ctrl+Shift+C's the clipboard, which another window pastes back through the X
+// server; the paste command pastes the clipboard another window copied to the
+// program shown; and the window's title is the one that program sets
 func TestTheWindowCopiesPastesAndTakesTheTitle(t *testing.T) {
 	xvfb(t)
 	xprop, err := exec.LookPath("xprop")
@@ -144,16 +144,22 @@ func TestTheWindowCopiesPastesAndTakesTheTitle(t *testing.T) {
 		}
 	}
 	pasted(window.Primary, "selectme")
+	press := func(ev terminal.Event) {
+		ev.Type, ev.Report = terminal.EventKey, terminal.KeyReportFull
+		term.PostEvent(ev)
+	}
+	press(terminal.Event{Key: terminal.KeyRune, Rune: 'c', Shifted: 'C', Modifiers: terminal.ModCtrl | terminal.ModShift})
+	pasted(window.Clipboard, "selectme")
 	paste := "printf '\\033]2;pasted %s\\007' $((2+3))\n"
 	other.Copy(window.Clipboard, paste)
 	pasted(window.Clipboard, paste)
-	term.PostEvent(terminal.Event{Type: terminal.EventKey, Key: terminal.KeyCtrlB})
-	term.PostEvent(terminal.Event{Type: terminal.EventKey, Key: terminal.KeyRune, Rune: ']'})
+	press(terminal.Event{Key: terminal.KeyRune, Rune: 'b', Modifiers: terminal.ModCtrl})
+	press(terminal.Event{Key: terminal.KeyRune, Rune: ']', Text: "]"})
 	titled("pasted 5")
 	for _, r := range "exit" {
-		term.PostEvent(terminal.Event{Type: terminal.EventKey, Key: terminal.KeyRune, Rune: r})
+		press(terminal.Event{Key: terminal.KeyRune, Rune: r, Text: string(r)})
 	}
-	term.PostEvent(terminal.Event{Type: terminal.EventKey, Key: terminal.KeyEnter})
+	press(terminal.Event{Key: terminal.KeyEnter})
 	select {
 	case err := <-ended:
 		if err != nil {
