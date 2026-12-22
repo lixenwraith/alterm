@@ -45,6 +45,11 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   blank one. `resize-window` takes effect before tmux's next command, and a
   pane's history is the `history-limit` set when the pane was made, held to only
   as it scrolls: a pane made shorter may hold more.
+- tmux 3.4 joins and parts rows that `capture-pane -J` shows with no resize. Its IL of
+  one line ends the wrap of the first row it moves, and of the row above the region's
+  last, a count below 0 taken as unsigned; entering the alternate screen ends that of
+  history's newest line. With IL's two put in a copy of the core, 2,400 random screens
+  of rows erased whole, inserted and deleted leave no difference.
 - tmux 3.4 brings back onto a taller pane as many lines as scrolled off since its
   last clear (`hscrolled` in its source): an ED 2, an RIS or an ED 0 from the
   first cell, which an inline program's redraw (fzf, zsh) is where the pane is no
@@ -58,7 +63,9 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   take 30 ms apiece, a long history in both: a difference that `core.md`'s list
   of tmux's does not explain is a fault.
 - A core taken through random heights with output between, against one fed the
-  same and never resized, finds in seconds what a rule of resizes forgets.
+  same and never resized, finds in seconds what a rule of resizes forgets; `Check` on
+  random programs (text that wraps, pairs, moves, erases, lines and cells in and out,
+  margins) finds what the fuzzer's bytes take minutes to build, at 8,000 a second.
 - xterm checks what tmux is `apart` on: Ubuntu's package, xterm 390, under Xvfb
   with `allowWindowOps`, `decTerminalID` 525 and `checksumExtension` 31. A
   script it runs sizes it by CSI 8 t, writes a case's bytes and reads each cell

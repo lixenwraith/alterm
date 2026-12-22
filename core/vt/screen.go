@@ -121,8 +121,11 @@ func (v *VT) scrollUp(top, bot, n int, keep bool) {
 	}
 	if keep && bot == v.rows-1 {
 		v.scrolled += n
-	} else {
-		v.touch(top, bot)
+		return
+	}
+	v.touch(top, bot)
+	if !keep { // rows sent to history go on in those left
+		v.unwrap(top)
 	}
 }
 
@@ -141,6 +144,17 @@ func (v *VT) scrollDown(top, bot, n int) {
 		v.scr[top+i] = r
 	}
 	v.touch(top, bot)
+	v.unwrap(top)
+}
+
+// unwrap ends the wrap of the row above row y, history's newest above the main
+// screen's first: the row its text went on in was erased whole, or is another now
+func (v *VT) unwrap(y int) {
+	if y > 0 {
+		v.wraps[v.scr[y-1]] = false
+	} else if n := len(v.hist); n > 0 && v.alt == 0 {
+		v.wraps[v.line(n-1)] = false
+	}
 }
 
 // narrow is whether the side margins keep text to fewer columns than the
@@ -470,14 +484,18 @@ func (v *VT) insertCells(y, x, n int) {
 }
 
 // deleteCells takes n cells out at column x of row y, moving the rest up to the
-// right margin left and bringing in erased cells there
+// right margin left and bringing in erased cells there; taking every cell out
+// erases the row whole
 func (v *VT) deleteCells(y, x, n int) {
 	if x < v.lft || x >= v.rgt {
 		return
 	}
+	if n = min(n, v.rgt-x); n == v.cols {
+		v.erase(y, 0, n)
+		return
+	}
 	v.split(y, v.rgt)
 	row := v.row(y)
-	n = min(n, v.rgt-x)
 	copy(row[x:v.rgt], row[x+n:])
 	copy(row[v.rgt-n:v.rgt], v.blank(v.rgt-n, v.rgt))
 	mend(row, x, v.erased())
@@ -507,7 +525,7 @@ func (v *VT) align() {
 }
 
 // erase erases cells from to to of row y, and what it leaves of a pair; a row
-// erased to its end no longer wraps
+// erased to its end no longer wraps, nor does the one above a row erased whole
 func (v *VT) erase(y, from, to int) {
 	row := v.row(y)
 	copy(row[from:to], v.blank(from, to))
@@ -519,6 +537,9 @@ func (v *VT) erase(y, from, to int) {
 	v.changed[r] = true
 	if to == v.cols {
 		v.wraps[r] = false
+		if from == 0 {
+			v.unwrap(y)
+		}
 	}
 }
 
@@ -651,9 +672,7 @@ func (v *VT) fullReset() {
 // comes back onto it, nor goes on in its first row
 func (v *VT) part() {
 	v.cleared = v.lines
-	if n := len(v.hist); n > 0 {
-		v.wraps[v.line(n-1)] = false
-	}
+	v.unwrap(0)
 }
 
 // eraseHistory gives every line of history back to the pool, as ED 3 does: the

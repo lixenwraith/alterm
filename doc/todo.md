@@ -182,16 +182,6 @@ with no keyboard, printer or status line of its own answers:
 Closes with each line's case at its tier and its row of `esctestApart` or
 `vttestApart` gone, or the line dropped as never owed.
 
-## A row still wraps into one erased whole below it
-
-- Priority: P3
-- Affected files: `core/vt/`, `core/coretest/`
-
-A line of two rows whose second a program erases whole and writes on joins the
-text now there, in a copy and in a reflow, where tmux parts them. Closes with a
-row erased whole ending the wrap of the row above, and `BenchmarkFeed` measured,
-as every erase would test for it.
-
 ## Windows
 
 - Priority: P2

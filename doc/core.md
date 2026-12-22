@@ -78,6 +78,11 @@ marked.
   view scrolled back holds its place as lines arrive.
 - A row wraps when its text goes on in the row below with no line end between:
   a copy joins the two. Text that wraps between side margins wraps no row.
+- A row erased whole ends the wrap of the row above, history's newest line above
+  the main screen's first row: by ED, EL, ECH, a rectangle or DCH of its every
+  cell. So does another row put there by lines inserted, deleted or scrolled. An
+  erase of a part of it, or a selective one that leaves a protected cell, does
+  not.
 - History is erased by ED 3, the screen kept.
 - The alternate screen left by mode 47 is shown again as it was, a resize
   cutting it meanwhile; it is erased as 1049 shows it, as 1047 leaves it and by
@@ -93,13 +98,15 @@ takes nothing back.
 
 A resize that changes the width reflows the main screen and history as one run
 of lines: a line's rows that wrap are joined and cut anew, a wide rune that does
-not fit at a row's end goes whole to the next, its padding left there. The
-screen shows the last of the rows its new height alone would not lose, the blank
-ones below the cursor lines of their own, or keeps the cursor at its row where
-what follows it outgrows the screen; a cursor past its row's text goes to its
-line's end. The rows lost before below the cursor's are forgotten. The alternate
-screen is cut; the main one behind it is resized with the cursor leaving puts
-back, as though it were shown.
+not fit at a row's end goes whole to the next, its padding left there; blank
+rows under a line's last rune are lines of their own. A width changed and
+changed back so leaves the rows it found, but those the screen or a full history
+had no room for. The screen shows the last of the rows its new height alone
+would not lose, the blank ones below the cursor lines of their own, or keeps the
+cursor at its row where what follows it outgrows the screen; a cursor past its
+row's text goes to its line's end. The rows lost before below the cursor's are
+forgotten. The alternate screen is cut; the main one behind it is resized with
+the cursor leaving puts back, as though it were shown.
 
 No resize brings back a line that left before the main screen was last erased
 whole, by ED or DECSED 2, by either's 0 from the first cell or by RIS: history's
@@ -129,6 +136,8 @@ The cursor's line stands where tmux leaves it, but where tmux
 - leaves the cursor's line in history as what follows it outgrows the screen;
 - keeps a row erased to its end wrapping, and joins the row below to it or adds a
   blank one;
+- drops a row left blank under one that still wraps, and the cell a wide rune left
+  free as it wrapped though another rune was written where that one went;
 - resizes the main screen behind the alternate one once, as it is left.
 
 ## Damage
@@ -253,9 +262,11 @@ Package `core/coretest` is the contract as tests:
   off the screen; bring in no blank row that a line of history could fill, but
   on a screen the bytes may have erased whole; keep the cursor on what it stood
   on before its line's end; change no cell where the height alone changes, and
-  put the cursor's row back where that is undone; number every row anew where
-  the width changes or a line comes back; and leave the main screen behind the
-  alternate one as they do shown.
+  put the cursor's row back where that is undone; leave, where the width is
+  undone and no rune was lost, each row as it was, and the screen where as many
+  blank rows stood at its foot; number every row anew where the width changes or
+  a line comes back; and leave the main screen behind the alternate one as they
+  do shown.
 - The cases' own test replays each through tmux, its history held to the
   cases' eight lines, resized and resized back as a case is, and compares the
   screen and the cursor, so a case is not one reading of a standard. A case tmux
@@ -297,11 +308,12 @@ side margins, rectangles and protection passed 260, both under one harness;
 - A reflow is two walks of the pool's rows, history's then the screen's: one
   counts the rows each line takes and finds the cursor's, the other cuts the
   lines kept into rows the pool gives, each old row given back once read. A
-  row's bit says its last cell is the padding of a wide rune that went on, where
-  an erased cell there would read the same. At 240 by 66 with 10,000 lines of
-  history a reflow takes 5.5 ms (`BenchmarkReflow`, the median of six, pinned)
-  and allocates the two lists of row numbers, 84.5 KB. A taller screen takes
-  history's rows back by number alone.
+  row's bit says its last cell is the padding of a wide rune that went on, while
+  one starts the next row, where an erased cell there would read the same. At
+  240 by 66 with 10,000 lines of history a reflow takes 5.5 ms
+  (`BenchmarkReflow`, the median of six, pinned) and allocates the two lists of
+  row numbers, 84.5 KB. A taller screen takes history's rows back by number
+  alone.
 - Once history is full, the alternate screen has shown and every slot of the
   links has held one, `Feed`, `Rows`, `Wraps`, `Extras`, `Planes` and `Damage`
   allocate nothing (`TestAWarmCoreAllocatesNothing`).

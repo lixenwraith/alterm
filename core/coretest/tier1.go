@@ -399,6 +399,13 @@ var tier1Cases = []kase{
 				t.Errorf("the row wraps %b before its end is erased and %b after, want 1 and 0", before, k.Wraps(nil, 0, 1)[0])
 			}
 		}), apart: noAreas},
+	{name: "a row a rectangle or a selective erase takes whole ends the wrap of the row above, and one left a protected cell does not", tier: Tier1, cols: 4, rows: 8,
+		in:     "abcdef\r\nabcdef\r\nabcde\x1b[1\"qf\x1b[\"q\r\nabcdef\x1b[2;1;2;4$z\x1b[4;1H\x1b[?2K\x1b[6;1H\x1b[?2K\x1b[8;1;8;3$z",
+		screen: []string{"abcd", "", "abcd", "", "abcd", " f", "abcd"}, cursor: [2]int{0, 5}, check: func(t *testing.T, k core.Core) {
+			if w := k.Wraps(nil, 0, 8); w[0] != 1<<4|1<<6 {
+				t.Errorf("rows that wrap are %b, want the fifth and the seventh", w)
+			}
+		}, apart: noAreas},
 	{name: "a rectangle past the screen is its last row or column, and one that ends before it starts none", tier: Tier1,
 		in:     filled + "\x1b[88;99;99$x\x1b[89;2;9;99;99$x\x1b[90;3;3;2;5$x\x1b[90;1;5;2;4$x\x1b[3;3;2;5;;1;1$v\x1b[1;5;2;4;;1;1$v",
 		screen: []string{"abcdefghij", "klmnopqrYY", "uvwxyzABYY", "EFGHIJKLYY"}, cursor: [2]int{9, 3}, apart: noAreas},

@@ -318,10 +318,16 @@ type flow struct {
 func (f *flow) walk(write bool) {
 	v := f.v
 	f.k, f.writing = 0, write
+	parted := 0 // the rows to here that no line took yet are blank, and lines of their own
 	for i := 0; i < len(f.seq); {
 		last := i
-		for last+1 < len(f.seq) && v.wraps[f.seq[last]] {
-			last++
+		if i >= parted {
+			for last+1 < len(f.seq) && v.wraps[f.seq[last]] {
+				last++
+			}
+			for parted = last + 1; last > i && f.blank(last); {
+				last-- // under the line's last rune
+			}
 		}
 		f.begin()
 		at, cursor := 0, -1
@@ -380,15 +386,22 @@ func (f *flow) walk(write bool) {
 	}
 }
 
+// cells is row r of seq's cells
+func (f *flow) cells(r int) []core.Cell { return f.v.cells[int(f.seq[r])*f.v.stride:][:f.old] }
+
+// blank is whether row r of seq holds no rune
+func (f *flow) blank(r int) bool {
+	return !slices.ContainsFunc(f.cells(r), func(c core.Cell) bool { return c.Rune != 0 })
+}
+
 // content is row r of seq's cells its line holds, last the line's last row:
-// all but a wide rune's padding where the line goes on, and up to its last
+// all but a wide rune's padding where the line goes on with one, and up to its last
 // rune where it ends; and the row's extras, nil where it has none
 func (f *flow) content(r, last int) ([]core.Cell, []core.Extra) {
-	v, p := f.v, f.seq[r]
-	row := v.cells[int(p)*v.stride:][:f.old]
+	v, p, row := f.v, f.seq[r], f.cells(r)
 	n := f.old
 	if r < last {
-		if c := row[n-1]; v.padded[p] && c.Rune == 0 && c.Attrs&terminal.AttrSpacer == 0 {
+		if c := row[n-1]; v.padded[p] && c.Rune == 0 && c.Attrs&terminal.AttrSpacer == 0 && f.cells(r + 1)[0].Attrs&terminal.AttrWide != 0 {
 			n--
 		}
 	} else {
