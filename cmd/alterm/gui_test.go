@@ -58,7 +58,8 @@ func xvfb(t *testing.T) {
 // In the window, the text a double press selects is the primary selection, and
 // Ctrl+Shift+C's the clipboard, which another window pastes back through the X
 // server; the paste command pastes the clipboard another window copied to the
-// program shown; and the window's title is the one that program sets
+// program shown; and the clipboard and the window's title are what that program
+// sets them to
 func TestTheWindowCopiesPastesAndTakesTheTitle(t *testing.T) {
 	xvfb(t)
 	xprop, err := exec.LookPath("xprop")
@@ -150,12 +151,13 @@ func TestTheWindowCopiesPastesAndTakesTheTitle(t *testing.T) {
 	}
 	press(terminal.Event{Key: terminal.KeyRune, Rune: 'c', Shifted: 'C', Modifiers: terminal.ModCtrl | terminal.ModShift})
 	pasted(window.Clipboard, "selectme")
-	paste := "printf '\\033]2;pasted %s\\007' $((2+3))\n"
+	paste := "printf '\\033]52;c;aGk=\\007\\033]2;pasted %s\\007' $((2+3))\n"
 	other.Copy(window.Clipboard, paste)
 	pasted(window.Clipboard, paste)
 	press(terminal.Event{Key: terminal.KeyRune, Rune: 'b', Modifiers: terminal.ModCtrl})
 	press(terminal.Event{Key: terminal.KeyRune, Rune: ']', Text: "]"})
 	titled("pasted 5")
+	pasted(window.Clipboard, "hi")
 	for _, r := range "exit" {
 		press(terminal.Event{Key: terminal.KeyRune, Rune: r, Text: string(r)})
 	}

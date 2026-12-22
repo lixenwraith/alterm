@@ -47,18 +47,21 @@ func (c *client) scroll(s *session, n int) {
 	c.trim(s)
 }
 
-// arrived follows an update of s, which was cols wide with modes and lines
+// arrived follows an update of s, which was cols by rows with modes and lines
 // before it: scrolled back the view holds its place, never past the oldest line
-// held; a new width lets the history kept go; the alternate screen takes the
-// view live and drops the selection, as a change to a line it spans and that
-// line leaving history do. A live view with nothing kept or selected has none.
-func (c *client) arrived(s *session, cols int32, modes core.Mode, lines uint64, dirty []uint64) {
+// held; the alternate screen takes the view live and drops the selection, as a
+// change to a line it spans and that line leaving history do. A resize that numbers
+// the lines anew drops all kept by number, the view as far from the screen's top.
+func (c *client) arrived(s *session, cols, rows int32, modes core.Mode, lines uint64, dirty []uint64) {
 	st := s.screen.State
 	s.asked = false
-	if st.Cols != cols {
-		s.screen.History = view.History{}
-	}
 	shown := s == c.shown()
+	// A new width numbers them so, and a new height where the oldest held is past the newest before
+	if st.Cols != cols || st.Rows != rows && st.Lines-uint64(max(st.History, 0)) >= lines+uint64(rows) {
+		if lines, s.screen.History = st.Lines, (view.History{}); shown {
+			c.sel = nil
+		}
+	}
 	if (st.Modes^modes)&core.ModeAltScreen != 0 {
 		s.screen.Back = 0
 		if shown {
@@ -104,7 +107,7 @@ func (c *client) wanted(s *session) (lo, hi int64) {
 
 // missing is the lines from lo up to hi that h does not keep
 func missing(h *view.History, lo, hi int64) int64 {
-	end := h.First + int64(len(h.Rows))
+	end := h.First + int64(len(h.Lines))
 	return max(hi-lo, 0) - max(min(hi, end)-max(lo, h.First), 0)
 }
 
@@ -134,8 +137,8 @@ func (c *client) ask(s *session) {
 		lo, hi = c.wanted(s)
 	}
 	h, top, page := &s.screen.History, s.screen.Top(), int64(c.page(s))
-	switch end := h.First + int64(len(h.Rows)); {
-	case len(h.Rows) == 0:
+	switch end := h.First + int64(len(h.Lines)); {
+	case len(h.Lines) == 0:
 	case h.First <= lo && lo < end:
 		lo = end
 	case h.First < hi && hi <= end:
@@ -163,15 +166,24 @@ func (c *client) rows(m wire.Message) error {
 	if r.Cols != cols || r.Lines > lastLine || first < 0 || n <= 0 {
 		return nil
 	}
-	cells, rows, wraps := make([]core.Cell, n*cols), make([][]core.Cell, n), make([]bool, n)
+	cells, held := make([]core.Cell, n*cols), make([]view.Line, n)
 	r.Copy(cells)
-	for y := range rows {
-		rows[y] = cells[y*cols : (y+1)*cols : (y+1)*cols]
-		wraps[y] = y>>6 < len(r.Wraps) && r.Wraps[y>>6]>>(y&63)&1 != 0
+	var extras []core.Extra
+	if len(r.Planes) > 0 {
+		extras, s.linked = make([]core.Extra, n*cols), true
+		r.CopyExtras(extras)
+		c.follow()
+	}
+	for y := range held {
+		at, end := y*cols, (y+1)*cols
+		held[y] = view.Line{Cells: cells[at:end:end], Wraps: marks(r.Wraps, y)}
+		if marks(r.Planes, y) {
+			held[y].Extras = extras[at:end:end]
+		}
 	}
 	lo, hi := c.wanted(s)
 	before := missing(&s.screen.History, lo, hi)
-	keep(&s.screen.History, first, rows, wraps)
+	keep(&s.screen.History, first, held)
 	if missing(&s.screen.History, lo, hi) < before {
 		s.asked = false
 	}
@@ -179,21 +191,22 @@ func (c *client) rows(m wire.Message) error {
 	return nil
 }
 
-// keep takes rows of lines from first on into h: joined to what it holds where
-// they meet or overlap, in its place where they do not
-func keep(h *view.History, first int64, rows [][]core.Cell, wraps []bool) {
-	end, kept := first+int64(len(rows)), h.First+int64(len(h.Rows))
-	if len(h.Rows) == 0 || first > kept || end < h.First {
-		h.First, h.Rows, h.Wraps = first, rows, wraps
+// marks reports whether m, a bit a row as wire has them, marks row y
+func marks(m []uint64, y int) bool { return y>>6 < len(m) && m[y>>6]>>(y&63)&1 != 0 }
+
+// keep takes lines from first on into h: joined to what it holds where they meet
+// or overlap, in its place where they do not
+func keep(h *view.History, first int64, lines []view.Line) {
+	end, kept := first+int64(len(lines)), h.First+int64(len(h.Lines))
+	if len(h.Lines) == 0 || first > kept || end < h.First {
+		h.First, h.Lines = first, lines
 		return
 	}
 	lo, hi := min(first, h.First), max(end, kept)
-	joined, joinedWraps := make([][]core.Cell, hi-lo), make([]bool, hi-lo)
-	copy(joined[h.First-lo:], h.Rows)
-	copy(joinedWraps[h.First-lo:], h.Wraps)
-	copy(joined[first-lo:], rows)
-	copy(joinedWraps[first-lo:], wraps)
-	h.First, h.Rows, h.Wraps = lo, joined, joinedWraps
+	joined := make([]view.Line, hi-lo)
+	copy(joined[h.First-lo:], h.Lines)
+	copy(joined[first-lo:], lines)
+	h.First, h.Lines = lo, joined
 }
 
 // trim lets go of the history s keeps that it no longer wants: all of it on
@@ -201,17 +214,16 @@ func keep(h *view.History, first int64, rows [][]core.Cell, wraps []bool) {
 // past the lines wanted, and every line history no longer holds
 func (c *client) trim(s *session) {
 	h := &s.screen.History
-	if len(h.Rows) == 0 {
+	if len(h.Lines) == 0 {
 		return
 	}
 	wlo, whi := c.wanted(s)
 	page := 2 * int64(c.page(s))
 	lo := max(wlo-page, s.screen.Top()-int64(max(s.screen.State.History, 0)), h.First)
-	hi := min(whi+page, h.First+int64(len(h.Rows)))
+	hi := min(whi+page, h.First+int64(len(h.Lines)))
 	if lo >= hi || s.screen.Back == 0 && wlo == whi {
 		*h = view.History{}
 		return
 	}
-	h.Rows, h.Wraps = h.Rows[lo-h.First:hi-h.First], h.Wraps[lo-h.First:hi-h.First]
-	h.First = lo
+	h.First, h.Lines = lo, h.Lines[lo-h.First:hi-h.First]
 }

@@ -47,26 +47,25 @@ where the legacy form it sent before was ^U and ^B. kitty reports the base key
 and works. Closes with a setting that asks for legacy keys, or with Alacritty
 reporting the key.
 
-## The window types no Cyrillic or Greek
+## The window's text has one size
 
-- Priority: P2, after terminal's keysyms
-- Affected files: `client/`
+- Priority: P2, after terminal's window takes a cell size from its program
+- Affected files: `cmd/alterm/`, `client/`, `config/`
 
-xkb's ru and gr layouts use keysyms terminal's X window does not read: it
-posts Ctrl's chords there and none of the letters, a binding's after the prefix
-among them. Closes once terminal reads them, with a letter after the prefix
-checked on a Russian layout in the window.
+A line is 24 pixels tall on any display. terminal's window zooms by chords it
+keeps for itself, which no setting moves, so it is given no range to zoom in.
+Closes once it takes a cell size from its program, with `zoom_in`, `zoom_out` and
+`zoom_reset` as commands bound like any other.
 
-## The window keeps chords no setting moves
+## On Windows no key fills the screen
 
-- Priority: P2
-- Affected files: `cmd/alterm/`, `config/`
+- Priority: P3, after terminal's window does it by a call
+- Affected files: `cmd/alterm/`, `client/`, `config/`
 
-terminal's window takes Ctrl+Shift+V and Shift+Insert as a paste, and Ctrl with
-`=`, `+`, `-` and `0` as a zoom even where it is given no range, as alterm gives
-none: they reach no program and `[chords]` cannot bind them. Closes with a range
-of cell sizes given to the window, and with terminal leaving to its program the
-chords its `Config` turns off.
+terminal's window fills the screen there by F11 and Alt+Enter, chords it keeps for
+itself, which no setting moves, so it is told to leave them and they are the
+program's. Closes once it does so by a call, with `fullscreen` a command bound like
+any other.
 
 ## A cursor goes ahead of its frame where the last was under 1 ms before
 
@@ -116,29 +115,19 @@ window asking for them.
 control byte folds, the main block's twin of a keypad key, and which keys are
 modifiers or locks. Closes with terminal's own used in their place.
 
-## A program's selection reaches no clipboard
+## A selection set as its program ends may reach no clipboard
 
-- Priority: P1
-- Affected files: `client/`
+- Priority: P3
+- Affected files: `server/`
 
-A program sets a selection with OSC 52 and the session counts it
-(`State.Copies`); nothing copies it. Closes with the client fetching a
-selection (`Fetch` kind 2) as `Copies` moves past the count its first update
-showed, and copying it as a selection is copied, in both front ends.
-
-## A view scrolled back goes to history's oldest line on a new width
-
-- Priority: P2
-- Affected files: `client/`
-
-A resize that changes the width numbers every row anew, `Lines` growing past
-every number before, and a view scrolled back moves back by that growth, to
-the oldest line held. Closes with the view kept as far from the screen's top
-across a change of width as it was.
+A session leaves the server as its program ends, ahead of its clients' `Exited`, so
+a `Fetch` for what the last update counted is refused: 19 times in 60 where the
+program set a selection and ended at once. Closes with an ended session answering
+its clients until each is sent its `Exited`.
 
 ## A screen made taller alone brings no line back from history
 
-- Priority: P2, after the item above
+- Priority: P2
 - Affected files: `core/vt/`, `core/coretest/`, `doc/core.md`
 
 A window made shorter and taller again by its edge leaves the prompt where it
@@ -146,23 +135,24 @@ stood, blank rows below it and its lines in history, where tmux, and here a
 drag that changes the width too, brings them back. Closes with the rows brought
 back numbered anew, as a new width numbers them.
 
-## A program's links open nowhere
+## Nested, the outer terminal shows no link of a program's
 
-- Priority: P2
+- Priority: P3, after terminal draws one
 - Affected files: `client/`, `view/`
 
-A link's cells reach the client in its plane (`ApplyExtras`, `CopyExtras`)
-and nothing shows or opens one. Closes with the link under the pointer shown,
-its URI fetched (`Fetch` kind 1), and opened by a click with a modifier.
+Nested, the terminal keeps the pointer unless the settings give it to alterm, and
+would show and open a link itself were it sent one: terminal's cell has no place
+for it. Closes, once terminal draws a link beside a cell, with the client passing on
+the shown session's.
 
-## A program's colors draw nothing
+## A link stays shown as the pointer leaves the window
 
-- Priority: P2
-- Affected files: `client/`, `view/`
+- Priority: P3, after terminal tells of it
+- Affected files: `client/`
 
-OSC 4, 10 and 11 set a session's colors (`State.Colors`, `Fetch` kind 3) and a
-client draws a palette index and the terminal's own colors by its own. Closes
-with the shown session's colors drawn where its program set them.
+No event says the pointer left, so a link it was over at the window's edge keeps
+its URI in the tabs' place until a key or the focus going. Closes with terminal
+posting it and the client taking the link away.
 
 ## An underline's color draws nothing
 

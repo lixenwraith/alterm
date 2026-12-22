@@ -9,6 +9,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"unicode"
@@ -52,6 +53,8 @@ const (
 	CommandDetach                      // leave the session shown, which goes on
 	CommandKill                        // end the session shown
 	CommandList                        // list the server's sessions, to show one
+	CommandListChoose                  // show the one chosen, over the list alone
+	CommandListLeave                   // leave the list, over it alone
 	CommandPageUp                      // scroll history back a page
 	CommandPageDown                    // and forth
 	CommandLineUp                      // back a line
@@ -73,6 +76,8 @@ var commands = [Commands]struct{ name, key, chord string }{
 	CommandDetach:       {"detach", "d", "ctrl_shift_w"},
 	CommandKill:         {"kill", "&", ""},
 	CommandList:         {"list", "s", ""},
+	CommandListChoose:   {"list_choose", "enter", ""},
+	CommandListLeave:    {"list_leave", "escape", ""},
 	CommandPageUp:       {"page_up", "page_up", "shift_page_up"},
 	CommandPageDown:     {"page_down", "page_down", "shift_page_down"},
 	CommandLineUp:       {"line_up", "up", "ctrl_shift_up"},
@@ -81,24 +86,61 @@ var commands = [Commands]struct{ name, key, chord string }{
 	CommandLive:         {"live", "end", "shift_end"},
 	CommandCopy:         {"copy", "y", "ctrl_shift_c"},
 	CommandPaste:        {"paste", "]", "ctrl_shift_v"},
-	CommandPastePrimary: {"paste_primary", "}", ""},
+	CommandPastePrimary: {"paste_primary", "}", "shift_insert"},
 }
 
 func (c Command) String() string { return commands[c].name }
+
+// Lists reports whether c is a command of the list of sessions alone, whose key
+// no program reads
+func (c Command) Lists() bool { return c == CommandListChoose || c == CommandListLeave }
 
 // MaxHistory bounds the lines of history a session keeps
 const MaxHistory = 1_000_000
 
 // Config is every setting
 type Config struct {
-	Frontend Frontend
-	Pointer  Pointer // who takes the pointer nested
-	Shell    string  // the program a new session runs; empty for the user's shell
-	History  int     // the lines of history a session keeps
-	Prefix   Chord   // the key that leads a command; none, the bindings are pressed alone
-	Bindings Keys    // each command's key after the prefix
-	Chords   Keys    // each command's key pressed alone in the window
-	File     string  // the settings file read, "" for none
+	Frontend        Frontend
+	Pointer         Pointer           // who takes the pointer nested
+	PointerModifier terminal.Modifier // held, gives alterm the pointer a program takes
+	Shell           string            // the program a new session runs; empty for the user's shell
+	History         int               // the lines of history a session keeps
+	ProgramCopy     bool              // a program may set the clipboard and the primary selection
+	Prefix          Chord             // the key that leads a command; none, the bindings are pressed alone
+	Bindings        Keys              // each command's key after the prefix
+	Chords          Keys              // each command's key pressed alone in the window
+	Links           Links
+	File            string // the settings file read, "" for none
+}
+
+// Links is how the links a program prints are opened
+type Links struct {
+	Modifier terminal.Modifier // held with the click that opens the one under the pointer
+	Schemes  []string          // the schemes opened
+	Opener   []string          // the program run, its arguments and, after them, the link's URI
+}
+
+// modifiers are those a pointer's event tells of, as the settings name them and in
+// the order mods has them
+var modifiers = [...]string{"ctrl", "alt", "shift"}
+
+// scheme reports whether s is what a URI may start with: a letter, then letters,
+// digits, pluses, dashes and dots
+func scheme(s string) bool {
+	for i, r := range s {
+		if letter := r|0x20 >= 'a' && r|0x20 <= 'z'; !letter && (i == 0 || !strings.ContainsRune("0123456789+-.", r)) {
+			return false
+		}
+	}
+	return s != ""
+}
+
+// Opens reports whether uri is of a scheme listed, in any case: one that starts as
+// no scheme does, with a dash an opener reads as an option's, is of none
+func (l *Links) Opens(uri string) bool {
+	return slices.ContainsFunc(l.Schemes, func(s string) bool {
+		return len(uri) > len(s) && uri[len(s)] == ':' && strings.EqualFold(uri[:len(s)], s)
+	})
 }
 
 // Keys are a key for each command, none where it is unbound
@@ -106,21 +148,32 @@ type Keys [Commands]Chord
 
 // file is the settings file's keys as it spells them
 type file struct {
-	Frontend string            `toml:"frontend"`
-	Pointer  string            `toml:"pointer"`
-	Shell    string            `toml:"shell"`
-	History  int               `toml:"history"`
-	Prefix   string            `toml:"prefix"`
-	Bindings map[string]string `toml:"bindings"`
-	Chords   map[string]string `toml:"chords"`
+	Frontend        string            `toml:"frontend"`
+	Pointer         string            `toml:"pointer"`
+	PointerModifier string            `toml:"pointer_modifier"`
+	Shell           string            `toml:"shell"`
+	History         int               `toml:"history"`
+	ProgramCopy     bool              `toml:"program_copy"`
+	Prefix          string            `toml:"prefix"`
+	Bindings        map[string]string `toml:"bindings"`
+	Chords          map[string]string `toml:"chords"`
+	Links           struct {
+		Modifier string   `toml:"modifier"`
+		Schemes  []string `toml:"schemes"`
+		Opener   []string `toml:"opener"`
+	} `toml:"links"`
 }
 
 // defaults is every key as a file setting none reads
 func defaults() file {
-	f := file{Frontend: frontends[FrontendAuto], Pointer: pointers[PointerTerminal], History: 10000, Prefix: "ctrl_b",
-		Bindings: make(map[string]string), Chords: make(map[string]string)}
+	f := file{Frontend: frontends[FrontendAuto], Pointer: pointers[PointerTerminal], PointerModifier: "shift", History: 10000,
+		ProgramCopy: true, Prefix: "ctrl_b", Bindings: make(map[string]string), Chords: make(map[string]string)}
 	for _, c := range commands {
 		f.Bindings[c.name], f.Chords[c.name] = c.key, c.chord
+	}
+	f.Links.Modifier, f.Links.Schemes, f.Links.Opener = "ctrl", []string{"http", "https"}, []string{"xdg-open"}
+	if runtime.GOOS == "windows" {
+		f.Links.Opener = []string{"rundll32", "url.dll,FileProtocolHandler"}
 	}
 	return f
 }
@@ -214,10 +267,21 @@ func (f file) config() (Config, error) {
 		}
 		return max(i, 0)
 	}
-	cfg := Config{Shell: f.Shell, History: f.History,
+	cfg := Config{Shell: f.Shell, History: f.History, ProgramCopy: f.ProgramCopy,
 		Frontend: Frontend(pick("frontend", f.Frontend, frontends[:])), Pointer: Pointer(pick("pointer", f.Pointer, pointers[:]))}
 	if f.History < 0 || f.History > MaxHistory {
 		refuse("history", "%d is not from 0 to %d", f.History, MaxHistory)
+	}
+	held := func(key, name string) terminal.Modifier { return mods[pick(key, name, modifiers[:])].mod }
+	cfg.PointerModifier = held("pointer_modifier", f.PointerModifier)
+	cfg.Links = Links{held("links.modifier", f.Links.Modifier), f.Links.Schemes, f.Links.Opener}
+	for _, s := range f.Links.Schemes {
+		if !scheme(s) {
+			refuse("links.schemes", "%q is no scheme", s)
+		}
+	}
+	if len(f.Links.Opener) == 0 || f.Links.Opener[0] == "" {
+		refuse("links.opener", "it names no program")
 	}
 	var err error
 	if cfg.Prefix, err = ParseChord(f.Prefix); err != nil {
@@ -242,7 +306,7 @@ func (f file) config() (Config, error) {
 			case k == (Chord{}):
 			case k == cfg.Prefix:
 				refuse(key, "%s is the prefix, which pressed twice is sent to the program", k)
-			case t.alone && k.Types():
+			case t.alone && k.Types() && !c.Lists():
 				refuse(key, "%s types, which a key pressed alone must not", k)
 			case at >= 0 && Command(at) != c:
 				refuse(key, "%s is %s's key", k, Command(at))

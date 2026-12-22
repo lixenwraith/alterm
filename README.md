@@ -12,7 +12,7 @@ window. The CPU draws; a GPU is used only where one is there already.
 
 ## Status
 
-v0.11.0 is a terminal emulator end to end, its shells behind the server and its
+v0.12.0 is a terminal emulator end to end, its shells behind the server and its
 client nested in a terminal or in the window:
 
 - `core`: the boundary an emulator core is driven through, flat enough for a
@@ -63,16 +63,21 @@ A client draws in one of two places and is the same program in both:
 - Nested, frames are sent only as fast as the terminal takes them, and the
   terminal reports the pointer only while the program shown asks for it, so its
   own selection and wheel work otherwise; `pointer = "alterm"` gives the pointer
-  to alterm, as in the window.
+  to alterm, as in the window, and only then are a program's links shown and opened.
+  A link opens where alterm runs: over SSH, on the far machine. A terminal may keep
+  Ctrl with a click for itself, as xterm does for a menu: `links.modifier` names
+  another key.
 - Nested, a paste is the terminal's own, and the paste commands say so. A copy is
   sent to the terminal (OSC 52), which may be set to refuse it and never says:
   tmux takes one with `set-clipboard on`, xterm with `allowWindowOps`.
 - A cursor a program asks to blink is the terminal's to blink nested; in the
   window it blinks for 15 s after it last moved, then rests shown.
-- The window draws every style in Hack, blinking text steady, and a wide rune as
-  U+FFFD across its two cells; nested, the terminal draws both its own way.
+- The window draws every style in Hack, in one size, blinking text steady and a
+  wide rune as U+FFFD across its two cells; nested, the terminal draws each its own
+  way.
 - Windows has no primary selection: a selection reaches the clipboard by the
-  copy command alone, and the middle button pastes nothing.
+  copy command alone, `paste_primary` pastes the clipboard, and the middle button
+  nothing.
 - The commands follow a prefix key in both. A window also binds them to the
   chords other terminals have, which nested the outer terminal keeps; with
   `prefix` set empty the commands' keys are pressed alone, in both.
@@ -91,18 +96,20 @@ alterm kill <id>       end session id
 ```
 
 Each session shown is a tab on the strip at the foot: its number and the title
-its program set, the one shown lit, `!` where a bell rang in another. The window,
-or the terminal alterm is nested in, takes the shown one's title and its
-cursor's shape and rings with its bell, five times a second at most; a terminal
-has its own title and shape back as the client ends. A client ends as its last
-tab goes; the sessions it left go on, and `alterm` shows them again from any
-terminal. The commands, after the prefix, `ctrl_b`:
+its program set, the one shown lit, `!` where a bell rang in another, and `+` where
+its program, and not you, made the last copy to the clipboard or the primary
+selection. The window, or the terminal alterm is nested in, takes the shown one's
+title and its cursor's shape and rings with its bell, five times a second at most;
+a terminal has its own title and shape back as the client ends. A client ends as
+its last tab goes; the sessions it left go on, and `alterm` shows them again from
+any terminal. A palette, a foreground and a background a program sets (OSC 4, 10
+and 11) color its own session alone. The commands, after the prefix, `ctrl_b`:
 
 - `c` a new session, `n` the next and `p` the one before
 - `d` detach: the session shown goes on, its tab goes
 - `&` kill: the session shown ends
-- `s` the server's sessions, to show one: `up` and `down` or `k` and `j`,
-  `enter`, and `escape`, `q` or `ctrl_c` to leave
+- `s` the server's sessions, to show one: over them, with no prefix, `up` and
+  `down` choose, `enter` shows the one chosen, and `escape` or `s` leaves
 - `page_up` and `page_down` scroll history a page back and forth, `up` and
   `down` a line, `home` to the oldest line held, `end` back to the live screen
 - `y` copies the selection to the clipboard, `]` pastes the clipboard and `}`
@@ -119,18 +126,26 @@ In the window these chords need no prefix:
 
 - `ctrl_shift_t` a new session, `ctrl_tab` the next, `ctrl_shift_tab` the one
   before, `ctrl_shift_w` detach
-- `ctrl_shift_c` copies the selection, `ctrl_shift_v` pastes the clipboard
+- `ctrl_shift_c` copies the selection, `ctrl_shift_v` pastes the clipboard and
+  `shift_insert` the primary selection
 - `shift_page_up`, `shift_page_down`, `ctrl_shift_up`, `ctrl_shift_down`,
   `shift_home` and `shift_end` scroll, and are the program's on the alternate
   screen, which has no history
-- the window's own, which no setting moves: `ctrl_shift_v` and `shift_insert`
-  paste, and Ctrl with `=`, `+`, `-` or `0` is kept for a zoom alterm has not
 
-In the window, where the program shown does not take the pointer, or with
-Shift held where it does: the wheel scrolls history; a drag selects by the
-cell, a double press by the word and a triple by the line, scrolling on held at
-the top or below the screen; a selection is the primary selection as it is
-made; the middle button pastes the primary selection.
+In the window, where the program shown does not take the pointer, or with Shift
+held where it does (`pointer_modifier`): the wheel scrolls history; a drag selects
+by the cell, a double press by the word and a triple by the line, scrolling on held
+at the top or below the screen; a selection is the primary selection as it is made;
+the middle button pastes the primary selection; and a click with Ctrl held
+(`links.modifier`) opens the link shown.
+
+The link under the pointer, one a program prints as such (OSC 8), is shown until a
+key: its cells underlined, or not where its program underlines them, and its URI
+on the strip. A program wrote that URI, so a link opens only where `links.schemes`
+lists its scheme, and `links.opener` is run with the URI as one argument, through no
+shell. One that holds a control character opens nowhere, nor on Windows one that
+holds a space or a quote, where each program splits its command line its own way. The
+strip says why one does not open.
 
 ## Settings
 
@@ -142,8 +157,10 @@ setting for is refused by name. Every key, at its default:
 ```toml
 frontend = "auto"    # auto, window or nested
 pointer = "terminal" # nested, the pointer's taker: the terminal, or alterm
+pointer_modifier = "shift" # held, takes the pointer from a program: ctrl, alt or shift
 shell = ""           # the program a new session runs; empty, the user's shell
 history = 10000      # the lines of history a session keeps, up to 1000000
+program_copy = true  # whether a program may set the clipboard and the primary selection
 prefix = "ctrl_b"    # the key that leads a command; empty, the bindings alone
 
 [bindings]           # each command's key after the prefix; empty, none
@@ -153,6 +170,8 @@ prev = "p"
 detach = "d"
 kill = "&"
 list = "s"
+list_choose = "enter" # over the list alone, with no prefix, as line_up and
+list_leave = "escape" # line_down there
 page_up = "page_up"
 page_down = "page_down"
 line_up = "up"
@@ -170,6 +189,8 @@ prev = "ctrl_shift_tab"
 detach = "ctrl_shift_w"
 kill = ""
 list = ""
+list_choose = ""
+list_leave = ""
 page_up = "shift_page_up"
 page_down = "shift_page_down"
 line_up = "ctrl_shift_up"
@@ -178,8 +199,15 @@ top = "shift_home"
 live = "shift_end"
 copy = "ctrl_shift_c"
 paste = "ctrl_shift_v"
-paste_primary = ""
+paste_primary = "shift_insert"
+
+[links]              # a program's links, opened by a click
+modifier = "ctrl"    # the key held with the click: ctrl, alt or shift
+schemes = ["http", "https"] # the links opened; empty, none
+opener = ["xdg-open"] # the program run, its arguments, and last the link's URI
 ```
+
+On Windows `opener` is `["rundll32", "url.dll,FileProtocolHandler"]`.
 
 A key is terminal's name for it (`ctrl_b`, `f1`, `page_up`, `escape`), `space`
 or one character, after `ctrl_`, `alt_`, `shift_`, `super_`, `hyper_` or `meta_`
@@ -193,8 +221,8 @@ for each modifier held: `alt_n`, `ctrl_shift_c`, `super_1`. It matches so:
   keys match as the main block's, and a modifier alone is no key.
 
 A key pressed alone, a chord or any binding with no prefix, must not be a
-character a program would read as text, and is the client's alone:
-`shift_page_up` scrolls and leaves `page_up` to the program.
+character a program would read as text, but over the list, and is the client's
+alone: `shift_page_up` scrolls and leaves `page_up` to the program.
 
 ## Building
 

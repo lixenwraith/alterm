@@ -75,15 +75,16 @@ lays out its frames and `config` reads its settings.
   changes or an answer brings lines. A frame that shows rows on their way waits
   for them, 50 ms at most, so a scroll draws no blank rows.
 - Scrolled back, a view holds its place as `State.Lines` moves, never past the
-  oldest line held. A new width lets the rows kept go, and the alternate
-  screen, whose program draws every row, takes the view live.
+  oldest line held. A resize that numbers the lines anew, as a new width does, lets
+  the rows kept and a selection go, and leaves the view as many rows from the
+  screen's top. The alternate screen, whose program draws every row, takes it live.
 
 ## The pointer and a selection
 
 - A window reports the pointer always, as a terminal does nested where
   `pointer = "alterm"`. The program shown takes it on the live screen where its
-  modes ask and Shift is not held; a press's drags and release go where it
-  went.
+  modes ask and `pointer_modifier` is not held; a press's drags and release go where
+  it went.
 - A selection is cells of a session's lines, numbered from the first ever sent
   to history, so it holds its place as lines arrive. A change to a line it
   spans, the alternate screen or another session shown drops it.
@@ -96,6 +97,45 @@ lays out its frames and `config` reads its settings.
 - `Desktop` is what a window has beside its terminal, a paste from a selection,
   which the window's terminal carries for the client to find; nested there is
   none, and the outer terminal pastes.
+
+## What a program sets beside its screen
+
+A state counts it and a `Fetch` brings it.
+
+- A selection a program sets, in any session a client shows a tab of, goes to the
+  terminal as the user's do. As `Copies` moves past the count the session's first
+  update showed, the client asks for both selections and hands on each put at a
+  count past the last it took: once, and never one set before it attached.
+- It goes behind the frame that marks the session's tab, and the next is asked for
+  behind that frame, so a program that sets them without end is held to what the
+  terminal takes: the client held 26 MB at most as one set 400 KB at a time.
+- The tab is marked until the user, or another session's program, copies to that
+  selection. A copy made by another program of the desktop is not seen.
+- The settings' `program_copy` off, none is asked for.
+- A cell's link is in its extras. A client keeps a screen's (`ApplyExtras`) only
+  while a row of it may hold one, a bit a row saying which, and those of the history
+  it keeps: a session with no link costs an update a test of two lengths.
+- The link under the pointer is found as each frame is drawn, so it is the one there
+  as the screen moves under a pointer at rest; a key or the focus lost takes it away
+  until the pointer moves. Its URI is asked for once, and it is shown once that is
+  here: a link the session holds no more is not.
+- The pointer's every move is asked of the terminal only once a session has sent an
+  extra, and is its program's only where that asks for it.
+- A click opens the link the last frame showed and no other, so what opens is what
+  the strip said. The opener runs in a session of its own with no terminal, the URI
+  its last argument; one refused by what it holds or by its scheme, or an opener that
+  fails, is said on the strip.
+- On Windows an argument is part of one line the program it starts splits itself: Go
+  quotes one that holds a space, a tab or a quote for the C library's rules, which
+  `rundll32` does not follow, so a URI that Go would quote is not opened there.
+- The colors a program sets are its session's alone. As `Colors` moves past the
+  count the shown session's were read at, the frame asks for them and waits, 50 ms at
+  most, so it is drawn with those its update was written in; another session's are
+  read once it is shown. A cell of an index set, or of the terminal's own foreground
+  or background where one is, is drawn in that color as it is copied into the frame,
+  which a session whose program set none pays nothing for.
+- What is asked of a session whose program ended meanwhile is refused, and the
+  strip says nothing of it: only an `Attach`'s refusal is the user's.
 
 ## Measured
 
@@ -187,3 +227,28 @@ a dot a write, 3000 of them  45 of 45  19 of 20
   nothing to the window's own 2.0. Nested, the terminal blinks it: a program
   asking for one cost the client 1.0 ms once, as printing a character in its
   place did, and neither woke it after.
+
+A program's selections, links and colors against the build before them, the two
+builds and a copy of the first in turn twenty-four rounds, pinned to one core: the
+least of each, and callgrind's instructions a frame. benchstat finds no change in a
+row both have (p ≥ 0.34), and none allocates.
+
+```
+                                      ns/op              instructions
+                              before  control   after     before    after
+one row                          370      393     365       2944     2935
+every row                      15614    16000   15575      52777    52622
+one row, every row composed     5504     5476    5461      28297    28109
+one row, a selection             547      528     542       5488     5529
+one row, scrolled back          5302     5263    5265      30382    30518
+one row, a link marked             -        -     561          -     5916
+every row, a link marked           -        -   25067          -   167169
+one row, colors set                -        -     923          -    13874
+every row, colors set              -        -   51090          -   759983
+```
+
+- What a frame with none of them tests for is paid by what the terminal is asked for
+  (`follow`) being worked out only as the program's modes move.
+- Colors a program set cost 2 to 3 ns a cell of each row drawn. A link costs the
+  extras of each row changed, copied or cleared, and while one is marked a look at
+  each of its row's cells.

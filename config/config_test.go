@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -25,11 +26,12 @@ func TestAKeyNotSetKeepsItsDefault(t *testing.T) {
 	for _, home := range []string{"XDG_CONFIG_HOME", "HOME", "AppData"} {
 		t.Setenv(home, t.TempDir())
 	}
-	if cfg, err := Load(""); err != nil || cfg != Default() {
+	if cfg, err := Load(""); err != nil || !reflect.DeepEqual(cfg, Default()) {
 		t.Errorf("no settings file: %+v, %v; want the defaults", cfg, err)
 	}
 	empty := settings(t, "")
-	some := settings(t, "history = 5\n\n[bindings]\nnext = \"alt_n\"\n\n[chords]\ncopy = \"\"\n")
+	some := settings(t, "history = 5\nprogram_copy = false\n\n[bindings]\nnext = \"alt_n\"\n\n[chords]\ncopy = \"\"\n\n"+
+		"[links]\nschemes = [\"gemini\"]\n")
 	for _, c := range []struct {
 		path string
 		set  func(*Config)
@@ -37,13 +39,13 @@ func TestAKeyNotSetKeepsItsDefault(t *testing.T) {
 		{empty, func(*Config) {}},
 		{some, func(cfg *Config) {
 			cfg.History, cfg.Bindings[CommandNext] = 5, Chord{Key: terminal.KeyRune, Rune: 'n', Mods: terminal.ModAlt}
-			cfg.Chords[CommandCopy] = Chord{}
+			cfg.ProgramCopy, cfg.Chords[CommandCopy], cfg.Links.Schemes = false, Chord{}, []string{"gemini"}
 		}},
 	} {
 		want := Default()
 		want.File = c.path
 		c.set(&want)
-		if cfg, err := Load(c.path); err != nil || cfg != want {
+		if cfg, err := Load(c.path); err != nil || !reflect.DeepEqual(cfg, want) {
 			t.Errorf("%s: %+v, %v; want %+v", c.path, cfg, err, want)
 		}
 	}
@@ -51,8 +53,9 @@ func TestAKeyNotSetKeepsItsDefault(t *testing.T) {
 
 // A key alterm has no setting for is refused by its name, under a table too
 func TestAKeyWithNoSettingIsNamed(t *testing.T) {
-	_, err := Load(settings(t, "histroy = 5\n\n[bindings]\nnew = \"c\"\nnwe = \"x\"\n\n[chords]\nzoom = \"f2\"\n\n[window]\ncols = 80\n"))
-	for _, key := range []string{`"bindings.nwe"`, `"chords.zoom"`, `"histroy"`, `"window"`} {
+	_, err := Load(settings(t, "histroy = 5\n\n[bindings]\nnew = \"c\"\nnwe = \"x\"\n\n[chords]\nzoom = \"f2\"\n\n"+
+		"[links]\nscheme = \"http\"\n\n[window]\ncols = 80\n"))
+	for _, key := range []string{`"bindings.nwe"`, `"chords.zoom"`, `"histroy"`, `"links.scheme"`, `"window"`} {
 		if err == nil || !strings.Contains(err.Error(), key) {
 			t.Errorf("unknown key %s: refused with %v", key, err)
 		}
@@ -81,6 +84,10 @@ func TestAValueAltermCannotUseIsRefusedByItsKey(t *testing.T) {
 		"[bindings]\nnew = \"ctrl_b\"":        "bindings.new: ctrl_b is the prefix",
 		`prefix = ""`:                         "bindings.new: c types",
 		"[bindings]\nlist = 3":                "bindings.list: ",
+		"[links]\nmodifier = \"super\"":       "links.modifier: \"super\" is not ctrl, alt or shift",
+		"[links]\nschemes = [\"http://\"]":    "links.schemes: \"http://\" is no scheme",
+		"[links]\nschemes = [\"-x\"]":         "links.schemes: \"-x\" is no scheme",
+		"[links]\nopener = []":                "links.opener: it names no program",
 		"[chords]\nlist = \"L\"":              "chords.list: shift_l types",
 		"[chords]\nlist = \"ctrl_tab\"":       "chords.list: ctrl_tab is next's key",
 		`prefix = "ctrl_tab"`:                 "chords.next: ctrl_tab is the prefix",
@@ -98,8 +105,9 @@ func TestAValueAltermCannotUseIsRefusedByItsKey(t *testing.T) {
 	}
 }
 
-// alone binds every command to a chord, as a window may with no prefix
-const alone = "new = \"alt_c\"\nnext = \"alt_n\"\nprev = \"alt_p\"\ndetach = \"alt_d\"\nkill = \"\"\nlist = \"f2\"\n" +
+// alone binds every command to a chord, as a window may with no prefix, but one
+// of the list's, which no program reads, to a character
+const alone = "new = \"alt_c\"\nnext = \"alt_n\"\nprev = \"alt_p\"\ndetach = \"alt_d\"\nkill = \"\"\nlist = \"f2\"\nlist_leave = \"q\"\n" +
 	"page_up = \"shift_page_up\"\npage_down = \"shift_page_down\"\nline_up = \"shift_up\"\nline_down = \"shift_down\"\n" +
 	"top = \"shift_home\"\nlive = \"shift_end\"\ncopy = \"ctrl_insert\"\npaste = \"\"\npaste_primary = \"alt_insert\"\n"
 
@@ -162,6 +170,18 @@ func TestAChordIsTheKeyATerminalReports(t *testing.T) {
 			if c.Is(ev) {
 				t.Errorf("%s is pressed by %+v", spelled, ev)
 			}
+		}
+	}
+}
+
+// A link opens by its scheme's leave, in any case, and one that names none, as an
+// option of the opener's would be, by no setting's
+func TestALinkOpensByItsScheme(t *testing.T) {
+	links := Links{Schemes: []string{"http", "https", "Gemini"}}
+	for uri, want := range map[string]bool{"http://a": true, "HTTPS://a b": true, "gemini:": true, "http:-x": true, "": false, "http": false,
+		"://a": false, "httpx://a": false, " http://a": false, "-http://a": false, "--http:a": false, "file:///http:": false, "http\u017f://a": false} {
+		if got := links.Opens(uri); got != want {
+			t.Errorf("%q opens: %v, want %v", uri, got, want)
 		}
 	}
 }

@@ -56,15 +56,20 @@ type press struct {
 }
 
 // programs reports whether ev is the shown program's: the live screen is shown,
-// its modes ask for the pointer and Shift is not held
+// its modes ask for the pointer, for every move where it is a bare one, and the
+// modifier that gives alterm the pointer is not held
 func (c *client) programs(s *session, ev terminal.Event) bool {
 	asks := core.ModeMouseClick | core.ModeMouseDrag | core.ModeMouseMotion
-	return s.screen.Back == 0 && s.screen.State.Modes&asks != 0 && ev.Modifiers&terminal.ModShift == 0
+	if ev.MouseAction == terminal.MouseActionMove {
+		asks = core.ModeMouseMotion
+	}
+	return s.screen.Back == 0 && s.screen.State.Modes&asks != 0 && ev.Modifiers&c.cfg.PointerModifier == 0
 }
 
 // point does what the pointer alterm takes asks: the wheel scrolls history, the
-// left button selects, a press by the cell, a double by the word and a triple
-// by the line, and the middle pastes the primary selection
+// left button opens the link shown, with the settings' modifier held, or selects, a
+// press by the cell, a double by the word and a triple by the line, and the middle
+// pastes the primary selection
 func (c *client) point(s *session, ev terminal.Event) {
 	press := ev.MouseAction == terminal.MouseActionPress
 	switch {
@@ -72,6 +77,8 @@ func (c *client) point(s *session, ev terminal.Event) {
 		c.scroll(s, wheelLines)
 	case press && ev.MouseBtn == terminal.MouseBtnWheelDown:
 		c.scroll(s, -wheelLines)
+	case press && ev.MouseBtn == terminal.MouseBtnLeft && c.opens(s, ev):
+		c.open(s.uris[c.frame.Link])
 	case press && ev.MouseBtn == terminal.MouseBtnLeft:
 		c.begin(s, ev.MouseX, ev.MouseY)
 	case press && ev.MouseBtn == terminal.MouseBtnMiddle && c.desktop != nil:
@@ -184,14 +191,33 @@ func (c *client) copied() {
 	}
 }
 
-// copy hands text to sel, one way in both front ends: a text past copyBytes,
-// which no terminal is sent, is not copied, and the strip says so
+// copy hands text to sel, one way in both front ends, in the place of what a
+// program put there
 func (c *client) copy(sel terminal.Selection, text string) {
+	if c.fits(text) {
+		c.owed = c.owed || c.setBy[sel] != 0
+		c.offered[sel], c.setBy[sel] = nil, 0
+		c.term.Copy(sel, text)
+	}
+}
+
+// fits reports whether text is copied: no terminal is sent one past copyBytes,
+// and the strip says so
+func (c *client) fits(text string) bool {
 	if len(text) > copyBytes {
 		c.message, c.owed = tooLong, true
-		return
+		return false
 	}
-	c.term.Copy(sel, text)
+	return true
+}
+
+// primary is the selection paste_primary pastes: the clipboard on Windows, which
+// has no primary selection
+func (c *client) primary() terminal.Selection {
+	if c.windows {
+		return terminal.SelectionClipboard
+	}
+	return terminal.SelectionPrimary
 }
 
 // pasted has sel's text pasted to the program shown, as a paste that arrives
