@@ -931,6 +931,89 @@ func chord(r rune, m terminal.Modifier) terminal.Event {
 // prefix is the prefix pressed
 var prefix = chord('b', terminal.ModCtrl)
 
+// A selection a program sets, of the session shown or of another, reaches the
+// terminal once and marks its tab until the user copies over it: none set before
+// the client attached, and with the setting off none at all
+func TestASelectionAProgramSetsIsCopiedOnce(t *testing.T) {
+	const cols, rows = 30, 2
+	cells := text(cols, "a word", "")
+	sets := func(id, seq, copies uint32) *wire.Update {
+		u := update(id, seq, cols, rows, cells, 0)
+		u.State.Copies = copies
+		return u
+	}
+	dir, _ := os.Getwd()
+	new := []terminal.Event{prefix, keyOf(terminal.KeyRune, 'c')}
+	t.Run("allowed", func(t *testing.T) {
+		d := newDesk(cols, rows+1)
+		played := listen(t, func(s *script) {
+			// answers a Fetch of each selection of session id with what it holds and the count it was put at
+			answers := func(id uint32, texts [2]string, at [2]uint32) {
+				t.Helper()
+				for sel := range uint32(2) {
+					s.expect(&wire.Fetch{Session: id, Kind: wire.FetchSelection, N: sel})
+				}
+				for sel := range uint32(2) {
+					s.send(&wire.Fetched{Session: id, Kind: wire.FetchSelection, N: sel, Set: at[sel], Data: texts[sel]})
+				}
+			}
+			s.start(1, cols, rows, cells)
+			s.send(sets(1, 1, 1))
+			s.expect(&wire.Ack{Session: 1, Seq: 1})
+			answers(1, [2]string{"first"}, [2]uint32{1})
+			d.awaitCopy(t, terminal.SelectionClipboard, "first")
+			for _, ev := range new {
+				d.events <- ev
+			}
+			s.expect(&wire.Attach{Cols: cols, Rows: rows, Dir: dir})
+			s.send(&wire.Attached{Session: 2, Cols: cols, Rows: rows}, sets(2, 0, 7))
+			s.expect(&wire.Input{Session: 1, Event: terminal.Event{Type: terminal.EventFocus}})
+			s.expect(&wire.Input{Session: 2, Event: terminal.Event{Type: terminal.EventFocus, Focused: true}})
+			s.expect(&wire.Ack{Session: 2, Seq: 0})
+			s.send(sets(2, 1, 9))
+			s.expect(&wire.Ack{Session: 2, Seq: 1})
+			answers(2, [2]string{"before", "second"}, [2]uint32{7, 9})
+			d.awaitCopy(t, terminal.SelectionPrimary, "second")
+			s.send(sets(1, 2, 2))
+			s.expect(&wire.Ack{Session: 1, Seq: 2})
+			answers(1, [2]string{"first, set again"}, [2]uint32{2})
+			d.awaitCopy(t, terminal.SelectionClipboard, "first, set again")
+			d.shows(t, "a word", "", " 1+  2+")
+			for range 2 {
+				d.events <- pointer(3, 0, terminal.MouseBtnLeft, terminal.MouseActionPress, 0)
+				d.events <- pointer(3, 0, terminal.MouseBtnLeft, terminal.MouseActionRelease, 0)
+			}
+			d.awaitCopy(t, terminal.SelectionPrimary, "word")
+			d.shows(t, "a word", "", " 1+  2")
+			s.send(sets(1, 3, 3)) // its program ends before it is asked: the refusal is no answer the user waits for
+			s.expect(&wire.Ack{Session: 1, Seq: 3})
+			s.expect(&wire.Fetch{Session: 1, Kind: wire.FetchSelection})
+			s.expect(&wire.Fetch{Session: 1, Kind: wire.FetchSelection, N: 1})
+			s.send(&wire.Error{Text: "no session 1"}, &wire.Error{Text: "no session 1"}, &wire.Exited{Session: 1})
+			d.shows(t, "a word", "", " 2")
+			select {
+			case more := <-d.copied:
+				t.Errorf("copied %q beside", more)
+			default:
+			}
+		})
+		runningOn(t, d.fake, d.open, config.Default(), played)
+	})
+	t.Run("not allowed", func(t *testing.T) {
+		cfg := config.Default()
+		cfg.ProgramCopy = false
+		term := newFake(cols, rows+1)
+		played := listen(t, func(s *script) {
+			s.start(1, cols, rows, cells)
+			for seq := range uint32(3) {
+				s.send(sets(1, seq+1, seq+1))
+				s.expect(&wire.Ack{Session: 1, Seq: seq + 1})
+			}
+		})
+		runningOn(t, term, term.open, cfg, played)
+	})
+}
+
 // A view scrolled back shows the history it asks for, placed by the lines the
 // server had sent to history as it answered, and holds its place as lines
 // arrive and as history drops its oldest, saying on the strip where it stands

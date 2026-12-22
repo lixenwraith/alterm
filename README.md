@@ -92,7 +92,9 @@ alterm kill <id>       end session id
 ```
 
 Each session shown is a tab on the strip at the foot: its number and the title
-its program set, the one shown lit, `!` where a bell rang in another. The window,
+its program set, the one shown lit, `!` where a bell rang in another, and `+` where
+its program and not you made the last copy to the clipboard or the primary
+selection, which a paste would then bring from it. The window,
 or the terminal alterm is nested in, takes the shown one's title and its
 cursor's shape and rings with its bell, five times a second at most; a terminal
 has its own title and shape back as the client ends. A client ends as its last
@@ -146,6 +148,7 @@ frontend = "auto"    # auto, window or nested
 pointer = "terminal" # nested, the pointer's taker: the terminal, or alterm
 shell = ""           # the program a new session runs; empty, the user's shell
 history = 10000      # the lines of history a session keeps, up to 1000000
+program_copy = true  # whether a program may copy, to the clipboard and the primary selection
 prefix = "ctrl_b"    # the key that leads a command; empty, the bindings alone
 
 [bindings]           # each command's key after the prefix; empty, none

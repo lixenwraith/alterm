@@ -99,14 +99,15 @@ const MaxHistory = 1_000_000
 
 // Config is every setting
 type Config struct {
-	Frontend Frontend
-	Pointer  Pointer // who takes the pointer nested
-	Shell    string  // the program a new session runs; empty for the user's shell
-	History  int     // the lines of history a session keeps
-	Prefix   Chord   // the key that leads a command; none, the bindings are pressed alone
-	Bindings Keys    // each command's key after the prefix
-	Chords   Keys    // each command's key pressed alone in the window
-	File     string  // the settings file read, "" for none
+	Frontend    Frontend
+	Pointer     Pointer // who takes the pointer nested
+	Shell       string  // the program a new session runs; empty for the user's shell
+	History     int     // the lines of history a session keeps
+	ProgramCopy bool    // a program may set the clipboard and the primary selection
+	Prefix      Chord   // the key that leads a command; none, the bindings are pressed alone
+	Bindings    Keys    // each command's key after the prefix
+	Chords      Keys    // each command's key pressed alone in the window
+	File        string  // the settings file read, "" for none
 }
 
 // Keys are a key for each command, none where it is unbound
@@ -114,18 +115,19 @@ type Keys [Commands]Chord
 
 // file is the settings file's keys as it spells them
 type file struct {
-	Frontend string            `toml:"frontend"`
-	Pointer  string            `toml:"pointer"`
-	Shell    string            `toml:"shell"`
-	History  int               `toml:"history"`
-	Prefix   string            `toml:"prefix"`
-	Bindings map[string]string `toml:"bindings"`
-	Chords   map[string]string `toml:"chords"`
+	Frontend    string            `toml:"frontend"`
+	Pointer     string            `toml:"pointer"`
+	Shell       string            `toml:"shell"`
+	History     int               `toml:"history"`
+	ProgramCopy bool              `toml:"program_copy"`
+	Prefix      string            `toml:"prefix"`
+	Bindings    map[string]string `toml:"bindings"`
+	Chords      map[string]string `toml:"chords"`
 }
 
 // defaults is every key as a file setting none reads
 func defaults() file {
-	f := file{Frontend: frontends[FrontendAuto], Pointer: pointers[PointerTerminal], History: 10000, Prefix: "ctrl_b",
+	f := file{Frontend: frontends[FrontendAuto], Pointer: pointers[PointerTerminal], History: 10000, ProgramCopy: true, Prefix: "ctrl_b",
 		Bindings: make(map[string]string), Chords: make(map[string]string)}
 	for _, c := range commands {
 		f.Bindings[c.name], f.Chords[c.name] = c.key, c.chord
@@ -222,7 +224,7 @@ func (f file) config() (Config, error) {
 		}
 		return max(i, 0)
 	}
-	cfg := Config{Shell: f.Shell, History: f.History,
+	cfg := Config{Shell: f.Shell, History: f.History, ProgramCopy: f.ProgramCopy,
 		Frontend: Frontend(pick("frontend", f.Frontend, frontends[:])), Pointer: Pointer(pick("pointer", f.Pointer, pointers[:]))}
 	if f.History < 0 || f.History > MaxHistory {
 		refuse("history", "%d is not from 0 to %d", f.History, MaxHistory)

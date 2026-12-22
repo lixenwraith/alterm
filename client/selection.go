@@ -184,14 +184,24 @@ func (c *client) copied() {
 	}
 }
 
-// copy hands text to sel, one way in both front ends: a text past copyBytes,
-// which no terminal is sent, is not copied, and the strip says so
+// copy hands text to sel, one way in both front ends, in the place of what a
+// program put there
 func (c *client) copy(sel terminal.Selection, text string) {
+	if c.fits(text) {
+		c.owed = c.owed || c.setBy[sel] != 0
+		c.offered[sel], c.setBy[sel] = nil, 0
+		c.term.Copy(sel, text)
+	}
+}
+
+// fits reports whether text is copied: no terminal is sent one past copyBytes,
+// and the strip says so
+func (c *client) fits(text string) bool {
 	if len(text) > copyBytes {
 		c.message, c.owed = tooLong, true
-		return
+		return false
 	}
-	c.term.Copy(sel, text)
+	return true
 }
 
 // pasted has sel's text pasted to the program shown, as a paste that arrives

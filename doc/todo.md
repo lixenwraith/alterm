@@ -114,15 +114,15 @@ window asking for them.
 control byte folds, the main block's twin of a keypad key, and which keys are
 modifiers or locks. Closes with terminal's own used in their place.
 
-## A program's selection reaches no clipboard
+## A selection set as its program ends may reach no clipboard
 
-- Priority: P1
-- Affected files: `client/`
+- Priority: P3
+- Affected files: `server/`
 
-A program sets a selection with OSC 52 and the session counts it
-(`State.Copies`); nothing copies it. Closes with the client fetching a
-selection (`Fetch` kind 2) as `Copies` moves past the count its first update
-showed, and copying it as a selection is copied, in both front ends.
+A session leaves the server as its program ends, ahead of its clients' `Exited`, so
+a `Fetch` for what the last update counted is refused: 19 times in 60 where the
+program set a selection and ended at once. Closes with an ended session answering
+its clients until each is sent its `Exited`.
 
 ## A view scrolled back goes to history's oldest line on a new width
 

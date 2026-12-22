@@ -50,16 +50,16 @@ func screen(cols int, rows ...string) *Screen {
 }
 
 // The frame is the screen from the top left, blank past it, and the strip of
-// tabs on the last row: the shown tab lit, a bell marked, the prefix's name at
-// its end while it leads, and a message in the tabs' place
+// tabs on the last row: the shown tab lit, a bell and a program's copy marked, the
+// prefix's name at its end while it leads, and a message in the tabs' place
 func TestAFrameIsTheScreenWithTheStripBelow(t *testing.T) {
 	s := screen(6, "hello!", "abc")
 	var v View
 	v.Resize(20, 3)
-	f := &Frame{Screen: s, Tabs: []Tab{{ID: 1, Title: "sh"}, {ID: 12, Title: "vim", Bell: true}}}
+	f := &Frame{Screen: s, Tabs: []Tab{{ID: 1, Title: "sh", Copied: true}, {ID: 12, Title: "vim", Bell: true, Copied: true}}}
 	v.Draw(f)
 	want := slices.Concat(s.Cells[:6], row(14, none), s.Cells[6:], row(14, none),
-		row(20, onBar, seg{" 1 sh ", lit}, seg{" 12 vim! ", bar}))
+		row(20, onBar, seg{" 1 sh+ ", lit}, seg{" 12 vim!+ ", bar}))
 	if !slices.Equal(v.Cells, want) {
 		t.Errorf("frame:\n%v\nwant\n%v", v.Cells, want)
 	}
@@ -147,7 +147,7 @@ func TestAFrameDrawnFromDamageIsTheFrameDrawnWhole(t *testing.T) {
 	held(screens[1])
 	var v View
 	v.Resize(9, 5)
-	shown, list, back, sel, prefix, message, bell := 0, (*List)(nil), 0, (*Selection)(nil), "", "", false
+	shown, list, back, sel, prefix, message, bell, copied := 0, (*List)(nil), 0, (*Selection)(nil), "", "", false, false
 	for step := range 4000 {
 		s := screens[shown]
 		cols, rows := int(s.State.Cols), int(s.State.Rows)
@@ -197,14 +197,14 @@ func TestAFrameDrawnFromDamageIsTheFrameDrawnWhole(t *testing.T) {
 			if s.History = (History{}); rng.IntN(2) == 0 {
 				held(s)
 			}
-		case 10: // the prefix leads or not, a message shows or not, a bell rings or not
+		case 10: // the prefix leads or not, a message shows or not, a tab is marked or not
 			prefix, message = []string{"", "ctrl_b"}[rng.IntN(2)], []string{"", "no"}[rng.IntN(2)]
-			bell = rng.IntN(2) == 0
+			bell, copied = rng.IntN(2) == 0, rng.IntN(2) == 0
 		}
 		screens[shown].Back = back
 		s.State.CursorX, s.State.CursorY, s.State.Modes = int32(rng.IntN(12)), int32(rng.IntN(8)), core.Mode(rng.IntN(2))
 		f := &Frame{Screen: screens[shown], Selected: sel,
-			Tabs: []Tab{{ID: 1, Title: "one"}, {ID: 2, Bell: bell}}, Current: shown, List: list, Prefix: prefix, Message: message}
+			Tabs: []Tab{{ID: 1, Title: "one", Copied: copied}, {ID: 2, Bell: bell}}, Current: shown, List: list, Prefix: prefix, Message: message}
 		cursor := v.Draw(f)
 		var whole View
 		whole.Resize(v.W, v.H)

@@ -160,7 +160,8 @@ func (o *outer) shows(t *testing.T, text string) {
 // A shell runs end to end: the client, nested in a terminal, starts the
 // server, which runs the shell its settings file names; what is typed reaches
 // the shell, and what it writes the terminal, its cursor's shape, title, bell
-// and a selection too; its end ends both, the terminal's own shape given back
+// and copy too, as a selection made there; its end ends both, the terminal's own
+// shape given back
 func TestAShellRunsEndToEnd(t *testing.T) {
 	if runtime.GOOS != "linux" && runtime.GOOS != "freebsd" {
 		t.Skip("the server runs on Linux and FreeBSD")
@@ -210,6 +211,12 @@ func TestAShellRunsEndToEnd(t *testing.T) {
 		text, _ := c.Clipboard(nil, core.SelPrimary)
 		return string(text) == "the shell"
 	})
+	o.keys <- []byte("printf '\\033]52;c;aGk=\\007'\r")
+	o.await(t, "a program's copy", func(c *vt.VT) bool {
+		text, _ := c.Clipboard(nil, core.SelClipboard)
+		return string(text) == "hi"
+	})
+	o.shows(t, "1 its title+")
 	o.keys <- []byte("exit\r")
 	select {
 	case err := <-ended:

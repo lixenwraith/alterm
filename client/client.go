@@ -95,6 +95,12 @@ type session struct {
 	asking  bool      // a History is out
 	asked   bool      // and no other goes until s changes or an answer brings lines
 	since   time.Time // when it went
+
+	// The selections its program sets: the State's Copies as they were last asked
+	// for, those not answered yet, and the count each was put at as it was taken
+	copies uint32
+	asks   int
+	copied [core.Selections]uint32
 }
 
 // client is a client's state between a message and a frame
@@ -107,6 +113,7 @@ type client struct {
 
 	sessions []*session // the tabs, in order
 	current  int        // the one shown
+	joins    int        // the Attaches not answered yet
 	view     view.View
 	frame    view.Frame
 	owed     bool        // something shown changed since the last frame
@@ -130,6 +137,11 @@ type client struct {
 	named string
 	rung  time.Time
 	rang  bool
+
+	// The selections: what programs put on each, for the terminal behind the next
+	// frame, and the session whose program set what each holds, 0 for the user
+	offered [core.Selections]*string
+	setBy   [core.Selections]uint32
 
 	// The pointer: the window's paste, none nested; whether alterm takes the
 	// pointer, in the window or nested as the settings ask; the cells selected,
@@ -258,9 +270,9 @@ func gone(err error) error {
 }
 
 // draw flushes the frame owed where the terminal takes it at once, its cursor
-// ahead of it and a title or a bell, which a frame waits for, behind it; then it
-// acknowledges every update it shows. While the terminal would hold it, or the
-// history rows it shows are on their way, it is tried again shortly, and the
+// ahead of it and a title, a bell or a copy, which a frame waits for, behind it;
+// then it acknowledges every update it shows. While the terminal would hold it, or
+// the history rows it shows are on their way, it is tried again shortly, and the
 // server gathers what changes meanwhile.
 func (c *client) draw() {
 	if !c.owed {
@@ -275,7 +287,7 @@ func (c *client) draw() {
 	f.Tabs, f.Current, f.Screen, f.Prefix, f.Message, f.List = f.Tabs[:0], c.current, nil, "", c.message, nil
 	f.Selected = nil
 	for _, s := range c.sessions {
-		f.Tabs = append(f.Tabs, view.Tab{ID: s.id, Title: s.title, Bell: s.bell})
+		f.Tabs = append(f.Tabs, view.Tab{ID: s.id, Title: s.title, Bell: s.bell, Copied: slices.Contains(c.setBy[:], s.id)})
 	}
 	if s != nil {
 		f.Screen = &s.screen
@@ -301,10 +313,14 @@ func (c *client) draw() {
 	c.term.Flush(c.view.Cells, c.view.W, c.view.H)
 	c.entitle()
 	c.ring()
+	c.offer()
 	c.owed = false
 	for _, s := range c.sessions {
 		if s.owes {
 			c.ack(s)
+		}
+		if s.copies != s.screen.State.Copies && s.asks == 0 {
+			c.askCopies(s)
 		}
 	}
 }
@@ -353,6 +369,7 @@ func (c *client) area() (cols, rows int) { return max(c.view.W, 1), max(c.view.H
 // shell with none, started where alterm was
 func (c *client) attach(id uint32, argv []string) {
 	cols, rows := c.area()
+	c.joins++
 	c.put(&wire.Attach{Session: id, Cols: cols, Rows: rows, Dir: c.dir, Argv: argv})
 }
 
@@ -483,6 +500,7 @@ var handlers = [...]func(*client, wire.Message) error{
 	wire.TypeRows:  (*client).rows,
 	wire.TypeTitle: (*client).titled, wire.TypeSessions: (*client).listed,
 	wire.TypeExited: (*client).exited, wire.TypeError: (*client).refused,
+	wire.TypeFetched: (*client).fetched,
 }
 
 func (c *client) handle(m wire.Message) error {
@@ -495,6 +513,7 @@ func (c *client) handle(m wire.Message) error {
 // attached shows the session an Attach joined, a tab of its own unless it has one
 func (c *client) attached(m wire.Message) error {
 	a := m.(*wire.Attached)
+	c.joins = max(c.joins-1, 0)
 	i := c.find(a.Session)
 	if i < 0 {
 		c.sessions = append(c.sessions, &session{id: a.Session})
@@ -526,6 +545,9 @@ func (c *client) update(m wire.Message) error {
 	}
 	u.Apply(s.screen.Cells)
 	rang := s.applied && u.State.Bells != s.screen.State.Bells
+	if n := u.State.Copies; n != s.copies && (!s.applied || !c.cfg.ProgramCopy) {
+		s.copies, s.copied = n, [core.Selections]uint32{n, n} // the terminal is given none of them
+	}
 	cols, modes, lines := s.screen.State.Cols, s.screen.State.Modes, s.screen.State.Lines
 	s.screen.State, s.seq, s.owes, s.applied = u.State, u.Seq, true, true
 	if len(s.screen.Wraps) != len(u.Wraps) {
@@ -544,6 +566,8 @@ func (c *client) update(m wire.Message) error {
 		c.follow()
 	case rang && !s.bell:
 		s.bell, c.owed = true, true
+	case s.copies != u.State.Copies:
+		c.owed = true
 	default:
 		c.ack(s)
 	}
@@ -602,14 +626,17 @@ func (c *client) exited(m wire.Message) error {
 	return nil
 }
 
-// refused shows why the server refused what the client asked, or with no
-// session shown, as the start was refused, ends the client with it
+// refused shows why the server refused an Attach, or with no session shown, as the
+// start was refused, ends the client with it. It refuses all else only of a session
+// that ended meanwhile, whose tab goes by its Exited.
 func (c *client) refused(m wire.Message) error {
 	text := m.(*wire.Error).Text
 	if len(c.sessions) == 0 {
 		return errors.New(text)
 	}
-	c.message, c.owed = text, true
+	if c.joins > 0 {
+		c.joins, c.message, c.owed = c.joins-1, text, true
+	}
 	return nil
 }
 

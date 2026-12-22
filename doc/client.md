@@ -97,6 +97,23 @@ lays out its frames and `config` reads its settings.
   which the window's terminal carries for the client to find; nested there is
   none, and the outer terminal pastes.
 
+## What a program sets beside its screen
+
+A state counts it and a `Fetch` brings it.
+
+- A selection a program sets, in any session a client shows a tab of, goes to the
+  terminal as the user's do. As `Copies` moves past the count the session's first
+  update showed, the client asks for both selections and hands on each put at a
+  count past the last it took: once, and never one set before it attached.
+- It goes behind the frame that marks the session's tab, and the next is asked for
+  behind that frame, so a program that sets them without end is held to what the
+  terminal takes: 13 MB of memory at most over 5 s of one setting 400 KB at a time.
+- The tab is marked until the user, or another session's program, copies to that
+  selection. A copy made by another program of the desktop is not seen.
+- The settings' `program_copy` off, none is asked for.
+- What is asked of a session whose program ended meanwhile is refused, and the
+  strip says nothing of it: only an `Attach`'s refusal is the user's.
+
 ## Measured
 
 `BenchmarkFrame` in `client`: an update of the session shown parsed and

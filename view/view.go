@@ -15,9 +15,10 @@ import (
 
 // Tab is a session as its tab shows it
 type Tab struct {
-	ID    uint32
-	Title string
-	Bell  bool // its program rang while another session was shown
+	ID     uint32
+	Title  string
+	Bell   bool // its program rang while another session was shown
+	Copied bool // its program set what a selection of the system's holds
 }
 
 // Screen is a session's screen as a client keeps it: State.Cols by State.Rows
@@ -282,8 +283,8 @@ func (v *View) restripped(f *Frame) bool {
 	return true
 }
 
-// strip draws the last row: the tabs from one that keeps the shown tab in view,
-// a bell marked, or a message in their place, and at its end where the view
+// strip draws the last row: the tabs from one that keeps the shown tab in view, a
+// bell and a copy marked, or a message in their place, and at its end where the view
 // stands scrolled back, the lines back of those held, and the prefix's name
 func (v *View) strip(f *Frame, row []terminal.Cell) {
 	fill(row, terminal.Cell{Rune: ' ', Attrs: bar})
@@ -334,13 +335,16 @@ func width(tabs []Tab, current int, titled bool) (n int) {
 	return n
 }
 
-// tabCells is the cells t takes: its number, its title where titled, its bell
+// tabCells is the cells t takes: its number, its title where titled, its marks
 func tabCells(t Tab, titled bool) int {
 	n := 2 + digits(t.ID)
 	if titled && t.Title != "" {
 		n += 1 + columns(t.Title, titleCells)
 	}
 	if t.Bell {
+		n++
+	}
+	if t.Copied {
 		n++
 	}
 	return n
@@ -363,6 +367,10 @@ func tab(row []terminal.Cell, t Tab, titled bool, attrs terminal.Attr) int {
 	}
 	if t.Bell && at < n {
 		cells[at].Rune = '!'
+		at++
+	}
+	if t.Copied && at < n {
+		cells[at].Rune = '+'
 	}
 	return n
 }
