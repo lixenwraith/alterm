@@ -112,6 +112,19 @@ A state counts it and a `Fetch` brings it.
 - The tab is marked until the user, or another session's program, copies to that
   selection. A copy made by another program of the desktop is not seen.
 - The settings' `program_copy` off, none is asked for.
+- A cell's link is in its extras. A client keeps a screen's (`ApplyExtras`) only
+  while a row of it may hold one, a bit a row saying which, and those of the history
+  it keeps: a session with no link costs an update a test of two lengths.
+- The link under the pointer is found as each frame is drawn, so it is the one there
+  as the screen moves under a pointer at rest; a key or the focus lost takes it away
+  until the pointer moves. Its URI is asked for once, and it is shown once that is
+  here: a link the session holds no more is not.
+- The pointer's every move is asked of the terminal only once a session has sent an
+  extra, and is its program's only where that asks for it.
+- A click opens the link the last frame showed and no other, so what opens is what
+  the strip said. The opener runs in a session of its own with no terminal, the URI
+  its last argument; one refused by its scheme, or an opener that fails, is said on
+  the strip.
 - What is asked of a session whose program ended meanwhile is refused, and the
   strip says nothing of it: only an `Attach`'s refusal is the user's.
 

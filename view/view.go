@@ -23,21 +23,30 @@ type Tab struct {
 
 // Screen is a session's screen as a client keeps it: State.Cols by State.Rows
 // cells, a bit for each row that wraps and the state beside them, its view
-// scrolled Back lines into the History kept above it
+// scrolled Back lines into the History kept above it. Extras are the cells', none
+// where no cell holds one.
 type Screen struct {
 	State   core.State
 	Cells   []core.Cell
+	Extras  []core.Extra
 	Wraps   []uint64
 	Back    int
 	History History
 }
 
-// History is lines above a screen a client keeps while a view shows them: Rows
-// from line First on, each the screen's width, and whether each wraps
+// History is lines above a screen a client keeps while a view shows them, from
+// line First on
 type History struct {
 	First int64
-	Rows  [][]core.Cell
-	Wraps []bool
+	Lines []Line
+}
+
+// Line is a line above a screen: cells of the screen's width, their extras where
+// any may hold one, and whether its text goes on in the next
+type Line struct {
+	Cells  []core.Cell
+	Extras []core.Extra
+	Wraps  bool
 }
 
 // lastLine bounds the lines a view numbers, so no count a server sends overflows
@@ -58,11 +67,42 @@ func (s *Screen) Row(line int64) (cells []core.Cell, wraps, ok bool) {
 		i := int(y)
 		return s.Cells[i*cols : (i+1)*cols], i>>6 < len(s.Wraps) && s.Wraps[i>>6]>>(i&63)&1 != 0, true
 	}
-	h := &s.History
-	if line < h.First || line-h.First >= int64(len(h.Rows)) {
-		return nil, false, false
+	if l := s.History.line(line); l != nil {
+		return l.Cells, l.Wraps, true
 	}
-	return h.Rows[line-h.First], h.Wraps[line-h.First], true
+	return nil, false, false
+}
+
+// line is the line numbered so of those h holds, nil for none
+func (h *History) line(line int64) *Line {
+	if line < h.First || line-h.First >= int64(len(h.Lines)) {
+		return nil
+	}
+	return &h.Lines[line-h.First]
+}
+
+// extras is the extras of a line's cells, as Row has the cells, none where none is
+// known to hold one
+func (s *Screen) extras(line int64) []core.Extra {
+	cols, rows := int(s.State.Cols), int(s.State.Rows)
+	if y := line - s.Top(); y >= 0 {
+		if y >= int64(rows) || len(s.Extras) != cols*rows {
+			return nil
+		}
+		return s.Extras[int(y)*cols : int(y+1)*cols]
+	}
+	if l := s.History.line(line); l != nil {
+		return l.Extras
+	}
+	return nil
+}
+
+// Link is the number of the link the cell at p is part of, 0 for none
+func (s *Screen) Link(p Spot) uint32 {
+	if e := s.extras(p.Line); p.X >= 0 && p.X < len(e) {
+		return e[p.X].Link
+	}
+	return 0
 }
 
 // List is lines shown in the screen's place under a title, Selected marked
@@ -73,11 +113,12 @@ type List struct {
 }
 
 // Frame is what a frame shows: a session's screen, nil for none, the cells
-// Selected, and its tab, Current, among Tabs; on the strip the prefix's name
-// while it leads a command, and a message in the tabs' place
+// Selected and those of Link, and its tab, Current, among Tabs; on the strip the
+// prefix's name while it leads a command, and a message in the tabs' place
 type Frame struct {
 	Screen   *Screen
 	Selected *Selection
+	Link     uint32 // the link whose cells are marked, 0 for none
 	Tabs     []Tab
 	Current  int
 	Prefix   string
@@ -97,8 +138,9 @@ type View struct {
 	cols, rows int
 	listed     bool
 	back       int       // the lines it was scrolled back by
-	sel        Selection // and the cells selected, where selected is set
+	sel        Selection // the cells selected, where selected is set
 	selected   bool
+	link       uint32   // and the link marked
 	stripped   stripped // what the strip shows, drawn at the next Draw where restrip is set
 	restrip    bool
 }
@@ -149,9 +191,9 @@ func (v *View) Damage(rows []uint64, scrolled int) {
 }
 
 // Draw makes Cells the frame f shows and returns its cursor. A screen is drawn
-// whole when it is not the one drawn last, its size changed or what is selected
-// did, and else only its rows damaged since; scrolled back, every row is drawn,
-// each line from the screen or the history kept.
+// whole when it is not the one drawn last, its size changed or what is marked did,
+// a selection or a link, and else only its rows damaged since; scrolled back, every
+// row is drawn, each line from the screen or the history kept.
 func (v *View) Draw(f *Frame) terminal.Cursor {
 	rows := max(v.H-1, 0)
 	s, listed := f.Screen, f.List != nil
@@ -159,14 +201,14 @@ func (v *View) Draw(f *Frame) terminal.Cursor {
 	if s != nil {
 		cols, srows, back = int(s.State.Cols), int(s.State.Rows), max(s.Back, 0)
 	}
-	reselected := (f.Selected != nil || v.selected) && v.reselect(f.Selected)
-	if v.whole || listed || listed != v.listed || s != v.shown || cols != v.cols || srows != v.rows || back != v.back || reselected {
+	remarked := (f.Selected != nil || v.selected) && v.reselect(f.Selected) || f.Link != v.link
+	if v.whole || listed || listed != v.listed || s != v.shown || cols != v.cols || srows != v.rows || back != v.back || remarked {
 		fill(v.Cells[:rows*v.W], terminal.Cell{Attrs: plain})
 		for i := range v.damaged {
 			v.damaged[i] = ^uint64(0)
 		}
 	}
-	v.whole, v.listed, v.shown, v.cols, v.rows, v.back = false, listed, s, cols, srows, back
+	v.whole, v.listed, v.shown, v.cols, v.rows, v.back, v.link = false, listed, s, cols, srows, back, f.Link
 	w, h := min(cols, v.W), min(srows, rows)
 	switch {
 	case listed:
@@ -179,8 +221,8 @@ func (v *View) Draw(f *Frame) terminal.Cursor {
 				}
 			}
 		}
-		if v.selected {
-			v.marks(s.Top(), w, h)
+		if v.selected || v.link != 0 {
+			v.marks(s, w, h)
 		}
 	case s != nil && len(s.Cells) == cols*srows:
 		v.scrolled(s, s.Top()-int64(back), w, h)
@@ -217,7 +259,7 @@ func (v *View) reselect(sel *Selection) bool {
 }
 
 // scrolled draws every row of a screen w by h scrolled back to line top: the
-// lines kept above it, then its own, the cells selected marked
+// lines kept above it, then its own, the cells selected and a link's marked
 func (v *View) scrolled(s *Screen, top int64, w, h int) {
 	for y := range h {
 		out := v.Cells[y*v.W : y*v.W+w]
@@ -226,29 +268,36 @@ func (v *View) scrolled(s *Screen, top int64, w, h int) {
 		} else {
 			fill(out, terminal.Cell{Attrs: plain})
 		}
-		if v.selected {
-			v.mark(y, top+int64(y), w)
+		if v.selected || v.link != 0 {
+			v.mark(s, y, top+int64(y), w)
 		}
 	}
 }
 
-// marks marks the cells selected of the rows damaged, w by h of a live screen
-// whose top row is line top
-func (v *View) marks(top int64, w, h int) {
+// marks marks the rows damaged, w by h of the live screen s
+func (v *View) marks(s *Screen, w, h int) {
 	for i, word := range v.damaged {
 		for ; word != 0; word &= word - 1 {
 			if y := i<<6 | bits.TrailingZeros64(word); y < h {
-				v.mark(y, top+int64(y), w)
+				v.mark(s, y, s.Top()+int64(y), w)
 			}
 		}
 	}
 }
 
-// mark shows the cells selected of frame row y, which shows line, in reverse
-// video, as far as w columns
-func (v *View) mark(y int, line int64, w int) {
+// mark shows the cells of frame row y, which shows line of s, as far as w columns:
+// those of the link underlined, but where its program underlines them, and those
+// selected in reverse video
+func (v *View) mark(s *Screen, y int, line int64, w int) {
+	if v.link != 0 {
+		for x, e := range s.extras(line) {
+			if e.Link == v.link && x < w {
+				v.Cells[y*v.W+x].Attrs ^= terminal.AttrUnderline
+			}
+		}
+	}
 	sel := v.sel
-	if line < sel.Start.Line || line > sel.End.Line {
+	if !v.selected || line < sel.Start.Line || line > sel.End.Line {
 		return
 	}
 	x0, x1 := 0, w-1

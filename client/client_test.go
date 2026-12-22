@@ -2,9 +2,11 @@ package client
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/base64"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net"
 	"os"
 	"path/filepath"
@@ -26,10 +28,23 @@ import (
 	"github.com/lixenwraith/terminal"
 )
 
-// serverSays is what this test binary, started as the server, writes as it ends
-const serverSays = "ALTERM_TEST_SERVER_SAYS"
+// serverSays is what this test binary, started as the server, writes as it ends,
+// and opensTo the file it writes its arguments to, a line each run, started as a
+// link's opener
+const (
+	serverSays = "ALTERM_TEST_SERVER_SAYS"
+	opensTo    = "ALTERM_TEST_OPENS_TO"
+)
 
 func TestMain(m *testing.M) {
+	if path := os.Getenv(opensTo); path != "" && len(os.Args) > 1 && os.Args[1] == "-opens" {
+		f, _ := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+		fmt.Fprintf(f, "%q\n", os.Args[2:])
+		if strings.Contains(os.Args[len(os.Args)-1], "fails") {
+			os.Exit(3)
+		}
+		os.Exit(0)
+	}
 	if says := os.Getenv(serverSays); says != "" && slices.Contains(os.Args[1:], "-server") {
 		fmt.Fprintln(os.Stderr, "alterm:", says)
 		os.Exit(1)
@@ -678,8 +693,8 @@ func TestAServerThatEndsAsItStartsIsSaidWhy(t *testing.T) {
 }
 
 // Whatever bytes a server sends, the client neither panics nor draws past its
-// screen, scrolled back and selecting as it goes: each frame is the terminal's
-// size, and the cursor on it
+// screen, scrolled back, selecting and pointing at links as it goes: each frame is
+// the terminal's size, and the cursor on it
 func FuzzAnyBytesFromAServer(f *testing.F) {
 	cells := make([]core.Cell, 20*8)
 	for i := range cells {
@@ -688,10 +703,14 @@ func FuzzAnyBytesFromAServer(f *testing.F) {
 	moved := update(1, 1, 20, 8, cells, core.ModeCursorVisible|core.ModeMouseClick)
 	moved.Scrolled, moved.Dirty, moved.State.CursorX, moved.State.CursorY, moved.State.Bells = 2, []uint64{0xc0}, 19, 7, 1
 	moved.State.Lines, moved.State.History, moved.Wraps = 30, 30, []uint64{0x5}
+	links := slices.Repeat([]core.Extra{{Link: 3}}, len(cells))
+	moved.State.Copies, moved.Planes, moved.Extra = 2, []uint64{0x40}, func(int) []core.Extra { return links }
 	var stream []byte
 	for _, m := range []wire.Message{
 		&wire.Attached{Session: 1, Cols: 20, Rows: 8}, update(1, 0, 20, 8, cells, core.ModeCursorVisible), moved,
-		&wire.Rows{Session: 1, Row: -8, Cols: 20, Lines: 31, Wraps: []uint64{0x3}, Cells: cells},
+		&wire.Fetched{Session: 1, Kind: wire.FetchSelection, Set: 2, Data: "a selection"},
+		&wire.Fetched{Session: 1, Kind: wire.FetchLink, N: 3, Data: "http://a \x00\xff\u202e"},
+		&wire.Rows{Session: 1, Row: -8, Cols: 20, Lines: 31, Wraps: []uint64{0x3}, Cells: cells, Planes: []uint64{0x81}, Extras: links},
 		&wire.Title{Session: 1, Text: "a title"}, &wire.Attached{Session: 2, Cols: 3, Rows: 2}, update(2, 0, 3, 2, cells, 0),
 		&wire.Sessions{List: []wire.Session{{ID: 1, Title: "x"}, {ID: 2}}}, &wire.Exited{Session: 1}, &wire.Error{Text: "no"},
 	} {
@@ -704,14 +723,16 @@ func FuzzAnyBytesFromAServer(f *testing.F) {
 	left := func(x, y int, action terminal.MouseAction) terminal.Event {
 		return pointer(x, y, terminal.MouseBtnLeft, action, 0)
 	}
-	acts := []terminal.Event{pointer(3, 1, terminal.MouseBtnWheelUp, terminal.MouseActionPress, 0),
+	acts := []terminal.Event{pointer(3, 2, terminal.MouseBtnNone, terminal.MouseActionMove, 0),
+		pointer(3, 2, terminal.MouseBtnLeft, terminal.MouseActionPress, terminal.ModCtrl),
+		pointer(3, 1, terminal.MouseBtnWheelUp, terminal.MouseActionPress, 0),
 		left(1, 2, terminal.MouseActionPress), left(11, 0, terminal.MouseActionDrag), {}, left(2, 4, terminal.MouseActionDrag), {},
 		left(2, 4, terminal.MouseActionRelease), prefix, keyOf(terminal.KeyPageUp, 0),
 		left(5, 1, terminal.MouseActionPress), left(5, 1, terminal.MouseActionRelease), left(5, 1, terminal.MouseActionPress),
 		left(5, 1, terminal.MouseActionRelease), keyOf(terminal.KeyHome, 0), prefix, keyOf(terminal.KeyRune, 'y'),
 		pointer(3, 1, terminal.MouseBtnWheelDown, terminal.MouseActionPress, terminal.ModShift)}
 	cfg := config.Default()
-	cfg.Pointer = config.PointerAlterm
+	cfg.Pointer, cfg.Links.Schemes = config.PointerAlterm, nil // no opener runs
 	f.Fuzz(func(t *testing.T, data []byte) {
 		term := newFake(12, 5)
 		term.keep = false
@@ -761,7 +782,7 @@ func BenchmarkFrame(b *testing.B) {
 			hist := &s.screen.History
 			s.screen.Back, hist.First = (h-1)/2, lines-h
 			for range h {
-				hist.Rows, hist.Wraps = append(hist.Rows, make([]core.Cell, w)), append(hist.Wraps, false)
+				hist.Lines = append(hist.Lines, view.Line{Cells: make([]core.Cell, w)})
 			}
 		}},
 	} {
@@ -1013,6 +1034,169 @@ func TestASelectionAProgramSetsIsCopiedOnce(t *testing.T) {
 		})
 		runningOn(t, term, term.open, cfg, played)
 	})
+}
+
+// The link under the pointer is shown, its cells marked and its URI, asked for
+// once, on the strip, until a key; a click with the settings' modifier opens the
+// link shown where its scheme is listed, its URI one argument whatever it holds,
+// and the strip says why one did not open. A program that takes the pointer keeps
+// it but with Shift held, and is sent no move it did not ask for.
+func TestTheLinkUnderThePointerIsShownAndOpened(t *testing.T) {
+	const cols, rows = 60, 6
+	uris := [rows]string{`http://a/ b"c'd$(id)` + "`e`;f&|*\\", "https:-rf", "", "-http://a", "file:///etc/passwd", "http://fails"}
+	says := [rows]string{3: notOpened + "links.schemes has no -http", 4: notOpened + "links.schemes has no file",
+		5: notOpened + "links.opener: exit status 3"}
+	var runs []string
+	for _, i := range []int{0, 1, 5, 0} {
+		runs = append(runs, fmt.Sprintf("%q", []string{"an argument", uris[i]}))
+	}
+	path := filepath.Join(t.TempDir(), "opened")
+	t.Setenv(opensTo, path)
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Default()
+	cfg.Links.Opener = []string{self, "-opens", "an argument"}
+	d := newDesk(cols, rows+1)
+	at := func(x, y int, action terminal.MouseAction, mods terminal.Modifier) terminal.Event {
+		btn := terminal.MouseBtnLeft
+		if action == terminal.MouseActionMove {
+			btn = terminal.MouseBtnNone
+		}
+		return pointer(x, y, btn, action, mods)
+	}
+	click := func(x, y int, mods terminal.Modifier) {
+		d.events <- at(x, y, terminal.MouseActionPress, mods)
+		d.events <- at(x, y, terminal.MouseActionRelease, mods)
+	}
+	opened := func(n int) {
+		t.Helper()
+		want, got := strings.Join(runs[:n], "\n")+"\n", []byte(nil)
+		for end := time.Now().Add(5 * time.Second); time.Now().Before(end) && string(got) != want; time.Sleep(time.Millisecond) {
+			got, _ = os.ReadFile(path)
+		}
+		if string(got) != want {
+			t.Errorf("the opener was run with\n%swant\n%s", got, want)
+		}
+	}
+	strip := func(want string) {
+		t.Helper()
+		d.shows(t, "link 0", "link 1", "link 2", "link 3", "link 4", "link 5", want)
+	}
+	u := update(1, 1, cols, rows, text(cols, "link 0", "link 1", "link 2", "link 3", "link 4", "link 5"), 0)
+	u.Planes, u.Extra = u.Dirty, func(y int) []core.Extra {
+		return append(slices.Repeat([]core.Extra{{Link: uint32(y + 1)}}, 6), make([]core.Extra, cols-6)...)
+	}
+	played := listen(t, func(s *script) {
+		s.start(1, cols, rows, make([]core.Cell, cols*rows))
+		s.send(u)
+		s.expect(&wire.Ack{Session: 1, Seq: 1})
+		if m := d.mode(); m != terminal.MouseModeClick|terminal.MouseModeDrag|terminal.MouseModeMotion {
+			t.Errorf("a link shown: the terminal reports the pointer as %v", m)
+		}
+		n := 0
+		for y, uri := range uris {
+			d.events <- at(1, y, terminal.MouseActionMove, 0)
+			s.expect(&wire.Fetch{Session: 1, Kind: wire.FetchLink, N: uint32(y + 1)})
+			s.send(&wire.Fetched{Session: 1, Kind: wire.FetchLink, N: uint32(y + 1), Data: uri})
+			if uri == "" { // held no more: none is shown
+				strip(" 1")
+				continue
+			}
+			strip(" " + uri)
+			frame, _ := d.last()
+			for i, c := range frame[:cols*rows] {
+				if on := i/cols == y && i%cols < 6; on != (c.Attrs&terminal.AttrUnderline != 0) {
+					t.Errorf("link %d: the cell at %d,%d is marked: %v", y, i%cols, i/cols, !on)
+				}
+			}
+			d.events <- at(8, y, terminal.MouseActionMove, 0)
+			strip(" 1")
+			d.events <- at(5, y, terminal.MouseActionMove, 0)
+			strip(" " + uri)
+			click(2, y, 0)
+			click(2, y, terminal.ModAlt)
+			click(2, y, terminal.ModCtrl)
+			if says[y] == "" || y == 5 {
+				n++
+				opened(n)
+			}
+			strip(" " + cmp.Or(says[y], uri))
+		}
+		d.events <- at(1, 0, terminal.MouseActionMove, 0)
+		strip(" " + uris[0])
+		d.events <- keyOf(terminal.KeyLeftCtrl, 0)
+		s.expect(&wire.Input{Session: 1, Event: keyOf(terminal.KeyLeftCtrl, 0)})
+		strip(" " + uris[0])
+		d.events <- keyOf(terminal.KeyRune, 'x')
+		s.expect(&wire.Input{Session: 1, Event: keyOf(terminal.KeyRune, 'x')})
+		strip(" 1")
+		asks := update(1, 2, cols, rows, nil, core.ModeMouseClick)
+		asks.Dirty = nil
+		s.send(asks)
+		s.expect(&wire.Ack{Session: 1, Seq: 2})
+		d.events <- at(1, 0, terminal.MouseActionMove, 0)
+		strip(" " + uris[0])
+		click(1, 0, terminal.ModCtrl)
+		s.expect(&wire.Input{Session: 1, Event: at(1, 0, terminal.MouseActionPress, terminal.ModCtrl)})
+		s.expect(&wire.Input{Session: 1, Event: at(1, 0, terminal.MouseActionRelease, terminal.ModCtrl)})
+		click(1, 0, terminal.ModCtrl|terminal.ModShift)
+		opened(len(runs))
+	})
+	runningOn(t, d.fake, d.open, cfg, played)
+}
+
+// The extras a client keeps only while a row may hold one are those of a client
+// that keeps every update's, whatever scrolls and changes, across words of marks
+func TestExtrasKeptWhileARowHoldsOneAreAllThatWereSent(t *testing.T) {
+	rng := rand.New(rand.NewPCG(7, 8))
+	const cols = 3
+	rows, all, kept := 0, []core.Extra(nil), 0
+	s := &session{}
+	for step := range 5000 {
+		u := &wire.Update{Scrolled: rng.IntN(3) * rng.IntN(90)}
+		if step%500 == 0 { // another size, every row sent
+			rows = 1 + rng.IntN(140)
+			all, u.Scrolled = make([]core.Extra, rows*cols), 0
+		}
+		holds := rng.IntN(4) == 0 // most updates carry none, so the extras go now and then
+		u.State.Cols, u.State.Rows, u.Dirty, u.Planes = cols, int32(rows), make([]uint64, (rows+63)>>6), make([]uint64, (rows+63)>>6)
+		for y := range rows {
+			if step%500 == 0 || y >= rows-u.Scrolled || rng.IntN(8) == 0 {
+				u.Dirty[y>>6] |= 1 << (y & 63)
+				if holds && rng.IntN(4) == 0 {
+					u.Planes[y>>6] |= 1 << (y & 63)
+				}
+			}
+		}
+		if !holds {
+			u.Planes = nil
+		}
+		u.Row = func(int) []core.Cell { return make([]core.Cell, cols) }
+		u.Extra = func(int) []core.Extra { return []core.Extra{{}, {Link: uint32(1 + rng.IntN(9))}, {}} }
+		_, payload, _, _ := wire.Next(wire.Append(nil, u))
+		var got wire.Update
+		if err := got.Parse(payload); err != nil {
+			t.Fatal(err)
+		}
+		got.ApplyExtras(all)
+		s.screen.State, s.screen.Cells = got.State, make([]core.Cell, rows*cols)
+		if len(got.Planes) > 0 || len(s.screen.Extras) > 0 {
+			s.plane(&got)
+		}
+		if len(s.screen.Extras) > 0 {
+			kept++
+		}
+		for i, e := range all {
+			if link := s.screen.Link(view.Spot{Line: int64(i / cols), X: i % cols}); link != e.Link {
+				t.Fatalf("step %d: the cell at %d,%d of %d rows is of link %d, want %d", step, i%cols, i/cols, rows, link, e.Link)
+			}
+		}
+	}
+	if kept == 0 || kept == 5000 {
+		t.Errorf("the extras were kept in %d updates of 5000", kept)
+	}
 }
 
 // A view scrolled back shows the history it asks for, placed by the lines the

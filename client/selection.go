@@ -56,15 +56,20 @@ type press struct {
 }
 
 // programs reports whether ev is the shown program's: the live screen is shown,
-// its modes ask for the pointer and Shift is not held
+// its modes ask for the pointer, for every move where it is a bare one, and Shift
+// is not held
 func (c *client) programs(s *session, ev terminal.Event) bool {
 	asks := core.ModeMouseClick | core.ModeMouseDrag | core.ModeMouseMotion
+	if ev.MouseAction == terminal.MouseActionMove {
+		asks = core.ModeMouseMotion
+	}
 	return s.screen.Back == 0 && s.screen.State.Modes&asks != 0 && ev.Modifiers&terminal.ModShift == 0
 }
 
 // point does what the pointer alterm takes asks: the wheel scrolls history, the
-// left button selects, a press by the cell, a double by the word and a triple
-// by the line, and the middle pastes the primary selection
+// left button opens the link shown, with the settings' modifier held, or selects, a
+// press by the cell, a double by the word and a triple by the line, and the middle
+// pastes the primary selection
 func (c *client) point(s *session, ev terminal.Event) {
 	press := ev.MouseAction == terminal.MouseActionPress
 	switch {
@@ -72,6 +77,8 @@ func (c *client) point(s *session, ev terminal.Event) {
 		c.scroll(s, wheelLines)
 	case press && ev.MouseBtn == terminal.MouseBtnWheelDown:
 		c.scroll(s, -wheelLines)
+	case press && ev.MouseBtn == terminal.MouseBtnLeft && c.opens(s, ev):
+		c.open(s.uris[c.frame.Link])
 	case press && ev.MouseBtn == terminal.MouseBtnLeft:
 		c.begin(s, ev.MouseX, ev.MouseY)
 	case press && ev.MouseBtn == terminal.MouseBtnMiddle && c.desktop != nil:

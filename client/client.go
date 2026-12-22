@@ -101,6 +101,12 @@ type session struct {
 	copies uint32
 	asks   int
 	copied [core.Selections]uint32
+
+	// Its links: whether any cell sent held an extra, the rows of its screen that
+	// may, a bit each, and each link's URI once asked for, "" until it is here
+	linked bool
+	planes []uint64
+	uris   map[uint32]string
 }
 
 // client is a client's state between a message and a frame
@@ -152,6 +158,8 @@ type client struct {
 	grab     int
 	pressed  press
 	edge     *time.Timer
+	at       [2]int     // the cell it is at, nowhere from a key on until it moves
+	failed   chan error // why a link's opener did
 }
 
 // heldKey is a key as its press, repeats and release name it
@@ -168,7 +176,7 @@ type listing struct {
 
 func newClient(term terminal.Terminal, w io.Writer, cfg config.Config) *client {
 	c := &client{term: term, w: w, cfg: cfg, prefix: cfg.Prefix.String(), retry: time.NewTimer(time.Hour), focused: true,
-		edge: time.NewTimer(time.Hour)}
+		edge: time.NewTimer(time.Hour), at: nowhere, failed: make(chan error, 1)}
 	c.retry.Stop()
 	c.edge.Stop()
 	c.dir, _ = os.Getwd()
@@ -243,6 +251,8 @@ func (c *client) run(r *reader) error {
 		case <-c.retry.C:
 		case <-c.edge.C:
 			c.creep()
+		case err := <-c.failed:
+			c.message, c.owed = notOpened+"links.opener: "+err.Error(), true
 		case <-interrupt:
 			c.done = true
 		}
@@ -293,6 +303,9 @@ func (c *client) draw() {
 		f.Screen = &s.screen
 		if c.sel != nil && c.sel.some {
 			f.Selected = &c.sel.cells
+		}
+		if s.linked || f.Link != 0 {
+			c.showLink(s, f)
 		}
 	}
 	if c.leading {
@@ -473,6 +486,9 @@ func (c *client) follow() {
 	}
 	if c.pointing {
 		mode |= terminal.MouseModeClick | terminal.MouseModeDrag
+		if s := c.shown(); s != nil && s.linked {
+			mode |= terminal.MouseModeMotion
+		}
 	}
 	if mode != c.mouse {
 		c.mouse = mode
@@ -544,6 +560,9 @@ func (c *client) update(m wire.Message) error {
 		}
 	}
 	u.Apply(s.screen.Cells)
+	if len(u.Planes) > 0 || len(s.screen.Extras) > 0 {
+		s.plane(u)
+	}
 	rang := s.applied && u.State.Bells != s.screen.State.Bells
 	if n := u.State.Copies; n != s.copies && (!s.applied || !c.cfg.ProgramCopy) {
 		s.copies, s.copied = n, [core.Selections]uint32{n, n} // the terminal is given none of them
@@ -556,7 +575,7 @@ func (c *client) update(m wire.Message) error {
 	for i, w := range u.Wraps { // a word or two, which a call to copy costs more than
 		s.screen.Wraps[i] = w
 	}
-	if s.screen.Back > 0 || c.sel != nil || len(s.screen.History.Rows) > 0 {
+	if s.screen.Back > 0 || c.sel != nil || len(s.screen.History.Lines) > 0 {
 		c.arrived(s, cols, rows, modes, lines, u.Dirty)
 	}
 	switch {
@@ -735,9 +754,10 @@ func (c *client) claim(ev terminal.Event) bool {
 		c.choose(ev)
 		return true
 	}
-	if c.message != "" {
+	if c.message != "" || c.frame.Link != 0 {
 		c.message, c.owed = "", true
 	}
+	c.at = nowhere
 	s, lead := c.shown(), c.leading
 	c.leading, c.owed = false, c.owed || lead
 	cmd, bound := c.cfg.Bindings.Command(ev)
@@ -826,6 +846,12 @@ func (c *client) pointed(ev terminal.Event) error {
 	if s == nil || c.list != nil {
 		return nil
 	}
+	if c.pointing {
+		c.at = [2]int{ev.MouseX, ev.MouseY}
+		if link, _ := c.under(s); link != c.frame.Link {
+			c.owed = true
+		}
+	}
 	alterms := c.pointing && (c.grab == grabAlterm || c.grab == grabNone && !c.programs(s, ev))
 	switch held := ev.MouseBtn >= terminal.MouseBtnLeft && ev.MouseBtn <= terminal.MouseBtnRight; {
 	case ev.MouseAction == terminal.MouseActionRelease:
@@ -845,7 +871,9 @@ func (c *client) pointed(ev terminal.Event) error {
 }
 
 func (c *client) focus(ev terminal.Event) error {
-	c.focused = ev.Focused
+	if c.focused = ev.Focused; !c.focused {
+		c.at, c.owed = nowhere, c.owed || c.frame.Link != 0
+	}
 	return c.input(ev)
 }
 

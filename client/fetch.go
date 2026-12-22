@@ -1,13 +1,19 @@
 package client
 
 import (
+	"os/exec"
+	"slices"
+	"strings"
+
 	"github.com/lixenwraith/alterm/core"
+	"github.com/lixenwraith/alterm/view"
 	"github.com/lixenwraith/alterm/wire"
 	"github.com/lixenwraith/terminal"
 )
 
 // fetches are what a client does with each kind of answer to a Fetch
 var fetches = [...]func(*client, *session, *wire.Fetched){
+	wire.FetchLink:      (*client).resolved,
 	wire.FetchSelection: (*client).selected,
 }
 
@@ -51,4 +57,112 @@ func (c *client) offer() {
 			c.term.Copy(terminal.Selection(sel), *text)
 		}
 	}
+}
+
+// nowhere is no cell the pointer is at
+var nowhere = [2]int{-1, -1}
+
+// maxURIs bounds the links whose URIs a session keeps, as many as a core holds
+const maxURIs = 1024
+
+// notOpened leads what the strip says of a link that did not open
+const notOpened = "not opened: "
+
+// plane brings s's extras up to date as u's Apply does its cells. They are kept
+// while a row may hold one alone: a session with none pays nothing for them.
+func (s *session) plane(u *wire.Update) {
+	n, words := int(u.State.Cols)*int(u.State.Rows), (int(u.State.Rows)+63)>>6
+	if s.linked = true; len(s.screen.Extras) != n || len(s.planes) != words {
+		s.screen.Extras, s.planes = slices.Grow(s.screen.Extras[:0], n)[:n], make([]uint64, words)
+		clear(s.screen.Extras)
+	}
+	u.ApplyExtras(s.screen.Extras)
+	word := func(m []uint64, i int) uint64 {
+		if i < len(m) {
+			return m[i]
+		}
+		return 0
+	}
+	any, up, by := uint64(0), u.Scrolled>>6, u.Scrolled&63
+	for i := range s.planes { // the marks go up with their rows
+		s.planes[i] = (word(s.planes, i+up)>>by|word(s.planes, i+up+1)<<(64-by))&^word(u.Dirty, i) | word(u.Planes, i)
+		any |= s.planes[i]
+	}
+	if any == 0 {
+		s.screen.Extras = s.screen.Extras[:0]
+	}
+}
+
+// under is the link under the pointer and its URI, which is asked for once: none
+// where s holds it no more, while cells are being selected and over the list
+func (c *client) under(s *session) (link uint32, uri string) {
+	if !s.linked || c.list != nil || c.sel != nil && c.sel.making || c.at[1] >= c.view.H-1 {
+		return 0, ""
+	}
+	link = s.screen.Link(view.Spot{Line: s.screen.Top() - int64(s.screen.Back) + int64(c.at[1]), X: c.at[0]})
+	if link == 0 {
+		return 0, ""
+	}
+	uri, asked := s.uris[link]
+	if !asked {
+		if s.uris == nil || len(s.uris) == maxURIs {
+			s.uris = make(map[uint32]string)
+		}
+		s.uris[link] = ""
+		c.put(&wire.Fetch{Session: s.id, Kind: wire.FetchLink, N: link})
+	}
+	if uri == "" {
+		return 0, ""
+	}
+	return link, uri
+}
+
+// showLink has f show the link under the pointer, its URI on the strip, but where
+// that says what came of opening it
+func (c *client) showLink(s *session, f *view.Frame) {
+	link, uri := c.under(s)
+	if link != 0 && link != f.Link {
+		c.message = ""
+	}
+	if f.Link, f.Message = link, c.message; c.message == "" {
+		f.Message = uri
+	}
+}
+
+// resolved takes the URI of a link asked for
+func (c *client) resolved(s *session, f *wire.Fetched) {
+	if _, asked := s.uris[f.N]; asked {
+		s.uris[f.N], c.owed = f.Data, true
+	}
+}
+
+// opens reports whether ev, a press, opens a link: with the settings' modifier
+// held, over the one the last frame showed. Shift may be held beside, as it takes
+// the pointer from a program.
+func (c *client) opens(s *session, ev terminal.Event) bool {
+	link, _ := c.under(s)
+	want := c.cfg.Links.Modifier
+	return link != 0 && link == c.frame.Link && ev.Modifiers&want == want && ev.Modifiers&^(want|terminal.ModShift) == 0
+}
+
+// open runs the settings' opener on uri, its last argument whatever that holds, in
+// a session of its own with no terminal. The strip says where the settings do not
+// list its scheme, or the opener fails.
+func (c *client) open(uri string) {
+	links := &c.cfg.Links
+	if !links.Opens(uri) {
+		scheme, _, _ := strings.Cut(uri, ":")
+		c.message, c.owed = notOpened+"links.schemes has no "+scheme, true
+		return
+	}
+	cmd := exec.Command(links.Opener[0], append(slices.Clone(links.Opener[1:]), uri)...)
+	cmd.SysProcAttr = detached()
+	go func() {
+		if err := cmd.Run(); err != nil {
+			select {
+			case c.failed <- err:
+			default: // one is on its way to the strip
+			}
+		}
+	}()
 }

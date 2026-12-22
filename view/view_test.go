@@ -129,18 +129,30 @@ func TestAListIsShownInTheScreensPlace(t *testing.T) {
 
 // A frame drawn from the rows damaged since the last is the frame a new view
 // draws whole, whatever changes between: rows, scrolls, the session shown, the
-// screen's size, the terminal's, a list over it, the cells selected, the view
-// scrolled back, the lines kept above the screen, what the strip shows
+// screen's size, the terminal's, a list over it, the cells selected, the link
+// marked, the view scrolled back, the lines kept above the screen, what the strip
+// shows
 func TestAFrameDrawnFromDamageIsTheFrameDrawnWhole(t *testing.T) {
 	rng := rand.New(rand.NewPCG(5, 6))
 	cell := func() core.Cell {
 		return core.Cell{Rune: rune('a' + rng.IntN(26)), Bg: color.RGB{B: uint8(rng.IntN(256))}, Attrs: terminal.Attr(rng.IntN(1 << 10))}
 	}
 	screens := [2]*Screen{screen(7, "", "", "", ""), screen(7, "", "", "", "")}
+	extras := func(n int) []core.Extra { // each cell of a link of three, or of none
+		e := make([]core.Extra, n)
+		for i := range e {
+			e[i].Link = uint32(rng.IntN(4))
+		}
+		return e
+	}
 	held := func(s *Screen) { // four lines above the screen, as wide as it
-		s.History = History{First: s.Top() - 4, Wraps: make([]bool, 4)}
+		s.History = History{First: s.Top() - 4}
 		for range 4 {
-			s.History.Rows = append(s.History.Rows, slices.Repeat([]core.Cell{cell()}, int(s.State.Cols)))
+			l := Line{Cells: slices.Repeat([]core.Cell{cell()}, int(s.State.Cols))}
+			if rng.IntN(2) == 0 {
+				l.Extras = extras(len(l.Cells))
+			}
+			s.History.Lines = append(s.History.Lines, l)
 		}
 	}
 	held(screens[0])
@@ -148,20 +160,27 @@ func TestAFrameDrawnFromDamageIsTheFrameDrawnWhole(t *testing.T) {
 	var v View
 	v.Resize(9, 5)
 	shown, list, back, sel, prefix, message, bell, copied := 0, (*List)(nil), 0, (*Selection)(nil), "", "", false, false
+	link := uint32(0)
 	for step := range 4000 {
 		s := screens[shown]
 		cols, rows := int(s.State.Cols), int(s.State.Rows)
 		dirty := make([]uint64, (rows+63)>>6)
-		switch rng.IntN(11) {
-		case 0, 1: // rows change
+		switch rng.IntN(12) {
+		case 0, 1: // rows change, their extras too where the screen holds any
 			for range 1 + rng.IntN(3) {
 				y := rng.IntN(rows)
 				s.Cells[y*cols+rng.IntN(cols)] = cell()
+				if len(s.Extras) > 0 {
+					copy(s.Extras[y*cols:], extras(cols))
+				}
 				dirty[y>>6] |= 1 << (y & 63)
 			}
 			v.Damage(dirty, 0)
 		case 2: // the screen scrolls a line, the one that comes in new
 			copy(s.Cells, s.Cells[cols:])
+			if len(s.Extras) > 0 {
+				copy(s.Extras, s.Extras[cols:])
+			}
 			for x := range cols {
 				s.Cells[(rows-1)*cols+x] = cell()
 			}
@@ -179,6 +198,9 @@ func TestAFrameDrawnFromDamageIsTheFrameDrawnWhole(t *testing.T) {
 			*s = *screen(1+rng.IntN(12), make([]string, 1+rng.IntN(7))...)
 			for i := range s.Cells {
 				s.Cells[i] = cell()
+			}
+			if rng.IntN(2) == 0 {
+				s.Extras = extras(len(s.Cells))
 			}
 			held(s)
 			v.Damage(slices.Repeat([]uint64{^uint64(0)}, 1), 0)
@@ -200,10 +222,12 @@ func TestAFrameDrawnFromDamageIsTheFrameDrawnWhole(t *testing.T) {
 		case 10: // the prefix leads or not, a message shows or not, a tab is marked or not
 			prefix, message = []string{"", "ctrl_b"}[rng.IntN(2)], []string{"", "no"}[rng.IntN(2)]
 			bell, copied = rng.IntN(2) == 0, rng.IntN(2) == 0
+		case 11: // a link is marked, or none
+			link = uint32(rng.IntN(4))
 		}
 		screens[shown].Back = back
 		s.State.CursorX, s.State.CursorY, s.State.Modes = int32(rng.IntN(12)), int32(rng.IntN(8)), core.Mode(rng.IntN(2))
-		f := &Frame{Screen: screens[shown], Selected: sel,
+		f := &Frame{Screen: screens[shown], Selected: sel, Link: link,
 			Tabs: []Tab{{ID: 1, Title: "one", Copied: copied}, {ID: 2, Bell: bell}}, Current: shown, List: list, Prefix: prefix, Message: message}
 		cursor := v.Draw(f)
 		var whole View
@@ -232,8 +256,7 @@ func TestATitleTakesTheColumnsItIsDrawnIn(t *testing.T) {
 // line first on; a row ending in '\\' wraps, and '·' is an erased cell
 func lines(cols int, first int64, above []string, rows ...string) *Screen {
 	h := History{First: first}
-	held := make([][]core.Cell, 0, len(above)+len(rows))
-	var wraps []bool
+	var held []Line
 	for _, text := range append(append([]string{}, above...), rows...) {
 		cells, wrap := make([]core.Cell, cols), strings.HasSuffix(text, "\\")
 		text = strings.TrimSuffix(text, "\\")
@@ -249,14 +272,14 @@ func lines(cols int, first int64, above []string, rows ...string) *Screen {
 			}
 			x++
 		}
-		held, wraps = append(held, cells), append(wraps, wrap)
+		held = append(held, Line{Cells: cells, Wraps: wrap})
 	}
-	h.Rows, h.Wraps = held[:len(above)], wraps[:len(above)]
+	h.Lines = held[:len(above)]
 	s := &Screen{State: core.State{Cols: int32(cols), Rows: int32(len(rows)), Lines: uint64(first) + uint64(len(above)),
 		History: int32(len(above))}, Wraps: make([]uint64, 1), History: h}
-	for y, row := range held[len(above):] {
-		s.Cells = append(s.Cells, row...)
-		if wraps[len(above)+y] {
+	for y, l := range held[len(above):] {
+		s.Cells = append(s.Cells, l.Cells...)
+		if l.Wraps {
 			s.Wraps[0] |= 1 << y
 		}
 	}
@@ -319,7 +342,7 @@ func TestAViewShowsTheCellsSelectedAndTheLinesAbove(t *testing.T) {
 			slices.Concat(rev(s.Cells[:3]), s.Cells[3:6], blank, s.Cells[6:], blank),
 			row(12, onBar, seg{" 1 ", lit}), terminal.Cursor{X: 1, Y: 0, Visible: true}},
 		{"scrolled back, from a spacer", 1, Spot{12, 2}, Spot{13, 0},
-			slices.Concat(h.Rows[2][:1], rev(h.Rows[2][1:]), blank, rev(s.Cells[:1]), s.Cells[1:6], blank),
+			slices.Concat(h.Lines[2].Cells[:1], rev(h.Lines[2].Cells[1:]), blank, rev(s.Cells[:1]), s.Cells[1:6], blank),
 			row(12, onBar, seg{" 1 ", lit}, seg{"    ", bar}, seg{" 1/3 ", lit}), terminal.Cursor{X: 1, Y: 1, Visible: true}},
 	} {
 		sel := Select(s, c.a, c.b, ByCell)
@@ -332,6 +355,39 @@ func TestAViewShowsTheCellsSelectedAndTheLinesAbove(t *testing.T) {
 		}
 		if cursor != c.cursor {
 			t.Errorf("%s: cursor %+v, want %+v", c.name, cursor, c.cursor)
+		}
+	}
+}
+
+// A link's cells are marked wherever a view shows them, on the screen and in the
+// lines kept above it: underlined, but where its program underlines them; no other
+// link's are
+func TestALinksCellsAreMarkedWhereverTheyAreShown(t *testing.T) {
+	s := lines(5, 10, []string{"above", "seven"}, "7.7 8", "none")
+	linked := func(links ...uint32) (e []core.Extra) {
+		for _, n := range links {
+			e = append(e, core.Extra{Link: n})
+		}
+		return e
+	}
+	s.History.Lines[1].Extras = linked(7, 7, 7, 7, 7)
+	s.Extras = append(linked(7, 7, 7, 0, 8), make([]core.Extra, 5)...)
+	s.Cells[1].Attrs = terminal.AttrUnderline
+	for p, want := range map[Spot]uint32{{11, 4}: 7, {12, 1}: 7, {12, 3}: 0, {12, 4}: 8, {13, 0}: 0, {10, 0}: 0, {14, 0}: 0, {9, 0}: 0, {12, 5}: 0, {11, -1}: 0} {
+		if got := s.Link(p); got != want {
+			t.Errorf("the cell at %+v is of link %d, want %d", p, got, want)
+		}
+	}
+	const on = terminal.AttrUnderline
+	for back, want := range [][]terminal.Attr{{on, 0, on, 0, 0}, {on, on, on, on, on, on, 0, on, 0, 0}} {
+		var v View
+		v.Resize(5, 4)
+		s.Back = back
+		v.Draw(&Frame{Screen: s, Link: 7})
+		for i, attrs := range want {
+			if got := v.Cells[i].Attrs; got != attrs {
+				t.Errorf("scrolled back %d: cell %d is drawn in %#x, want %#x", back, i, got, attrs)
+			}
 		}
 	}
 }

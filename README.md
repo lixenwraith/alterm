@@ -63,7 +63,8 @@ A client draws in one of two places and is the same program in both:
 - Nested, frames are sent only as fast as the terminal takes them, and the
   terminal reports the pointer only while the program shown asks for it, so its
   own selection and wheel work otherwise; `pointer = "alterm"` gives the pointer
-  to alterm, as in the window.
+  to alterm, as in the window, and only then are a program's links shown and opened.
+  A link opens where alterm runs: over SSH, on the far machine.
 - Nested, a paste is the terminal's own, and the paste commands say so. A copy is
   sent to the terminal (OSC 52), which may be set to refuse it and never says:
   tmux takes one with `set-clipboard on`, xterm with `allowWindowOps`.
@@ -133,7 +134,14 @@ In the window, where the program shown does not take the pointer, or with
 Shift held where it does: the wheel scrolls history; a drag selects by the
 cell, a double press by the word and a triple by the line, scrolling on held at
 the top or below the screen; a selection is the primary selection as it is
-made; the middle button pastes the primary selection.
+made; the middle button pastes the primary selection; and a click with Ctrl held
+opens the link shown.
+
+The link under the pointer, one a program prints as such (OSC 8), is shown until a
+key: its cells underlined, or not where its program underlines them, and its URI
+on the strip. A program wrote that URI, so a link opens only where `[links]` lists
+its scheme, and `opener` is run with the URI as one argument, through no shell; the
+strip says why one does not open.
 
 ## Settings
 
@@ -187,7 +195,14 @@ live = "shift_end"
 copy = "ctrl_shift_c"
 paste = "ctrl_shift_v"
 paste_primary = "shift_insert"
+
+[links]              # a program's links, opened by a click
+modifier = "ctrl"    # the key held with the click: ctrl, alt or shift
+schemes = ["http", "https"] # the links opened; empty, none
+opener = ["xdg-open"] # the program run, its arguments, and last the link's URI
 ```
+
+On Windows `opener` is `["rundll32", "url.dll,FileProtocolHandler"]`.
 
 A key is terminal's name for it (`ctrl_b`, `f1`, `page_up`, `escape`), `space`
 or one character, after `ctrl_`, `alt_`, `shift_`, `super_`, `hyper_` or `meta_`

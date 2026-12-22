@@ -9,6 +9,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"unicode"
@@ -107,7 +108,38 @@ type Config struct {
 	Prefix      Chord   // the key that leads a command; none, the bindings are pressed alone
 	Bindings    Keys    // each command's key after the prefix
 	Chords      Keys    // each command's key pressed alone in the window
-	File        string  // the settings file read, "" for none
+	Links       Links
+	File        string // the settings file read, "" for none
+}
+
+// Links is how the links a program prints are opened
+type Links struct {
+	Modifier terminal.Modifier // held with the click that opens the one under the pointer
+	Schemes  []string          // the schemes opened
+	Opener   []string          // the program run, its arguments and, after them, the link's URI
+}
+
+// modifiers are those a pointer's event tells of, as the settings name them and in
+// the order mods has them
+var modifiers = [...]string{"ctrl", "alt", "shift"}
+
+// scheme reports whether s is what a URI may start with: a letter, then letters,
+// digits, pluses, dashes and dots
+func scheme(s string) bool {
+	for i, r := range s {
+		if letter := r|0x20 >= 'a' && r|0x20 <= 'z'; !letter && (i == 0 || !strings.ContainsRune("0123456789+-.", r)) {
+			return false
+		}
+	}
+	return s != ""
+}
+
+// Opens reports whether uri is of a scheme listed, in any case: one that starts as
+// no scheme does, with a dash an opener reads as an option's, is of none
+func (l *Links) Opens(uri string) bool {
+	return slices.ContainsFunc(l.Schemes, func(s string) bool {
+		return len(uri) > len(s) && uri[len(s)] == ':' && strings.EqualFold(uri[:len(s)], s)
+	})
 }
 
 // Keys are a key for each command, none where it is unbound
@@ -123,6 +155,11 @@ type file struct {
 	Prefix      string            `toml:"prefix"`
 	Bindings    map[string]string `toml:"bindings"`
 	Chords      map[string]string `toml:"chords"`
+	Links       struct {
+		Modifier string   `toml:"modifier"`
+		Schemes  []string `toml:"schemes"`
+		Opener   []string `toml:"opener"`
+	} `toml:"links"`
 }
 
 // defaults is every key as a file setting none reads
@@ -131,6 +168,10 @@ func defaults() file {
 		Bindings: make(map[string]string), Chords: make(map[string]string)}
 	for _, c := range commands {
 		f.Bindings[c.name], f.Chords[c.name] = c.key, c.chord
+	}
+	f.Links.Modifier, f.Links.Schemes, f.Links.Opener = "ctrl", []string{"http", "https"}, []string{"xdg-open"}
+	if runtime.GOOS == "windows" {
+		f.Links.Opener = []string{"rundll32", "url.dll,FileProtocolHandler"}
 	}
 	return f
 }
@@ -228,6 +269,15 @@ func (f file) config() (Config, error) {
 		Frontend: Frontend(pick("frontend", f.Frontend, frontends[:])), Pointer: Pointer(pick("pointer", f.Pointer, pointers[:]))}
 	if f.History < 0 || f.History > MaxHistory {
 		refuse("history", "%d is not from 0 to %d", f.History, MaxHistory)
+	}
+	cfg.Links = Links{mods[pick("links.modifier", f.Links.Modifier, modifiers[:])].mod, f.Links.Schemes, f.Links.Opener}
+	for _, s := range f.Links.Schemes {
+		if !scheme(s) {
+			refuse("links.schemes", "%q is no scheme", s)
+		}
+	}
+	if len(f.Links.Opener) == 0 || f.Links.Opener[0] == "" {
+		refuse("links.opener", "it names no program")
 	}
 	var err error
 	if cfg.Prefix, err = ParseChord(f.Prefix); err != nil {

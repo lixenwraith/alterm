@@ -134,14 +134,24 @@ stood, blank rows below it and its lines in history, where tmux, and here a
 drag that changes the width too, brings them back. Closes with the rows brought
 back numbered anew, as a new width numbers them.
 
-## A program's links open nowhere
+## Nested, the outer terminal shows no link of a program's
 
-- Priority: P2
+- Priority: P3, after terminal draws one
 - Affected files: `client/`, `view/`
 
-A link's cells reach the client in its plane (`ApplyExtras`, `CopyExtras`)
-and nothing shows or opens one. Closes with the link under the pointer shown,
-its URI fetched (`Fetch` kind 1), and opened by a click with a modifier.
+Nested, the terminal keeps the pointer unless the settings give it to alterm, and
+would show and open a link itself were it sent one: terminal's cell has no place
+for it. Closes, once terminal draws a link beside a cell, with the client passing on
+the shown session's.
+
+## A link stays shown as the pointer leaves the window
+
+- Priority: P3, after terminal tells of it
+- Affected files: `client/`
+
+No event says the pointer left, so a link it was over at the window's edge keeps
+its URI in the tabs' place until a key or the focus going. Closes with terminal
+posting it and the client taking the link away.
 
 ## A program's colors draw nothing
 
