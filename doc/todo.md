@@ -125,16 +125,6 @@ a `Fetch` for what the last update counted is refused: 19 times in 60 where the
 program set a selection and ended at once. Closes with an ended session answering
 its clients until each is sent its `Exited`.
 
-## A view scrolled back moves back as its screen is made taller
-
-- Priority: P2
-- Affected files: `client/`
-
-A screen made taller takes lines back from history, and a view scrolled back that
-stays as far from its top shows lines as much older: a window made nine rows
-shorter and taller again leaves it nine lines back. Closes with the view moved
-forth by the lines `State.History` fell by where the width stayed.
-
 ## Nested, the outer terminal shows no link of a program's
 
 - Priority: P3, after terminal draws one

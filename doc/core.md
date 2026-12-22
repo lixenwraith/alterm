@@ -103,11 +103,16 @@ back, as though it were shown.
 
 No resize brings back a line that left before the main screen was last erased
 whole, by ED or DECSED 2, by either's 0 from the first cell or by RIS: history's
-last line ends there. A resize that changes the width or brings a line back
-numbers every row anew, as a line written on again is not the one a client read:
-`Lines` grows by the rows the screen held and the lines history holds after at
-least, so the oldest number after is past the newest before, and rows a client
-read before (`wire`'s `Rows.Lines`) fall behind history's oldest.
+last line ends there.
+
+A resize that changes the width or brings a line back numbers every row anew, as
+a line written on again is not the one a client read: it adds 2^32 to every
+number, so each is past all before, and rows a client read before (`wire`'s
+`Rows.Lines`) fall behind history's oldest. That aside, `Lines` goes on counting
+the lines the screen's top moves by: up as they leave it, down as they come back,
+none for a new width. Two readings of it so say how often the rows were numbered
+anew between them and how far the top moved, whatever resizes and lines came
+between.
 
 The cursor's line stands where tmux leaves it, but where tmux
 

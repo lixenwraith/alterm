@@ -15,13 +15,13 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/lixenwraith/alterm/config"
 	"github.com/lixenwraith/alterm/core"
+	"github.com/lixenwraith/alterm/core/vt"
 	"github.com/lixenwraith/alterm/view"
 	"github.com/lixenwraith/alterm/wire"
 	"github.com/lixenwraith/color"
@@ -936,6 +936,18 @@ func (n numbered) answer(h *wire.History, lines int) *wire.Rows {
 	return &wire.Rows{Session: h.Session, Row: first, Cols: n.cols, Lines: uint64(lines), Cells: text(n.cols, rows...)}
 }
 
+// texts is each of cells' rows of cols as text, its blanks at the end cut
+func texts(cells []core.Cell, cols int) (rows []string) {
+	for row := range slices.Chunk(cells, cols) {
+		var b strings.Builder
+		for _, c := range row {
+			b.WriteRune(max(c.Rune, ' '))
+		}
+		rows = append(rows, strings.TrimRight(b.String(), " "))
+	}
+	return rows
+}
+
 // shows waits until the frame flushed last holds rows, each a row's text from
 // its first cell
 func (f *fake) shows(t *testing.T, rows ...string) {
@@ -943,14 +955,7 @@ func (f *fake) shows(t *testing.T, rows ...string) {
 	var got []string
 	for range 5000 {
 		frame, _ := f.last()
-		got = got[:0]
-		for y := range min(len(rows), len(frame)/f.w) {
-			var b strings.Builder
-			for _, c := range frame[y*f.w : (y+1)*f.w] {
-				b.WriteRune(max(c.Rune, ' '))
-			}
-			got = append(got, strings.TrimRight(b.String(), " "))
-		}
+		got = texts(frame[:min(len(rows)*f.w, len(frame))], f.w)
 		if slices.Equal(got, rows) {
 			return
 		}
@@ -1275,12 +1280,12 @@ func TestALinkIsFoundInHistory(t *testing.T) {
 			t.Errorf("no link held: the terminal reports the pointer as %v", m)
 		}
 		d.events <- pointer(4, 1, terminal.MouseBtnWheelUp, terminal.MouseActionPress, 0)
-		h := &wire.History{Session: 1, Row: -5, N: 5}
+		h := &wire.History{Session: 1, Row: -7, N: 7}
 		s.expect(h)
 		r := n.answer(h, 9)
-		r.Planes = []uint64{0x1f}
-		for row := range 5 { // line 4 is of link 104
-			r.Extras = append(r.Extras, linked(4+row)...)
+		r.Planes = []uint64{0x7f}
+		for row := range 7 { // line 2 is of link 102
+			r.Extras = append(r.Extras, linked(2+row)...)
 		}
 		s.send(r)
 		s.expect(&wire.Fetch{Session: 1, Kind: wire.FetchLink, N: 107})
@@ -1497,77 +1502,288 @@ func (f *fake) resize(w, h int) {
 	f.events <- terminal.Event{Type: terminal.EventResize, Width: w, Height: h}
 }
 
-// Across a resize that numbers its lines anew, a new width or a screen made taller
-// by lines of history, a view scrolled back stays as many rows from the screen's
-// top, history above and below it, or at the oldest line held where fewer are, and
-// a selection being made goes; one that numbers none anew leaves the view its lines
-func TestAViewStaysAsFarFromTheScreenWhereItsLinesAreNumberedAnew(t *testing.T) {
-	cfg := config.Default()
-	cfg.Pointer = config.PointerAlterm
-	term := newFake(12, 4)
-	at := func(x, y int, action terminal.MouseAction) terminal.Event {
-		return pointer(x, y, terminal.MouseBtnLeft, action, 0)
+// driven is a client a test drives itself, over a session a core of the test's plays
+// with a server's part: a size taken and history's rows answered in the order asked,
+// and an update of all that changed sent once the one before it is acknowledged
+type driven struct {
+	t      *testing.T
+	client *client
+	term   *fake
+	core   *vt.VT
+	sizes  [][2]int            // the session's, as the window is still to make it
+	asked  []wire.Message      // on their way to the server
+	sent   []wire.Message      // and to the client
+	owed   bool                // an update is
+	waits  bool                // for the last one's Ack
+	seq    uint32              // the last one's
+	check  func(rows []string) // is given each frame's rows, all but the strip
+}
+
+// drive is a client of k's session, its view scrolled back back lines
+func drive(t *testing.T, cfg config.Config, k *vt.VT, back int) *driven {
+	st := k.State()
+	d := &driven{t: t, term: newFake(int(st.Cols), int(st.Rows)+1), core: k, owed: true, check: func([]string) {}}
+	d.client = newClient(d.term, io.Discard, cfg)
+	d.draw(d.client.handle(&wire.Attached{Session: 1, Cols: int(st.Cols), Rows: int(st.Rows)}))
+	d.settle(rand.New(rand.NewPCG(0, 0)))
+	d.client.scroll(d.client.shown(), back)
+	d.draw(nil)
+	d.settle(rand.New(rand.NewPCG(0, 0)))
+	return d
+}
+
+// rows is n of the core's rows from row y on
+func (d *driven) rows(y, n int) []core.Cell {
+	cells := make([]core.Cell, n*int(d.core.State().Cols))
+	d.core.Rows(cells, y, n)
+	return cells
+}
+
+// shown is the rows the last frame shows, all but the strip
+func (d *driven) shown() []string {
+	frame, _ := d.term.last()
+	return texts(frame[:len(frame)-d.term.w], d.term.w)
+}
+
+// draw has the client draw what it can, and say what it has to
+func (d *driven) draw(err error) {
+	_, frames := d.term.last()
+	if d.client.draw(); err != nil || len(d.term.wrong) > 0 {
+		d.t.Fatalf("the client fails: %v, or the terminal was given %q", err, d.term.wrong)
 	}
-	played := listen(t, func(s *script) {
-		s.start(1, 12, 3, make([]core.Cell, 36))
-		var now atomic.Pointer[numbered]
-		go func() { // answers each History until the play ends
-			s.conn.SetReadDeadline(time.Time{})
-			for m, err := s.r.next(); err == nil; m, err = s.r.next() {
-				if h, ok := m.(*wire.History); ok {
-					n := now.Load()
-					s.send(n.answer(h, n.lines))
-				}
-			}
-		}()
-		for i, c := range []struct {
-			resize string
-			numbered
-			back int
-		}{
-			{"none", numbered{12, 3, 20, 20}, 7},
-			{"a new width", numbered{14, 3, 53, 30}, 7},
-			{"a shorter screen, a line of it history's", numbered{14, 2, 54, 31}, 8},
-			{"a taller screen", numbered{14, 3, 54, 31}, 8},
-			{"a taller screen of history's lines", numbered{14, 5, 90, 29}, 8},
-			{"a new width that leaves less history", numbered{20, 5, 100, 6}, 6},
-		} {
-			now.Store(&c.numbered)
-			if i > 0 {
-				term.resize(c.cols, c.rows+1)
-			}
-			s.send(c.update(uint32(i+1), 0))
-			if i == 0 {
-				term.shows(t, c.line(20), c.line(21), c.line(22))
-				term.events <- prefix
-				for range c.back {
-					term.events <- keyOf(terminal.KeyUp, 0)
-				}
-			}
-			var rows []string
-			for y := range c.rows {
-				rows = append(rows, c.line(c.lines-c.back+y))
-			}
-			stands := fmt.Sprintf("%d/%d", c.back, c.held)
-			term.shows(t, append(rows, " 1"+strings.Repeat(" ", c.cols-3-len(stands))+stands)...)
-			if t.Failed() {
-				t.Errorf("after %s", c.resize)
-			}
-			if i == 0 {
-				term.events <- at(0, 0, terminal.MouseActionPress)
-				term.events <- at(5, 1, terminal.MouseActionDrag)
-			}
+	if _, now := d.term.last(); now > frames {
+		d.check(d.shown())
+	}
+	for r := (&reader{src: bytes.NewReader(nil), buf: slices.Clone(d.client.out)}); ; {
+		m, err := r.next()
+		if err != nil {
+			break
 		}
-		term.events <- at(5, 1, terminal.MouseActionRelease)
-		term.events <- keyOf(terminal.KeyEnd, 0)
-		term.shows(t, "line 100")
-		select {
-		case text := <-term.copied:
-			t.Errorf("the selection being made copied %q", text)
-		default:
+		d.asked = append(d.asked, m)
+	}
+	d.client.out = d.client.out[:0]
+}
+
+// send has m on its way to the client, as its reader has it
+func (d *driven) send(m wire.Message) {
+	m, err := (&reader{src: bytes.NewReader(nil), buf: wire.Append(nil, m)}).next()
+	if err != nil {
+		d.t.Fatal(err)
+	}
+	d.sent = append(d.sent, m)
+}
+
+// answer is history's rows, and the screen's under them, as h asks for them
+func (d *driven) answer(h *wire.History) *wire.Rows {
+	st := d.core.State()
+	first := max(h.Row, -int(st.History))
+	cells := d.rows(first, max(min(h.Row+h.N, int(st.Rows))-first, 0))
+	return &wire.Rows{Session: 1, Row: first, Cols: int(st.Cols), Lines: st.Lines, Cells: cells}
+}
+
+// update has the server send every row
+func (d *driven) update() {
+	d.owed, d.waits, d.seq = false, true, d.seq+1
+	st := d.core.State()
+	u := update(1, d.seq, int(st.Cols), int(st.Rows), d.rows(0, int(st.Rows)), 0)
+	u.State = st
+	d.send(u)
+}
+
+// settle has the window, the client, and the server's reader and writer each go as r
+// picks them, until none has anything to do
+func (d *driven) settle(r *rand.Rand) {
+	ends := [...]func() bool{
+		func() bool { // the window's edge moves
+			if len(d.sizes) == 0 {
+				return false
+			}
+			d.term.w, d.term.h = d.sizes[0][0], d.sizes[0][1]+1
+			d.sizes = d.sizes[1:]
+			d.draw(d.client.event(terminal.Event{Type: terminal.EventResize, Width: d.term.w, Height: d.term.h}))
+			return true
+		},
+		func() bool { // the client takes a message
+			if len(d.sent) == 0 {
+				return false
+			}
+			m := d.sent[0]
+			d.sent = d.sent[1:]
+			d.draw(d.client.handle(m))
+			return true
+		},
+		func() bool { // the server takes one
+			if len(d.asked) == 0 {
+				return false
+			}
+			m := d.asked[0]
+			d.asked = d.asked[1:]
+			switch m := m.(type) {
+			case *wire.Ack:
+				d.waits = false
+			case *wire.Resize:
+				d.core.Resize(m.Cols, m.Rows)
+				d.owed = true
+			case *wire.History:
+				d.send(d.answer(m))
+			}
+			return true
+		},
+		func() bool { // and sends the update it owes, which may overtake the answer it made last
+			if !d.owed || d.waits {
+				return false
+			}
+			d.update()
+			if n := len(d.sent); n > 1 && r.IntN(2) == 0 {
+				d.sent[n-2], d.sent[n-1] = d.sent[n-1], d.sent[n-2]
+			}
+			return true
+		},
+	}
+	for slices.ContainsFunc(r.Perm(len(ends)), func(i int) bool { return ends[i]() }) {
+	}
+}
+
+// scrolling is a core of 8 columns by high rows whose every line reads a number of its
+// own, as a shell leaves it, or a program that erased the rows below its cursor, or the
+// screen whole. Its history holds a screen's lines or more, and may be full.
+func scrolling(r *rand.Rand, high int) *vt.VT {
+	k, n := vt.New(8, high, []int{high, high + r.IntN(20), 1000}[r.IntN(3)]), 0
+	write := func(lines int) {
+		for i := range lines {
+			if n++; i > 0 {
+				k.Feed([]byte("\r\n"))
+			}
+			k.Feed(strconv.AppendInt(nil, int64(n), 10))
+		}
+	}
+	write(high + 1 + r.IntN(50))
+	switch r.IntN(3) {
+	case 0:
+		k.Feed(fmt.Appendf(nil, "\x1b[%dA\r\x1b[J", 1+r.IntN(high)))
+		write(1)
+	case 1:
+		k.Feed([]byte("\x1b[H\x1b[2J"))
+		write(1 + r.IntN(2*high))
+	}
+	return k
+}
+
+// Scrolled back anywhere, a view shows the lines it did once a screen made shorter is
+// as tall again, whatever heights it went by and however the server gathered them into
+// updates, and each frame on the way shows the first of them. None is missing but one
+// a full history lost, where the view is at the oldest line left.
+func TestAViewShowsTheLinesItDidOnceAShorterScreenIsUndone(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) { // no time passes, so no frame is drawn for having waited long enough
+		for seed := range uint64(5000) {
+			r := rand.New(rand.NewPCG(seed, 0))
+			high := 2 + r.IntN(9)
+			k := scrolling(r, high)
+			held, lines := int(k.State().History), uint32(k.State().Lines)
+			back := 1 + r.IntN(held)
+			d := drive(t, config.Default(), k, back)
+			// Every line by its place, blank rows past the last, and how many of them history has lost
+			all, before := append(texts(d.rows(-held, held+high), 8), make([]string, high)...), d.shown()
+			lost := func() int { return held + int(int32(uint32(k.State().Lines)-lines)) - int(k.State().History) }
+			d.check = func(rows []string) {
+				s := &d.client.shown().screen
+				at := held + int(int32(uint32(s.State.Lines)-lines)) - s.Back
+				if at != held-back && (at < held-back || at > lost()) {
+					t.Fatalf("seed %d: %d of %d lines back, a frame on the way starts at line %d", seed, back, held, at)
+				}
+				for y, row := range rows {
+					want := all[at+y]
+					if y >= int(s.State.Rows) { // the window is ahead of its session
+						want = ""
+					}
+					if row != want && (row != "" || at+y >= lost()) {
+						t.Fatalf("seed %d: from %q, %d of %d lines back, a frame on the way shows %q", seed, before, back, held, rows)
+					}
+				}
+			}
+			for range 1 + r.IntN(6) {
+				d.sizes = append(d.sizes, [2]int{8, 1 + r.IntN(high)})
+			}
+			d.sizes = append(d.sizes, [2]int{8, high})
+			d.settle(r)
+			if got, want := d.shown(), all[max(held-back, lost()):][:high]; !slices.Equal(got, want) {
+				t.Fatalf("seed %d: %d of %d lines back, the view shows %q, want %q, before %q", seed, back, held, got, want, before)
+			}
 		}
 	})
-	runningOn(t, term, term.open, cfg, played)
+}
+
+// On a new width, and a new height with it or not, a view stays as many rows from the
+// screen's top, or at the oldest line held where history has fewer, and a selection
+// being made goes
+func TestAViewStaysAsFarFromTheScreenOnANewWidth(t *testing.T) {
+	cfg := config.Default()
+	cfg.Pointer = config.PointerAlterm
+	synctest.Test(t, func(t *testing.T) {
+		for seed := range uint64(2000) {
+			r := rand.New(rand.NewPCG(seed, 0))
+			high := 2 + r.IntN(9)
+			k := scrolling(r, high)
+			back := 1 + r.IntN(int(k.State().History))
+			d := drive(t, cfg, k, back)
+			d.draw(d.client.event(pointer(0, 0, terminal.MouseBtnLeft, terminal.MouseActionPress, 0)))
+			d.draw(d.client.event(pointer(3, 1, terminal.MouseBtnLeft, terminal.MouseActionDrag, 0)))
+			if d.client.sel == nil {
+				t.Fatal("no selection is being made")
+			}
+			d.sizes = [][2]int{{1 + r.IntN(7), 1 + r.IntN(2*high)}}
+			d.settle(r)
+			st := k.State()
+			want := texts(d.rows(-min(back, int(st.History)), int(st.Rows)), int(st.Cols))
+			if got := d.shown(); !slices.Equal(got, want) || d.client.sel != nil {
+				t.Fatalf("seed %d: %d lines back at %d by %d, %d held, the view shows %q, want %q and no selection, not %+v", seed, back,
+					st.Cols, st.Rows, st.History, got, want, d.client.sel)
+			}
+		}
+	})
+}
+
+// A line written on since the server read it for an answer is shown as it now reads:
+// one that had come back onto the screen as an update overtook the answer, and one the
+// answer read on the screen, asked for by a window taller than the session
+func TestALineWrittenOnSinceItsAnswerIsShownAsItReads(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		asks := func(back, high int) *driven { // for all it shows in high rows
+			k := vt.New(8, 4, 100)
+			k.Feed([]byte("1\r\n2\r\n3\r\n4\r\n5\r\n6\r\n7\r\n8"))
+			d := drive(t, config.Default(), k, back)
+			d.term.h = high + 1
+			d.client.view.Resize(8, high+1)
+			d.client.shown().screen.History, d.client.owed = view.History{}, true
+			d.draw(nil)
+			return d
+		}
+		reads := func(d *driven, want ...string) { // in every frame on
+			t.Helper()
+			d.check = func(rows []string) {
+				if !slices.Equal(rows[:len(want)], want) {
+					t.Errorf("a frame shows %q, want %q", rows, want)
+				}
+			}
+			d.settle(rand.New(rand.NewPCG(0, 0)))
+			d.check(d.shown())
+		}
+		d := asks(4, 4)
+		late := d.answer(d.asked[0].(*wire.History))
+		d.asked = nil
+		d.core.Resize(8, 6)
+		d.core.Feed([]byte("\x1b[HX\x1b[6;2H"))
+		d.core.Resize(8, 4)
+		d.update()
+		d.send(late)
+		reads(d, "1", "2", "X", "4")
+
+		d = asks(1, 7)
+		reads(d, "4", "5", "6", "7")
+		d.core.Feed([]byte("\x1b[HX\x1b[4;2H\r\n9"))
+		d.owed = true
+		reads(d, "4", "X", "6", "7")
+	})
 }
 
 // awaits reads the client's messages until one is want

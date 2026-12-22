@@ -62,9 +62,11 @@ To the client:
 - `Title`, `Sessions`, `Exited`, `Error`.
 
 A client places history's rows by `State.Lines`, row `y` line `Lines + y`. A
-resize that changes the width numbers every row anew, past every number before,
-so rows a client holds or has asked for are behind the oldest line held after
-it: it drops them and asks again.
+resize that changes the width, or a height that brings lines back from history,
+numbers every row anew by adding 2^32, so rows a client holds are behind the
+oldest line held after it: it drops them and asks again. That aside, `Lines`
+moves with the screen's top, so a client knows how far that went however many
+resizes an update gathers, and places an answer numbered after the state it has.
 
 ## A session's flow
 

@@ -235,9 +235,8 @@ func reflows(t testing.TB, in []byte, was, now snapshot, limit int) {
 	case st.History > 0 && now.below(int(st.History+st.Rows)) > was.below(stay) && !erases(in):
 		t.Fatalf("%q at %d by %d has %d lines below the cursor's, and at %d by %d %d, with %d in history", in, old.Cols, old.Rows,
 			was.below(stay), st.Cols, st.Rows, now.below(int(st.History+st.Rows)), st.History)
-	case st.Lines-uint64(st.History) < old.Lines+uint64(old.Rows):
-		t.Fatalf("%q at %d columns numbers its rows from %d, at %d from %d with %d of history", in, old.Cols, old.Lines,
-			st.Cols, st.Lines, st.History)
+	case st.Lines != old.Lines+anew:
+		t.Fatalf("%q at %d columns numbers its rows from %d, at %d from %d", in, old.Cols, old.Lines, st.Cols, st.Lines)
 	}
 	if c, ok := was.under(); ok && (st.Cols >= 2 || c.Attrs&(terminal.AttrWide|terminal.AttrSpacer) == 0) {
 		if got, _ := now.under(); got.Rune != c.Rune || got.Attrs&terminal.AttrSpacer != c.Attrs&terminal.AttrSpacer {
@@ -265,10 +264,10 @@ func heights(t testing.TB, in []byte, before, was, now snapshot, limit int) {
 	}
 	lost := max(int(old.History)+want-limit, 0)
 	same := up == want && st.CursorX == old.CursorX && int(st.History) == int(old.History)+up-lost
-	if up < 0 {
-		same = same && st.Lines-uint64(st.History) >= old.Lines+uint64(old.Rows)
+	if lines := old.Lines + uint64(up); up < 0 {
+		same = same && st.Lines == lines+anew
 	} else {
-		same = same && st.Lines == old.Lines+uint64(up)
+		same = same && st.Lines == lines
 	}
 	for y := 0; same && y < int(st.History+st.Rows); y++ {
 		to := now.first(y)
@@ -285,6 +284,9 @@ func heights(t testing.TB, in []byte, before, was, now snapshot, limit int) {
 			old.Rows, was, st.Rows, now)
 	}
 }
+
+// anew is what a resize that numbers every row anew adds to State's Lines
+const anew = 1 << 32
 
 // erases is whether in may erase the screen whole, by ED or RIS: lines from
 // before it then stay in history, however tall the screen is made

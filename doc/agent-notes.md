@@ -144,6 +144,11 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   pixels two `import` pictures differ by.
 - Under Xvfb a test drives a client by `PostEvent` on the window's terminal,
   and a second `window.Window` pastes what it copied back through the server.
+- A client slower than a drag is sent a shorter screen and its undoing in one update,
+  the same size and rows, and an answer read ahead of the update that numbers it or
+  overtaken by one: a property of resizes has the window, the client and the server's
+  reader and writer go in any order (`driven`). Against the real server, a terminal
+  that keeps every frame shows what one resize at a time never does.
 - `shows` right after an event proves nothing where the strip read the same before
   it: post Ctrl alone and take its `Input` first, by when every frame before it is
   flushed. What runs apart, as a link's opener, is told by the whole list of its

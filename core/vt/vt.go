@@ -197,11 +197,15 @@ func (v *VT) Resize(cols, rows int) {
 	}
 }
 
+// anew is what numbering every row anew adds to each number: past every one before,
+// the low half of lines counting on by how far the screen's top moves
+const anew = 1 << 32
+
 // recall takes history's newest lines back above scr, the main screen to be rows
 // high, cur's row going down with them: one for each row it gains, but blank rows
 // come back ahead of the lines that left before it lost rows below the cursor's.
-// Every row is then numbered past those numbered before, as a line that may be
-// written on again is no longer the one a client read.
+// Every row is then numbered anew, as a line that may be written on again is no
+// longer the one a client read.
 func (v *VT) recall(scr []int32, cur *cursor, rows int) []int32 {
 	lines, high := int64(v.lines), int64(rows)
 	end := lines + int64(len(scr))
@@ -212,8 +216,7 @@ func (v *VT) recall(scr []int32, cur *cursor, rows int) []int32 {
 	if n == 0 {
 		return scr
 	}
-	by := uint64(rows + len(v.hist))
-	v.lines, v.cleared, v.lost, v.foot = uint64(top)+by, v.cleared+by, v.lost+by, v.foot+by
+	v.lines, v.cleared, v.lost, v.foot = uint64(top)+anew, v.cleared+anew, v.lost+anew, v.foot+anew
 	v.hist, v.start = slices.Concat(v.hist[v.start:], v.hist[:v.start]), 0
 	kept := len(v.hist) - n
 	scr = slices.Concat(v.hist[kept:], scr)
@@ -283,7 +286,7 @@ func (v *VT) reflow(cur *cursor, old, cols, n int) {
 	}
 	v.screens[0] = scr
 	cur.x, cur.y, cur.wrapNext = f.x, f.row-top, f.pending
-	v.lines += uint64(max(height, v.rows) + len(v.hist))
+	v.lines += anew
 	v.cleared, v.foot, v.scrolled = v.lines-uint64(top-f.ek), 0, 0
 }
 

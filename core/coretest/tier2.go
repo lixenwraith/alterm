@@ -485,17 +485,16 @@ var tier2Cases = []kase{
 		cols: 4, rows: 2, in: "1\r\n2\r\n3\r\n4", screen: []string{"3", "4"}, cursor: [2]int{1, 1},
 		check: func(t *testing.T, k core.Core) {
 			k.Damage(nil)
-			for _, size := range [][2]int{{5, 2}, {5, 3}, {5, 2}} {
+			for _, c := range []struct {
+				cols, rows, sent int
+				lines            int64
+			}{{5, 2, 0, anew}, {5, 3, 0, anew - 1}, {5, 2, 1, 1}} {
 				old := k.State()
-				k.Resize(size[0], size[1])
+				k.Resize(c.cols, c.rows)
 				st := k.State()
-				anew, sent := st.Lines >= old.Lines+uint64(old.Rows+st.History), 0
-				if size[1] < int(old.Rows) {
-					anew, sent = st.Lines == old.Lines+1, 1
-				}
-				if d, scrolled := k.Damage(nil); !anew || ones(d) != size[1] || scrolled != sent {
-					t.Errorf("a resize from %d by %d to %v moves the lines from %d to %d with %d in history, changes rows %b and scrolls %d lines",
-						old.Cols, old.Rows, size, old.Lines, st.Lines, st.History, d[0], scrolled)
+				if d, scrolled := k.Damage(nil); st.Lines != old.Lines+uint64(c.lines) || ones(d) != c.rows || scrolled != c.sent {
+					t.Errorf("a resize from %d by %d to %d by %d moves the lines from %d to %d, changes rows %b and scrolls %d lines; want by %d and %d",
+						old.Cols, old.Rows, c.cols, c.rows, old.Lines, st.Lines, d[0], scrolled, c.lines, c.sent)
 				}
 			}
 		}},
