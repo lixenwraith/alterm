@@ -47,26 +47,14 @@ where the legacy form it sent before was ^U and ^B. kitty reports the base key
 and works. Closes with a setting that asks for legacy keys, or with Alacritty
 reporting the key.
 
-## The window types no Cyrillic or Greek
+## Ctrl with 0 puts back the font's size, not the settings'
 
-- Priority: P2, after terminal's keysyms
-- Affected files: `client/`
+- Priority: P3, after terminal's window goes back to the size it opened at
+- Affected files: `cmd/alterm/`
 
-xkb's ru and gr layouts use keysyms terminal's X window does not read: it
-posts Ctrl's chords there and none of the letters, a binding's after the prefix
-among them. Closes once terminal reads them, with a letter after the prefix
-checked on a Russian layout in the window.
-
-## The window keeps chords no setting moves
-
-- Priority: P2
-- Affected files: `cmd/alterm/`, `config/`
-
-terminal's window takes Ctrl+Shift+V and Shift+Insert as a paste, and Ctrl with
-`=`, `+`, `-` and `0` as a zoom even where it is given no range, as alterm gives
-none: they reach no program and `[chords]` cannot bind them. Closes with a range
-of cell sizes given to the window, and with terminal leaving to its program the
-chords its `Config` turns off.
+A window opens at the settings' `cell`, and Ctrl with `0` takes its text to 24
+pixels whatever they name: terminal's zoom goes back to its font's own height.
+Closes with its window going back to `Config.Cell`.
 
 ## A cursor goes ahead of its frame where the last was under 1 ms before
 

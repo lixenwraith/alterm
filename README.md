@@ -12,7 +12,7 @@ window. The CPU draws; a GPU is used only where one is there already.
 
 ## Status
 
-v0.11.0 is a terminal emulator end to end, its shells behind the server and its
+v0.12.0 is a terminal emulator end to end, its shells behind the server and its
 client nested in a terminal or in the window:
 
 - `core`: the boundary an emulator core is driven through, flat enough for a
@@ -72,10 +72,13 @@ A client draws in one of two places and is the same program in both:
 - The window draws every style in Hack, blinking text steady, and a wide rune as
   U+FFFD across its two cells; nested, the terminal draws both its own way.
 - Windows has no primary selection: a selection reaches the clipboard by the
-  copy command alone, and the middle button pastes nothing.
+  copy command alone, and the middle button and `shift_insert` paste nothing.
 - The commands follow a prefix key in both. A window also binds them to the
   chords other terminals have, which nested the outer terminal keeps; with
   `prefix` set empty the commands' keys are pressed alone, in both.
+- The window zooms its own text: Ctrl with `=`, `+`, `-`, `0` or the wheel is the
+  window's there, no chord's and no program's. Nested, the outer terminal zooms by
+  keys of its own.
 - Nested, the outer terminal is asked for its keys in full for as long as the
   client runs (the kitty keyboard protocol). One without it folds chords into
   a byte: `ctrl_i` is `tab`, `ctrl_shift_c` is `ctrl_c`.
@@ -119,12 +122,14 @@ In the window these chords need no prefix:
 
 - `ctrl_shift_t` a new session, `ctrl_tab` the next, `ctrl_shift_tab` the one
   before, `ctrl_shift_w` detach
-- `ctrl_shift_c` copies the selection, `ctrl_shift_v` pastes the clipboard
+- `ctrl_shift_c` copies the selection, `ctrl_shift_v` pastes the clipboard and
+  `shift_insert` the primary selection
 - `shift_page_up`, `shift_page_down`, `ctrl_shift_up`, `ctrl_shift_down`,
   `shift_home` and `shift_end` scroll, and are the program's on the alternate
   screen, which has no history
-- the window's own, which no setting moves: `ctrl_shift_v` and `shift_insert`
-  paste, and Ctrl with `=`, `+`, `-` or `0` is kept for a zoom alterm has not
+- the window's own, which no setting moves: Ctrl with `=` or `+`, with `-` and with
+  the wheel zooms the text, a line from 12 to 72 pixels tall, and Ctrl with `0`
+  puts back 24; on Windows F11 and Alt+Enter fill the screen
 
 In the window, where the program shown does not take the pointer, or with
 Shift held where it does: the wheel scrolls history; a drag selects by the
@@ -144,6 +149,7 @@ frontend = "auto"    # auto, window or nested
 pointer = "terminal" # nested, the pointer's taker: the terminal, or alterm
 shell = ""           # the program a new session runs; empty, the user's shell
 history = 10000      # the lines of history a session keeps, up to 1000000
+cell = 24            # the height of the window's lines as it opens, 12 to 72 pixels
 prefix = "ctrl_b"    # the key that leads a command; empty, the bindings alone
 
 [bindings]           # each command's key after the prefix; empty, none
@@ -178,7 +184,7 @@ top = "shift_home"
 live = "shift_end"
 copy = "ctrl_shift_c"
 paste = "ctrl_shift_v"
-paste_primary = ""
+paste_primary = "shift_insert"
 ```
 
 A key is terminal's name for it (`ctrl_b`, `f1`, `page_up`, `escape`), `space`
