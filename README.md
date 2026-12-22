@@ -64,7 +64,9 @@ A client draws in one of two places and is the same program in both:
   terminal reports the pointer only while the program shown asks for it, so its
   own selection and wheel work otherwise; `pointer = "alterm"` gives the pointer
   to alterm, as in the window, and only then are a program's links shown and opened.
-  A link opens where alterm runs: over SSH, on the far machine.
+  A link opens where alterm runs: over SSH, on the far machine. A terminal may keep
+  Ctrl with a click for itself, as xterm does for a menu: `links.modifier` names
+  another key.
 - Nested, a paste is the terminal's own, and the paste commands say so. A copy is
   sent to the terminal (OSC 52), which may be set to refuse it and never says:
   tmux takes one with `set-clipboard on`, xterm with `allowWindowOps`.
@@ -157,7 +159,7 @@ pointer = "terminal" # nested, the pointer's taker: the terminal, or alterm
 pointer_modifier = "shift" # held, takes the pointer from a program: ctrl, alt or shift
 shell = ""           # the program a new session runs; empty, the user's shell
 history = 10000      # the lines of history a session keeps, up to 1000000
-program_copy = true  # whether a program may copy, to the clipboard and the primary selection
+program_copy = true  # whether a program may set the clipboard and the primary selection
 prefix = "ctrl_b"    # the key that leads a command; empty, the bindings alone
 
 [bindings]           # each command's key after the prefix; empty, none

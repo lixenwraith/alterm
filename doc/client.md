@@ -108,7 +108,7 @@ A state counts it and a `Fetch` brings it.
   count past the last it took: once, and never one set before it attached.
 - It goes behind the frame that marks the session's tab, and the next is asked for
   behind that frame, so a program that sets them without end is held to what the
-  terminal takes: 13 MB of memory at most over 5 s of one setting 400 KB at a time.
+  terminal takes: the client held 26 MB at most as one set 400 KB at a time.
 - The tab is marked until the user, or another session's program, copies to that
   selection. A copy made by another program of the desktop is not seen.
 - The settings' `program_copy` off, none is asked for.
