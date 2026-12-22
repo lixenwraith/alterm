@@ -76,7 +76,8 @@ A client draws in one of two places and is the same program in both:
   wide rune as U+FFFD across its two cells; nested, the terminal draws each its own
   way.
 - Windows has no primary selection: a selection reaches the clipboard by the
-  copy command alone, and the middle button and `shift_insert` paste nothing.
+  copy command alone, `paste_primary` pastes the clipboard, and the middle button
+  nothing.
 - The commands follow a prefix key in both. A window also binds them to the
   chords other terminals have, which nested the outer terminal keeps; with
   `prefix` set empty the commands' keys are pressed alone, in both.
@@ -130,8 +131,6 @@ In the window these chords need no prefix:
 - `shift_page_up`, `shift_page_down`, `ctrl_shift_up`, `ctrl_shift_down`,
   `shift_home` and `shift_end` scroll, and are the program's on the alternate
   screen, which has no history
-- on Windows F11 and Alt+Enter fill the screen: the window's own, the only keys no
-  setting moves
 
 In the window, where the program shown does not take the pointer, or with Shift
 held where it does (`pointer_modifier`): the wheel scrolls history; a drag selects
@@ -144,7 +143,9 @@ The link under the pointer, one a program prints as such (OSC 8), is shown until
 key: its cells underlined, or not where its program underlines them, and its URI
 on the strip. A program wrote that URI, so a link opens only where `links.schemes`
 lists its scheme, and `links.opener` is run with the URI as one argument, through no
-shell; the strip says why one does not open.
+shell. One that holds a control character opens nowhere, nor on Windows one that
+holds a space or a quote, where each program splits its command line its own way. The
+strip says why one does not open.
 
 ## Settings
 

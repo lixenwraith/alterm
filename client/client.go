@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -123,6 +124,8 @@ type client struct {
 	cfg  config.Config
 	dir  string // where a new session starts: where alterm was started
 
+	windows bool // the system is Windows
+
 	sessions []*session // the tabs, in order
 	current  int        // the one shown
 	joins    int        // the Attaches not answered yet
@@ -189,6 +192,7 @@ func newClient(term terminal.Terminal, w io.Writer, cfg config.Config) *client {
 	c.edge.Stop()
 	c.dir, _ = os.Getwd()
 	c.desktop, _ = term.(Desktop)
+	c.windows = runtime.GOOS == "windows"
 	c.pointing = c.desktop != nil || cfg.Pointer == config.PointerAlterm
 	c.view.Resize(term.Size())
 	term.SetPasteMode(true)
@@ -722,7 +726,7 @@ var commands = [config.Commands]struct {
 	config.CommandLive:         {run: func(c *client, s *session) { c.scroll(s, -s.screen.Back) }, back: true},
 	config.CommandCopy:         {run: func(c *client, _ *session) { c.copied() }},
 	config.CommandPaste:        {run: func(c *client, _ *session) { c.pasted(terminal.SelectionClipboard) }},
-	config.CommandPastePrimary: {run: func(c *client, _ *session) { c.pasted(terminal.SelectionPrimary) }},
+	config.CommandPastePrimary: {run: func(c *client, _ *session) { c.pasted(c.primary()) }},
 }
 
 // step shows the session d tabs on, around the strip's ends

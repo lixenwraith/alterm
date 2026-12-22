@@ -123,8 +123,11 @@ A state counts it and a `Fetch` brings it.
   extra, and is its program's only where that asks for it.
 - A click opens the link the last frame showed and no other, so what opens is what
   the strip said. The opener runs in a session of its own with no terminal, the URI
-  its last argument; one refused by its scheme, or an opener that fails, is said on
-  the strip.
+  its last argument; one refused by what it holds or by its scheme, or an opener that
+  fails, is said on the strip.
+- On Windows an argument is part of one line the program it starts splits itself: Go
+  quotes one that holds a space, a tab or a quote for the C library's rules, which
+  `rundll32` does not follow, so a URI that Go would quote is not opened there.
 - The colors a program sets are its session's alone. As `Colors` moves past the
   count the shown session's were read at, the frame asks for them and waits, 50 ms at
   most, so it is drawn with those its update was written in; another session's are

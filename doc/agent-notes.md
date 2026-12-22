@@ -165,6 +165,10 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   never pressed: lock the group with `XkbLockGroup` and send the keycodes by
   XTest, some forty lines of Python's `ctypes`. A layout alone (`-layout ru`) has no
   Latin group for a Ctrl chord to fall back on: `us,ru`.
+- The window on Windows is tried under Wine, set up as terminal's notes have it: a
+  scratch test over `openWindow`, built by `GOOS=windows go test -c -overlay`, prints
+  what xdotool's keys bring under openbox. `Browsers`, a value of the registry's
+  `HKCU\Software\Wine\WineBrowser`, names the program `rundll32` hands a link to.
 - What the window shows is read as text through a second client of the same
   server, in tmux with `capture-pane`; it takes the size only once it types.
 - The first key sent to a window just mapped is lost under Xvfb with no window

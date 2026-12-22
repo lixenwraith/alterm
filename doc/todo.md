@@ -57,14 +57,15 @@ keeps for itself, which no setting moves, so it is given no range to zoom in.
 Closes once it takes a cell size from its program, with `zoom_in`, `zoom_out` and
 `zoom_reset` as commands bound like any other.
 
-## On Windows two keys are the window's whatever the settings bind
+## On Windows no key fills the screen
 
-- Priority: P3, after terminal's window fills the screen as its program asks
+- Priority: P3, after terminal's window does it by a call
 - Affected files: `cmd/alterm/`, `client/`, `config/`
 
-F11 and Alt+Enter fill the screen there and reach neither a program nor
-`[chords]`. Closes with `fullscreen` a command bound like any other, and the
-window's own chords turned off (`Config.NoFullscreenChords`).
+terminal's window fills the screen there by F11 and Alt+Enter, chords it keeps for
+itself, which no setting moves, so it is told to leave them and they are the
+program's. Closes once it does so by a call, with `fullscreen` a command bound like
+any other.
 
 ## A cursor goes ahead of its frame where the last was under 1 ms before
 

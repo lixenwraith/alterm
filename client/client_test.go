@@ -1083,12 +1083,16 @@ func TestASelectionAProgramSetsIsCopiedOnce(t *testing.T) {
 // where its scheme is listed, the URI one argument whatever it holds, and the strip
 // says why not. A program that takes the pointer is sent no move it did not ask for.
 func TestTheLinkUnderThePointerIsShownAndOpened(t *testing.T) {
-	const cols, rows = 60, 6
-	uris := [rows]string{`http://a/ b"c'd$(id)` + "`e`;f&|*\\", "https:-rf", "", "-http://a", "file:///etc/passwd", "http://fails"}
+	const cols, rows = 60, 7
+	const fails = rows - 1
+	uris := [rows]string{`http://a/ b"c'd$(id)` + "`e`;f&|*\\", "https:-rf", "", "-http://a", "file:///etc/passwd", "http://a/\x7f", "http://fails"}
 	says := [rows]string{3: notOpened + "links.schemes has no -http", 4: notOpened + "links.schemes has no file",
-		5: notOpened + "links.opener: exit status 3"}
-	var runs []string
-	for _, i := range []int{0, 1, 5, 0} {
+		5: notOpened + "its URI holds a control character", fails: notOpened + "links.opener: exit status 3"}
+	var screen, runs []string
+	for y := range rows {
+		screen = append(screen, fmt.Sprintf("link %d", y))
+	}
+	for _, i := range []int{0, 1, fails, 0} {
 		runs = append(runs, fmt.Sprintf("%q", []string{"an argument", uris[i]}))
 	}
 	path := filepath.Join(t.TempDir(), "opened")
@@ -1123,9 +1127,9 @@ func TestTheLinkUnderThePointerIsShownAndOpened(t *testing.T) {
 	}
 	strip := func(want string) {
 		t.Helper()
-		d.shows(t, "link 0", "link 1", "link 2", "link 3", "link 4", "link 5", want)
+		d.shows(t, append(slices.Clone(screen), strings.ReplaceAll(want, "\x7f", ""))...) // which no cell shows
 	}
-	u := update(1, 1, cols, rows, text(cols, "link 0", "link 1", "link 2", "link 3", "link 4", "link 5"), 0)
+	u := update(1, 1, cols, rows, text(cols, screen...), 0)
 	u.Planes, u.Extra = u.Dirty, func(y int) []core.Extra {
 		return append(slices.Repeat([]core.Extra{{Link: uint32(y + 1)}}, 6), make([]core.Extra, cols-6)...)
 	}
@@ -1159,7 +1163,7 @@ func TestTheLinkUnderThePointerIsShownAndOpened(t *testing.T) {
 			click(2, y, 0)
 			click(2, y, terminal.ModCtrl|terminal.ModAlt)
 			click(2, y, terminal.ModCtrl)
-			if says[y] == "" || y == 5 {
+			if says[y] == "" || y == fails {
 				n++
 				opened(n)
 			}
@@ -1204,6 +1208,50 @@ func TestTheLinkUnderThePointerIsShownAndOpened(t *testing.T) {
 		opened(len(runs))
 	})
 	runningOn(t, d.fake, d.open, cfg, played)
+}
+
+// opening is what a client does as it opens uri: "run", its opener run, which is
+// not there, or what its strip says
+func opening(t *testing.T, windows bool, uri string) string {
+	t.Helper()
+	cfg := config.Default()
+	cfg.Links.Opener = []string{filepath.Join(t.TempDir(), "no opener")}
+	c := newClient(newFake(4, 2), io.Discard, cfg)
+	c.windows = windows
+	if c.open(uri); c.message != "" {
+		return c.message
+	}
+	<-c.failed
+	return "run"
+}
+
+// A link whose URI holds a control character, one of eight bits among them, opens
+// nowhere on any system, and the strip says why
+func TestALinkHoldingAControlCharacterOpensNowhere(t *testing.T) {
+	if got := opening(t, false, "http://a/%00é\ufffd中"); got != "run" {
+		t.Errorf("a URI holding none: %q", got)
+	}
+	for _, uri := range []string{"http://a/\x00", "http://a/\tb", "http://a/\r\nb", "http://a/\x1b[2J", "http://a/\x7f", "http://a/\u009b2J", "http://a/\x9b2J"} {
+		for _, windows := range []bool{false, true} {
+			if got, want := opening(t, windows, uri), notOpened+"its URI holds a control character"; got != want {
+				t.Errorf("%q, on Windows %v: %q, want %q", uri, windows, got, want)
+			}
+		}
+	}
+}
+
+// On Windows a link whose URI holds a space or a quote opens nowhere, and the strip
+// says why; elsewhere it opens, and there one holding what else a shell would read
+func TestOnWindowsALinkHoldingASpaceOrAQuoteOpensNowhere(t *testing.T) {
+	const why = notOpened + "its URI holds a space or a quote"
+	for uri, there := range map[string]string{"http://a/b c": why, "http://a/b ": why, `http://a/"b`: why, `http://a/b\" c`: why,
+		`http://a/b'c\%20(d)&e|f^g`: "run"} {
+		for windows, want := range map[bool]string{true: there, false: "run"} {
+			if got := opening(t, windows, uri); got != want {
+				t.Errorf("%q, on Windows %v: %q, want %q", uri, windows, got, want)
+			}
+		}
+	}
 }
 
 // A link is found where a view scrolled back shows it, in the lines of history as
@@ -1746,6 +1794,30 @@ func TestThePasteCommandsPasteTheWindowsSelections(t *testing.T) {
 		})
 		running(t, term, played)
 	})
+}
+
+// Shift+Insert pastes the primary selection, and on Windows, which has none, the
+// clipboard
+func TestShiftInsertPastesTheClipboardOnWindows(t *testing.T) {
+	shift := keyOf(terminal.KeyInsert, 0)
+	shift.Modifiers = terminal.ModShift
+	for windows, want := range map[bool]string{true: "clipped", false: "selected"} {
+		d := newDesk(30, 3)
+		d.boards = [2]string{terminal.SelectionClipboard: "clipped", terminal.SelectionPrimary: "selected"}
+		c := newClient(d, io.Discard, config.Default())
+		c.windows = windows
+		c.handle(&wire.Attached{Session: 1, Cols: 30, Rows: 2})
+		c.event(shift)
+		var pasted []string
+		for len(d.events) > 0 {
+			if ev := <-d.events; ev.Type == terminal.EventPaste {
+				pasted = append(pasted, ev.Text)
+			}
+		}
+		if !slices.Equal(pasted, []string{want}) {
+			t.Errorf("on Windows %v: pasted %q, want %q", windows, pasted, want)
+		}
+	}
 }
 
 // The terminal has the title and the cursor's shape that the shown session's

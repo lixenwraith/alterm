@@ -211,6 +211,15 @@ func (c *client) fits(text string) bool {
 	return true
 }
 
+// primary is the selection paste_primary pastes: the clipboard on Windows, which
+// has no primary selection
+func (c *client) primary() terminal.Selection {
+	if c.windows {
+		return terminal.SelectionClipboard
+	}
+	return terminal.SelectionPrimary
+}
+
 // pasted has sel's text pasted to the program shown, as a paste that arrives
 func (c *client) pasted(sel terminal.Selection) {
 	if c.desktop == nil {

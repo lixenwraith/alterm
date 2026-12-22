@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/lixenwraith/alterm/core"
 	"github.com/lixenwraith/alterm/view"
@@ -149,16 +151,34 @@ func (c *client) opens(s *session, ev terminal.Event) bool {
 	return link != 0 && link == c.frame.Link && ev.Modifiers&want == want && ev.Modifiers&^(want|c.cfg.PointerModifier) == 0
 }
 
-// open runs the settings' opener on uri, its last argument whatever that holds, in
-// a session of its own with no terminal. The strip says where the settings do not
-// list its scheme, or the opener fails.
-func (c *client) open(uri string) {
-	links := &c.cfg.Links
-	if !links.Opens(uri) {
+// barred is why uri opens nowhere, "" where it may: it holds a control character,
+// be it one of eight bits, or its scheme is not listed; or on Windows it holds a
+// space or a quote, since a program there splits its own command line, and rundll32
+// not by the rules Go quotes those for
+func (c *client) barred(uri string) string {
+	for i, r := range uri {
+		switch {
+		case unicode.IsControl(r), r == utf8.RuneError && uri[i] < 0xa0:
+			return "its URI holds a control character"
+		case c.windows && (r == ' ' || r == '"'):
+			return "its URI holds a space or a quote"
+		}
+	}
+	if !c.cfg.Links.Opens(uri) {
 		scheme, _, _ := strings.Cut(uri, ":")
-		c.message, c.owed = notOpened+"links.schemes has no "+scheme, true
+		return "links.schemes has no " + scheme
+	}
+	return ""
+}
+
+// open runs the settings' opener on uri, its last argument, in a session of its own
+// with no terminal. The strip says why uri opens nowhere, or why the opener failed.
+func (c *client) open(uri string) {
+	if why := c.barred(uri); why != "" {
+		c.message, c.owed = notOpened+why, true
 		return
 	}
+	links := &c.cfg.Links
 	cmd := exec.Command(links.Opener[0], append(slices.Clone(links.Opener[1:]), uri)...)
 	cmd.SysProcAttr = detached()
 	go func() {
