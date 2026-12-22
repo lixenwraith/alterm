@@ -26,17 +26,6 @@ A cluster takes the cell, or the pair, of its first rune, and its marks are
 dropped: terminal's cell holds one rune. Closes, once it holds a cluster as an
 id past U+10FFFF, with the marks kept and their case in tier 1.
 
-## The cursor's shape, the bell and a copy nested stop at the client
-
-- Priority: P2
-- Affected files: `client/`
-
-`State.Cursor`, a bell rung in the session shown and, nested, a selection's
-text reach no screen or clipboard: `terminal.Terminal` sets no cursor shape,
-rings nothing and copies nothing to the terminal it runs in. Closes, once
-terminal has the three, with the client passing on the shown program's shape
-and bell, and a selection copied as in the window.
-
 ## A client killed outright leaves its terminal's keys in full
 
 - Priority: P2, after terminal guards any terminal
@@ -79,6 +68,45 @@ none: they reach no program and `[chords]` cannot bind them. Closes with a range
 of cell sizes given to the window, and with terminal leaving to its program the
 chords its `Config` turns off.
 
+## A cursor goes ahead of its frame where the last was under 1 ms before
+
+- Priority: P2, after terminal keeps it for the frame
+- Affected files: `client/`
+
+terminal takes a cursor's call within a millisecond of a frame for that frame's
+and sends it at once, so the next frame's goes alone, over the old cells, and
+that frame waits for its write: 19 frames of 20 where a program writes without a
+pause. Closes once the calls made ahead of a `Flush` go with it however soon it
+comes.
+
+## A copy past 512 KiB is made in neither front end
+
+- Priority: P3, after terminal says what became of a copy
+- Affected files: `client/`
+
+terminal sends a terminal nothing of a longer text and does not say so, where a
+window takes 16 MB on X11: the client bounds every copy by the smaller, one way
+in both. Closes with `Copy` telling whether the text went, and the client's own
+bound gone.
+
+## An idle window wakes
+
+- Priority: P3, after terminal waits for its X connection with no limit
+- Affected files: `cmd/alterm/`
+
+terminal's X window polls its connection every 100 ms to notice its close: 2 ms
+of CPU a second in a client that nested never wakes. Closes with terminal's own
+item on it, and an idle window measured beside the nested client.
+
+## The window draws no wide rune
+
+- Priority: P2, after terminal has faces to fall back on
+- Affected files: `cmd/alterm/`
+
+Hack holds none, so CJK and emoji show as U+FFFD across their two cells. Closes
+once terminal draws a rune its face lacks from the system's fonts, with the
+window asking for them.
+
 ## Terminal's folds of a key are written twice
 
 - Priority: P3, after terminal exports them
@@ -96,7 +124,7 @@ modifiers or locks. Closes with terminal's own used in their place.
 A program sets a selection with OSC 52 and the session counts it
 (`State.Copies`); nothing copies it. Closes with the client fetching a
 selection (`Fetch` kind 2) as `Copies` moves past the count its first update
-showed, and handing it to the window's `Copy`, nested as the item above copies.
+showed, and copying it as a selection is copied, in both front ends.
 
 ## A view scrolled back goes to history's oldest line on a new width
 

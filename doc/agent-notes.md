@@ -132,6 +132,15 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   timings on a cloud VM leave open, a run's total over its frames.
 - Under Xvfb a test drives a client by `PostEvent` on the window's terminal,
   and a second `window.Window` pastes what it copied back through the server.
+- A bound of time is tested in a `testing/synctest` bubble over a client the test
+  drives itself, `handle` then `draw`; one over a socket never idles there.
+- xdotool ends on an X error, its keys still down, where a key it types closes the
+  window, and the server repeats them into the next one: end a session by `alterm
+  kill`. Alacritty started with `-T` takes no title of its program's.
+- What an idle client costs is read from outside: `clock_gettime` on the clock
+  `(~pid << 3) | 2` gives a process's CPU in ns, where `/proc`'s ticks show none.
+  Go's runtime wakes some 60 times in the 14 s after any one frame, so a blink is
+  set against a plain character printed in its place.
 - The client's fuzz target stops counting at some 80 runs while the fuzzer
   minimizes: `-fuzzminimizetime=20x` runs it 570,000 times in its minute.
 

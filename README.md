@@ -12,7 +12,7 @@ window. The CPU draws; a GPU is used only where one is there already.
 
 ## Status
 
-v0.9.0 is a terminal emulator end to end, its shells behind the server and its
+v0.11.0 is a terminal emulator end to end, its shells behind the server and its
 client nested in a terminal or in the window:
 
 - `core`: the boundary an emulator core is driven through, flat enough for a
@@ -64,8 +64,13 @@ A client draws in one of two places and is the same program in both:
   terminal reports the pointer only while the program shown asks for it, so its
   own selection and wheel work otherwise; `pointer = "alterm"` gives the pointer
   to alterm, as in the window.
-- Nested, a paste is the terminal's own, and a copy reaches no clipboard: the
-  copy and paste commands say so.
+- Nested, a paste is the terminal's own, and the paste commands say so. A copy is
+  sent to the terminal (OSC 52), which may be set to refuse it and never says:
+  tmux takes one with `set-clipboard on`, xterm with `allowWindowOps`.
+- A cursor a program asks to blink is the terminal's to blink nested; in the
+  window it blinks for 15 s after it last moved, then rests shown.
+- The window draws every style in Hack, blinking text steady, and a wide rune as
+  U+FFFD across its two cells; nested, the terminal draws both its own way.
 - Windows has no primary selection: a selection reaches the clipboard by the
   copy command alone, and the middle button pastes nothing.
 - The commands follow a prefix key in both. A window also binds them to the
@@ -86,10 +91,12 @@ alterm kill <id>       end session id
 ```
 
 Each session shown is a tab on the strip at the foot: its number and the title
-its program set, the one shown lit, `!` where a bell rang in another; the
-window takes the shown one's title. A client ends as its last tab goes; the
-sessions it left go on, and `alterm` shows them again from any terminal. The
-commands, after the prefix, `ctrl_b`:
+its program set, the one shown lit, `!` where a bell rang in another. The window,
+or the terminal alterm is nested in, takes the shown one's title and its
+cursor's shape and rings with its bell, five times a second at most; a terminal
+has its own title and shape back as the client ends. A client ends as its last
+tab goes; the sessions it left go on, and `alterm` shows them again from any
+terminal. The commands, after the prefix, `ctrl_b`:
 
 - `c` a new session, `n` the next and `p` the one before
 - `d` detach: the session shown goes on, its tab goes
@@ -99,7 +106,8 @@ commands, after the prefix, `ctrl_b`:
 - `page_up` and `page_down` scroll history a page back and forth, `up` and
   `down` a line, `home` to the oldest line held, `end` back to the live screen
 - `y` copies the selection to the clipboard, `]` pastes the clipboard and `}`
-  the primary selection
+  the primary selection; a selection over 512 KiB is copied nowhere, and the
+  strip says so
 - the prefix again sends it to the program; any other key drops it
 
 The prefix's name shows at the strip's end while it waits for a command's key.

@@ -147,10 +147,10 @@ func (v *View) Damage(rows []uint64, scrolled int) {
 	}
 }
 
-// Draw makes Cells the frame f shows and returns where its cursor is. A screen
-// is drawn whole when it is not the one drawn last, its size changed or what
-// is selected did, and else only its rows damaged since; scrolled back, every
-// row is drawn, each line from the screen or the history kept.
+// Draw makes Cells the frame f shows and returns its cursor. A screen is drawn
+// whole when it is not the one drawn last, its size changed or what is selected
+// did, and else only its rows damaged since; scrolled back, every row is drawn,
+// each line from the screen or the history kept.
 func (v *View) Draw(f *Frame) terminal.Cursor {
 	rows := max(v.H-1, 0)
 	s, listed := f.Screen, f.List != nil
@@ -189,8 +189,8 @@ func (v *View) Draw(f *Frame) terminal.Cursor {
 }
 
 // finish draws the strip of the frame f shows where it differs from the one
-// drawn last, and returns where its cursor is: apart from Draw, so no more than
-// the view and the frame are held across the copies of its rows
+// drawn last, and returns its cursor: apart from Draw, so no more than the view
+// and the frame are held across the copies of its rows
 func (v *View) finish(f *Frame) terminal.Cursor {
 	rows := max(v.H-1, 0)
 	if v.H > 0 && v.restripped(f) {
@@ -201,7 +201,8 @@ func (v *View) finish(f *Frame) terminal.Cursor {
 		return terminal.Cursor{}
 	}
 	x, y := int(s.State.CursorX), int(s.State.CursorY)+v.back
-	return terminal.Cursor{X: x, Y: y, Visible: x >= 0 && y >= 0 && x < min(v.cols, v.W) && y < min(v.rows, rows)}
+	return terminal.Cursor{X: x, Y: y, Shape: terminal.CursorShape(s.State.Cursor),
+		Visible: x >= 0 && y >= 0 && x < min(v.cols, v.W) && y < min(v.rows, rows)}
 }
 
 // reselect takes sel as the cells selected, nil for none, and reports whether
