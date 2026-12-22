@@ -153,15 +153,6 @@ No event says the pointer left, so a link it was over at the window's edge keeps
 its URI in the tabs' place until a key or the focus going. Closes with terminal
 posting it and the client taking the link away.
 
-## A program's colors draw nothing
-
-- Priority: P2
-- Affected files: `client/`, `view/`
-
-OSC 4, 10 and 11 set a session's colors (`State.Colors`, `Fetch` kind 3) and a
-client draws a palette index and the terminal's own colors by its own. Closes
-with the shown session's colors drawn where its program set them.
-
 ## An underline's color draws nothing
 
 - Priority: P3, after terminal draws one

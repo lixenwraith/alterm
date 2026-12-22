@@ -130,8 +130,8 @@ func TestAListIsShownInTheScreensPlace(t *testing.T) {
 // A frame drawn from the rows damaged since the last is the frame a new view
 // draws whole, whatever changes between: rows, scrolls, the session shown, the
 // screen's size, the terminal's, a list over it, the cells selected, the link
-// marked, the view scrolled back, the lines kept above the screen, what the strip
-// shows
+// marked, the colors set, the view scrolled back, the lines kept above the screen,
+// what the strip shows
 func TestAFrameDrawnFromDamageIsTheFrameDrawnWhole(t *testing.T) {
 	rng := rand.New(rand.NewPCG(5, 6))
 	cell := func() core.Cell {
@@ -165,7 +165,7 @@ func TestAFrameDrawnFromDamageIsTheFrameDrawnWhole(t *testing.T) {
 		s := screens[shown]
 		cols, rows := int(s.State.Cols), int(s.State.Rows)
 		dirty := make([]uint64, (rows+63)>>6)
-		switch rng.IntN(12) {
+		switch rng.IntN(13) {
 		case 0, 1: // rows change, their extras too where the screen holds any
 			for range 1 + rng.IntN(3) {
 				y := rng.IntN(rows)
@@ -224,6 +224,13 @@ func TestAFrameDrawnFromDamageIsTheFrameDrawnWhole(t *testing.T) {
 			bell, copied = rng.IntN(2) == 0, rng.IntN(2) == 0
 		case 11: // a link is marked, or none
 			link = uint32(rng.IntN(4))
+		case 12: // the program sets colors, or resets them
+			if s.Palette = nil; rng.IntN(3) > 0 {
+				s.Palette = new(Palette)
+				for range 100 {
+					s.Palette[rng.IntN(258)] = 1<<24 | rng.Uint32N(1<<24)
+				}
+			}
 		}
 		screens[shown].Back = back
 		s.State.CursorX, s.State.CursorY, s.State.Modes = int32(rng.IntN(12)), int32(rng.IntN(8)), core.Mode(rng.IntN(2))
@@ -387,6 +394,46 @@ func TestALinksCellsAreMarkedWhereverTheyAreShown(t *testing.T) {
 		for i, attrs := range want {
 			if got := v.Cells[i].Attrs; got != attrs {
 				t.Errorf("scrolled back %d: cell %d is drawn in %#x, want %#x", back, i, got, attrs)
+			}
+		}
+	}
+}
+
+// A screen's cells are drawn in the colors its program set, on the screen and in
+// the lines kept above it: an index and the terminal's own where it set them, and
+// no other color, nor the frame past the screen, nor the strip
+func TestCellsAreDrawnInTheColorsTheirProgramSet(t *testing.T) {
+	const own, fg, bg = terminal.AttrFgDefault | terminal.AttrBgDefault, terminal.AttrFg256, terminal.AttrBg256
+	red, blue, ink, paper := color.RGB{R: 0xf1, G: 2, B: 3}, color.RGB{R: 4, G: 5, B: 0xf6}, color.RGB{R: 7}, color.RGB{B: 8}
+	all := &Palette{1: 1<<24 | 0xf10203, 200: 1<<24 | 0x0405f6, 256: 1<<24 | 0x070000, 257: 1<<24 | 0x000008}
+	cells := []core.Cell{
+		{Rune: 'a', Attrs: own},
+		{Rune: 'b', Fg: color.RGB{R: 1}, Bg: color.RGB{R: 200}, Attrs: fg | bg | terminal.AttrBold},
+		{Rune: 'c', Fg: color.RGB{R: 2}, Bg: color.RGB{R: 1}, Attrs: fg | terminal.AttrReverse}, // an index not set, a color as it is
+		{Fg: color.RGB{R: 1}, Bg: color.RGB{R: 1}, Attrs: own | fg | bg},                        // the terminal's own, whatever the index
+	}
+	for _, c := range []struct {
+		name    string
+		palette *Palette
+		want    []terminal.Cell
+	}{
+		{"none", nil, cells},
+		{"all four", all, []terminal.Cell{{Rune: 'a', Fg: ink, Bg: paper}, {Rune: 'b', Fg: red, Bg: blue, Attrs: terminal.AttrBold}, cells[2],
+			{Fg: ink, Bg: paper}}},
+		{"its background alone", &Palette{257: 1<<24 | 0x000008}, []terminal.Cell{{Rune: 'a', Bg: paper, Attrs: terminal.AttrFgDefault}, cells[1],
+			cells[2], {Fg: color.RGB{R: 1}, Bg: paper, Attrs: terminal.AttrFgDefault | fg}}},
+	} {
+		s := &Screen{State: core.State{Cols: 4, Rows: 1, Lines: 1, History: 1}, Cells: cells, Palette: c.palette,
+			History: History{Lines: []Line{{Cells: cells}}}}
+		for s.Back = range 2 {
+			var v View
+			v.Resize(6, 3)
+			v.Draw(&Frame{Screen: s, Tabs: []Tab{{ID: 1}}})
+			if got, want := v.Cells[:12], slices.Concat(c.want, row(8, none)); !slices.Equal(got, want) {
+				t.Errorf("%s, scrolled back %d:\n%+v\nwant\n%+v", c.name, s.Back, got, want)
+			}
+			if strip := v.Cells[12]; strip != (terminal.Cell{Rune: ' ', Attrs: lit}) {
+				t.Errorf("%s: the strip is drawn in %+v", c.name, strip)
 			}
 		}
 	}

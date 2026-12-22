@@ -10,6 +10,7 @@ import (
 	"slices"
 
 	"github.com/lixenwraith/alterm/core"
+	"github.com/lixenwraith/color"
 	"github.com/lixenwraith/terminal"
 )
 
@@ -24,15 +25,21 @@ type Tab struct {
 // Screen is a session's screen as a client keeps it: State.Cols by State.Rows
 // cells, a bit for each row that wraps and the state beside them, its view
 // scrolled Back lines into the History kept above it. Extras are the cells', none
-// where no cell holds one.
+// where no cell holds one, and Palette the colors its program set, nil for none.
 type Screen struct {
 	State   core.State
 	Cells   []core.Cell
 	Extras  []core.Extra
 	Wraps   []uint64
+	Palette *Palette
 	Back    int
 	History History
 }
+
+// Palette is colors a program set, as core's Palette gives them: 256 by index, then
+// its own foreground and background, each 1<<24 | R<<16 | G<<8 | B, 0 for one it
+// set none of
+type Palette [258]uint32
 
 // History is lines above a screen a client keeps while a view shows them, from
 // line First on
@@ -140,7 +147,8 @@ type View struct {
 	back       int       // the lines it was scrolled back by
 	sel        Selection // the cells selected, where selected is set
 	selected   bool
-	link       uint32   // and the link marked
+	link       uint32   // the link marked
+	palette    *Palette // and the colors its cells were drawn in
 	stripped   stripped // what the strip shows, drawn at the next Draw where restrip is set
 	restrip    bool
 }
@@ -191,24 +199,25 @@ func (v *View) Damage(rows []uint64, scrolled int) {
 }
 
 // Draw makes Cells the frame f shows and returns its cursor. A screen is drawn
-// whole when it is not the one drawn last, its size changed or what is marked did,
-// a selection or a link, and else only its rows damaged since; scrolled back, every
-// row is drawn, each line from the screen or the history kept.
+// whole when it is not the one drawn last, or its size, its palette or what is marked
+// changed, a selection or a link, and else only its rows damaged since; scrolled
+// back, every row is drawn, each line from the screen or the history kept.
 func (v *View) Draw(f *Frame) terminal.Cursor {
 	rows := max(v.H-1, 0)
 	s, listed := f.Screen, f.List != nil
-	cols, srows, back := 0, 0, 0
+	cols, srows, back, palette := 0, 0, 0, (*Palette)(nil)
 	if s != nil {
-		cols, srows, back = int(s.State.Cols), int(s.State.Rows), max(s.Back, 0)
+		cols, srows, back, palette = int(s.State.Cols), int(s.State.Rows), max(s.Back, 0), s.Palette
 	}
-	remarked := (f.Selected != nil || v.selected) && v.reselect(f.Selected) || f.Link != v.link
+	remarked := (f.Selected != nil || v.selected) && v.reselect(f.Selected) || f.Link != v.link || palette != v.palette
 	if v.whole || listed || listed != v.listed || s != v.shown || cols != v.cols || srows != v.rows || back != v.back || remarked {
 		fill(v.Cells[:rows*v.W], terminal.Cell{Attrs: plain})
 		for i := range v.damaged {
 			v.damaged[i] = ^uint64(0)
 		}
 	}
-	v.whole, v.listed, v.shown, v.cols, v.rows, v.back, v.link = false, listed, s, cols, srows, back, f.Link
+	v.whole, v.listed, v.shown, v.cols, v.rows, v.back = false, listed, s, cols, srows, back
+	v.link, v.palette = f.Link, palette
 	w, h := min(cols, v.W), min(srows, rows)
 	switch {
 	case listed:
@@ -221,8 +230,8 @@ func (v *View) Draw(f *Frame) terminal.Cursor {
 				}
 			}
 		}
-		if v.selected || v.link != 0 {
-			v.marks(s, w, h)
+		if v.dressed() {
+			v.dress(s, w, h)
 		}
 	case s != nil && len(s.Cells) == cols*srows:
 		v.scrolled(s, s.Top()-int64(back), w, h)
@@ -268,14 +277,17 @@ func (v *View) scrolled(s *Screen, top int64, w, h int) {
 		} else {
 			fill(out, terminal.Cell{Attrs: plain})
 		}
-		if v.selected || v.link != 0 {
+		if v.dressed() {
 			v.mark(s, y, top+int64(y), w)
 		}
 	}
 }
 
-// marks marks the rows damaged, w by h of the live screen s
-func (v *View) marks(s *Screen, w, h int) {
+// dressed reports whether a row is drawn otherwise than as its cells lie
+func (v *View) dressed() bool { return v.selected || v.link != 0 || v.palette != nil }
+
+// dress marks the rows damaged, w by h of the live screen s
+func (v *View) dress(s *Screen, w, h int) {
 	for i, word := range v.damaged {
 		for ; word != 0; word &= word - 1 {
 			if y := i<<6 | bits.TrailingZeros64(word); y < h {
@@ -285,10 +297,39 @@ func (v *View) marks(s *Screen, w, h int) {
 	}
 }
 
-// mark shows the cells of frame row y, which shows line of s, as far as w columns:
-// those of the link underlined, but where its program underlines them, and those
-// selected in reverse video
+// paint draws cells in the colors their program set: those of an index it set, and
+// those of the terminal's own foreground and background where it set one
+func (p *Palette) paint(cells []terminal.Cell) {
+	for i := range cells {
+		c := &cells[i]
+		if read := c.Attrs & terminal.AttrFgColor; read != 0 {
+			fg := p[256]
+			if read&terminal.AttrFgDefault == 0 {
+				fg = p[c.Fg.R]
+			}
+			if fg != 0 {
+				c.Fg, c.Attrs = color.RGB{R: uint8(fg >> 16), G: uint8(fg >> 8), B: uint8(fg)}, c.Attrs&^terminal.AttrFgColor
+			}
+		}
+		if read := c.Attrs & terminal.AttrBgColor; read != 0 {
+			bg := p[257]
+			if read&terminal.AttrBgDefault == 0 {
+				bg = p[c.Bg.R]
+			}
+			if bg != 0 {
+				c.Bg, c.Attrs = color.RGB{R: uint8(bg >> 16), G: uint8(bg >> 8), B: uint8(bg)}, c.Attrs&^terminal.AttrBgColor
+			}
+		}
+	}
+}
+
+// mark shows the cells of frame row y, which shows line of s, as far as w columns,
+// in the colors their program set: those of the link underlined, but where its
+// program underlines them, and those selected in reverse video
 func (v *View) mark(s *Screen, y int, line int64, w int) {
+	if v.palette != nil {
+		v.palette.paint(v.Cells[y*v.W : y*v.W+w])
+	}
 	if v.link != 0 {
 		for x, e := range s.extras(line) {
 			if e.Link == v.link && x < w {

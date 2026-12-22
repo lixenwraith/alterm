@@ -125,6 +125,12 @@ A state counts it and a `Fetch` brings it.
   the strip said. The opener runs in a session of its own with no terminal, the URI
   its last argument; one refused by its scheme, or an opener that fails, is said on
   the strip.
+- The colors a program sets are its session's alone. As `Colors` moves past the
+  count the shown session's were read at, the frame asks for them and waits, 50 ms at
+  most, so it is drawn with those its update was written in; another session's are
+  read once it is shown. A cell of an index set, or of the terminal's own foreground
+  or background where one is, is drawn in that color as it is copied into the frame,
+  which a session whose program set none pays nothing for.
 - What is asked of a session whose program ended meanwhile is refused, and the
   strip says nothing of it: only an `Attach`'s refusal is the user's.
 

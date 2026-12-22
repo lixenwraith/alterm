@@ -1,9 +1,11 @@
 package client
 
 import (
+	"encoding/binary"
 	"os/exec"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/lixenwraith/alterm/core"
 	"github.com/lixenwraith/alterm/view"
@@ -15,6 +17,7 @@ import (
 var fetches = [...]func(*client, *session, *wire.Fetched){
 	wire.FetchLink:      (*client).resolved,
 	wire.FetchSelection: (*client).selected,
+	wire.FetchColors:    (*client).recolored,
 }
 
 // fetched takes what the client asked for beside a session's updates
@@ -165,4 +168,35 @@ func (c *client) open(uri string) {
 			}
 		}
 	}()
+}
+
+// recolor asks for the colors s's program set since its screen's were read, and
+// reports whether the frame waits for them, as it does for history's rows
+func (c *client) recolor(s *session) bool {
+	if int32(s.screen.State.Colors-s.colors) <= 0 {
+		return false // read past what the last update counts
+	}
+	if !s.coloring {
+		s.coloring, s.colored = true, time.Now()
+		c.put(&wire.Fetch{Session: s.id, Kind: wire.FetchColors})
+	}
+	return time.Since(s.colored) < rowsWait
+}
+
+// recolored takes the colors s's program set, none where it reset them all
+func (c *client) recolored(s *session, f *wire.Fetched) {
+	if !s.coloring {
+		return // never asked for
+	}
+	s.coloring, s.colors, s.screen.Palette, c.owed = false, f.Set, nil, true
+	p, set := new(view.Palette), uint32(0)
+	if data := []byte(f.Data); len(data) == 4*len(p) {
+		for i := range p {
+			p[i] = binary.LittleEndian.Uint32(data[4*i:])
+			set |= p[i]
+		}
+	}
+	if set != 0 {
+		s.screen.Palette = p
+	}
 }

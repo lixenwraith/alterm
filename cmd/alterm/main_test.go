@@ -17,6 +17,7 @@ import (
 	"github.com/lixenwraith/alterm/config"
 	"github.com/lixenwraith/alterm/core"
 	"github.com/lixenwraith/alterm/core/vt"
+	"github.com/lixenwraith/color"
 	"github.com/lixenwraith/terminal"
 )
 
@@ -159,9 +160,9 @@ func (o *outer) shows(t *testing.T, text string) {
 
 // A shell runs end to end: the client, nested in a terminal, starts the
 // server, which runs the shell its settings file names; what is typed reaches
-// the shell, and what it writes the terminal, its cursor's shape, title, bell
-// and copy too, as a selection made there; its end ends both, the terminal's own
-// shape given back
+// the shell, and what it writes the terminal, its cursor's shape, title, bell,
+// copy and colors too, as a selection made there; its end ends both, the terminal's
+// own shape given back
 func TestAShellRunsEndToEnd(t *testing.T) {
 	if runtime.GOOS != "linux" && runtime.GOOS != "freebsd" {
 		t.Skip("the server runs on Linux and FreeBSD")
@@ -217,6 +218,12 @@ func TestAShellRunsEndToEnd(t *testing.T) {
 		return string(text) == "hi"
 	})
 	o.shows(t, "1 its title+")
+	o.keys <- []byte("printf '\\033]11;#102030\\007'\r")
+	o.await(t, "a program's background", func(c *vt.VT) bool {
+		cell := make([]core.Cell, 80)
+		c.Rows(cell, 0, 1)
+		return cell[79].Bg == color.RGB{R: 0x10, G: 0x20, B: 0x30} && cell[79].Attrs&terminal.AttrBgColor == 0
+	})
 	o.keys <- []byte("exit\r")
 	select {
 	case err := <-ended:

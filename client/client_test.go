@@ -704,12 +704,14 @@ func FuzzAnyBytesFromAServer(f *testing.F) {
 	moved.Scrolled, moved.Dirty, moved.State.CursorX, moved.State.CursorY, moved.State.Bells = 2, []uint64{0xc0}, 19, 7, 1
 	moved.State.Lines, moved.State.History, moved.Wraps = 30, 30, []uint64{0x5}
 	links := slices.Repeat([]core.Extra{{Link: 3}}, len(cells))
-	moved.State.Copies, moved.Planes, moved.Extra = 2, []uint64{0x40}, func(int) []core.Extra { return links }
+	moved.State.Copies, moved.State.Colors = 2, 3
+	moved.Planes, moved.Extra = []uint64{0x40}, func(int) []core.Extra { return links }
 	var stream []byte
 	for _, m := range []wire.Message{
 		&wire.Attached{Session: 1, Cols: 20, Rows: 8}, update(1, 0, 20, 8, cells, core.ModeCursorVisible), moved,
 		&wire.Fetched{Session: 1, Kind: wire.FetchSelection, Set: 2, Data: "a selection"},
 		&wire.Fetched{Session: 1, Kind: wire.FetchLink, N: 3, Data: "http://a \x00\xff\u202e"},
+		&wire.Fetched{Session: 1, Kind: wire.FetchColors, Set: 3, Data: strings.Repeat("\x01\x02\x03\x01", 258)},
 		&wire.Rows{Session: 1, Row: -8, Cols: 20, Lines: 31, Wraps: []uint64{0x3}, Cells: cells, Planes: []uint64{0x81}, Extras: links},
 		&wire.Title{Session: 1, Text: "a title"}, &wire.Attached{Session: 2, Cols: 3, Rows: 2}, update(2, 0, 3, 2, cells, 0),
 		&wire.Sessions{List: []wire.Session{{ID: 1, Title: "x"}, {ID: 2}}}, &wire.Exited{Session: 1}, &wire.Error{Text: "no"},
@@ -749,8 +751,8 @@ func FuzzAnyBytesFromAServer(f *testing.F) {
 				c.event(ev)
 			}
 			c.draw()
-			for _, s := range c.sessions { // the frame waits for no rows
-				s.since = time.Time{}
+			for _, s := range c.sessions { // the frame waits for no rows and no colors
+				s.since, s.colored = time.Time{}, time.Time{}
 			}
 			c.draw()
 			c.out = c.out[:0]
@@ -764,10 +766,17 @@ func FuzzAnyBytesFromAServer(f *testing.F) {
 // A frame's making at 240x66, as a client makes one for each update of the
 // session shown: the update parsed and applied and the frame composed, one row
 // changed or every row, one row with every row composed, one row with a
-// selection over it being made, and one row with the view scrolled back half
-// a page, half of what it shows history kept
+// selection over it being made, one row with the view scrolled back half a page,
+// half of what it shows history kept, and one row and every row where a link is on
+// the screen, marked, and where the program set colors
 func BenchmarkFrame(b *testing.B) {
 	const w, h, lines = 240, 66, 1000
+	linked := func(cl *client, s *session) { // the pointer over a link on the first row
+		s.uris, cl.at = map[uint32]string{1: "http://a"}, [2]int{0, 0}
+	}
+	colored := func(_ *client, s *session) { // a theme's: an index, and its own colors
+		s.screen.Palette = &view.Palette{1: 1 << 24, 256: 1 << 24, 257: 1 << 24}
+	}
 	for _, c := range []struct {
 		name         string
 		changed      int
@@ -785,6 +794,10 @@ func BenchmarkFrame(b *testing.B) {
 				hist.Lines = append(hist.Lines, view.Line{Cells: make([]core.Cell, w)})
 			}
 		}},
+		{"one row, a link", 1, false, linked},
+		{"every row, a link", h - 1, false, linked},
+		{"one row, colors set", 1, false, colored},
+		{"every row, colors set", h - 1, false, colored},
 	} {
 		b.Run(c.name, func(b *testing.B) {
 			term := newFake(w, h)
@@ -794,8 +807,16 @@ func BenchmarkFrame(b *testing.B) {
 			cells := make([]core.Cell, w*(h-1))
 			for i := range cells {
 				cells[i] = core.Cell{Rune: rune('a' + i%26), Fg: color.RGB{R: uint8(i)}}
+				if strings.HasSuffix(c.name, "colors set") {
+					cells[i] = core.Cell{Rune: rune('a' + i%26), Attrs: terminal.AttrFgDefault | terminal.AttrBgDefault}
+				}
 			}
 			u := update(1, 0, w, h-1, cells, core.ModeCursorVisible)
+			if strings.HasSuffix(c.name, "a link") {
+				u.Planes, u.Extra = []uint64{1}, func(int) []core.Extra {
+					return append(slices.Repeat([]core.Extra{{Link: 1}}, 40), make([]core.Extra, w-40)...)
+				}
+			}
 			u.State.Lines, u.State.History = lines, lines
 			u.Dirty = make([]uint64, 2)
 			for y := range c.changed {
@@ -1197,6 +1218,77 @@ func TestExtrasKeptWhileARowHoldsOneAreAllThatWereSent(t *testing.T) {
 	if kept == 0 || kept == 5000 {
 		t.Errorf("the extras were kept in %d updates of 5000", kept)
 	}
+}
+
+// The colors the shown session's program sets are asked for as it moves their
+// count, and the frame that shows the update waits for them, a moment at most;
+// another session's are asked for once it is shown
+func TestAProgramsColorsAreDrawnWithTheUpdateThatSetThem(t *testing.T) {
+	const cols, rows = 12, 1
+	cells := []core.Cell{{Rune: 'x', Attrs: terminal.AttrFgDefault | terminal.AttrBgDefault}}
+	cells = append(cells, make([]core.Cell, cols-1)...)
+	term := newFake(cols, rows+1)
+	dir, _ := os.Getwd()
+	sets := func(id, seq, colors uint32) *wire.Update {
+		u := update(id, seq, cols, rows, cells, 0)
+		u.State.Colors = colors
+		return u
+	}
+	// colors is an answer after set sets: the program's background b, 0 for none
+	colors := func(id, set uint32, b uint8) *wire.Fetched {
+		data := make([]byte, 4*258)
+		if b != 0 {
+			copy(data[4*257:], []byte{b, 0, 0, 1})
+		}
+		return &wire.Fetched{Session: id, Kind: wire.FetchColors, Set: set, Data: string(data)}
+	}
+	played := listen(t, func(s *script) {
+		s.start(1, cols, rows, cells)
+		shows := func(what string, b uint8) {
+			t.Helper()
+			want := cells[0]
+			if b != 0 {
+				want.Bg, want.Attrs = color.RGB{B: b}, terminal.AttrFgDefault
+			}
+			if frame, _ := term.last(); frame[0] != want {
+				t.Errorf("%s: the cell is drawn as %+v, want %+v", what, frame[0], want)
+			}
+		}
+		ask := &wire.Fetch{Session: 1, Kind: wire.FetchColors}
+		s.send(sets(1, 1, 1))
+		s.expect(ask)
+		shows("asked for", 0)
+		s.send(colors(1, 3, 9)) // two more sets since the update: read already
+		s.expect(&wire.Ack{Session: 1, Seq: 1})
+		shows("set", 9)
+		s.send(sets(1, 2, 3))
+		s.expect(&wire.Ack{Session: 1, Seq: 2})
+		s.send(sets(1, 3, 4))
+		s.expect(ask)
+		s.expect(&wire.Ack{Session: 1, Seq: 3}) // no answer comes: the frame goes without it
+		shows("late", 9)
+		s.send(colors(1, 4, 0), sets(1, 4, 4))
+		s.expect(&wire.Ack{Session: 1, Seq: 4})
+		shows("reset", 0)
+		term.events <- prefix
+		term.events <- keyOf(terminal.KeyRune, 'c')
+		s.expect(&wire.Attach{Cols: cols, Rows: rows, Dir: dir})
+		s.send(&wire.Attached{Session: 2, Cols: cols, Rows: rows}, sets(2, 0, 7))
+		s.expect(&wire.Input{Session: 1, Event: terminal.Event{Type: terminal.EventFocus}})
+		s.expect(&wire.Input{Session: 2, Event: terminal.Event{Type: terminal.EventFocus, Focused: true}})
+		s.expect(&wire.Fetch{Session: 2, Kind: wire.FetchColors})
+		s.send(colors(2, 7, 5))
+		s.expect(&wire.Ack{Session: 2, Seq: 0})
+		shows("set before it was attached", 5)
+		s.send(sets(1, 5, 5))
+		s.expect(&wire.Ack{Session: 1, Seq: 5}) // not shown: not asked
+		term.events <- prefix
+		term.events <- keyOf(terminal.KeyRune, 'p')
+		s.expect(&wire.Input{Session: 2, Event: terminal.Event{Type: terminal.EventFocus}})
+		s.expect(&wire.Input{Session: 1, Event: terminal.Event{Type: terminal.EventFocus, Focused: true}})
+		s.expect(ask)
+	})
+	running(t, term, played)
 }
 
 // A view scrolled back shows the history it asks for, placed by the lines the

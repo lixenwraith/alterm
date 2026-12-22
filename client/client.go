@@ -107,6 +107,12 @@ type session struct {
 	linked bool
 	planes []uint64
 	uris   map[uint32]string
+
+	// The colors its program set: the State's Colors its screen's Palette was read
+	// at, whether a Fetch of a newer one is out, and when that went
+	colors   uint32
+	coloring bool
+	colored  time.Time
 }
 
 // client is a client's state between a message and a frame
@@ -282,14 +288,15 @@ func gone(err error) error {
 // draw flushes the frame owed where the terminal takes it at once, its cursor
 // ahead of it and a title, a bell or a copy, which a frame waits for, behind it;
 // then it acknowledges every update it shows. While the terminal would hold it, or
-// the history rows it shows are on their way, it is tried again shortly, and the
-// server gathers what changes meanwhile.
+// the history rows or the colors it shows are on their way, it is tried again
+// shortly, and the server gathers what changes meanwhile.
 func (c *client) draw() {
 	if !c.owed {
 		return
 	}
 	s := c.shown()
-	if c.term.Waits() || s != nil && (s.screen.Back > 0 || c.sel != nil) && c.waits(s) {
+	if c.term.Waits() || s != nil && (s.colors != s.screen.State.Colors && c.recolor(s) ||
+		(s.screen.Back > 0 || c.sel != nil) && c.waits(s)) {
 		c.retry.Reset(retryAfter)
 		return
 	}
