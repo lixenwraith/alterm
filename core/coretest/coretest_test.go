@@ -57,25 +57,33 @@ func TestTheCasesAreWhatTmuxShows(t *testing.T) {
 			t.Fatal(err)
 		}
 		// The bytes as written: no line feed made a carriage return and line
-		// feed. A case that resizes is resized once they are in, then fed the rest.
+		// feed. A case that resizes is resized once they are in, then fed the rest,
+		// and where it is undone resized back once that is in.
 		wait := shell + " wait-for"
 		script := fmt.Sprintf("stty raw -echo; cat %s; %s -S %s; %s %s-resized; cat %s; %s -S %s; sleep 600",
 			in, wait, name, wait, name, then, wait, name)
 		run("new-session", "-d", "-s", name, "-x", fmt.Sprint(cols), "-y", fmt.Sprint(rows), script)
 		run("wait-for", name)
+		width := cols
+		resize := func(cols, rows int) {
+			width = cols
+			run("resize-window", "-t", name, "-x", fmt.Sprint(cols), "-y", fmt.Sprint(rows))
+		}
 		if c.resize[0] > 0 {
-			cols = c.resize[0]
-			run("resize-window", "-t", name, "-x", fmt.Sprint(c.resize[0]), "-y", fmt.Sprint(c.resize[1]))
+			resize(c.resize[0], c.resize[1])
 		}
 		run("wait-for", "-S", name+"-resized")
 		run("wait-for", name)
+		if c.undone {
+			resize(cols, rows)
+		}
 		got := strings.Split(run("capture-pane", "-p", "-t", name), "\n")
 		for len(got) > 0 && got[len(got)-1] == "" {
 			got = got[:len(got)-1]
 		}
 		var x, y int
 		fmt.Sscan(run("display-message", "-p", "-t", name, "#{cursor_x} #{cursor_y}"), &x, &y)
-		if x = min(x, cols-1); !equalRows(got, c.screen) || [2]int{x, y} != c.cursor {
+		if x = min(x, width-1); !equalRows(got, c.screen) || [2]int{x, y} != c.cursor {
 			t.Errorf("%s: %q leaves tmux\n%s\nthe cursor at %d, %d; the case says\n%s\nand %v", c.name, c.in, show(got), x, y, show(c.screen), c.cursor)
 		}
 		run("kill-session", "-t", name)

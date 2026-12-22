@@ -547,6 +547,9 @@ func (v *VT) eraseDisplay(what int, selective bool) {
 	default:
 		return
 	}
+	if v.alt == 0 && (what == 2 || what == 0 && v.x == 0 && v.y == 0) {
+		v.part()
+	}
 	for y := first; y <= last; y++ {
 		v.wipe(y, 0, v.cols, selective)
 	}
@@ -642,6 +645,15 @@ func (v *VT) fullReset() {
 	v.screens[1] = v.screens[1][:0]
 	v.reset()
 	v.eraseRows(0, v.rows-1)
+}
+
+// part parts history from the main screen as that is erased whole: no line there
+// comes back onto it, nor goes on in its first row
+func (v *VT) part() {
+	v.cleared = v.lines
+	if n := len(v.hist); n > 0 {
+		v.wraps[v.line(n-1)] = false
+	}
 }
 
 // eraseHistory gives every line of history back to the pool, as ED 3 does: the

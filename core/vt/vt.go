@@ -33,6 +33,12 @@ type VT struct {
 	hist           []int32     // history's rows, the oldest at start once full
 	start, limit   int
 
+	// What a taller main screen takes back from history, by line number: nothing from
+	// before cleared, its top row as it was last erased whole; and nothing from before
+	// lost, its top row as it last lost rows below the cursor's, while it ends above
+	// foot, the end it had then
+	cleared, lost, foot uint64
+
 	// The plane beside the pool, nil until a cell first takes an Extra: plane[r]
 	// is pool row r's row of extras plus one, 0 for none, and the links the
 	// extras name, by number, the newest held
@@ -115,14 +121,16 @@ func (v *VT) reset() {
 	v.rewrap, v.rewrapTo, v.shield, v.extent = false, false, false, 0
 	v.sides, v.top, v.bot, v.lft, v.rgt = false, 0, max(v.rows-1, 0), 0, v.cols
 	v.keys, v.depth, v.shape, v.last = [2][16]uint8{}, [2]int{1, 1}, 0, 0
+	v.part()
 	v.unset(0, len(v.colors))
 	v.setTabs()
 	v.mix()
 }
 
 // Resize takes the rows below the cursor's off a screen made shorter, then the
-// top ones, the main screen's into history; a new width reflows the main screen
-// and history, and cuts the alternate screen's rows
+// top ones, the main screen's into history, which a taller one takes them back
+// from; a new width reflows the main screen and history, and cuts the alternate
+// screen's rows
 func (v *VT) Resize(cols, rows int) {
 	cols, rows = max(cols, 1), max(rows, 1)
 	if cols == v.cols && rows == v.rows {
@@ -148,6 +156,9 @@ func (v *VT) Resize(cols, rows int) {
 			v.reflow(cur, old, cols, n)
 			continue
 		}
+		if s == 0 && n < height {
+			v.lost, v.foot = v.lines, max(v.foot, v.lines+uint64(height))
+		}
 		for _, r := range scr[n:] {
 			v.release(r)
 		}
@@ -162,6 +173,9 @@ func (v *VT) Resize(cols, rows int) {
 		}
 		cur.y -= over
 		scr = slices.Delete(scr, 0, over)
+		if s == 0 {
+			scr = v.recall(scr, cur, rows)
+		}
 		for len(scr) < rows {
 			scr = append(scr, v.blankRow())
 		}
@@ -181,6 +195,31 @@ func (v *VT) Resize(cols, rows int) {
 	for _, r := range v.scr {
 		v.changed[r] = true
 	}
+}
+
+// recall takes history's newest lines back above scr, the main screen to be rows
+// high, cur's row going down with them: one for each row it gains, but blank rows
+// come back ahead of the lines that left before it lost rows below the cursor's.
+// Every row is then numbered past those numbered before, as a line that may be
+// written on again is no longer the one a client read.
+func (v *VT) recall(scr []int32, cur *cursor, rows int) []int32 {
+	lines, high := int64(v.lines), int64(rows)
+	end := lines + int64(len(scr))
+	top := max(end-high, int64(v.lost))
+	top = min(top, max(end, int64(v.foot))-high)
+	top = max(top, int64(v.cleared), lines-int64(len(v.hist)))
+	n := int(lines - top)
+	if n == 0 {
+		return scr
+	}
+	by := uint64(rows + len(v.hist))
+	v.lines, v.cleared, v.lost, v.foot = uint64(top)+by, v.cleared+by, v.lost+by, v.foot+by
+	v.hist, v.start = slices.Concat(v.hist[v.start:], v.hist[:v.start]), 0
+	kept := len(v.hist) - n
+	scr = slices.Concat(v.hist[kept:], scr)
+	v.hist, v.scrolled = v.hist[:kept], 0
+	cur.y += n
+	return scr
 }
 
 // blankRow is a row of the pool erased empty, no wrap
@@ -213,8 +252,8 @@ func (v *VT) cut(scr []int32, old, cols int) {
 // reflow lays history and the main screen's rows of old columns out anew at
 // v.rows rows of cols: a line's rows that wrap joined and cut again, a wide rune
 // that does not fit at a row's end taken to the next. The screen shows the last
-// of its first n rows, or keeps cur at its row where what follows it outgrows
-// the screen; every row is numbered past those numbered before.
+// of its first n rows, none from before it was erased whole, or keeps cur at its
+// row where what follows it outgrows the screen; every row is numbered anew.
 func (v *VT) reflow(cur *cursor, old, cols, n int) {
 	scr := v.screens[0]
 	height := len(scr)
@@ -223,7 +262,8 @@ func (v *VT) reflow(cur *cursor, old, cols, n int) {
 		seq = append(seq, v.line(i))
 	}
 	seq = append(seq, scr...)
-	f := flow{v: v, seq: seq, old: old, cols: cols, cy: len(v.hist) + cur.y, cx: cur.x, n: len(v.hist) + n}
+	f := flow{v: v, seq: seq, old: old, cols: cols, cy: len(v.hist) + cur.y, cx: cur.x, n: len(v.hist) + n,
+		e: len(v.hist) - int(v.lines-v.cleared)}
 	if cur.wrapNext {
 		f.cx = old
 	}
@@ -232,7 +272,7 @@ func (v *VT) reflow(cur *cursor, old, cols, n int) {
 	if f.row < top {
 		top = f.row - min(cur.y, v.rows-1)
 	}
-	top = max(top, 0)
+	top = max(top, f.ek)
 	f.from, f.to = max(top-v.limit, 0), min(top+v.rows, f.k)
 	f.out = make([]int32, 0, f.to-f.from)
 	f.walk(true)
@@ -244,7 +284,7 @@ func (v *VT) reflow(cur *cursor, old, cols, n int) {
 	v.screens[0] = scr
 	cur.x, cur.y, cur.wrapNext = f.x, f.row-top, f.pending
 	v.lines += uint64(max(height, v.rows) + len(v.hist))
-	v.scrolled = 0
+	v.cleared, v.foot, v.scrolled = v.lines-uint64(top-f.ek), 0, 0
 }
 
 // flow cuts lines of old columns into rows of cols: it counts the rows and
@@ -255,6 +295,7 @@ type flow struct {
 	old, cols int
 	cy, cx    int // the cursor's row in seq and its column, old for a wrap pending
 	n, nk     int // the first rows of seq the screen shows the last of, and the rows they take
+	e, ek     int // those from before it was last erased whole, none below 1, and the rows they take
 	k, col    int // the rows ended, and the cells in the one begun
 	row, x    int // the cursor's row in the new layout and its column
 	pending   bool
@@ -282,6 +323,9 @@ func (f *flow) walk(write bool) {
 		f.begin()
 		at, cursor := 0, -1
 		for r := i; r <= last; r++ {
+			if r == f.e {
+				f.ek = f.k
+			}
 			if r == f.n {
 				f.nk = f.k + min(f.col, 1)
 			}

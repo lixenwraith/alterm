@@ -42,16 +42,23 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   alternate screen it puts a cursor back at a full row's end with no wrap
   pending, and splits a line that went on from history into the screen. A row
   it erases to its end still wraps, so a reflow joins the next to it or adds a
-  blank one. `resize-window` takes effect before tmux's next command, and a pane's
-  history is the `history-limit` set when the pane was made.
+  blank one. `resize-window` takes effect before tmux's next command, and a
+  pane's history is the `history-limit` set when the pane was made, held to only
+  as it scrolls: a pane made shorter may hold more.
+- tmux 3.4 brings back onto a taller pane as many lines as scrolled off since its
+  last clear (`hscrolled` in its source): an ED 2, an RIS or an ED 0 from the
+  first cell, which an inline program's redraw (fzf, zsh) is where the pane is no
+  taller than what it draws. A clear of a blank screen counts as none.
 - tmux 3.4 reads of DA1 its first number, and a 4 for sixels: 64 turns on side
   margins and DECFRA, 65 does not, as VTE claims it without them; of DA2 41, 61
   and 64 turn on both. `list-clients -F '#{client_termfeatures}'` shows it.
 - DEC STD 070 says what each number of DA1 commits a terminal to: EL-00070-04
   lists them by level, EL-00070-05 marks each control with its extension.
 - Random screens resized in tmux and in the core side by side, a session each,
-  take 30 ms apiece: with a shell's cursor at its text's end and no taller
-  screen all agree, so a difference there is a fault.
+  take 30 ms apiece, a long history in both: a difference that `core.md`'s list
+  of tmux's does not explain is a fault.
+- A core taken through random heights with output between, against one fed the
+  same and never resized, finds in seconds what a rule of resizes forgets.
 - xterm checks what tmux is `apart` on: Ubuntu's package, xterm 390, under Xvfb
   with `allowWindowOps`, `decTerminalID` 525 and `checksumExtension` 31. A
   script it runs sizes it by CSI 8 t, writes a case's bytes and reads each cell
@@ -131,6 +138,10 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   strip and the cursor are drawn apart, in `finish`, and the copies hold the
   view and the frame alone. Instructions a frame under callgrind settle what
   timings on a cloud VM leave open, a run's total over its frames.
+- The window is dragged by its edge under Xvfb with openbox: press three pixels
+  under the client area and move in small steps. It has no class to search for:
+  the root's `_NET_CLIENT_LIST` names it, and `compare -metric AE` counts the
+  pixels two `import` pictures differ by.
 - Under Xvfb a test drives a client by `PostEvent` on the window's terminal,
   and a second `window.Window` pastes what it copied back through the server.
 - `shows` right after an event proves nothing where the strip read the same before
