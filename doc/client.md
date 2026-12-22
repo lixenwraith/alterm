@@ -83,8 +83,8 @@ lays out its frames and `config` reads its settings.
 
 - A window reports the pointer always, as a terminal does nested where
   `pointer = "alterm"`. The program shown takes it on the live screen where its
-  modes ask and Shift is not held; a press's drags and release go where it
-  went.
+  modes ask and `pointer_modifier` is not held; a press's drags and release go where
+  it went.
 - A selection is cells of a session's lines, numbered from the first ever sent
   to history, so it holds its place as lines arrive. A change to a line it
   spans, the alternate screen or another session shown drops it.

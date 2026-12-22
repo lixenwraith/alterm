@@ -56,14 +56,14 @@ type press struct {
 }
 
 // programs reports whether ev is the shown program's: the live screen is shown,
-// its modes ask for the pointer, for every move where it is a bare one, and Shift
-// is not held
+// its modes ask for the pointer, for every move where it is a bare one, and the
+// modifier that gives alterm the pointer is not held
 func (c *client) programs(s *session, ev terminal.Event) bool {
 	asks := core.ModeMouseClick | core.ModeMouseDrag | core.ModeMouseMotion
 	if ev.MouseAction == terminal.MouseActionMove {
 		asks = core.ModeMouseMotion
 	}
-	return s.screen.Back == 0 && s.screen.State.Modes&asks != 0 && ev.Modifiers&terminal.ModShift == 0
+	return s.screen.Back == 0 && s.screen.State.Modes&asks != 0 && ev.Modifiers&c.cfg.PointerModifier == 0
 }
 
 // point does what the pointer alterm takes asks: the wheel scrolls history, the

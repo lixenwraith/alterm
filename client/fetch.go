@@ -137,12 +137,12 @@ func (c *client) resolved(s *session, f *wire.Fetched) {
 }
 
 // opens reports whether ev, a press, opens a link: with the settings' modifier
-// held, over the one the last frame showed. Shift may be held beside, as it takes
-// the pointer from a program.
+// held, over the one the last frame showed. The one that takes the pointer from a
+// program may be held beside.
 func (c *client) opens(s *session, ev terminal.Event) bool {
 	link, _ := c.under(s)
 	want := c.cfg.Links.Modifier
-	return link != 0 && link == c.frame.Link && ev.Modifiers&want == want && ev.Modifiers&^(want|terminal.ModShift) == 0
+	return link != 0 && link == c.frame.Link && ev.Modifiers&want == want && ev.Modifiers&^(want|c.cfg.PointerModifier) == 0
 }
 
 // open runs the settings' opener on uri, its last argument whatever that holds, in

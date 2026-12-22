@@ -1365,16 +1365,18 @@ func TestAKeyTheProgramReadsTakesTheViewLive(t *testing.T) {
 }
 
 // Alterm takes the pointer in the window, and nested where the settings give
-// it, where the program shown does not take it or Shift is held: the wheel
-// scrolls history there, and else a press and its release are the program's
+// it, where the program shown does not take it or the settings' modifier is held:
+// the wheel scrolls history there, and else a press and its release are the program's
 func TestAltermTakesThePointerWhereTheProgramDoesNot(t *testing.T) {
+	const shift, alt = terminal.ModShift, terminal.ModAlt
 	given := config.Default()
-	given.Pointer = config.PointerAlterm
+	given.Pointer, given.PointerModifier = config.PointerAlterm, alt
 	for _, c := range []struct {
-		name   string
-		window bool
-		cfg    config.Config
-	}{{"in the window", true, config.Default()}, {"nested, given it", false, given}} {
+		name        string
+		window      bool
+		cfg         config.Config
+		held, other terminal.Modifier
+	}{{"in the window", true, config.Default(), shift, alt}, {"nested, given it", false, given, alt, shift}} {
 		t.Run(c.name, func(t *testing.T) {
 			n := numbered{cols: 12, rows: 3, lines: 6, held: 6}
 			d := newDesk(n.cols, n.rows+1)
@@ -1404,9 +1406,9 @@ func TestAltermTakesThePointerWhereTheProgramDoesNot(t *testing.T) {
 				s.send(u)
 				s.expect(&wire.Ack{Session: 1, Seq: 2})
 				theirs := []terminal.Event{at(terminal.MouseBtnLeft, terminal.MouseActionPress, 0),
-					at(terminal.MouseBtnLeft, terminal.MouseActionRelease, 0), at(terminal.MouseBtnWheelUp, terminal.MouseActionPress, 0)}
-				for _, ev := range append([]terminal.Event{at(terminal.MouseBtnLeft, terminal.MouseActionPress, terminal.ModShift),
-					at(terminal.MouseBtnLeft, terminal.MouseActionRelease, terminal.ModShift)}, theirs...) {
+					at(terminal.MouseBtnLeft, terminal.MouseActionRelease, 0), at(terminal.MouseBtnWheelUp, terminal.MouseActionPress, c.other)}
+				for _, ev := range append([]terminal.Event{at(terminal.MouseBtnLeft, terminal.MouseActionPress, c.held),
+					at(terminal.MouseBtnLeft, terminal.MouseActionRelease, c.held)}, theirs...) {
 					d.events <- ev
 				}
 				for _, ev := range theirs {

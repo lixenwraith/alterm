@@ -130,18 +130,18 @@ In the window these chords need no prefix:
 - on Windows F11 and Alt+Enter fill the screen: the window's own, the only keys no
   setting moves
 
-In the window, where the program shown does not take the pointer, or with
-Shift held where it does: the wheel scrolls history; a drag selects by the
-cell, a double press by the word and a triple by the line, scrolling on held at
-the top or below the screen; a selection is the primary selection as it is
-made; the middle button pastes the primary selection; and a click with Ctrl held
-opens the link shown.
+In the window, where the program shown does not take the pointer, or with Shift
+held where it does (`pointer_modifier`): the wheel scrolls history; a drag selects
+by the cell, a double press by the word and a triple by the line, scrolling on held
+at the top or below the screen; a selection is the primary selection as it is made;
+the middle button pastes the primary selection; and a click with Ctrl held
+(`links.modifier`) opens the link shown.
 
 The link under the pointer, one a program prints as such (OSC 8), is shown until a
 key: its cells underlined, or not where its program underlines them, and its URI
-on the strip. A program wrote that URI, so a link opens only where `[links]` lists
-its scheme, and `opener` is run with the URI as one argument, through no shell; the
-strip says why one does not open.
+on the strip. A program wrote that URI, so a link opens only where `links.schemes`
+lists its scheme, and `links.opener` is run with the URI as one argument, through no
+shell; the strip says why one does not open.
 
 ## Settings
 
@@ -153,6 +153,7 @@ setting for is refused by name. Every key, at its default:
 ```toml
 frontend = "auto"    # auto, window or nested
 pointer = "terminal" # nested, the pointer's taker: the terminal, or alterm
+pointer_modifier = "shift" # held, takes the pointer from a program: ctrl, alt or shift
 shell = ""           # the program a new session runs; empty, the user's shell
 history = 10000      # the lines of history a session keeps, up to 1000000
 program_copy = true  # whether a program may copy, to the clipboard and the primary selection
