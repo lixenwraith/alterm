@@ -36,17 +36,6 @@ terminal raw and its key protocol on, and a shell there reads no key. Closes
 once terminal's guard, which restores a console alone, restores any terminal
 (its item on a program's own panic), with the client asking for it.
 
-## Nested in Alacritty, a layout that is not Latin has no Ctrl chords
-
-- Priority: P2
-- Affected files: `client/`, `server/`
-
-Alacritty 0.13 reports a key in full with no base-layout key, so Ctrl+г is a
-`г` with Ctrl: no legacy control byte is made of it and `ctrl_b` is not found,
-where the legacy form it sent before was ^U and ^B. kitty reports the base key
-and works. Closes with a setting that asks for legacy keys, or with Alacritty
-reporting the key.
-
 ## The zoom has no size between 24 and 48 pixels
 
 - Priority: P3, after terminal's font has a strike there

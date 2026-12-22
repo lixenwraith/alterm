@@ -87,6 +87,16 @@ A client draws in one of two places and is the same program in both:
 - Nested, the outer terminal is asked for its keys in full for as long as the
   client runs (the kitty keyboard protocol). One without it folds chords into
   a byte: `ctrl_i` is `tab`, `ctrl_shift_c` is `ctrl_c`.
+- `key_form = "legacy"` asks it for nothing, for a terminal that has the protocol and
+  not a key's place in the US layout: in Alacritty, 0.17 the newest tried, a layout that
+  is not Latin has no `ctrl_b` in full, and in the legacy form Ctrl+и is its byte. The
+  key after the prefix is then what the layout types, so a letter's command lists that
+  layout's letter or a Ctrl chord too: `new = ["c", "ctrl_c"]`.
+- In that form a program loses what those bytes do not say, whatever it asks for: a
+  key's release, and its repeat from its press; a modifier alone; Super, Hyper and Meta;
+  the keypad's keys from the main block's; and the chords folded into another key:
+  `ctrl_i`, `ctrl_m` and `ctrl_[` are `tab`, `enter` and `escape`, a Ctrl chord has no
+  Shift, and Ctrl with most digits and marks is the character alone.
 
 ## Using it
 
@@ -176,6 +186,7 @@ text_size = 24       # the pixels a line is tall as the window opens, from 12 to
 pointer = "terminal" # nested, the pointer's taker: the terminal, or alterm
 pointer_modifier = "shift" # held, takes the pointer from a program: ctrl, alt or shift
 zoom_modifier = "ctrl" # held in the window, the wheel zooms: ctrl, alt or shift; empty, never
+key_form = "full"    # nested, how the terminal is asked for keys: full, or legacy, as bytes
 shell = ""           # the program a new session runs; empty, the user's shell
 history = 10000      # the lines of history a session keeps, up to 1000000
 program_copy = true  # whether a program may set the clipboard and the primary selection

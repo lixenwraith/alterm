@@ -43,6 +43,18 @@ const (
 // pointers are the pointer's takers as the settings file names them
 var pointers = [...]string{PointerTerminal: "terminal", PointerAlterm: "alterm"}
 
+// KeyForm is how the terminal alterm is nested in is asked for its keys: each in full, or
+// by the bytes a legacy terminal sends, a Ctrl chord the control byte any layout sends
+type KeyForm uint8
+
+const (
+	KeysFull KeyForm = iota
+	KeysLegacy
+)
+
+// keyForms are the forms of a key as the settings file names them
+var keyForms = [...]string{KeysFull: "full", KeysLegacy: "legacy"}
+
 // Command is what a client's keys ask of it
 type Command uint8
 
@@ -119,6 +131,7 @@ type Config struct {
 	Pointer         Pointer           // who takes the pointer nested
 	PointerModifier terminal.Modifier // held, gives alterm the pointer a program takes
 	ZoomModifier    terminal.Modifier // held, has the wheel zoom the window; 0, it never does
+	KeyForm         KeyForm           // how keys are asked for nested
 	Shell           string            // the program a new session runs; empty for the user's shell
 	History         int               // the lines of history a session keeps
 	ProgramCopy     bool              // a program may set the clipboard and the primary selection
@@ -169,6 +182,7 @@ type file struct {
 	Pointer         string              `toml:"pointer"`
 	PointerModifier string              `toml:"pointer_modifier"`
 	ZoomModifier    string              `toml:"zoom_modifier"`
+	KeyForm         string              `toml:"key_form"`
 	Shell           string              `toml:"shell"`
 	History         int                 `toml:"history"`
 	ProgramCopy     bool                `toml:"program_copy"`
@@ -189,7 +203,7 @@ const onWindows = runtime.GOOS == "windows"
 // there has full screen chords: an X window's manager has its own, and programs read F11.
 func defaults(windows bool) file {
 	f := file{Frontend: frontends[FrontendAuto], TextSize: 24, Pointer: pointers[PointerTerminal], PointerModifier: "shift",
-		ZoomModifier: "ctrl", History: 10000, ProgramCopy: true, Prefix: "ctrl_b",
+		ZoomModifier: "ctrl", KeyForm: keyForms[KeysFull], History: 10000, ProgramCopy: true, Prefix: "ctrl_b",
 		Bindings: make(map[string][]string), Chords: make(map[string][]string)}
 	for _, c := range commands {
 		f.Bindings[c.name], f.Chords[c.name] = strings.Fields(c.keys), strings.Fields(c.chords)
@@ -305,7 +319,8 @@ func (f file) config() (Config, error) {
 		}
 	}
 	cfg := Config{Shell: f.Shell, History: f.History, ProgramCopy: f.ProgramCopy, TextSize: f.TextSize,
-		Frontend: Frontend(pick("frontend", f.Frontend, frontends[:])), Pointer: Pointer(pick("pointer", f.Pointer, pointers[:]))}
+		Frontend: Frontend(pick("frontend", f.Frontend, frontends[:])), Pointer: Pointer(pick("pointer", f.Pointer, pointers[:])),
+		KeyForm: KeyForm(pick("key_form", f.KeyForm, keyForms[:]))}
 	within("history", f.History, 0, MaxHistory)
 	within("text_size", f.TextSize, TextSizes[0], TextSizes[len(TextSizes)-1])
 	held := func(key, name string) terminal.Modifier { return mods[pick(key, name, modifiers[:])].mod }

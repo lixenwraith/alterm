@@ -50,6 +50,10 @@ lays out its frames and `config` reads its settings.
   long as the client runs, and for releases too while the shown program's key
   flags ask. `EventKeyReport` answers what it does report: the client tests
   its bits and never what it asked for.
+- Nested with `key_form = "legacy"` it is asked for neither. A terminal that reports a
+  key in full and no base layout's leaves Ctrl+и a `и` with Ctrl, which no byte and no
+  binding is made of; asked for nothing it sends the byte `ctrl_b` is, on any layout.
+  Alacritty is one, through 0.17.0, as winit does not tell it that key; kitty is not.
 - A key crosses the wire as it was reported, and the server encodes it by the
   program's own modes: one that asks for nothing reads a legacy key.
 - `config` matches a key by the character it types with Shift or AltGr, by the

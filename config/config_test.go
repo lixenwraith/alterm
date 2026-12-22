@@ -32,7 +32,7 @@ func TestAKeyNotSetKeepsItsDefault(t *testing.T) {
 		t.Errorf("no settings file: %+v, %v; want the defaults", cfg, err)
 	}
 	empty := settings(t, "")
-	some := settings(t, "history = 5\nprogram_copy = false\ntext_size = 20\nzoom_modifier = \"\"\n\n"+
+	some := settings(t, "history = 5\nprogram_copy = false\ntext_size = 20\nzoom_modifier = \"\"\nkey_form = \"legacy\"\n\n"+
 		"[bindings]\nnext = \"alt_n\"\nprev = [\"alt_p\", \"b\"]\n\n[chords]\ncopy = \"\"\npaste = []\n\n[links]\nschemes = [\"gemini\"]\n")
 	for _, c := range []struct {
 		path string
@@ -43,7 +43,7 @@ func TestAKeyNotSetKeepsItsDefault(t *testing.T) {
 			cfg.History, cfg.Bindings[CommandNext] = 5, []Chord{{char, 'n', alt}}
 			cfg.Bindings[CommandPrev] = []Chord{{char, 'p', alt}, {char, 'b', 0}}
 			cfg.ProgramCopy, cfg.Chords[CommandCopy], cfg.Chords[CommandPaste], cfg.Links.Schemes = false, nil, nil, []string{"gemini"}
-			cfg.TextSize, cfg.ZoomModifier = 20, 0
+			cfg.TextSize, cfg.ZoomModifier, cfg.KeyForm = 20, 0, KeysLegacy
 		}},
 	} {
 		want := Default()
@@ -78,6 +78,7 @@ func TestANamedFileMustBeThere(t *testing.T) {
 func TestAValueAltermCannotUseIsRefusedByItsKey(t *testing.T) {
 	for text, key := range map[string]string{
 		`frontend = "tab"`:                      "frontend: ",
+		`key_form = "kitty"`:                    "key_form: \"kitty\" is not full or legacy",
 		`pointer = "window"`:                    "pointer: \"window\" is not terminal or alterm",
 		`history = -1`:                          "history: ",
 		`history = "many"`:                      "history: ",

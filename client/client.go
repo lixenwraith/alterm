@@ -492,7 +492,8 @@ const keySources = terminal.KeySourceConsole | terminal.KeySourceProtocol | term
 // follow has the terminal report the pointer and key releases as the shown
 // session's program asks, and the pointer's buttons and drags as well where
 // alterm takes it; else the terminal's own selection and wheel are left to it.
-// Keys are asked for in full whatever the program asks.
+// Keys are asked for in full whatever the program asks, but nested in the legacy
+// form, where nothing is asked and each comes as a legacy terminal sends it.
 func (c *client) follow() {
 	mode, keys := terminal.MouseModeNone, terminal.KeyReportFull
 	if s := c.shown(); s != nil {
@@ -515,6 +516,9 @@ func (c *client) follow() {
 	if mode != c.mouse {
 		c.mouse = mode
 		c.term.SetMouseMode(mode)
+	}
+	if c.desktop == nil && c.cfg.KeyForm == config.KeysLegacy {
+		keys = terminal.KeyReportPresses
 	}
 	if keys != c.asked {
 		c.asked = keys

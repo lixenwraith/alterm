@@ -685,6 +685,32 @@ func TestKeyReleasesAreTheProgramsWhereItAsks(t *testing.T) {
 	running(t, term, played)
 }
 
+// In the legacy form a terminal alterm is nested in is asked nothing of its keys,
+// whatever the program shown asks, and the bytes a layout that is not Latin sends lead
+// and run a command; a window's keys come in full all the same
+func TestTheLegacyFormAsksNothingOfTheOuterTerminalsKeys(t *testing.T) {
+	cfg := config.Default()
+	cfg.KeyForm = config.KeysLegacy
+	cfg.Bindings[config.CommandNew] = []config.Chord{{Key: terminal.KeyRune, Rune: 'c'}, {Key: terminal.KeyRune, Rune: 'с'}} // then Cyrillic
+	term := newFake(4, 3)
+	c := newClient(term, io.Discard, cfg)
+	c.handle(&wire.Attached{Session: 1, Cols: 4, Rows: 2})
+	u := update(1, 0, 4, 2, make([]core.Cell, 8), 0)
+	u.State.Keys = keyReleases | 1
+	c.handle(arrives(u))
+	said(c)
+	for _, ev := range []terminal.Event{{Key: terminal.KeyCtrlB}, {Key: terminal.KeyRune, Rune: 'с'}} {
+		ev.Type = terminal.EventKey
+		c.event(ev)
+	}
+	if ms := said(c); len(term.reports) > 0 || len(ms) != 1 || ms[0].Type() != wire.TypeAttach {
+		t.Errorf("nested, the terminal is asked for %q, and the prefix and a key send the server %v; want nothing asked and an Attach", term.reports, ms)
+	}
+	if _, d := windowed(cfg, 0); len(d.reports) != 1 {
+		t.Errorf("the window is asked for %q, want its keys in full once", d.reports)
+	}
+}
+
 // A server that ends as it is started is said why, in its own words
 func TestAServerThatEndsAsItStartsIsSaidWhy(t *testing.T) {
 	dir, err := os.MkdirTemp("", "at")
