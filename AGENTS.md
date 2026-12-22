@@ -17,9 +17,9 @@ and a window or the terminal alterm was started from is its client.
 ## Scope
 
 - The module imports the standard library, `lixenwraith/terminal` and its
-  `window` module, which brings `ebitengine/purego`, `lixenwraith/color`,
-  `lixenwraith/toml`, `lixenwraith/config`, `lixenwraith/log`,
-  `golang.org/x/sys` and `golang.org/x/term` alone. A change terminal needs
+  `window` module, which brings `ebitengine/purego`, `lixenwraith/font`,
+  `lixenwraith/color`, `lixenwraith/toml`, `lixenwraith/config`, `lixenwraith/log`,
+  `golang.org/x/sys` and `golang.org/x/term` alone. A change terminal or font needs
   lands in that module, under its own rules, and alterm takes its tag.
 - The core boundary is flat: nothing crosses `core.Core` but numbers, cells and
   bytes in the caller's slices. No pointer is kept, nothing is called back, and
@@ -47,7 +47,7 @@ and a window or the terminal alterm was started from is its client.
   front end forces to differ.
 - Three builds: `make release`, both front ends; `make gui`, the window by
   default (`alterm_gui`); `make nested`, the terminal alone (`alterm_nogui`),
-  which links neither the window nor purego.
+  which links neither the window, purego nor font.
 
 ## Gates
 

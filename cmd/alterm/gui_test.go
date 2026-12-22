@@ -65,7 +65,7 @@ func windowOf(t *testing.T, cfg config.Config) (terminal.Terminal, <-chan error)
 	opened, ended := make(chan terminal.Terminal, 1), make(chan error, 1)
 	go func() {
 		ended <- client.Run(func() (terminal.Terminal, error) {
-			term, err := openWindow(cfg.TextSize)
+			term, err := openWindow(cfg)
 			opened <- term
 			return term, err
 		}, cfg, client.Ask{New: true})
@@ -98,6 +98,48 @@ func TestTheZoomsSizesAreThoseTheFontDrawsWhole(t *testing.T) {
 	}
 	if own := config.Default().TextSize; !slices.Equal(whole, config.TextSizes[:]) || own != face {
 		t.Errorf("the font draws %v whole, its own %d; the zoom steps through %v from %d", whole, face, config.TextSizes, own)
+	}
+}
+
+// Of the faces the settings name, the first that does not open is told of by why and then
+// its file's name; one that is no file, whose reading may never end, is not read
+func TestAFontThatDoesNotOpenIsToldOf(t *testing.T) {
+	dir := t.TempDir()
+	there, pipe := filepath.Join(dir, "there.ttf"), filepath.Join(dir, "pipe.ttf")
+	if err := os.WriteFile(there, []byte("no font"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(pipe, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ file, why, name string }{
+		{there + "x", "no such file or directory", "there.ttfx"},
+		{there, "font: ", "there.ttf"},
+		{pipe, "no font file", "pipe.ttf"},
+		{"/dev/zero", "no font file", "zero"},
+	} {
+		faces, err := fallback([]config.Font{{File: c.file}, {File: "/second"}})
+		if len(faces) > 0 || err == nil || !strings.HasPrefix(err.Error(), "fallback_fonts: "+c.why) || !strings.HasSuffix(err.Error(), ": "+c.name) {
+			t.Errorf("%s opens %d faces: %v", c.file, len(faces), err)
+		}
+	}
+	if faces, err := fallback(nil); faces != nil || err != nil {
+		t.Errorf("no font named: %v, %v", faces, err)
+	}
+}
+
+// The window opens without a face the settings name that does not, and says so beside it
+func TestTheWindowOpensWithoutAFontThatDoesNot(t *testing.T) {
+	xvfb(t)
+	cfg := config.Default()
+	cfg.FallbackFonts = []config.Font{{File: "/nowhere.ttf"}}
+	term, err := openWindow(cfg)
+	if term == nil {
+		t.Skip("no window opens")
+	}
+	term.Fini()
+	if err == nil || !strings.HasSuffix(err.Error(), ": nowhere.ttf") {
+		t.Errorf("beside the window it says %v", err)
 	}
 }
 

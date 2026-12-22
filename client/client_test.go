@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
 	"math/rand/v2"
@@ -1531,6 +1532,21 @@ func TestTheUsersCopyComesAfterAProgramsHeldBack(t *testing.T) {
 	if len(term.copied) > 0 {
 		t.Errorf("copied %q after it", <-term.copied)
 	}
+}
+
+// What open says beside the screen it made is on the strip until a key, the screen the
+// client's all the same
+func TestWhatAScreenOpenedWithoutIsSaidUntilAKey(t *testing.T) {
+	const cols, rows = 40, 2
+	term := newFake(cols, rows+1)
+	played := listen(t, func(s *script) {
+		s.start(1, cols, rows, text(cols, "a shell", ""))
+		term.shows(t, "a shell", "", " it opened without a font")
+		term.PostEvent(keyOf(terminal.KeyRune, 'x'))
+		s.expect(&wire.Input{Session: 1, Event: keyOf(terminal.KeyRune, 'x')})
+		term.shows(t, "a shell", "", " 1")
+	})
+	runningOn(t, term, func() (terminal.Terminal, error) { return term, errors.New("it opened without a font") }, config.Default(), played)
 }
 
 // Of a copy the terminal takes none of, the strip says so where its user asked for it, and

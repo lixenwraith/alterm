@@ -52,7 +52,8 @@ const (
 // Run is a client from start to end: it reaches the server, starting one where
 // none runs, shows what ask names on the screen open makes, sends its keys,
 // pointer, pastes and focus there, and ends as the last session it shows ends
-// or is left, or the screen closes. The screen is left as it was found.
+// or is left, or the screen closes. The screen is left as it was found. An error
+// beside the screen open makes is said on the strip until a key.
 func Run(open func() (terminal.Terminal, error), cfg config.Config, ask Ask) error {
 	conn, r, err := connect(true, cfg)
 	if err != nil {
@@ -69,15 +70,18 @@ func Run(open func() (terminal.Terminal, error), cfg config.Config, ask Ask) err
 			id = max(id, s.ID)
 		}
 	}
-	term, err := open()
-	if err != nil {
-		return err
+	term, lacks := open()
+	if term == nil {
+		return lacks
 	}
 	if err := term.Init(); err != nil {
 		return err
 	}
 	defer term.Fini()
 	c := newClient(term, conn, cfg)
+	if lacks != nil {
+		c.message = lacks.Error()
+	}
 	c.attach(id, ask.Argv)
 	return c.run(r)
 }

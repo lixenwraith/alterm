@@ -31,8 +31,10 @@ func TestAKeyNotSetKeepsItsDefault(t *testing.T) {
 	if cfg, err := Load(""); err != nil || !reflect.DeepEqual(cfg, Default()) {
 		t.Errorf("no settings file: %+v, %v; want the defaults", cfg, err)
 	}
+	root := filepath.VolumeName(t.TempDir()) + "/" // which a whole path starts with on Windows
 	empty := settings(t, "")
-	some := settings(t, "history = 5\nprogram_copy = false\ntext_size = 20\nzoom_modifier = \"\"\nkey_form = \"legacy\"\n\n"+
+	some := settings(t, "history = 5\nprogram_copy = false\ntext_size = 20\nzoom_modifier = \"\"\nkey_form = \"legacy\"\n"+
+		"fallback_fonts = [\""+root+"a.otf\", \""+root+"b.ttc#2\"]\n\n"+
 		"[bindings]\nnext = \"alt_n\"\nprev = [\"alt_p\", \"b\"]\n\n[chords]\ncopy = \"\"\npaste = []\n\n[links]\nschemes = [\"gemini\"]\n")
 	for _, c := range []struct {
 		path string
@@ -44,6 +46,7 @@ func TestAKeyNotSetKeepsItsDefault(t *testing.T) {
 			cfg.Bindings[CommandPrev] = []Chord{{char, 'p', alt}, {char, 'b', 0}}
 			cfg.ProgramCopy, cfg.Chords[CommandCopy], cfg.Chords[CommandPaste], cfg.Links.Schemes = false, nil, nil, []string{"gemini"}
 			cfg.TextSize, cfg.ZoomModifier, cfg.KeyForm = 20, 0, KeysLegacy
+			cfg.FallbackFonts = []Font{{root + "a.otf", 0}, {root + "b.ttc", 2}}
 		}},
 	} {
 		want := Default()
@@ -85,6 +88,8 @@ func TestAValueAltermCannotUseIsRefusedByItsKey(t *testing.T) {
 		`text_size = 11`:                        "text_size: 11 is not from 12 to 96",
 		`text_size = 97`:                        "text_size: 97 is not from 12 to 96",
 		`zoom_modifier = "super"`:               "zoom_modifier: \"super\" is not ctrl, alt or shift",
+		`fallback_fonts = "/a.ttf"`:             "fallback_fonts: ",
+		`fallback_fonts = ["b.ttf"]`:            "fallback_fonts: \"b.ttf\" is not a file's whole path",
 		`prefix = "alt_alt_b"`:                  "prefix: ",
 		`prefix = "fn_b"`:                       "prefix: ",
 		`prefix = "left_super"`:                 "prefix: \"left_super\" is a modifier",
@@ -113,6 +118,24 @@ func TestAValueAltermCannotUseIsRefusedByItsKey(t *testing.T) {
 			t.Errorf("%q: refused: %v", text, err)
 		case key != "-" && (err == nil || !strings.Contains(err.Error(), key)):
 			t.Errorf("%q: %v, want it refused at %q", text, err, key)
+		}
+	}
+}
+
+// A font is a file's whole path, and after a # the number of its face in a collection, the
+// first where none is named; a # with no number after it is the path's own
+func TestAFontIsAPathAndAFacesNumber(t *testing.T) {
+	root := filepath.VolumeName(t.TempDir()) + "/"
+	for spelled, want := range map[string]Font{"a.ttf": {"a.ttf", 0}, "a.ttc#0": {"a.ttc", 0}, "a.ttc#12": {"a.ttc", 12}, "a.ttc#65538": {"a.ttc", 65538},
+		"f#1/a.ttc": {"f#1/a.ttc", 0}, "a#1.ttc#2": {"a#1.ttc", 2}, "a.ttc#": {"a.ttc#", 0}, "a.ttc#sc": {"a.ttc#sc", 0}, "a.ttc#-1": {"a.ttc#-1", 0}} {
+		want.File = root + want.File
+		if got, err := parseFont(root + spelled); err != nil || got != want {
+			t.Errorf("%s: %+v, %v; want %+v", root+spelled, got, err, want)
+		}
+	}
+	for _, spelled := range []string{"", "a.ttf", "./a.ttf", "~/a.ttf", "a.ttc#1", "#1"} {
+		if got, err := parseFont(spelled); err == nil {
+			t.Errorf("%q is taken as %+v", spelled, got)
 		}
 	}
 }
@@ -164,7 +187,7 @@ func TestEachKeyOfAListRunsItsCommand(t *testing.T) {
 // their bounds
 func FuzzAnySettingsAreTakenOrRefused(f *testing.F) {
 	for _, text := range []string{"", "prefix = \"\"\n[bindings]\n" + alone, "text_size = 12\nhistory = 0\nzoom_modifier = \"\"\n",
-		"[bindings]\nnew = [\"c\", \"ctrl_c\", \"\"]\nkill = []\n[chords]\nzoom_in = \"ctrl_+\"\nfullscreen = [\"f11\", \"alt_enter\"]\n", "prefix = \"f12\"\n[links]\nopener = [\"a\", \"b\"]\nschemes = []\n"} {
+		"[bindings]\nnew = [\"c\", \"ctrl_c\", \"\"]\nkill = []\n[chords]\nzoom_in = \"ctrl_+\"\nfullscreen = [\"f11\", \"alt_enter\"]\n", "fallback_fonts = [\"/a.ttc#2\", \"/b\"]\n", "prefix = \"f12\"\n[links]\nopener = [\"a\", \"b\"]\nschemes = []\n"} {
 		f.Add([]byte(text))
 	}
 	f.Fuzz(func(t *testing.T, data []byte) {
@@ -174,6 +197,9 @@ func FuzzAnySettingsAreTakenOrRefused(f *testing.F) {
 		}
 		if cfg.TextSize < 12 || cfg.TextSize > 96 || cfg.History < 0 || cfg.History > MaxHistory || len(cfg.Links.Opener) == 0 {
 			t.Fatalf("taken with %+v", cfg)
+		}
+		if i := slices.IndexFunc(cfg.FallbackFonts, func(f Font) bool { return !filepath.IsAbs(f.File) || f.Face < 0 }); i >= 0 {
+			t.Fatalf("a font is taken as %+v", cfg.FallbackFonts[i])
 		}
 		f := defaults(false)
 		f.Prefix = cfg.Prefix.String()
