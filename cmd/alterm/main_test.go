@@ -128,29 +128,39 @@ func (o *outer) Wake() {
 	}
 }
 
-// await waits until the screen shows text
-func (o *outer) await(t *testing.T, text string) {
+// await waits until the terminal is as is has it, what it is awaited for
+func (o *outer) await(t *testing.T, what string, is func(*vt.VT) bool) {
 	t.Helper()
-	cells := make([]core.Cell, 80*24)
 	for range 1000 {
 		o.mu.Lock()
-		o.core.Rows(cells, 0, 24)
+		ok := is(o.core)
 		o.mu.Unlock()
-		var b strings.Builder
-		for _, c := range cells {
-			b.WriteRune(max(c.Rune, ' '))
-		}
-		if strings.Contains(b.String(), text) {
+		if ok {
 			return
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	t.Fatalf("the screen never showed %q", text)
+	t.Fatalf("the terminal never had %s", what)
+}
+
+// shows waits until the screen shows text
+func (o *outer) shows(t *testing.T, text string) {
+	t.Helper()
+	cells := make([]core.Cell, 80*24)
+	o.await(t, strconv.Quote(text), func(c *vt.VT) bool {
+		c.Rows(cells, 0, 24)
+		var b strings.Builder
+		for _, c := range cells {
+			b.WriteRune(max(c.Rune, ' '))
+		}
+		return strings.Contains(b.String(), text)
+	})
 }
 
 // A shell runs end to end: the client, nested in a terminal, starts the
 // server, which runs the shell its settings file names; what is typed reaches
-// the shell and what it writes the terminal, and its end ends both
+// the shell, and what it writes the terminal, its cursor's shape, title, bell
+// and a selection too; its end ends both, the terminal's own shape given back
 func TestAShellRunsEndToEnd(t *testing.T) {
 	if runtime.GOOS != "linux" && runtime.GOOS != "freebsd" {
 		t.Skip("the server runs on Linux and FreeBSD")
@@ -165,7 +175,7 @@ func TestAShellRunsEndToEnd(t *testing.T) {
 	if err := os.WriteFile(shell, []byte("#!/bin/sh\necho the shell of the settings\nexec /bin/sh\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(settings, []byte(fmt.Sprintf("shell = %q\n", shell)), 0o600); err != nil {
+	if err := os.WriteFile(settings, []byte(fmt.Sprintf("shell = %q\npointer = \"alterm\"\n", shell)), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err := config.Load(settings)
@@ -187,9 +197,19 @@ func TestAShellRunsEndToEnd(t *testing.T) {
 			return terminal.NewWithBackend(o, terminal.ColorModeTrueColor), nil
 		}, cfg, client.Ask{New: true})
 	}()
-	o.await(t, "the shell of the settings")
+	o.shows(t, "the shell of the settings")
 	o.keys <- []byte("echo end to $((1+1))\r")
-	o.await(t, "end to 2")
+	o.shows(t, "end to 2")
+	o.keys <- []byte("printf '\\033[6 q\\033]2;its title\\007\\007'\r")
+	o.await(t, "a bar, a title and a bell", func(c *vt.VT) bool {
+		st := c.State()
+		return st.Cursor == uint8(terminal.CursorBar) && string(c.Title(nil)) == "its title" && st.Bells == 1
+	})
+	o.keys <- []byte("\x1b[<0;1;1M\x1b[<32;9;1M\x1b[<0;9;1m")
+	o.await(t, "a copy of the cells selected", func(c *vt.VT) bool {
+		text, _ := c.Clipboard(nil, core.SelPrimary)
+		return string(text) == "the shell"
+	})
 	o.keys <- []byte("exit\r")
 	select {
 	case err := <-ended:
@@ -198,6 +218,9 @@ func TestAShellRunsEndToEnd(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("the client went on past its shell's end")
+	}
+	if shape := o.core.State().Cursor; shape != 0 {
+		t.Errorf("the client left the terminal the cursor's shape %d", shape)
 	}
 	for range 500 {
 		conn, err := net.Dial("unix", config.Socket())

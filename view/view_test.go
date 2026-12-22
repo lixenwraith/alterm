@@ -86,11 +86,11 @@ func TestTheShownTabIsKeptInView(t *testing.T) {
 	}
 }
 
-// The cursor is where the program left it, shown as it asked, and hidden where
-// the frame does not show its cell or shows a list
+// The cursor is where the program left it, shown and shaped as it asked, and
+// hidden where the frame does not show its cell or shows a list
 func TestTheCursorIsWhereTheProgramLeftIt(t *testing.T) {
 	s := screen(5, "", "", "")
-	s.State.CursorX, s.State.CursorY, s.State.Modes = 2, 1, core.ModeCursorVisible
+	s.State.CursorX, s.State.CursorY, s.State.Cursor = 2, 1, uint8(terminal.CursorBar)
 	for _, c := range []struct {
 		name  string
 		w, h  int
@@ -98,10 +98,10 @@ func TestTheCursorIsWhereTheProgramLeftIt(t *testing.T) {
 		list  *List
 		want  terminal.Cursor
 	}{
-		{"shown", 10, 5, core.ModeCursorVisible, nil, terminal.Cursor{X: 2, Y: 1, Visible: true}},
+		{"shown", 10, 5, core.ModeCursorVisible, nil, terminal.Cursor{X: 2, Y: 1, Visible: true, Shape: terminal.CursorBar}},
 		{"hidden by the program", 10, 5, 0, nil, terminal.Cursor{}},
-		{"past the columns drawn", 2, 5, core.ModeCursorVisible, nil, terminal.Cursor{X: 2, Y: 1}},
-		{"past the rows drawn", 10, 2, core.ModeCursorVisible, nil, terminal.Cursor{X: 2, Y: 1}},
+		{"past the columns drawn", 2, 5, core.ModeCursorVisible, nil, terminal.Cursor{X: 2, Y: 1, Shape: terminal.CursorBar}},
+		{"past the rows drawn", 10, 2, core.ModeCursorVisible, nil, terminal.Cursor{X: 2, Y: 1, Shape: terminal.CursorBar}},
 		{"under a list", 10, 5, core.ModeCursorVisible, &List{}, terminal.Cursor{}},
 	} {
 		var v View

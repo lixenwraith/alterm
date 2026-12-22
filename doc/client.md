@@ -27,6 +27,15 @@ lays out its frames and `config` reads its settings.
 - `view` keeps the frame and copies into it the rows an update marks alone; a
   scroll, another session shown, a new size or a list draws it whole. The strip
   is drawn only when what it shows changes.
+- What a terminal has beside a frame's cells is the shown session's too, by the
+  `Terminal`'s own calls in both front ends; a terminal's own title and shape are
+  given back by its `Fini`. The cursor goes ahead of the frame, which ends at it
+  inside its own update: its place, and its shape (`State.Cursor`) where it
+  changed. The title and the bell go behind it: a frame waits while the terminal
+  has output to write, 4.4 ms with a title ahead of it for 0.06 behind.
+- The terminal is rung for the shown session's bell, then not again for 200 ms: a
+  program can ring without end. One that sets titles without end has one a frame,
+  so a terminal that reads nothing is owed no more.
 - The terminal reports the pointer only while the shown program's modes ask,
   so its own selection and wheel work otherwise. Pastes arrive whole.
 
@@ -81,8 +90,12 @@ lays out its frames and `config` reads its settings.
 - Its text is taken as it is made, once the lines it spans are kept: a row that
   wraps joins the next, the erased cells after a row's last rune are cut, and a
   line feed ends each other row but the last.
-- `Desktop` is the window's `Copy`, `Paste` and `SetTitle`, which the window's
-  terminal carries for the client to find; nested there is none.
+- A copy is the `Terminal`'s own in both front ends, 512 KiB at most: terminal
+  sends a terminal nothing of a longer one and says nothing of it, so the client
+  keeps the bound, and the strip says so.
+- `Desktop` is what a window has beside its terminal, a paste from a selection,
+  which the window's terminal carries for the client to find; nested there is
+  none, and the outer terminal pastes.
 
 ## Measured
 
@@ -136,3 +149,41 @@ the first as the control: a key to the screen 1.02 ms before, 1.04 after, the
 control 1.04, twelve rounds, on an outer terminal with no key protocol. A
 one-row frame takes 336 ns for 329 on as many instructions, 2874 for 2881;
 the other frames but a selection's, 483 ns for 476, are within noise.
+
+The cursor in its frame, with the title, the bell and a copy nested, against the
+build before them: `bench`'s rows, the two builds and a copy of the first in turn
+eight rounds, two of them idle, pinned; medians, in which benchstat finds no
+change (p ≥ 0.1):
+
+```
+                               before     after   control
+plain, MB/s in                   70.9      73.8      76.1
+       frames/s                   207       205       205
+styled, MB/s in                  64.9      65.4      66.0
+       frames/s                   154       158       156
+scroll, MB/s in                  12.7      13.0      12.8
+       frames/s                  66.6      63.4      64.3
+frames, MB/s in                  85.2      89.0      87.1
+       frames/s                  68.4      64.9      65.9
+a key to the screen, ms          1.37      1.38      1.37
+idle, wakeups/s                     0         0         0
+```
+
+- `BenchmarkFrame`, twenty-four rounds: every row within 1.1 % of the build
+  before, the control within 1.7, and no allocation.
+- The frames that moved the cursor outside their own update, of those a terminal
+  that takes every byte at once was sent. The rest that do came within 1 ms of
+  the frame before ([todo.md](todo.md)):
+
+```
+                               before     after
+typing, a key every 25 ms    61 of 61   1 of 61
+ls -la of a long directory     8 of 8   6 of 10
+a dot a write, 3000 of them  45 of 45  19 of 20
+```
+
+- A cursor that blinks wakes the window's client: 2.5 ms of CPU a second, a 400th
+  of a core, for the 15 s after it last moved, then nothing. A steady one adds
+  nothing to the window's own 2.0. Nested, the terminal blinks it: a program
+  asking for one cost the client 1.0 ms once, as printing a character in its
+  place did, and neither woke it after.

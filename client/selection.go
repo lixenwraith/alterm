@@ -8,23 +8,12 @@ import (
 	"github.com/lixenwraith/terminal"
 )
 
-// Desktop is what a window has beside its terminal: the system's selections,
-// which a copy hands text to and a paste reads, and its title. A client finds it
-// on the terminal open gives; nested, there is none.
+// Desktop is what a window has beside its terminal: a paste of what the system
+// keeps in sel, posted as the terminal's EventPaste. A client finds it on the
+// terminal open gives; nested, there is none.
 type Desktop interface {
-	Copy(b Board, text string)
-	Paste(b Board) // its text posted as the terminal's EventPaste
-	SetTitle(title string)
+	Paste(sel terminal.Selection)
 }
-
-// Board is what the system keeps for a copy and a paste: the clipboard, or the
-// primary selection, the text last selected, which a middle press pastes
-type Board uint8
-
-const (
-	Clipboard Board = iota
-	Primary
-)
 
 // The pointer alterm takes: how soon a press after another at its cell counts
 // as a double or a triple, the lines a wheel's step scrolls, and how often a
@@ -86,7 +75,7 @@ func (c *client) point(s *session, ev terminal.Event) {
 	case press && ev.MouseBtn == terminal.MouseBtnLeft:
 		c.begin(s, ev.MouseX, ev.MouseY)
 	case press && ev.MouseBtn == terminal.MouseBtnMiddle && c.desktop != nil:
-		c.desktop.Paste(Primary)
+		c.desktop.Paste(terminal.SelectionPrimary)
 	case ev.MouseAction == terminal.MouseActionDrag && c.sel != nil && c.sel.making:
 		c.sel.at = [2]int{ev.MouseX, ev.MouseY}
 		c.extend(s)
@@ -171,52 +160,45 @@ func (c *client) take(s *session) {
 		return
 	}
 	sel.taking, sel.text = false, view.Text(&s.screen, sel.cells)
-	if c.desktop != nil {
-		c.desktop.Copy(Primary, sel.text)
-		if sel.clip {
-			c.desktop.Copy(Clipboard, sel.text)
-		}
+	c.copy(terminal.SelectionPrimary, sel.text)
+	if sel.clip {
+		c.copy(terminal.SelectionClipboard, sel.text)
 	}
 	c.trim(s)
 }
 
-// noBoard is said where a copy or a paste is asked for nested
-const noBoard = "no clipboard nested"
+// What the strip says of a paste asked for nested, and of a copy too long
+const (
+	noPaste = "in a terminal, paste with its own keys"
+	tooLong = "not copied: over 512 KiB"
+)
 
 // copied hands the selection's text to the clipboard, once it is taken
 func (c *client) copied() {
 	switch sel := c.sel; {
-	case c.desktop == nil:
-		c.message, c.owed = noBoard, true
 	case sel == nil || !sel.some:
 	case sel.making || sel.taking:
 		sel.clip = true
 	default:
-		c.desktop.Copy(Clipboard, sel.text)
+		c.copy(terminal.SelectionClipboard, sel.text)
 	}
 }
 
-// pasted has b's text pasted to the program shown, as a paste that arrives
-func (c *client) pasted(b Board) {
-	if c.desktop == nil {
-		c.message, c.owed = noBoard, true
+// copy hands text to sel, one way in both front ends: a text past copyBytes,
+// which no terminal is sent, is not copied, and the strip says so
+func (c *client) copy(sel terminal.Selection, text string) {
+	if len(text) > copyBytes {
+		c.message, c.owed = tooLong, true
 		return
 	}
-	c.desktop.Paste(b)
+	c.term.Copy(sel, text)
 }
 
-// entitle names the window for the session shown: the title its program set,
-// or alterm where it set none
-func (c *client) entitle() {
+// pasted has sel's text pasted to the program shown, as a paste that arrives
+func (c *client) pasted(sel terminal.Selection) {
 	if c.desktop == nil {
+		c.message, c.owed = noPaste, true
 		return
 	}
-	title := "alterm"
-	if s := c.shown(); s != nil && s.title != "" {
-		title = s.title
-	}
-	if title != c.named {
-		c.named = title
-		c.desktop.SetTitle(title)
-	}
+	c.desktop.Paste(sel)
 }

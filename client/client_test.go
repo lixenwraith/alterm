@@ -2,6 +2,7 @@ package client
 
 import (
 	"bytes"
+	"encoding/base64"
 	"fmt"
 	"io"
 	"net"
@@ -13,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/lixenwraith/alterm/config"
@@ -34,8 +36,9 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// fake is a terminal of the test's own: it keeps the frames flushed, holds
-// them while waits is set and passes on the events a test posts
+// fake is a terminal of the test's own: it keeps the frames flushed and what it
+// is told beside them, holds them while waits is set and passes on the events a
+// test posts
 type fake struct {
 	mu      sync.Mutex
 	w, h    int
@@ -43,17 +46,25 @@ type fake struct {
 	keep    bool // each frame flushed is kept
 	frames  [][]terminal.Cell
 	cursor  terminal.Cursor
+	placed  terminal.Cursor // the cursor as the last frame was flushed
+	shapes  []terminal.CursorShape
+	titles  []string
+	copied  chan string // each copy, its selection and its text, until it is full
+	rung    []time.Time
 	mouse   terminal.MouseMode
 	reports []string // each key report asked, and its sources
 	calls   []string // init, fini, and what was called after fini
-	wrong   []string // frames past the terminal's size, cursors off it
+	flushes int      // the frames flushed, and those as Waits was asked last
+	asked   int
+	wrong   []string // frames past the terminal's size, cursors off it, what a frame waits for
 	events  chan terminal.Event
 	ended   chan struct{}
 	drawn   chan struct{}
 }
 
 func newFake(w, h int) *fake {
-	return &fake{w: w, h: h, keep: true, events: make(chan terminal.Event, 64), ended: make(chan struct{}), drawn: make(chan struct{}, 1)}
+	return &fake{w: w, h: h, keep: true, copied: make(chan string, 16), events: make(chan terminal.Event, 64),
+		ended: make(chan struct{}), drawn: make(chan struct{}, 1)}
 }
 
 func (f *fake) open() (terminal.Terminal, error) { return f, nil }
@@ -61,6 +72,14 @@ func (f *fake) open() (terminal.Terminal, error) { return f, nil }
 func (f *fake) call(name string) {
 	if len(f.calls) > 0 && f.calls[len(f.calls)-1] == "fini" || name == "init" || name == "fini" {
 		f.calls = append(f.calls, name)
+	}
+}
+
+// behind notes a call that queues output, which a terminal holds a frame for:
+// one goes behind the frame it comes with
+func (f *fake) behind(name string) {
+	if f.call(name); f.flushes == f.asked {
+		f.wrong = append(f.wrong, "a "+name+" ahead of its frame")
 	}
 }
 
@@ -87,7 +106,8 @@ func (f *fake) Flush(cells []terminal.Cell, w, h int) {
 	if w != f.w || h != f.h || len(cells) != w*h {
 		f.wrong = append(f.wrong, fmt.Sprintf("a frame %dx%d of %d cells on %dx%d", w, h, len(cells), f.w, f.h))
 	}
-	if f.keep {
+	f.flushes++
+	if f.placed = f.cursor; f.keep {
 		f.frames = append(f.frames, slices.Clone(cells))
 	}
 	select {
@@ -125,6 +145,7 @@ func (f *fake) PollEvent() terminal.Event {
 func (f *fake) Waits() bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.asked = f.flushes
 	return f.waits
 }
 
@@ -138,6 +159,37 @@ func (f *fake) SetCursorVisible(v bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.cursor.Visible = v
+}
+
+func (f *fake) SetCursorShape(s terminal.CursorShape) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.call("shape")
+	f.cursor.Shape, f.shapes = s, append(f.shapes, s)
+}
+
+func (f *fake) SetTitle(title string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.behind("title")
+	f.titles = append(f.titles, title)
+}
+
+func (f *fake) Copy(sel terminal.Selection, text string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.call("copy")
+	select {
+	case f.copied <- fmt.Sprintf("%d %s", sel, text):
+	default:
+	}
+}
+
+func (f *fake) Bell() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.behind("bell")
+	f.rung = append(f.rung, time.Now())
 }
 
 // SetKeyReport grants what is asked, answering as a terminal does
@@ -313,7 +365,7 @@ func runningOn(t *testing.T, term *fake, open func() (terminal.Terminal, error),
 }
 
 // Each update is applied and acknowledged in order, the ack once the frame
-// that shows it is flushed
+// that shows it is flushed, its cursor placed ahead of it
 func TestUpdatesAreAppliedAndAcknowledgedInOrder(t *testing.T) {
 	const cols, rows = 6, 3
 	term := newFake(cols, rows+1)
@@ -323,13 +375,20 @@ func TestUpdatesAreAppliedAndAcknowledgedInOrder(t *testing.T) {
 		for seq := uint32(1); seq < 40; seq++ {
 			y := int(seq) % rows
 			screen[y*cols+int(seq)%cols] = core.Cell{Rune: rune('a' + seq%26), Fg: color.RGB{R: uint8(seq)}}
-			u := update(1, seq, cols, rows, screen, 0)
+			cursor := terminal.Cursor{X: int(seq) % cols, Y: y, Visible: true, Shape: terminal.CursorShape(seq % 7)}
+			u := update(1, seq, cols, rows, screen, core.ModeCursorVisible)
 			u.Dirty = []uint64{1 << y}
+			u.State.CursorX, u.State.CursorY, u.State.Cursor = int32(cursor.X), int32(cursor.Y), uint8(cursor.Shape)
 			s.send(u)
 			s.expect(&wire.Ack{Session: 1, Seq: seq})
 			if frame, n := term.last(); len(frame) < cols*rows || !slices.Equal(frame[:cols*rows], screen) {
 				t.Errorf("update %d acknowledged with frame %d not showing it", seq, n)
 			}
+			term.mu.Lock()
+			if term.placed != cursor {
+				t.Errorf("update %d's frame was flushed with the cursor %+v, want %+v", seq, term.placed, cursor)
+			}
+			term.mu.Unlock()
 		}
 	})
 	running(t, term, played)
@@ -703,43 +762,26 @@ func BenchmarkFrame(b *testing.B) {
 }
 
 // desk is a window of the test's own: the fake terminal with the system's
-// selections, a paste of one posted as the window posts it, and the titles set
+// selections, a paste of one posted as the window posts it
 type desk struct {
 	*fake
 	boards [2]string
-	copied chan string // each copy, its board and its text
-	titles []string
 }
 
-func newDesk(w, h int) *desk { return &desk{fake: newFake(w, h), copied: make(chan string, 16)} }
+func newDesk(w, h int) *desk { return &desk{fake: newFake(w, h)} }
 
 func (d *desk) open() (terminal.Terminal, error) { return d, nil }
 
-func (d *desk) Copy(b Board, text string) {
-	d.mu.Lock()
-	d.boards[b] = text
-	d.mu.Unlock()
-	d.copied <- fmt.Sprintf("%d %s", b, text)
+func (d *desk) Paste(sel terminal.Selection) {
+	d.events <- terminal.Event{Type: terminal.EventPaste, Text: d.boards[sel]}
 }
 
-func (d *desk) Paste(b Board) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	d.events <- terminal.Event{Type: terminal.EventPaste, Text: d.boards[b]}
-}
-
-func (d *desk) SetTitle(title string) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	d.titles = append(d.titles, title)
-}
-
-// awaitCopy waits for the next copy, which must be text to b
-func (d *desk) awaitCopy(t *testing.T, b Board, text string) {
+// awaitCopy waits for the next copy, which must be text to sel
+func (f *fake) awaitCopy(t *testing.T, sel terminal.Selection, text string) {
 	t.Helper()
 	select {
-	case got := <-d.copied:
-		if want := fmt.Sprintf("%d %s", b, text); got != want {
+	case got := <-f.copied:
+		if want := fmt.Sprintf("%d %s", sel, text); got != want {
 			t.Errorf("copied %q, want %q", got, want)
 		}
 	case <-time.After(5 * time.Second):
@@ -1015,23 +1057,23 @@ func TestThePointerSelectsForThePrimarySelection(t *testing.T) {
 		s.send(u)
 		s.expect(&wire.Ack{Session: 1, Seq: 1})
 		post(left(0, 1, terminal.MouseActionPress), left(4, 1, terminal.MouseActionDrag), left(4, 1, terminal.MouseActionRelease))
-		d.awaitCopy(t, Primary, "hello")
+		d.awaitCopy(t, terminal.SelectionPrimary, "hello")
 		post(chord('c', terminal.ModCtrl|terminal.ModShift))
-		d.awaitCopy(t, Clipboard, "hello")
+		d.awaitCopy(t, terminal.SelectionClipboard, "hello")
 		clicks(8, 1, 2)
-		d.awaitCopy(t, Primary, "world")
+		d.awaitCopy(t, terminal.SelectionPrimary, "world")
 		clicks(1, 1, 3)
-		d.awaitCopy(t, Primary, "hello")
-		d.awaitCopy(t, Primary, "hello world")
+		d.awaitCopy(t, terminal.SelectionPrimary, "hello")
+		d.awaitCopy(t, terminal.SelectionPrimary, "hello world")
 		post(left(4, 1, terminal.MouseActionPress), left(0, 0, terminal.MouseActionDrag))
 		h := &wire.History{Session: 1, Row: -2, N: 2}
 		s.expect(h)
 		s.send(&wire.Rows{Session: 1, Row: -2, Cols: cols, Lines: 2, Cells: text(cols, "h0", "h1")})
 		d.shows(t, "h0", "h1", "a b")
 		post(left(0, 0, terminal.MouseActionRelease))
-		d.awaitCopy(t, Primary, "h0\nh1\na b\nhello")
+		d.awaitCopy(t, terminal.SelectionPrimary, "h0\nh1\na b\nhello")
 		post(prefix, keyOf(terminal.KeyRune, 'y'))
-		d.awaitCopy(t, Clipboard, "h0\nh1\na b\nhello")
+		d.awaitCopy(t, terminal.SelectionClipboard, "h0\nh1\na b\nhello")
 	})
 	runningOn(t, d.fake, d.open, config.Default(), played)
 }
@@ -1081,7 +1123,7 @@ func TestThePasteCommandsPasteTheWindowsSelections(t *testing.T) {
 	}
 	t.Run("in the window", func(t *testing.T) {
 		d := newDesk(30, 3)
-		d.boards = [2]string{Clipboard: "clipped", Primary: "selected"}
+		d.boards = [2]string{terminal.SelectionClipboard: "clipped", terminal.SelectionPrimary: "selected"}
 		played := listen(t, func(s *script) {
 			s.start(1, 30, 2, make([]core.Cell, 60))
 			d.events <- prefix
@@ -1096,47 +1138,143 @@ func TestThePasteCommandsPasteTheWindowsSelections(t *testing.T) {
 		runningOn(t, d.fake, d.open, config.Default(), played)
 	})
 	t.Run("nested", func(t *testing.T) {
-		term := newFake(30, 3)
+		term := newFake(50, 3)
 		played := listen(t, func(s *script) {
-			s.start(1, 30, 2, make([]core.Cell, 60))
+			s.start(1, 50, 2, make([]core.Cell, 100))
 			term.events <- prefix
 			term.events <- keyOf(terminal.KeyRune, ']')
-			term.await(t, noBoard)
+			term.await(t, noPaste)
 		})
 		running(t, term, played)
 	})
 }
 
-// The window's title is the title the shown session's program set, and
-// alterm's where it set none
-func TestTheWindowsTitleIsTheShownSessions(t *testing.T) {
-	d := newDesk(30, 3)
+// The terminal has the title and the cursor's shape that the shown session's
+// program set, alterm's title and its own shape where it set none
+func TestTheTerminalHasTheShownSessionsTitleAndCursor(t *testing.T) {
+	term := newFake(30, 3)
 	dir, _ := os.Getwd()
+	cells := make([]core.Cell, 60)
+	shaped := func(id, seq uint32, shape terminal.CursorShape) *wire.Update {
+		u := update(id, seq, 30, 2, cells, core.ModeCursorVisible)
+		u.State.Cursor = uint8(shape)
+		return u
+	}
 	played := listen(t, func(s *script) {
-		s.start(1, 30, 2, make([]core.Cell, 60))
-		s.send(&wire.Title{Session: 1, Text: "one"})
-		d.events <- prefix
-		d.events <- keyOf(terminal.KeyRune, 'c')
-		s.awaits(&wire.Attach{Cols: 30, Rows: 2, Dir: dir})
-		s.send(&wire.Attached{Session: 2, Cols: 30, Rows: 2}, update(2, 0, 30, 2, make([]core.Cell, 60), 0), &wire.Title{Session: 2, Text: "two"})
-		titled := func(want ...string) {
+		s.start(1, 30, 2, cells)
+		has := func(shapes []terminal.CursorShape, titles ...string) {
+			t.Helper()
 			for range 5000 {
-				d.mu.Lock()
-				got := slices.Clone(d.titles)
-				d.mu.Unlock()
-				if slices.Equal(got, want) {
+				term.mu.Lock()
+				same := slices.Equal(term.shapes, shapes) && slices.Equal(term.titles, titles)
+				term.mu.Unlock()
+				if same {
 					return
 				}
 				time.Sleep(time.Millisecond)
 			}
-			d.mu.Lock()
-			defer d.mu.Unlock()
-			t.Errorf("the window was titled %q, want %q", d.titles, want)
+			term.mu.Lock()
+			defer term.mu.Unlock()
+			t.Errorf("the terminal was given the shapes %v and the titles %q, want %v and %q", term.shapes, term.titles, shapes, titles)
 		}
-		titled("alterm", "one", "alterm", "two")
-		d.events <- prefix
-		d.events <- keyOf(terminal.KeyRune, 'p')
-		titled("alterm", "one", "alterm", "two", "one")
+		const own, bar, line = terminal.CursorDefault, terminal.CursorBar, terminal.CursorUnderlineBlink
+		s.send(shaped(1, 1, bar), &wire.Title{Session: 1, Text: "one"})
+		has([]terminal.CursorShape{bar}, "alterm", "one")
+		term.events <- prefix
+		term.events <- keyOf(terminal.KeyRune, 'c')
+		s.awaits(&wire.Attach{Cols: 30, Rows: 2, Dir: dir})
+		s.send(&wire.Attached{Session: 2, Cols: 30, Rows: 2}, shaped(2, 0, own))
+		has([]terminal.CursorShape{bar, own}, "alterm", "one", "alterm")
+		s.send(shaped(1, 2, line), &wire.Title{Session: 1, Text: "still one"}, &wire.Title{Session: 2, Text: "two"})
+		has([]terminal.CursorShape{bar, own}, "alterm", "one", "alterm", "two")
+		term.events <- prefix
+		term.events <- keyOf(terminal.KeyRune, 'p')
+		has([]terminal.CursorShape{bar, own, line}, "alterm", "one", "alterm", "two", "still one")
+		term.mu.Lock()
+		defer term.mu.Unlock()
+		if len(term.wrong) > 0 {
+			t.Errorf("the terminal was given %q", term.wrong)
+		}
 	})
-	runningOn(t, d.fake, d.open, config.Default(), played)
+	running(t, term, played)
+}
+
+// A bell in the shown session rings the terminal, no sooner than bellEvery after
+// its last however often its program rings; one in another marks its tab and
+// rings nothing, nor does one from before a session was attached
+func TestABellRingsTheTerminalNoMoreOftenThanItsBound(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		term := newFake(12, 3)
+		c := newClient(term, io.Discard, config.Default())
+		rings := func(id, bells uint32) {
+			u := update(id, bells, 12, 2, make([]core.Cell, 24), 0)
+			u.State.Bells = bells
+			m, err := (&reader{src: bytes.NewReader(nil), buf: wire.Append(nil, u)}).next()
+			if err != nil || c.handle(m) != nil {
+				t.Fatalf("a bell of session %d was not taken: %v", id, err)
+			}
+			c.draw()
+		}
+		for id := range uint32(2) {
+			c.handle(&wire.Attached{Session: id + 1, Cols: 12, Rows: 2})
+			rings(id+1, 7)
+		}
+		rings(1, 8)
+		if len(term.rung) != 0 {
+			t.Errorf("rung %d times for bells of before and of another session", len(term.rung))
+		}
+		term.shows(t, "", "", " 1!  2")
+		const bells = 1000
+		for n := range uint32(bells) {
+			rings(2, 8+n)
+			time.Sleep(time.Millisecond)
+		}
+		time.Sleep(bellEvery)
+		rings(2, 7+bells) // no more bells: a frame alone
+		if want := int(bells * time.Millisecond / bellEvery); len(term.rung) != want {
+			t.Errorf("rung %d times for a bell a millisecond over a second, want %d", len(term.rung), want)
+		}
+		for i := 1; i < len(term.rung); i++ {
+			if gap := term.rung[i].Sub(term.rung[i-1]); gap < bellEvery {
+				t.Errorf("ring %d came %v after the one before", i, gap)
+			}
+		}
+		if len(term.wrong) > 0 {
+			t.Errorf("the terminal was given %q", term.wrong)
+		}
+	})
+}
+
+// sink is the backend of a terminal that keeps what it is written
+type sink struct{ out bytes.Buffer }
+
+func (s *sink) Init() error                        { return nil }
+func (s *sink) Fini()                              {}
+func (s *sink) Size() (int, int)                   { return 40, 3 }
+func (s *sink) SetResizeHandler(func(int, int))    {}
+func (s *sink) Read(time.Duration) ([]byte, error) { return nil, io.EOF }
+func (s *sink) Wake()                              {}
+func (s *sink) Write(p []byte) error               { s.out.Write(p); return nil }
+
+// The strip says so of a copy no terminal is sent, and of no other: the client's
+// bound is terminal's own
+func TestACopyNoTerminalIsSentSaysSo(t *testing.T) {
+	out := &sink{}
+	term := terminal.NewWithBackend(out, terminal.ColorModeTrueColor)
+	if err := term.Init(); err != nil {
+		t.Fatal(err)
+	}
+	c := newClient(term, io.Discard, config.Default())
+	most := strings.Repeat("a", copyBytes)
+	if c.copy(terminal.SelectionClipboard, most); c.message != "" {
+		t.Errorf("a copy of %d bytes: the strip says %q", len(most), c.message)
+	}
+	if c.copy(terminal.SelectionClipboard, most+"b"); c.message != tooLong || !c.owed {
+		t.Errorf("a copy of %d bytes: the strip says %q", len(most)+1, c.message)
+	}
+	term.Copy(terminal.SelectionClipboard, most+"b")
+	term.Fini()
+	if sent := out.out.String(); strings.Count(sent, "]52;") != 1 || !strings.Contains(sent, "]52;c;"+base64.StdEncoding.EncodeToString([]byte(most))) {
+		t.Errorf("the terminal was sent %d copies, not the one of %d bytes alone", strings.Count(sent, "]52;"), len(most))
+	}
 }

@@ -34,14 +34,17 @@ type Ask struct {
 }
 
 // The bounds a client keeps to: the server's answers as it starts, a write the
-// server must take, a frame tried again while the terminal would hold it, a
-// paste's part, a title, a screen's cells (what one update can hold)
+// server must take, a frame tried again while the terminal would hold it, the
+// terminal's bell from one ring to the next, a paste's part, a title, a copy
+// (the most terminal sends a terminal), a screen's cells (what one update can hold)
 const (
 	answerWait = 5 * time.Second
 	writeWait  = 10 * time.Second
 	retryAfter = 4 * time.Millisecond
+	bellEvery  = 200 * time.Millisecond
 	pasteBytes = 1 << 20
 	titleBytes = 256
+	copyBytes  = 512 << 10
 	maxCells   = wire.MaxFrame / int(unsafe.Sizeof(core.Cell{}))
 )
 
@@ -120,13 +123,18 @@ type client struct {
 	done    bool     // the last session shown ended or was left, or the screen closed
 	acked   wire.Ack // the ack put last, kept so putting one allocates nothing
 
-	// The pointer: the window's selections and title, none nested; whether
-	// alterm takes the pointer, in the window or nested as the settings ask; the
-	// cells selected, whose a button held is, the last press and a drag held at
-	// an edge
+	// What the terminal has beside a frame's cells, as given it last: its cursor's
+	// shape, its title and its bell; rang is the shown session's since the last frame
+	shape terminal.CursorShape
+	named string
+	rung  time.Time
+	rang  bool
+
+	// The pointer: the window's paste, none nested; whether alterm takes the
+	// pointer, in the window or nested as the settings ask; the cells selected,
+	// whose a button held is, the last press and a drag held at an edge
 	desktop  Desktop
 	pointing bool
-	named    string // the window's title, as set last
 	sel      *selection
 	grab     int
 	pressed  press
@@ -248,10 +256,11 @@ func gone(err error) error {
 	return fmt.Errorf("the server's connection failed: %w", err)
 }
 
-// draw flushes the frame owed where the terminal takes it at once, then
-// acknowledges every update it shows; while the terminal would hold it, or the
+// draw flushes the frame owed where the terminal takes it at once, its cursor
+// ahead of it and a title or a bell, which a frame waits for, behind it; then it
+// acknowledges every update it shows. While the terminal would hold it, or the
 // history rows it shows are on their way, it is tried again shortly, and the
-// server gathers what changes meanwhile
+// server gathers what changes meanwhile.
 func (c *client) draw() {
 	if !c.owed {
 		return
@@ -280,11 +289,17 @@ func (c *client) draw() {
 		f.List = &c.list.view
 	}
 	cursor := c.view.Draw(f)
-	c.term.Flush(c.view.Cells, c.view.W, c.view.H)
 	if cursor.Visible {
+		if cursor.Shape != c.shape {
+			c.shape = cursor.Shape
+			c.term.SetCursorShape(cursor.Shape)
+		}
 		c.term.MoveCursor(cursor.X, cursor.Y)
 	}
 	c.term.SetCursorVisible(cursor.Visible)
+	c.term.Flush(c.view.Cells, c.view.W, c.view.H)
+	c.entitle()
+	c.ring()
 	c.owed = false
 	for _, s := range c.sessions {
 		if s.owes {
@@ -351,8 +366,7 @@ func (c *client) show(i int) {
 }
 
 // reveal follows the session now shown: its focus, its bell mark cleared, the
-// pointer its program asks for, the window's title; a selection is the last
-// session's and goes
+// pointer its program asks for; a selection is the last session's and goes
 func (c *client) reveal() {
 	s := c.sessions[c.current]
 	if c.focused {
@@ -360,7 +374,32 @@ func (c *client) reveal() {
 	}
 	s.bell, c.owed, c.sel = false, true, nil
 	c.follow()
-	c.entitle()
+}
+
+// entitle names the terminal for the session shown: the title its program set,
+// or alterm where it set none
+func (c *client) entitle() {
+	title := "alterm"
+	if s := c.shown(); s != nil && s.title != "" {
+		title = s.title
+	}
+	if title != c.named {
+		c.named = title
+		c.term.SetTitle(title)
+	}
+}
+
+// ring rings the terminal where the shown session's program rang, but within
+// bellEvery of its last ring: a program can ring without end
+func (c *client) ring() {
+	if !c.rang {
+		return
+	}
+	c.rang = false
+	if now := time.Now(); now.Sub(c.rung) >= bellEvery {
+		c.rung = now
+		c.term.Bell()
+	}
 }
 
 // drop takes session i's tab away; with the last gone the client is done
@@ -464,9 +503,9 @@ func (c *client) attached(m wire.Message) error {
 	return nil
 }
 
-// update brings a session's screen up to date. The shown one's is owed a frame;
-// another's whose bell rang marks its tab; one that shows nothing new is
-// acknowledged at once.
+// update brings a session's screen up to date. The shown one's is owed a frame,
+// and its bell the terminal's; another's whose bell rang marks its tab; one that
+// shows nothing new is acknowledged at once.
 func (c *client) update(m wire.Message) error {
 	u := m.(*wire.Update)
 	i := c.find(u.Session)
@@ -500,7 +539,7 @@ func (c *client) update(m wire.Message) error {
 	switch {
 	case i == c.current:
 		c.view.Damage(u.Dirty, u.Scrolled)
-		c.owed = true
+		c.owed, c.rang = true, c.rang || rang
 		c.follow()
 	case rang && !s.bell:
 		s.bell, c.owed = true, true
@@ -521,7 +560,6 @@ func (c *client) titled(m wire.Message) error {
 			text = strings.Clone(text[:n])
 		}
 		c.sessions[i].title, c.owed = text, true
-		c.entitle()
 	}
 	return nil
 }
@@ -614,8 +652,8 @@ var commands = [config.Commands]struct {
 	config.CommandTop:          {func(c *client, s *session) { c.scroll(s, held(s)) }, true},
 	config.CommandLive:         {func(c *client, s *session) { c.scroll(s, -s.screen.Back) }, true},
 	config.CommandCopy:         {run: func(c *client, _ *session) { c.copied() }},
-	config.CommandPaste:        {run: func(c *client, _ *session) { c.pasted(Clipboard) }},
-	config.CommandPastePrimary: {run: func(c *client, _ *session) { c.pasted(Primary) }},
+	config.CommandPaste:        {run: func(c *client, _ *session) { c.pasted(terminal.SelectionClipboard) }},
+	config.CommandPastePrimary: {run: func(c *client, _ *session) { c.pasted(terminal.SelectionPrimary) }},
 }
 
 // step shows the session d tabs on, around the strip's ends
