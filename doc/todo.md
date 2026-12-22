@@ -124,19 +124,9 @@ a `Fetch` for what the last update counted is refused: 19 times in 60 where the
 program set a selection and ended at once. Closes with an ended session answering
 its clients until each is sent its `Exited`.
 
-## A view scrolled back goes to history's oldest line on a new width
-
-- Priority: P2
-- Affected files: `client/`
-
-A resize that changes the width numbers every row anew, `Lines` growing past
-every number before, and a view scrolled back moves back by that growth, to
-the oldest line held. Closes with the view kept as far from the screen's top
-across a change of width as it was.
-
 ## A screen made taller alone brings no line back from history
 
-- Priority: P2, after the item above
+- Priority: P2
 - Affected files: `core/vt/`, `core/coretest/`, `doc/core.md`
 
 A window made shorter and taller again by its edge leaves the prompt where it

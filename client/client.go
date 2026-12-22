@@ -548,7 +548,7 @@ func (c *client) update(m wire.Message) error {
 	if n := u.State.Copies; n != s.copies && (!s.applied || !c.cfg.ProgramCopy) {
 		s.copies, s.copied = n, [core.Selections]uint32{n, n} // the terminal is given none of them
 	}
-	cols, modes, lines := s.screen.State.Cols, s.screen.State.Modes, s.screen.State.Lines
+	cols, rows, modes, lines := s.screen.State.Cols, s.screen.State.Rows, s.screen.State.Modes, s.screen.State.Lines
 	s.screen.State, s.seq, s.owes, s.applied = u.State, u.Seq, true, true
 	if len(s.screen.Wraps) != len(u.Wraps) {
 		s.screen.Wraps = make([]uint64, len(u.Wraps))
@@ -557,7 +557,7 @@ func (c *client) update(m wire.Message) error {
 		s.screen.Wraps[i] = w
 	}
 	if s.screen.Back > 0 || c.sel != nil || len(s.screen.History.Rows) > 0 {
-		c.arrived(s, cols, modes, lines, u.Dirty)
+		c.arrived(s, cols, rows, modes, lines, u.Dirty)
 	}
 	switch {
 	case i == c.current:

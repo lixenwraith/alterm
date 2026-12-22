@@ -75,8 +75,9 @@ lays out its frames and `config` reads its settings.
   changes or an answer brings lines. A frame that shows rows on their way waits
   for them, 50 ms at most, so a scroll draws no blank rows.
 - Scrolled back, a view holds its place as `State.Lines` moves, never past the
-  oldest line held. A new width lets the rows kept go, and the alternate
-  screen, whose program draws every row, takes the view live.
+  oldest line held. A resize that numbers the lines anew, as a new width does, lets
+  the rows kept and a selection go, and leaves the view as many rows from the
+  screen's top. The alternate screen, whose program draws every row, takes it live.
 
 ## The pointer and a selection
 

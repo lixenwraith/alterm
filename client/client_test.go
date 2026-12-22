@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -1046,6 +1047,87 @@ func TestAViewScrolledBackHoldsItsPlace(t *testing.T) {
 		term.shows(t, "line 24", "line 25", "line 26", " 1    21/21")
 	})
 	running(t, term, played)
+}
+
+// resize makes the terminal w by h
+func (f *fake) resize(w, h int) {
+	f.mu.Lock()
+	f.w, f.h = w, h
+	f.mu.Unlock()
+	f.events <- terminal.Event{Type: terminal.EventResize, Width: w, Height: h}
+}
+
+// Across a resize that numbers its lines anew, a new width or a screen made taller
+// by lines of history, a view scrolled back stays as many rows from the screen's
+// top, history above and below it, or at the oldest line held where fewer are, and
+// a selection being made goes; one that numbers none anew leaves the view its lines
+func TestAViewStaysAsFarFromTheScreenWhereItsLinesAreNumberedAnew(t *testing.T) {
+	cfg := config.Default()
+	cfg.Pointer = config.PointerAlterm
+	term := newFake(12, 4)
+	at := func(x, y int, action terminal.MouseAction) terminal.Event {
+		return pointer(x, y, terminal.MouseBtnLeft, action, 0)
+	}
+	played := listen(t, func(s *script) {
+		s.start(1, 12, 3, make([]core.Cell, 36))
+		var now atomic.Pointer[numbered]
+		go func() { // answers each History until the play ends
+			s.conn.SetReadDeadline(time.Time{})
+			for m, err := s.r.next(); err == nil; m, err = s.r.next() {
+				if h, ok := m.(*wire.History); ok {
+					n := now.Load()
+					s.send(n.answer(h, n.lines))
+				}
+			}
+		}()
+		for i, c := range []struct {
+			resize string
+			numbered
+			back int
+		}{
+			{"none", numbered{12, 3, 20, 20}, 7},
+			{"a new width", numbered{14, 3, 53, 30}, 7},
+			{"a shorter screen, a line of it history's", numbered{14, 2, 54, 31}, 8},
+			{"a taller screen", numbered{14, 3, 54, 31}, 8},
+			{"a taller screen of history's lines", numbered{14, 5, 90, 29}, 8},
+			{"a new width that leaves less history", numbered{20, 5, 100, 6}, 6},
+		} {
+			now.Store(&c.numbered)
+			if i > 0 {
+				term.resize(c.cols, c.rows+1)
+			}
+			s.send(c.update(uint32(i+1), 0))
+			if i == 0 {
+				term.shows(t, c.line(20), c.line(21), c.line(22))
+				term.events <- prefix
+				for range c.back {
+					term.events <- keyOf(terminal.KeyUp, 0)
+				}
+			}
+			var rows []string
+			for y := range c.rows {
+				rows = append(rows, c.line(c.lines-c.back+y))
+			}
+			stands := fmt.Sprintf("%d/%d", c.back, c.held)
+			term.shows(t, append(rows, " 1"+strings.Repeat(" ", c.cols-3-len(stands))+stands)...)
+			if t.Failed() {
+				t.Errorf("after %s", c.resize)
+			}
+			if i == 0 {
+				term.events <- at(0, 0, terminal.MouseActionPress)
+				term.events <- at(5, 1, terminal.MouseActionDrag)
+			}
+		}
+		term.events <- at(5, 1, terminal.MouseActionRelease)
+		term.events <- keyOf(terminal.KeyEnd, 0)
+		term.shows(t, "line 100")
+		select {
+		case text := <-term.copied:
+			t.Errorf("the selection being made copied %q", text)
+		default:
+		}
+	})
+	runningOn(t, term, term.open, cfg, played)
 }
 
 // awaits reads the client's messages until one is want

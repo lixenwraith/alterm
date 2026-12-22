@@ -93,13 +93,12 @@ alterm kill <id>       end session id
 
 Each session shown is a tab on the strip at the foot: its number and the title
 its program set, the one shown lit, `!` where a bell rang in another, and `+` where
-its program and not you made the last copy to the clipboard or the primary
-selection, which a paste would then bring from it. The window,
-or the terminal alterm is nested in, takes the shown one's title and its
-cursor's shape and rings with its bell, five times a second at most; a terminal
-has its own title and shape back as the client ends. A client ends as its last
-tab goes; the sessions it left go on, and `alterm` shows them again from any
-terminal. The commands, after the prefix, `ctrl_b`:
+its program, and not you, made the last copy to the clipboard or the primary
+selection. The window, or the terminal alterm is nested in, takes the shown one's
+title and its cursor's shape and rings with its bell, five times a second at most;
+a terminal has its own title and shape back as the client ends. A client ends as
+its last tab goes; the sessions it left go on, and `alterm` shows them again from
+any terminal. The commands, after the prefix, `ctrl_b`:
 
 - `c` a new session, `n` the next and `p` the one before
 - `d` detach: the session shown goes on, its tab goes

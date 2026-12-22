@@ -47,18 +47,21 @@ func (c *client) scroll(s *session, n int) {
 	c.trim(s)
 }
 
-// arrived follows an update of s, which was cols wide with modes and lines
+// arrived follows an update of s, which was cols by rows with modes and lines
 // before it: scrolled back the view holds its place, never past the oldest line
-// held; a new width lets the history kept go; the alternate screen takes the
-// view live and drops the selection, as a change to a line it spans and that
-// line leaving history do. A live view with nothing kept or selected has none.
-func (c *client) arrived(s *session, cols int32, modes core.Mode, lines uint64, dirty []uint64) {
+// held; the alternate screen takes the view live and drops the selection, as a
+// change to a line it spans and that line leaving history do. A resize that numbers
+// the lines anew drops all kept by number, the view as far from the screen's top.
+func (c *client) arrived(s *session, cols, rows int32, modes core.Mode, lines uint64, dirty []uint64) {
 	st := s.screen.State
 	s.asked = false
-	if st.Cols != cols {
-		s.screen.History = view.History{}
-	}
 	shown := s == c.shown()
+	// So does a new width, and a new height that has the oldest held past the newest of before
+	if st.Cols != cols || st.Rows != rows && st.Lines-uint64(max(st.History, 0)) >= lines+uint64(rows) {
+		if lines, s.screen.History = st.Lines, (view.History{}); shown {
+			c.sel = nil
+		}
+	}
 	if (st.Modes^modes)&core.ModeAltScreen != 0 {
 		s.screen.Back = 0
 		if shown {
