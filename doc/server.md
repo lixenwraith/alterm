@@ -39,7 +39,11 @@ says.
 - A session takes the size of the client that typed last, whose key, paste or
   pointer reached the program: one that joins keeps it until it types.
 - Its program's end, by its exit or a `Kill`'s hang-up, is sent each client once
-  the rows it is owed are, as an `Exited` with the status a shell reports.
+  what it is owed is, as an `Exited` with the status a shell reports. The session
+  leaves the server's list at the end, and its core is kept by the clients attached
+  alone, which it answers: until each is sent its `Exited`, detaches or leaves, ten
+  seconds at most. A client's writer holds no session while it waits on the socket,
+  so one that reads nothing keeps none longer, and one with no client goes at once.
 
 ## Updates
 

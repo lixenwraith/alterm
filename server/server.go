@@ -146,7 +146,8 @@ func detach(ln *net.UnixListener, lock *os.File, settings string) error {
 // server is the sessions and the clients connected
 type server struct {
 	cfg   config.Config
-	uid   int // the user served: a peer of any other is refused
+	uid   int           // the user served: a peer of any other is refused
+	grace time.Duration // endGrace
 	ln    *net.UnixListener
 	start func(argv []string, dir string, cols, rows int) (program, error)
 
@@ -158,7 +159,7 @@ type server struct {
 }
 
 func newServer(cfg config.Config, ln *net.UnixListener) *server {
-	return &server{cfg: cfg, uid: os.Getuid(), ln: ln, start: startProgram,
+	return &server{cfg: cfg, uid: os.Getuid(), grace: endGrace, ln: ln, start: startProgram,
 		sessions: make(map[uint32]*session), conns: make(map[*conn]bool)}
 }
 
@@ -269,10 +270,34 @@ func (c *conn) wake() {
 	}
 }
 
-func (c *conn) view(id uint32) *view {
+// view is the client's place in session id and that session, nil where one that
+// ended was let go; nil both where it is not attached
+func (c *conn) view(id uint32) (*session, *view) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.views[id]
+	if v := c.views[id]; v != nil {
+		return v.ss, v
+	}
+	return nil, nil
+}
+
+// session is session id as the client may ask of it: the one it is attached to, which
+// it has past the program's end until it is sent that, or any the server lists
+func (c *conn) session(id uint32) *session {
+	if ss, _ := c.view(id); ss != nil {
+		return ss
+	}
+	return c.s.session(id)
+}
+
+// drop takes v, no view of the client's any longer, off its session
+func (c *conn) drop(v *view) {
+	c.mu.Lock()
+	ss := v.ss
+	c.mu.Unlock()
+	if ss != nil {
+		ss.drop(v)
+	}
 }
 
 // close ends the connection and takes it off every session it was attached to
@@ -284,7 +309,7 @@ func (c *conn) close() {
 	c.views = nil
 	c.mu.Unlock()
 	for _, v := range views {
-		v.ss.drop(v)
+		c.drop(v)
 	}
 }
 
@@ -364,7 +389,7 @@ func (c *conn) handle(kind wire.Type, payload []byte, hello *bool) bool {
 		delete(c.views, m.Session)
 		c.mu.Unlock()
 		if v != nil {
-			v.ss.drop(v)
+			c.drop(v)
 		}
 	case *wire.Kill:
 		if ss := c.s.session(m.Session); ss != nil {
@@ -373,19 +398,19 @@ func (c *conn) handle(kind wire.Type, payload []byte, hello *bool) bool {
 			c.refuse("no session %s to kill", m.Session)
 		}
 	case *wire.Resize:
-		if v := c.view(m.Session); v != nil {
-			v.ss.resize(v, m.Cols, m.Rows)
+		if ss, v := c.view(m.Session); ss != nil {
+			ss.resize(v, m.Cols, m.Rows)
 		}
 	case *wire.Input:
-		if v := c.view(m.Session); v != nil {
-			c.enc = v.ss.input(v, &m.Event, c.enc[:0])
+		if ss, v := c.view(m.Session); ss != nil {
+			c.enc = ss.input(v, &m.Event, c.enc[:0])
 		}
 	case *wire.Ack:
-		if v := c.view(m.Session); v != nil {
-			v.ss.ack(v, m.Seq)
+		if ss, v := c.view(m.Session); ss != nil {
+			ss.ack(v, m.Seq)
 		}
 	case *wire.History:
-		if ss := c.s.session(m.Session); ss != nil {
+		if ss := c.session(m.Session); ss != nil {
 			r := ss.history(m, c.cells, c.wraps, c.planes, c.extras)
 			c.send(r)
 			if c.cells, c.wraps, c.planes, c.extras = r.Cells, r.Wraps, r.Planes, r.Extras; cap(c.cells) > readSize {
@@ -395,14 +420,19 @@ func (c *conn) handle(kind wire.Type, payload []byte, hello *bool) bool {
 			c.refuse("no session %s", m.Session)
 		}
 	case *wire.Fetch:
-		if ss := c.s.session(m.Session); ss != nil {
-			var f *wire.Fetched
-			if f, c.data = ss.fetch(m, c.data); cap(c.data) > readSize {
-				c.data = nil
-			}
-			c.send(f)
-		} else {
+		ss := c.session(m.Session)
+		if ss == nil {
 			c.refuse("no session %s", m.Session)
+			break
+		}
+		var f *wire.Fetched
+		if f, c.data = ss.fetch(m, c.data); cap(c.data) > readSize {
+			c.data = nil
+		}
+		c.send(f)
+		// Looked for again: the send may have outlasted the session's grace
+		if ss, v := c.view(m.Session); ss != nil && m.Kind == wire.FetchSelection {
+			ss.answered(v)
 		}
 	case *wire.List:
 		c.send(c.s.list())
@@ -428,16 +458,21 @@ func (c *conn) attach(a *wire.Attach) {
 		c.refuse("no session %s", a.Session)
 		return
 	}
+	id := ss.id
+	v, cols, rows := ss.join(c, a.Cols, a.Rows, made)
+	if v == nil { // its program ended meanwhile
+		c.refuse("no session %s", id)
+		return
+	}
 	// The view is the session's, marked and counted, before the client hears of
 	// it, and its writer's after: its every row then follows the Attached
-	v, cols, rows := ss.join(c, a.Cols, a.Rows, made)
-	c.send(&wire.Attached{Session: ss.id, Cols: cols, Rows: rows})
+	c.send(&wire.Attached{Session: id, Cols: cols, Rows: rows})
 	c.mu.Lock()
-	old := c.views[ss.id]
-	c.views[ss.id] = v
+	old := c.views[id]
+	c.views[id] = v
 	c.mu.Unlock()
 	if old != nil {
-		ss.drop(old)
+		c.drop(old)
 	}
 	c.wake()
 }
@@ -459,9 +494,10 @@ func (s *server) list() *wire.Sessions {
 }
 
 // write sends the client what each session it is attached to owes it, each
-// time it is woken, one session's at a time
+// time it is woken, one session's at a time. It keeps their numbers alone: held
+// while the client reads nothing, a session that ended would outlast its grace.
 func (c *conn) write() {
-	var views []*view
+	var ids []uint32
 	for {
 		select {
 		case <-c.kick:
@@ -469,21 +505,13 @@ func (c *conn) write() {
 			return
 		}
 		c.mu.Lock()
-		views = views[:0]
-		for _, v := range c.views {
-			views = append(views, v)
+		ids = ids[:0]
+		for id := range c.views {
+			ids = append(ids, id)
 		}
 		c.mu.Unlock()
-		for _, v := range views {
-			var gone bool
-			if c.out, gone = v.ss.owed(v, c.out[:0]); gone {
-				c.mu.Lock()
-				if c.views[v.ss.id] == v {
-					delete(c.views, v.ss.id)
-				}
-				c.mu.Unlock()
-			}
-			if len(c.out) == 0 {
+		for _, id := range ids {
+			if c.owed(id); len(c.out) == 0 {
 				continue
 			}
 			c.wmu.Lock()
@@ -493,5 +521,30 @@ func (c *conn) write() {
 				return
 			}
 		}
+	}
+}
+
+// owed makes c.out what session id owes the client now, and with its end takes the
+// client off it
+func (c *conn) owed(id uint32) {
+	ss, v := c.view(id)
+	gone := true
+	switch c.out = c.out[:0]; {
+	case v == nil:
+		return
+	case ss == nil:
+		c.out = wire.Append(c.out, &v.exited)
+	default:
+		if v.first != nil {
+			c.out, v.first = v.first, nil
+		}
+		c.out, gone = ss.owed(v, c.out)
+	}
+	if gone {
+		c.mu.Lock()
+		if c.views[id] == v {
+			delete(c.views, id)
+		}
+		c.mu.Unlock()
 	}
 }

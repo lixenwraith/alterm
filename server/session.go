@@ -22,7 +22,13 @@ const (
 	inputMax = 1 << 20                // a program's input waiting past which more is dropped
 	syncMax  = 150 * time.Millisecond // how long a synchronized update holds a session's updates
 	sizeMax  = 1 << 11                // a screen's columns, and its rows
+	endGrace = 10 * time.Second       // how long a session is kept past its program's end for a client that has not taken that
 )
+
+// rounds is how many updates a client acknowledges, from the one that counts a
+// selection on, before it can have none left to ask for: it asks behind the Ack of
+// that one, or with a Fetch out behind the next's, and by the third's that was read
+const rounds = 3
 
 // frameCells is the cells a frame carries, each with its extras, beside an
 // update's marks and state
@@ -82,15 +88,19 @@ type session struct {
 // view is a client's place in a session: what it is owed
 type view struct {
 	c          *conn
-	ss         *session
-	cols, rows int        // the client's size
-	dirty      []uint64   // the rows changed since its last update, as they lie now
-	scrolled   int        // the lines scrolled since then, at most a screen
-	seq        uint32     // its last update
-	waiting    bool       // that update is not acknowledged yet
-	state      core.State // the session's as that update had it
-	titles     uint32     // the session's titles as of the last it was sent
-	gone       bool       // detached
+	ss         *session    // under c.mu: nil once one that ended is let go, and exited alone is owed
+	exited     wire.Exited // the end of that one
+	cols, rows int         // the client's size
+	first      []byte      // what it is sent first, the session as it joined, until its writer takes it
+	dirty      []uint64    // the rows changed since its last update, as they lie now
+	scrolled   int         // the lines scrolled since then, at most a screen
+	seq        uint32      // its last update
+	waiting    bool        // that update is not acknowledged yet
+	state      core.State  // the session's as that update had it
+	titles     uint32      // the session's titles as of the last it was sent
+	asks       int         // the updates it acknowledges yet before it can have no selection left to ask for
+	gone       bool        // detached, or sent the session's end
+	late       *time.Timer // lets the session go endGrace after its end
 }
 
 // clamp is a size a session may take: a cell each way at least, and no more
@@ -101,7 +111,7 @@ func clamp(cols, rows int) (int, int) {
 }
 
 // open starts a session: a's program, the user's shell where it names none, in
-// a's directory or the user's home, at a's size
+// a's directory or the user's home, at a's size. run reads it.
 func (s *server) open(a *wire.Attach) (*session, error) {
 	argv, dir := a.Argv, a.Dir
 	if len(argv) == 0 {
@@ -132,34 +142,52 @@ func (s *server) open(a *wire.Attach) (*session, error) {
 	ss.id = s.last
 	s.sessions[ss.id] = ss
 	s.mu.Unlock()
-	go ss.read()
-	go ss.write()
 	return ss, nil
 }
 
-// join attaches c, at its size, owed every row, and returns the session's size;
-// the client that made the session is its typist
+// run reads the program and writes it its input, until it ends
+func (ss *session) run() {
+	go ss.read()
+	go ss.write()
+}
+
+// join attaches c, at its size, and returns the session's, or no view of one that
+// ended. What c is sent first is every row and the state as they are now; the client
+// that made the session is its typist, and its program is read from here on, so all
+// it does is news to that client.
 func (ss *session) join(c *conn, cols, rows int, made bool) (*view, int, int) {
-	v := &view{c: c, ss: ss}
-	v.cols, v.rows = clamp(cols, rows)
 	ss.mu.Lock()
-	v.dirty = all(nil, int(ss.state.Rows))
+	defer ss.mu.Unlock()
+	if ss.ended {
+		return nil, 0, 0
+	}
+	v := &view{c: c, ss: ss, dirty: all(nil, int(ss.state.Rows))}
+	v.cols, v.rows = clamp(cols, rows)
 	ss.views = append(ss.views, v)
-	cols, rows = int(ss.state.Cols), int(ss.state.Rows)
-	ss.mu.Unlock()
+	v.first, _ = ss.due(v, nil)
 	if made {
 		ss.typist.Store(v)
+		ss.run()
 	}
-	return v, cols, rows
+	return v, int(ss.state.Cols), int(ss.state.Rows)
 }
 
 // drop takes v off the session, which goes on at its size
 func (ss *session) drop(v *view) {
 	ss.typist.CompareAndSwap(v, nil)
 	ss.mu.Lock()
+	defer ss.mu.Unlock()
+	ss.leave(v)
+}
+
+// leave takes v off the session's views; under the lock
+func (ss *session) leave(v *view) {
 	v.gone = true
 	ss.views = slices.DeleteFunc(ss.views, func(w *view) bool { return w == v })
-	ss.mu.Unlock()
+	if v.late != nil {
+		v.late.Stop()
+		v.late = nil // it holds the session
+	}
 }
 
 // kill takes the session off the server's list and hangs its program up; its
@@ -248,7 +276,7 @@ func (ss *session) ack(v *view, seq uint32) {
 	ss.mu.Lock()
 	defer ss.mu.Unlock()
 	if v.waiting && seq == v.seq {
-		v.waiting = false
+		v.waiting, v.asks = false, max(v.asks-1, 0)
 		if ss.owes(v) || ss.ended {
 			v.c.wake()
 		}
@@ -305,6 +333,14 @@ func (ss *session) fetch(f *wire.Fetch, dst []byte) (*wire.Fetched, []byte) {
 	return m, dst
 }
 
+// answered notes that v's client was sent a selection: its terminal has that once the
+// client acknowledges an update made since, the one after any now in flight
+func (ss *session) answered(v *view) {
+	ss.mu.Lock()
+	defer ss.mu.Unlock()
+	v.asks = max(v.asks, rounds-1)
+}
+
 func (ss *session) entry() wire.Session {
 	ss.mu.Lock()
 	defer ss.mu.Unlock()
@@ -313,11 +349,16 @@ func (ss *session) entry() wire.Session {
 
 // owed appends to dst what v may be sent now: a title that moved; the rows
 // changed, unless its last update waits for an Ack or a synchronized update
-// holds them; and once the program ended and v is owed no rows, its status, after
-// which v is done
+// holds them; and once the program ended and v is behind no more, its status,
+// after which v is done
 func (ss *session) owed(v *view, dst []byte) (_ []byte, done bool) {
 	ss.mu.Lock()
 	defer ss.mu.Unlock()
+	return ss.due(v, dst)
+}
+
+// due is owed under the lock
+func (ss *session) due(v *view, dst []byte) (_ []byte, done bool) {
 	if v.gone {
 		return dst, false
 	}
@@ -328,24 +369,30 @@ func (ss *session) owed(v *view, dst []byte) (_ []byte, done bool) {
 	if ss.owes(v) {
 		dst = ss.update(v, dst)
 	}
-	if !ss.ended || v.damaged() {
+	if !ss.ended || ss.behind(v) {
 		return dst, false
 	}
-	v.gone = true
-	ss.views = slices.DeleteFunc(ss.views, func(w *view) bool { return w == v })
+	ss.leave(v)
 	return wire.Append(dst, &wire.Exited{Session: ss.id, Status: ss.status}), true
 }
 
-// owes is whether v may be sent an update now, of rows changed or of a state it
-// was not sent; under the lock
-func (ss *session) owes(v *view) bool {
-	return !v.waiting && !ss.held && !v.gone && (v.damaged() || v.state != ss.state)
+// owes is whether v may be sent an update now; under the lock
+func (ss *session) owes(v *view) bool { return !v.waiting && !ss.held && !v.gone && ss.behind(v) }
+
+// behind is whether v has an update to come: of rows changed, of a state it was not
+// sent, or, the program ended, of neither, for its client to acknowledge while it may
+// ask for a selection yet; under the lock
+func (ss *session) behind(v *view) bool {
+	return v.damaged() || v.state != ss.state || ss.ended && v.asks > 0
 }
 
 // update appends v's update: the lines scrolled and the rows marked since its
 // last, read from the core now with the extras of those that may hold one. v
 // is owed nothing then, and waits for its Ack.
 func (ss *session) update(v *view, dst []byte) []byte {
+	if v.state.Copies != ss.state.Copies {
+		v.asks = rounds
+	}
 	v.seq++
 	v.waiting, v.state = true, ss.state
 	rows := int(ss.state.Rows)
@@ -453,8 +500,8 @@ func (ss *session) release(gen uint32) {
 	}
 }
 
-// end follows the program's: the session leaves the server, and each client is
-// sent the rows it is owed and the status
+// end follows the program's: the session leaves the server, kept for each client
+// attached until that is sent what it is owed and the status, endGrace at most
 func (ss *session) end(status int) {
 	ss.prog.Close()
 	close(ss.done)
@@ -468,10 +515,21 @@ func (ss *session) end(status int) {
 	ss.ended, ss.status, ss.held = true, status, false
 	ss.syncGen++
 	for _, v := range ss.views {
+		v.late = time.AfterFunc(srv.grace, func() { ss.expire(v) })
 		v.c.wake()
 	}
 	ss.mu.Unlock()
 	srv.idle()
+}
+
+// expire lets the ended session go for v, whose client is owed the end alone from
+// here on: whatever holds v holds the session no more
+func (ss *session) expire(v *view) {
+	ss.drop(v)
+	v.c.mu.Lock()
+	v.ss, v.exited = nil, wire.Exited{Session: ss.id, Status: ss.status}
+	v.c.mu.Unlock()
+	v.c.wake()
 }
 
 // queue sends p to the program after what it has not taken: with inputMax

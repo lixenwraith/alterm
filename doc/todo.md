@@ -110,16 +110,6 @@ window asking for them.
 control byte folds, the main block's twin of a keypad key, and which keys are
 modifiers or locks. Closes with terminal's own used in their place.
 
-## A selection set as its program ends may reach no clipboard
-
-- Priority: P3
-- Affected files: `server/`
-
-A session leaves the server as its program ends, ahead of its clients' `Exited`, so
-a `Fetch` for what the last update counted is refused: 19 times in 60 where the
-program set a selection and ended at once. Closes with an ended session answering
-its clients until each is sent its `Exited`.
-
 ## Nested, the outer terminal shows no link of a program's
 
 - Priority: P3, after terminal draws one

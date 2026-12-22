@@ -230,6 +230,15 @@ techniques, a bullet each. Delete a note the code has since made impossible.
 - A server test's client reads each update as it arrives: two clients compared
   are equal only once both have drawn the last, so wait for that, not for a
   string on one.
+- An order of the server's goroutines is forced by a client that does not read: once
+  a byte of an update larger than a socket holds has come, nothing else goes to that
+  client until it reads on.
+- What keeps a session in memory is asked of a `weak.Pointer` to it and `runtime.GC`:
+  a stopped `time.AfterFunc` holds what its function does for as long as the timer is
+  held, and a slice cut to `[:0]` what it had.
+- The client and the server are tried whole, a copy counted at the outer terminal, by
+  `alterm new` on a `pty.PTY` whose far end is a `vt` core that answers, late where a
+  link is meant: 12 ms a run, and faults of order showed there at 1 run in 100.
 
 ## bench
 

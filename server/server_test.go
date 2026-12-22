@@ -3,6 +3,7 @@
 package server
 
 import (
+	"encoding/base64"
 	"encoding/binary"
 	"errors"
 	"io"
@@ -16,11 +17,13 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"weak"
 
 	"github.com/lixenwraith/alterm/config"
 	"github.com/lixenwraith/alterm/core"
 	"github.com/lixenwraith/alterm/wire"
 	"github.com/lixenwraith/terminal"
+	"golang.org/x/sys/unix"
 )
 
 // The test binary is the server Run detaches, as `alterm -server` is
@@ -570,6 +573,196 @@ func TestASessionsTitleAndEndAreSent(t *testing.T) {
 	}
 	if l := a.list(); len(l) != 0 {
 		t.Errorf("an ended session is listed: %+v", l)
+	}
+}
+
+// A selection a program sets as it ends is fetched by each of its clients, which ask
+// as alterm's does: once an update past their first counts it, behind its Ack
+func TestASelectionSetAsAProgramEndsIsFetched(t *testing.T) {
+	path := serve(t, config.Default(), nil)
+	a, b := dial(t, path, true), dial(t, path, true)
+	copied := func(c *client, id uint32) string {
+		answers := ""
+		c.until("its end", func(m wire.Message) bool {
+			switch m := m.(type) {
+			case *wire.Update:
+				if m.Seq > 1 && m.State.Copies == 1 && answers == "" {
+					answers = "asked, and answered "
+					c.send(&wire.Fetch{Session: id, Kind: wire.FetchSelection, N: core.SelClipboard})
+				}
+			case *wire.Fetched:
+				answers += m.Data
+			case *wire.Error:
+				answers += m.Text
+			}
+			_, ended := m.(*wire.Exited)
+			return ended
+		})
+		return answers
+	}
+	for i := range 200 {
+		text := "selection " + strconv.Itoa(i)
+		set, want := `printf '\033]52;c;`+base64.StdEncoding.EncodeToString([]byte(text))+`\a'`, "asked, and answered "+text
+		if got := copied(a, a.attach(0, 20, 5, "sh", "-c", set)); got != want {
+			t.Fatalf("run %d: its one client %s, want it %s", i, got, want)
+		}
+		id := a.attach(0, 20, 5, "sh", "-c", "read x; "+set)
+		b.attach(id, 20, 5)
+		a.send(key(id, terminal.KeyEnter, 0))
+		if one, other := copied(a, id), copied(b, id); one != want || other != want {
+			t.Fatalf("run %d: of two clients one %s, and the other %s; want both %s", i, one, other, want)
+		}
+	}
+}
+
+// A client that starts a session is sent it as it was before its program's first
+// byte, though that comes before the client is sent anything: whatever the program
+// does is news, and not of before the client attached
+func TestAClientsFirstUpdateIsOfBeforeItsProgram(t *testing.T) {
+	start, programs := fakes(2)
+	path := serve(t, config.Default(), start)
+	a := dial(t, path, true)
+	a.attach(0, 500, 200)
+	for <-programs; len(a.buf) == 0; { // its first update is on its way, more than a socket holds
+		b := make([]byte, 1)
+		n, err := a.nc.Read(b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a.buf = append(a.buf, b[:n]...)
+	}
+	a.send(&wire.Attach{Cols: 20, Rows: 5})
+	(<-programs).write("\x1b]52;c;aGVsbG8=\ax")
+	for i, text := range []string{"", "x"} {
+		a.until("an update of the second session", func(m wire.Message) bool {
+			u, ok := m.(*wire.Update)
+			return ok && u.Session == 2
+		})
+		if n := a.states[2].Copies; int(n) != i || a.text(2) != text {
+			t.Fatalf("update %d counts %d selections set and shows %q, want %d and %q", i+1, n, a.text(2), i, text)
+		}
+	}
+}
+
+// A client told of a selection is sent its program's end once it acknowledged two
+// updates more, and two past an answer it was sent; until then the session that
+// ended answers it: u an update, f a selection fetched, r history's rows, x the end
+func TestAnEndWaitsWhileItsClientMayAsk(t *testing.T) {
+	for _, c := range []struct {
+		asks map[int]wire.Message // what the client asks ahead of its n-th Ack since it was told
+		want string
+	}{
+		{nil, "uuux"},
+		{map[int]wire.Message{2: &wire.History{Session: 1, N: 1}, 3: &wire.Fetch{Session: 1, Kind: wire.FetchSelection}}, "uurufux"},
+	} {
+		start, programs := fakes(1)
+		path := serve(t, config.Default(), start)
+		a := dial(t, path, false)
+		id := a.attach(0, 20, 5)
+		f, first := <-programs, a.update().Seq
+		f.write("\x1b]52;c;aGVsbG8=\a") // with the first update in flight
+		f.Close()
+		a.send(&wire.Ack{Session: id, Seq: first})
+		got, told := "", 0
+		a.until("its end", func(m wire.Message) bool {
+			switch m := m.(type) {
+			case *wire.Update:
+				got += "u"
+				if told++; c.asks[told] != nil {
+					a.send(c.asks[told])
+				}
+				a.send(&wire.Ack{Session: id, Seq: m.Seq})
+			case *wire.Fetched:
+				if got += "f"; m.Data != "hello" {
+					t.Errorf("the selection is fetched as %q", m.Data)
+				}
+			case *wire.Rows:
+				got += "r"
+			case *wire.Exited:
+				got += "x"
+				return true
+			default:
+				t.Errorf("sent %+v", m)
+			}
+			return false
+		})
+		if got != c.want {
+			t.Errorf("asking %v the client is sent %s, want %s", c.asks, got, c.want)
+		}
+	}
+}
+
+// A session is kept past its program's end for the server's grace at most, whether a
+// client draws nothing or reads nothing, who is then told of the end, and for none
+// that left or was told; no goroutine and no descriptor of the session's is left
+func TestNoClientKeepsAnEndedSessionPastItsGrace(t *testing.T) {
+	held := func() (goroutines, descriptors int) {
+		for fd := range 1024 {
+			if _, err := unix.FcntlInt(uintptr(fd), unix.F_GETFD, 0); err == nil {
+				descriptors++
+			}
+		}
+		return runtime.NumGoroutine(), descriptors
+	}
+	within := func(t *testing.T, what string, holds func() bool) {
+		t.Helper()
+		for end := time.Now().Add(5 * time.Second); !holds(); time.Sleep(5 * time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatal(what)
+			}
+		}
+	}
+	told := func(a *client) {
+		a.t.Helper()
+		if m := a.until("its end", func(m wire.Message) bool { _, ok := m.(*wire.Exited); return ok }).(*wire.Exited); m.Status != 3 {
+			a.t.Errorf("the end is told as %d, want 3", m.Status)
+		}
+	}
+	first, err := startProgram([]string{"true"}, "/", 20, 5) // what every later program shares starts with it
+	if err != nil {
+		t.Fatal(err)
+	}
+	first.Wait()
+	first.Close()
+	const short, never = 50 * time.Millisecond, time.Hour
+	for _, c := range []struct {
+		name       string
+		cols, rows int
+		grace      time.Duration
+		does       func(*client) // before the session is let go
+		then       func(*client)
+	}{
+		{"drawing nothing", 20, 5, short, nil, told},
+		{"reading nothing", 500, 200, short, nil, told}, // its first update is more than a socket holds
+		{"leaving", 20, 5, never, func(a *client) { a.send(&wire.Detach{Session: 1}) }, nil},
+		{"told", 20, 5, never, func(a *client) { a.acks = true; told(a) }, nil},
+	} {
+		goroutines, descriptors := held()
+		t.Run(c.name, func(t *testing.T) {
+			var s *server
+			path := serve(t, config.Default(), nil, func(made *server) { s, made.grace = made, c.grace })
+			a := dial(t, path, false)
+			a.send(&wire.Attach{Cols: c.cols, Rows: c.rows, Argv: []string{"sh", "-c", "sleep 0.1; echo x; exit 3"}})
+			var kept weak.Pointer[session]
+			within(t, "no session is made", func() bool {
+				kept = weak.Make(s.session(1))
+				return kept.Value() != nil
+			})
+			if c.does != nil {
+				c.does(a)
+			}
+			within(t, "the session that ended is held", func() bool {
+				runtime.GC()
+				return kept.Value() == nil
+			})
+			if c.then != nil {
+				c.then(a)
+			}
+		})
+		within(t, "a goroutine or a descriptor is left", func() bool {
+			g, d := held()
+			return g <= goroutines && d <= descriptors
+		})
 	}
 }
 
