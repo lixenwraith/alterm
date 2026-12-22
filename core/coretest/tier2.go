@@ -130,6 +130,22 @@ func ownColor(i int) color.RGB {
 	return bg
 }
 
+// sixLines is six lines and a prompt, three of them gone into history off a screen
+// of 10 by 4, and blankBelow a prompt under the fourth, the rows below it erased
+const (
+	sixLines   = "1\r\n2\r\n3\r\n4\r\n5\r\n6\r\n$ "
+	blankBelow = "1\r\n2\r\n3\r\n4\r\n5\r\n6\r\n7\x1b[2;1H\x1b[J\x1b[1;2H\x1b[J\r\n$ "
+)
+
+// erasedWhole is the case of a screen made taller once erase, named how, erased it
+// whole and lines scrolled off it since
+func erasedWhole(how, erase string) kase {
+	return kase{name: "of lines before and after " + how + " a taller screen brings back those after", tier: Tier2,
+		in: sixLines + "\x1b[H" + erase + "a\r\nb\r\nc\r\nd\r\ne\r\n$ ", resize: [2]int{10, 8},
+		screen: []string{"a", "b", "c", "d", "e", "$"}, cursor: [2]int{2, 5},
+		check: all(history(0, "3", "2", "1"), resized(10, 10, "", []string{"a", "b", "c", "d", "e", "$"}, 2, 5))}
+}
+
 var tier2Cases = []kase{
 	// Reports
 	{name: "a mode is reported on, off, always so or as one a core does not take", tier: Tier2,
@@ -415,19 +431,71 @@ var tier2Cases = []kase{
 					t.Errorf("the last cell is %+v, want an empty one", c)
 				}
 			})},
-	{name: "a resize that changes the width numbers every row anew, and one that keeps it keeps their numbers", tier: Tier2,
+
+	// A resize that makes the screen taller alone
+	{name: "a taller screen brings history's newest lines back above, the cursor's row going down with them", tier: Tier2,
+		in: sixLines, resize: [2]int{10, 6}, screen: []string{"2", "3", "4", "5", "6", "$"}, cursor: [2]int{2, 5}, check: history(0, "1")},
+	{name: "a history of fewer lines than the rows gained comes back whole, blank rows below", tier: Tier2,
+		in: sixLines, resize: [2]int{10, 9}, screen: []string{"1", "2", "3", "4", "5", "6", "$"}, cursor: [2]int{2, 6}, check: history(0)},
+	{name: "a full history gives its newest lines back, and fills again after its oldest", tier: Tier2,
+		in: "1\r\n2\r\n3\r\n4\r\n5\r\n6\r\n7\r\n8\r\n9\r\n10\r\n11\r\n12\r\n13\r\n14\r\n15", resize: [2]int{10, 7}, then: "\r\n16\r\n17\r\n18\r\n19",
+		screen: []string{"13", "14", "15", "16", "17", "18", "19"}, cursor: [2]int{2, 6},
+		check: history(4, "12", "11", "10", "9", "8", "7", "6", "5")},
+	{name: "a screen made shorter and taller again is the one it was", tier: Tier2,
+		in: sixLines, resize: [2]int{10, 2}, undone: true, screen: []string{"4", "5", "6", "$"}, cursor: [2]int{2, 3}, check: history(0, "3", "2", "1")},
+	{name: "lines that scroll off a shorter screen come back as those it sent off do", tier: Tier2,
+		in: sixLines, resize: [2]int{10, 2}, then: "\r\n7\r\n$ ", undone: true, screen: []string{"6", "$", "7", "$"}, cursor: [2]int{2, 3},
+		check: history(0, "5", "4", "3", "2", "1")},
+	{name: "lines come back above the blank rows below the cursor, an erase that began past the first cell keeping none", tier: Tier2,
+		in: blankBelow, resize: [2]int{10, 6}, screen: []string{"2", "3", "4", "$"}, cursor: [2]int{2, 3}, check: history(0, "1")},
+	{name: "the rows a shorter screen lost below the cursor come back blank, and past its height the lines before", tier: Tier2,
+		in: blankBelow, resize: [2]int{10, 1}, then: "\r\na", undone: true, screen: []string{"4", "$", "a"}, cursor: [2]int{1, 2},
+		check: all(history(0, "3", "2", "1"), resized(10, 6, "", []string{"2", "3", "4", "$", "a"}, 1, 4)),
+		apart: "tmux brings older lines back in place of the rows it took off below the cursor"},
+	{name: "a screen made shorter twice is at each height the one it was", tier: Tier2, cols: 10, rows: 6,
+		in: "1\r\n2\r\n3\r\n4\r\n5\r\n6\r\n7\r\n8\r\n9\x1b[4;1H\x1b[J$ ", resize: [2]int{10, 5}, screen: []string{"4", "5", "6", "$"}, cursor: [2]int{2, 3},
+		check: all(resized(10, 2, "", []string{"6", "$"}, 2, 1), resized(10, 5, "", []string{"4", "5", "6", "$"}, 2, 3),
+			resized(10, 6, "", []string{"4", "5", "6", "$"}, 2, 3), resized(10, 8, "", []string{"2", "3", "4", "5", "6", "$"}, 2, 5))},
+	{name: "the rows lost below the cursor and filled since hold no line back", tier: Tier2,
+		in: blankBelow, resize: [2]int{10, 1}, then: "\r\na\r\nb\r\nc\r\n$ ", undone: true, screen: []string{"a", "b", "c", "$"}, cursor: [2]int{2, 3},
+		check: all(history(0, "$", "4", "3", "2", "1"), resized(10, 7, "", []string{"3", "4", "$", "a", "b", "c", "$"}, 2, 6))},
+	erasedWhole("ED 2", "\x1b[2J"),
+	erasedWhole("ED 0 from the first cell", "\x1b[J"),
+	erasedWhole("a full reset", "\x1bc"),
+	{name: "the alternate screen made taller brings nothing back", tier: Tier2, in: sixLines + "\x1b[?1049h\x1b[Halt",
+		resize: [2]int{10, 6}, screen: []string{"alt"}, cursor: [2]int{3, 0}},
+	{name: "the main screen behind the alternate one brings its lines back, whatever that one erased", tier: Tier2,
+		in: sixLines + "\x1b[?1049h\x1b[2J\x1b[H\x1b[J", resize: [2]int{10, 6}, then: "\x1b[?1049l",
+		screen: []string{"2", "3", "4", "5", "6", "$"}, cursor: [2]int{2, 5}, check: history(0, "1")},
+	{name: "a wider and taller screen brings back none of a line that left it before it was erased, nor a taller one after", tier: Tier2,
+		in: strings.Repeat("abcdefghij", 6) + "\x1b[H\x1b[2Ja\r\n$ ", resize: [2]int{12, 6}, screen: []string{"a", "$"}, cursor: [2]int{2, 1},
+		check: all(history(0, "cdefghij", "abcdefghijab"), resized(12, 8, "", []string{"a", "$"}, 2, 1))},
+	{name: "a row a reflow leaves free on a screen erased whole stays blank", tier: Tier2, cols: 5, rows: 4,
+		in: "1\r\n2\r\n3\r\n4\r\n5\r\n6\x1b[H\x1b[2Jabcdefghij\r\n$ ", resize: [2]int{10, 4}, screen: []string{"abcdefghij", "$"}, cursor: [2]int{2, 1},
+		check: history(0, "2", "1"), apart: "tmux brings a line from before the erase back into it"},
+	{name: "a narrower and shorter screen sends off lines written since it was erased, and a taller one brings those back", tier: Tier2,
+		in: sixLines + "\x1b[H\x1b[2Jabcdefgh\r\n$ ", resize: [2]int{4, 1}, screen: []string{"$"}, cursor: [2]int{2, 0},
+		check: all(history(0, "efgh", "abcd", "3", "2", "1"), resized(4, 6, "", []string{"abcd", "efgh", "$"}, 2, 2))},
+	{name: "a new width forgets the rows lost below the cursor before it", tier: Tier2, cols: 10, rows: 12,
+		in:     "1\r\n2\r\n3\r\n4\r\n5\r\n6\r\n7\r\n8\r\n9\r\n10\r\n11\r\n12\r\n13\r\n14\r\n15\x1b[3;1H\x1b[J$ ",
+		resize: [2]int{10, 2}, screen: []string{"5", "$"}, cursor: [2]int{2, 1},
+		check: all(resized(9, 2, "\x1b[A", []string{"5", "$"}, 2, 0), resized(9, 1, "", []string{"5"}, 2, 0),
+			resized(9, 5, "", []string{"2", "3", "4", "5"}, 2, 3))},
+	{name: "a resize that changes the width or brings a line back numbers every row anew, and another keeps their numbers", tier: Tier2,
 		cols: 4, rows: 2, in: "1\r\n2\r\n3\r\n4", screen: []string{"3", "4"}, cursor: [2]int{1, 1},
 		check: func(t *testing.T, k core.Core) {
 			k.Damage(nil)
-			before := k.State()
-			k.Resize(5, 2)
-			st := k.State()
-			if d, scrolled := k.Damage(nil); st.Lines < before.Lines+2+uint64(st.History) || d[0] != 0b11 || scrolled != 0 {
-				t.Errorf("a resize to 5 columns moves the lines from %d to %d with %d in history, changes rows %b and scrolls %d;"+
-					" want past %d, every row and none", before.Lines, st.Lines, st.History, d[0], scrolled, before.Lines+2)
-			}
-			if k.Resize(5, 3); k.State().Lines != st.Lines {
-				t.Errorf("a resize to 3 rows moves the lines from %d to %d", st.Lines, k.State().Lines)
+			for _, c := range []struct {
+				cols, rows, sent int
+				lines            int64
+			}{{5, 2, 0, anew}, {5, 3, 0, anew - 1}, {5, 2, 1, 1}} {
+				old := k.State()
+				k.Resize(c.cols, c.rows)
+				st := k.State()
+				if d, scrolled := k.Damage(nil); st.Lines != old.Lines+uint64(c.lines) || ones(d) != c.rows || scrolled != c.sent {
+					t.Errorf("a resize from %d by %d to %d by %d moves the lines from %d to %d, changes rows %b and scrolls %d lines; want by %d and %d",
+						old.Cols, old.Rows, c.cols, c.rows, old.Lines, st.Lines, d[0], scrolled, c.lines, c.sent)
+				}
 			}
 		}},
 }

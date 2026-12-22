@@ -8,12 +8,11 @@ import (
 	"github.com/lixenwraith/alterm/wire"
 )
 
-// The bounds of history kept: how long a frame waits for the rows it shows,
-// the rows one History asks for, and the lines a numbered row may lie at
+// The bounds of history kept: how long a frame waits for the rows it shows, and
+// the rows one History asks for
 const (
 	rowsWait = 50 * time.Millisecond
 	askRows  = 4096
-	lastLine = 1 << 62
 )
 
 // scrolled reports whether the session shown is scrolled back from its live screen
@@ -47,29 +46,33 @@ func (c *client) scroll(s *session, n int) {
 	c.trim(s)
 }
 
-// arrived follows an update of s, which was cols by rows with modes and lines
-// before it: scrolled back the view holds its place, never past the oldest line
-// held; the alternate screen takes the view live and drops the selection, as a
-// change to a line it spans and that line leaving history do. A resize that numbers
-// the lines anew drops all kept by number, the view as far from the screen's top.
-func (c *client) arrived(s *session, cols, rows int32, modes core.Mode, lines uint64, dirty []uint64) {
+// since is how far a screen's top moved up from one State's Lines to another's, down
+// below 0, and how often its lines were numbered anew between: a core adds 2^32 to
+// Lines each time, so the lines it held then are none of those it holds now
+func since(from, to uint64) (up, anew int64) {
+	moved := int64(to - from)
+	up = int64(int32(moved))
+	return up, (moved - up) >> 32
+}
+
+// arrived follows an update of s, which had modes and lines before it: scrolled
+// back the view holds its lines, never past the oldest held; the alternate screen
+// takes the view live and drops the selection, as a change to a line it spans, that
+// line leaving history and the lines numbered anew do.
+func (c *client) arrived(s *session, modes core.Mode, lines uint64, dirty []uint64) {
 	st := s.screen.State
 	s.asked = false
 	shown := s == c.shown()
-	// A new width numbers them so, and a new height where the oldest held is past the newest before
-	if st.Cols != cols || st.Rows != rows && st.Lines-uint64(max(st.History, 0)) >= lines+uint64(rows) {
-		if lines, s.screen.History = st.Lines, (view.History{}); shown {
-			c.sel = nil
-		}
-	}
-	if (st.Modes^modes)&core.ModeAltScreen != 0 {
+	up, anew := since(lines, st.Lines)
+	flipped := (st.Modes^modes)&core.ModeAltScreen != 0
+	if flipped {
 		s.screen.Back = 0
-		if shown {
-			c.sel = nil
-		}
+	}
+	if shown && (flipped || anew != 0) {
+		c.sel = nil
 	}
 	if s.screen.Back > 0 {
-		s.screen.Back = min(max(s.screen.Back+int(int64(min(st.Lines, lastLine))-int64(min(lines, lastLine))), 0), held(s))
+		s.screen.Back = int(min(max(int64(s.screen.Back)+up, 0), int64(held(s))))
 	}
 	if sel := c.sel; shown && sel != nil && !sel.making && !sel.taking {
 		top := s.screen.Top()
@@ -127,10 +130,11 @@ func (c *client) waits(s *session) bool {
 	return missing(&s.screen.History, vlo, vhi) > 0 && s.asking && time.Since(s.since) < rowsWait
 }
 
-// ask asks for the lines s's view shows that its history does not keep, else
-// those the selection spans, and a page more each way where history holds them:
-// the older page for an answer numbered after lines arrived that this client
-// has not seen yet. Until s changes, or an answer brings lines, it asks no more.
+// ask asks for the lines s's view shows that its history does not keep, else those
+// the selection spans, and a page more each way where history holds them, for lines
+// may arrive before the answer. A height asked for and not shown yet may move them by
+// as many rows, which it asks for too. Until s or the window changes, or an answer
+// brings lines, it asks no more.
 func (c *client) ask(s *session) {
 	lo, hi := c.shows(s)
 	if missing(&s.screen.History, lo, hi) == 0 {
@@ -145,13 +149,18 @@ func (c *client) ask(s *session) {
 		hi = h.First
 	}
 	lo, hi = max(lo-page, top-int64(max(s.screen.State.History, 0))), min(hi+page, top)
+	_, rows := c.area()
+	ahead := int64(rows) - int64(s.screen.State.Rows)
+	lo, hi = lo+min(ahead, 0), hi+max(ahead, 0)
 	s.asking, s.asked, s.since = true, true, time.Now()
 	c.put(&wire.History{Session: s.id, Row: int(lo - top), N: int(min(max(hi-lo, 1), askRows))})
 }
 
 // rows keeps the history rows a History asked for, placed by the lines the
 // core had sent to history as it answered: of its rows, those that were history
-// to it, which lines arriving since may not yet have made history to this client
+// to it, which lines arriving since may not yet have made history to this client.
+// Numbered anew after this client's, any of them is kept, as all go with its next
+// update; numbered so before, none is, as one may be written on since.
 func (c *client) rows(m wire.Message) error {
 	r := m.(*wire.Rows)
 	i := c.find(r.Session)
@@ -160,10 +169,12 @@ func (c *client) rows(m wire.Message) error {
 	}
 	s := c.sessions[i]
 	s.asking, c.owed = false, c.owed || i == c.current
-	lines := int64(min(r.Lines, lastLine))
-	cols, first := int(s.screen.State.Cols), lines+int64(r.Row)
-	n := int(min(int64(r.N()), lines-first))
-	if r.Cols != cols || r.Lines > lastLine || first < 0 || n <= 0 {
+	up, anew := since(s.screen.State.Lines, r.Lines)
+	cols, first, n := int(s.screen.State.Cols), s.screen.Top()+up+int64(r.Row), r.N()
+	if anew == 0 {
+		n = min(n, -r.Row)
+	}
+	if r.Cols != cols || anew < 0 || first < 0 || n <= 0 {
 		return nil
 	}
 	cells, held := make([]core.Cell, n*cols), make([]view.Line, n)

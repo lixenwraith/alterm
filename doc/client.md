@@ -68,16 +68,23 @@ lays out its frames and `config` reads its settings.
 
 - A view scrolls back through the lines a core holds: rows asked for by
   `History`, each answer placed by the `Lines` its core had sent to history as
-  it numbered them, so lines that arrive meanwhile shift nothing. They are kept
-  while the view shows them, a page past it each way, and while a selection
-  being made or taken spans them; on the live screen they go.
-- One `History` is out at a time, and none goes again until the session
-  changes or an answer brings lines. A frame that shows rows on their way waits
-  for them, 50 ms at most, so a scroll draws no blank rows.
-- Scrolled back, a view holds its place as `State.Lines` moves, never past the
-  oldest line held. A resize that numbers the lines anew, as a new width does, lets
-  the rows kept and a selection go, and leaves the view as many rows from the
-  screen's top. The alternate screen, whose program draws every row, takes it live.
+  it numbered them, so lines that arrive and heights that change meanwhile shift
+  nothing. They are kept while the view shows them, a page past it each way, and
+  while a selection being made or taken spans them; on the live screen they go.
+- One `History` is out at a time, and none goes again until the session or the
+  window changes or an answer brings lines. It asks for as many rows more as the
+  window is ahead of the session's height, which may have moved them by then. A
+  frame that shows rows on their way waits for them, 50 ms at most, so neither a
+  scroll nor a drag of the window's edge draws blank rows.
+- Scrolled back, a view shows the same lines as `State.Lines` moves, never past
+  the oldest held: as output arrives, and as a height sends lines to history and
+  takes them back. A new width cuts other rows and leaves the view as many rows
+  from the screen's top, and so does a change of both: the view goes with the
+  screen, to newer lines as that gets smaller and older ones as it gets larger,
+  and back with it. A drag of the window's corner takes the height alone at some
+  steps, and may so leave the view a line or two off. Lines numbered anew let the
+  rows kept and a selection go. The alternate screen, whose program draws every
+  row, takes the view live.
 
 ## The pointer and a selection
 

@@ -584,7 +584,7 @@ func (c *client) update(m wire.Message) error {
 	if n := u.State.Copies; n != s.copies && (!s.applied || !c.cfg.ProgramCopy) {
 		s.copies, s.copied = n, [core.Selections]uint32{n, n} // the terminal is given none of them
 	}
-	cols, rows, modes, lines := s.screen.State.Cols, s.screen.State.Rows, s.screen.State.Modes, s.screen.State.Lines
+	modes, lines := s.screen.State.Modes, s.screen.State.Lines
 	s.screen.State, s.seq, s.owes, s.applied = u.State, u.Seq, true, true
 	if len(s.screen.Wraps) != len(u.Wraps) {
 		s.screen.Wraps = make([]uint64, len(u.Wraps))
@@ -593,7 +593,7 @@ func (c *client) update(m wire.Message) error {
 		s.screen.Wraps[i] = w
 	}
 	if s.screen.Back > 0 || c.sel != nil || len(s.screen.History.Lines) > 0 {
-		c.arrived(s, cols, rows, modes, lines, u.Dirty)
+		c.arrived(s, modes, lines, u.Dirty)
 	}
 	switch {
 	case i == c.current:
@@ -901,6 +901,7 @@ func (c *client) resized(ev terminal.Event) error {
 	c.owed = true
 	cols, rows := c.area()
 	for _, s := range c.sessions {
+		s.asked = false // its view shows other lines
 		c.put(&wire.Resize{Session: s.id, Cols: cols, Rows: rows})
 	}
 	return nil

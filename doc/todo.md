@@ -125,16 +125,6 @@ a `Fetch` for what the last update counted is refused: 19 times in 60 where the
 program set a selection and ended at once. Closes with an ended session answering
 its clients until each is sent its `Exited`.
 
-## A screen made taller alone brings no line back from history
-
-- Priority: P2
-- Affected files: `core/vt/`, `core/coretest/`, `doc/core.md`
-
-A window made shorter and taller again by its edge leaves the prompt where it
-stood, blank rows below it and its lines in history, where tmux, and here a
-drag that changes the width too, brings them back. Closes with the rows brought
-back numbered anew, as a new width numbers them.
-
 ## Nested, the outer terminal shows no link of a program's
 
 - Priority: P3, after terminal draws one
@@ -206,6 +196,16 @@ with no keyboard, printer or status line of its own answers:
 
 Closes with each line's case at its tier and its row of `esctestApart` or
 `vttestApart` gone, or the line dropped as never owed.
+
+## A row still wraps into one erased whole below it
+
+- Priority: P3
+- Affected files: `core/vt/`, `core/coretest/`
+
+A line of two rows whose second a program erases whole and writes on joins the
+text now there, in a copy and in a reflow, where tmux parts them. Closes with a
+row erased whole ending the wrap of the row above, and `BenchmarkFeed` measured,
+as every erase would test for it.
 
 ## Windows
 

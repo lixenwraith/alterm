@@ -74,8 +74,8 @@ marked.
   `-State().History`. A row past either end reads as blank.
 - `State().Lines` numbers them: row `y` is line `Lines + y`. A line keeps its
   number as it moves into history and as long as history holds it, ED 3 and a
-  resize that keeps the width keeping every number: a view scrolled back holds
-  its place as lines arrive.
+  resize that keeps the width and brings no line back keeping every number: a
+  view scrolled back holds its place as lines arrive.
 - A row wraps when its text goes on in the row below with no line end between:
   a copy joins the two. Text that wraps between side margins wraps no row.
 - History is erased by ED 3, the screen kept.
@@ -84,24 +84,44 @@ marked.
   RIS.
 
 A shorter screen loses the rows below the cursor's first, then its top ones,
-which the main screen sends to history; a taller one gains blank rows below.
+which the main screen sends to history. A taller main screen takes history's
+newest lines back above its rows, one for each row it gains, and is blank below
+for the rest. A line that left before the screen lost rows below the cursor's
+comes back only past the height it had then, blank rows standing for those lost:
+the height alone, undone, leaves the screen as it was. The alternate screen
+takes nothing back.
+
 A resize that changes the width reflows the main screen and history as one run
 of lines: a line's rows that wrap are joined and cut anew, a wide rune that does
 not fit at a row's end goes whole to the next, its padding left there. The
-screen shows the last of the rows its new height alone would leave, the blank
+screen shows the last of the rows its new height alone would not lose, the blank
 ones below the cursor lines of their own, or keeps the cursor at its row where
 what follows it outgrows the screen; a cursor past its row's text goes to its
-line's end. Every row is numbered anew: `Lines` grows by the rows the screen
-held and the lines history holds after, so the oldest number after is past the
-newest before, and rows a client read before (`wire`'s `Rows.Lines`) fall behind
-history's oldest. The alternate screen is cut; the main one behind it is resized
-with the cursor leaving puts back, as though it were shown.
+line's end. The rows lost before below the cursor's are forgotten. The alternate
+screen is cut; the main one behind it is resized with the cursor leaving puts
+back, as though it were shown.
+
+No resize brings back a line that left before the main screen was last erased
+whole, by ED or DECSED 2, by either's 0 from the first cell or by RIS: history's
+last line ends there.
+
+A resize that changes the width or brings a line back numbers every row anew, as
+a line written on again is not the one a client read: it adds 2^32 to every
+number, so each is past all before, and rows a client read before (`wire`'s
+`Rows.Lines`) fall behind history's oldest. That aside, `Lines` goes on counting
+the lines the screen's top moves by: up as they leave it, down as they come back,
+none for a new width. Two readings of it so say how often the rows were numbered
+anew between them and how far the top moved, whatever resizes and lines came
+between.
 
 The cursor's line stands where tmux leaves it, but where tmux
 
-- brings lines back from history onto a screen made taller alone: a client
-  holds history's lines by number, and a line written on again would change
-  under its own. A new width numbers every row anew, and so brings them back;
+- brings older lines back in place of the rows a shorter screen lost below the
+  cursor's: a window made shorter and taller again would show another screen;
+- brings back a line from before the screen was erased whole where a reflow
+  leaves a row free;
+- miscounts the lines a taller screen takes back, once a reflow has cut them
+  anew;
 - counts the rows a taller screen gains as lines of the reflow, and scrolls text
   into history to keep them blank;
 - cuts the rows a shorter screen loses below the cursor before it reflows: here
@@ -120,9 +140,9 @@ The cursor's line stands where tmux leaves it, but where tmux
   the side ones among them, or on the alternate screen, is changed rows instead.
 - The bits are the rows as they lie after that move. A row not marked holds
   what the row that many lines below it held at the last call, its extras too.
-- A row a scroll brings in is marked. After a resize every row is; a resize
-  that keeps the width counts the lines it moved into history, whichever screen
-  shows, and one that changes it none.
+- A row a scroll brings in is marked. After a resize every row is, and the count
+  is the lines it moved into history, whichever screen shows, or none where it
+  numbered every row anew.
 - Nothing is reported twice: a second call with no bytes between reports none.
 
 ## Replies, state and title
@@ -212,7 +232,7 @@ Each tier holds the ones below it. A core says which it passes.
   OSC 8, DECRQM, DECRQSS, DECDSR, XTSAVE, XTREPORTSGR, XTGETTCAP, XTVERSION,
   DA2; a link and an underline's color in the plane; history erased by ED 3; the
   key protocol's flags by screen; a screen reflowed on a resize that changes its
-  width.
+  width, and one made taller that takes its lines back from history.
 
 ## The suite
 
@@ -231,13 +251,15 @@ Package `core/coretest` is the contract as tests:
   or of both, and its undoing double no line of the main screen and history and
   lose none but a full history's oldest and those that follow the cursor's row
   off the screen; bring in no blank row that a line of history could fill, but
-  on a screen made taller alone; keep the cursor on what it stood on before its
-  line's end; number every row anew where the width changes; and leave the main
-  screen behind the alternate one as they do shown.
+  on a screen the bytes may have erased whole; keep the cursor on what it stood
+  on before its line's end; change no cell where the height alone changes, and
+  put the cursor's row back where that is undone; number every row anew where
+  the width changes or a line comes back; and leave the main screen behind the
+  alternate one as they do shown.
 - The cases' own test replays each through tmux, its history held to the
-  cases' eight lines and resized as a case is, and compares the screen and the
-  cursor, so a case is not one reading of a standard. A case tmux differs on by
-  design says why in `apart`.
+  cases' eight lines, resized and resized back as a case is, and compares the
+  screen and the cursor, so a case is not one reading of a standard. A case tmux
+  differs on by design says why in `apart`.
 - tmux run on the Go core, a pane scrolled and one filled and edited, leaves the
   cells it leaves where the answer is a VT220's: but that DECFRA writes spaces
   where the other erases, which draw alike.
@@ -278,7 +300,8 @@ side margins, rectangles and protection passed 260, both under one harness;
   row's bit says its last cell is the padding of a wide rune that went on, where
   an erased cell there would read the same. At 240 by 66 with 10,000 lines of
   history a reflow takes 5.5 ms (`BenchmarkReflow`, the median of six, pinned)
-  and allocates the two lists of row numbers, 84.5 KB.
+  and allocates the two lists of row numbers, 84.5 KB. A taller screen takes
+  history's rows back by number alone.
 - Once history is full, the alternate screen has shown and every slot of the
   links has held one, `Feed`, `Rows`, `Wraps`, `Extras`, `Planes` and `Damage`
   allocate nothing (`TestAWarmCoreAllocatesNothing`).

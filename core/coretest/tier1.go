@@ -493,22 +493,8 @@ var tier1Cases = []kase{
 		in: "\x1b[?7l\x1b[?1049h\x1bc0123456789X\r\n\r\n\r\n\r\n", cursor: [2]int{0, 3}, check: history(2, "X", "0123456789")},
 	{name: "a full reset forgets the rune a repeat repeats", tier: Tier1, in: "a\x1bc\x1b[2bX", screen: []string{"X"},
 		cursor: [2]int{1, 0}},
-	{name: "a resize keeps the cursor's row, the rows above it going to history", tier: Tier1, cols: 4, rows: 4,
-		in: "1\r\n2\r\n3\r\n4\x1b[3;1H", screen: []string{"1", "2", "3", "4"}, cursor: [2]int{0, 2},
-		check: func(t *testing.T, k core.Core) {
-			k.Damage(nil)
-			for i, rows := range []int{2, 3} {
-				k.Resize(4, rows)
-				st := k.State()
-				if got := screen(k); !equalRows(got, []string{"2", "3"}) || st.CursorX != 0 || st.CursorY != 1 || st.History != 1 {
-					t.Errorf("at %d rows the screen is\n%s\nthe cursor at %d, %d and history %d lines; want 2 and 3, 0, 1 and 1",
-						rows, show(got), st.CursorX, st.CursorY, st.History)
-				}
-				if _, scrolled := k.Damage(nil); scrolled != 1-i {
-					t.Errorf("a resize to %d rows scrolls %d lines, want %d", rows, scrolled, 1-i)
-				}
-			}
-		}},
+	{name: "a shorter screen keeps the cursor's row, the rows above it going to history", tier: Tier1, cols: 4, rows: 4,
+		in: "1\r\n2\r\n3\r\n4\x1b[3;1H", resize: [2]int{4, 2}, screen: []string{"2", "3"}, cursor: [2]int{0, 1}, check: history(1, "1")},
 	{name: "a resize of the height alone keeps a wrap pending", tier: Tier1, in: "1\r\n2\r\n3\r\nabcdefghij", resize: [2]int{10, 2},
 		then: "X", screen: []string{"abcdefghij", "X"}, cursor: [2]int{1, 1}},
 	{name: "behind the alternate screen a resize keeps the row of the cursor leaving puts back, those above going to history",
