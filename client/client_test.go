@@ -556,9 +556,9 @@ func TestTheListIsWorkedByTheKeysBoundToIt(t *testing.T) {
 	down := keyOf(terminal.KeyDown, 0)
 	down.Modifiers = terminal.ModShift
 	cfg := config.Default()
-	cfg.Prefix, cfg.Bindings = config.Chord{}, config.Keys{config.CommandList: {Key: terminal.KeyF2},
-		config.CommandLineDown: {Key: terminal.KeyDown, Mods: terminal.ModShift}, config.CommandListChoose: {Key: terminal.KeyEnter},
-		config.CommandListLeave: {Key: terminal.KeyRune, Rune: 'q'}}
+	cfg.Prefix, cfg.Bindings = config.Chord{}, config.Keys{config.CommandList: {{Key: terminal.KeyF2}},
+		config.CommandLineDown: {{Key: terminal.KeyDown, Mods: terminal.ModShift}}, config.CommandListChoose: {{Key: terminal.KeyEnter}},
+		config.CommandListLeave: {{Key: terminal.KeyRune, Rune: 'q'}, {Key: terminal.KeyF3}}}
 	cells := make([]core.Cell, cols*rows)
 	dir, _ := os.Getwd()
 	played := listen(t, func(s *script) {
@@ -573,7 +573,7 @@ func TestTheListIsWorkedByTheKeysBoundToIt(t *testing.T) {
 				term.events <- ev
 			}
 		}
-		for _, leaves := range []terminal.Event{q, f2} {
+		for _, leaves := range []terminal.Event{q, keyOf(terminal.KeyF3, 0), f2} {
 			list(escape, keyOf(terminal.KeyRune, 'j'), leaves)
 			for _, ev := range []terminal.Event{enter, q} {
 				term.events <- ev
@@ -2358,7 +2358,7 @@ func TestTheWheelZoomsWithItsModifierHeld(t *testing.T) {
 // does not say it is in however often it is asked before that answers
 func TestFullScreenIsAskedForAgainstWhatTheManagerSays(t *testing.T) {
 	cfg := config.Default()
-	cfg.Chords[config.CommandFullscreen] = config.Chord{Key: terminal.KeyF11}
+	cfg.Chords[config.CommandFullscreen] = []config.Chord{{Key: terminal.KeyF11}}
 	c, d := windowed(cfg, core.ModeAltScreen)
 	for _, full := range []bool{false, true} {
 		d.full = full

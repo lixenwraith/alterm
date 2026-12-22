@@ -644,8 +644,9 @@ func (c *client) listed(m wire.Message) error {
 		return nil
 	}
 	keys := &c.cfg.Bindings
-	l := &listing{view: view.List{Title: fmt.Sprintf("sessions: %v shows one, %v leaves", keys[config.CommandListChoose],
-		cmp.Or(keys[config.CommandListLeave], keys[config.CommandList]))}}
+	first := func(keys []config.Chord) config.Chord { return append(slices.Clip(keys), config.Chord{})[0] }
+	l := &listing{view: view.List{Title: fmt.Sprintf("sessions: %v shows one, %v leaves", first(keys[config.CommandListChoose]),
+		cmp.Or(first(keys[config.CommandListLeave]), first(keys[config.CommandList])))}}
 	for i, s := range list {
 		l.ids, l.view.Lines = append(l.ids, s.ID), append(l.view.Lines, line(s))
 		if sh := c.shown(); sh != nil && s.ID == sh.id {

@@ -84,14 +84,6 @@ around where it should be and looks for what it showed, 16,384 rows either way a
 most. Closes with the core answering, for a line numbered before a resize, its
 number after it, and the view placed by that.
 
-## A command has one key
-
-- Priority: P3
-- Affected files: `config/`
-
-`zoom_in` is `ctrl_=`, which Ctrl with Shift and that key, the `+` it shows, does not
-press, nor the keypad's. Closes with a command taking a list of keys.
-
 ## The window draws no wide rune
 
 - Priority: P2, after terminal has faces to fall back on

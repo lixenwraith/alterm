@@ -138,8 +138,9 @@ In the window these chords need no prefix:
 - `shift_page_up`, `shift_page_down`, `ctrl_shift_up`, `ctrl_shift_down`,
   `shift_home` and `shift_end` scroll, and are the program's on the alternate
   screen, which has no history
-- `ctrl_=` and `ctrl_-` step the text's size, `ctrl_0` takes it back to the one it
-  opened at, and on Windows `f11` fills the screen
+- `ctrl_=` or `ctrl_+`, which is Ctrl with Shift and that key, and `ctrl_-` step the
+  text's size, `ctrl_0` takes it back to the one it opened at, and on Windows `f11` or
+  `alt_enter` fills the screen
 
 A line of the window's text is 24 pixels tall as it opens (`text_size`), and the zoom
 steps through 12, 16, 24, 48, 72 and 96: those Hack is drawn at in whole pixels, a
@@ -180,7 +181,7 @@ history = 10000      # the lines of history a session keeps, up to 1000000
 program_copy = true  # whether a program may set the clipboard and the primary selection
 prefix = "ctrl_b"    # the key that leads a command; empty, the bindings alone
 
-[bindings]           # each command's key after the prefix; empty, none
+[bindings]           # each command's key after the prefix, or a list of keys; empty, none
 new = "c"
 next = "n"
 prev = "p"
@@ -203,7 +204,7 @@ zoom_out = "-"
 zoom_reset = "0"
 fullscreen = "f"
 
-[chords]             # each command's key alone, in the window; empty, none
+[chords]             # each command's key alone, in the window, or a list; empty, none
 new = "ctrl_shift_t"
 next = "ctrl_tab"
 prev = "ctrl_shift_tab"
@@ -221,7 +222,7 @@ live = "shift_end"
 copy = "ctrl_shift_c"
 paste = "ctrl_shift_v"
 paste_primary = "shift_insert"
-zoom_in = "ctrl_="   # ctrl_+ where + is a key of its own
+zoom_in = ["ctrl_=", "ctrl_+"]
 zoom_out = "ctrl_-"
 zoom_reset = "ctrl_0"
 fullscreen = ""
@@ -232,8 +233,13 @@ schemes = ["http", "https"] # the links opened; empty, none
 opener = ["xdg-open"] # the program run, its arguments, and last the link's URI
 ```
 
-On Windows `opener` is `["rundll32", "url.dll,FileProtocolHandler"]`, the chord of
-`fullscreen` is `f11`, and a line is `text_size` pixels times the display's scale.
+On Windows `opener` is `["rundll32", "url.dll,FileProtocolHandler"]`, the chords of
+`fullscreen` are `["f11", "alt_enter"]`, and a line is `text_size` pixels times the
+display's scale.
+
+`[bindings]` and `[chords]` hold every key alterm acts on but the prefix. A command
+takes one key or a list of them, `new = ["c", "ctrl_c"]`, in place of those it has by
+default, and a key two commands name is refused.
 
 A key is terminal's name for it (`ctrl_b`, `f1`, `page_up`, `escape`), `space`
 or one character, after `ctrl_`, `alt_`, `shift_`, `super_`, `hyper_` or `meta_`
