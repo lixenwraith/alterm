@@ -64,6 +64,10 @@ const (
 	CommandCopy                        // the selection to the clipboard
 	CommandPaste                       // the clipboard to the program shown
 	CommandPastePrimary                // the primary selection to it
+	CommandZoomIn                      // the window's text a size larger
+	CommandZoomOut                     // and smaller
+	CommandZoomReset                   // back to the size it opened at
+	CommandFullscreen                  // the window to full screen, or back
 	Commands                           // how many there are
 )
 
@@ -87,6 +91,10 @@ var commands = [Commands]struct{ name, key, chord string }{
 	CommandCopy:         {"copy", "y", "ctrl_shift_c"},
 	CommandPaste:        {"paste", "]", "ctrl_shift_v"},
 	CommandPastePrimary: {"paste_primary", "}", "shift_insert"},
+	CommandZoomIn:       {"zoom_in", "=", "ctrl_="},
+	CommandZoomOut:      {"zoom_out", "-", "ctrl_-"},
+	CommandZoomReset:    {"zoom_reset", "0", "ctrl_0"},
+	CommandFullscreen:   {"fullscreen", "f", ""},
 }
 
 func (c Command) String() string { return commands[c].name }
@@ -98,11 +106,18 @@ func (c Command) Lists() bool { return c == CommandListChoose || c == CommandLis
 // MaxHistory bounds the lines of history a session keeps
 const MaxHistory = 1_000_000
 
+// TextSizes are the pixels a line is tall at each step of the window's zoom: those its
+// font draws whole, a strike's or a whole multiple of the largest's. Any size between two
+// is the strike below it stretched, its edges gray.
+var TextSizes = [...]int{12, 16, 24, 48, 72, 96}
+
 // Config is every setting
 type Config struct {
 	Frontend        Frontend
+	TextSize        int               // the pixels a line is tall as the window opens
 	Pointer         Pointer           // who takes the pointer nested
 	PointerModifier terminal.Modifier // held, gives alterm the pointer a program takes
+	ZoomModifier    terminal.Modifier // held, has the wheel zoom the window; 0, it never does
 	Shell           string            // the program a new session runs; empty for the user's shell
 	History         int               // the lines of history a session keeps
 	ProgramCopy     bool              // a program may set the clipboard and the primary selection
@@ -149,8 +164,10 @@ type Keys [Commands]Chord
 // file is the settings file's keys as it spells them
 type file struct {
 	Frontend        string            `toml:"frontend"`
+	TextSize        int               `toml:"text_size"`
 	Pointer         string            `toml:"pointer"`
 	PointerModifier string            `toml:"pointer_modifier"`
+	ZoomModifier    string            `toml:"zoom_modifier"`
 	Shell           string            `toml:"shell"`
 	History         int               `toml:"history"`
 	ProgramCopy     bool              `toml:"program_copy"`
@@ -164,23 +181,29 @@ type file struct {
 	} `toml:"links"`
 }
 
-// defaults is every key as a file setting none reads
-func defaults() file {
-	f := file{Frontend: frontends[FrontendAuto], Pointer: pointers[PointerTerminal], PointerModifier: "shift", History: 10000,
-		ProgramCopy: true, Prefix: "ctrl_b", Bindings: make(map[string]string), Chords: make(map[string]string)}
+// onWindows is whether this build's defaults are Windows' own
+const onWindows = runtime.GOOS == "windows"
+
+// defaults is every key as a file setting none reads, on Windows or elsewhere. Only
+// there has full screen a chord: an X window's manager has its own, and programs read F11.
+func defaults(windows bool) file {
+	f := file{Frontend: frontends[FrontendAuto], TextSize: 24, Pointer: pointers[PointerTerminal], PointerModifier: "shift",
+		ZoomModifier: "ctrl", History: 10000, ProgramCopy: true, Prefix: "ctrl_b",
+		Bindings: make(map[string]string), Chords: make(map[string]string)}
 	for _, c := range commands {
 		f.Bindings[c.name], f.Chords[c.name] = c.key, c.chord
 	}
 	f.Links.Modifier, f.Links.Schemes, f.Links.Opener = "ctrl", []string{"http", "https"}, []string{"xdg-open"}
-	if runtime.GOOS == "windows" {
+	if windows {
 		f.Links.Opener = []string{"rundll32", "url.dll,FileProtocolHandler"}
+		f.Chords[commands[CommandFullscreen].name] = "f11"
 	}
 	return f
 }
 
 // Default is alterm with no settings file
 func Default() Config {
-	cfg, err := defaults().config()
+	cfg, err := defaults(onWindows).config()
 	if err != nil {
 		panic("config: a default is refused: " + err.Error())
 	}
@@ -215,7 +238,7 @@ func Load(path string) (Config, error) {
 	if err != nil {
 		return Config{}, fmt.Errorf("settings: %w", err)
 	}
-	cfg, err := defaults().read(data)
+	cfg, err := defaults(onWindows).read(data)
 	if err != nil {
 		return Config{}, fmt.Errorf("settings %s: %w", path, err)
 	}
@@ -267,13 +290,20 @@ func (f file) config() (Config, error) {
 		}
 		return max(i, 0)
 	}
-	cfg := Config{Shell: f.Shell, History: f.History, ProgramCopy: f.ProgramCopy,
-		Frontend: Frontend(pick("frontend", f.Frontend, frontends[:])), Pointer: Pointer(pick("pointer", f.Pointer, pointers[:]))}
-	if f.History < 0 || f.History > MaxHistory {
-		refuse("history", "%d is not from 0 to %d", f.History, MaxHistory)
+	within := func(key string, v, least, most int) {
+		if v < least || v > most {
+			refuse(key, "%d is not from %d to %d", v, least, most)
+		}
 	}
+	cfg := Config{Shell: f.Shell, History: f.History, ProgramCopy: f.ProgramCopy, TextSize: f.TextSize,
+		Frontend: Frontend(pick("frontend", f.Frontend, frontends[:])), Pointer: Pointer(pick("pointer", f.Pointer, pointers[:]))}
+	within("history", f.History, 0, MaxHistory)
+	within("text_size", f.TextSize, TextSizes[0], TextSizes[len(TextSizes)-1])
 	held := func(key, name string) terminal.Modifier { return mods[pick(key, name, modifiers[:])].mod }
 	cfg.PointerModifier = held("pointer_modifier", f.PointerModifier)
+	if f.ZoomModifier != "" {
+		cfg.ZoomModifier = held("zoom_modifier", f.ZoomModifier)
+	}
 	cfg.Links = Links{held("links.modifier", f.Links.Modifier), f.Links.Schemes, f.Links.Opener}
 	for _, s := range f.Links.Schemes {
 		if !scheme(s) {

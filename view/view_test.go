@@ -322,6 +322,38 @@ func TestASelectionsTextIsTheTextItHolds(t *testing.T) {
 	}
 }
 
+// What a view shows is found again on the rows another width cuts it into, from the row that
+// holds its first rune: at a line's start where it began one, of more than one such place
+// on the nearest, and by its lines of history alone where those of the screen changed
+func TestWhatAViewShowsIsFoundOnTheRowsAWidthCuts(t *testing.T) {
+	was := lines(8, 0, []string{"2", "", "中文", "one two·\\", "three", "12", "2", "中文"}, "$ ls", "") // erased where now has a space
+	above := []string{"2", "", "中文", "one \\", "two \\", "thre\\", "e", "12", "2", "中文"}
+	now, changed := lines(4, 20, above, "$ ls", "2"), lines(4, 20, above, "$ cd", "x")
+	for _, c := range []struct {
+		name            string
+		first, n        int64
+		at, on, further int64 // where it is looked for, and found: now, and where the screen changed; -1 nowhere
+	}{
+		{"a line, over its wraps and those after it", 3, 4, 30, 23, 23},
+		{"a row a line goes on in", 4, 2, 20, 25, 25},
+		{"a line that ends as another does", 6, 1, 27, 28, 28},
+		{"the nearest above", 6, 1, 22, 20, 20},
+		{"the nearest below, on the screen", 6, 1, 41, 31, 28},
+		{"a blank line", 1, 1, 29, 21, 21},
+		{"a line there twice, by the screen's, but for its last blank row", 7, 3, 21, 29, 22},
+		{"a line not held", -3, 2, 20, -1, -1},
+	} {
+		for s, on := range map[*Screen]int64{now: c.on, changed: c.further} {
+			if line, ok := s.Find(was.Shown(c.first, c.n), 20, c.at); ok != (on >= 0) || ok && line != on {
+				t.Errorf("%s: found on line %d, %v, want %d", c.name, line, ok, on)
+			}
+		}
+	}
+	if line, ok := now.Find(lines(4, 0, []string{"3"}, "").Shown(0, 1), 20, 27); ok {
+		t.Errorf("text held no more is found on line %d", line)
+	}
+}
+
 // A view shows the cells selected in reverse video, a wide rune's pair whole
 // at either end; scrolled back, the lines kept above the screen over its top
 // rows, the cursor with its cell, and on the strip the lines back of those held

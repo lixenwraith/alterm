@@ -8,11 +8,16 @@ import (
 	"github.com/lixenwraith/terminal"
 )
 
-// Desktop is what a window has beside its terminal: a paste of what the system
-// keeps in sel, posted as the terminal's EventPaste. A client finds it on the
-// terminal open gives; nested, there is none.
+// Desktop is what a window has beside its terminal, as window.Window has it: a paste of
+// what the system keeps in sel, posted as the terminal's EventPaste; the size of its text,
+// a line's height, whose grid comes as a resize; and full screen, as its manager says it
+// is. A client finds it on the terminal open gives; nested, there is none.
 type Desktop interface {
 	Paste(sel terminal.Selection)
+	Cell() float64
+	SetCell(dp float64)
+	Fullscreen() bool
+	SetFullscreen(on bool)
 }
 
 // The pointer alterm takes: how soon a press after another at its cell counts
@@ -66,17 +71,33 @@ func (c *client) programs(s *session, ev terminal.Event) bool {
 	return s.screen.Back == 0 && s.screen.State.Modes&asks != 0 && ev.Modifiers&c.cfg.PointerModifier == 0
 }
 
-// point does what the pointer alterm takes asks: the wheel scrolls history, the
-// left button opens the link shown, with the settings' modifier held, or selects, a
+// holds reports whether the modifier the settings give a gesture is held with ev, 0 for
+// none ever, and no other but the one that takes the pointer from a program
+func (c *client) holds(ev terminal.Event, want terminal.Modifier) bool {
+	return want != 0 && ev.Modifiers&want == want && ev.Modifiers&^(want|c.cfg.PointerModifier) == 0
+}
+
+// wheel zooms the window's text by a size, d up or down, with the settings' modifier held,
+// and else scrolls history back or forth
+func (c *client) wheel(s *session, ev terminal.Event, d int) {
+	if c.desktop != nil && c.holds(ev, c.cfg.ZoomModifier) {
+		c.zoom(d)
+	} else {
+		c.scroll(s, d*wheelLines)
+	}
+}
+
+// point does what the pointer alterm takes asks: the wheel scrolls history or zooms,
+// the left button opens the link shown, with the settings' modifier held, or selects, a
 // press by the cell, a double by the word and a triple by the line, and the middle
 // pastes the primary selection
 func (c *client) point(s *session, ev terminal.Event) {
 	press := ev.MouseAction == terminal.MouseActionPress
 	switch {
 	case press && ev.MouseBtn == terminal.MouseBtnWheelUp:
-		c.scroll(s, wheelLines)
+		c.wheel(s, ev, 1)
 	case press && ev.MouseBtn == terminal.MouseBtnWheelDown:
-		c.scroll(s, -wheelLines)
+		c.wheel(s, ev, -1)
 	case press && ev.MouseBtn == terminal.MouseBtnLeft && c.opens(s, ev):
 		c.open(s.uris[c.frame.Link])
 	case press && ev.MouseBtn == terminal.MouseBtnLeft:
@@ -159,8 +180,8 @@ func (c *client) made() {
 	}
 }
 
-// take takes the text of the selection made, for the primary selection, and the
-// clipboard where a copy waited for it
+// take takes the text of the selection made, for the primary selection, silent where
+// that takes none of it, and the clipboard where a copy waited for it
 func (c *client) take(s *session) {
 	sel := c.sel
 	if sel == nil || !sel.taking {
@@ -169,15 +190,16 @@ func (c *client) take(s *session) {
 	sel.taking, sel.text = false, view.Text(&s.screen, sel.cells)
 	c.copy(terminal.SelectionPrimary, sel.text)
 	if sel.clip {
-		c.copy(terminal.SelectionClipboard, sel.text)
+		c.clip(sel.text)
 	}
 	c.trim(s)
 }
 
-// What the strip says of a paste asked for nested, and of a copy too long
+// What the strip says of a paste asked for nested, and of a copy asked for that the
+// terminal or the window took none of
 const (
-	noPaste = "in a terminal, paste with its own keys"
-	tooLong = "not copied: over 512 KiB"
+	noPaste   = "in a terminal, paste with its own keys"
+	notCopied = "not copied: too long"
 )
 
 // copied hands the selection's text to the clipboard, once it is taken
@@ -187,27 +209,25 @@ func (c *client) copied() {
 	case sel.making || sel.taking:
 		sel.clip = true
 	default:
-		c.copy(terminal.SelectionClipboard, sel.text)
+		c.clip(sel.text)
 	}
 }
 
-// copy hands text to sel, one way in both front ends, in the place of what a
-// program put there
-func (c *client) copy(sel terminal.Selection, text string) {
-	if c.fits(text) {
-		c.owed = c.owed || c.setBy[sel] != 0
-		c.offered[sel], c.setBy[sel] = nil, 0
-		c.term.Copy(sel, text)
+// clip hands the clipboard a copy its user asked for, and says so where it was not taken
+func (c *client) clip(text string) {
+	if !c.copy(terminal.SelectionClipboard, text) {
+		c.message, c.owed = notCopied, true
 	}
 }
 
-// fits reports whether text is copied: no terminal is sent one past copyBytes,
-// and the strip says so
-func (c *client) fits(text string) bool {
-	if len(text) > copyBytes {
-		c.message, c.owed = tooLong, true
+// copy hands text to sel, one way in both front ends, in the place of what a program
+// put there, and reports whether it was handed on
+func (c *client) copy(sel terminal.Selection, text string) bool {
+	if !c.term.Copy(sel, text) {
 		return false
 	}
+	c.owed = c.owed || c.setBy[sel] != 0
+	c.offered[sel], c.setBy[sel] = offered{}, 0
 	return true
 }
 

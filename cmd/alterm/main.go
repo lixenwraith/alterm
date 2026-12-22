@@ -19,10 +19,10 @@ import (
 	"golang.org/x/term"
 )
 
-// The window, in a build that has it (gui.go), and whether that build opens it
-// wherever it is started (gui_default.go)
+// The window, in a build that has it (gui.go), a line textSize pixels tall in it, and
+// whether that build opens it wherever it is started (gui_default.go)
 var (
-	openWindow      func() (terminal.Terminal, error)
+	openWindow      func(textSize int) (terminal.Terminal, error)
 	windowByDefault bool
 )
 
@@ -155,7 +155,7 @@ func show(cfg config.Config, ask client.Ask) error {
 	}
 	open := func() (terminal.Terminal, error) { return terminal.New(), nil }
 	if front == config.FrontendWindow {
-		open = openWindow
+		open = func() (terminal.Terminal, error) { return openWindow(cfg.TextSize) }
 	}
 	return client.Run(open, cfg, ask)
 }

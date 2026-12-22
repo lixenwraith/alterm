@@ -40,27 +40,27 @@ func (c *client) askCopies(s *session) {
 }
 
 // selected takes a selection s's program set, unless it was taken already or set
-// before s was attached, for the terminal behind the next frame, which marks s's
-// tab. The next is asked for behind it too: a program can set them without end.
+// before s was attached, for the terminal behind the next frame. The next is asked
+// for behind it too: a program can set them without end.
 func (c *client) selected(s *session, f *wire.Fetched) {
 	if s.asks == 0 || f.N >= core.Selections {
 		return // never asked for
 	}
 	if s.asks--; int32(f.Set-s.copied[f.N]) > 0 {
-		if s.copied[f.N] = f.Set; c.fits(f.Data) {
-			c.offered[f.N], c.offers, c.setBy[f.N] = &f.Data, true, s.id
-		}
+		s.copied[f.N], c.offered[f.N], c.offers = f.Set, offered{&f.Data, s.id}, true
 	}
 	c.owed = true
 }
 
-// offer hands the terminal the selections programs set since the last frame
+// offer hands the terminal the selections programs set since the last frame, and has
+// the next mark the tab of each handed on: one that was not leaves its tab as it was
 func (c *client) offer() {
 	c.offers = false
-	for sel, text := range c.offered {
-		if text != nil {
-			c.offered[sel] = nil
-			c.term.Copy(terminal.Selection(sel), *text)
+	for sel, o := range c.offered {
+		c.offered[sel] = offered{}
+		if o.text != nil && c.term.Copy(terminal.Selection(sel), *o.text) && c.setBy[sel] != o.by {
+			c.setBy[sel], c.owed = o.by, true
+			c.retry.Reset(retryAfter)
 		}
 	}
 }
@@ -143,12 +143,10 @@ func (c *client) resolved(s *session, f *wire.Fetched) {
 }
 
 // opens reports whether ev, a press, opens a link: with the settings' modifier
-// held, over the one the last frame showed. The one that takes the pointer from a
-// program may be held beside.
+// held, over the one the last frame showed
 func (c *client) opens(s *session, ev terminal.Event) bool {
 	link, _ := c.under(s)
-	want := c.cfg.Links.Modifier
-	return link != 0 && link == c.frame.Link && ev.Modifiers&want == want && ev.Modifiers&^(want|c.cfg.PointerModifier) == 0
+	return link != 0 && link == c.frame.Link && c.holds(ev, c.cfg.Links.Modifier)
 }
 
 // barred is why uri opens nowhere, "" where it may: it holds a control character,

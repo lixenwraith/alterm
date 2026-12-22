@@ -30,8 +30,8 @@ func TestAKeyNotSetKeepsItsDefault(t *testing.T) {
 		t.Errorf("no settings file: %+v, %v; want the defaults", cfg, err)
 	}
 	empty := settings(t, "")
-	some := settings(t, "history = 5\nprogram_copy = false\n\n[bindings]\nnext = \"alt_n\"\n\n[chords]\ncopy = \"\"\n\n"+
-		"[links]\nschemes = [\"gemini\"]\n")
+	some := settings(t, "history = 5\nprogram_copy = false\ntext_size = 20\nzoom_modifier = \"\"\n\n"+
+		"[bindings]\nnext = \"alt_n\"\n\n[chords]\ncopy = \"\"\n\n[links]\nschemes = [\"gemini\"]\n")
 	for _, c := range []struct {
 		path string
 		set  func(*Config)
@@ -40,6 +40,7 @@ func TestAKeyNotSetKeepsItsDefault(t *testing.T) {
 		{some, func(cfg *Config) {
 			cfg.History, cfg.Bindings[CommandNext] = 5, Chord{Key: terminal.KeyRune, Rune: 'n', Mods: terminal.ModAlt}
 			cfg.ProgramCopy, cfg.Chords[CommandCopy], cfg.Links.Schemes = false, Chord{}, []string{"gemini"}
+			cfg.TextSize, cfg.ZoomModifier = 20, 0
 		}},
 	} {
 		want := Default()
@@ -77,6 +78,9 @@ func TestAValueAltermCannotUseIsRefusedByItsKey(t *testing.T) {
 		`pointer = "window"`:                  "pointer: \"window\" is not terminal or alterm",
 		`history = -1`:                        "history: ",
 		`history = "many"`:                    "history: ",
+		`text_size = 11`:                      "text_size: 11 is not from 12 to 96",
+		`text_size = 97`:                      "text_size: 97 is not from 12 to 96",
+		`zoom_modifier = "super"`:             "zoom_modifier: \"super\" is not ctrl, alt or shift",
 		`prefix = "alt_alt_b"`:                "prefix: ",
 		`prefix = "fn_b"`:                     "prefix: ",
 		`prefix = "left_super"`:               "prefix: \"left_super\" is a modifier",
@@ -109,7 +113,57 @@ func TestAValueAltermCannotUseIsRefusedByItsKey(t *testing.T) {
 // of the list's, which no program reads, to a character
 const alone = "new = \"alt_c\"\nnext = \"alt_n\"\nprev = \"alt_p\"\ndetach = \"alt_d\"\nkill = \"\"\nlist = \"f2\"\nlist_leave = \"q\"\n" +
 	"page_up = \"shift_page_up\"\npage_down = \"shift_page_down\"\nline_up = \"shift_up\"\nline_down = \"shift_down\"\n" +
-	"top = \"shift_home\"\nlive = \"shift_end\"\ncopy = \"ctrl_insert\"\npaste = \"\"\npaste_primary = \"alt_insert\"\n"
+	"top = \"shift_home\"\nlive = \"shift_end\"\ncopy = \"ctrl_insert\"\npaste = \"\"\npaste_primary = \"alt_insert\"\n" +
+	"zoom_in = \"ctrl_=\"\nzoom_out = \"ctrl_-\"\nzoom_reset = \"ctrl_0\"\nfullscreen = \"f11\"\n"
+
+// Windows' defaults, which no test runs there to read, are taken, and F11 fills the
+// screen there alone
+func TestF11FillsTheScreenOnWindowsAlone(t *testing.T) {
+	for windows, want := range map[bool]Chord{true: {Key: terminal.KeyF11}, false: {}} {
+		cfg, err := defaults(windows).config()
+		if got := cfg.Chords[CommandFullscreen]; err != nil || got != want {
+			t.Errorf("on Windows %v: %v, and full screen by %q, want %q", windows, err, got, want)
+		}
+	}
+}
+
+// Whatever a settings file holds, it is taken or refused, and one taken holds what the
+// client rests on: a key is one command's, no key pressed alone types but over the list,
+// each is spelled as it is read, and the numbers are within their bounds
+func FuzzAnySettingsAreTakenOrRefused(f *testing.F) {
+	for _, text := range []string{"", "prefix = \"\"\n[bindings]\n" + alone, "text_size = 12\nhistory = 0\nzoom_modifier = \"\"\n",
+		"[chords]\nzoom_in = \"ctrl_+\"\nfullscreen = \"alt_enter\"\n", "prefix = \"f12\"\n[links]\nopener = [\"a\", \"b\"]\nschemes = []\n"} {
+		f.Add([]byte(text))
+	}
+	f.Fuzz(func(t *testing.T, data []byte) {
+		cfg, err := defaults(false).read(data)
+		if err != nil {
+			return
+		}
+		if cfg.TextSize < 12 || cfg.TextSize > 96 || cfg.History < 0 || cfg.History > MaxHistory || len(cfg.Links.Opener) == 0 {
+			t.Fatalf("taken with %+v", cfg)
+		}
+		owner := map[Chord]Command{}
+		for _, keys := range [...]*Keys{&cfg.Bindings, &cfg.Chords} {
+			alone := keys == &cfg.Chords || cfg.Prefix == Chord{}
+			if keys == &cfg.Chords && cfg.Prefix != (Chord{}) {
+				clear(owner) // after the prefix a key may be another command's than alone
+			}
+			for c, k := range keys {
+				if k == (Chord{}) {
+					continue
+				}
+				if back, err := ParseChord(k.String()); err != nil || back != k {
+					t.Fatalf("%v's key %+v is spelled %q, which reads as %+v, %v", Command(c), k, k, back, err)
+				}
+				if was, taken := owner[k]; k == cfg.Prefix || taken && was != Command(c) || alone && k.Types() && !Command(c).Lists() {
+					t.Fatalf("%v is taken as %v's key, the prefix %v", k, Command(c), cfg.Prefix)
+				}
+				owner[k] = Command(c)
+			}
+		}
+	})
+}
 
 // event is a key in full: its character unshifted or its name, what it types
 // with Shift and in the base layout, and its text

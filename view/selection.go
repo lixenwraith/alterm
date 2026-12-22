@@ -1,8 +1,11 @@
 package view
 
 import (
+	"bytes"
+	"sort"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/lixenwraith/alterm/core"
 	"github.com/lixenwraith/terminal"
@@ -109,6 +112,85 @@ func classAt(row []core.Cell, x int) rune {
 	default:
 		return r
 	}
+}
+
+// Shown is what lines of a screen showed, for Find to find again once a width has cut them
+// into other rows: the runes they drew, the first kept of those on lines of history, and
+// whether a line is known to begin with them
+type Shown struct {
+	runes  []byte
+	kept   int
+	begins bool
+}
+
+// Shown is what the n lines from first on show, first one of history's; nil where s does
+// not hold it. The last blank rows are left out, as a shorter screen loses them.
+func (s *Screen) Shown(first, n int64) *Shown {
+	if _, _, ok := s.Row(first); !ok {
+		return nil
+	}
+	kept, _ := s.drawn(first, min(first+n, s.Top()))
+	all, _ := s.drawn(first, first+n)
+	_, wraps, held := s.Row(first - 1)
+	return &Shown{runes: all[:max(len(bytes.TrimRight(all, "\n")), len(kept))], kept: len(kept),
+		begins: held && !wraps || first == s.Top()-int64(s.State.History)}
+}
+
+// drawn is the runes the lines from lo up to hi draw, blanks left out, after a line feed as
+// though a line ended above lo, and with one where each line's text ends: the same however
+// a width cuts them into rows. starts is where each row's begin; the first s does not hold
+// ends them.
+func (s *Screen) drawn(lo, hi int64) (runes []byte, starts []int) {
+	runes = append(runes, '\n')
+	for ; lo < hi; lo++ {
+		row, wraps, ok := s.Row(lo)
+		if !ok {
+			break
+		}
+		starts = append(starts, len(runes))
+		for _, c := range row {
+			if c.Rune > ' ' {
+				runes = utf8.AppendRune(runes, c.Rune)
+			}
+		}
+		if !wraps {
+			runes = append(runes, '\n')
+		}
+	}
+	return runes, starts
+}
+
+// Find is the line from lo on in whose row what t showed begins, the nearest to line at
+// where that is there more than once: all of it, or its lines of history alone, as a
+// program may have written on the others since
+func (s *Screen) Find(t *Shown, lo, at int64) (line int64, ok bool) {
+	have, starts := s.drawn(lo, s.Top()+int64(s.State.Rows))
+	if t == nil || len(starts) == 0 {
+		return 0, false
+	}
+	above := 0 // the line feed above, where a line begins with it
+	if t.begins {
+		above = 1
+	}
+	near := starts[min(max(at-lo, 0), int64(len(starts)-1))] - above
+	for _, runes := range [...][]byte{t.runes, t.runes[:t.kept]} {
+		runes = runes[1-above:]
+		before, after := bytes.LastIndex(have[:min(near+len(runes)-1, len(have))], runes), bytes.Index(have[near:], runes)
+		if after >= 0 {
+			after += near
+		}
+		for _, i := range [...]int{before, after} {
+			if i >= 0 {
+				if l := lo + int64(sort.SearchInts(starts, i+above+1)) - 1; !ok || max(l-at, at-l) < max(line-at, at-line) {
+					line, ok = l, true
+				}
+			}
+		}
+		if ok {
+			break
+		}
+	}
+	return line, ok
 }
 
 // Text is the text sel holds on s's lines and those kept above them: a row that
