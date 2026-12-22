@@ -524,6 +524,46 @@ func TestTheBindingsRunTheirCommands(t *testing.T) {
 	}
 }
 
+// Over the list of sessions the keys bound to choose, to show and to leave act
+// with no prefix, the one that asked for the list among them, and no other key
+// does; with no list they are the program's, though no prefix leads a command
+func TestTheListIsWorkedByTheKeysBoundToIt(t *testing.T) {
+	const cols, rows = 40, 4
+	term := newFake(cols, rows+1)
+	f2, enter, escape, q := keyOf(terminal.KeyF2, 0), keyOf(terminal.KeyEnter, 0), keyOf(terminal.KeyEscape, 0), keyOf(terminal.KeyRune, 'q')
+	down := keyOf(terminal.KeyDown, 0)
+	down.Modifiers = terminal.ModShift
+	cfg := config.Default()
+	cfg.Prefix, cfg.Bindings = config.Chord{}, config.Keys{config.CommandList: {Key: terminal.KeyF2},
+		config.CommandLineDown: {Key: terminal.KeyDown, Mods: terminal.ModShift}, config.CommandListChoose: {Key: terminal.KeyEnter},
+		config.CommandListLeave: {Key: terminal.KeyRune, Rune: 'q'}}
+	cells := make([]core.Cell, cols*rows)
+	dir, _ := os.Getwd()
+	played := listen(t, func(s *script) {
+		s.start(1, cols, rows, cells)
+		list := func(keys ...terminal.Event) {
+			t.Helper()
+			term.events <- f2
+			s.expect(&wire.List{})
+			s.send(&wire.Sessions{List: []wire.Session{{ID: 1}, {ID: 2}, {ID: 3}}})
+			term.await(t, " sessions: enter shows one, q leaves")
+			for _, ev := range keys {
+				term.events <- ev
+			}
+		}
+		for _, leaves := range []terminal.Event{q, f2} {
+			list(escape, keyOf(terminal.KeyRune, 'j'), leaves)
+			for _, ev := range []terminal.Event{enter, q} {
+				term.events <- ev
+				s.expect(&wire.Input{Session: 1, Event: ev})
+			}
+		}
+		list(down, down, down, enter)
+		s.expect(&wire.Attach{Session: 3, Cols: cols, Rows: rows, Dir: dir})
+	})
+	runningOn(t, term, term.open, cfg, played)
+}
+
 // The terminal reports the pointer as the shown program's modes ask, and the
 // pointer on its screen is that program's, on the strip no program's
 func TestThePointerIsTheProgramsWhereItsModesAsk(t *testing.T) {

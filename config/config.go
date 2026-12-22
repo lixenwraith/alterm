@@ -52,6 +52,8 @@ const (
 	CommandDetach                      // leave the session shown, which goes on
 	CommandKill                        // end the session shown
 	CommandList                        // list the server's sessions, to show one
+	CommandListChoose                  // show the one chosen, over the list alone
+	CommandListLeave                   // leave the list, over it alone
 	CommandPageUp                      // scroll history back a page
 	CommandPageDown                    // and forth
 	CommandLineUp                      // back a line
@@ -73,6 +75,8 @@ var commands = [Commands]struct{ name, key, chord string }{
 	CommandDetach:       {"detach", "d", "ctrl_shift_w"},
 	CommandKill:         {"kill", "&", ""},
 	CommandList:         {"list", "s", ""},
+	CommandListChoose:   {"list_choose", "enter", ""},
+	CommandListLeave:    {"list_leave", "escape", ""},
 	CommandPageUp:       {"page_up", "page_up", "shift_page_up"},
 	CommandPageDown:     {"page_down", "page_down", "shift_page_down"},
 	CommandLineUp:       {"line_up", "up", "ctrl_shift_up"},
@@ -86,12 +90,12 @@ var commands = [Commands]struct{ name, key, chord string }{
 
 func (c Command) String() string { return commands[c].name }
 
+// Lists reports whether c is a command of the list of sessions alone, whose key
+// no program reads
+func (c Command) Lists() bool { return c == CommandListChoose || c == CommandListLeave }
+
 // MaxHistory bounds the lines of history a session keeps
 const MaxHistory = 1_000_000
-
-// LeastCell to MostCell are the heights in pixels a window's cell opens at and is
-// zoomed within, a CellStep a pixel of its width: a cell is half as wide as tall
-const LeastCell, MostCell, CellStep = 12, 72, 2
 
 // Config is every setting
 type Config struct {
@@ -99,7 +103,6 @@ type Config struct {
 	Pointer  Pointer // who takes the pointer nested
 	Shell    string  // the program a new session runs; empty for the user's shell
 	History  int     // the lines of history a session keeps
-	Cell     int     // the height of the window's cell as it opens
 	Prefix   Chord   // the key that leads a command; none, the bindings are pressed alone
 	Bindings Keys    // each command's key after the prefix
 	Chords   Keys    // each command's key pressed alone in the window
@@ -115,7 +118,6 @@ type file struct {
 	Pointer  string            `toml:"pointer"`
 	Shell    string            `toml:"shell"`
 	History  int               `toml:"history"`
-	Cell     int               `toml:"cell"`
 	Prefix   string            `toml:"prefix"`
 	Bindings map[string]string `toml:"bindings"`
 	Chords   map[string]string `toml:"chords"`
@@ -123,7 +125,7 @@ type file struct {
 
 // defaults is every key as a file setting none reads
 func defaults() file {
-	f := file{Frontend: frontends[FrontendAuto], Pointer: pointers[PointerTerminal], History: 10000, Cell: 24, Prefix: "ctrl_b",
+	f := file{Frontend: frontends[FrontendAuto], Pointer: pointers[PointerTerminal], History: 10000, Prefix: "ctrl_b",
 		Bindings: make(map[string]string), Chords: make(map[string]string)}
 	for _, c := range commands {
 		f.Bindings[c.name], f.Chords[c.name] = c.key, c.chord
@@ -220,13 +222,10 @@ func (f file) config() (Config, error) {
 		}
 		return max(i, 0)
 	}
-	cfg := Config{Shell: f.Shell, History: f.History, Cell: f.Cell,
+	cfg := Config{Shell: f.Shell, History: f.History,
 		Frontend: Frontend(pick("frontend", f.Frontend, frontends[:])), Pointer: Pointer(pick("pointer", f.Pointer, pointers[:]))}
 	if f.History < 0 || f.History > MaxHistory {
 		refuse("history", "%d is not from 0 to %d", f.History, MaxHistory)
-	}
-	if f.Cell < LeastCell || f.Cell > MostCell {
-		refuse("cell", "%d is not from %d to %d", f.Cell, LeastCell, MostCell)
 	}
 	var err error
 	if cfg.Prefix, err = ParseChord(f.Prefix); err != nil {
@@ -251,10 +250,8 @@ func (f file) config() (Config, error) {
 			case k == (Chord{}):
 			case k == cfg.Prefix:
 				refuse(key, "%s is the prefix, which pressed twice is sent to the program", k)
-			case t.alone && k.Types():
+			case t.alone && k.Types() && !c.Lists():
 				refuse(key, "%s types, which a key pressed alone must not", k)
-			case t.keys == &cfg.Chords && k.zooms():
-				refuse(key, "%s is the window's own, which zooms its text", k)
 			case at >= 0 && Command(at) != c:
 				refuse(key, "%s is %s's key", k, Command(at))
 			}
@@ -400,14 +397,6 @@ func (c Chord) Is(ev terminal.Event) bool {
 
 // Types reports whether c is a character typed, which a program reads as text
 func (c Chord) Types() bool { return c.Key == terminal.KeyRune && c.Mods&^terminal.ModShift == 0 }
-
-// zooms reports whether c is one a window keeps to zoom its text by: Ctrl, with
-// no Alt, and =, +, - or 0, the keypad's too
-func (c Chord) zooms() bool {
-	key := c.Key == terminal.KeyRune && strings.ContainsRune("=+-0", c.Rune) ||
-		c.Key == terminal.KeyKPAdd || c.Key == terminal.KeyKPSubtract || c.Key == terminal.KeyKP0
-	return key && c.Mods&(terminal.ModCtrl|terminal.ModAlt) == terminal.ModCtrl
-}
 
 // String is c as the settings spell it, which ParseChord reads back as c
 func (c Chord) String() string {

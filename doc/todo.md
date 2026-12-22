@@ -47,14 +47,24 @@ where the legacy form it sent before was ^U and ^B. kitty reports the base key
 and works. Closes with a setting that asks for legacy keys, or with Alacritty
 reporting the key.
 
-## Ctrl with 0 puts back the font's size, not the settings'
+## The window's text has one size
 
-- Priority: P3, after terminal's window goes back to the size it opened at
-- Affected files: `cmd/alterm/`
+- Priority: P2, after terminal's window takes a cell size from its program
+- Affected files: `cmd/alterm/`, `client/`, `config/`
 
-A window opens at the settings' `cell`, and Ctrl with `0` takes its text to 24
-pixels whatever they name: terminal's zoom goes back to its font's own height.
-Closes with its window going back to `Config.Cell`.
+A line is 24 pixels tall on any display. terminal's window zooms by chords it
+keeps for itself, which no setting moves, so it is given no range to zoom in.
+Closes once it takes a cell size from its program, with `zoom_in`, `zoom_out` and
+`zoom_reset` as commands bound like any other.
+
+## On Windows two keys are the window's whatever the settings bind
+
+- Priority: P3, after terminal's window fills the screen as its program asks
+- Affected files: `cmd/alterm/`, `client/`, `config/`
+
+F11 and Alt+Enter fill the screen there and reach neither a program nor
+`[chords]`. Closes with `fullscreen` a command bound like any other, and the
+window's own chords turned off (`Config.NoFullscreenChords`).
 
 ## A cursor goes ahead of its frame where the last was under 1 ms before
 

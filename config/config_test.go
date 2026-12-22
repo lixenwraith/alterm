@@ -74,7 +74,6 @@ func TestAValueAltermCannotUseIsRefusedByItsKey(t *testing.T) {
 		`pointer = "window"`:                  "pointer: \"window\" is not terminal or alterm",
 		`history = -1`:                        "history: ",
 		`history = "many"`:                    "history: ",
-		`cell = 73`:                           "cell: 73 is not from 12 to 72",
 		`prefix = "alt_alt_b"`:                "prefix: ",
 		`prefix = "fn_b"`:                     "prefix: ",
 		`prefix = "left_super"`:               "prefix: \"left_super\" is a modifier",
@@ -84,7 +83,6 @@ func TestAValueAltermCannotUseIsRefusedByItsKey(t *testing.T) {
 		"[bindings]\nlist = 3":                "bindings.list: ",
 		"[chords]\nlist = \"L\"":              "chords.list: shift_l types",
 		"[chords]\nlist = \"ctrl_tab\"":       "chords.list: ctrl_tab is next's key",
-		"[chords]\nlist = \"ctrl_+\"":         "chords.list: ctrl_+ is the window's own",
 		`prefix = "ctrl_tab"`:                 "chords.next: ctrl_tab is the prefix",
 		"prefix = ":                           "",
 		"prefix = \"\"\n[bindings]\n" + alone: "-",
@@ -100,8 +98,9 @@ func TestAValueAltermCannotUseIsRefusedByItsKey(t *testing.T) {
 	}
 }
 
-// alone binds every command to a chord, as a window may with no prefix
-const alone = "new = \"alt_c\"\nnext = \"alt_n\"\nprev = \"alt_p\"\ndetach = \"alt_d\"\nkill = \"\"\nlist = \"f2\"\n" +
+// alone binds every command to a chord, as a window may with no prefix, but one
+// of the list's, which no program reads, to a character
+const alone = "new = \"alt_c\"\nnext = \"alt_n\"\nprev = \"alt_p\"\ndetach = \"alt_d\"\nkill = \"\"\nlist = \"f2\"\nlist_leave = \"q\"\n" +
 	"page_up = \"shift_page_up\"\npage_down = \"shift_page_down\"\nline_up = \"shift_up\"\nline_down = \"shift_down\"\n" +
 	"top = \"shift_home\"\nlive = \"shift_end\"\ncopy = \"ctrl_insert\"\npaste = \"\"\npaste_primary = \"alt_insert\"\n"
 

@@ -69,16 +69,14 @@ A client draws in one of two places and is the same program in both:
   tmux takes one with `set-clipboard on`, xterm with `allowWindowOps`.
 - A cursor a program asks to blink is the terminal's to blink nested; in the
   window it blinks for 15 s after it last moved, then rests shown.
-- The window draws every style in Hack, blinking text steady, and a wide rune as
-  U+FFFD across its two cells; nested, the terminal draws both its own way.
+- The window draws every style in Hack, in one size, blinking text steady and a
+  wide rune as U+FFFD across its two cells; nested, the terminal draws each its own
+  way.
 - Windows has no primary selection: a selection reaches the clipboard by the
   copy command alone, and the middle button and `shift_insert` paste nothing.
 - The commands follow a prefix key in both. A window also binds them to the
   chords other terminals have, which nested the outer terminal keeps; with
   `prefix` set empty the commands' keys are pressed alone, in both.
-- The window zooms its own text: Ctrl with `=`, `+`, `-`, `0` or the wheel is the
-  window's there, no chord's and no program's. Nested, the outer terminal zooms by
-  keys of its own.
 - Nested, the outer terminal is asked for its keys in full for as long as the
   client runs (the kitty keyboard protocol). One without it folds chords into
   a byte: `ctrl_i` is `tab`, `ctrl_shift_c` is `ctrl_c`.
@@ -104,8 +102,8 @@ terminal. The commands, after the prefix, `ctrl_b`:
 - `c` a new session, `n` the next and `p` the one before
 - `d` detach: the session shown goes on, its tab goes
 - `&` kill: the session shown ends
-- `s` the server's sessions, to show one: `up` and `down` or `k` and `j`,
-  `enter`, and `escape`, `q` or `ctrl_c` to leave
+- `s` the server's sessions, to show one: over them, with no prefix, `up` and
+  `down` choose, `enter` shows the one chosen, and `escape` or `s` leaves
 - `page_up` and `page_down` scroll history a page back and forth, `up` and
   `down` a line, `home` to the oldest line held, `end` back to the live screen
 - `y` copies the selection to the clipboard, `]` pastes the clipboard and `}`
@@ -127,9 +125,8 @@ In the window these chords need no prefix:
 - `shift_page_up`, `shift_page_down`, `ctrl_shift_up`, `ctrl_shift_down`,
   `shift_home` and `shift_end` scroll, and are the program's on the alternate
   screen, which has no history
-- the window's own, which no setting moves: Ctrl with `=` or `+`, with `-` and with
-  the wheel zooms the text, a line from 12 to 72 pixels tall, and Ctrl with `0`
-  puts back 24; on Windows F11 and Alt+Enter fill the screen
+- on Windows F11 and Alt+Enter fill the screen: the window's own, the only keys no
+  setting moves
 
 In the window, where the program shown does not take the pointer, or with
 Shift held where it does: the wheel scrolls history; a drag selects by the
@@ -149,7 +146,6 @@ frontend = "auto"    # auto, window or nested
 pointer = "terminal" # nested, the pointer's taker: the terminal, or alterm
 shell = ""           # the program a new session runs; empty, the user's shell
 history = 10000      # the lines of history a session keeps, up to 1000000
-cell = 24            # the height of the window's lines as it opens, 12 to 72 pixels
 prefix = "ctrl_b"    # the key that leads a command; empty, the bindings alone
 
 [bindings]           # each command's key after the prefix; empty, none
@@ -159,6 +155,8 @@ prev = "p"
 detach = "d"
 kill = "&"
 list = "s"
+list_choose = "enter" # over the list alone, with no prefix, as line_up and
+list_leave = "escape" # line_down there
 page_up = "page_up"
 page_down = "page_down"
 line_up = "up"
@@ -176,6 +174,8 @@ prev = "ctrl_shift_tab"
 detach = "ctrl_shift_w"
 kill = ""
 list = ""
+list_choose = ""
+list_leave = ""
 page_up = "shift_page_up"
 page_down = "shift_page_down"
 line_up = "ctrl_shift_up"
@@ -199,8 +199,8 @@ for each modifier held: `alt_n`, `ctrl_shift_c`, `super_1`. It matches so:
   keys match as the main block's, and a modifier alone is no key.
 
 A key pressed alone, a chord or any binding with no prefix, must not be a
-character a program would read as text, and is the client's alone:
-`shift_page_up` scrolls and leaves `page_up` to the program.
+character a program would read as text, but over the list, and is the client's
+alone: `shift_page_up` scrolls and leaves `page_up` to the program.
 
 ## Building
 

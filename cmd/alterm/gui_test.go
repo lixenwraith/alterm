@@ -99,7 +99,7 @@ func TestTheWindowCopiesPastesAndTakesTheTitle(t *testing.T) {
 	opened, ended := make(chan terminal.Terminal, 1), make(chan error, 1)
 	go func() {
 		ended <- client.Run(func() (terminal.Terminal, error) {
-			term, err := openWindow(cfg)
+			term, err := openWindow()
 			opened <- term
 			return term, err
 		}, cfg, client.Ask{New: true})

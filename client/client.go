@@ -6,6 +6,7 @@
 package client
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -571,7 +572,9 @@ func (c *client) listed(m wire.Message) error {
 		c.message, c.owed = "no sessions", true
 		return nil
 	}
-	l := &listing{view: view.List{Title: "sessions: enter shows one, escape leaves"}}
+	keys := &c.cfg.Bindings
+	l := &listing{view: view.List{Title: fmt.Sprintf("sessions: %v shows one, %v leaves", keys[config.CommandListChoose],
+		cmp.Or(keys[config.CommandListLeave], keys[config.CommandList]))}}
 	for i, s := range list {
 		l.ids, l.view.Lines = append(l.ids, s.ID), append(l.view.Lines, line(s))
 		if sh := c.shown(); sh != nil && s.ID == sh.id {
@@ -627,11 +630,13 @@ func (c *client) event(ev terminal.Event) error {
 	return nil
 }
 
-// commands are what each command does, with the session shown, and whether
-// its key needs no prefix while the view is scrolled back
+// commands are what each command does, with the session shown, whether its key
+// needs no prefix while the view is scrolled back, and what it does over the list
+// of sessions, where none needs one: the key that asked for the list leaves it too
 var commands = [config.Commands]struct {
 	run  func(*client, *session)
 	back bool
+	list func(*client, *listing)
 }{
 	config.CommandNew:  {run: func(c *client, _ *session) { c.attach(0, nil) }},
 	config.CommandNext: {run: func(c *client, _ *session) { c.step(1) }},
@@ -644,13 +649,17 @@ var commands = [config.Commands]struct {
 		c.put(&wire.Kill{Session: s.id})
 		c.drop(c.current)
 	}},
-	config.CommandList:         {run: func(c *client, _ *session) { c.put(&wire.List{}) }},
-	config.CommandPageUp:       {func(c *client, s *session) { c.scroll(s, c.page(s)) }, true},
-	config.CommandPageDown:     {func(c *client, s *session) { c.scroll(s, -c.page(s)) }, true},
-	config.CommandLineUp:       {func(c *client, s *session) { c.scroll(s, 1) }, true},
-	config.CommandLineDown:     {func(c *client, s *session) { c.scroll(s, -1) }, true},
-	config.CommandTop:          {func(c *client, s *session) { c.scroll(s, held(s)) }, true},
-	config.CommandLive:         {func(c *client, s *session) { c.scroll(s, -s.screen.Back) }, true},
+	config.CommandList:       {run: func(c *client, _ *session) { c.put(&wire.List{}) }, list: (*client).unlist},
+	config.CommandListChoose: {list: (*client).chosen},
+	config.CommandListLeave:  {list: (*client).unlist},
+	config.CommandPageUp:     {run: func(c *client, s *session) { c.scroll(s, c.page(s)) }, back: true},
+	config.CommandPageDown:   {run: func(c *client, s *session) { c.scroll(s, -c.page(s)) }, back: true},
+	config.CommandLineUp: {func(c *client, s *session) { c.scroll(s, 1) }, true,
+		func(_ *client, l *listing) { l.view.Selected = max(l.view.Selected-1, 0) }},
+	config.CommandLineDown: {func(c *client, s *session) { c.scroll(s, -1) }, true,
+		func(_ *client, l *listing) { l.view.Selected = min(l.view.Selected+1, len(l.ids)-1) }},
+	config.CommandTop:          {run: func(c *client, s *session) { c.scroll(s, held(s)) }, back: true},
+	config.CommandLive:         {run: func(c *client, s *session) { c.scroll(s, -s.screen.Back) }, back: true},
 	config.CommandCopy:         {run: func(c *client, _ *session) { c.copied() }},
 	config.CommandPaste:        {run: func(c *client, _ *session) { c.pasted(terminal.SelectionClipboard) }},
 	config.CommandPastePrimary: {run: func(c *client, _ *session) { c.pasted(terminal.SelectionPrimary) }},
@@ -688,9 +697,9 @@ func (c *client) key(ev terminal.Event) error {
 
 // claim runs the command a key is bound to after the prefix, or alone: with no
 // prefix, with the view scrolled back and the command a scroll, or by its chord
-// in the window. It reports whether the key was the client's: the prefix pressed
-// twice, a chord that scrolls the alternate screen, which has no history, and
-// every other key are the program's. A modifier alone goes with the next key.
+// in the window. It reports whether the key was the client's: the program's are the
+// prefix pressed twice, a chord that scrolls the alternate screen, which has no
+// history, and every other key, the list's own among them. A modifier alone is none.
 func (c *client) claim(ev terminal.Event) bool {
 	if config.Lone(ev.Key) {
 		return c.list != nil
@@ -716,49 +725,31 @@ func (c *client) claim(ev terminal.Event) bool {
 		if bound = bound && c.cfg.Prefix == (config.Chord{}); !bound && c.desktop != nil {
 			cmd, bound = c.cfg.Chords.Command(ev)
 		}
-		if !bound || commands[cmd].back && s != nil && s.screen.State.Modes&core.ModeAltScreen != 0 {
+		if !bound || cmd.Lists() || commands[cmd].back && s != nil && s.screen.State.Modes&core.ModeAltScreen != 0 {
 			return false
 		}
 	}
-	if bound && s != nil {
+	if bound && s != nil && !cmd.Lists() {
 		commands[cmd].run(c, s)
 	}
 	return true
 }
 
-// choices are what each key does to the sessions listed
-var choices = [...]struct {
-	keys []config.Chord
-	run  func(*client, *listing)
-}{
-	{chords("up", "k"), func(_ *client, l *listing) { l.view.Selected = max(l.view.Selected-1, 0) }},
-	{chords("down", "j"), func(_ *client, l *listing) { l.view.Selected = min(l.view.Selected+1, len(l.ids)-1) }},
-	{chords("enter"), (*client).chosen},
-	{chords("escape", "q", "ctrl_c"), func(c *client, _ *listing) { c.list = nil }},
-}
-
-// chords are the chords the settings would spell so
-func chords(spelled ...string) (cs []config.Chord) {
-	for _, s := range spelled {
-		c, err := config.ParseChord(s)
-		if err != nil {
-			panic("client: a key of its own is refused: " + err.Error())
-		}
-		cs = append(cs, c)
-	}
-	return cs
-}
-
-// choose moves through the listed sessions, shows the one chosen or leaves
+// choose moves through the listed sessions, shows the one chosen or leaves, by the
+// keys bound to do so, the window's chords among them
 func (c *client) choose(ev terminal.Event) {
-	for _, choice := range choices {
-		if slices.ContainsFunc(choice.keys, func(k config.Chord) bool { return k.Is(ev) }) {
-			choice.run(c, c.list)
-			c.owed = true
-			return
-		}
+	cmd, bound := c.cfg.Bindings.Command(ev)
+	if !bound && c.desktop != nil {
+		cmd, bound = c.cfg.Chords.Command(ev)
+	}
+	if bound && commands[cmd].list != nil {
+		commands[cmd].list(c, c.list)
+		c.owed = true
 	}
 }
+
+// unlist leaves the list
+func (c *client) unlist(*listing) { c.list = nil }
 
 // chosen shows the session chosen of those listed
 func (c *client) chosen(l *listing) {

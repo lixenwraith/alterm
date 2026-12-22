@@ -22,7 +22,7 @@ import (
 // The window, in a build that has it (gui.go), and whether that build opens it
 // wherever it is started (gui_default.go)
 var (
-	openWindow      func(cfg config.Config) (terminal.Terminal, error)
+	openWindow      func() (terminal.Terminal, error)
 	windowByDefault bool
 )
 
@@ -155,7 +155,7 @@ func show(cfg config.Config, ask client.Ask) error {
 	}
 	open := func() (terminal.Terminal, error) { return terminal.New(), nil }
 	if front == config.FrontendWindow {
-		open = func() (terminal.Terminal, error) { return openWindow(cfg) }
+		open = openWindow
 	}
 	return client.Run(open, cfg, ask)
 }
