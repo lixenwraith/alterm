@@ -87,6 +87,38 @@ func TestTheArgumentsNameACommand(t *testing.T) {
 	}
 }
 
+// own is settings of the test's own, whose server listens in a directory of its own and
+// whose shell is script, with text's keys beside; the sessions a test leaves are ended with it
+func own(t *testing.T, script, text string) config.Config {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "alt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	t.Setenv("XDG_RUNTIME_DIR", dir)
+	shell, settings := filepath.Join(dir, "shell"), filepath.Join(dir, "alterm.toml")
+	if err := os.WriteFile(shell, []byte("#!/bin/sh\n"+script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(settings, []byte(fmt.Sprintf("shell = %q\n%s", shell, text)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		lines, _ := client.List(cfg)
+		for _, l := range lines {
+			if id, err := strconv.ParseUint(l[:strings.IndexByte(l, ':')], 10, 32); err == nil {
+				client.Kill(cfg, uint32(id))
+			}
+		}
+	})
+	return cfg
+}
+
 // outer is the terminal alterm is nested in: what it is written is fed to a
 // core, whose screen a test reads, and what a test types is read from it
 type outer struct {
@@ -129,6 +161,17 @@ func (o *outer) Wake() {
 	}
 }
 
+// nest runs a client nested in a terminal of the test's own
+func nest(cfg config.Config, ask client.Ask) (*outer, <-chan error) {
+	o, ended := &outer{core: vt.New(80, 24, 0), keys: make(chan []byte, 8), wake: make(chan struct{}, 1)}, make(chan error, 1)
+	go func() {
+		ended <- client.Run(func() (terminal.Terminal, error) {
+			return terminal.NewWithBackend(o, terminal.ColorModeTrueColor), nil
+		}, cfg, ask)
+	}()
+	return o, ended
+}
+
 // await waits until the terminal is as is has it, what it is awaited for
 func (o *outer) await(t *testing.T, what string, is func(*vt.VT) bool) {
 	t.Helper()
@@ -167,38 +210,8 @@ func TestAShellRunsEndToEnd(t *testing.T) {
 	if runtime.GOOS != "linux" && runtime.GOOS != "freebsd" {
 		t.Skip("the server runs on Linux and FreeBSD")
 	}
-	dir, err := os.MkdirTemp("", "alt")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(dir) })
-	t.Setenv("XDG_RUNTIME_DIR", dir)
-	shell, settings := filepath.Join(dir, "shell"), filepath.Join(dir, "alterm.toml")
-	if err := os.WriteFile(shell, []byte("#!/bin/sh\necho the shell of the settings\nexec /bin/sh\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(settings, []byte(fmt.Sprintf("shell = %q\npointer = \"alterm\"\n", shell)), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	cfg, err := config.Load(settings)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { // a test that fails leaves no server behind
-		lines, _ := client.List(cfg)
-		for _, l := range lines {
-			if id, err := strconv.ParseUint(l[:strings.IndexByte(l, ':')], 10, 32); err == nil {
-				client.Kill(cfg, uint32(id))
-			}
-		}
-	})
-	o := &outer{core: vt.New(80, 24, 0), keys: make(chan []byte, 8), wake: make(chan struct{}, 1)}
-	ended := make(chan error, 1)
-	go func() {
-		ended <- client.Run(func() (terminal.Terminal, error) {
-			return terminal.NewWithBackend(o, terminal.ColorModeTrueColor), nil
-		}, cfg, client.Ask{New: true})
-	}()
+	cfg := own(t, "echo the shell of the settings\nexec /bin/sh\n", "pointer = \"alterm\"\n")
+	o, ended := nest(cfg, client.Ask{New: true})
 	o.shows(t, "the shell of the settings")
 	o.keys <- []byte("echo end to $((1+1))\r")
 	o.shows(t, "end to 2")

@@ -167,6 +167,15 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   `(~pid << 3) | 2` gives a process's CPU in ns, where `/proc`'s ticks show none.
   Go's runtime wakes some 60 times in the 14 s after any one frame, so a blink is
   set against a plain character printed in its place.
+- After a change to `client/history.go` the two properties of views run 300,000 seeds
+  more each, from an overlay of the test file, three parts at once in two minutes:
+  faults came there at one seed in 100,000 and at none of the suite's own. A harness
+  that plays the server sends `Wraps` as it does: without them nothing is found on a
+  new width, and the fault reads as the client's.
+- What a window shows is read from outside, on Xvfb and on a desktop alike: a key by
+  `XSendEvent` needs no focus, and one pixel read each 0.4 ms tells a frame from the one
+  before where each line of a log starts in a color of its own (scratch's
+  `alterm-eval/window.py`). Its refs may be a tree not committed: `git stash create`.
 - The client's fuzz target stops counting at some 80 runs while the fuzzer
   minimizes: `-fuzzminimizetime=20x` runs it 570,000 times in its minute.
 

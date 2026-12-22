@@ -18,6 +18,7 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+	"unicode/utf8"
 
 	"github.com/lixenwraith/alterm/config"
 	"github.com/lixenwraith/alterm/core"
@@ -65,7 +66,8 @@ type fake struct {
 	placed  terminal.Cursor // the cursor as the last frame was flushed
 	shapes  []terminal.CursorShape
 	titles  []string
-	copied  chan string // each copy, its selection and its text, until it is full
+	copied  chan string           // each copy taken, its selection and its text, until it is full
+	refuses [core.Selections]bool // a copy to each is not taken
 	rung    []time.Time
 	mouse   terminal.MouseMode
 	reports []string // each key report asked, and its sources
@@ -191,14 +193,18 @@ func (f *fake) SetTitle(title string) {
 	f.titles = append(f.titles, title)
 }
 
-func (f *fake) Copy(sel terminal.Selection, text string) {
+func (f *fake) Copy(sel terminal.Selection, text string) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.call("copy")
+	if f.refuses[sel] {
+		return false
+	}
 	select {
 	case f.copied <- fmt.Sprintf("%d %s", sel, text):
 	default:
 	}
+	return true
 }
 
 func (f *fake) Bell() {
@@ -695,8 +701,8 @@ func TestAServerThatEndsAsItStartsIsSaidWhy(t *testing.T) {
 }
 
 // Whatever bytes a server sends, the client neither panics nor draws past its
-// screen, scrolled back, selecting and pointing at links as it goes: each frame is
-// the terminal's size, and the cursor on it
+// screen, scrolled back, selecting, zooming and pointing at links as it goes: each frame
+// is the terminal's size, and the cursor on it
 func FuzzAnyBytesFromAServer(f *testing.F) {
 	cells := make([]core.Cell, 20*8)
 	for i := range cells {
@@ -705,6 +711,8 @@ func FuzzAnyBytesFromAServer(f *testing.F) {
 	moved := update(1, 1, 20, 8, cells, core.ModeCursorVisible|core.ModeMouseClick)
 	moved.Scrolled, moved.Dirty, moved.State.CursorX, moved.State.CursorY, moved.State.Bells = 2, []uint64{0xce}, 19, 7, 1
 	moved.State.Lines, moved.State.History, moved.Wraps = 30, 30, []uint64{0x5}
+	recut := update(1, 2, 10, 8, cells, 0) // half as wide, its lines numbered anew
+	recut.State.Lines, recut.State.History, recut.Wraps = 1<<32+60, 60, []uint64{0x55}
 	links := slices.Repeat([]core.Extra{{Link: 3}}, len(cells))
 	moved.State.Copies, moved.State.Colors = 2, 3
 	moved.Planes, moved.Extra = []uint64{0x42}, func(int) []core.Extra { return links }
@@ -713,9 +721,10 @@ func FuzzAnyBytesFromAServer(f *testing.F) {
 		&wire.Attached{Session: 1, Cols: 20, Rows: 8}, update(1, 0, 20, 8, cells, core.ModeCursorVisible), moved,
 		&wire.Fetched{Session: 1, Kind: wire.FetchLink, N: 3, Data: "http://a \x00\xff\u202e"},
 		&wire.Fetched{Session: 1, Kind: wire.FetchSelection, Set: 2, Data: "a selection"},
-		&wire.Fetched{Session: 1, Kind: wire.FetchSelection, N: 1, Set: 1, Data: strings.Repeat("x", copyBytes+1)},
+		&wire.Fetched{Session: 1, Kind: wire.FetchSelection, N: 1, Set: 1, Data: "one not taken"},
 		&wire.Fetched{Session: 1, Kind: wire.FetchColors, Set: 3, Data: strings.Repeat("\x01\x02\x03\x01", 258)},
 		&wire.Rows{Session: 1, Row: -8, Cols: 20, Lines: 31, Wraps: []uint64{0x3}, Cells: cells, Planes: []uint64{0x81}, Extras: links},
+		recut, &wire.Rows{Session: 1, Row: -60, Cols: 10, Lines: 1<<32 + 60, Wraps: []uint64{0x5555}, Cells: slices.Repeat(cells, 4)[:600]},
 		&wire.Title{Session: 1, Text: "a title"}, &wire.Attached{Session: 2, Cols: 3, Rows: 2}, update(2, 0, 3, 2, cells, 0),
 		&wire.Sessions{List: []wire.Session{{ID: 1, Title: "x"}, {ID: 2}}}, &wire.Exited{Session: 1}, &wire.Error{Text: "no"},
 	} {
@@ -730,17 +739,18 @@ func FuzzAnyBytesFromAServer(f *testing.F) {
 	}
 	over := pointer(3, 1, terminal.MouseBtnNone, terminal.MouseActionMove, 0)
 	acts := []terminal.Event{{}, {}, over, over, pointer(3, 1, terminal.MouseBtnLeft, terminal.MouseActionPress, terminal.ModCtrl|terminal.ModShift),
-		pointer(3, 1, terminal.MouseBtnWheelUp, terminal.MouseActionPress, 0),
+		pointer(3, 1, terminal.MouseBtnWheelUp, terminal.MouseActionPress, 0), chord('-', terminal.ModCtrl),
 		left(1, 2, terminal.MouseActionPress), left(11, 0, terminal.MouseActionDrag), {}, left(2, 4, terminal.MouseActionDrag), {},
 		left(2, 4, terminal.MouseActionRelease), prefix, keyOf(terminal.KeyPageUp, 0),
 		left(5, 1, terminal.MouseActionPress), left(5, 1, terminal.MouseActionRelease), left(5, 1, terminal.MouseActionPress),
 		left(5, 1, terminal.MouseActionRelease), keyOf(terminal.KeyHome, 0), prefix, keyOf(terminal.KeyRune, 'y'),
-		pointer(3, 1, terminal.MouseBtnWheelDown, terminal.MouseActionPress, terminal.ModShift)}
+		pointer(3, 1, terminal.MouseBtnWheelDown, terminal.MouseActionPress, terminal.ModShift),
+		pointer(3, 1, terminal.MouseBtnWheelUp, terminal.MouseActionPress, terminal.ModCtrl|terminal.ModShift), {}, chord('0', terminal.ModCtrl)}
 	cfg := config.Default()
-	cfg.Pointer, cfg.Links.Schemes = config.PointerAlterm, nil // no opener runs
+	cfg.Links.Schemes = nil // no opener runs
 	f.Fuzz(func(t *testing.T, data []byte) {
-		term := newFake(12, 5)
-		term.keep = false
+		term := newDesk(12, 5)
+		term.keep, term.refuses[terminal.SelectionPrimary] = false, true
 		c := newClient(term, io.Discard, cfg)
 		r := &reader{src: bytes.NewReader(data), buf: make([]byte, 0, 1<<16)}
 		for i := 0; !c.done; i++ {
@@ -752,6 +762,9 @@ func FuzzAnyBytesFromAServer(f *testing.F) {
 				c.creep() // the edge's timer
 			} else {
 				c.event(ev)
+			}
+			for len(term.events) > 0 { // the grid a zoom left
+				c.event(<-term.events)
 			}
 			c.draw()
 			for _, s := range c.sessions { // the frame waits for no rows and no colors
@@ -847,18 +860,53 @@ func BenchmarkFrame(b *testing.B) {
 }
 
 // desk is a window of the test's own: the fake terminal with the system's
-// selections, a paste of one posted as the window posts it
+// selections, a paste of one posted as the window posts it, and in as many pixels as it
+// opened in, whatever size its text is given, the grid that follows posted too
 type desk struct {
 	*fake
-	boards [2]string
+	boards     [2]string
+	wide, high int       // its pixels
+	cell       int       // a line's height
+	sizes      []float64 // each asked for
+	full       bool      // full screen, as its manager says
+	fills      []bool    // each state asked for
 }
 
-func newDesk(w, h int) *desk { return &desk{fake: newFake(w, h)} }
+func newDesk(w, h int) *desk {
+	return &desk{fake: newFake(w, h), wide: w * 12, high: h * 24, cell: 24}
+}
 
 func (d *desk) open() (terminal.Terminal, error) { return d, nil }
 
 func (d *desk) Paste(sel terminal.Selection) {
 	d.events <- terminal.Event{Type: terminal.EventPaste, Text: d.boards[sel]}
+}
+
+func (d *desk) Cell() float64 {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return float64(d.cell)
+}
+
+func (d *desk) SetCell(dp float64) {
+	d.mu.Lock()
+	d.cell, d.sizes = int(dp), append(d.sizes, dp)
+	d.w, d.h = max(2*d.wide/d.cell, 1), max(d.high/d.cell, 1)
+	w, h := d.w, d.h
+	d.mu.Unlock()
+	d.PostEvent(terminal.Event{Type: terminal.EventResize, Width: w, Height: h})
+}
+
+func (d *desk) Fullscreen() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.full
+}
+
+func (d *desk) SetFullscreen(on bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.fills = append(d.fills, on)
 }
 
 // awaitCopy waits for the next copy, which must be text to sel
@@ -1010,8 +1058,9 @@ func TestASelectionAProgramSetsIsCopiedOnce(t *testing.T) {
 			s.start(1, cols, rows, cells)
 			s.send(sets(1, 1, 1))
 			s.expect(&wire.Ack{Session: 1, Seq: 1})
-			answers(1, [2]string{"first"}, [2]uint32{1})
-			d.awaitCopy(t, terminal.SelectionClipboard, "first")
+			answers(1, [2]string{1: "first"}, [2]uint32{1: 1})
+			d.awaitCopy(t, terminal.SelectionPrimary, "first")
+			d.shows(t, "a word", "", " 1+") // with no more to come that would draw it
 			s.send(sets(1, 2, 2))
 			s.expect(&wire.Ack{Session: 1, Seq: 2})
 			s.expect(&wire.Fetch{Session: 1, Kind: wire.FetchSelection})
@@ -1185,6 +1234,11 @@ func TestTheLinkUnderThePointerIsShownAndOpened(t *testing.T) {
 		strip(" " + uris[0])
 		d.events <- terminal.Event{Type: terminal.EventFocus}
 		s.expect(&wire.Input{Session: 1, Event: terminal.Event{Type: terminal.EventFocus}})
+		strip(" 1")
+		d.events <- at(1, 1, terminal.MouseActionMove, 0)
+		strip(" " + uris[1])
+		d.resize(cols, rows+1) // as a zoom does: over what the pointer is, its next move tells
+		s.expect(&wire.Resize{Session: 1, Cols: cols, Rows: rows})
 		strip(" 1")
 		ctrl := keyOf(terminal.KeyLeftCtrl, 0)
 		for _, ev := range []terminal.Event{at(8, 0, terminal.MouseActionPress, 0), at(1, 1, terminal.MouseActionDrag, 0), ctrl} {
@@ -1447,6 +1501,52 @@ func TestTheUsersCopyComesAfterAProgramsHeldBack(t *testing.T) {
 	}
 }
 
+// Of a copy the terminal takes none of, the strip says so where its user asked for it, and
+// nothing where selecting made it; a program's marks no tab, and one of the user's leaves a
+// program's held back to go
+func TestACopyNotTakenIsSaidToTheUserWhoAskedForIt(t *testing.T) {
+	const cols = 40
+	d := newDesk(cols, 2)
+	d.refuses = [core.Selections]bool{true, true}
+	c := newClient(d, io.Discard, config.Default())
+	c.handle(&wire.Attached{Session: 1, Cols: cols, Rows: 1})
+	c.handle(arrives(update(1, 0, cols, 1, text(cols, "a word"), 0)))
+	strip := func(after, want string) {
+		t.Helper()
+		for range 2 { // the frame a copy goes behind, and the one it owes
+			c.draw()
+		}
+		frame, _ := d.last()
+		if got := texts(frame, cols)[1]; got != want {
+			t.Errorf("after %s the strip shows %q, want %q", after, got, want)
+		}
+	}
+	program := func(set uint32) {
+		c.sessions[0].asks = 1
+		c.handle(&wire.Fetched{Session: 1, Kind: wire.FetchSelection, Set: set, Data: "the program's"})
+	}
+	program(1)
+	strip("a program's copy not taken", " 1")
+	for range 2 {
+		c.event(pointer(3, 0, terminal.MouseBtnLeft, terminal.MouseActionPress, 0))
+		c.event(pointer(3, 0, terminal.MouseBtnLeft, terminal.MouseActionRelease, 0))
+	}
+	strip("a selection not taken", " 1")
+	d.waits = true
+	program(2)
+	c.event(chord('c', terminal.ModCtrl|terminal.ModShift))
+	d.waits = false
+	d.refuses = [core.Selections]bool{}
+	strip("the user's copy not taken", " "+notCopied)
+	d.awaitCopy(t, terminal.SelectionClipboard, "the program's")
+	c.event(keyOf(terminal.KeyRune, 'x'))
+	strip("a program's copy taken", " 1+")
+	d.refuses = [core.Selections]bool{true, true}
+	c.event(chord('c', terminal.ModCtrl|terminal.ModShift))
+	c.event(keyOf(terminal.KeyRune, 'x'))
+	strip("the user's not taken over it", " 1+")
+}
+
 // A view scrolled back shows the history it asks for, placed by the lines the
 // server had sent to history as it answered, and holds its place as lines
 // arrive and as history drops its oldest, saying on the strip where it stands
@@ -1472,7 +1572,7 @@ func TestAViewScrolledBackHoldsItsPlace(t *testing.T) {
 		term.shows(t, "line 18", "line 19", "line 20", " 1     3/21")
 		n.lines = 45 // history full, its oldest dropped past all kept: the view at the oldest held
 		s.send(n.update(3, 3))
-		h = &wire.History{Session: 1, Row: -21, N: 5}
+		h = &wire.History{Session: 1, Row: -23, N: 7} // a page past it, should lines arrive meanwhile
 		s.expect(h)
 		s.send(n.answer(h, 45))
 		s.expect(&wire.Ack{Session: 1, Seq: 3})
@@ -1513,6 +1613,8 @@ type driven struct {
 	sizes  [][2]int            // the session's, as the window is still to make it
 	asked  []wire.Message      // on their way to the server
 	sent   []wire.Message      // and to the client
+	writes []string            // what the session's program is still to write
+	took   func()              // is called as the core takes a size or what was written
 	owed   bool                // an update is
 	waits  bool                // for the last one's Ack
 	seq    uint32              // the last one's
@@ -1522,7 +1624,7 @@ type driven struct {
 // drive is a client of k's session, its view scrolled back back lines
 func drive(t *testing.T, cfg config.Config, k *vt.VT, back int) *driven {
 	st := k.State()
-	d := &driven{t: t, term: newFake(int(st.Cols), int(st.Rows)+1), core: k, owed: true, check: func([]string) {}}
+	d := &driven{t: t, term: newFake(int(st.Cols), int(st.Rows)+1), core: k, owed: true, took: func() {}, check: func([]string) {}}
 	d.client = newClient(d.term, io.Discard, cfg)
 	d.draw(d.client.handle(&wire.Attached{Session: 1, Cols: int(st.Cols), Rows: int(st.Rows)}))
 	d.settle(rand.New(rand.NewPCG(0, 0)))
@@ -1554,14 +1656,7 @@ func (d *driven) draw(err error) {
 	if _, now := d.term.last(); now > frames {
 		d.check(d.shown())
 	}
-	for r := (&reader{src: bytes.NewReader(nil), buf: slices.Clone(d.client.out)}); ; {
-		m, err := r.next()
-		if err != nil {
-			break
-		}
-		d.asked = append(d.asked, m)
-	}
-	d.client.out = d.client.out[:0]
+	d.asked = append(d.asked, said(d.client)...)
 }
 
 // send has m on its way to the client, as its reader has it
@@ -1577,8 +1672,8 @@ func (d *driven) send(m wire.Message) {
 func (d *driven) answer(h *wire.History) *wire.Rows {
 	st := d.core.State()
 	first := max(h.Row, -int(st.History))
-	cells := d.rows(first, max(min(h.Row+h.N, int(st.Rows))-first, 0))
-	return &wire.Rows{Session: 1, Row: first, Cols: int(st.Cols), Lines: st.Lines, Cells: cells}
+	n := max(min(h.Row+h.N, int(st.Rows))-first, 0)
+	return &wire.Rows{Session: 1, Row: first, Cols: int(st.Cols), Lines: st.Lines, Wraps: d.core.Wraps(nil, first, n), Cells: d.rows(first, n)}
 }
 
 // update has the server send every row
@@ -1586,12 +1681,12 @@ func (d *driven) update() {
 	d.owed, d.waits, d.seq = false, true, d.seq+1
 	st := d.core.State()
 	u := update(1, d.seq, int(st.Cols), int(st.Rows), d.rows(0, int(st.Rows)), 0)
-	u.State = st
+	u.State, u.Wraps = st, d.core.Wraps(nil, 0, int(st.Rows))
 	d.send(u)
 }
 
-// settle has the window, the client, and the server's reader and writer each go as r
-// picks them, until none has anything to do
+// settle has the window, the client, the program, and the server's reader and writer each go
+// as r picks them, until none has anything to do
 func (d *driven) settle(r *rand.Rand) {
 	ends := [...]func() bool{
 		func() bool { // the window's edge moves
@@ -1624,12 +1719,22 @@ func (d *driven) settle(r *rand.Rand) {
 			case *wire.Resize:
 				d.core.Resize(m.Cols, m.Rows)
 				d.owed = true
+				d.took()
 			case *wire.History:
 				d.send(d.answer(m))
 			}
 			return true
 		},
-		func() bool { // and sends the update it owes, which may overtake the answer it made last
+		func() bool { // the program writes
+			if len(d.writes) == 0 {
+				return false
+			}
+			d.core.Feed([]byte(d.writes[0]))
+			d.writes, d.owed = d.writes[1:], true
+			d.took()
+			return true
+		},
+		func() bool { // the server sends the update it owes, which may overtake the answer it made last
 			if !d.owed || d.waits {
 				return false
 			}
@@ -1713,34 +1818,202 @@ func TestAViewShowsTheLinesItDidOnceAShorterScreenIsUndone(t *testing.T) {
 	})
 }
 
-// On a new width, and a new height with it or not, a view stays as many rows from the
-// screen's top, or at the oldest line held where history has fewer, and a selection
-// being made goes
-func TestAViewStaysAsFarFromTheScreenOnANewWidth(t *testing.T) {
+// flowing is a core of cols columns by high rows whose text is lines of up to four rows,
+// some of them blank, each cell's rune its own, narrow or wide; its history may be full
+func flowing(r *rand.Rand, cols, high int) *vt.VT {
+	k, narrow, wide := vt.New(cols, high, []int{60 + r.IntN(60), 5000}[r.IntN(2)]), rune(0xe000), rune(0x4e00)
+	for line := range high + 5 + r.IntN(60) {
+		if line > 0 {
+			k.Feed([]byte("\r\n"))
+		}
+		for n := r.IntN(4*cols) * r.IntN(4) / 3; n > 0; n-- {
+			if r.IntN(3) > 0 {
+				k.Feed([]byte(string(narrow)))
+				narrow++
+			} else {
+				k.Feed([]byte(string(wide)))
+				wide++
+			}
+		}
+	}
+	return k
+}
+
+// every is a core's every row, history's oldest first
+func every(k *vt.VT) []string {
+	st := k.State()
+	cells := make([]core.Cell, int(st.History+st.Rows)*int(st.Cols))
+	k.Rows(cells, -int(st.History), int(st.History+st.Rows))
+	return texts(cells, int(st.Cols))
+}
+
+// On new widths and heights a view scrolled back keeps the text it began with on its first
+// line, in each frame on the way too, however the server gathers the sizes and whatever a
+// program writes meanwhile, over its last line too; and at its first size again it shows the
+// lines it did, or what it was scrolled to since. Text on the live screen or out of history
+// is kept no more, and a selection being made goes.
+func TestAViewKeepsItsTextOnANewWidth(t *testing.T) {
 	cfg := config.Default()
 	cfg.Pointer = config.PointerAlterm
 	synctest.Test(t, func(t *testing.T) {
-		for seed := range uint64(2000) {
+		kept, legs := 0, 0
+		for seed := range uint64(3000) {
+			cols, high := 4+int(seed%9), 4+int(seed%7)
 			r := rand.New(rand.NewPCG(seed, 0))
-			high := 2 + r.IntN(9)
-			k := scrolling(r, high)
-			back := 1 + r.IntN(int(k.State().History))
-			d := drive(t, cfg, k, back)
+			k := flowing(r, cols, high)
+			held := func() int { return int(k.State().History) }
+			near := func() int { return 1 + r.IntN(min([]int{high, 5000}[r.IntN(2)], held())) } // as often few lines back as many
+			d := drive(t, cfg, k, near())
 			d.draw(d.client.event(pointer(0, 0, terminal.MouseBtnLeft, terminal.MouseActionPress, 0)))
 			d.draw(d.client.event(pointer(3, 1, terminal.MouseBtnLeft, terminal.MouseActionDrag, 0)))
 			if d.client.sel == nil {
 				t.Fatal("no selection is being made")
 			}
-			d.sizes = [][2]int{{1 + r.IntN(7), 1 + r.IntN(2*high)}}
-			d.settle(r)
-			st := k.State()
-			want := texts(d.rows(-min(back, int(st.History)), int(st.Rows)), int(st.Cols))
-			if got := d.shown(); !slices.Equal(got, want) || d.client.sel != nil {
-				t.Fatalf("seed %d: %d lines back at %d by %d, %d held, the view shows %q, want %q and no selection, not %+v", seed, back,
-					st.Cols, st.Rows, st.History, got, want, d.client.sel)
+			for leg := 0; leg < 2 && held() > 0; leg++ {
+				s := d.client.shown()
+				if leg > 0 {
+					d.check, d.took = func([]string) {}, func() {}
+					by := near() - s.screen.Back
+					if by == 0 {
+						break
+					}
+					d.client.scroll(s, by)
+					d.draw(nil)
+					d.settle(r)
+				}
+				back, rows := s.screen.Back, every(k)
+				first := held() - back
+				lead := slices.IndexFunc(rows[first:held()], func(row string) bool { return row != "" })
+				if lead < 0 || lead >= int(k.State().Rows) {
+					break // blank rows alone, which no text tells apart
+				}
+				drawn, _ := utf8.DecodeRuneInString(strings.TrimLeft(rows[first+lead], " "))
+				begins := func(rows []string) int {
+					return slices.IndexFunc(rows, func(row string) bool { return strings.ContainsRune(row, drawn) })
+				}
+				gone := false // on the live screen, or out of history, as the core had it once
+				d.took = func() {
+					back := held() - begins(every(k)) + lead
+					gone = gone || back <= 0 || back > held()
+				}
+				d.check = func(rows []string) {
+					st := s.screen.State
+					ahead := d.term.w < int(st.Cols) || lead >= min(d.term.h-1, int(st.Rows)) // of the session, or it of the window
+					if at := begins(rows); !gone && at != lead && (at >= 0 || !ahead) {
+						t.Fatalf("seed %d: %d lines back, the text of line %d is on line %d of a frame on the way, %q", seed, back, lead, at, rows)
+					}
+				}
+				sizes := [][2]int{{int(k.State().Cols) + 1 + r.IntN(8), 4 + r.IntN(9)}} // a page is as many lines as are written
+				for range r.IntN(4) {
+					sizes = append(sizes, [2]int{3 + r.IntN(20), 4 + r.IntN(9)})
+				}
+				if r.IntN(2) == 0 {
+					sizes = append(sizes, [2]int{int(k.State().Cols), int(k.State().Rows)})
+				}
+				for i := range r.IntN(4) {
+					d.writes = append(d.writes, []string{"\r\n", "\r\x1b[K"}[r.IntN(2)]+strconv.Itoa(i))
+				}
+				d.sizes = sizes
+				d.settle(r)
+				if legs++; gone {
+					break
+				}
+				kept++
+				st, want := k.State(), held()-begins(every(k))+lead
+				if got := d.shown(); s.screen.Back != want || !slices.Equal(got, texts(d.rows(-want, int(st.Rows)), int(st.Cols))) || d.client.sel != nil {
+					t.Fatalf("seed %d: %d lines back, by %v, the view is %d back, want %d and no selection, not %+v: %q", seed, back,
+						sizes, s.screen.Back, want, d.client.sel, got)
+				}
 			}
 		}
+		if kept < legs/2 {
+			t.Errorf("%d of %d views alone kept their text off the live screen", kept, legs)
+		}
 	})
+}
+
+// A view put back on its text asks for the rows a taller screen shows below it, though the
+// answers before ended with that text and then brought nothing
+func TestAViewFoundAgainAsksForTheRowsItShows(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const cols, high = 9, 12
+		k := vt.New(8, 6, 500)
+		for i := range 60 {
+			k.Feed(fmt.Appendf(nil, "line %d\r\n", i))
+		}
+		d := drive(t, config.Default(), k, 20)
+		first := d.shown()[0]
+		d.term.w, d.term.h = cols, high+1
+		d.draw(d.client.event(terminal.Event{Type: terminal.EventResize, Width: cols, Height: high + 1}))
+		k.Resize(cols, high)
+		d.update()
+		next := func() wire.Message { m := d.sent[0]; d.sent = d.sent[1:]; return m }
+		d.draw(d.client.handle(next()))
+		short := d.answer(d.asked[len(d.asked)-1].(*wire.History))
+		short.Cells = short.Cells[:cols*(slices.Index(texts(short.Cells, cols), first)+6)]
+		for _, r := range []*wire.Rows{short, {Session: 1, Row: -1, Cols: cols, Lines: k.State().Lines}} {
+			d.asked = nil
+			d.send(r)
+			d.draw(d.client.handle(next()))
+		}
+		d.settle(rand.New(rand.NewPCG(0, 0)))
+		if got, want := d.shown(), texts(d.rows(-d.client.shown().screen.Back, high), cols); got[0] != first || !slices.Equal(got, want) {
+			t.Errorf("the view that began with %q shows %q, where its session has %q", first, got, want)
+		}
+	})
+}
+
+// A view's text is looked for first as far into the rows as it was, so where a new width cuts
+// every line in two it is found in two answers however far back it lies
+func TestAViewsTextIsLookedForAsFarIntoTheRows(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		k := vt.New(8, 6, 5000)
+		for i := range 2000 {
+			k.Feed(fmt.Appendf(nil, "%04dtext\r\n", i))
+		}
+		d := drive(t, config.Default(), k, 1500)
+		first := d.shown()[0]
+		d.term.w = 4
+		d.draw(d.client.event(terminal.Event{Type: terminal.EventResize, Width: 4, Height: 7}))
+		k.Resize(4, 6)
+		d.update()
+		asks := 0
+		for len(d.sent) > 0 {
+			m := d.sent[0]
+			d.sent, d.asked = d.sent[1:], nil
+			d.draw(d.client.handle(m))
+			for _, m := range d.asked {
+				if h, ok := m.(*wire.History); ok {
+					asks++
+					d.send(d.answer(h))
+				}
+			}
+		}
+		if got := d.shown()[0]; got != first[:4] || asks > 2 {
+			t.Errorf("the view that began with %q begins with %q after %d answers, want it after 2 at most", first, got, asks)
+		}
+	})
+}
+
+// A view the alternate screen takes live as a new width cuts its lines stays live once that
+// is left: what it showed is looked for no more
+func TestAViewTakenLiveStaysLive(t *testing.T) {
+	c, _ := windowed(config.Default(), 0)
+	s := c.shown()
+	c.scroll(s, 5)
+	n := numbered{cols: 40, rows: 12, lines: 1<<32 + 111, held: 111}
+	for seq, modes := range []core.Mode{core.ModeAltScreen, 0} {
+		u := n.update(uint32(seq+1), 0)
+		u.State.Modes = modes
+		c.handle(arrives(u))
+	}
+	c.event(pointer(0, 0, terminal.MouseBtnLeft, terminal.MouseActionPress, 0))
+	c.event(pointer(3, 1, terminal.MouseBtnLeft, terminal.MouseActionDrag, 0))
+	said(c)
+	c.draw()
+	if ms := said(c); s.screen.Back != 0 || !reflect.DeepEqual(ms, []wire.Message{&wire.Ack{Session: 1, Seq: 2}}) {
+		t.Errorf("selecting on the live screen: %d lines back, and the server is sent %#v, want the update's Ack alone", s.screen.Back, ms)
+	}
 }
 
 // A line written on since the server read it for an answer is shown as it now reads:
@@ -1929,7 +2202,7 @@ func TestThePointerSelectsForThePrimarySelection(t *testing.T) {
 		d.awaitCopy(t, terminal.SelectionPrimary, "hello")
 		d.awaitCopy(t, terminal.SelectionPrimary, "hello world")
 		post(left(4, 1, terminal.MouseActionPress), left(0, 0, terminal.MouseActionDrag))
-		h := &wire.History{Session: 1, Row: -2, N: 2}
+		h := &wire.History{Session: 1, Row: -3, N: 3}
 		s.expect(h)
 		s.send(&wire.Rows{Session: 1, Row: -2, Cols: cols, Lines: 2, Cells: text(cols, "h0", "h1")})
 		d.shows(t, "h0", "h1", "a b")
@@ -1976,6 +2249,184 @@ func TestTheWindowsChordsRunTheirCommands(t *testing.T) {
 		})
 		running(t, term, played)
 	})
+}
+
+// said is what c has to say to the server since it was last asked
+func said(c *client) (ms []wire.Message) {
+	for r := (&reader{src: bytes.NewReader(nil), buf: slices.Clone(c.out)}); ; {
+		m, err := r.next()
+		if err != nil {
+			c.out = c.out[:0]
+			return ms
+		}
+		ms = append(ms, m)
+	}
+}
+
+// arrives is m as a client's reader has it
+func arrives(m wire.Message) wire.Message {
+	m, _ = (&reader{src: bytes.NewReader(nil), buf: wire.Append(nil, m)}).next()
+	return m
+}
+
+// windowed is a client of a window, its text cfg's size, that shows a session whose program
+// set modes, 100 lines of history held
+func windowed(cfg config.Config, modes core.Mode) (*client, *desk) {
+	d := newDesk(80, 25)
+	d.cell = cfg.TextSize
+	c := newClient(d, io.Discard, cfg)
+	c.handle(&wire.Attached{Session: 1, Cols: 80, Rows: 24})
+	n := numbered{cols: 80, rows: 24, lines: 100, held: 100}
+	u := n.update(0, 0)
+	u.State.Modes = modes
+	c.handle(arrives(u))
+	said(c)
+	return c, d
+}
+
+// The commands that zoom, each by its binding and by its chord, step the window's text
+// through the sizes its font draws whole and no further, from one between two to the next
+// of them, and back to the size it opened at; their keys are never the program's
+func TestTheZoomStepsThroughTheSizesTheFontDrawsWhole(t *testing.T) {
+	for _, c := range []struct {
+		opens int
+		keys  string
+		want  []float64
+	}{
+		{24, "=====", []float64{48, 72, 96}}, {24, "----", []float64{16, 12}}, {24, "=0-0", []float64{48, 24, 16, 24}},
+		{20, "=", []float64{24}}, {20, "-", []float64{16}}, {20, "==0--", []float64{24, 48, 20, 16, 12}},
+		{12, "-=", []float64{16}}, {96, "=-", []float64{72}},
+	} {
+		for _, alone := range []bool{false, true} {
+			cfg := config.Default()
+			cfg.TextSize = c.opens
+			cl, d := windowed(cfg, core.ModeAltScreen) // which keeps no key of these for itself
+			for _, r := range c.keys {
+				if alone {
+					cl.event(chord(r, terminal.ModCtrl))
+				} else {
+					cl.event(prefix)
+					cl.event(keyOf(terminal.KeyRune, r))
+				}
+			}
+			if ms := said(cl); !slices.Equal(d.sizes, c.want) || len(ms) > 0 {
+				t.Errorf("from %d, %q pressed, alone %v: the sizes asked for are %v, want %v, and the server was sent %v",
+					c.opens, c.keys, alone, d.sizes, c.want, ms)
+			}
+		}
+	}
+}
+
+// The wheel zooms the window's text with the settings' modifier held, that which takes the
+// pointer from a program beside it or not, and else scrolls, as it does whatever is held
+// where the settings name none; a program that takes the pointer is sent it but with both
+func TestTheWheelZoomsWithItsModifierHeld(t *testing.T) {
+	const ctrl, alt, shift = terminal.ModCtrl, terminal.ModAlt, terminal.ModShift
+	for _, c := range []struct {
+		zooms, held terminal.Modifier
+		modes       core.Mode
+		want        string
+	}{
+		{ctrl, ctrl, 0, "zooms"}, {ctrl, ctrl | shift, 0, "zooms"}, {alt, alt, 0, "zooms"},
+		{ctrl, 0, 0, "scrolls"}, {ctrl, shift, 0, "scrolls"}, {ctrl, ctrl | alt, 0, "scrolls"}, {alt, ctrl, 0, "scrolls"},
+		{0, ctrl, 0, "scrolls"}, {0, 0, 0, "scrolls"},
+		{ctrl, ctrl, core.ModeMouseClick, "is the program's"}, {ctrl, ctrl | shift, core.ModeMouseClick, "zooms"},
+	} {
+		cfg := config.Default()
+		cfg.ZoomModifier = c.zooms
+		cl, d := windowed(cfg, c.modes)
+		wheel := func(btn terminal.MouseButton) { cl.event(pointer(5, 5, btn, terminal.MouseActionPress, c.held)) }
+		wheel(terminal.MouseBtnWheelUp)
+		back, sizes, ms := cl.shown().screen.Back, slices.Clone(d.sizes), said(cl)
+		wheel(terminal.MouseBtnWheelDown)
+		got := "does nothing"
+		switch {
+		case len(ms) == 1 && back == 0 && len(sizes) == 0:
+			got = "is the program's"
+		case len(ms) == 0 && back == wheelLines && len(sizes) == 0 && cl.shown().screen.Back == 0:
+			got = "scrolls"
+		case len(ms) == 0 && back == 0 && slices.Equal(d.sizes, []float64{48, 24}):
+			got = "zooms"
+		}
+		if got != c.want {
+			t.Errorf("the modifier %v, %v held, modes %#x: the wheel %s, want it %s", c.zooms, c.held, c.modes, got, c.want)
+		}
+	}
+}
+
+// Full screen is asked for by its binding and its chord, the state the window's manager
+// does not say it is in however often it is asked before that answers
+func TestFullScreenIsAskedForAgainstWhatTheManagerSays(t *testing.T) {
+	cfg := config.Default()
+	cfg.Chords[config.CommandFullscreen] = config.Chord{Key: terminal.KeyF11}
+	c, d := windowed(cfg, core.ModeAltScreen)
+	for _, full := range []bool{false, true} {
+		d.full = full
+		for _, ev := range []terminal.Event{prefix, keyOf(terminal.KeyRune, 'f'), keyOf(terminal.KeyF11, 0)} {
+			c.event(ev)
+		}
+	}
+	if ms := said(c); !slices.Equal(d.fills, []bool{true, true, false, false}) || len(ms) > 0 {
+		t.Errorf("asked for full screen %v, want on twice, then back twice, and the server was sent %v", d.fills, ms)
+	}
+}
+
+// Nested, the window's commands do nothing after the prefix, their chords are the
+// program's, and the wheel scrolls with their modifier held
+func TestNestedTheOuterTerminalZooms(t *testing.T) {
+	cfg := config.Default()
+	cfg.Pointer = config.PointerAlterm
+	term := newFake(30, 4)
+	c := newClient(term, io.Discard, cfg)
+	c.handle(&wire.Attached{Session: 1, Cols: 30, Rows: 3})
+	c.handle(arrives(numbered{cols: 30, rows: 3, lines: 9, held: 9}.update(0, 0)))
+	said(c)
+	for _, r := range "=-0f" {
+		c.event(prefix)
+		c.event(keyOf(terminal.KeyRune, r))
+	}
+	if ms := said(c); len(ms) > 0 || c.leading || c.message != "" {
+		t.Errorf("after the prefix: the server is sent %v, and the strip says %q", ms, c.message)
+	}
+	for _, r := range "=-0" {
+		c.event(chord(r, terminal.ModCtrl))
+	}
+	if ms := said(c); len(ms) != 3 {
+		t.Errorf("alone: the program is sent %d of 3", len(ms))
+	}
+	c.event(pointer(5, 1, terminal.MouseBtnWheelUp, terminal.MouseActionPress, terminal.ModCtrl))
+	if back := c.shown().screen.Back; back != wheelLines {
+		t.Errorf("the wheel with Ctrl leaves the view %d lines back, want %d", back, wheelLines)
+	}
+}
+
+// A zoom is one resize of each session a client shows, as a drag's step is, and the frame
+// after it is the window's new size
+func TestAZoomIsOneResizeOfEachSession(t *testing.T) {
+	const cols, rows = 40, 11
+	d := newDesk(cols, rows+1)
+	cells := make([]core.Cell, cols*rows)
+	dir, _ := os.Getwd()
+	played := listen(t, func(s *script) {
+		s.start(1, cols, rows, cells)
+		d.events <- chord('t', terminal.ModCtrl|terminal.ModShift)
+		s.expect(&wire.Attach{Cols: cols, Rows: rows, Dir: dir})
+		s.send(&wire.Attached{Session: 2, Cols: cols, Rows: rows}, update(2, 0, cols, rows, cells, 0))
+		s.expect(&wire.Input{Session: 1, Event: terminal.Event{Type: terminal.EventFocus}})
+		s.expect(&wire.Input{Session: 2, Event: terminal.Event{Type: terminal.EventFocus, Focused: true}})
+		s.expect(&wire.Ack{Session: 2, Seq: 0})
+		d.events <- chord('=', terminal.ModCtrl)
+		for id := range uint32(2) {
+			s.expect(&wire.Resize{Session: id + 1, Cols: cols / 2, Rows: (rows+1)/2 - 1})
+		}
+		x := keyOf(terminal.KeyRune, 'x')
+		d.events <- x // nothing went between
+		s.expect(&wire.Input{Session: 2, Event: x})
+		if frame, _ := d.last(); len(frame) != cols/2*(rows+1)/2 {
+			t.Errorf("the frame after the zoom is %d cells, want %d by %d", len(frame), cols/2, (rows+1)/2)
+		}
+	})
+	runningOn(t, d.fake, d.open, config.Default(), played)
 }
 
 // The paste commands and a middle press paste the window's selections to the
@@ -2143,8 +2594,8 @@ func (s *sink) Read(time.Duration) ([]byte, error) { return nil, io.EOF }
 func (s *sink) Wake()                              {}
 func (s *sink) Write(p []byte) error               { s.out.Write(p); return nil }
 
-// The strip says so of a copy no terminal is sent, and of no other: the client's
-// bound is terminal's own
+// A terminal is sent a copy of 512 KiB whole, and nothing of a longer one, which the
+// strip says
 func TestACopyNoTerminalIsSentSaysSo(t *testing.T) {
 	out := &sink{}
 	term := terminal.NewWithBackend(out, terminal.ColorModeTrueColor)
@@ -2152,14 +2603,13 @@ func TestACopyNoTerminalIsSentSaysSo(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := newClient(term, io.Discard, config.Default())
-	most := strings.Repeat("a", copyBytes)
-	if c.copy(terminal.SelectionClipboard, most); c.message != "" {
+	most := strings.Repeat("a", 512<<10)
+	if c.clip(most); c.message != "" {
 		t.Errorf("a copy of %d bytes: the strip says %q", len(most), c.message)
 	}
-	if c.copy(terminal.SelectionClipboard, most+"b"); c.message != tooLong || !c.owed {
+	if c.clip(most + "b"); c.message != notCopied || !c.owed {
 		t.Errorf("a copy of %d bytes: the strip says %q", len(most)+1, c.message)
 	}
-	term.Copy(terminal.SelectionClipboard, most+"b")
 	term.Fini()
 	if sent := out.out.String(); strings.Count(sent, "]52;") != 1 || !strings.Contains(sent, "]52;c;"+base64.StdEncoding.EncodeToString([]byte(most))) {
 		t.Errorf("the terminal was sent %d copies, not the one of %d bytes alone", strings.Count(sent, "]52;"), len(most))

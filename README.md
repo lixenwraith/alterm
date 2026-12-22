@@ -12,7 +12,7 @@ window. The CPU draws; a GPU is used only where one is there already.
 
 ## Status
 
-v0.12.0 is a terminal emulator end to end, its shells behind the server and its
+v0.14.0 is a terminal emulator end to end, its shells behind the server and its
 client nested in a terminal or in the window:
 
 - `core`: the boundary an emulator core is driven through, flat enough for a
@@ -46,7 +46,8 @@ Nested on a terminal that takes every byte at once, each process on a core of
 its own of a 4-vCPU VM: a session takes a program's text as fast as the
 pseudo-terminal carries it, 88 to 100 MB/s, 11 to 13 times tmux nested alike,
 and a full-screen program's frames at 125 MB/s; a key reaches the screen in
-0.74 ms, tmux's in 0.48; idle, neither the server nor the client wakes.
+0.74 ms, tmux's in 0.48; idle, neither the server nor the client wakes, nested or
+in a window.
 [doc/bench.md](doc/bench.md) holds the tables and where the time goes.
 
 ## Front ends
@@ -70,11 +71,13 @@ A client draws in one of two places and is the same program in both:
 - Nested, a paste is the terminal's own, and the paste commands say so. A copy is
   sent to the terminal (OSC 52), which may be set to refuse it and never says:
   tmux takes one with `set-clipboard on`, xterm with `allowWindowOps`.
+- Nested, the size of the text and full screen are the terminal's own, and the
+  commands for them do nothing. On X11 the window manager is asked for full screen,
+  and one that has none leaves the window as it is.
 - A cursor a program asks to blink is the terminal's to blink nested; in the
   window it blinks for 15 s after it last moved, then rests shown.
-- The window draws every style in Hack, in one size, blinking text steady and a
-  wide rune as U+FFFD across its two cells; nested, the terminal draws each its own
-  way.
+- The window draws every style in Hack, blinking text steady and a wide rune as
+  U+FFFD across its two cells; nested, the terminal draws each its own way.
 - Windows has no primary selection: a selection reaches the clipboard by the
   copy command alone, `paste_primary` pastes the clipboard, and the middle button
   nothing.
@@ -101,9 +104,10 @@ its program, and not you, made the last copy to the clipboard or the primary
 selection. The window, or the terminal alterm is nested in, takes the shown one's
 title and its cursor's shape and rings with its bell, five times a second at most;
 a terminal has its own title and shape back as the client ends. A client ends as
-its last tab goes; the sessions it left go on, and `alterm` shows them again from
-any terminal. A palette, a foreground and a background a program sets (OSC 4, 10
-and 11) color its own session alone. The commands, after the prefix, `ctrl_b`:
+its last tab goes, as its window is closed or as its X server goes away; the
+sessions it left go on, and `alterm` shows them again from any terminal. A palette,
+a foreground and a background a program sets (OSC 4, 10 and 11) color its own
+session alone. The commands, after the prefix, `ctrl_b`:
 
 - `c` a new session, `n` the next and `p` the one before
 - `d` detach: the session shown goes on, its tab goes
@@ -113,14 +117,17 @@ and 11) color its own session alone. The commands, after the prefix, `ctrl_b`:
 - `page_up` and `page_down` scroll history a page back and forth, `up` and
   `down` a line, `home` to the oldest line held, `end` back to the live screen
 - `y` copies the selection to the clipboard, `]` pastes the clipboard and `}`
-  the primary selection; a selection over 512 KiB is copied nowhere, and the
-  strip says so
+  the primary selection; the strip says so where a selection is too long to copy,
+  over 512 KiB in a terminal or some 16 MB in the window on X11
+- `=` and `-` the window's text a size larger and smaller, `0` the size it opened
+  at, and `f` full screen and back
 - the prefix again sends it to the program; any other key drops it
 
 The prefix's name shows at the strip's end while it waits for a command's key.
 Scrolled back, the strip shows the lines back of those held, the view holds its
-place as lines arrive, the keys that scroll need no prefix, and any key the
-program reads takes the view back to the live screen on its way to it.
+place as lines arrive and as the window or its text changes size, the keys that
+scroll need no prefix, and any key the program reads takes the view back to the
+live screen on its way to it.
 
 In the window these chords need no prefix:
 
@@ -131,13 +138,21 @@ In the window these chords need no prefix:
 - `shift_page_up`, `shift_page_down`, `ctrl_shift_up`, `ctrl_shift_down`,
   `shift_home` and `shift_end` scroll, and are the program's on the alternate
   screen, which has no history
+- `ctrl_=` and `ctrl_-` step the text's size, `ctrl_0` takes it back to the one it
+  opened at, and on Windows `f11` fills the screen
+
+A line of the window's text is 24 pixels tall as it opens (`text_size`), and the zoom
+steps through 12, 16, 24, 48, 72 and 96: those Hack is drawn at in whole pixels, a
+size between two being the smaller stretched, its edges gray. A zoom lasts as long as
+its window.
 
 In the window, where the program shown does not take the pointer, or with Shift
-held where it does (`pointer_modifier`): the wheel scrolls history; a drag selects
-by the cell, a double press by the word and a triple by the line, scrolling on held
-at the top or below the screen; a selection is the primary selection as it is made;
-the middle button pastes the primary selection; and a click with Ctrl held
-(`links.modifier`) opens the link shown.
+held where it does (`pointer_modifier`): the wheel scrolls history, or with Ctrl
+held (`zoom_modifier`) steps the text's size; a drag selects by the cell, a double
+press by the word and a triple by the line, scrolling on held at the top or below
+the screen; a selection is the primary selection as it is made; the middle button
+pastes the primary selection; and a click with Ctrl held (`links.modifier`) opens
+the link shown.
 
 The link under the pointer, one a program prints as such (OSC 8), is shown until a
 key: its cells underlined, or not where its program underlines them, and its URI
@@ -156,8 +171,10 @@ setting for is refused by name. Every key, at its default:
 
 ```toml
 frontend = "auto"    # auto, window or nested
+text_size = 24       # the pixels a line is tall as the window opens, from 12 to 96
 pointer = "terminal" # nested, the pointer's taker: the terminal, or alterm
 pointer_modifier = "shift" # held, takes the pointer from a program: ctrl, alt or shift
+zoom_modifier = "ctrl" # held in the window, the wheel zooms: ctrl, alt or shift; empty, never
 shell = ""           # the program a new session runs; empty, the user's shell
 history = 10000      # the lines of history a session keeps, up to 1000000
 program_copy = true  # whether a program may set the clipboard and the primary selection
@@ -181,6 +198,10 @@ live = "end"
 copy = "y"
 paste = "]"
 paste_primary = "}"
+zoom_in = "="
+zoom_out = "-"
+zoom_reset = "0"
+fullscreen = "f"
 
 [chords]             # each command's key alone, in the window; empty, none
 new = "ctrl_shift_t"
@@ -200,6 +221,10 @@ live = "shift_end"
 copy = "ctrl_shift_c"
 paste = "ctrl_shift_v"
 paste_primary = "shift_insert"
+zoom_in = "ctrl_="   # ctrl_+ where + is a key of its own
+zoom_out = "ctrl_-"
+zoom_reset = "ctrl_0"
+fullscreen = ""
 
 [links]              # a program's links, opened by a click
 modifier = "ctrl"    # the key held with the click: ctrl, alt or shift
@@ -207,7 +232,8 @@ schemes = ["http", "https"] # the links opened; empty, none
 opener = ["xdg-open"] # the program run, its arguments, and last the link's URI
 ```
 
-On Windows `opener` is `["rundll32", "url.dll,FileProtocolHandler"]`.
+On Windows `opener` is `["rundll32", "url.dll,FileProtocolHandler"]`, the chord of
+`fullscreen` is `f11`, and a line is `text_size` pixels times the display's scale.
 
 A key is terminal's name for it (`ctrl_b`, `f1`, `page_up`, `escape`), `space`
 or one character, after `ctrl_`, `alt_`, `shift_`, `super_`, `hyper_` or `meta_`

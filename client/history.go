@@ -8,12 +8,21 @@ import (
 	"github.com/lixenwraith/alterm/wire"
 )
 
-// The bounds of history kept: how long a frame waits for the rows it shows, and
-// the rows one History asks for
+// The bounds of history kept: how long a frame waits for the rows it shows, the rows one
+// History asks for, and the lines each way a view's text is looked for among
 const (
 	rowsWait = 50 * time.Millisecond
 	askRows  = 4096
+	seekRows = 4 * askRows
 )
+
+// sought is what a view scrolled back showed as its lines were numbered anew, until it is
+// scrolled. It is looked for as far as reach lines either way of where the view stands, 0
+// once found: as far into the rows held as it did, from its first on, of total in all.
+type sought struct {
+	text               *view.Shown
+	from, total, reach int64
+}
 
 // scrolled reports whether the session shown is scrolled back from its live screen
 func (c *client) scrolled() bool { s := c.shown(); return s != nil && s.screen.Back > 0 }
@@ -39,7 +48,7 @@ func (c *client) scroll(s *session, n int) {
 	if back == s.screen.Back {
 		return
 	}
-	s.screen.Back, s.asked, c.owed = back, false, true
+	s.screen.Back, s.asked, s.sought, c.owed = back, false, sought{}, true
 	if sel := c.sel; sel != nil && sel.making {
 		c.extend(s)
 	}
@@ -55,13 +64,30 @@ func since(from, to uint64) (up, anew int64) {
 	return up, (moved - up) >> 32
 }
 
-// arrived follows an update of s, which had modes and lines before it: scrolled
-// back the view holds its lines, never past the oldest held; the alternate screen
-// takes the view live and drops the selection, as a change to a line it spans, that
-// line leaving history and the lines numbered anew do.
-func (c *client) arrived(s *session, modes core.Mode, lines uint64, dirty []uint64) {
+// leave notes what s's view shows, for seek to find, where the State to come counts lines
+// numbered anew: a width cut them, though it may be the old one again
+func (c *client) leave(s *session, lines uint64) {
+	if _, anew := since(s.screen.State.Lines, lines); anew == 0 {
+		return
+	}
+	m, top, back, rows := &s.sought, s.screen.Top(), int64(s.screen.Back), int64(s.screen.State.Rows)
+	if m.reach == 0 { // else it is looked for still
+		if m.text == nil {
+			m.text = s.screen.Shown(top-back, rows)
+		}
+		m.from, m.total = back+rows, int64(held(s))+rows
+	}
+	m.reach = 2 * int64(c.page(s))
+}
+
+// arrived follows an update of s, which had cols, modes and lines before it: scrolled
+// back the view holds its first line, never past the oldest held, or on a new width stands
+// about where that lies, for seek to find; the alternate screen takes the view live and
+// drops the selection, as a change to a line it spans, that line leaving history and the
+// lines numbered anew do.
+func (c *client) arrived(s *session, cols int32, modes core.Mode, lines uint64, dirty []uint64) {
 	st := s.screen.State
-	s.asked = false
+	s.asked, s.past = false, false
 	shown := s == c.shown()
 	up, anew := since(lines, st.Lines)
 	flipped := (st.Modes^modes)&core.ModeAltScreen != 0
@@ -72,7 +98,14 @@ func (c *client) arrived(s *session, modes core.Mode, lines uint64, dirty []uint
 		c.sel = nil
 	}
 	if s.screen.Back > 0 {
-		s.screen.Back = int(min(max(int64(s.screen.Back)+up, 0), int64(held(s))))
+		back, m := int64(s.screen.Back)+up, &s.sought
+		if st.Cols != cols && m.total > 0 {
+			back = m.from*int64(held(s)+int(st.Rows))/m.total - int64(st.Rows)
+		}
+		s.screen.Back = int(min(max(back, min(m.reach, 1)), int64(held(s))))
+	}
+	if s.screen.Back == 0 {
+		s.sought = sought{}
 	}
 	if sel := c.sel; shown && sel != nil && !sel.making && !sel.taking {
 		top := s.screen.Top()
@@ -96,12 +129,15 @@ func (c *client) shows(s *session) (lo, hi int64) {
 	return lo, max(min(lo+int64(min(int(s.screen.State.Rows), c.view.H-1)), top), lo)
 }
 
-// wanted is the lines of history s keeps: those its view shows and those the
-// selection being made or taken spans, from lo up to hi
+// wanted is the lines of history s keeps: those its view shows, those what it showed is
+// looked for among and those the selection being made or taken spans, from lo up to hi
 func (c *client) wanted(s *session) (lo, hi int64) {
 	lo, hi = c.shows(s)
+	top := s.screen.Top()
+	if reach := s.sought.reach; reach > 0 {
+		lo, hi = max(lo-reach, top-int64(held(s))), min(hi+reach, top)
+	}
 	if sel := c.sel; sel != nil && (sel.making || sel.taking) && s == c.shown() {
-		top := s.screen.Top()
 		lo = max(min(lo, sel.cells.Start.Line), top-int64(max(s.screen.State.History, 0)))
 		hi = max(hi, min(sel.cells.End.Line+1, top), lo)
 	}
@@ -116,23 +152,59 @@ func missing(h *view.History, lo, hi int64) int64 {
 
 // waits asks for the history lines s wants and does not keep, and reports
 // whether the frame waits for them: a moment, while an answer is out for lines
-// the view shows. A selection's text is taken once the lines it spans are kept,
-// or once no answer can bring more.
+// the view shows or its text is looked for among. That is looked for, and a selection's
+// text taken, once those lines are kept, or once no answer can bring more.
 func (c *client) waits(s *session) bool {
-	lo, hi := c.wanted(s)
-	if missing(&s.screen.History, lo, hi) > 0 && !s.asking && !s.asked {
-		c.ask(s)
+	for again := true; again; {
+		lo, hi := c.wanted(s)
+		short := missing(&s.screen.History, lo, hi) > 0
+		if short && !s.asking && !s.asked {
+			c.ask(s)
+		}
+		if again = !short || !s.asking; again {
+			c.take(s)
+			again = c.seek(s, short)
+		}
 	}
-	if missing(&s.screen.History, lo, hi) == 0 || !s.asking {
-		c.take(s)
+	lo, hi := c.shows(s)
+	return (missing(&s.screen.History, lo, hi) > 0 || s.sought.reach > 0) && (s.asking || s.past) && time.Since(s.since) < rowsWait
+}
+
+// seek puts s's view where the lines kept show what it did before they were numbered anew,
+// or where none do looks further off next; past seekRows, or all lines held, the view stays
+// where it stands, and short of lines that did not come it is looked for as s changes. It
+// reports whether s wants other lines now.
+func (c *client) seek(s *session, short bool) bool {
+	m, h, top := &s.sought, &s.screen.History, s.screen.Top()
+	if m.reach == 0 {
+		return false
 	}
-	vlo, vhi := c.shows(s)
-	return missing(&s.screen.History, vlo, vhi) > 0 && s.asking && time.Since(s.since) < rowsWait
+	at, from := top-int64(s.screen.Back), top
+	if len(h.Lines) > 0 {
+		from = h.First
+	}
+	line, ok := s.screen.Find(m.text, from, at)
+	switch lo, hi := c.wanted(s); {
+	case ok:
+		s.screen.Back, m.reach = int(min(max(top-line, 0), int64(held(s)))), 0
+	case short:
+		return false
+	case m.reach < seekRows && m.text != nil && (lo > top-int64(held(s)) || hi < top):
+		m.reach = min(4*m.reach, seekRows)
+	default:
+		*m = sought{}
+	}
+	if s.screen.Back == 0 {
+		*m = sought{}
+	}
+	s.asked = false
+	c.trim(s)
+	return true
 }
 
 // ask asks for the lines s's view shows that its history does not keep, else those
-// the selection spans, and a page more each way where history holds them, for lines
-// may arrive before the answer. A height asked for and not shown yet may move them by
+// s wants beside, and a page more each way, for lines may arrive before the answer, which
+// starts at the oldest held. A height asked for and not shown yet may move them by
 // as many rows, which it asks for too. Until s or the window changes, or an answer
 // brings lines, it asks no more.
 func (c *client) ask(s *session) {
@@ -148,7 +220,7 @@ func (c *client) ask(s *session) {
 	case h.First < hi && hi <= end:
 		hi = h.First
 	}
-	lo, hi = max(lo-page, top-int64(max(s.screen.State.History, 0))), min(hi+page, top)
+	lo, hi = lo-page, min(hi+page, top)
 	_, rows := c.area()
 	ahead := int64(rows) - int64(s.screen.State.Rows)
 	lo, hi = lo+min(ahead, 0), hi+max(ahead, 0)
@@ -156,11 +228,10 @@ func (c *client) ask(s *session) {
 	c.put(&wire.History{Session: s.id, Row: int(lo - top), N: int(min(max(hi-lo, 1), askRows))})
 }
 
-// rows keeps the history rows a History asked for, placed by the lines the
-// core had sent to history as it answered: of its rows, those that were history
-// to it, which lines arriving since may not yet have made history to this client.
-// Numbered anew after this client's, any of them is kept, as all go with its next
-// update; numbered so before, none is, as one may be written on since.
+// rows keeps the history rows a History asked for, those that were history as its core
+// answered, placed by the lines that had sent there. Rows numbered anew before this
+// client's last update are not kept, as one may be written on since, nor any after it: the
+// update that says so waits for the last one's Ack, whose frame would show rows gone since.
 func (c *client) rows(m wire.Message) error {
 	r := m.(*wire.Rows)
 	i := c.find(r.Session)
@@ -170,11 +241,11 @@ func (c *client) rows(m wire.Message) error {
 	s := c.sessions[i]
 	s.asking, c.owed = false, c.owed || i == c.current
 	up, anew := since(s.screen.State.Lines, r.Lines)
-	cols, first, n := int(s.screen.State.Cols), s.screen.Top()+up+int64(r.Row), r.N()
-	if anew == 0 {
-		n = min(n, -r.Row)
+	cols, first, n := int(s.screen.State.Cols), s.screen.Top()+up+int64(r.Row), min(r.N(), -r.Row)
+	if s.past = r.Cols != cols || anew > 0; s.past && s.owes {
+		c.ack(s)
 	}
-	if r.Cols != cols || anew < 0 || first < 0 || n <= 0 {
+	if s.past || anew < 0 || first < 0 || n <= 0 {
 		return nil
 	}
 	cells, held := make([]core.Cell, n*cols), make([]view.Line, n)

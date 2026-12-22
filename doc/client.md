@@ -13,6 +13,11 @@ lays out its frames and `config` reads its settings.
 - `Hello` each way, then for `alterm` alone a `List`, whose newest session it
   shows or else starts one, then the `Attach`: the screen's size less the
   strip's row, and the directory alterm was started in.
+- The client ends as its last tab goes, as its window is closed, and as the X server
+  the window is on goes away, which the window posts as its close (with a libX11
+  before 1.7 Xlib ends the process there). Each ends the client alone: the server is a
+  process of its own, and its sessions are there for the next client, nested or in a
+  window on another display.
 
 ## A frame
 
@@ -74,17 +79,27 @@ lays out its frames and `config` reads its settings.
 - One `History` is out at a time, and none goes again until the session or the
   window changes or an answer brings lines. It asks for as many rows more as the
   window is ahead of the session's height, which may have moved them by then. A
-  frame that shows rows on their way waits for them, 50 ms at most, so neither a
-  scroll nor a drag of the window's edge draws blank rows.
-- Scrolled back, a view shows the same lines as `State.Lines` moves, never past
-  the oldest held: as output arrives, and as a height sends lines to history and
-  takes them back. A new width cuts other rows and leaves the view as many rows
-  from the screen's top, and so does a change of both: the view goes with the
-  screen, to newer lines as that gets smaller and older ones as it gets larger,
-  and back with it. A drag of the window's corner takes the height alone at some
-  steps, and may so leave the view a line or two off. Lines numbered anew let the
-  rows kept and a selection go. The alternate screen, whose program draws every
-  row, takes the view live.
+  frame that shows rows on their way waits for them, 50 ms at most an answer, so
+  neither a scroll, a zoom nor a drag of the window's edge draws blank rows.
+- An answer whose rows were numbered anew since the last update, or cut in other
+  columns, is of an update the server holds until that one is acknowledged: it is
+  acknowledged with no frame drawn, as that would show rows gone since.
+- Scrolled back, a view keeps the text it begins with on its first line, never past
+  the oldest held: by `State.Lines` as output arrives, and as a height sends lines to
+  history and takes them back. A new width cuts the lines into other rows, and no
+  message says where one went, so the client looks for what the view showed
+  (`view.Shown`): the runes drawn and where each line ends, which no width changes.
+  It starts as far into the rows held as the view was and goes outward, 16,384 rows
+  either way at most, the nearest place first; the screen's rows under a view a few
+  lines back tell two such places apart, but where a prompt was drawn again since.
+- So a zoom, or a drag of the window's corner, leaves the text where it was, and once
+  undone the lines that were there, until the view is scrolled. By the rows alone, as
+  far from the screen's top as before, one zoom step in 80 columns of `ls -la`, three
+  pages back, left none of the lines it showed. Text found nowhere, written over or
+  off the end of a full history, leaves the view as far into the rows as it was.
+- Lines numbered anew let the rows kept and a selection go. The alternate screen,
+  whose program draws every row, takes the view live, as a taller screen does that
+  holds all the view showed.
 
 ## The pointer and a selection
 
@@ -98,12 +113,40 @@ lays out its frames and `config` reads its settings.
 - Its text is taken as it is made, once the lines it spans are kept: a row that
   wraps joins the next, the erased cells after a row's last rune are cut, and a
   line feed ends each other row but the last.
-- A copy is the `Terminal`'s own in both front ends, 512 KiB at most: terminal
-  sends a terminal nothing of a longer one and says nothing of it, so the client
-  keeps the bound, and the strip says so.
-- `Desktop` is what a window has beside its terminal, a paste from a selection,
-  which the window's terminal carries for the client to find; nested there is
-  none, and the outer terminal pastes.
+- A copy is the `Terminal`'s own in both front ends, which says whether it handed it
+  on: a terminal is sent none past 512 KiB, a window takes none past a request of its
+  X server's, 16 MB on most, and Windows none to the primary selection it has not. The
+  strip says so of one its user asked for, and nothing of one that selecting made.
+- `Desktop` is what a window has beside its terminal, which the window's terminal
+  carries for the client to find: a paste from a selection, the size of its text and
+  full screen. Nested there is none: the outer terminal pastes and zooms.
+
+## The size of the window's text, and full screen
+
+- No key is the window's own: it opens with its paste's and full screen's chords
+  off and no range to zoom in, and `SetCell`, `SetFullscreen` and `Paste` are called
+  by commands bound as any other is.
+- Hack is a bitmap at three sizes, its strikes: 12, 16 and 24 pixels a line. A line
+  of any other is drawn from the tallest strike no taller, stretched, each pixel in
+  the shade of how much of it the strike's cover: a stem keeps its weight, and its
+  edges go gray. Only a strike, or a whole multiple of the one it is drawn from, is
+  whole pixels; how much of the ink of a page of text lies in gray ones:
+
+```
+pixels a line     12   14   16   20   24   26   32   36   48   60   72   84   96
+of the strike     12   12   16   16   24   24   24   24   24   24   24   24   24
+ink in gray, %     0   65    0   48    0   52   28   21    0   13    0    9    0
+```
+
+- So the zoom steps through 12, 16, 24, 48, 72 and 96, `config.TextSizes`, which a test
+  holds to the font: every size a window takes that is drawn whole. `text_size` opens
+  it at any from 12 to 96, 36 being the clearest between 24 and 48; a step from there
+  lands on the next of the six, and `zoom_reset` goes back to it.
+- The window's grid follows as one `EventResize`, for a zoom as for a drag's step: the
+  client gives each session one `Resize`, and a program that fills the screen is told
+  its new size once. The pointer is over another cell then, which its next move tells.
+- `fullscreen` asks for the state the window does not say it is in, on X11 its
+  manager's word: pressed again before the manager answered it asks for the same.
 
 ## What a program sets beside its screen
 
@@ -113,11 +156,12 @@ A state counts it and a `Fetch` brings it.
   terminal as the user's do. As `Copies` moves past the count the session's first
   update showed, the client asks for both selections and hands on each put at a
   count past the last it took: once, and never one set before it attached.
-- It goes behind the frame that marks the session's tab, and the next is asked for
-  behind that frame, so a program that sets them without end is held to what the
-  terminal takes: the client held 26 MB at most as one set 400 KB at a time.
-- The tab is marked until the user, or another session's program, copies to that
-  selection. A copy made by another program of the desktop is not seen.
+- It goes behind a frame, and the next is asked for behind that frame, so a program
+  that sets them without end is held to what the terminal takes: the client held 26 MB
+  at most as one set 400 KB at a time.
+- One the terminal took marks the session's tab in the frame after, until the user, or
+  another session's program, copies to that selection. A copy made by another program
+  of the desktop is not seen.
 - The settings' `program_copy` off, none is asked for.
 - A cell's link is in its extras. A client keeps a screen's (`ApplyExtras`) only
   while a row of it may hold one, a bit a row saying which, and those of the history
@@ -218,22 +262,10 @@ idle, wakeups/s                     0         0         0
 
 - `BenchmarkFrame`, twenty-four rounds: every row within 1.1 % of the build
   before, the control within 1.7, and no allocation.
-- The frames that moved the cursor outside their own update, of those a terminal
-  that takes every byte at once was sent. The rest that do came within 1 ms of
-  the frame before ([todo.md](todo.md)):
-
-```
-                               before     after
-typing, a key every 25 ms    61 of 61   1 of 61
-ls -la of a long directory     8 of 8   6 of 10
-a dot a write, 3000 of them  45 of 45  19 of 20
-```
-
 - A cursor that blinks wakes the window's client: 2.5 ms of CPU a second, a 400th
   of a core, for the 15 s after it last moved, then nothing. A steady one adds
-  nothing to the window's own 2.0. Nested, the terminal blinks it: a program
-  asking for one cost the client 1.0 ms once, as printing a character in its
-  place did, and neither woke it after.
+  nothing. Nested, the terminal blinks it: a program asking for one cost the client
+  1.0 ms once, as printing a character in its place did, and neither woke it after.
 
 A program's selections, links and colors against the build before them, the two
 builds and a copy of the first in turn twenty-four rounds, pinned to one core: the
@@ -259,3 +291,55 @@ every row, colors set              -        -   51090          -   759983
 - Colors a program set cost 2 to 3 ns a cell of each row drawn. A link costs the
   extras of each row changed, copied or cleared, and while one is marked a look at
   each of its row's cells.
+
+On terminal v0.33.0, with the zoom and a view that keeps its text on a new width,
+against the build before them on v0.31.0. The frames that moved the cursor outside
+their own update, of those a terminal that takes every byte at once was sent, five
+rounds in turn (scratch's `render-eval/cursorout.py`):
+
+```
+                                before       after     control
+typing, a key every 25 ms     0 of 300    0 of 300    0 of 300
+ls -la of a long directory    24 of 83     0 of 78    28 of 86
+a dot a write, 3000 of them 136 of 153    0 of 143  146 of 167
+```
+
+`bench`'s rows, eight rounds, sixteen of plain, two of them idle, pinned, and the
+window at 1920x1080 on Xvfb, where the X server copies what the CPU drew, six rounds
+of `alterm-eval/window.py`; medians, in which benchstat finds no change in a row both
+have (p ≥ 0.08):
+
+```
+                                       before     after   control
+plain, MB/s in                           91.9      92.0      90.9
+       frames/s                           153       166       163
+styled, MB/s in                          74.5      72.2      79.2
+       frames/s                           145       148       144
+scroll, MB/s in                          18.1      18.2      18.2
+       frames/s                           179       233       217
+frames, MB/s in                           101      98.8      99.0
+       frames/s                          59.7      59.2      58.5
+a key to the screen, ms                  1.08      1.10      1.10
+nested at rest, wakeups/s                   0         0         0
+
+a log as fast as read, frames/s           177       173       179
+       client, % of a core                 64        63        64
+       X server, % of a core               36        36        35
+a line every 16 ms, frames/s               62        62        62
+       client, % of a core                 17        17        17
+       X server, % of a core               17        17        17
+the window at rest, wakeups/s              30         0        30
+       client, us of CPU a second        1583         0      1830
+a zoom step, key to the new grid, ms        -        22         -
+```
+
+- A window at rest costs what a nested client does: nothing.
+- A zoom step is timed from its key to a program's screen painted at its new size, 90 %
+  within 32 ms.
+- `alterm-eval/window.py <out> <checkout> <ref>...` measures the same on a desktop with
+  a GPU, which draws the cells itself from v0.32.0 on.
+- `BenchmarkFrame`, twenty-four rounds, pinned: the least of every row within 2.6 % of
+  the build before, the control within 2.7, and benchstat finds no change (p ≥ 0.28);
+  2,970 instructions for a one-row frame, 2,940 before, and no allocation.
+- To find a view's text again took the client 0.12 to 0.18 ms, 45 to 9,000 lines back in
+  10,000 of `ls -la`, from 160 columns to 80 and back, in one or two answers.

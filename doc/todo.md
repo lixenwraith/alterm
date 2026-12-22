@@ -47,55 +47,50 @@ where the legacy form it sent before was ^U and ^B. kitty reports the base key
 and works. Closes with a setting that asks for legacy keys, or with Alacritty
 reporting the key.
 
-## The window's text has one size
+## The zoom has no size between 24 and 48 pixels
 
-- Priority: P2, after terminal's window takes a cell size from its program
-- Affected files: `cmd/alterm/`, `client/`, `config/`
+- Priority: P3, after terminal's font has a strike there
+- Affected files: `config/`
 
-A line is 24 pixels tall on any display. terminal's window zooms by chords it
-keeps for itself, which no setting moves, so it is given no range to zoom in.
-Closes once it takes a cell size from its program, with `zoom_in`, `zoom_out` and
-`zoom_reset` as commands bound like any other.
+Hack's tallest strike is 24 pixels a line, and the next size it draws whole twice
+that, so one step of the zoom halves the grid each way. Closes with a strike of 32
+or 36 pixels in terminal's font, and `config.TextSizes` the sizes it then draws whole.
 
-## On Windows no key fills the screen
+## On a scaled Windows display the zoom lands between strikes
 
-- Priority: P3, after terminal's window does it by a call
-- Affected files: `cmd/alterm/`, `client/`, `config/`
+- Priority: P3, after terminal's window says how many pixels a dp is
+- Affected files: `client/`, `config/`
 
-terminal's window fills the screen there by F11 and Alt+Enter, chords it keeps for
-itself, which no setting moves, so it is told to leave them and they are the
-program's. Closes once it does so by a call, with `fullscreen` a command bound like
-any other.
+A line there is its size times the display's scale: at 150 %, 16, 48 and 96 are
+drawn whole and 12, 24 and 72 with gray edges. The window does not say its scale.
+Closes with the steps chosen by it, in the display's own pixels.
 
-## A cursor goes ahead of its frame where the last was under 1 ms before
+## After a zoom the window's edge stops between cells
 
-- Priority: P2, after terminal keeps it for the frame
-- Affected files: `client/`
-
-terminal takes a cursor's call within a millisecond of a frame for that frame's
-and sends it at once, so the next frame's goes alone, over the old cells, and
-that frame waits for its write: 19 frames of 20 where a program writes without a
-pause. Closes once the calls made ahead of a `Flush` go with it however soon it
-comes.
-
-## A copy past 512 KiB is made in neither front end
-
-- Priority: P3, after terminal says what became of a copy
-- Affected files: `client/`
-
-terminal sends a terminal nothing of a longer text and does not say so, where a
-window takes 16 MB on X11: the client bounds every copy by the smaller, one way
-in both. Closes with `Copy` telling whether the text went, and the client's own
-bound gone.
-
-## An idle window wakes
-
-- Priority: P3, after terminal waits for its X connection with no limit
+- Priority: P3, after terminal's window gives its manager the cell a zoom leaves
 - Affected files: `cmd/alterm/`
 
-terminal's X window polls its connection every 100 ms to notice its close: 2 ms
-of CPU a second in a client that nested never wakes. Closes with terminal's own
-item on it, and an idle window measured beside the nested client.
+On X11 the manager resizes the window by the cell it opened with: at 48 pixels a line
+an edge dragged stops at each 24, and half a cell is black around the grid. Closes
+with the manager told the cell as it changes, where that moves no window.
+
+## A line is found again on a new width by its text
+
+- Priority: P3
+- Affected files: `core/`, `wire/`, `server/`, `client/`
+
+No message says where a new width put a line, so a view scrolled back reads history
+around where it should be and looks for what it showed, 16,384 rows either way at
+most. Closes with the core answering, for a line numbered before a resize, its
+number after it, and the view placed by that.
+
+## A command has one key
+
+- Priority: P3
+- Affected files: `config/`
+
+`zoom_in` is `ctrl_=`, which Ctrl with Shift and that key, the `+` it shows, does not
+press, nor the keypad's. Closes with a command taking a list of keys.
 
 ## The window draws no wide rune
 

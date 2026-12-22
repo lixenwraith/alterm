@@ -37,8 +37,8 @@ type Ask struct {
 
 // The bounds a client keeps to: the server's answers as it starts, a write the
 // server must take, a frame tried again while the terminal would hold it, the
-// terminal's bell from one ring to the next, a paste's part, a title, a copy
-// (the most terminal sends a terminal), a screen's cells (what one update can hold)
+// terminal's bell from one ring to the next, a paste's part, a title, a screen's
+// cells (what one update can hold)
 const (
 	answerWait = 5 * time.Second
 	writeWait  = 10 * time.Second
@@ -46,7 +46,6 @@ const (
 	bellEvery  = 200 * time.Millisecond
 	pasteBytes = 1 << 20
 	titleBytes = 256
-	copyBytes  = 512 << 10
 	maxCells   = wire.MaxFrame / int(unsafe.Sizeof(core.Cell{}))
 )
 
@@ -95,7 +94,9 @@ type session struct {
 	applied bool      // one was
 	asking  bool      // a History is out
 	asked   bool      // and no other goes until s changes or an answer brings lines
+	past    bool      // the last one's answer is of an update still to come
 	since   time.Time // when it went
+	sought  sought    // what its view scrolled back showed, to be found again
 
 	// The selections its program sets: the State's Copies as they were last asked
 	// for, those not answered yet, and the count each was put at as it was taken
@@ -154,13 +155,13 @@ type client struct {
 	rang  bool
 
 	// The selections: what programs put on each, for the terminal behind the next
-	// frame, where offers is set, and the session whose program set what each holds,
-	// 0 for the user
-	offered [core.Selections]*string
+	// frame, where offers is set, and the session whose program's copy each holds as
+	// the terminal took it last, 0 for the user's
+	offered [core.Selections]offered
 	offers  bool
 	setBy   [core.Selections]uint32
 
-	// The pointer: the window's paste, none nested; whether alterm takes the
+	// The pointer: what the window has beside, none nested; whether alterm takes the
 	// pointer, in the window or nested as the settings ask; the cells selected,
 	// whose a button held is, the last press and a drag held at an edge
 	desktop  Desktop
@@ -177,6 +178,12 @@ type client struct {
 type heldKey struct {
 	key  terminal.Key
 	char rune
+}
+
+// offered is a selection a session's program set, no text for none
+type offered struct {
+	text *string
+	by   uint32
 }
 
 // listing is the server's sessions listed for the user to choose one
@@ -337,12 +344,12 @@ func (c *client) draw() {
 	}
 	c.term.SetCursorVisible(cursor.Visible)
 	c.term.Flush(c.view.Cells, c.view.W, c.view.H)
+	c.owed = false
 	c.entitle()
 	c.ring()
 	if c.offers {
 		c.offer()
 	}
-	c.owed = false
 	for _, s := range c.sessions {
 		if s.owes {
 			c.ack(s)
@@ -568,6 +575,9 @@ func (c *client) update(m wire.Message) error {
 	if n > maxCells {
 		return errors.New("the server sent a screen larger than an update holds")
 	}
+	if s.screen.Back > 0 {
+		c.leave(s, u.State.Lines)
+	}
 	if len(s.screen.Cells) != n {
 		s.screen.Cells = slices.Grow(s.screen.Cells[:0], n)[:n]
 		for i := range s.screen.Cells {
@@ -584,7 +594,7 @@ func (c *client) update(m wire.Message) error {
 	if n := u.State.Copies; n != s.copies && (!s.applied || !c.cfg.ProgramCopy) {
 		s.copies, s.copied = n, [core.Selections]uint32{n, n} // the terminal is given none of them
 	}
-	modes, lines := s.screen.State.Modes, s.screen.State.Lines
+	cols, modes, lines := s.screen.State.Cols, s.screen.State.Modes, s.screen.State.Lines
 	s.screen.State, s.seq, s.owes, s.applied = u.State, u.Seq, true, true
 	if len(s.screen.Wraps) != len(u.Wraps) {
 		s.screen.Wraps = make([]uint64, len(u.Wraps))
@@ -593,7 +603,7 @@ func (c *client) update(m wire.Message) error {
 		s.screen.Wraps[i] = w
 	}
 	if s.screen.Back > 0 || c.sel != nil || len(s.screen.History.Lines) > 0 {
-		c.arrived(s, modes, lines, u.Dirty)
+		c.arrived(s, cols, modes, lines, u.Dirty)
 	}
 	switch {
 	case i == c.current:
@@ -727,12 +737,45 @@ var commands = [config.Commands]struct {
 	config.CommandCopy:         {run: func(c *client, _ *session) { c.copied() }},
 	config.CommandPaste:        {run: func(c *client, _ *session) { c.pasted(terminal.SelectionClipboard) }},
 	config.CommandPastePrimary: {run: func(c *client, _ *session) { c.pasted(c.primary()) }},
+	config.CommandZoomIn:       {run: func(c *client, _ *session) { c.zoom(1) }},
+	config.CommandZoomOut:      {run: func(c *client, _ *session) { c.zoom(-1) }},
+	config.CommandZoomReset:    {run: func(c *client, _ *session) { c.zoom(0) }},
+	config.CommandFullscreen:   {run: func(c *client, _ *session) { c.fill() }},
 }
 
 // step shows the session d tabs on, around the strip's ends
 func (c *client) step(d int) {
 	if n := len(c.sessions); n > 1 {
 		c.show((c.current + d + n) % n)
+	}
+}
+
+// zoom takes the window's text to the size of config.TextSizes next above its own, d 1, or
+// below, -1, and back to the one it opened at, 0. Past either end, and nested, where the
+// outer terminal has a zoom of its own, it does nothing.
+func (c *client) zoom(d int) {
+	if c.desktop == nil {
+		return
+	}
+	sizes, to := config.TextSizes[:], c.cfg.TextSize
+	if d != 0 {
+		i, on := slices.BinarySearch(sizes, int(c.desktop.Cell()))
+		if d > 0 && !on {
+			i-- // between two, the one above is where its own would go
+		}
+		if i += d; i < 0 || i == len(sizes) {
+			return
+		}
+		to = sizes[i]
+	}
+	c.desktop.SetCell(float64(to))
+}
+
+// fill asks for full screen, or back: the state the window is not said to be in.
+// Nested there is no window.
+func (c *client) fill() {
+	if c.desktop != nil {
+		c.desktop.SetFullscreen(!c.desktop.Fullscreen())
 	}
 }
 
@@ -895,10 +938,11 @@ func (c *client) focus(ev terminal.Event) error {
 	return c.input(ev)
 }
 
-// resized draws the frame at the terminal's new size and gives each session it
+// resized draws the frame at the terminal's new size and gives each session it. The
+// pointer is over another cell, which its next move tells.
 func (c *client) resized(ev terminal.Event) error {
 	c.view.Resize(ev.Width, ev.Height)
-	c.owed = true
+	c.at, c.owed = nowhere, true
 	cols, rows := c.area()
 	for _, s := range c.sessions {
 		s.asked = false // its view shows other lines
