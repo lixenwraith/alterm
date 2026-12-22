@@ -56,7 +56,7 @@ func (c *client) arrived(s *session, cols, rows int32, modes core.Mode, lines ui
 	st := s.screen.State
 	s.asked = false
 	shown := s == c.shown()
-	// So does a new width, and a new height that has the oldest held past the newest of before
+	// A new width numbers them so, and a new height where the oldest held is past the newest before
 	if st.Cols != cols || st.Rows != rows && st.Lines-uint64(max(st.History, 0)) >= lines+uint64(rows) {
 		if lines, s.screen.History = st.Lines, (view.History{}); shown {
 			c.sel = nil

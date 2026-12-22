@@ -24,7 +24,8 @@ techniques, a bullet each. Delete a note the code has since made impossible.
 - Whether a case or a property holds anything is read from mutants: replace one
   snippet of a file of `core/vt`, run `go test ./core/vt`, and a mutant that
   passes names the case to add, or code that does nothing. Keep the file's copy
-  outside the tree, never `git checkout` over uncommitted work. A mutant of
+  outside the tree, never `git checkout` over uncommitted work: `go test -overlay`
+  builds it from there, four at once. A mutant of
   recycling survived a case that fed ten lines through ten rows: the rows that
   came back were the ones the case had already erased.
 - A case that names `rows` and not `cols` is 10 by 4: `Run` takes the size
@@ -132,6 +133,15 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   timings on a cloud VM leave open, a run's total over its frames.
 - Under Xvfb a test drives a client by `PostEvent` on the window's terminal,
   and a second `window.Window` pastes what it copied back through the server.
+- `shows` right after an event proves nothing where the strip read the same before
+  it: post Ctrl alone and take its `Input` first, by when every frame before it is
+  flushed. What runs apart, as a link's opener, is told by the whole list of its
+  runs, the last of them unlike the one a fault would add.
+- A link's opener is the test binary itself, `TestMain` writing its arguments to the
+  file `ALTERM_TEST_OPENS_TO` names. The fuzz target lists no scheme, so it runs none.
+- Where a frame's cost went is read by function: `callgrind_annotate` of a long run
+  less that of a short one. A loop put in a longer function lost a register, 10 % of
+  a selection's row, and had it back in a function of its own.
 - A bound of time is tested in a `testing/synctest` bubble over a client the test
   drives itself, `handle` then `draw`; one over a socket never idles there.
 - xdotool ends on an X error, its keys still down, where a key it types closes the
@@ -153,7 +163,8 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   three; tmux 3.4 has no key flags.
 - xdotool given raw keycodes locks xkb's group 0 first, so a second layout is
   never pressed: lock the group with `XkbLockGroup` and send the keycodes by
-  XTest.
+  XTest, some forty lines of Python's `ctypes`. A layout alone (`-layout ru`) has no
+  Latin group for a Ctrl chord to fall back on: `us,ru`.
 - What the window shows is read as text through a second client of the same
   server, in tmux with `capture-pane`; it takes the size only once it types.
 - The first key sent to a window just mapped is lost under Xvfb with no window
@@ -163,6 +174,8 @@ techniques, a bullet each. Delete a note the code has since made impossible.
 
 ## Builds
 
+- The module proxy lists a terminal v0.40.0, v0.26.0's code under a tag since taken
+  back: name the version to `go get`, as `@latest` and `-u` take that one.
 - The module proxy keeps a version's absence for up to 30 minutes, so a tag
   pushed after someone asked for it stays `unknown revision`: `GONOSUMDB` for
   the module takes it from the repository meanwhile, and sum.golang.org's

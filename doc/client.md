@@ -224,3 +224,28 @@ a dot a write, 3000 of them  45 of 45  19 of 20
   nothing to the window's own 2.0. Nested, the terminal blinks it: a program
   asking for one cost the client 1.0 ms once, as printing a character in its
   place did, and neither woke it after.
+
+A program's selections, links and colors against the build before them, the two
+builds and a copy of the first in turn twenty-four rounds, pinned to one core: the
+least of each, and callgrind's instructions a frame. benchstat finds no change in a
+row both have (p ≥ 0.34), and none allocates.
+
+```
+                                      ns/op              instructions
+                              before  control   after     before    after
+one row                          370      393     365       2944     2935
+every row                      15614    16000   15575      52777    52622
+one row, every row composed     5504     5476    5461      28297    28109
+one row, a selection             547      528     542       5488     5529
+one row, scrolled back          5302     5263    5265      30382    30518
+one row, a link marked             -        -     561          -     5916
+every row, a link marked           -        -   25067          -   167169
+one row, colors set                -        -     923          -    13874
+every row, colors set              -        -   51090          -   759983
+```
+
+- What a frame with none of them tests for is paid by what the terminal is asked for
+  (`follow`) being worked out only as the program's modes move.
+- Colors a program set cost 2 to 3 ns a cell of each row drawn. A link costs the
+  extras of each row changed, copied or cleared, and while one is marked a look at
+  each of its row's cells.

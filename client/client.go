@@ -151,8 +151,10 @@ type client struct {
 	rang  bool
 
 	// The selections: what programs put on each, for the terminal behind the next
-	// frame, and the session whose program set what each holds, 0 for the user
+	// frame, where offers is set, and the session whose program set what each holds,
+	// 0 for the user
 	offered [core.Selections]*string
+	offers  bool
 	setBy   [core.Selections]uint32
 
 	// The pointer: the window's paste, none nested; whether alterm takes the
@@ -304,7 +306,7 @@ func (c *client) draw() {
 	f.Tabs, f.Current, f.Screen, f.Prefix, f.Message, f.List = f.Tabs[:0], c.current, nil, "", c.message, nil
 	f.Selected = nil
 	for _, s := range c.sessions {
-		f.Tabs = append(f.Tabs, view.Tab{ID: s.id, Title: s.title, Bell: s.bell, Copied: slices.Contains(c.setBy[:], s.id)})
+		f.Tabs = append(f.Tabs, view.Tab{ID: s.id, Title: s.title, Bell: s.bell, Copied: s.id == c.setBy[0] || s.id == c.setBy[1]})
 	}
 	if s != nil {
 		f.Screen = &s.screen
@@ -333,7 +335,9 @@ func (c *client) draw() {
 	c.term.Flush(c.view.Cells, c.view.W, c.view.H)
 	c.entitle()
 	c.ring()
-	c.offer()
+	if c.offers {
+		c.offer()
+	}
 	c.owed = false
 	for _, s := range c.sessions {
 		if s.owes {
@@ -567,7 +571,9 @@ func (c *client) update(m wire.Message) error {
 		}
 	}
 	u.Apply(s.screen.Cells)
+	follows := u.State.Modes != s.screen.State.Modes || u.State.Keys != s.screen.State.Keys
 	if len(u.Planes) > 0 || len(s.screen.Extras) > 0 {
+		follows = follows || !s.linked
 		s.plane(u)
 	}
 	rang := s.applied && u.State.Bells != s.screen.State.Bells
@@ -588,8 +594,9 @@ func (c *client) update(m wire.Message) error {
 	switch {
 	case i == c.current:
 		c.view.Damage(u.Dirty, u.Scrolled)
-		c.owed, c.rang = true, c.rang || rang
-		c.follow()
+		if c.owed, c.rang = true, c.rang || rang; follows {
+			c.follow()
+		}
 	case rang && !s.bell:
 		s.bell, c.owed = true, true
 	case s.copies != u.State.Copies:
@@ -750,9 +757,9 @@ func (c *client) key(ev terminal.Event) error {
 
 // claim runs the command a key is bound to after the prefix, or alone: with no
 // prefix, with the view scrolled back and the command a scroll, or by its chord
-// in the window. It reports whether the key was the client's: the program's are the
-// prefix pressed twice, a chord that scrolls the alternate screen, which has no
-// history, and every other key, the list's own among them. A modifier alone is none.
+// in the window. It reports whether the key was the client's: the prefix pressed
+// twice, a chord that scrolls the alternate screen, which has no history, and every
+// other key, the list's among them, are the program's. A modifier goes with the next.
 func (c *client) claim(ev terminal.Event) bool {
 	if config.Lone(ev.Key) {
 		return c.list != nil

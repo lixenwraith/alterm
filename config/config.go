@@ -166,8 +166,8 @@ type file struct {
 
 // defaults is every key as a file setting none reads
 func defaults() file {
-	f := file{Frontend: frontends[FrontendAuto], Pointer: pointers[PointerTerminal], PointerModifier: "shift", History: 10000, ProgramCopy: true, Prefix: "ctrl_b",
-		Bindings: make(map[string]string), Chords: make(map[string]string)}
+	f := file{Frontend: frontends[FrontendAuto], Pointer: pointers[PointerTerminal], PointerModifier: "shift", History: 10000,
+		ProgramCopy: true, Prefix: "ctrl_b", Bindings: make(map[string]string), Chords: make(map[string]string)}
 	for _, c := range commands {
 		f.Bindings[c.name], f.Chords[c.name] = c.key, c.chord
 	}

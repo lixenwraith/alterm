@@ -324,8 +324,8 @@ func (p *Palette) paint(cells []terminal.Cell) {
 }
 
 // mark shows the cells of frame row y, which shows line of s, as far as w columns,
-// in the colors their program set: those of the link underlined, but where its
-// program underlines them, and those selected in reverse video
+// as the frame has them beside what lies in them: in the colors their program set,
+// the link's underlined, but where its program underlines them, and those selected
 func (v *View) mark(s *Screen, y int, line int64, w int) {
 	if v.palette != nil {
 		v.palette.paint(v.Cells[y*v.W : y*v.W+w])
@@ -337,8 +337,16 @@ func (v *View) mark(s *Screen, y int, line int64, w int) {
 			}
 		}
 	}
+	if v.selected {
+		v.reverse(y, line, w)
+	}
+}
+
+// reverse shows the cells selected of frame row y, which shows line, in reverse
+// video, as far as w columns
+func (v *View) reverse(y int, line int64, w int) {
 	sel := v.sel
-	if !v.selected || line < sel.Start.Line || line > sel.End.Line {
+	if line < sel.Start.Line || line > sel.End.Line {
 		return
 	}
 	x0, x1 := 0, w-1
