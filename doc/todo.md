@@ -110,16 +110,6 @@ window asking for them.
 control byte folds, the main block's twin of a keypad key, and which keys are
 modifiers or locks. Closes with terminal's own used in their place.
 
-## A selection set as its program ends may reach no clipboard
-
-- Priority: P3
-- Affected files: `server/`
-
-A session leaves the server as its program ends, ahead of its clients' `Exited`, so
-a `Fetch` for what the last update counted is refused: 19 times in 60 where the
-program set a selection and ended at once. Closes with an ended session answering
-its clients until each is sent its `Exited`.
-
 ## Nested, the outer terminal shows no link of a program's
 
 - Priority: P3, after terminal draws one
@@ -191,16 +181,6 @@ with no keyboard, printer or status line of its own answers:
 
 Closes with each line's case at its tier and its row of `esctestApart` or
 `vttestApart` gone, or the line dropped as never owed.
-
-## A row still wraps into one erased whole below it
-
-- Priority: P3
-- Affected files: `core/vt/`, `core/coretest/`
-
-A line of two rows whose second a program erases whole and writes on joins the
-text now there, in a copy and in a reflow, where tmux parts them. Closes with a
-row erased whole ending the wrap of the row above, and `BenchmarkFeed` measured,
-as every erase would test for it.
 
 ## Windows
 

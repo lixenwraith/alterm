@@ -185,8 +185,8 @@ A state counts it and a `Fetch` brings it.
   read once it is shown. A cell of an index set, or of the terminal's own foreground
   or background where one is, is drawn in that color as it is copied into the frame,
   which a session whose program set none pays nothing for.
-- What is asked of a session whose program ended meanwhile is refused, and the
-  strip says nothing of it: only an `Attach`'s refusal is the user's.
+- What is asked of a session the server let go of meanwhile, its program ended, is
+  refused, and the strip says nothing of it: only an `Attach`'s refusal is the user's.
 
 ## Measured
 

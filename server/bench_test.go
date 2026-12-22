@@ -83,6 +83,7 @@ func BenchmarkThroughput(b *testing.B) {
 			if err != nil {
 				b.Fatal(err)
 			}
+			ss.run()
 			<-ss.done
 		}
 	})

@@ -70,7 +70,9 @@ resizes an update gathers, and places an answer numbered after the state it has.
 
 ## A session's flow
 
-- An `Attach` is answered by an `Attached` and an `Update` of every row.
+- An `Attach` is answered by an `Attached` and an `Update` of every row, the
+  session as it was joined: a new one's program is read only after, so what that
+  update counts was set before the client came, and what the next counts since.
 - An update goes where rows changed or the state alone moved: a cursor, a mode,
   a count. A session no byte reaches sends nothing.
 - The server sends a session's next `Update` to a client only once that client
@@ -79,6 +81,14 @@ resizes an update gathers, and places an answer numbered after the state it has.
   none queue.
 - While the program holds a synchronized update open, the server holds the
   session's updates until it closes or a bound passes.
+- A session whose program ended answers the clients attached to it until each is
+  sent its `Exited`, and is kept for no other. That goes once the client was sent the
+  last rows and state and can have no selection left to ask for: an update that counts
+  one is followed by two more to acknowledge, of no rows where none changed, and so is
+  a selection `Fetched`. A client asks behind the `Ack` of the first, or, with a
+  `Fetch` out, of the next, and its terminal has a selection before its next `Ack`.
+- Ten seconds after the end the `Exited` goes whatever the client did not take, so one
+  that acknowledges or reads nothing keeps the session no longer.
 
 ## What is refused
 

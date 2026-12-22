@@ -3,6 +3,7 @@ package vt
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lixenwraith/alterm/core"
 	"github.com/lixenwraith/alterm/core/coretest"
@@ -23,6 +24,7 @@ func FuzzAnyBytesLeaveASoundScreen(f *testing.F) {
 		"\x1b[?69h\x1b[2;5s漢字ab漢\r\n\x1b[2;4r\x1b[2;3H\x1b['}\x1bM\x1b6\x1b9\x1b[L\x1b[2S\x1b[P", "\x1b[?1045h漢字\x1b[40D\x1b[?45h\b\b",
 		"\x1b[?69h\x1b[;5s\xe6\xaa0\xe5\xad00",
 		"漢字ab\x1b[1\"q仮\x1b]8;;u\ac\x1b[1;2;2;4;1;2;3;1$v\x1b[?2J\x1bV\x1b[2J", "漢字ab\x1b[4m\x1b[88;1;2;2;3$x\x1b[1;2;1;4$z\x1b[;;2;3;0$t\x1b[#|",
+		"abcdefghijklmnopqrstuvwxyz\x1b[2;1H\x1b[1K\x1b[2;2H\x1b[K\x1b[3;1H\x1b[2K\x1b[M", "abcdefghijk字mn\x1b[2;1Hx\x1b[1;4H\x1b[8X\x1b[L",
 		"\x1b[?47h漢a\x1b[?47l\x1b[?47h\x1b[?1049s\x1b[?1047l\x1b[?1049r", "\x1b]12;#123;?\a\x1b]5;0;?\a\x1b[?6n\x1b[?63;1048575n\x1bP$qt\x1b\\\x1b#8"} {
 		f.Add([]byte(s), len(s)/2)
 	}
@@ -68,5 +70,21 @@ func TestThePlaneHoldsNoMoreRowsThanThePool(t *testing.T) {
 	v.Feed([]byte(strings.Repeat("\x1b]8;;u\aab\x1b]8;;\a\r\n", 1000)))
 	if plane, pool := len(v.extras)/v.stride, len(v.wraps); plane > pool {
 		t.Errorf("the plane holds %d rows for a pool of %d", plane, pool)
+	}
+}
+
+// A reflow reads each row a bounded number of times: blank rows that all wrap into the
+// next, of which a program can leave as many as history holds, take it no longer
+func TestAReflowReadsABlankRowOnce(t *testing.T) {
+	const n = 40000
+	v := New(8, 10, n)
+	v.Feed([]byte("a" + strings.Repeat("\rabcdefgha\x1b[A\r\x1b[8@\x1b[B", n) + "\r\x1b[8@")) // text that wraps, ICH then pushing it off
+	if w := v.Wraps(nil, -64, 64)[0]; w != 1<<64-1 {
+		t.Fatalf("history's newest rows wrap %b, want each to", w)
+	}
+	at := time.Now()
+	v.Resize(12, 10)
+	if took := time.Since(at); took > 5*time.Second { // some ms, and 25 s where each row is read again for every one above
+		t.Errorf("a reflow of %d blank rows took %v", n, took)
 	}
 }
