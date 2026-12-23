@@ -71,8 +71,8 @@ verify: test
 	CGO_ENABLED=0 GOOS=freebsd GOARCH=amd64 $(GO) build -tags alterm_nogui ./...
 	CGO_ENABLED=0 GOOS=windows GOARCH=amd64 $(GO) build ./...
 	CGO_ENABLED=0 GOOS=windows GOARCH=amd64 $(GO) build -tags alterm_nogui ./...
-	@if GOOS=linux GOARCH=amd64 $(GO) list -deps -tags alterm_nogui $(SRC) | grep -Eq 'ebitengine/purego|lixenwraith/terminal/window$$'; then \
-		echo "FAIL: alterm_nogui links purego or the window, so it is no static binary"; exit 1; \
+	@if GOOS=linux GOARCH=amd64 $(GO) list -deps -tags alterm_nogui $(SRC) | grep -Eq 'ebitengine/purego|lixenwraith/terminal/window$$|lixenwraith/font'; then \
+		echo "FAIL: alterm_nogui links purego, the window or font, so it is not the terminal alone"; exit 1; \
 	fi
 	@if ! GOOS=linux GOARCH=amd64 $(GO) list -deps $(SRC) | grep -q 'lixenwraith/terminal/window$$'; then \
 		echo "FAIL: the build of both front ends links no window"; exit 1; \

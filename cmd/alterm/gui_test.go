@@ -4,6 +4,7 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"fmt"
 	"os"
 	"os/exec"
@@ -65,7 +66,7 @@ func windowOf(t *testing.T, cfg config.Config) (terminal.Terminal, <-chan error)
 	opened, ended := make(chan terminal.Terminal, 1), make(chan error, 1)
 	go func() {
 		ended <- client.Run(func() (terminal.Terminal, error) {
-			term, err := openWindow(cfg.TextSize)
+			term, err := openWindow(cfg)
 			opened <- term
 			return term, err
 		}, cfg, client.Ask{New: true})
@@ -98,6 +99,72 @@ func TestTheZoomsSizesAreThoseTheFontDrawsWhole(t *testing.T) {
 	}
 	if own := config.Default().TextSize; !slices.Equal(whole, config.TextSizes[:]) || own != face {
 		t.Errorf("the font draws %v whole, its own %d; the zoom steps through %v from %d", whole, face, config.TextSizes, own)
+	}
+}
+
+// A font is the file it spells whole, which may hold a #, and where there is none the face
+// numbered after its last #: that number goes on as it is, never made the first's, and
+// what is no number leaves a path with no file
+func TestAFontIsAFileFirstAndThenAFacesNumber(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"a.ttc", "b.ttc", "b.ttc#2"} {
+		if err := os.WriteFile(filepath.Join(dir, name), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	type face struct {
+		file   string
+		number int
+	}
+	for spelled, want := range map[string]face{"a.ttc": {"a.ttc", 0}, "a.ttc#12": {"a.ttc", 12}, "a.ttc#65536": {"a.ttc", 65536},
+		"b.ttc#1": {"b.ttc", 1}, "b.ttc#2": {"b.ttc#2", 0}, "b.ttc#2#1": {"b.ttc#2", 1},
+		"a.ttc#": {"a.ttc#", 0}, "a.ttc#sc": {"a.ttc#sc", 0}, "a.ttc#-1": {"a.ttc#-1", 0}, "a.ttc#4294967296": {"a.ttc#4294967296", 0}} {
+		file, number := faceAt(filepath.Join(dir, spelled))
+		if got := (face{filepath.Base(file), number}); got != want || filepath.Dir(file) != dir {
+			t.Errorf("%s is face %d of %s, want %+v", spelled, number, file, want)
+		}
+	}
+}
+
+// Of the faces the settings name, the first that does not open is told of by why and then
+// its file's name; one that is no file, whose reading may never end, or past any font's
+// size is not read
+func TestAFontThatDoesNotOpenIsToldOf(t *testing.T) {
+	dir := t.TempDir()
+	there, huge, pipe := filepath.Join(dir, "there.ttf"), filepath.Join(dir, "huge.ttf"), filepath.Join(dir, "pipe.ttf")
+	if err := cmp.Or(os.WriteFile(there, []byte("no font"), 0o600), os.WriteFile(huge, nil, 0o600), os.Truncate(huge, fontMost+1), syscall.Mkfifo(pipe, 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ font, why, name string }{
+		{there + "x", "no such file or directory", "there.ttfx"},
+		{there, "font: ", "there.ttf"},
+		{there + "#7", "font: ", "there.ttf#7"},
+		{huge, "no font file", "huge.ttf"},
+		{pipe, "no font file", "pipe.ttf"},
+		{"/dev/zero", "no font file", "zero"},
+	} {
+		faces, err := fallback([]string{c.font, "/second"})
+		if len(faces) > 0 || err == nil || !strings.HasPrefix(err.Error(), "fallback_fonts: "+c.why) || !strings.HasSuffix(err.Error(), ": "+c.name) {
+			t.Errorf("%s opens %d faces: %v", c.font, len(faces), err)
+		}
+	}
+	if faces, err := fallback(nil); faces != nil || err != nil {
+		t.Errorf("no font named: %v, %v", faces, err)
+	}
+}
+
+// The window opens without a face the settings name that does not, and says so beside it
+func TestTheWindowOpensWithoutAFontThatDoesNot(t *testing.T) {
+	xvfb(t)
+	cfg := config.Default()
+	cfg.FallbackFonts = []string{"/nowhere.ttf"}
+	term, err := openWindow(cfg)
+	if term == nil {
+		t.Skip("no window opens")
+	}
+	term.Fini()
+	if err == nil || !strings.HasSuffix(err.Error(), ": nowhere.ttf") {
+		t.Errorf("beside the window it says %v", err)
 	}
 }
 

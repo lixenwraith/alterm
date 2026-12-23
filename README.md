@@ -12,7 +12,7 @@ window. The CPU draws; a GPU is used only where one is there already.
 
 ## Status
 
-v0.16.0 is a terminal emulator end to end, its shells behind the server and its
+v0.17.0 is a terminal emulator end to end, its shells behind the server and its
 client nested in a terminal or in the window:
 
 - `core`: the boundary an emulator core is driven through, flat enough for a
@@ -77,7 +77,8 @@ A client draws in one of two places and is the same program in both:
 - A cursor a program asks to blink is the terminal's to blink nested; in the
   window it blinks for 15 s after it last moved, then rests shown.
 - The window draws every style in Hack, blinking text steady and a wide rune as
-  U+FFFD across its two cells; nested, the terminal draws each its own way.
+  U+FFFD across its two cells; nested, the terminal draws each its own way, and
+  `fallback_fonts` is nothing to it.
 - Windows has no primary selection: a selection reaches the clipboard by the
   copy command alone, `paste_primary` pastes the clipboard, and the middle button
   nothing.
@@ -184,6 +185,7 @@ setting for is refused by name. Every key, at its default:
 ```toml
 frontend = "auto"    # auto, window or nested
 text_size = 24       # the pixels a line is tall as the window opens, from 12 to 96
+fallback_fonts = []  # font files for what Hack lacks, in the window; none opens yet
 pointer = "terminal" # nested, the pointer's taker: the terminal, or alterm
 pointer_modifier = "shift" # held, takes the pointer from a program: ctrl, alt or shift
 zoom_modifier = "ctrl" # held in the window, the wheel zooms: ctrl, alt or shift; empty, never
@@ -252,6 +254,23 @@ display's scale.
 `[bindings]` and `[chords]` hold every key alterm acts on but the prefix. A command
 takes one key or a list of them, `new = ["c", "ctrl_c"]`, in place of those it has by
 default, and a key two commands name is refused.
+
+`fallback_fonts` names each file by its whole path, on Windows with `/` or `\\`, and a
+character Hack lacks is drawn by the first that has it. A collection holds several faces:
+`#` and a number after the path take one, counted from 0, and without them the first is
+taken. A path may hold a `#` of its own, as the whole of it is tried as a file first. Noto
+Sans CJK's first face draws Japanese forms, and its Simplified Chinese is
+`"/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc#2"`. The number is the file's own
+order, which an update of the font can change. Fontconfig's `fc-scan` lists a file's
+faces by it; one from 65536 up is a style of a variable font, and no face:
+
+```
+fc-scan --format '%{index} %{fullname[0]}\n' /usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc
+```
+
+A font that does not open is left out, and a number its file has no face for never takes
+the first: the strip names it and says why, of the first such font alone and until a key.
+Today that is every one, as the engine that reads them is not built yet.
 
 A key is terminal's name for it (`ctrl_b`, `f1`, `page_up`, `escape`), `space`
 or one character, after `ctrl_`, `alt_`, `shift_`, `super_`, `hyper_` or `meta_`

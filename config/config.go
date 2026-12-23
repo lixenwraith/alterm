@@ -128,6 +128,7 @@ var TextSizes = [...]int{12, 16, 24, 48, 72, 96}
 type Config struct {
 	Frontend        Frontend
 	TextSize        int               // the pixels a line is tall as the window opens
+	FallbackFonts   []string          // the window's fonts for what Hack lacks: whole paths, some with a # and a face's number
 	Pointer         Pointer           // who takes the pointer nested
 	PointerModifier terminal.Modifier // held, gives alterm the pointer a program takes
 	ZoomModifier    terminal.Modifier // held, has the wheel zoom the window; 0, it never does
@@ -179,6 +180,7 @@ type Keys [Commands][]Chord
 type file struct {
 	Frontend        string              `toml:"frontend"`
 	TextSize        int                 `toml:"text_size"`
+	FallbackFonts   []string            `toml:"fallback_fonts"`
 	Pointer         string              `toml:"pointer"`
 	PointerModifier string              `toml:"pointer_modifier"`
 	ZoomModifier    string              `toml:"zoom_modifier"`
@@ -318,7 +320,7 @@ func (f file) config() (Config, error) {
 			refuse(key, "%d is not from %d to %d", v, least, most)
 		}
 	}
-	cfg := Config{Shell: f.Shell, History: f.History, ProgramCopy: f.ProgramCopy, TextSize: f.TextSize,
+	cfg := Config{Shell: f.Shell, History: f.History, ProgramCopy: f.ProgramCopy, TextSize: f.TextSize, FallbackFonts: f.FallbackFonts,
 		Frontend: Frontend(pick("frontend", f.Frontend, frontends[:])), Pointer: Pointer(pick("pointer", f.Pointer, pointers[:])),
 		KeyForm: KeyForm(pick("key_form", f.KeyForm, keyForms[:]))}
 	within("history", f.History, 0, MaxHistory)
@@ -336,6 +338,11 @@ func (f file) config() (Config, error) {
 	}
 	if len(f.Links.Opener) == 0 || f.Links.Opener[0] == "" {
 		refuse("links.opener", "it names no program")
+	}
+	for _, font := range f.FallbackFonts {
+		if !filepath.IsAbs(font) {
+			refuse("fallback_fonts", "%q is not a file's whole path", font)
+		}
 	}
 	var err error
 	if cfg.Prefix, err = ParseChord(f.Prefix); err != nil {

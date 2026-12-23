@@ -75,12 +75,18 @@ number after it, and the view placed by that.
 
 ## The window draws no wide rune
 
-- Priority: P2, after terminal has faces to fall back on
-- Affected files: `cmd/alterm/`
+- Priority: P2, after lixenwraith/font has an engine
+- Affected files: `cmd/alterm/gui.go`, `config/`, `README.md`, `AGENTS.md`
 
-Hack holds none, so CJK and emoji show as U+FFFD across their two cells. Closes
-once terminal draws a rune its face lacks from the system's fonts, with the
-window asking for them.
+Hack holds none, so CJK and emoji show as U+FFFD across their two cells.
+`fallback_fonts` names files to draw them from, and lixenwraith/font opens none yet,
+which the strip says. Closes with font's engine and:
+
+- a test that the window draws with the faces that open, and one that a number its file
+  has no face for is refused on the strip by name, the first never taken for it;
+- a family's name taken in a path's place, which an update of the font leaves as it is;
+- the system's fonts found where the setting names none;
+- terminal's GPU drawing their glyphs as its raster does, an item of its own.
 
 ## Terminal's folds of a key are written twice
 
