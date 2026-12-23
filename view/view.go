@@ -361,13 +361,13 @@ func (v *View) finish(f *Frame) terminal.Cursor {
 		v.strip(f, v.Cells[rows*v.W:])
 	}
 	s, m := f.Screen, f.Mode
-	if s == nil || f.List != nil || m == nil && s.State.Modes&core.ModeCursorVisible == 0 {
+	if s == nil || f.List != nil || v.H == 0 || m == nil && s.State.Modes&core.ModeCursorVisible == 0 {
 		return terminal.Cursor{}
 	}
 	x, y, shape := int(s.State.CursorX), int(s.State.CursorY)+v.back, terminal.CursorShape(s.State.Cursor)
 	switch {
 	case m != nil && m.Asks != "":
-		return terminal.Cursor{X: v.typed, Y: rows, Shape: terminal.CursorBlock, Visible: v.H > 0 && v.typed < v.W}
+		return terminal.Cursor{X: v.typed, Y: rows, Shape: terminal.CursorBlock, Visible: v.typed < v.W}
 	case m != nil:
 		x, y, shape = m.X, m.Row, terminal.CursorBlock
 	}
@@ -525,7 +525,6 @@ func (v *View) restripped(f *Frame) bool {
 	now, last := stripped{current: f.Current, prefix: f.Prefix, message: f.Message}, &v.stripped
 	if m := f.Mode; m != nil && f.List == nil {
 		now.moded, now.mode = true, *m
-		now.mode.Row = 0 // which the strip does not show
 	} else if s := f.Screen; s != nil && s.Back > 0 && f.List == nil {
 		now.back, now.held = s.Back, int(s.State.History)
 	}
@@ -557,7 +556,9 @@ func (v *View) strip(f *Frame, row []terminal.Cell) {
 		put(row[end-n:end], at[:n], lit)
 		end -= n
 		if m.Asks != "" {
-			v.typed = ask(row[:end], m)
+			if v.typed = ask(row[:end], m); v.typed >= end {
+				v.typed = v.W // there is no room for it
+			}
 			return
 		}
 	} else if s := f.Screen; s != nil && s.Back > 0 && f.List == nil {

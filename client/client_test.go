@@ -753,14 +753,15 @@ func FuzzAnyBytesFromAServer(f *testing.F) {
 		&wire.Rows{Session: 1, Row: -8, Cols: 20, Lines: 31, Wraps: []uint64{0x3}, Cells: cells, Planes: []uint64{0x81}, Extras: links},
 		recut, &wire.Rows{Session: 1, Row: -60, Cols: 10, Lines: 1<<32 + 60, Wraps: []uint64{0x5555}, Cells: slices.Repeat(cells, 4)[:600]},
 		&wire.Title{Session: 1, Text: "a title"}, &wire.Attached{Session: 2, Cols: 3, Rows: 2}, update(2, 0, 3, 2, cells, 0),
+		&wire.Found{Session: 1, N: 1, Found: true, Lines: 30, First: wire.Spot{Row: -9, X: 3}, Last: wire.Spot{Row: -7, X: 40}},
+		&wire.Found{Session: 1, N: 2, Lines: 31},
 		&wire.Sessions{List: []wire.Session{{ID: 1, Title: "x"}, {ID: 2}}}, &wire.Exited{Session: 1}, &wire.Error{Text: "no"},
 	} {
 		frame := wire.Append(nil, m)
-		f.Add(frame)
+		f.Add(frame, uint8(0))
 		stream = append(stream, frame...)
 	}
-	f.Add(stream)
-	f.Add([]byte{1, 0, 0, 0, 0, 1, 0, 0, 0}) // a frame of no type, then one cut short
+	f.Add([]byte{1, 0, 0, 0, 0, 1, 0, 0, 0}, uint8(0)) // a frame of no type, then one cut short
 	left := func(x, y int, action terminal.MouseAction) terminal.Event {
 		return pointer(x, y, terminal.MouseBtnLeft, action, 0)
 	}
@@ -773,9 +774,20 @@ func FuzzAnyBytesFromAServer(f *testing.F) {
 		left(5, 1, terminal.MouseActionRelease), keyOf(terminal.KeyHome, 0), prefix, keyOf(terminal.KeyRune, 'y'),
 		pointer(3, 1, terminal.MouseBtnWheelDown, terminal.MouseActionPress, terminal.ModShift),
 		pointer(3, 1, terminal.MouseBtnWheelUp, terminal.MouseActionPress, terminal.ModCtrl|terminal.ModShift), {}, chord('0', terminal.ModCtrl)}
+	for _, k := range strings.Fields("ctrl_b [ V k . ctrl_u w $ . g . e page_down ctrl_b ? a . enter . n . N G v h . b y . ctrl_b / b backspace c enter . j escape ctrl_b [ L v 0 M ctrl_d q") {
+		if ev := (terminal.Event{}); k != "." { // for which a message comes alone
+			ev = stroke(f, k)
+			acts = append(acts, ev)
+		} else {
+			acts = append(acts, ev, left(4, 1, terminal.MouseActionPress), left(2, 0, terminal.MouseActionDrag))
+		}
+	}
+	for from := range 8 {
+		f.Add(stream, uint8(from*len(acts)/8))
+	}
 	cfg := config.Default()
 	cfg.Links.Schemes = nil // no opener runs
-	f.Fuzz(func(t *testing.T, data []byte) {
+	f.Fuzz(func(t *testing.T, data []byte, from uint8) {
 		term := newDesk(12, 5)
 		term.keep, term.refuses[terminal.SelectionPrimary] = false, true
 		c := newClient(term, io.Discard, cfg)
@@ -785,7 +797,7 @@ func FuzzAnyBytesFromAServer(f *testing.F) {
 			if err != nil || c.handle(m) != nil {
 				break
 			}
-			if ev := acts[i%len(acts)]; ev.Type == terminal.EventKey && ev.Key == terminal.KeyNone {
+			if ev := acts[(int(from)+i)%len(acts)]; ev.Type == terminal.EventKey && ev.Key == terminal.KeyNone {
 				c.creep() // the edge's timer
 			} else {
 				c.event(ev)
@@ -794,8 +806,11 @@ func FuzzAnyBytesFromAServer(f *testing.F) {
 				c.event(<-term.events)
 			}
 			c.draw()
-			for _, s := range c.sessions { // the frame waits for no rows and no colors
+			for _, s := range c.sessions { // the frame waits for no rows and no colors, nor a motion
 				s.since, s.colored = time.Time{}, time.Time{}
+			}
+			if c.mode != nil {
+				c.mode.since = time.Time{}
 			}
 			c.draw()
 			c.out = c.out[:0]
@@ -843,6 +858,7 @@ func BenchmarkFrame(b *testing.B) {
 		{"every row, colors set", h - 1, false, colored},
 		{"one row, reversed", 1, false, nil},
 		{"every row, reversed", h - 1, false, nil},
+		{"every row, in the mode", h - 1, false, (*client).enter},
 	} {
 		b.Run(c.name, func(b *testing.B) {
 			term := newFake(w, h)
@@ -1662,7 +1678,9 @@ type driven struct {
 	asked  []wire.Message      // on their way to the server
 	sent   []wire.Message      // and to the client
 	writes []string            // what the session's program is still to write
-	took   func()              // is called as the core takes a size or what was written
+	took   func()              // is called as the core takes a size or what was written, or is asked for rows
+	seeks  func(*wire.Search)  // and this as the server takes a search
+	typed  []terminal.Event    // the keys the program was handed
 	owed   bool                // an update is
 	waits  bool                // for the last one's Ack
 	seq    uint32              // the last one's
@@ -1672,7 +1690,7 @@ type driven struct {
 // drive is a client of k's session, its view scrolled back back lines
 func drive(t *testing.T, cfg config.Config, k *vt.VT, back int) *driven {
 	st := k.State()
-	d := &driven{t: t, term: newFake(int(st.Cols), int(st.Rows)+1), core: k, owed: true, took: func() {}, check: func([]string) {}}
+	d := &driven{t: t, term: newFake(int(st.Cols), int(st.Rows)+1), core: k, owed: true, took: func() {}, seeks: func(*wire.Search) {}, check: func([]string) {}}
 	d.client = newClient(d.term, io.Discard, cfg)
 	d.draw(d.client.handle(&wire.Attached{Session: 1, Cols: int(st.Cols), Rows: int(st.Rows)}))
 	d.settle(rand.New(rand.NewPCG(0, 0)))
@@ -1770,8 +1788,14 @@ func (d *driven) settle(r *rand.Rand) {
 				d.took()
 			case *wire.History:
 				d.send(d.answer(m))
+				d.took()
 			case *wire.Search:
+				d.seeks(m)
 				d.search(m)
+			case *wire.Input:
+				if m.Event.Type == terminal.EventKey {
+					d.typed = append(d.typed, m.Event)
+				}
 			}
 			return true
 		},

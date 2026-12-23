@@ -100,7 +100,6 @@ type session struct {
 	asked   bool      // and no other goes until s changes or an answer brings lines
 	past    bool      // the last one's answer is of an update still to come
 	ahead   int64     // the lines sent to history that one counted past the update before it
-	margin  int64     // and as many as the last one asked for beside its own might be past
 	since   time.Time // when it went
 	sought  sought    // what its view scrolled back showed, to be found again
 
@@ -328,9 +327,6 @@ func (c *client) draw() {
 			return
 		}
 		again = len(c.queue) > 0 && c.catchUp()
-	}
-	if c.done {
-		return
 	}
 	f := &c.frame
 	f.Tabs, f.Current, f.Screen, f.Prefix, f.Message, f.List = f.Tabs[:0], c.current, nil, "", c.message, nil
@@ -607,7 +603,7 @@ func (c *client) update(m wire.Message) error {
 	if n > maxCells {
 		return errors.New("the server sent a screen larger than an update holds")
 	}
-	if s.screen.Back > 0 {
+	if s.screen.Back > 0 || s.screen.Held {
 		c.leave(s, u.State.Lines)
 	}
 	if len(s.screen.Cells) != n {
@@ -634,7 +630,7 @@ func (c *client) update(m wire.Message) error {
 	for i, w := range u.Wraps { // a word or two, which a call to copy costs more than
 		s.screen.Wraps[i] = w
 	}
-	if s.screen.Back > 0 || c.sel != nil || len(s.screen.History.Lines) > 0 || s.screen.Held {
+	if s.screen.Back > 0 || c.sel != nil || len(s.screen.History.Lines) > 0 {
 		c.arrived(s, cols, modes, lines, u.Dirty)
 	}
 	switch {
@@ -871,7 +867,6 @@ func (c *client) key(ev terminal.Event) error {
 		if ev.Action == terminal.KeyRelease {
 			c.taken = slices.Delete(c.taken, at, at+1)
 		} else if c.mode != nil && c.list == nil {
-			ev.Action = terminal.KeyPress
 			c.claim(ev)
 		}
 		return nil
@@ -959,9 +954,9 @@ func (c *client) chosen(l *listing) {
 	}
 }
 
-// input hands ev to the shown session's program, over a list and in the mode only the
-// release of a key it saw pressed and the focus; a key it reads and a paste take the view
-// back to the live screen
+// input hands ev to the shown session's program, over a list and in the mode the release of
+// a key it saw pressed and the focus alone; a key it reads and a paste take the view back to
+// the live screen
 func (c *client) input(ev terminal.Event) error {
 	if s := c.shown(); s != nil && (c.list == nil && c.mode == nil || ev.Action == terminal.KeyRelease || ev.Type == terminal.EventFocus) {
 		if ev.Type == terminal.EventPaste || ev.Type == terminal.EventKey && ev.Action == terminal.KeyPress && !config.Lone(ev.Key) {

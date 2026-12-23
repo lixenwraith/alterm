@@ -43,8 +43,9 @@ func searches(back bool) func(*client, *session) {
 			if c.enter(s); c.mode == nil {
 				return
 			}
+		} else if t := c.mode.text; t != nil {
+			entered = t.entered
 		}
-		c.unsearch(s)
 		c.mode.text, c.owed = &typing{back: back, entered: entered}, true
 	}
 }
@@ -148,7 +149,7 @@ func (c *client) unsearch(s *session) {
 func (c *client) found(m wire.Message) error {
 	f := m.(*wire.Found)
 	s, md := c.shown(), c.mode
-	if md == nil || md.out == 0 || f.N != md.out || f.Session != s.id {
+	if md == nil || md.out == 0 || f.N != md.out {
 		return nil // ended since
 	}
 	up, anew := view.Since(s.screen.State.Lines, f.Lines)
@@ -158,21 +159,23 @@ func (c *client) found(m wire.Message) error {
 		if later {
 			md.late = f
 		}
-		if s.owes {
-			c.ack(s)
-		}
 		return nil
 	}
-	if md.out, md.late, c.message, c.owed = 0, nil, "", true; !f.Found || line(f.First) < oldest {
+	md.out, md.late, c.message, c.owed = 0, nil, "", true
+	switch gone := f.Found && line(f.First) < oldest; { // history let go of it since
+	case gone && !md.back:
+		c.search(s, c.cursor(s), false)
+		return nil
+	case gone || !f.Found:
 		c.message = reaches[md.back] + c.last.text
 		return nil
 	}
 	match := view.Selection{Start: view.Spot{Line: line(f.First), X: f.First.X}, End: view.Spot{Line: line(f.Last), X: f.Last.X}}
 	first, rows := c.first(s), int64(c.height(s))
 	if match.Start.Line < first || match.End.Line >= first+rows {
-		first = match.Start.Line - rows/2
+		first = match.Start.Line - max(rows-(match.End.Line-match.Start.Line+1), 0)/2
 	}
-	c.afresh(s, max(first, oldest))
+	c.afresh(s, first)
 	c.place(s, match.Start)
 	if c.keepColumn(s); c.sel == nil {
 		c.sel = &selection{anchor: match.Start, extent: match.End, cells: match, some: true, found: true}

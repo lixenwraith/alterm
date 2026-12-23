@@ -102,7 +102,7 @@ func (s *session) plane(u *wire.Update) {
 // under is the link under the pointer and its URI, which is asked for once: none
 // where s holds it no more and while cells are being selected
 func (c *client) under(s *session) (link uint32, uri string) {
-	if !s.linked || c.sel != nil && c.sel.making || c.at[1] >= c.view.H-1 {
+	if !s.linked || c.sel != nil && c.sel.drag || c.at[1] >= c.view.H-1 {
 		return 0, ""
 	}
 	link = s.screen.Link(view.Spot{Line: s.screen.Top() - int64(s.screen.Back) + int64(c.at[1]), X: c.at[0]})

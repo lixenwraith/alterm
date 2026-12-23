@@ -47,12 +47,14 @@ type selection struct {
 	by             view.Unit
 	from           view.Selection // what by takes at anchor, as the lines there told while they were kept
 	short          bool           // by goes on, at anchor or at extent, over lines not kept yet
+	begins         bool           // and at anchor, which extent may leave only then
 	reach          span           // which are asked for
 	cells          view.Selection // what anchor, extent and by select
 	at             [2]int         // the pointer's cell, which a scroll under a drag selects to
 	some           bool           // cells are selected: a drag left the press's cell, or it took a word or a line
 	found          bool           // it is a match, which no motion grows
-	making         bool           // the button is held, or keys grow it
+	drag           bool           // the button that selects is held
+	making         bool           // it is, or keys grow it
 	taking         bool           // its text is being taken, a line after another as they are kept or come
 	next           int64          // the line whose text is taken next
 	taken          []byte         // the text taken so far
@@ -117,10 +119,10 @@ func (c *client) point(s *session, ev terminal.Event) {
 		c.begin(s, ev.MouseX, ev.MouseY)
 	case press && ev.MouseBtn == terminal.MouseBtnMiddle && c.desktop != nil:
 		c.desktop.Paste(terminal.SelectionPrimary)
-	case ev.MouseAction == terminal.MouseActionDrag && c.sel != nil && c.sel.making:
+	case ev.MouseAction == terminal.MouseActionDrag && c.sel != nil && c.sel.drag:
 		c.sel.at = [2]int{ev.MouseX, ev.MouseY}
 		c.extend(s)
-	case ev.MouseAction == terminal.MouseActionRelease && ev.MouseBtn == terminal.MouseBtnLeft && c.sel != nil && c.sel.making:
+	case ev.MouseAction == terminal.MouseActionRelease && ev.MouseBtn == terminal.MouseBtnLeft && c.sel != nil && c.sel.drag:
 		c.made()
 	}
 }
@@ -146,7 +148,7 @@ func (c *client) begin(s *session, x, y int) {
 	p.at, p.spot = now, spot
 	by := units[p.count]
 	c.sel = &selection{anchor: spot, extent: spot, by: by, from: view.Selection{Start: spot, End: spot}, at: [2]int{x, y},
-		some: by != view.ByCell, making: true}
+		some: by != view.ByCell, drag: true, making: true}
 	c.reselect(s)
 }
 
@@ -167,7 +169,7 @@ func (c *client) extend(s *session) {
 // creep scrolls a drag held at the view's top a line back, or one held below
 // it a line forth
 func (c *client) creep() {
-	if s, sel := c.shown(), c.sel; s != nil && sel != nil && sel.making {
+	if s, sel := c.shown(), c.sel; s != nil && sel != nil && sel.drag {
 		if sel.at[1] <= 0 {
 			c.scroll(s, 1)
 		} else {
@@ -180,20 +182,20 @@ func (c *client) creep() {
 // or word goes on over; the mode's cursor is on the pointer's cell while that selects
 func (c *client) reselect(s *session) {
 	sel := c.sel
-	sel.cells, sel.short, c.owed = sel.from, false, true
-	for _, p := range [...]view.Spot{sel.anchor, sel.extent} {
-		takes, lacks, short := s.screen.Unit(p, sel.by)
-		if sel.cells = sel.cells.Join(takes); p == sel.anchor {
-			sel.from = sel.from.Join(takes)
-		}
-		if short = short && lacks != p.Line; short && !sel.short { // its own line gone, it is as it was
+	sel.short, c.owed = false, true
+	takes := func(p view.Spot) view.Selection {
+		cells, lacks, short := s.screen.Unit(p, sel.by)
+		if short && lacks != p.Line && !sel.short { // its own line gone, it takes what it did
 			sel.short = c.wants(s, &sel.reach, p.Line, lacks)
 		}
+		return cells
 	}
-	if !sel.short {
+	sel.from = sel.from.Join(takes(sel.anchor))
+	sel.begins = sel.short
+	if sel.cells = sel.from.Join(takes(sel.extent)); !sel.short {
 		sel.reach = span{}
 	}
-	if c.mode != nil && c.grab == grabAlterm {
+	if c.mode != nil && sel.drag {
 		c.mode.row, c.mode.x, c.mode.col = int(sel.extent.Line-c.first(s)), sel.extent.X, sel.extent.X
 	}
 }
@@ -203,7 +205,7 @@ func (c *client) reselect(s *session) {
 func (c *client) made() {
 	c.edge.Stop()
 	sel, s := c.sel, c.shown()
-	if sel.making, sel.taking, c.owed = false, sel.some, true; !sel.some {
+	if sel.drag, sel.making, sel.taking, c.owed = false, false, sel.some, true; !sel.some {
 		c.sel = nil
 		return
 	}
