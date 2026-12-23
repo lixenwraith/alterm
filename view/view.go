@@ -62,6 +62,15 @@ const lastLine = 1 << 62
 // Top is the line of the screen's top row: the lines sent to history before it
 func (s *Screen) Top() int64 { return int64(min(s.State.Lines, lastLine)) }
 
+// Since is how far a screen's top moved up from one State's Lines to another's, down
+// below 0, and how often its lines were numbered anew between: a core adds 2^32 to
+// Lines each time, so the lines it held then are none of those it holds now
+func Since(from, to uint64) (up, anew int64) {
+	moved := int64(to - from)
+	up = int64(int32(moved))
+	return up, (moved - up) >> 32
+}
+
 // Row is a line's cells and whether its text goes on in the line below: a
 // screen row from line Top on, a line its History holds above it; ok is false
 // for a line neither holds

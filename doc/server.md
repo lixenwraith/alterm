@@ -69,6 +69,21 @@ answers a `History`: a link's URI, a selection with the count it was put at,
 or the colors the program set. A link no longer held, and a kind no `Fetch`
 names, are answered with no bytes.
 
+## Searches
+
+- A search reads the core on a goroutine of its own, one a client, which ends once the
+  client has none. It copies 256 rows at most, and no more than 32,768 cells, under the
+  session's lock, and matches them once it has let that go: between two of its steps the
+  program's writes are fed, input typed and updates made.
+- Forth it goes to the newest line there was as it began, so that a program which writes
+  faster than it reads keeps none going; back, to the oldest held as it comes there.
+- A later search ends the one before at the step it is in, and so does the client leaving.
+  One in a session let go of, its program ended, ends as unanswered: the client is told
+  of that by its `Exited`.
+- What a cell is to a search, and where it lies in a text, is `view.Search`'s alone. That
+  is handed rows and knows of no session, and each rune costs it as much whatever the
+  text: Knuth, Morris and Pratt's automaton, which a wrap or a step's end does not reset.
+
 ## Input
 
 A client's events are sent through terminal's encoders as the modes the program

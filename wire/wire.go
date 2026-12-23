@@ -10,6 +10,9 @@ import (
 	"errors"
 	"math/bits"
 	"slices"
+	"strings"
+	"unicode"
+	"unicode/utf8"
 	"unsafe"
 
 	"github.com/lixenwraith/alterm/core"
@@ -18,10 +21,14 @@ import (
 )
 
 // Version is the protocol's, which a Hello carries: the two ends must agree
-const Version = 4
+const Version = 5
 
-// MaxFrame bounds a frame's type and payload, so no peer can ask for more memory
-const MaxFrame = 16 << 20
+// MaxFrame bounds a frame's type and payload, so no peer can ask for more memory, and
+// MaxText the bytes of the text a Search looks for
+const (
+	MaxFrame = 16 << 20
+	MaxText  = 1 << 10
+)
 
 // Type is a message's kind, the byte after a frame's length
 type Type uint8
@@ -45,6 +52,8 @@ const (
 	TypeError
 	TypeFetch   // to the server
 	TypeFetched // to the client, only in answer to a Fetch
+	TypeSearch  // to the server
+	TypeFound   // to the client, only in answer to a Search
 )
 
 // Errors a frame or a payload is refused with
@@ -191,6 +200,32 @@ type Fetched struct {
 	Data    string
 }
 
+// Spot is a cell of a session's, its row as a core numbers it: X its column, or -1 for
+// before the row's first cell, and from the session's width on for past its last
+type Spot struct{ Row, X int }
+
+// Search asks for the match of Text nearest From: the last that begins before it, Back,
+// else the first that begins after it. From's row is numbered as with Lines sent to
+// history, and N is the client's number for the search. A client has one at most: a later
+// one ends it, and one of no text does that alone, unanswered.
+type Search struct {
+	Session, N uint32
+	Back       bool
+	Lines      uint64
+	From       Spot
+	Text       string
+}
+
+// Found answers the Search N that no later one ended: where Found is set, with the first
+// cell and the last of the match, their rows numbered as with Lines sent to history. Where
+// that numbers the lines anew since the Search, none was looked for to the end.
+type Found struct {
+	Session, N  uint32
+	Found       bool
+	Lines       uint64
+	First, Last Spot
+}
+
 func (*Hello) Type() Type    { return TypeHello }
 func (*Attach) Type() Type   { return TypeAttach }
 func (*Detach) Type() Type   { return TypeDetach }
@@ -219,6 +254,8 @@ func (*Exited) Type() Type   { return TypeExited }
 func (*Error) Type() Type    { return TypeError }
 func (*Fetch) Type() Type    { return TypeFetch }
 func (*Fetched) Type() Type  { return TypeFetched }
+func (*Search) Type() Type   { return TypeSearch }
+func (*Found) Type() Type    { return TypeFound }
 
 // news makes an empty message of each type
 var news = [...]func() Message{
@@ -231,6 +268,7 @@ var news = [...]func() Message{
 	TypeTitle: func() Message { return new(Title) }, TypeSessions: func() Message { return new(Sessions) },
 	TypeExited: func() Message { return new(Exited) }, TypeError: func() Message { return new(Error) },
 	TypeFetch: func() Message { return new(Fetch) }, TypeFetched: func() Message { return new(Fetched) },
+	TypeSearch: func() Message { return new(Search) }, TypeFound: func() Message { return new(Found) },
 }
 
 // Append appends m's frame to dst
@@ -297,6 +335,16 @@ func u16(b []byte, v int) []byte    { return binary.LittleEndian.AppendUint16(b,
 func u32(b []byte, v uint32) []byte { return binary.LittleEndian.AppendUint32(b, v) }
 func i32(b []byte, v int) []byte    { return binary.LittleEndian.AppendUint32(b, uint32(int32(v))) }
 
+func u64(b []byte, v uint64) []byte { return binary.LittleEndian.AppendUint64(b, v) }
+func spot(b []byte, s Spot) []byte  { return i32(i32(b, s.Row), s.X) }
+
+func flag(b []byte, set bool) []byte {
+	if set {
+		return append(b, 1)
+	}
+	return append(b, 0)
+}
+
 func str(b []byte, s string) []byte { return append(u32(b, uint32(len(s))), s...) }
 
 func words(b []byte, w []uint64) []byte {
@@ -353,6 +401,8 @@ func (d *dec) u64() uint64 {
 }
 
 func (d *dec) i32() int    { return int(int32(d.u32())) }
+func (d *dec) flag() bool  { return d.u8() != 0 }
+func (d *dec) spot() Spot  { return Spot{Row: d.i32(), X: d.i32()} }
 func (d *dec) str() string { return string(d.take(int(d.u32()))) }
 
 // words reads n words into dst's storage
@@ -420,11 +470,7 @@ func (m *Input) put(b []byte) []byte {
 	case terminal.EventPaste:
 		b = str(b, ev.Text)
 	case terminal.EventFocus:
-		focused := byte(0)
-		if ev.Focused {
-			focused = 1
-		}
-		b = append(b, focused)
+		b = flag(b, ev.Focused)
 	}
 	return b
 }
@@ -442,7 +488,7 @@ func (m *Input) get(d *dec) {
 	case terminal.EventPaste:
 		ev.Text = d.str()
 	case terminal.EventFocus:
-		ev.Focused = d.u8() != 0
+		ev.Focused = d.flag()
 	default:
 		d.err = ErrPayload
 	}
@@ -477,6 +523,26 @@ func (m *Fetched) get(d *dec) {
 	m.Session, m.Kind, m.N, m.Set, m.Data = d.u32(), d.u8(), d.u32(), d.u32(), d.str()
 }
 
+func (m *Search) put(b []byte) []byte {
+	return str(spot(u64(flag(u32(u32(b, m.Session), m.N), m.Back), m.Lines), m.From), m.Text)
+}
+
+// A Search is refused whose text is longer than MaxText, or no text a line could hold
+func (m *Search) get(d *dec) {
+	m.Session, m.N, m.Back, m.Lines, m.From, m.Text = d.u32(), d.u32(), d.flag(), d.u64(), d.spot(), d.str()
+	if len(m.Text) > MaxText || !utf8.ValidString(m.Text) || strings.ContainsFunc(m.Text, unicode.IsControl) {
+		d.err = ErrPayload
+	}
+}
+
+func (m *Found) put(b []byte) []byte {
+	return spot(spot(u64(flag(u32(u32(b, m.Session), m.N), m.Found), m.Lines), m.First), m.Last)
+}
+
+func (m *Found) get(d *dec) {
+	m.Session, m.N, m.Found, m.Lines, m.First, m.Last = d.u32(), d.u32(), d.flag(), d.u64(), d.spot(), d.spot()
+}
+
 func (m *Sessions) put(b []byte) []byte {
 	b = u16(b, len(m.List))
 	for _, s := range m.List {
@@ -493,7 +559,7 @@ func (m *Sessions) get(d *dec) {
 
 func putState(b []byte, s core.State) []byte {
 	b = i32(i32(i32(i32(i32(b, int(s.Cols)), int(s.Rows)), int(s.CursorX)), int(s.CursorY)), int(s.History))
-	b = u32(u32(binary.LittleEndian.AppendUint64(u32(b, uint32(s.Modes)), s.Lines), s.Titles), s.Bells)
+	b = u32(u32(u64(u32(b, uint32(s.Modes)), s.Lines), s.Titles), s.Bells)
 	return append(u32(u32(b, s.Colors), s.Copies), s.Keys, s.Cursor)
 }
 
@@ -605,7 +671,7 @@ func (m *Update) ApplyExtras(plane []core.Extra) {
 }
 
 func (m *Rows) put(b []byte) []byte {
-	b = binary.LittleEndian.AppendUint64(u16(i32(u32(b, m.Session), m.Row), m.Cols), m.Lines)
+	b = u64(u16(i32(u32(b, m.Session), m.Row), m.Cols), m.Lines)
 	b = words(words(b, m.Wraps), m.Planes)
 	b = append(b, cellBytes(m.Cells)...)
 	for w, word := range m.Planes {

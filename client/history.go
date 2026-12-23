@@ -55,19 +55,10 @@ func (c *client) scroll(s *session, n int) {
 	c.trim(s)
 }
 
-// since is how far a screen's top moved up from one State's Lines to another's, down
-// below 0, and how often its lines were numbered anew between: a core adds 2^32 to
-// Lines each time, so the lines it held then are none of those it holds now
-func since(from, to uint64) (up, anew int64) {
-	moved := int64(to - from)
-	up = int64(int32(moved))
-	return up, (moved - up) >> 32
-}
-
 // leave notes what s's view shows, for seek to find, where the State to come counts lines
 // numbered anew: a width cut them, though it may be the old one again
 func (c *client) leave(s *session, lines uint64) {
-	if _, anew := since(s.screen.State.Lines, lines); anew == 0 {
+	if _, anew := view.Since(s.screen.State.Lines, lines); anew == 0 {
 		return
 	}
 	m, top, back, rows := &s.sought, s.screen.Top(), int64(s.screen.Back), int64(s.screen.State.Rows)
@@ -89,7 +80,7 @@ func (c *client) arrived(s *session, cols int32, modes core.Mode, lines uint64, 
 	st := s.screen.State
 	s.asked, s.past = false, false
 	shown := s == c.shown()
-	up, anew := since(lines, st.Lines)
+	up, anew := view.Since(lines, st.Lines)
 	flipped := (st.Modes^modes)&core.ModeAltScreen != 0
 	if flipped {
 		s.screen.Back = 0
@@ -240,7 +231,7 @@ func (c *client) rows(m wire.Message) error {
 	}
 	s := c.sessions[i]
 	s.asking, c.owed = false, c.owed || i == c.current
-	up, anew := since(s.screen.State.Lines, r.Lines)
+	up, anew := view.Since(s.screen.State.Lines, r.Lines)
 	cols, first, n := int(s.screen.State.Cols), s.screen.Top()+up+int64(r.Row), min(r.N(), -r.Row)
 	if s.past = r.Cols != cols || anew > 0; s.past && s.owes {
 		c.ack(s)

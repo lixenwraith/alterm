@@ -1,0 +1,270 @@
+//go:build linux || freebsd
+
+package server
+
+import (
+	"fmt"
+	"runtime"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+	"weak"
+
+	"github.com/lixenwraith/alterm/config"
+	"github.com/lixenwraith/alterm/core"
+	"github.com/lixenwraith/alterm/wire"
+	"github.com/lixenwraith/terminal"
+)
+
+func isFound(m wire.Message) bool { _, ok := m.(*wire.Found); return ok }
+
+// found is the answer to q, which has its number
+func (c *client) found(q *wire.Search) *wire.Found {
+	c.t.Helper()
+	c.send(q)
+	f := c.until("a search's answer", isFound).(*wire.Found)
+	if f.Session != q.Session || f.N != q.N {
+		c.t.Errorf("the search %d of session %d is answered as %d of session %d", q.N, q.Session, f.N, f.Session)
+	}
+	return f
+}
+
+// A search is answered by the lines its client has, however many came since and however many
+// steps away, and finds none past either end; on the alternate screen it is of that alone,
+// and of lines numbered anew since it says so
+func TestASearchIsOfTheLinesItsClientHas(t *testing.T) {
+	start, programs := fakes(1)
+	path := serve(t, config.Default(), start)
+	a := dial(t, path, true)
+	id := a.attach(0, 20, 5)
+	f, line := <-programs, 0
+	write := func(n int) {
+		var b strings.Builder
+		for range n {
+			line++
+			b.WriteString("line " + strconv.Itoa(line) + "\r\n")
+		}
+		f.write(b.String())
+		a.shows(id, "line "+strconv.Itoa(line))
+	}
+	write(5 * stepRows)
+	st, n := a.states[id], uint32(0) // as the client has them from here on
+	search := func(back bool, row, x int, text string) string {
+		t.Helper()
+		n++
+		f := a.found(&wire.Search{Session: id, N: n, Back: back, Lines: st.Lines, From: wire.Spot{Row: row, X: x}, Text: text})
+		if !f.Found {
+			return "none"
+		}
+		return fmt.Sprintf("line %d, %d to line %d, %d", int(f.Lines)+f.First.Row+1, f.First.X, int(f.Lines)+f.Last.Row+1, f.Last.X)
+	}
+	oldest := -int(st.History)
+	for _, c := range []struct {
+		back   bool
+		row, x int
+		text   string
+		want   string
+	}{
+		{true, 4, 20, "LINE 7", "none"}, {true, 4, 20, "line 7", "line 799, 0 to line 799, 5"}, {true, 4, 20, "E 1280", "none"},
+		{true, 4, 20, "e 1280", "line 1280, 3 to line 1280, 8"}, {true, oldest, 0, "line", "none"}, {true, oldest, 1, "line", "line 1, 0 to line 1, 3"},
+		{false, oldest, -1, "line", "line 1, 0 to line 1, 3"}, {false, oldest, 0, "line", "line 2, 0 to line 2, 3"},
+		{false, oldest - 9, 3, "1000", "line 1000, 5 to line 1000, 8"}, {false, 3, 0, "line", "none"}, {false, 90, 0, "line", "none"},
+	} {
+		if got := search(c.back, c.row, c.x, c.text); got != c.want {
+			t.Errorf("%q, back %v, from row %d, %d: %s, want %s", c.text, c.back, c.row, c.x, got, c.want)
+		}
+	}
+	write(3) // which the client's rows do not count
+	if got := search(true, 3, 0, "line"); got != "line 1279, 0 to line 1279, 3" {
+		t.Errorf("before what was row 3, line 1280: %s, want line 1279", got)
+	}
+	f.write("\x1b[?1049h\x1b[Halone")
+	if in, above := search(true, 9, 0, "alone"), search(true, 9, 0, "line"); in == "none" || above != "none" {
+		t.Errorf("on the alternate screen: what it shows is found on %s, and the main one's text on %s", in, above)
+	}
+	f.write("\x1b[?1049l")
+	a.send(key(id, terminal.KeyRune, 'x'))
+	a.send(&wire.Resize{Session: id, Cols: 30, Rows: 5})
+	if f := a.found(&wire.Search{Session: id, N: 99, Back: true, Lines: st.Lines, From: wire.Spot{Row: 4}, Text: "line"}); f.Found || f.Lines < 1<<32 {
+		t.Errorf("lines numbered anew since: %+v", f)
+	}
+}
+
+// stepped is a core a search reads as a test lets it: each step says it reads, its session
+// held, and waits to go on
+type stepped struct {
+	core.Core
+	reads, goes chan struct{}
+}
+
+func (s *stepped) Rows(dst []core.Cell, y, n int) {
+	if n > 1 { // an update reads a row at a time
+		s.reads <- struct{}{}
+		<-s.goes
+	}
+	s.Core.Rows(dst, y, n)
+}
+
+// goOn lets the step held go, and those after it a millisecond apart until none comes for
+// 50, and counts them
+func (s *stepped) goOn() (steps int) {
+	for s.goes <- struct{}{}; ; s.goes <- struct{}{} {
+		select {
+		case <-s.reads:
+			steps++
+			time.Sleep(time.Millisecond)
+		case <-time.After(50 * time.Millisecond):
+			return steps
+		}
+	}
+}
+
+// held is a server whose session 1, attached by a, holds lines for 40 steps, which a search
+// reads as k lets it: the first of those a asked for is read, and a is owed nothing
+func held(t *testing.T) (a *client, s *server, f *fake, k *stepped) {
+	t.Helper()
+	start, programs := fakes(1)
+	path := serve(t, config.Default(), start, func(made *server) { s = made })
+	a = dial(t, path, true)
+	a.attach(0, 20, 5)
+	f = <-programs
+	f.write(strings.Repeat("a line\r\n", 5000))
+	f.write(strings.Repeat("a line\r\n", 5500) + "the last")
+	a.shows(1, "the last")
+	a.list() // and has its acks taken
+	k = &stepped{reads: make(chan struct{}), goes: make(chan struct{})}
+	ss := s.session(1)
+	ss.mu.Lock()
+	k.Core, ss.core = ss.core, k
+	ss.mu.Unlock()
+	a.ask(1, "none")
+	<-k.reads
+	return a, s, f, k
+}
+
+// ask has the server take the search n, which finds nothing where it has a text
+func (c *client) ask(n uint32, text string) {
+	c.t.Helper()
+	c.send(&wire.Search{Session: 1, N: n, Back: true, Lines: c.states[1].Lines, From: wire.Spot{Row: 4, X: 20}, Text: text})
+	c.send(&wire.Fetch{Session: 9})
+	c.until("a refusal", func(m wire.Message) bool { _, ok := m.(*wire.Error); return ok })
+}
+
+// A client's search ends at the step it is in, unanswered, as it asks for another, for none,
+// or leaves the session; the other goes on alone
+func TestANewerSearchEndsTheOlder(t *testing.T) {
+	const whole = 40
+	for _, c := range []struct {
+		name  string
+		ends  func(a *client)
+		steps int
+		want  []uint32 // the searches answered
+	}{
+		{"another", func(a *client) { a.ask(2, "none"); a.ask(3, "none") }, whole, []uint32{3}},
+		{"of no text", func(a *client) { a.ask(2, "") }, 0, nil},
+		{"a detach", func(a *client) { a.send(&wire.Detach{Session: 1}); time.Sleep(50 * time.Millisecond) }, 0, nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			a, _, _, k := held(t)
+			c.ends(a)
+			steps, answered := k.goOn(), []uint32(nil)
+			for m := a.next(50 * time.Millisecond); m != nil; m = a.next(50 * time.Millisecond) {
+				if f, ok := m.(*wire.Found); ok {
+					answered = append(answered, f.N)
+				}
+			}
+			if steps != c.steps || !slices.Equal(answered, c.want) {
+				t.Errorf("after the step it was in %d are read, and the searches %v answered; want %d, and %v", steps, answered, c.steps, c.want)
+			}
+		})
+	}
+}
+
+// A search outlives neither its session, once that is let go, nor its client: it ends, no
+// goroutine is left of it, and nothing holds the session
+func TestASearchOutlivesNeitherItsSessionNorItsClient(t *testing.T) {
+	for name, ends := range map[string]func(a *client, f *fake){
+		"the session": func(a *client, f *fake) { f.Close() },
+		"the client":  func(a *client, f *fake) { a.nc.Close() },
+	} {
+		t.Run(name, func(t *testing.T) {
+			a, s, f, k := held(t)
+			kept, before := weak.Make(s.session(1)), runtime.NumGoroutine()-1 // with no search
+			ends(a, f)
+			if steps := k.goOn(); steps > 20 {
+				t.Errorf("%d steps are read after the end", steps)
+			}
+			for end := time.Now().Add(5 * time.Second); runtime.NumGoroutine() > before-2; time.Sleep(time.Millisecond) { // the session's two or the client's go
+				if time.Now().After(end) {
+					t.Fatalf("%d goroutines are left of %d, two of which end", runtime.NumGoroutine(), before)
+				}
+			}
+			for end := time.Now().Add(5 * time.Second); s.session(1) == nil && kept.Value() != nil; runtime.GC() {
+				a.next(time.Millisecond) // the session's end, which it is told
+				if time.Now().After(end) {
+					t.Fatal("the session that ended is held")
+				}
+			}
+		})
+	}
+}
+
+// A search of a million lines holds no session: each line its program writes meanwhile is
+// shown before what an update may be held for has passed, all are there after it, and it ends
+func TestASearchOfAMillionLinesHoldsNoSession(t *testing.T) {
+	const lines = 1_000_000
+	start, programs := fakes(1)
+	cfg := config.Default()
+	cfg.History = lines
+	var s *server
+	path := serve(t, cfg, start, func(made *server) { s = made })
+	a, b := dial(t, path, true), dial(t, path, true)
+	id := a.attach(0, 10, 5)
+	f, ss := <-programs, s.session(id)
+	ss.mu.Lock()
+	for some := []byte(strings.Repeat("a line\r\n", 1000)); ss.core.State().Lines < lines; {
+		ss.core.Feed(some)
+	}
+	ss.collect()
+	ss.mu.Unlock()
+	a.shows(id, "a line")
+	b.send(&wire.Search{Session: id, N: 1, Back: true, Lines: a.states[id].Lines, From: wire.Spot{Row: 4}, Text: "none"})
+	ended, wrote, longest := make(chan *wire.Found, 1), 0, time.Duration(0)
+	go func() { ended <- b.next(time.Minute).(*wire.Found) }()
+	for answer := (*wire.Found)(nil); answer == nil; {
+		wrote++
+		began := time.Now()
+		f.write(strconv.Itoa(wrote) + ".\r\n")
+		a.shows(id, strconv.Itoa(wrote)+".")
+		longest = max(longest, time.Since(began))
+		select {
+		case answer = <-ended:
+			if answer.Found {
+				t.Errorf("found at %+v what is in no line", answer.First)
+			}
+		default:
+		}
+	}
+	t.Logf("%d lines written meanwhile, each shown within %v", wrote, longest)
+	if wrote < 20 || longest > syncMax {
+		t.Errorf("%d lines written while it ran, one shown only after %v: want some 20 at least, each within %v", wrote, longest, syncMax)
+	}
+	a.send(&wire.History{Session: id, Row: 4 - wrote, N: wrote})
+	r := a.until("the lines written", func(m wire.Message) bool { _, ok := m.(*wire.Rows); return ok }).(*wire.Rows)
+	for y := range r.N() {
+		if got, want := row(r.Cells[y*r.Cols:(y+1)*r.Cols]), strconv.Itoa(y+1)+"."; got != want {
+			t.Fatalf("line %d written reads %q", y+1, got)
+		}
+	}
+}
+
+// row is the text of a row's cells, its blanks at the end cut
+func row(cells []core.Cell) string {
+	var b strings.Builder
+	for _, c := range cells {
+		b.WriteRune(max(c.Rune, ' '))
+	}
+	return strings.TrimRight(b.String(), " ")
+}
