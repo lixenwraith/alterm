@@ -21,7 +21,7 @@ import (
 )
 
 // Version is the protocol's, which a Hello carries: the two ends must agree
-const Version = 5
+const Version = 6
 
 // MaxFrame bounds a frame's type and payload, so no peer can ask for more memory, and
 // MaxText the bytes of the text a Search looks for
@@ -182,9 +182,15 @@ const (
 	FetchLink      uint8 = iota + 1 // N a link's number; Data its URI, none where the session holds no such link
 	FetchSelection                  // N a selection, as core numbers them; Set the Copies it was put at; Data its text
 	FetchColors                     // Set the State's Colors read; Data Palette's 258 colors, four bytes each
+	FetchClusters                   // N the first wanted, less core.ClusterFirst; Set the State's Clusters; Data their runes
 )
 
-// Fetch asks for one of a session's links, selections or colors, as Kind says
+// MaxClusters bounds a Fetched's clusters in bytes: one holds those from N on that
+// fit, each a byte of its length and then its runes, and a client asks on from there
+const MaxClusters = 32 << 10
+
+// Fetch asks for one of a session's links, selections, colors or clusters, as Kind
+// says
 type Fetch struct {
 	Session uint32
 	Kind    uint8
@@ -560,13 +566,13 @@ func (m *Sessions) get(d *dec) {
 func putState(b []byte, s core.State) []byte {
 	b = i32(i32(i32(i32(i32(b, int(s.Cols)), int(s.Rows)), int(s.CursorX)), int(s.CursorY)), int(s.History))
 	b = u32(u32(u64(u32(b, uint32(s.Modes)), s.Lines), s.Titles), s.Bells)
-	return append(u32(u32(b, s.Colors), s.Copies), s.Keys, s.Cursor)
+	return append(u32(u32(u32(b, s.Colors), s.Copies), s.Clusters), s.Keys, s.Cursor)
 }
 
 func (d *dec) state() core.State {
 	return core.State{Cols: int32(d.i32()), Rows: int32(d.i32()), CursorX: int32(d.i32()), CursorY: int32(d.i32()),
 		History: int32(d.i32()), Modes: core.Mode(d.u32()), Lines: d.u64(), Titles: d.u32(), Bells: d.u32(),
-		Colors: d.u32(), Copies: d.u32(), Keys: d.u8(), Cursor: d.u8()}
+		Colors: d.u32(), Copies: d.u32(), Clusters: d.u32(), Keys: d.u8(), Cursor: d.u8()}
 }
 
 // marked counts the bits set in m

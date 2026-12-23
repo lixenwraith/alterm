@@ -338,7 +338,9 @@ func (c *client) rows(m wire.Message) error {
 	if len(r.Planes) > 0 {
 		extras, s.linked = make([]core.Extra, n*cols), true
 		r.CopyExtras(extras)
-		c.follow()
+		if c.follow(); c.desktop == nil {
+			c.resolve(s, extras)
+		}
 	}
 	for y := range held {
 		at, end := y*cols, (y+1)*cols

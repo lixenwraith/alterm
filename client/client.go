@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/bits"
 	"os"
 	"os/signal"
 	"runtime"
@@ -120,6 +121,11 @@ type session struct {
 	colors   uint32
 	coloring bool
 	colored  time.Time
+
+	// Its clusters, in its screen's Names: whether a Fetch of those made since is
+	// out, and when that went
+	naming bool
+	named  time.Time
 }
 
 // client is a client's state between a message and a frame
@@ -164,7 +170,15 @@ type client struct {
 	// the terminal took it last, 0 for the user's
 	offered [core.Selections]offered
 	offers  bool
-	setBy   [core.Selections]uint32
+
+	// What the terminal has named, by number, for the session whose they are: its
+	// clusters, and nested its links, which sessions number alike; and the plane of
+	// the frame flushed last
+	clusters  []string
+	links     map[uint32]string
+	clustered *session
+	extras    [][]core.Extra
+	setBy     [core.Selections]uint32
 
 	// The pointer: what the window has beside, none nested; whether alterm takes the
 	// pointer, in the window or nested as the settings ask; the cells selected,
@@ -322,6 +336,7 @@ func (c *client) draw() {
 	s := c.shown()
 	for again := true; again; s = c.shown() {
 		if c.term.Waits() || s != nil && (s.colors != s.screen.State.Colors && c.recolor(s) ||
+			int(s.screen.State.Clusters) != len(s.screen.Names) && c.learn(s) ||
 			(s.screen.Back > 0 || c.sel != nil || c.mode != nil) && c.waits(s)) {
 			c.retry.Reset(retryAfter)
 			return
@@ -361,7 +376,15 @@ func (c *client) draw() {
 		c.term.MoveCursor(cursor.X, cursor.Y)
 	}
 	c.term.SetCursorVisible(cursor.Visible)
-	c.term.Flush(c.view.Cells, c.view.W, c.view.H)
+	if s != c.clustered || s != nil && len(s.screen.Names) != len(c.clusters) {
+		c.rename(s)
+	}
+	if s != nil && s.linked {
+		c.extras = c.view.Extras(c.extras, s.planes)
+		c.term.FlushExtras(c.view.Cells, c.extras, c.view.W, c.view.H)
+	} else {
+		c.term.Flush(c.view.Cells, c.view.W, c.view.H)
+	}
 	c.owed = false
 	c.entitle()
 	c.ring()
@@ -617,6 +640,16 @@ func (c *client) update(m wire.Message) error {
 	if len(u.Planes) > 0 || len(s.screen.Extras) > 0 {
 		follows = follows || !s.linked
 		s.plane(u)
+		if c.desktop == nil { // nested, the terminal shows a link once it has its URI
+			cols := int(u.State.Cols)
+			for i, word := range u.Planes {
+				for ; word != 0; word &= word - 1 {
+					if y := i<<6 | bits.TrailingZeros64(word); (y+1)*cols <= len(s.screen.Extras) {
+						c.resolve(s, s.screen.Extras[y*cols:(y+1)*cols])
+					}
+				}
+			}
+		}
 	}
 	rang := s.applied && u.State.Bells != s.screen.State.Bells
 	if n := u.State.Copies; n != s.copies && (!s.applied || !c.cfg.ProgramCopy) {

@@ -246,6 +246,16 @@ A state counts it and a `Fetch` brings it.
   reverses over a background of its own in none of that color: here it keeps it.
 - What is asked of a session the server let go of meanwhile, its program ended, is
   refused, and the strip says nothing of it: only an `Attach`'s refusal is the user's.
+- A cluster is a number in a cell, and the terminal draws it by the runes that number is
+  named (`SetCluster`). As `Clusters` moves past the names a session's screen has, the
+  frame asks for the rest and waits, 50 ms at most; a selection reads them. Sessions
+  number alike, so as another is shown each number is named as it has it, or nothing.
+- A frame of a session that has sent an extra goes with its plane (`FlushExtras`): each
+  row's extras as the view shows the row, history's among them. The terminal draws an
+  underline in its color, in the window too.
+- Nested, a link's URI is asked for as an update or history brings its cells, once, and
+  named to the terminal (`SetLink`), which shows the link itself; as another session is
+  shown its links take the numbers. A window is named none: its links are alterm's.
 
 ## Measured
 
@@ -489,3 +499,21 @@ a key to the screen, ms         0.71      0.68      0.60
 - The tests for the mode are 30 to 300 instructions a frame, which no clock here tells from
   the copy's spread; `bench` tells none of its rows apart either, p ≥ 0.14, and no frame
   allocates. In the mode an update draws no row.
+
+Clusters and the plane, against the build before them on the same terminal and a copy of
+that: instructions a frame of `BenchmarkFrame` under callgrind, 2,200 frames less 200:
+
+```
+                              before      copy      this
+one row                        3,011     3,018     3,080
+every row                     52,685    52,610    52,812
+one row, scrolled back        30,517    30,570    30,608
+one row, a link                5,948     6,018     8,575
+every row, a link            167,456   167,407   170,016
+```
+
+- An update's state is four bytes longer, the clusters' count, and a frame tests whether
+  its session's names and plane are the terminal's: 50 instructions, and 18 more in the
+  test terminal's own.
+- A session that has sent an extra pays 2,600 a frame for its plane's rows and, nested,
+  for the links in the rows an update brings, each asked for once.

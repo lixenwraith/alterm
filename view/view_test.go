@@ -339,6 +339,43 @@ func TestASelectionsTextIsTheTextItHolds(t *testing.T) {
 	}
 }
 
+// A selection reads a cluster as its runes and a double press takes one as a
+// word's
+func TestASelectionReadsAClusterAsItsRunes(t *testing.T) {
+	s := lines(10, 2, nil, "cafe ok")
+	s.Cells[3].Rune, s.Names = core.ClusterFirst, []string{"e\u0301"}
+	if got := Text(s, Select(s, Spot{2, 1}, Spot{2, 1}, ByWord)); got != "cafe\u0301" {
+		t.Errorf("the word a marked e ends reads %q", got)
+	}
+}
+
+// The plane a frame goes with holds each row's extras as the view shows the
+// row, a line of history among them, and none for the strip or a list
+func TestAFramesPlaneIsItsRowsExtras(t *testing.T) {
+	s := lines(4, 2, []string{"old"}, "ab", "cd")
+	s.Extras = make([]core.Extra, 8)
+	s.Extras[5].Link, s.History.Lines[0].Extras = 1, []core.Extra{{Link: 7}, {}, {}, {}}
+	v := new(View)
+	v.Resize(4, 3)
+	links := func() (got [3]uint32) {
+		for y, row := range v.Extras(nil, []uint64{2}) {
+			for _, e := range row {
+				got[y] += e.Link
+			}
+		}
+		return got
+	}
+	if v.Draw(&Frame{Screen: s}); links() != [3]uint32{0, 1, 0} {
+		t.Errorf("the live screen's rows hold the links %v", links())
+	}
+	if s.Back = 1; v.Draw(&Frame{Screen: s}) != (terminal.Cursor{}) || links() != [3]uint32{7, 0, 0} {
+		t.Errorf("scrolled back a line the rows hold the links %v", links())
+	}
+	if v.Draw(&Frame{Screen: s, List: &List{}}); links() != [3]uint32{} {
+		t.Errorf("under a list the rows hold the links %v", links())
+	}
+}
+
 // What a view shows is found again on the rows another width cuts it into, from the row that
 // holds its first rune: at a line's start where it began one, of more than one such place
 // on the nearest, and by its lines of history alone where those of the screen changed

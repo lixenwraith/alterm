@@ -6,6 +6,7 @@ package vt
 
 import (
 	"slices"
+	"unicode/utf8"
 	"unsafe"
 
 	"github.com/lixenwraith/alterm/core"
@@ -49,6 +50,12 @@ type VT struct {
 	lastLink uint32
 	wet      core.Extra // what a cell written now takes: the ink, its color where the pen underlines
 	inked    bool       // wet is not zero
+
+	// The clusters cells name, by number less core.ClusterFirst in the order they
+	// were made, each once, and where a cluster's runes are put together
+	names  []string
+	byName map[string]rune
+	joined [runesMost*utf8.UTFMax + utf8.UTFMax]byte
 
 	cursor
 	saved    [2]cursor // what DECSC keeps, by screen
@@ -559,7 +566,8 @@ func (v *VT) Replies(dst []byte) []byte {
 func (v *VT) State() core.State {
 	return core.State{Cols: int32(v.cols), Rows: int32(v.rows), CursorX: int32(v.x), CursorY: int32(v.y),
 		History: int32(len(v.hist)), Modes: v.modes, Lines: v.lines, Titles: v.titles, Bells: v.bells,
-		Colors: v.colorsN, Copies: v.copies, Keys: v.keys[v.alt][v.depth[v.alt]-1], Cursor: v.shape}
+		Colors: v.colorsN, Copies: v.copies, Clusters: uint32(len(v.names)),
+		Keys: v.keys[v.alt][v.depth[v.alt]-1], Cursor: v.shape}
 }
 
 func (v *VT) Title(dst []byte) []byte { return append(dst, v.title...) }

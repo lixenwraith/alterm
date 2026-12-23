@@ -14,6 +14,7 @@ A core is one terminal's parser and screen, with the lines that scrolled off it:
 - `Rows(dst, y, n)`, `Wraps(dst, y, n)`: cells, and the rows that wrap.
 - `Extras(dst, y, n)`, `Planes(dst, y, n)`: what cells hold beside their twelve
   bytes, and the rows that may hold any; `Link(dst, n)`: link `n`'s URI.
+- `Cluster(dst, n)`: the runes of cluster `n`, a number a cell's rune holds.
 - `Damage(dst)`: the rows changed and the lines scrolled since the last call.
 - `Replies(dst)`: the bytes that answer the program since the last call.
 - `State()`, `Title(dst)`: the size, the cursor, the modes, the counts; the title.
@@ -47,8 +48,23 @@ liblxt's `lxt_cell`, so a core's rows reach a screen unconverted.
   What would break a pair (a rune over either half, an edit that moves or
   erases one half alone, a cut at the alternate screen's edge) erases what it
   leaves of it.
-- A rune of no width (a mark, a joiner, a format character) joins the cell
-  before, which holds one rune and so keeps its own.
+- A rune of no width (a mark, a joiner, a selector, a format character) joins
+  the cell before the cursor, the last column's while it waits to wrap: that
+  cell's rune becomes a cluster's number, `ClusterFirst` (U+10FFFF and one) or
+  more, and `Cluster` gives its runes as UTF-8. With no cell before it, it is
+  dropped.
+  - The rune past ASCII after a joiner (U+200D) goes on in the joiner's cell,
+    and so does a skin tone after any rune past ASCII; a tone after anything
+    else is a rune of two columns.
+  - The emoji selector (U+FE0F) and a tone make a cell of one column a pair,
+    where the row has the column: not in the last one.
+  - A core numbers its clusters in the order it makes them, the same runes
+    once, and never again otherwise: `State.Clusters` counts them, so a caller
+    that has read that many names has them all. It makes `ClusterMost` at most
+    (64,512; the numbers terminal has past those are a client's own) of 32
+    runes at most, and drops the rune that would make one more or one longer.
+  - These are tmux 3.4's joins. It keeps 21 bytes to a cell, loses a cell the
+    selector widens in the last column, and joins no pair of flags' letters.
 
 ## Extras
 
@@ -347,6 +363,24 @@ read 29 % from the binary it copies. Instructions can: none moves by more than
 the 0.8 % of utf8, whose short runs each test DECLRMM's bit. With both margins
 compared where that bit alone is read now, plain took 2.3 % more.
 
+Clusters against the build before them, on the same terminal: instructions a
+pass of each of `BenchmarkFeed`'s workloads under callgrind, five passes less
+one, and a copy of the build before as the control:
+
+```
+                      before      control        after
+plain            131,243,175  130,766,023  130,809,983
+styled           259,900,371  259,897,445  259,878,632
+utf8             574,718,443  574,715,605  575,298,704
+frames-plasma    193,735,508  193,710,966  193,887,348
+frames-scroll     45,976,857   45,934,259   45,851,084
+```
+
+- A run of runes past ASCII tests once whether its core has made a cluster: 0.1
+  % of utf8 and of plasma's frames, and nothing a rune. A rune of no column is
+  joined apart from that path, and a core that has named its clusters allocates
+  for none again.
+
 ## Behind a C ABI
 
 A core in another language exports one function a call, over a handle:
@@ -356,7 +390,8 @@ core_new(cols, rows, history) -> handle       core_free(handle)
 core_feed(handle, bytes, len)                 core_resize(handle, cols, rows)
 core_rows(handle, cells, y, n)                core_wraps(handle, words, y, n)
 core_extras(handle, extras, y, n)             core_planes(handle, words, y, n)
-core_link(handle, n, buf, cap) -> len         core_damage(handle, words) -> scrolled
+core_link(handle, n, buf, cap) -> len         core_cluster(handle, n, buf, cap) -> len
+core_damage(handle, words) -> scrolled
 core_replies(handle, buf, cap) -> len         core_state(handle, state)
 core_title(handle, buf, cap) -> len           core_palette(handle, words)
 core_clipboard(handle, sel, buf, cap, &set) -> len

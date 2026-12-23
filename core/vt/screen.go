@@ -421,13 +421,16 @@ var (
 	widths     [1 << 14]uint8
 )
 
-// width is the columns r takes: 0 for one that joins the cell before, which
-// holds one rune and so keeps its own
+// width is the columns r takes: 0 for one that joins the cell before, a skin
+// tone among them, which takes its own two after no emoji
 func width(r rune) int {
 	switch {
 	case r < 0x7f:
 		return 1
 	case r >= 0x10000:
+		if toned(r) {
+			return 0
+		}
 		return terminal.RuneWidth(r)
 	}
 	widthsOnce.Do(func() {

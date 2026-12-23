@@ -20,6 +20,7 @@ var fetches = [...]func(*client, *session, *wire.Fetched){
 	wire.FetchLink:      (*client).resolved,
 	wire.FetchSelection: (*client).selected,
 	wire.FetchColors:    (*client).recolored,
+	wire.FetchClusters:  (*client).learned,
 }
 
 // fetched takes what the client asked for beside a session's updates
@@ -111,11 +112,7 @@ func (c *client) under(s *session) (link uint32, uri string) {
 	}
 	uri, asked := s.uris[link]
 	if !asked {
-		if s.uris == nil || len(s.uris) == maxURIs {
-			s.uris = make(map[uint32]string)
-		}
-		s.uris[link] = ""
-		c.put(&wire.Fetch{Session: s.id, Kind: wire.FetchLink, N: link})
+		c.askURI(s, link)
 	}
 	if uri == "" {
 		return 0, ""
@@ -138,7 +135,9 @@ func (c *client) showLink(s *session, f *view.Frame) {
 // resolved takes the URI of a link asked for
 func (c *client) resolved(s *session, f *wire.Fetched) {
 	if _, asked := s.uris[f.N]; asked {
-		s.uris[f.N], c.owed = f.Data, true
+		if s.uris[f.N], c.owed = f.Data, true; s == c.clustered {
+			c.link(f.N, f.Data)
+		}
 	}
 }
 
@@ -218,4 +217,104 @@ func (c *client) recolored(s *session, f *wire.Fetched) {
 	if set != 0 {
 		s.screen.Palette = p
 	}
+}
+
+// learn asks for the clusters s's program made since its names were read, and
+// reports whether the frame waits for them, as it does for colors
+func (c *client) learn(s *session) bool {
+	if int(s.screen.State.Clusters) <= len(s.screen.Names) {
+		return false
+	}
+	if !s.naming {
+		s.naming, s.named = true, time.Now()
+		c.put(&wire.Fetch{Session: s.id, Kind: wire.FetchClusters, N: uint32(len(s.screen.Names))})
+	}
+	return time.Since(s.named) < rowsWait
+}
+
+// learned takes the clusters asked for, each a byte of its length and its runes,
+// from the first s has not on; the next frame asks for those that did not fit
+func (c *client) learned(s *session, f *wire.Fetched) {
+	if !s.naming || int(f.N) != len(s.screen.Names) {
+		return // never asked for
+	}
+	s.naming, c.owed = false, true
+	for d := f.Data; len(d) > 0 && len(d) > int(d[0]) && len(s.screen.Names) < core.ClusterMost; d = d[1+int(d[0]):] {
+		s.screen.Names = append(s.screen.Names, d[1:1+int(d[0])])
+	}
+}
+
+// rename has the terminal name its clusters and links as s's are, the session
+// shown: sessions number theirs alike, so what another named otherwise is named
+// again, and what s has not is named nothing
+func (c *client) rename(s *session) {
+	var names []string
+	var uris map[uint32]string
+	if s != nil {
+		names, uris = s.screen.Names, s.uris
+	}
+	if s != c.clustered {
+		for n, uri := range c.links {
+			if uris[n] != uri {
+				c.link(n, "")
+			}
+		}
+		for n, uri := range uris {
+			c.link(n, uri)
+		}
+	}
+	c.clustered = s
+	for k := range max(len(names), len(c.clusters)) {
+		want := ""
+		if k < len(names) {
+			want = names[k]
+		}
+		if k == len(c.clusters) {
+			c.clusters = append(c.clusters, "")
+		}
+		if c.clusters[k] != want {
+			c.clusters[k] = want
+			c.term.SetCluster(core.ClusterFirst+rune(k), want)
+		}
+	}
+	c.clusters = c.clusters[:len(names)]
+}
+
+// link has the terminal name link n uri, "" for nothing, where it names it
+// otherwise: nested alone, as a window's links are alterm's to show
+func (c *client) link(n uint32, uri string) {
+	if c.desktop != nil || c.links[n] == uri {
+		return
+	}
+	if c.links == nil {
+		c.links = make(map[uint32]string)
+	}
+	if c.term.SetLink(n, uri); uri == "" {
+		delete(c.links, n)
+	} else {
+		c.links[n] = uri
+	}
+}
+
+// resolve asks for the URI of each link extras hold that s has not asked for, for
+// the terminal to show nested
+func (c *client) resolve(s *session, extras []core.Extra) {
+	last := uint32(0)
+	for i := range extras {
+		if n := extras[i].Link; n != last {
+			if _, asked := s.uris[n]; n != 0 && !asked {
+				c.askURI(s, n)
+			}
+			last = n
+		}
+	}
+}
+
+// askURI asks for the URI of s's link n, once: it is "" until its answer
+func (c *client) askURI(s *session, n uint32) {
+	if s.uris == nil || len(s.uris) == maxURIs {
+		s.uris = make(map[uint32]string)
+	}
+	s.uris[n] = ""
+	c.put(&wire.Fetch{Session: s.id, Kind: wire.FetchLink, N: n})
 }

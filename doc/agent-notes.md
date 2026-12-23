@@ -82,6 +82,13 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   good, and a fuzz target that runs `Check` on a goroutine and panics after a
   second turns it into a saved input.
 
+- tmux 3.4 joins a rune of no column to the cell before, the rune past ASCII after a
+  joiner and a skin tone after any rune past ASCII, and widens a cell at U+FE0F. Its
+  capture shows the second column of a cell so widened as a space, where it skips a
+  wide rune's own, and it drops the cell where that is a row's last.
+- The suite reads a cell's text by `Cluster`, and a wide cell by its attribute: a
+  cluster's number has no width of its own, and its first rune may be one of a column.
+
 ## The suite's conformance runs
 
 - esctest takes eight seconds: `ESCTEST=<ThomasDickey/esctest2>/esctest/esctest.py go
@@ -201,6 +208,13 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   `alterm-eval/window.py`). Its refs may be a tree not committed: `git stash create`.
 - The client's fuzz target stops counting at some 80 runs while the fuzzer
   minimizes: `-fuzzminimizetime=20x` runs it 570,000 times in its minute.
+- A frame's instructions are counted by building the benchmark before and after
+  (`go test -c`, `GOEXPERIMENT=simd`) and running each under callgrind at two
+  `-test.benchtime=Nx`: the difference over the frames between is a frame's, whatever the
+  set-up cost. The build before needs the test terminal's new calls to build on a newer
+  terminal: add them in a worktree outside the tree.
+- tmux started with `-u` and `terminal-features 'xterm*:hyperlinks:usstyle:RGB'` shows what
+  a nested client hands on: `capture-pane -e` gives a link's OSC 8 and an underline's color.
 
 ## Keys by hand
 

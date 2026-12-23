@@ -91,7 +91,7 @@ func classAt(row []core.Cell, x int) rune {
 	switch r := row[x].Rune; {
 	case r == 0 || unicode.IsSpace(r):
 		return ' '
-	case unicode.IsLetter(r) || unicode.IsDigit(r) || unicode.IsMark(r) || strings.ContainsRune(wordRunes, r):
+	case unicode.IsLetter(r) || unicode.IsDigit(r) || unicode.IsMark(r) || strings.ContainsRune(wordRunes, r), r >= core.ClusterFirst:
 		return 'a'
 	default:
 		return r
@@ -185,7 +185,7 @@ func Text(s *Screen, sel Selection) string {
 	var b []byte
 	for line := sel.Start.Line; line <= sel.End.Line; line++ {
 		row, wraps, _ := s.Row(line)
-		b = sel.Append(b, line, row, wraps)
+		b = sel.Append(b, line, row, wraps, s.Names)
 	}
 	return string(b)
 }
@@ -193,8 +193,8 @@ func Text(s *Screen, sel Selection) string {
 // Append is dst and the text sel holds of a line, its cells and whether it wraps as Row has
 // them: a row that wraps joins the next, a line feed ends every other but sel's last, and
 // the erased cells after a row's last rune are cut; a spacer adds nothing, an erased cell
-// before a rune a space
-func (sel Selection) Append(dst []byte, line int64, row []core.Cell, wraps bool) []byte {
+// before a rune a space, and a cluster its runes, as names has them
+func (sel Selection) Append(dst []byte, line int64, row []core.Cell, wraps bool, names []string) []byte {
 	x0, x1 := 0, len(row)
 	if line == sel.Start.Line {
 		x0 = min(max(sel.Start.X, 0), x1)
@@ -208,6 +208,8 @@ func (sel Selection) Append(dst []byte, line int64, row []core.Cell, wraps bool)
 		case c.Attrs&terminal.AttrSpacer != 0:
 		case c.Rune == 0:
 			dst = append(dst, ' ')
+		case c.Rune >= core.ClusterFirst && int(c.Rune-core.ClusterFirst) < len(names):
+			dst = append(dst, names[c.Rune-core.ClusterFirst]...)
 		default:
 			dst = utf8.AppendRune(dst, c.Rune)
 		}
