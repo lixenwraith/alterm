@@ -20,11 +20,13 @@ on bare metal (lixenwraith/scratch's `alterm-eval/bench.sh`).
 ## A cluster keeps its first rune alone
 
 - Priority: P2, after terminal's cell holds a cluster
-- Affected files: `core/vt/`, `core/coretest/`
+- Affected files: `core/vt/`, `core/coretest/`, `view/`
 
 A cluster takes the cell, or the pair, of its first rune, and its marks are
 dropped: terminal's cell holds one rune. Closes, once it holds a cluster as an
-id past U+10FFFF, with the marks kept and their case in tier 1.
+id past U+10FFFF, with the marks kept and their case in tier 1, and with a cluster
+read as its runes in the two places that read a cell's text: `view.Search`, which
+matches it, and `Selection.Append`, which copies it.
 
 ## A client killed outright leaves its terminal's keys in full
 
@@ -72,6 +74,23 @@ No message says where a new width put a line, so a view scrolled back reads hist
 around where it should be and looks for what it showed, 16,384 rows either way at
 most. Closes with the core answering, for a line numbered before a resize, its
 number after it, and the view placed by that.
+
+## A search takes no regular expression
+
+- Priority: P3
+- Affected files: `view/`, `server/`, `wire/`, `client/`
+
+`view.Search` matches a text rune by rune, back as well as forth, in rows that need not
+hold the whole of a line. Go's `regexp` reads forth alone, a match may be as long as the
+line, and all but a plain literal costs it 2 us a row of 80 columns for the search's
+0.25. Closes with:
+
+- a step that takes whole lines, bounded, and says so where one is longer: a line may be
+  every row of a history
+- back, the matches of a line found forth and the last before the cursor taken
+- a flag in `Search` that says the text is one, and one that does not compile refused by an
+  answer the strip shows, neither by the connection's end
+- a key that types one, bound as the others are
 
 ## The window draws no wide rune
 

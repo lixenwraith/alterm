@@ -893,7 +893,7 @@ func TestTheModeKeepsItsPlaceOnANewWidth(t *testing.T) {
 			if c.mode == nil || c.sel != nil || !s.screen.Held {
 				t.Fatalf("seed %d: the mode is on %v, %+v selected", seed, c.mode != nil, c.sel)
 			}
-			if slices.Equal(d.shown(), before) && d.term.placed == cursor {
+			if at := d.term.placed; slices.Equal(d.shown(), before) && at.X == cursor.X && at.Y == cursor.Y {
 				same++
 			}
 		}
@@ -1188,8 +1188,8 @@ func TestTheModesViewIsAsItWasOnceAHeightIsUndone(t *testing.T) {
 				continue
 			}
 			views++
-			if got := d.shown(); !slices.Equal(got, before) || d.term.placed != cursor {
-				t.Fatalf("seed %d: the view shows %q, the cursor %+v; want %q, %+v", seed, got, d.term.placed, before, cursor)
+			if got, at := d.shown(), d.term.placed; !slices.Equal(got, before) || at.X != cursor.X || at.Y != cursor.Y {
+				t.Fatalf("seed %d: the view shows %q, the cursor %+v; want %q, %+v", seed, got, at, before, cursor)
 			}
 		}
 		if views < 1000 {

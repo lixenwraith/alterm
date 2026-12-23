@@ -882,12 +882,11 @@ func (c *client) key(ev terminal.Event) error {
 	return c.input(ev)
 }
 
-// claim runs the command a key is bound to after the prefix, or alone: with no
-// prefix, with the view scrolled back and the command a scroll, or by its chord
-// in the window. It reports whether the key was the client's: the prefix pressed
-// twice, a chord that scrolls the alternate screen, which has no history, and every
-// other key are the program's, but over the list and in the mode, where none is, and the
-// prefix comes before what else is bound there. A modifier goes with the next.
+// claim runs the command a key is bound to: over the list, after the prefix, in the mode, or
+// alone, with no prefix, with the view scrolled back and the command a scroll, or by its
+// chord in the window. It reports whether the key was the client's: every key is over the
+// list and in the mode, and else none unbound, nor the prefix pressed twice, nor a chord
+// that scrolls the alternate screen, which has no history. A modifier goes with the next.
 func (c *client) claim(ev terminal.Event) bool {
 	if config.Lone(ev.Key) {
 		return c.list != nil || c.mode != nil

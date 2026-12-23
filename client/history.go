@@ -112,11 +112,10 @@ func (c *client) leave(s *session, lines uint64) {
 }
 
 // arrived follows an update of s, which had cols, modes and lines before it: scrolled
-// back the view holds its first line, never past the oldest held, or on a new width stands
-// about where that lies, for seek to find; the alternate screen takes the view live and
-// drops the selection, as a change to a line it spans, that line leaving history and the
-// lines numbered anew do. In the mode the view keeps the lines it shows but of the last two,
-// after which it shows what there is.
+// back, or in the mode, the view holds its first line, never past the oldest held, or stands
+// about where a new width put that, for seek to find; the alternate screen takes it live.
+// That, the lines numbered anew, and but in the mode a line it spans changed or let go of,
+// drop the selection.
 func (c *client) arrived(s *session, cols int32, modes core.Mode, lines uint64, dirty []uint64) {
 	st := s.screen.State
 	s.asked, s.past = false, false

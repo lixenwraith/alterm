@@ -63,6 +63,11 @@ lays out its frames and `config` reads its settings.
   Dvorak layout as `ctrl_b`.
 - A key typed before the answer arrives in legacy form, so a chord matches
   both: `KeyCtrlC` is `c` with Ctrl.
+- Where a key is pressed is a place (`config.Place`): after the prefix, alone in the
+  window, over the list, over a search's text, in the mode that selects. Each command
+  says at which its keys count, and a key two commands name is refused for one place
+  alone, so vi's letters stand beside a prefix's. No key is written in code: one with no
+  binding at its place does nothing, or is the program's.
 - Each key the client takes, however many are down, keeps its repeats and its
   release from the program; a press the program saw is always released to it.
 - A modifier or a lock alone goes to the program, drops no prefix, leaves a
@@ -109,8 +114,8 @@ lays out its frames and `config` reads its settings.
 
 - A window reports the pointer always, as a terminal does nested where
   `pointer = "alterm"`. The program shown takes it on the live screen where its
-  modes ask and `pointer_modifier` is not held; a press's drags and release go where
-  it went.
+  modes ask and `pointer_modifier` is not held, and in the mode that selects by keys
+  never; a press's drags and release go where it went.
 - A selection is cells of a session's lines, numbered from the first ever sent
   to history, so it holds its place as lines arrive. A change to a line it
   spans, the alternate screen or another session shown drops it.
@@ -124,6 +129,40 @@ lays out its frames and `config` reads its settings.
 - `Desktop` is what a window has beside its terminal, which the window's terminal
   carries for the client to find: a paste from a selection, the size of its text and
   full screen. Nested there is none: the outer terminal pastes and zooms.
+
+## The mode that selects by keys
+
+- It is one client's over the session it shows, left by its commands, as another session is
+  shown or its own ends, and by a paste. Its cursor is a cell of the view and the
+  terminal's own is placed there, so no cell changes for it: a steady block, or on a cell
+  that is selected a line under it, as a block there shows the cell as one that is not.
+- The view holds its lines (`view.Screen.Held`): those it shows of the screen are kept as
+  they were beside history's, and an update is applied and acknowledged with a frame that
+  changes the strip alone. A view that went on with its program would move the text under a
+  cursor on its way to it. A line out of view is let go of and read again as it is then,
+  but one that a selection of 4,096 lines or fewer spans, which is copied as it was shown.
+- A motion (`view.Motion`) is a function over the rows kept that says which row it lacks
+  where a line or a run of blanks goes on past them. The client asks for that row and more,
+  the more the further off, and the motion is done as they come: 16,384 rows off at most,
+  and after 50 ms as far as those there tell. A page each way is kept for the next motion,
+  so few of them ask.
+- A key pressed as a motion, a copy or a search is under way waits for it, 1,024 at most:
+  keys typed ahead do what each would have had the one before been waited for. A search may
+  be long, so the key that drops and the one that leaves end it at once.
+- What is selected is the pointer's selection, its cells, its text and its copy the same
+  code, its far end the mode's cursor. The line or word it begins with is whole before the
+  cursor goes on from there.
+- A text is taken a line after another as they come, 4,096 rows an answer, and no more of
+  them kept as cells than the view wants. One past 16 MiB, more than any terminal or window
+  takes, is left there, and the strip says it was not copied.
+- On a new size the view begins with the text it did, found as a view scrolled back finds
+  it, or above it where there are not as many lines under it, and its cursor stays as many
+  rows from it: the size undone, both are where they were.
+- A search's answer (`Found`) is by its number, and one ended since is dropped. On a line of
+  an update still to come it waits for that; on a line history let go of since it is none
+  back, and forth is asked for again from the cursor; of lines numbered anew, it is asked
+  for again as the update that says so comes. The view reads its lines anew for a match,
+  which is of the lines as they are.
 
 ## The size of the window's text, and full screen
 

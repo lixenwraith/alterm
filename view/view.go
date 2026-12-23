@@ -364,6 +364,9 @@ func (v *View) finish(f *Frame) terminal.Cursor {
 		return terminal.Cursor{X: v.typed, Y: rows, Shape: terminal.CursorBlock, Visible: v.typed < v.W}
 	case m != nil:
 		x, y, shape = m.X, m.Row, terminal.CursorBlock
+		if at := (Spot{v.first + int64(y), x}); v.selected && !at.before(v.sel.Start) && !v.sel.End.before(at) {
+			shape = terminal.CursorUnderline // a block would show a reversed cell as any other
+		}
 	}
 	return terminal.Cursor{X: x, Y: y, Shape: shape,
 		Visible: x >= 0 && y >= 0 && x < min(v.cols, v.W) && y < min(v.rows, rows)}

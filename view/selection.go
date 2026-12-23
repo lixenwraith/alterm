@@ -158,6 +158,9 @@ func (s *Screen) Find(t *Shown, lo, at int64) (line int64, ok bool) {
 	}
 	near := starts[min(max(at-lo, 0), int64(len(starts)-1))] - above
 	for _, runes := range [...][]byte{t.runes, t.runes[:t.kept]} {
+		if len(runes) == 1 && len(t.runes) > 1 {
+			break // it showed no line of history, and a line feed alone is anywhere
+		}
 		runes = runes[1-above:]
 		before, after := bytes.LastIndex(have[:min(near+len(runes)-1, len(have))], runes), bytes.Index(have[near:], runes)
 		if after >= 0 {

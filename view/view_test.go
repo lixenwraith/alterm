@@ -358,6 +358,7 @@ func TestWhatAViewShowsIsFoundOnTheRowsAWidthCuts(t *testing.T) {
 		{"the nearest below, on the screen", 6, 1, 41, 31, 28},
 		{"a blank line", 1, 1, 29, 21, 21},
 		{"a line there twice, by the screen's, but for its last blank row", 7, 3, 21, 29, 22},
+		{"the screen's own rows, none of them history's", 8, 2, 21, 30, -1},
 		{"a line not held", -3, 2, 20, -1, -1},
 	} {
 		for s, on := range map[*Screen]int64{now: c.on, changed: c.further} {
@@ -556,24 +557,36 @@ func TestAReversedScreenIsDrawnAsXtermDrawsIt(t *testing.T) {
 }
 
 // The mode's cursor is the terminal's, a block that is shown though the program hides its
-// own; as a text is typed it stands on the strip behind that, where there is room
+// own, and a line under a cell selected, which a block would show as one that is not; as a
+// text is typed it stands on the strip behind that, where there is room
 func TestTheModesCursor(t *testing.T) {
 	s := screen(30, "abc", "", "")
-	s.State.CursorX, s.State.Modes = 9, 0
-	block := terminal.Cursor{X: 2, Y: 1, Shape: terminal.CursorBlock, Visible: true}
+	s.State.CursorX, s.State.Modes, s.State.Lines, s.Held = 9, 0, 40, true
+	at := func(x, y int, shape terminal.CursorShape) terminal.Cursor {
+		return terminal.Cursor{X: x, Y: y, Shape: shape, Visible: true}
+	}
+	from := func(y0, x0, y1, x1 int) *Selection {
+		return &Selection{Spot{40 + int64(y0), x0}, Spot{40 + int64(y1), x1}}
+	}
+	mode := Mode{Row: 1, X: 2, Line: 7, Lines: 9}
 	for _, c := range []struct {
 		what string
 		w    int
 		mode Mode
+		sel  *Selection
 		want terminal.Cursor
 	}{
-		{"over the lines", 30, Mode{Row: 1, X: 2, Line: 7, Lines: 9}, block},
-		{"typing", 30, Mode{Asks: "back", Text: "中a", Lines: 9}, terminal.Cursor{X: 10, Y: 3, Shape: terminal.CursorBlock, Visible: true}},
-		{"typing in a narrow window", 4, Mode{Asks: "back", Text: "a", Lines: 9}, terminal.Cursor{}},
+		{"over the lines", 30, mode, nil, at(2, 1, terminal.CursorBlock)},
+		{"over the one cell selected", 30, mode, from(1, 2, 1, 2), at(2, 1, terminal.CursorUnderline)},
+		{"at the end of what is selected", 30, mode, from(0, 5, 1, 2), at(2, 1, terminal.CursorUnderline)},
+		{"at its start", 30, mode, from(1, 2, 2, 0), at(2, 1, terminal.CursorUnderline)},
+		{"beside it", 30, mode, from(1, 3, 2, 0), at(2, 1, terminal.CursorBlock)},
+		{"typing", 30, Mode{Asks: "back", Text: "中a", Lines: 9}, nil, at(10, 3, terminal.CursorBlock)},
+		{"typing in a narrow window", 4, Mode{Asks: "back", Text: "a", Lines: 9}, nil, terminal.Cursor{}},
 	} {
 		var v View
 		v.Resize(c.w, 4)
-		got := v.Draw(&Frame{Screen: s, Mode: &c.mode})
+		got := v.Draw(&Frame{Screen: s, Mode: &c.mode, Selected: c.sel})
 		if !c.want.Visible {
 			got = terminal.Cursor{Visible: got.Visible && got.X < c.w}
 		}

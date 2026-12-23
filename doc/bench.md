@@ -21,6 +21,10 @@ The rows:
 - `alterm`: its server (`-server`) and a client nested on the screen as `alterm
   new` runs it, with no settings read, the session running the program.
 - `control`: `alterm` again, the A/A control.
+- `search`: `alterm` with a second client on the client's core, which has every line of the
+  session searched for a text none holds, again as each answer comes. It takes one update
+  and acknowledges none, so it costs the server its searches alone. It never idles, and
+  `idle` leaves it out.
 - `tmux`: its server with the program in a session of the screen's size, and its
   client nested on the screen; `history-limit 10000`, as alterm keeps, and `RGB`
   in `terminal-features`, so it sends colors as alterm does. Left out where no
@@ -72,7 +76,8 @@ bare metal.
 - The screen takes every byte at once and draws nothing: a real terminal's own
   parsing and drawing come on top, and a slow one holds alterm's frames back,
   where terminal paces them.
-- The window is not measured, nor more than one client or session.
+- The window is not measured, nor more than one client that draws, nor one session's
+  load on another.
 
 ## Measured
 

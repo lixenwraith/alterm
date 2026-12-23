@@ -172,6 +172,16 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   a selection's row, and had it back in a function of its own.
 - A bound of time is tested in a `testing/synctest` bubble over a client the test
   drives itself, `handle` then `draw`; one over a socket never idles there.
+- An answer to a `History` may lack its first rows while the client's state still counts
+  them: a full history let go of them and the update that says so is behind the answer.
+  Taken as all there is, it left a blank row in a held view and ended a motion short
+  (`session.coming`).
+- A property of what the client shows is held against a model with every line of the core
+  (`driven.whole`), in small and full histories, of lines that wrap over pages and of
+  blank ones, on heights and widths undone. A line's number there is `State.Lines` whole,
+  2^32 more each time the lines are numbered anew.
+- The test terminal keeps each frame, so a test that steps for ever takes the machine's
+  memory before its time is up: run a new one under `ulimit -v`.
 - xdotool ends on an X error, its keys still down, where a key it types closes the
   window, and the server repeats them into the next one: end a session by `alterm
   kill`. Alacritty started with `-T` takes no title of its program's.
@@ -179,9 +189,10 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   `(~pid << 3) | 2` gives a process's CPU in ns, where `/proc`'s ticks show none.
   Go's runtime wakes some 60 times in the 14 s after any one frame, so a blink is
   set against a plain character printed in its place.
-- After a change to `client/history.go` the two properties of views run 300,000 seeds
-  more each, from an overlay of the test file, three parts at once in two minutes:
-  faults came there at one seed in 100,000 and at none of the suite's own. A harness
+- After a change to `client/history.go` the two properties of views, and those of the
+  mode's, run 300,000 seeds more each, from an overlay of the test files, three parts at
+  once in two minutes: faults came there at one seed in 100,000 and at none of the
+  suite's own. A harness
   that plays the server sends `Wraps` as it does: without them nothing is found on a
   new width, and the fault reads as the client's.
 - What a window shows is read from outside, on Xvfb and on a desktop alike: a key by
@@ -207,6 +218,8 @@ techniques, a bullet each. Delete a note the code has since made impossible.
 - `xdotool type` presses no Return for a line's end: `xdotool key Return`.
 - What shows for 100 ms, as a `flash` does, is caught by reading one pixel each half
   millisecond (`XGetImage`) and keeping the frame it first changed in.
+- Alacritty keeps Ctrl+Shift+Space for a mode of its own, so nested in it a chord bound to
+  that is never read.
 - The window on Windows is tried under Wine, set up as terminal's notes have it: a
   scratch test over `openWindow`, built by `GOOS=windows go test -c -overlay`, prints
   what xdotool's keys bring under openbox. `Browsers`, a value of the registry's
