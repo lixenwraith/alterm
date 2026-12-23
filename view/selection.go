@@ -37,61 +37,45 @@ type Selection struct{ Start, End Spot }
 // above them, a word or a line taken whole and a wide rune with its spacer, and
 // no line past the screen's last
 func Select(s *Screen, a, b Spot, by Unit) Selection {
-	if b.before(a) {
-		a, b = b, a
-	}
-	last, bottom := max(int(s.State.Cols)-1, 0), s.Top()+int64(max(s.State.Rows, 1))-1
-	a.Line, b.Line = min(a.Line, bottom), min(b.Line, bottom)
-	a.X, b.X = min(max(a.X, 0), last), min(max(b.X, 0), last)
-	switch by {
-	case ByWord:
-		a, b = s.word(a, -1), s.word(b, 1)
-	case ByLine:
-		for _, wraps, ok := s.Row(a.Line - 1); ok && wraps; _, wraps, ok = s.Row(a.Line - 1) {
-			a.Line--
-		}
-		for _, wraps, ok := s.Row(b.Line); ok && wraps; _, wraps, ok = s.Row(b.Line) {
-			b.Line++
-		}
-		a.X, b.X = 0, last
-	}
-	if row, _, ok := s.Row(a.Line); ok && a.X > 0 && a.X < len(row) && row[a.X].Attrs&terminal.AttrSpacer != 0 {
-		a.X--
-	}
-	if row, _, ok := s.Row(b.Line); ok && b.X+1 < len(row) && row[b.X].Attrs&terminal.AttrWide != 0 {
-		b.X++
-	}
-	return Selection{a, b}
+	from, _, _ := s.Unit(a, by)
+	to, _, _ := s.Unit(b, by)
+	return from.Join(to)
 }
 
-// word is the end of the run of cells of p's class that p is in, the way step
-// goes: back to its first cell, or on to its last, through the rows that wrap
-func (s *Screen) word(p Spot, step int) Spot {
-	row, _, ok := s.Row(p.Line)
-	if !ok || p.X >= len(row) {
-		return p
+// Join is the selection that holds the cells of both and those between
+func (a Selection) Join(b Selection) Selection {
+	if b.Start.before(a.Start) {
+		a.Start = b.Start
 	}
-	want := classAt(row, p.X)
-	for {
-		next := Spot{p.Line, p.X + step}
-		if next.X < 0 || next.X >= len(row) {
-			line := p.Line + int64(step)
-			if _, wraps, ok := s.Row(min(p.Line, line)); !ok || !wraps {
-				return p
-			}
-			if row, _, ok = s.Row(line); !ok || len(row) == 0 {
-				return p
-			}
-			next = Spot{line, 0}
-			if step < 0 {
-				next.X = len(row) - 1
-			}
-		}
-		if classAt(row, next.X) != want {
-			return p
-		}
-		p = next
+	if a.End.before(b.End) {
+		a.End = b.End
 	}
+	return a
+}
+
+// Unit is what by takes at p, as far as the lines s holds tell: short where it goes on in
+// the line lacks, which the session has and s does not hold
+func (s *Screen) Unit(p Spot, by Unit) (sel Selection, lacks int64, short bool) {
+	last, bottom := max(int(s.State.Cols)-1, 0), s.Top()+int64(max(s.State.Rows, 1))-1
+	p.Line, p.X = min(p.Line, bottom), min(max(p.X, 0), last)
+	start, end := s.walk(p), s.walk(p)
+	switch by {
+	case ByWord:
+		start.run(-1)
+		end.run(1)
+	case ByLine:
+		start.at, start.lacks, start.short = LineStart(s, p)
+		end.at, end.lacks, end.short = LineEnd(s, p)
+		start.at.X, end.at.X = 0, last
+	}
+	sel.Start, sel.End = start.at, end.at
+	if row, _, ok := s.Row(sel.End.Line); ok && sel.End.X+1 < len(row) && row[sel.End.X].Attrs&terminal.AttrWide != 0 {
+		sel.End.X++
+	}
+	if start.short {
+		return sel, start.lacks, true
+	}
+	return sel, end.lacks, end.short
 }
 
 // wordRunes are the runes beside letters and digits a word is made of, as
@@ -193,36 +177,40 @@ func (s *Screen) Find(t *Shown, lo, at int64) (line int64, ok bool) {
 	return line, ok
 }
 
-// Text is the text sel holds on s's lines and those kept above them: a row that
-// wraps joins the next, a line feed ends every other row but the last, and the
-// erased cells after a row's last rune are cut; a spacer adds nothing, an
-// erased cell before a rune a space
+// Text is the text sel holds on s's lines and those kept above them, each as Append has it
 func Text(s *Screen, sel Selection) string {
-	var b strings.Builder
+	var b []byte
 	for line := sel.Start.Line; line <= sel.End.Line; line++ {
-		row, wraps, ok := s.Row(line)
-		x0, x1 := 0, len(row)-1
-		if line == sel.Start.Line {
-			x0 = max(sel.Start.X, 0)
-		}
-		if line == sel.End.Line {
-			x1 = min(sel.End.X, x1)
-		}
-		for ok && x1 >= x0 && row[x1].Rune == 0 {
-			x1--
-		}
-		for x := x0; ok && x <= x1; x++ {
-			switch c := row[x]; {
-			case c.Attrs&terminal.AttrSpacer != 0:
-			case c.Rune == 0:
-				b.WriteByte(' ')
-			default:
-				b.WriteRune(c.Rune)
-			}
-		}
-		if line < sel.End.Line && !wraps {
-			b.WriteByte('\n')
+		row, wraps, _ := s.Row(line)
+		b = sel.Append(b, line, row, wraps)
+	}
+	return string(b)
+}
+
+// Append is dst and the text sel holds of a line, its cells and whether it wraps as Row has
+// them: a row that wraps joins the next, a line feed ends every other but sel's last, and
+// the erased cells after a row's last rune are cut; a spacer adds nothing, an erased cell
+// before a rune a space
+func (sel Selection) Append(dst []byte, line int64, row []core.Cell, wraps bool) []byte {
+	x0, x1 := 0, len(row)
+	if line == sel.Start.Line {
+		x0 = min(max(sel.Start.X, 0), x1)
+	}
+	if line == sel.End.Line {
+		x1 = min(sel.End.X+1, x1)
+	}
+	row = row[x0:max(x0, x1)]
+	for _, c := range row[:written(row)] {
+		switch {
+		case c.Attrs&terminal.AttrSpacer != 0:
+		case c.Rune == 0:
+			dst = append(dst, ' ')
+		default:
+			dst = utf8.AppendRune(dst, c.Rune)
 		}
 	}
-	return b.String()
+	if line < sel.End.Line && !wraps {
+		dst = append(dst, '\n')
+	}
+	return dst
 }

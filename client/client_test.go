@@ -1770,6 +1770,8 @@ func (d *driven) settle(r *rand.Rand) {
 				d.took()
 			case *wire.History:
 				d.send(d.answer(m))
+			case *wire.Search:
+				d.search(m)
 			}
 			return true
 		},
@@ -2652,10 +2654,10 @@ func TestACopyNoTerminalIsSentSaysSo(t *testing.T) {
 	}
 	c := newClient(term, io.Discard, config.Default())
 	most := strings.Repeat("a", 512<<10)
-	if c.clip(most); c.message != "" {
+	if c.clip(&selection{text: most}); c.message != "" {
 		t.Errorf("a copy of %d bytes: the strip says %q", len(most), c.message)
 	}
-	if c.clip(most + "b"); c.message != notCopied || !c.owed {
+	if c.clip(&selection{text: most + "b"}); c.message != notCopied || !c.owed {
 		t.Errorf("a copy of %d bytes: the strip says %q", len(most)+1, c.message)
 	}
 	term.Fini()

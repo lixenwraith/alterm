@@ -80,41 +80,113 @@ const (
 	CommandZoomOut                     // and smaller
 	CommandZoomReset                   // back to the size it opened at
 	CommandFullscreen                  // the window to full screen, or back
-	Commands                           // how many there are
+	CommandSelect                      // enter the mode that selects by keys, or leave it
+	CommandSearchBack                  // type a text to search back for, in the mode
+	CommandSearchForth                 // or forth
+	CommandSearchTake                  // search for the text typed, over it alone
+	CommandSearchLeave                 // leave it, over it alone
+	CommandSearchErase                 // erase its last character, over it alone
+
+	CommandLeft         // the mode's cursor back a cell; from here on, the mode's alone
+	CommandRight        // and forth
+	CommandWordForth    // to the next word
+	CommandWordBack     // to the one before
+	CommandWordEnd      // to a word's end
+	CommandLineStart    // to its line's start
+	CommandLineFirst    // to its first letter
+	CommandLineEnd      // to its end
+	CommandHalfPageUp   // back half a page
+	CommandHalfPageDown // and forth
+	CommandViewTop      // to the view's first line
+	CommandViewMiddle   // to its middle one
+	CommandViewBottom   // to its last
+	CommandSelectCells  // begin a selection by cells, or drop one
+	CommandSelectLines  // by lines
+	CommandSearchNext   // the next match the way the search went
+	CommandSearchPrev   // or the other way
+	CommandDrop         // drop the selection, or the match shown; with neither, leave the mode
+	CommandLeave        // leave the mode
+	Commands            // how many there are
 )
 
-// commands are each command's name in the settings file, its default keys after
-// the prefix and its default chords in the window, those other terminals bind, a
-// space from one to the next
-var commands = [Commands]struct{ name, keys, chords string }{
-	CommandNew:          {"new", "c", "ctrl_shift_t"},
-	CommandNext:         {"next", "n", "ctrl_tab"},
-	CommandPrev:         {"prev", "p", "ctrl_shift_tab"},
-	CommandDetach:       {"detach", "d", "ctrl_shift_w"},
-	CommandKill:         {"kill", "&", ""},
-	CommandList:         {"list", "s", ""},
-	CommandListChoose:   {"list_choose", "enter", ""},
-	CommandListLeave:    {"list_leave", "escape", ""},
-	CommandPageUp:       {"page_up", "page_up", "shift_page_up"},
-	CommandPageDown:     {"page_down", "page_down", "shift_page_down"},
-	CommandLineUp:       {"line_up", "up", "ctrl_shift_up"},
-	CommandLineDown:     {"line_down", "down", "ctrl_shift_down"},
-	CommandTop:          {"top", "home", "shift_home"},
-	CommandLive:         {"live", "end", "shift_end"},
-	CommandCopy:         {"copy", "y", "ctrl_shift_c"},
-	CommandPaste:        {"paste", "]", "ctrl_shift_v"},
-	CommandPastePrimary: {"paste_primary", "}", "shift_insert"},
-	CommandZoomIn:       {"zoom_in", "=", "ctrl_= ctrl_+"},
-	CommandZoomOut:      {"zoom_out", "-", "ctrl_-"},
-	CommandZoomReset:    {"zoom_reset", "0", "ctrl_0"},
-	CommandFullscreen:   {"fullscreen", "f", ""},
+// Place is where a key is pressed, a bit each: in each a key is one command's
+type Place uint8
+
+const (
+	AfterPrefix Place = 1 << iota // after the prefix, or with none set alone
+	InWindow                      // alone, in the window
+	OverList                      // over the list of sessions
+	OverText                      // over a search's text as it is typed
+	InMode                        // in the mode that selects by keys
+
+	pressed = AfterPrefix | InWindow
+)
+
+var places = [...]Place{AfterPrefix, InWindow, OverList, OverText, InMode}
+
+// tables are the settings file's tables of keys and where those of each are pressed
+var tables = [...]struct {
+	name string
+	at   Place
+}{{"bindings", AfterPrefix | OverList | OverText}, {"chords", InWindow | OverList | OverText}, {"select", InMode}}
+
+// commands are each command's name in the settings file, where its keys are pressed, and
+// its default ones in each table, a space from one to the next: in the window those other
+// terminals bind, in the mode vi's, beside any that does the same and is no letter
+var commands = [Commands]struct {
+	name                 string
+	at                   Place
+	keys, chords, inMode string
+}{
+	CommandNew:          {"new", pressed, "c", "ctrl_shift_t", ""},
+	CommandNext:         {"next", pressed, "n", "ctrl_tab", ""},
+	CommandPrev:         {"prev", pressed, "p", "ctrl_shift_tab", ""},
+	CommandDetach:       {"detach", pressed, "d", "ctrl_shift_w", ""},
+	CommandKill:         {"kill", pressed, "&", "", ""},
+	CommandList:         {"list", pressed | OverList, "s", "", ""},
+	CommandListChoose:   {"list_choose", OverList, "enter", "", ""},
+	CommandListLeave:    {"list_leave", OverList, "escape", "", ""},
+	CommandPageUp:       {"page_up", pressed | InMode, "page_up", "shift_page_up", "ctrl_b page_up"},
+	CommandPageDown:     {"page_down", pressed | InMode, "page_down", "shift_page_down", "ctrl_f page_down"},
+	CommandLineUp:       {"line_up", pressed | OverList | InMode, "up", "ctrl_shift_up", "k up"},
+	CommandLineDown:     {"line_down", pressed | OverList | InMode, "down", "ctrl_shift_down", "j down"},
+	CommandTop:          {"top", pressed | InMode, "home", "shift_home", "g ctrl_home"},
+	CommandLive:         {"live", pressed | InMode, "end", "shift_end", "G ctrl_end"},
+	CommandCopy:         {"copy", pressed | InMode, "y", "ctrl_shift_c", "y enter"},
+	CommandPaste:        {"paste", pressed, "]", "ctrl_shift_v", ""},
+	CommandPastePrimary: {"paste_primary", pressed, "}", "shift_insert", ""},
+	CommandZoomIn:       {"zoom_in", pressed, "=", "ctrl_= ctrl_+", ""},
+	CommandZoomOut:      {"zoom_out", pressed, "-", "ctrl_-", ""},
+	CommandZoomReset:    {"zoom_reset", pressed, "0", "ctrl_0", ""},
+	CommandFullscreen:   {"fullscreen", pressed, "f", "", ""},
+	CommandSelect:       {"select", pressed, "[ space", "ctrl_shift_space", ""},
+	CommandSearchBack:   {"search_back", pressed | InMode, "?", "ctrl_shift_f", "?"},
+	CommandSearchForth:  {"search_forth", pressed | InMode, "/", "", "/"},
+	CommandSearchTake:   {"search_take", OverText, "enter", "", ""},
+	CommandSearchLeave:  {"search_leave", OverText, "escape", "", ""},
+	CommandSearchErase:  {"search_erase", OverText, "backspace", "", ""},
+	CommandLeft:         {"left", InMode, "", "", "h left"},
+	CommandRight:        {"right", InMode, "", "", "l right"},
+	CommandWordForth:    {"word_forth", InMode, "", "", "w ctrl_right"},
+	CommandWordBack:     {"word_back", InMode, "", "", "b ctrl_left"},
+	CommandWordEnd:      {"word_end", InMode, "", "", "e"},
+	CommandLineStart:    {"line_start", InMode, "", "", "0 home"},
+	CommandLineFirst:    {"line_first", InMode, "", "", "^ _"},
+	CommandLineEnd:      {"line_end", InMode, "", "", "$ end"},
+	CommandHalfPageUp:   {"half_page_up", InMode, "", "", "ctrl_u"},
+	CommandHalfPageDown: {"half_page_down", InMode, "", "", "ctrl_d"},
+	CommandViewTop:      {"view_top", InMode, "", "", "H"},
+	CommandViewMiddle:   {"view_middle", InMode, "", "", "M"},
+	CommandViewBottom:   {"view_bottom", InMode, "", "", "L"},
+	CommandSelectCells:  {"select_cells", InMode, "", "", "v space"},
+	CommandSelectLines:  {"select_lines", InMode, "", "", "V"},
+	CommandSearchNext:   {"search_next", InMode, "", "", "n f3"},
+	CommandSearchPrev:   {"search_prev", InMode, "", "", "N shift_f3"},
+	CommandDrop:         {"drop", InMode, "", "", "escape"},
+	CommandLeave:        {"leave", InMode, "", "", "q"},
 }
 
 func (c Command) String() string { return commands[c].name }
-
-// Lists reports whether c is a command of the list of sessions alone, whose key
-// no program reads
-func (c Command) Lists() bool { return c == CommandListChoose || c == CommandListLeave }
 
 // MaxHistory bounds the lines of history a session keeps
 const MaxHistory = 1_000_000
@@ -139,6 +211,7 @@ type Config struct {
 	Prefix          Chord             // the key that leads a command; none, the bindings are pressed alone
 	Bindings        Keys              // each command's keys after the prefix
 	Chords          Keys              // each command's keys pressed alone in the window
+	Select          Keys              // each command's keys in the mode that selects, pressed alone
 	Links           Links
 	File            string // the settings file read, its whole path, "" for none
 }
@@ -178,25 +251,32 @@ type Keys [Commands][]Chord
 
 // file is the settings file's keys as it spells them
 type file struct {
-	Frontend        string              `toml:"frontend"`
-	TextSize        int                 `toml:"text_size"`
-	FallbackFonts   []string            `toml:"fallback_fonts"`
-	Pointer         string              `toml:"pointer"`
-	PointerModifier string              `toml:"pointer_modifier"`
-	ZoomModifier    string              `toml:"zoom_modifier"`
-	KeyForm         string              `toml:"key_form"`
-	Shell           string              `toml:"shell"`
-	History         int                 `toml:"history"`
-	ProgramCopy     bool                `toml:"program_copy"`
-	Prefix          string              `toml:"prefix"`
-	Bindings        map[string][]string `toml:"bindings"`
-	Chords          map[string][]string `toml:"chords"`
+	Frontend        string   `toml:"frontend"`
+	TextSize        int      `toml:"text_size"`
+	FallbackFonts   []string `toml:"fallback_fonts"`
+	Pointer         string   `toml:"pointer"`
+	PointerModifier string   `toml:"pointer_modifier"`
+	ZoomModifier    string   `toml:"zoom_modifier"`
+	KeyForm         string   `toml:"key_form"`
+	Shell           string   `toml:"shell"`
+	History         int      `toml:"history"`
+	ProgramCopy     bool     `toml:"program_copy"`
+	Prefix          string   `toml:"prefix"`
+	Bindings        spelled  `toml:"bindings"`
+	Chords          spelled  `toml:"chords"`
+	Select          spelled  `toml:"select"`
 	Links           struct {
 		Modifier string   `toml:"modifier"`
 		Schemes  []string `toml:"schemes"`
 		Opener   []string `toml:"opener"`
 	} `toml:"links"`
 }
+
+// spelled is a table of keys as the settings file has it: each command's by its name
+type spelled map[string][]string
+
+// keys are f's tables of keys, as tables names them
+func (f *file) keys() [len(tables)]*spelled { return [...]*spelled{&f.Bindings, &f.Chords, &f.Select} }
 
 // onWindows is whether this build's defaults are Windows' own
 const onWindows = runtime.GOOS == "windows"
@@ -205,10 +285,14 @@ const onWindows = runtime.GOOS == "windows"
 // there has full screen chords: an X window's manager has its own, and programs read F11.
 func defaults(windows bool) file {
 	f := file{Frontend: frontends[FrontendAuto], TextSize: 24, Pointer: pointers[PointerTerminal], PointerModifier: "shift",
-		ZoomModifier: "ctrl", KeyForm: keyForms[KeysFull], History: 10000, ProgramCopy: true, Prefix: "ctrl_b",
-		Bindings: make(map[string][]string), Chords: make(map[string][]string)}
-	for _, c := range commands {
-		f.Bindings[c.name], f.Chords[c.name] = strings.Fields(c.keys), strings.Fields(c.chords)
+		ZoomModifier: "ctrl", KeyForm: keyForms[KeysFull], History: 10000, ProgramCopy: true, Prefix: "ctrl_b"}
+	for i, keys := range f.keys() {
+		*keys = make(spelled)
+		for _, c := range commands {
+			if c.at&tables[i].at != 0 {
+				(*keys)[c.name] = strings.Fields([...]string{c.keys, c.chords, c.inMode}[i])
+			}
+		}
 	}
 	f.Links.Modifier, f.Links.Schemes, f.Links.Opener = "ctrl", []string{"http", "https"}, []string{"xdg-open"}
 	if windows {
@@ -274,8 +358,8 @@ func (f file) read(data []byte) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
-	for _, name := range [...]string{"bindings", "chords"} { // one key is a list of one
-		keys, _ := tree[name].(map[string]any)
+	for _, t := range tables { // one key is a list of one
+		keys, _ := tree[t.name].(map[string]any)
 		for command, key := range keys {
 			if key, ok := key.(string); ok {
 				keys[command] = []any{key}
@@ -283,27 +367,27 @@ func (f file) read(data []byte) (Config, error) {
 		}
 	}
 	was := f
-	f.Bindings, f.Chords = nil, nil
+	for _, keys := range f.keys() {
+		*keys = nil
+	}
 	if err := toml.Decode(tree, &f); err != nil {
 		return Config{}, err
 	}
 	unknown := toml.Unmapped(tree, &f)
-	for _, t := range [...]struct {
-		name     string
-		was, set map[string][]string
-	}{{"bindings", was.Bindings, f.Bindings}, {"chords", was.Chords, f.Chords}} {
-		for name := range t.set {
-			if _, ok := t.was[name]; !ok {
-				unknown = append(unknown, toml.Key{t.name, name})
+	for i, keys := range was.keys() {
+		set := f.keys()[i]
+		for name := range *set {
+			if _, ok := (*keys)[name]; !ok {
+				unknown = append(unknown, toml.Key{tables[i].name, name})
 			}
 		}
-		maps.Copy(t.was, t.set)
+		maps.Copy(*keys, *set)
+		*set = *keys
 	}
 	if len(unknown) > 0 {
 		slices.SortFunc(unknown, slices.Compare)
 		return Config{}, toml.UnknownKeys(unknown)
 	}
-	f.Bindings, f.Chords = was.Bindings, was.Chords
 	return f.config()
 }
 
@@ -353,34 +437,44 @@ func (f file) config() (Config, error) {
 	if cfg.Prefix, err = ParseChord(f.Prefix); err != nil {
 		refuse("prefix", "%v", err)
 	}
-	for _, t := range [...]struct {
-		name    string
-		spelled map[string][]string
-		keys    *Keys
-		alone   bool
-	}{{"bindings", f.Bindings, &cfg.Bindings, f.Prefix == ""}, {"chords", f.Chords, &cfg.Chords, true}} {
+	type key struct {
+		Chord
+		at Place
+	}
+	owner := make(map[key]Command)
+	for i, keys := range cfg.keys() {
 		for c := range Commands {
-			key := t.name + "." + commands[c].name
-			for _, spelled := range t.spelled[commands[c].name] {
+			name, at := tables[i].name+"."+commands[c].name, commands[c].at&tables[i].at
+			if at&AfterPrefix != 0 && f.Prefix == "" { // pressed alone, as the window's chords are
+				at |= InWindow
+			}
+			for _, spelled := range (*f.keys()[i])[commands[c].name] {
 				k, err := ParseChord(spelled)
 				if err == nil && k == (Chord{}) {
 					continue
 				}
-				of, taken := t.keys.of(k)
-				if !taken && t.keys == &cfg.Chords && f.Prefix == "" { // the bindings are pressed alone too
-					of, taken = cfg.Bindings.of(k)
-				}
+				taken := slices.IndexFunc(places[:], func(p Place) bool {
+					o, ok := owner[key{k, p}]
+					return at&p != 0 && ok && o != c
+				})
 				switch {
 				case err != nil:
-					refuse(key, "%v", err)
-				case k == cfg.Prefix:
-					refuse(key, "%s is the prefix, which pressed twice is sent to the program", k)
-				case t.alone && k.Types() && !c.Lists():
-					refuse(key, "%s types, which a key pressed alone must not", k)
-				case taken && of != c:
-					refuse(key, "%s is %s's key", k, of)
+					refuse(name, "%v", err)
+				case k == cfg.Prefix && at != InMode: // there, pressed twice it is the mode's
+					refuse(name, "%s is the prefix, which pressed twice is sent to the program", k)
+				case at&InWindow != 0 && k.Types():
+					refuse(name, "%s types, which a key pressed alone must not", k)
+				case at&OverText != 0 && k.Types():
+					refuse(name, "%s types, which over a search's text is that text", k)
+				case taken >= 0:
+					refuse(name, "%s is %s's key", k, owner[key{k, places[taken]}])
 				default:
-					t.keys[c] = append(t.keys[c], k)
+					keys[c] = append(keys[c], k)
+					for _, p := range places {
+						if at&p != 0 {
+							owner[key{k, p}] = c
+						}
+					}
 				}
 			}
 		}
@@ -388,17 +482,18 @@ func (f file) config() (Config, error) {
 	return cfg, errors.Join(errs...)
 }
 
-// of is the command c is a key of
-func (k *Keys) of(c Chord) (Command, bool) {
-	at := slices.IndexFunc(k[:], func(keys []Chord) bool { return slices.Contains(keys, c) })
-	return Command(max(at, 0)), at >= 0
+// keys are cfg's keys, as tables names those the settings file has
+func (cfg *Config) keys() [len(tables)]*Keys {
+	return [...]*Keys{&cfg.Bindings, &cfg.Chords, &cfg.Select}
 }
 
-// Command is the command one of whose keys ev presses
-func (k *Keys) Command(ev terminal.Event) (Command, bool) {
+// Command is the command of those whose keys are pressed at the place at that ev is a key of
+func (k *Keys) Command(ev terminal.Event, at Place) (Command, bool) {
 	for _, p := range presses(ev) {
-		if c, bound := k.of(p); bound {
-			return c, true
+		for c := range Commands {
+			if commands[c].at&at != 0 && slices.Contains(k[c], p) {
+				return c, true
+			}
 		}
 	}
 	return 0, false
