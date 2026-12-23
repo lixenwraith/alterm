@@ -229,7 +229,8 @@ func (c *client) waits(s *session) bool {
 		}
 	}
 	if s.screen.Held {
-		if c.hold(s); c.mode.anew && s.sought.reach == 0 {
+		c.hold(s)
+		if c.mode.anew && (s.sought.reach == 0 || !s.coming()) { // its view is found, or is not to be
 			c.mode.anew = false
 			c.search(s, c.cursor(s), c.mode.back)
 		}
