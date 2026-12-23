@@ -661,7 +661,7 @@ var privateModes = [...]struct {
 	{p: 1, bit: core.ModeAppCursor}, {p: 25, bit: core.ModeCursorVisible}, {p: 66, bit: core.ModeAppKeypad},
 	{p: 1000, bit: core.ModeMouseClick}, {p: 1002, bit: core.ModeMouseDrag}, {p: 1003, bit: core.ModeMouseMotion},
 	{p: 1004, bit: core.ModeFocusReports}, {p: 1006, bit: core.ModeMouseSGR}, {p: 2004, bit: core.ModeBracketedPaste},
-	{p: 2026, bit: core.ModeSynchronized},
+	{p: 2026, bit: core.ModeSynchronized}, {p: 5, bit: core.ModeReverseScreen},
 	{p: 6, set: func(v *VT, on bool) { v.origin = on; v.place(0, 0) }, on: func(v *VT) bool { return v.origin }},
 	{p: 7, set: func(v *VT, on bool) { v.nowrap, v.wrapNext = !on, false }, on: func(v *VT) bool { return !v.nowrap }},
 	{p: 45, set: func(v *VT, on bool) { v.rewrap = on }, on: func(v *VT) bool { return v.rewrap }},

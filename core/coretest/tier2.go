@@ -149,8 +149,8 @@ func erasedWhole(how, erase string) kase {
 var tier2Cases = []kase{
 	// Reports
 	{name: "a mode is reported on, off, always so or as one a core does not take", tier: Tier2,
-		in:      "\x1b[?1h\x1b[?1$p\x1b[?25$p\x1b[?7l\x1b[?7$p\x1b[?2026$p\x1b[?1049$p\x1b[?1048$p\x1b[?9$p\x1b[4h\x1b[4$p\x1b[20$p\x1b=\x1b[?66$p\x1b[12$p\x1b[19$p\x1b[8$p",
-		replies: "\x1b[?1;1$y\x1b[?25;1$y\x1b[?7;2$y\x1b[?2026;2$y\x1b[?1049;2$y\x1b[?1048;0$y\x1b[?9;0$y\x1b[4;1$y\x1b[20;2$y\x1b[?66;1$y\x1b[12;3$y\x1b[19;4$y\x1b[8;0$y"},
+		in:      "\x1b[?1h\x1b[?1$p\x1b[?5$p\x1b[?5h\x1b[?5$p\x1b[?25$p\x1b[?7l\x1b[?7$p\x1b[?2026$p\x1b[?1049$p\x1b[?1048$p\x1b[?9$p\x1b[4h\x1b[4$p\x1b[20$p\x1b=\x1b[?66$p\x1b[12$p\x1b[19$p\x1b[8$p",
+		replies: "\x1b[?1;1$y\x1b[?5;2$y\x1b[?5;1$y\x1b[?25;1$y\x1b[?7;2$y\x1b[?2026;2$y\x1b[?1049;2$y\x1b[?1048;0$y\x1b[?9;0$y\x1b[4;1$y\x1b[20;2$y\x1b[?66;1$y\x1b[12;3$y\x1b[19;4$y\x1b[8;0$y"},
 	{name: "a setting is reported: the pen, the margins and the cursor's shape, and one a core does not have", tier: Tier2,
 		in: "\x1b[1;4:3;9;38;5;196;48;2;1;2;3;58;5;7m\x1bP$qm\x1b\\\x1b[0;2;94;101m\x1bP$qm\x1b\\\x1b[m\x1bP$qm\x1b\\" +
 			"\x1b[2;3r\x1bP$qr\x1b\\\x1b[5 q\x1bP$q q\x1b\\\x1bP$qx\x1b\\",

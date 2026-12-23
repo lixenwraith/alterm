@@ -43,6 +43,18 @@ const (
 // pointers are the pointer's takers as the settings file names them
 var pointers = [...]string{PointerTerminal: "terminal", PointerAlterm: "alterm"}
 
+// KeyForm is how the terminal alterm is nested in is asked for its keys: each in full, or
+// by the bytes a legacy terminal sends, a Ctrl chord the control byte any layout sends
+type KeyForm uint8
+
+const (
+	KeysFull KeyForm = iota
+	KeysLegacy
+)
+
+// keyForms are the forms of a key as the settings file names them
+var keyForms = [...]string{KeysFull: "full", KeysLegacy: "legacy"}
+
 // Command is what a client's keys ask of it
 type Command uint8
 
@@ -71,9 +83,10 @@ const (
 	Commands                           // how many there are
 )
 
-// commands are each command's name in the settings file, its default key after
-// the prefix and its default chord in the window, the one other terminals bind
-var commands = [Commands]struct{ name, key, chord string }{
+// commands are each command's name in the settings file, its default keys after
+// the prefix and its default chords in the window, those other terminals bind, a
+// space from one to the next
+var commands = [Commands]struct{ name, keys, chords string }{
 	CommandNew:          {"new", "c", "ctrl_shift_t"},
 	CommandNext:         {"next", "n", "ctrl_tab"},
 	CommandPrev:         {"prev", "p", "ctrl_shift_tab"},
@@ -91,7 +104,7 @@ var commands = [Commands]struct{ name, key, chord string }{
 	CommandCopy:         {"copy", "y", "ctrl_shift_c"},
 	CommandPaste:        {"paste", "]", "ctrl_shift_v"},
 	CommandPastePrimary: {"paste_primary", "}", "shift_insert"},
-	CommandZoomIn:       {"zoom_in", "=", "ctrl_="},
+	CommandZoomIn:       {"zoom_in", "=", "ctrl_= ctrl_+"},
 	CommandZoomOut:      {"zoom_out", "-", "ctrl_-"},
 	CommandZoomReset:    {"zoom_reset", "0", "ctrl_0"},
 	CommandFullscreen:   {"fullscreen", "f", ""},
@@ -118,12 +131,13 @@ type Config struct {
 	Pointer         Pointer           // who takes the pointer nested
 	PointerModifier terminal.Modifier // held, gives alterm the pointer a program takes
 	ZoomModifier    terminal.Modifier // held, has the wheel zoom the window; 0, it never does
+	KeyForm         KeyForm           // how keys are asked for nested
 	Shell           string            // the program a new session runs; empty for the user's shell
 	History         int               // the lines of history a session keeps
 	ProgramCopy     bool              // a program may set the clipboard and the primary selection
 	Prefix          Chord             // the key that leads a command; none, the bindings are pressed alone
-	Bindings        Keys              // each command's key after the prefix
-	Chords          Keys              // each command's key pressed alone in the window
+	Bindings        Keys              // each command's keys after the prefix
+	Chords          Keys              // each command's keys pressed alone in the window
 	Links           Links
 	File            string // the settings file read, "" for none
 }
@@ -158,22 +172,23 @@ func (l *Links) Opens(uri string) bool {
 	})
 }
 
-// Keys are a key for each command, none where it is unbound
-type Keys [Commands]Chord
+// Keys are the keys of each command, none where it is unbound
+type Keys [Commands][]Chord
 
 // file is the settings file's keys as it spells them
 type file struct {
-	Frontend        string            `toml:"frontend"`
-	TextSize        int               `toml:"text_size"`
-	Pointer         string            `toml:"pointer"`
-	PointerModifier string            `toml:"pointer_modifier"`
-	ZoomModifier    string            `toml:"zoom_modifier"`
-	Shell           string            `toml:"shell"`
-	History         int               `toml:"history"`
-	ProgramCopy     bool              `toml:"program_copy"`
-	Prefix          string            `toml:"prefix"`
-	Bindings        map[string]string `toml:"bindings"`
-	Chords          map[string]string `toml:"chords"`
+	Frontend        string              `toml:"frontend"`
+	TextSize        int                 `toml:"text_size"`
+	Pointer         string              `toml:"pointer"`
+	PointerModifier string              `toml:"pointer_modifier"`
+	ZoomModifier    string              `toml:"zoom_modifier"`
+	KeyForm         string              `toml:"key_form"`
+	Shell           string              `toml:"shell"`
+	History         int                 `toml:"history"`
+	ProgramCopy     bool                `toml:"program_copy"`
+	Prefix          string              `toml:"prefix"`
+	Bindings        map[string][]string `toml:"bindings"`
+	Chords          map[string][]string `toml:"chords"`
 	Links           struct {
 		Modifier string   `toml:"modifier"`
 		Schemes  []string `toml:"schemes"`
@@ -185,18 +200,18 @@ type file struct {
 const onWindows = runtime.GOOS == "windows"
 
 // defaults is every key as a file setting none reads, on Windows or elsewhere. Only
-// there has full screen a chord: an X window's manager has its own, and programs read F11.
+// there has full screen chords: an X window's manager has its own, and programs read F11.
 func defaults(windows bool) file {
 	f := file{Frontend: frontends[FrontendAuto], TextSize: 24, Pointer: pointers[PointerTerminal], PointerModifier: "shift",
-		ZoomModifier: "ctrl", History: 10000, ProgramCopy: true, Prefix: "ctrl_b",
-		Bindings: make(map[string]string), Chords: make(map[string]string)}
+		ZoomModifier: "ctrl", KeyForm: keyForms[KeysFull], History: 10000, ProgramCopy: true, Prefix: "ctrl_b",
+		Bindings: make(map[string][]string), Chords: make(map[string][]string)}
 	for _, c := range commands {
-		f.Bindings[c.name], f.Chords[c.name] = c.key, c.chord
+		f.Bindings[c.name], f.Chords[c.name] = strings.Fields(c.keys), strings.Fields(c.chords)
 	}
 	f.Links.Modifier, f.Links.Schemes, f.Links.Opener = "ctrl", []string{"http", "https"}, []string{"xdg-open"}
 	if windows {
 		f.Links.Opener = []string{"rundll32", "url.dll,FileProtocolHandler"}
-		f.Chords[commands[CommandFullscreen].name] = "f11"
+		f.Chords[commands[CommandFullscreen].name] = []string{"f11", "alt_enter"}
 	}
 	return f
 }
@@ -252,6 +267,14 @@ func (f file) read(data []byte) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	for _, name := range [...]string{"bindings", "chords"} { // one key is a list of one
+		keys, _ := tree[name].(map[string]any)
+		for command, key := range keys {
+			if key, ok := key.(string); ok {
+				keys[command] = []any{key}
+			}
+		}
+	}
 	was := f
 	f.Bindings, f.Chords = nil, nil
 	if err := toml.Decode(tree, &f); err != nil {
@@ -260,7 +283,7 @@ func (f file) read(data []byte) (Config, error) {
 	unknown := toml.Unmapped(tree, &f)
 	for _, t := range [...]struct {
 		name     string
-		was, set map[string]string
+		was, set map[string][]string
 	}{{"bindings", was.Bindings, f.Bindings}, {"chords", was.Chords, f.Chords}} {
 		for name := range t.set {
 			if _, ok := t.was[name]; !ok {
@@ -296,7 +319,8 @@ func (f file) config() (Config, error) {
 		}
 	}
 	cfg := Config{Shell: f.Shell, History: f.History, ProgramCopy: f.ProgramCopy, TextSize: f.TextSize,
-		Frontend: Frontend(pick("frontend", f.Frontend, frontends[:])), Pointer: Pointer(pick("pointer", f.Pointer, pointers[:]))}
+		Frontend: Frontend(pick("frontend", f.Frontend, frontends[:])), Pointer: Pointer(pick("pointer", f.Pointer, pointers[:])),
+		KeyForm: KeyForm(pick("key_form", f.KeyForm, keyForms[:]))}
 	within("history", f.History, 0, MaxHistory)
 	within("text_size", f.TextSize, TextSizes[0], TextSizes[len(TextSizes)-1])
 	held := func(key, name string) terminal.Modifier { return mods[pick(key, name, modifiers[:])].mod }
@@ -319,42 +343,50 @@ func (f file) config() (Config, error) {
 	}
 	for _, t := range [...]struct {
 		name    string
-		spelled map[string]string
+		spelled map[string][]string
 		keys    *Keys
 		alone   bool
 	}{{"bindings", f.Bindings, &cfg.Bindings, f.Prefix == ""}, {"chords", f.Chords, &cfg.Chords, true}} {
 		for c := range Commands {
 			key := t.name + "." + commands[c].name
-			k, err := ParseChord(t.spelled[commands[c].name])
-			at := slices.Index(t.keys[:c], k)
-			if at < 0 && t.keys == &cfg.Chords && f.Prefix == "" { // the bindings are pressed alone too
-				at = slices.Index(cfg.Bindings[:], k)
+			for _, spelled := range t.spelled[commands[c].name] {
+				k, err := ParseChord(spelled)
+				if err == nil && k == (Chord{}) {
+					continue
+				}
+				of, taken := t.keys.of(k)
+				if !taken && t.keys == &cfg.Chords && f.Prefix == "" { // the bindings are pressed alone too
+					of, taken = cfg.Bindings.of(k)
+				}
+				switch {
+				case err != nil:
+					refuse(key, "%v", err)
+				case k == cfg.Prefix:
+					refuse(key, "%s is the prefix, which pressed twice is sent to the program", k)
+				case t.alone && k.Types() && !c.Lists():
+					refuse(key, "%s types, which a key pressed alone must not", k)
+				case taken && of != c:
+					refuse(key, "%s is %s's key", k, of)
+				default:
+					t.keys[c] = append(t.keys[c], k)
+				}
 			}
-			switch {
-			case err != nil:
-				refuse(key, "%v", err)
-			case k == (Chord{}):
-			case k == cfg.Prefix:
-				refuse(key, "%s is the prefix, which pressed twice is sent to the program", k)
-			case t.alone && k.Types() && !c.Lists():
-				refuse(key, "%s types, which a key pressed alone must not", k)
-			case at >= 0 && Command(at) != c:
-				refuse(key, "%s is %s's key", k, Command(at))
-			}
-			t.keys[c] = k
 		}
 	}
 	return cfg, errors.Join(errs...)
 }
 
-// Command is the command whose key ev presses
+// of is the command c is a key of
+func (k *Keys) of(c Chord) (Command, bool) {
+	at := slices.IndexFunc(k[:], func(keys []Chord) bool { return slices.Contains(keys, c) })
+	return Command(max(at, 0)), at >= 0
+}
+
+// Command is the command one of whose keys ev presses
 func (k *Keys) Command(ev terminal.Event) (Command, bool) {
 	for _, p := range presses(ev) {
-		if p == (Chord{}) {
-			continue
-		}
-		if c := slices.Index(k[:], p); c >= 0 {
-			return Command(c), true
+		if c, bound := k.of(p); bound {
+			return c, true
 		}
 	}
 	return 0, false

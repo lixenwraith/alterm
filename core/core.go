@@ -122,4 +122,5 @@ const (
 	ModeMouseMotion                     // 1003: and every move
 	ModeMouseSGR                        // 1006: reports in SGR's encoding
 	ModeSynchronized                    // 2026: an update is open, its frame not yet whole
+	ModeReverseScreen                   // DECSCNM, 5: the screen drawn with its colors swapped, its cells as written
 )

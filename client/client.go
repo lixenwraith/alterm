@@ -492,7 +492,8 @@ const keySources = terminal.KeySourceConsole | terminal.KeySourceProtocol | term
 // follow has the terminal report the pointer and key releases as the shown
 // session's program asks, and the pointer's buttons and drags as well where
 // alterm takes it; else the terminal's own selection and wheel are left to it.
-// Keys are asked for in full whatever the program asks.
+// Keys are asked for in full whatever the program asks, but nested in the legacy
+// form, where nothing is asked and each comes as a legacy terminal sends it.
 func (c *client) follow() {
 	mode, keys := terminal.MouseModeNone, terminal.KeyReportFull
 	if s := c.shown(); s != nil {
@@ -515,6 +516,9 @@ func (c *client) follow() {
 	if mode != c.mouse {
 		c.mouse = mode
 		c.term.SetMouseMode(mode)
+	}
+	if c.desktop == nil && c.cfg.KeyForm == config.KeysLegacy {
+		keys = terminal.KeyReportPresses
 	}
 	if keys != c.asked {
 		c.asked = keys
@@ -644,8 +648,9 @@ func (c *client) listed(m wire.Message) error {
 		return nil
 	}
 	keys := &c.cfg.Bindings
-	l := &listing{view: view.List{Title: fmt.Sprintf("sessions: %v shows one, %v leaves", keys[config.CommandListChoose],
-		cmp.Or(keys[config.CommandListLeave], keys[config.CommandList]))}}
+	first := func(keys []config.Chord) config.Chord { return append(slices.Clip(keys), config.Chord{})[0] }
+	l := &listing{view: view.List{Title: fmt.Sprintf("sessions: %v shows one, %v leaves", first(keys[config.CommandListChoose]),
+		cmp.Or(first(keys[config.CommandListLeave]), first(keys[config.CommandList])))}}
 	for i, s := range list {
 		l.ids, l.view.Lines = append(l.ids, s.ID), append(l.view.Lines, line(s))
 		if sh := c.shown(); sh != nil && s.ID == sh.id {

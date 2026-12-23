@@ -4,10 +4,12 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/lixenwraith/terminal"
+	"github.com/lixenwraith/toml"
 )
 
 // settings is a settings file of the test's own holding text
@@ -30,17 +32,18 @@ func TestAKeyNotSetKeepsItsDefault(t *testing.T) {
 		t.Errorf("no settings file: %+v, %v; want the defaults", cfg, err)
 	}
 	empty := settings(t, "")
-	some := settings(t, "history = 5\nprogram_copy = false\ntext_size = 20\nzoom_modifier = \"\"\n\n"+
-		"[bindings]\nnext = \"alt_n\"\n\n[chords]\ncopy = \"\"\n\n[links]\nschemes = [\"gemini\"]\n")
+	some := settings(t, "history = 5\nprogram_copy = false\ntext_size = 20\nzoom_modifier = \"\"\nkey_form = \"legacy\"\n\n"+
+		"[bindings]\nnext = \"alt_n\"\nprev = [\"alt_p\", \"b\"]\n\n[chords]\ncopy = \"\"\npaste = []\n\n[links]\nschemes = [\"gemini\"]\n")
 	for _, c := range []struct {
 		path string
 		set  func(*Config)
 	}{
 		{empty, func(*Config) {}},
 		{some, func(cfg *Config) {
-			cfg.History, cfg.Bindings[CommandNext] = 5, Chord{Key: terminal.KeyRune, Rune: 'n', Mods: terminal.ModAlt}
-			cfg.ProgramCopy, cfg.Chords[CommandCopy], cfg.Links.Schemes = false, Chord{}, []string{"gemini"}
-			cfg.TextSize, cfg.ZoomModifier = 20, 0
+			cfg.History, cfg.Bindings[CommandNext] = 5, []Chord{{char, 'n', alt}}
+			cfg.Bindings[CommandPrev] = []Chord{{char, 'p', alt}, {char, 'b', 0}}
+			cfg.ProgramCopy, cfg.Chords[CommandCopy], cfg.Chords[CommandPaste], cfg.Links.Schemes = false, nil, nil, []string{"gemini"}
+			cfg.TextSize, cfg.ZoomModifier, cfg.KeyForm = 20, 0, KeysLegacy
 		}},
 	} {
 		want := Default()
@@ -74,30 +77,35 @@ func TestANamedFileMustBeThere(t *testing.T) {
 // window's or with no prefix any, is a chord
 func TestAValueAltermCannotUseIsRefusedByItsKey(t *testing.T) {
 	for text, key := range map[string]string{
-		`frontend = "tab"`:                    "frontend: ",
-		`pointer = "window"`:                  "pointer: \"window\" is not terminal or alterm",
-		`history = -1`:                        "history: ",
-		`history = "many"`:                    "history: ",
-		`text_size = 11`:                      "text_size: 11 is not from 12 to 96",
-		`text_size = 97`:                      "text_size: 97 is not from 12 to 96",
-		`zoom_modifier = "super"`:             "zoom_modifier: \"super\" is not ctrl, alt or shift",
-		`prefix = "alt_alt_b"`:                "prefix: ",
-		`prefix = "fn_b"`:                     "prefix: ",
-		`prefix = "left_super"`:               "prefix: \"left_super\" is a modifier",
-		"[bindings]\nkill = \"c\"":            "bindings.kill: c is new's key",
-		"[bindings]\nnew = \"ctrl_b\"":        "bindings.new: ctrl_b is the prefix",
-		`prefix = ""`:                         "bindings.new: c types",
-		"[bindings]\nlist = 3":                "bindings.list: ",
-		"[links]\nmodifier = \"super\"":       "links.modifier: \"super\" is not ctrl, alt or shift",
-		"[links]\nschemes = [\"http://\"]":    "links.schemes: \"http://\" is no scheme",
-		"[links]\nschemes = [\"-x\"]":         "links.schemes: \"-x\" is no scheme",
-		"[links]\nopener = []":                "links.opener: it names no program",
-		"[chords]\nlist = \"L\"":              "chords.list: shift_l types",
-		"[chords]\nlist = \"ctrl_tab\"":       "chords.list: ctrl_tab is next's key",
-		`prefix = "ctrl_tab"`:                 "chords.next: ctrl_tab is the prefix",
-		"prefix = ":                           "",
-		"prefix = \"\"\n[bindings]\n" + alone: "-",
-		"prefix = \"\"\n[bindings]\n" + alone + "[chords]\nlist = \"alt_c\"": "chords.list: alt_c is new's key",
+		`frontend = "tab"`:                      "frontend: ",
+		`key_form = "kitty"`:                    "key_form: \"kitty\" is not full or legacy",
+		`pointer = "window"`:                    "pointer: \"window\" is not terminal or alterm",
+		`history = -1`:                          "history: ",
+		`history = "many"`:                      "history: ",
+		`text_size = 11`:                        "text_size: 11 is not from 12 to 96",
+		`text_size = 97`:                        "text_size: 97 is not from 12 to 96",
+		`zoom_modifier = "super"`:               "zoom_modifier: \"super\" is not ctrl, alt or shift",
+		`prefix = "alt_alt_b"`:                  "prefix: ",
+		`prefix = "fn_b"`:                       "prefix: ",
+		`prefix = "left_super"`:                 "prefix: \"left_super\" is a modifier",
+		"[bindings]\nkill = \"c\"":              "bindings.kill: c is new's key",
+		"[bindings]\nkill = [\"&\", \"p\"]":     "bindings.kill: p is prev's key",
+		"[bindings]\nnew = [\"c\", 3]":          "bindings.new[1]: ",
+		"[bindings]\nnew = \"ctrl_b\"":          "bindings.new: ctrl_b is the prefix",
+		`prefix = ""`:                           "bindings.new: c types",
+		"[bindings]\nlist = 3":                  "bindings.list: ",
+		"[links]\nmodifier = \"super\"":         "links.modifier: \"super\" is not ctrl, alt or shift",
+		"[links]\nschemes = [\"http://\"]":      "links.schemes: \"http://\" is no scheme",
+		"[links]\nschemes = [\"-x\"]":           "links.schemes: \"-x\" is no scheme",
+		"[links]\nopener = []":                  "links.opener: it names no program",
+		"[chords]\nlist = \"L\"":                "chords.list: shift_l types",
+		"[chords]\nlist = \"ctrl_tab\"":         "chords.list: ctrl_tab is next's key",
+		"[chords]\nlist = [\"f2\", \"ctrl_+\"]": "chords.zoom_in: ctrl_+ is list's key",
+		`prefix = "ctrl_tab"`:                   "chords.next: ctrl_tab is the prefix",
+		"prefix = ":                             "",
+		"prefix = \"\"\n[bindings]\n" + alone:   "-",
+		"prefix = \"\"\n[bindings]\n" + alone + "[chords]\nlist = \"alt_c\"":    "chords.list: alt_c is new's key",
+		"prefix = \"\"\n[bindings]\n" + alone + "[chords]\nlist = \"ctrl_tab\"": "chords.list: ctrl_tab is next's key",
 	} {
 		_, err := Load(settings(t, text))
 		switch {
@@ -116,23 +124,47 @@ const alone = "new = \"alt_c\"\nnext = \"alt_n\"\nprev = \"alt_p\"\ndetach = \"a
 	"top = \"shift_home\"\nlive = \"shift_end\"\ncopy = \"ctrl_insert\"\npaste = \"\"\npaste_primary = \"alt_insert\"\n" +
 	"zoom_in = \"ctrl_=\"\nzoom_out = \"ctrl_-\"\nzoom_reset = \"ctrl_0\"\nfullscreen = \"f11\"\n"
 
-// Windows' defaults, which no test runs there to read, are taken, and F11 fills the
-// screen there alone
-func TestF11FillsTheScreenOnWindowsAlone(t *testing.T) {
-	for windows, want := range map[bool]Chord{true: {Key: terminal.KeyF11}, false: {}} {
+// Windows' defaults, which no test runs there to read, are taken, and a chord fills
+// the screen there alone
+func TestAChordFillsTheScreenOnWindowsAlone(t *testing.T) {
+	for windows, want := range map[bool][]Chord{true: {{Key: terminal.KeyF11}, {Key: terminal.KeyEnter, Mods: alt}}, false: nil} {
 		cfg, err := defaults(windows).config()
-		if got := cfg.Chords[CommandFullscreen]; err != nil || got != want {
+		if got := cfg.Chords[CommandFullscreen]; err != nil || !slices.Equal(got, want) {
 			t.Errorf("on Windows %v: %v, and full screen by %q, want %q", windows, err, got, want)
+		}
+	}
+}
+
+// Each key of a command's list runs it, whichever form the terminal reports it in, and
+// a list of none unbinds it
+func TestEachKeyOfAListRunsItsCommand(t *testing.T) {
+	cfg, err := Load(settings(t, "[bindings]\nnew = [\"c\", \"ctrl_c\", \"с\"]\nkill = []\n")) // the last Cyrillic
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		keys *Keys
+		ev   terminal.Event
+		want Command // Commands for none
+	}{
+		{&cfg.Bindings, event(char, 'c', 0, 0, "c", 0), CommandNew}, {&cfg.Bindings, folded(terminal.KeyCtrlC, 0, 0), CommandNew},
+		{&cfg.Bindings, folded(char, 'с', 0), CommandNew}, {&cfg.Bindings, folded(char, '&', 0), Commands},
+		{&cfg.Chords, event(char, '=', 0, 0, "", ctrl), CommandZoomIn}, {&cfg.Chords, event(char, '=', '+', 0, "", ctrl|shift), CommandZoomIn},
+		{&cfg.Chords, event(char, '+', 0, 0, "", ctrl), CommandZoomIn}, {&cfg.Chords, event(char, '=', '+', 0, "+", shift), Commands},
+	} {
+		if got, bound := c.keys.Command(c.ev); bound != (c.want < Commands) || bound && got != c.want {
+			t.Errorf("%+v runs %v, %v; want command %d of %d", c.ev, got, bound, c.want, Commands)
 		}
 	}
 }
 
 // Whatever a settings file holds, it is taken or refused, and one taken holds what the
 // client rests on: a key is one command's, no key pressed alone types but over the list,
-// each is spelled as it is read, and the numbers are within their bounds
+// the lists written as they are spelled read back the same, and the numbers are within
+// their bounds
 func FuzzAnySettingsAreTakenOrRefused(f *testing.F) {
 	for _, text := range []string{"", "prefix = \"\"\n[bindings]\n" + alone, "text_size = 12\nhistory = 0\nzoom_modifier = \"\"\n",
-		"[chords]\nzoom_in = \"ctrl_+\"\nfullscreen = \"alt_enter\"\n", "prefix = \"f12\"\n[links]\nopener = [\"a\", \"b\"]\nschemes = []\n"} {
+		"[bindings]\nnew = [\"c\", \"ctrl_c\", \"\"]\nkill = []\n[chords]\nzoom_in = \"ctrl_+\"\nfullscreen = [\"f11\", \"alt_enter\"]\n", "prefix = \"f12\"\n[links]\nopener = [\"a\", \"b\"]\nschemes = []\n"} {
 		f.Add([]byte(text))
 	}
 	f.Fuzz(func(t *testing.T, data []byte) {
@@ -143,24 +175,35 @@ func FuzzAnySettingsAreTakenOrRefused(f *testing.F) {
 		if cfg.TextSize < 12 || cfg.TextSize > 96 || cfg.History < 0 || cfg.History > MaxHistory || len(cfg.Links.Opener) == 0 {
 			t.Fatalf("taken with %+v", cfg)
 		}
+		f := defaults(false)
+		f.Prefix = cfg.Prefix.String()
 		owner := map[Chord]Command{}
 		for _, keys := range [...]*Keys{&cfg.Bindings, &cfg.Chords} {
 			alone := keys == &cfg.Chords || cfg.Prefix == Chord{}
 			if keys == &cfg.Chords && cfg.Prefix != (Chord{}) {
 				clear(owner) // after the prefix a key may be another command's than alone
 			}
-			for c, k := range keys {
-				if k == (Chord{}) {
-					continue
-				}
-				if back, err := ParseChord(k.String()); err != nil || back != k {
-					t.Fatalf("%v's key %+v is spelled %q, which reads as %+v, %v", Command(c), k, k, back, err)
-				}
-				if was, taken := owner[k]; k == cfg.Prefix || taken && was != Command(c) || alone && k.Types() && !Command(c).Lists() {
-					t.Fatalf("%v is taken as %v's key, the prefix %v", k, Command(c), cfg.Prefix)
-				}
-				owner[k] = Command(c)
+			spelled := f.Bindings
+			if keys == &cfg.Chords {
+				spelled = f.Chords
 			}
+			for c := range Commands {
+				spelled[c.String()] = nil
+				for _, k := range keys[c] {
+					if was, taken := owner[k]; k == (Chord{}) || k == cfg.Prefix || taken && was != c || alone && k.Types() && !c.Lists() {
+						t.Fatalf("%v is taken as %v's key, the prefix %v", k, c, cfg.Prefix)
+					}
+					owner[k], spelled[c.String()] = c, append(spelled[c.String()], k.String())
+				}
+			}
+		}
+		text, err := toml.Marshal(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if back, err := defaults(false).read(text); err != nil || back.Prefix != cfg.Prefix ||
+			!reflect.DeepEqual(back.Bindings, cfg.Bindings) || !reflect.DeepEqual(back.Chords, cfg.Chords) {
+			t.Fatalf("written as\n%s\nthe keys read back as %v, %v, %v, %v", text, back.Prefix, back.Bindings, back.Chords, err)
 		}
 	})
 }

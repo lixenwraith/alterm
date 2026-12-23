@@ -36,17 +36,6 @@ terminal raw and its key protocol on, and a shell there reads no key. Closes
 once terminal's guard, which restores a console alone, restores any terminal
 (its item on a program's own panic), with the client asking for it.
 
-## Nested in Alacritty, a layout that is not Latin has no Ctrl chords
-
-- Priority: P2
-- Affected files: `client/`, `server/`
-
-Alacritty 0.13 reports a key in full with no base-layout key, so Ctrl+г is a
-`г` with Ctrl: no legacy control byte is made of it and `ctrl_b` is not found,
-where the legacy form it sent before was ^U and ^B. kitty reports the base key
-and works. Closes with a setting that asks for legacy keys, or with Alacritty
-reporting the key.
-
 ## The zoom has no size between 24 and 48 pixels
 
 - Priority: P3, after terminal's font has a strike there
@@ -83,14 +72,6 @@ No message says where a new width put a line, so a view scrolled back reads hist
 around where it should be and looks for what it showed, 16,384 rows either way at
 most. Closes with the core answering, for a line numbered before a resize, its
 number after it, and the view placed by that.
-
-## A command has one key
-
-- Priority: P3
-- Affected files: `config/`
-
-`zoom_in` is `ctrl_=`, which Ctrl with Shift and that key, the `+` it shows, does not
-press, nor the keypad's. Closes with a command taking a list of keys.
 
 ## The window draws no wide rune
 
@@ -162,7 +143,7 @@ client that typed last.
 - Priority: P3
 - Affected files: `core/`, `server/`, `client/`
 
-The core in Go passes 521 of esctest's 640 tests, and each it fails asks for
+The core in Go passes 522 of esctest's 640 tests, and each it fails asks for
 what `esctestApart` in `core/coretest` names; vttest's walk differs from tmux
 where `vttestApart` says. Owed, past a window's operations and what a terminal
 with no keyboard, printer or status line of its own answers:
@@ -171,9 +152,7 @@ with no keyboard, printer or status line of its own answers:
   the boundary carries the question first; 5 tests, and vttest's clear
 - the colors of OSC 5 and 12 to 19 reaching a client: `Palette` holds none, so
   no cursor is drawn in the color a program set
-- a reversed screen, DECSCNM: terminfo's `flash` sets it for a visual bell, so
-  it is the one worth a bit of `core.Mode`
-- DECBKM and X10's mouse mode, a bit each too
+- DECBKM and X10's mouse mode, a bit of `core.Mode` each
 - concealed text: `terminal.Cell` has no bit for it; 1 test
 - colors by CIE, TekHVC and rgbi, which Xlib's color management reads: 21 tests
 - VT52 mode, a second parser and its own keys: vttest's four screens, which no

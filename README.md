@@ -12,7 +12,7 @@ window. The CPU draws; a GPU is used only where one is there already.
 
 ## Status
 
-v0.14.0 is a terminal emulator end to end, its shells behind the server and its
+v0.16.0 is a terminal emulator end to end, its shells behind the server and its
 client nested in a terminal or in the window:
 
 - `core`: the boundary an emulator core is driven through, flat enough for a
@@ -87,6 +87,16 @@ A client draws in one of two places and is the same program in both:
 - Nested, the outer terminal is asked for its keys in full for as long as the
   client runs (the kitty keyboard protocol). One without it folds chords into
   a byte: `ctrl_i` is `tab`, `ctrl_shift_c` is `ctrl_c`.
+- `key_form = "legacy"` asks it for nothing, for a terminal that has the protocol and
+  not a key's place in the US layout: in Alacritty, 0.17 the newest tried, a layout that
+  is not Latin has no `ctrl_b` in full, and in the legacy form Ctrl+и is its byte. The
+  key after the prefix is then what the layout types, so a letter's command lists that
+  layout's letter or a Ctrl chord too: `new = ["c", "ctrl_c"]`.
+- In that form a program loses what those bytes do not say, whatever it asks for: a
+  key's release, and its repeat from its press; a modifier alone; Super, Hyper and Meta;
+  the keypad's keys from the main block's; and the chords folded into another key:
+  `ctrl_i`, `ctrl_m` and `ctrl_[` are `tab`, `enter` and `escape`, a Ctrl chord has no
+  Shift, and Ctrl with most digits and marks is the character alone.
 
 ## Using it
 
@@ -103,7 +113,8 @@ its program set, the one shown lit, `!` where a bell rang in another, and `+` wh
 its program, and not you, made the last copy to the clipboard or the primary
 selection. The window, or the terminal alterm is nested in, takes the shown one's
 title and its cursor's shape and rings with its bell, five times a second at most;
-a terminal has its own title and shape back as the client ends. A client ends as
+a terminal has its own title and shape back as the client ends. A visual bell,
+terminfo's `flash`, reverses the screen of the session shown. A client ends as
 its last tab goes, as its window is closed or as its X server goes away; the
 sessions it left go on, and `alterm` shows them again from any terminal. A palette,
 a foreground and a background a program sets (OSC 4, 10 and 11) color its own
@@ -138,8 +149,9 @@ In the window these chords need no prefix:
 - `shift_page_up`, `shift_page_down`, `ctrl_shift_up`, `ctrl_shift_down`,
   `shift_home` and `shift_end` scroll, and are the program's on the alternate
   screen, which has no history
-- `ctrl_=` and `ctrl_-` step the text's size, `ctrl_0` takes it back to the one it
-  opened at, and on Windows `f11` fills the screen
+- `ctrl_=` or `ctrl_+`, which is Ctrl with Shift and that key, and `ctrl_-` step the
+  text's size, `ctrl_0` takes it back to the one it opened at, and on Windows `f11` or
+  `alt_enter` fills the screen
 
 A line of the window's text is 24 pixels tall as it opens (`text_size`), and the zoom
 steps through 12, 16, 24, 48, 72 and 96: those Hack is drawn at in whole pixels, a
@@ -175,12 +187,13 @@ text_size = 24       # the pixels a line is tall as the window opens, from 12 to
 pointer = "terminal" # nested, the pointer's taker: the terminal, or alterm
 pointer_modifier = "shift" # held, takes the pointer from a program: ctrl, alt or shift
 zoom_modifier = "ctrl" # held in the window, the wheel zooms: ctrl, alt or shift; empty, never
+key_form = "full"    # nested, how the terminal is asked for keys: full, or legacy, as bytes
 shell = ""           # the program a new session runs; empty, the user's shell
 history = 10000      # the lines of history a session keeps, up to 1000000
 program_copy = true  # whether a program may set the clipboard and the primary selection
 prefix = "ctrl_b"    # the key that leads a command; empty, the bindings alone
 
-[bindings]           # each command's key after the prefix; empty, none
+[bindings]           # each command's key after the prefix, or a list of keys; empty, none
 new = "c"
 next = "n"
 prev = "p"
@@ -203,7 +216,7 @@ zoom_out = "-"
 zoom_reset = "0"
 fullscreen = "f"
 
-[chords]             # each command's key alone, in the window; empty, none
+[chords]             # each command's key alone, in the window, or a list; empty, none
 new = "ctrl_shift_t"
 next = "ctrl_tab"
 prev = "ctrl_shift_tab"
@@ -221,7 +234,7 @@ live = "shift_end"
 copy = "ctrl_shift_c"
 paste = "ctrl_shift_v"
 paste_primary = "shift_insert"
-zoom_in = "ctrl_="   # ctrl_+ where + is a key of its own
+zoom_in = ["ctrl_=", "ctrl_+"]
 zoom_out = "ctrl_-"
 zoom_reset = "ctrl_0"
 fullscreen = ""
@@ -232,8 +245,13 @@ schemes = ["http", "https"] # the links opened; empty, none
 opener = ["xdg-open"] # the program run, its arguments, and last the link's URI
 ```
 
-On Windows `opener` is `["rundll32", "url.dll,FileProtocolHandler"]`, the chord of
-`fullscreen` is `f11`, and a line is `text_size` pixels times the display's scale.
+On Windows `opener` is `["rundll32", "url.dll,FileProtocolHandler"]`, the chords of
+`fullscreen` are `["f11", "alt_enter"]`, and a line is `text_size` pixels times the
+display's scale.
+
+`[bindings]` and `[chords]` hold every key alterm acts on but the prefix. A command
+takes one key or a list of them, `new = ["c", "ctrl_c"]`, in place of those it has by
+default, and a key two commands name is refused.
 
 A key is terminal's name for it (`ctrl_b`, `f1`, `page_up`, `escape`), `space`
 or one character, after `ctrl_`, `alt_`, `shift_`, `super_`, `hyper_` or `meta_`

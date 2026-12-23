@@ -198,6 +198,10 @@ The cursor's line stands where tmux leaves it, but where tmux
   key protocol's flags of the screen shown, each screen keeping its own and the
   alternate's starting empty each time it shows; `Cursor` the shape DECSCUSR
   asked for.
+- `ModeReverseScreen` (DECSCNM, mode 5) changes no cell and marks no row: whoever
+  draws the screen swaps its colors ([client.md](client.md)). A color set, asked for
+  or reset meanwhile is the one the screen has put back, where xterm takes it for the
+  one shown. DECSTR leaves the mode on and RIS turns it off, as xterm's do.
 - `Titles` and `Bells` count: a caller that sees one move reads the title, or
   rings.
 
@@ -279,7 +283,7 @@ Package `core/coretest` is the contract as tests:
 
 ## The core in Go
 
-`core/vt` passes tier 2, and 521 of esctest's 640 tests where the core before
+`core/vt` passes tier 2, and 522 of esctest's 640 tests where the core before
 side margins, rectangles and protection passed 260, both under one harness;
 [todo.md](todo.md) says what the rest ask for. It is made so:
 

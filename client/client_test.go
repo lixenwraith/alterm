@@ -556,9 +556,9 @@ func TestTheListIsWorkedByTheKeysBoundToIt(t *testing.T) {
 	down := keyOf(terminal.KeyDown, 0)
 	down.Modifiers = terminal.ModShift
 	cfg := config.Default()
-	cfg.Prefix, cfg.Bindings = config.Chord{}, config.Keys{config.CommandList: {Key: terminal.KeyF2},
-		config.CommandLineDown: {Key: terminal.KeyDown, Mods: terminal.ModShift}, config.CommandListChoose: {Key: terminal.KeyEnter},
-		config.CommandListLeave: {Key: terminal.KeyRune, Rune: 'q'}}
+	cfg.Prefix, cfg.Bindings = config.Chord{}, config.Keys{config.CommandList: {{Key: terminal.KeyF2}},
+		config.CommandLineDown: {{Key: terminal.KeyDown, Mods: terminal.ModShift}}, config.CommandListChoose: {{Key: terminal.KeyEnter}},
+		config.CommandListLeave: {{Key: terminal.KeyRune, Rune: 'q'}, {Key: terminal.KeyF3}}}
 	cells := make([]core.Cell, cols*rows)
 	dir, _ := os.Getwd()
 	played := listen(t, func(s *script) {
@@ -573,7 +573,7 @@ func TestTheListIsWorkedByTheKeysBoundToIt(t *testing.T) {
 				term.events <- ev
 			}
 		}
-		for _, leaves := range []terminal.Event{q, f2} {
+		for _, leaves := range []terminal.Event{q, keyOf(terminal.KeyF3, 0), f2} {
 			list(escape, keyOf(terminal.KeyRune, 'j'), leaves)
 			for _, ev := range []terminal.Event{enter, q} {
 				term.events <- ev
@@ -685,6 +685,32 @@ func TestKeyReleasesAreTheProgramsWhereItAsks(t *testing.T) {
 	running(t, term, played)
 }
 
+// In the legacy form a terminal alterm is nested in is asked nothing of its keys,
+// whatever the program shown asks, and the bytes a layout that is not Latin sends lead
+// and run a command; a window's keys come in full all the same
+func TestTheLegacyFormAsksNothingOfTheOuterTerminalsKeys(t *testing.T) {
+	cfg := config.Default()
+	cfg.KeyForm = config.KeysLegacy
+	cfg.Bindings[config.CommandNew] = []config.Chord{{Key: terminal.KeyRune, Rune: 'c'}, {Key: terminal.KeyRune, Rune: 'с'}} // then Cyrillic
+	term := newFake(4, 3)
+	c := newClient(term, io.Discard, cfg)
+	c.handle(&wire.Attached{Session: 1, Cols: 4, Rows: 2})
+	u := update(1, 0, 4, 2, make([]core.Cell, 8), 0)
+	u.State.Keys = keyReleases | 1
+	c.handle(arrives(u))
+	said(c)
+	for _, ev := range []terminal.Event{{Key: terminal.KeyCtrlB}, {Key: terminal.KeyRune, Rune: 'с'}} {
+		ev.Type = terminal.EventKey
+		c.event(ev)
+	}
+	if ms := said(c); len(term.reports) > 0 || len(ms) != 1 || ms[0].Type() != wire.TypeAttach {
+		t.Errorf("nested, the terminal is asked for %q, and the prefix and a key send the server %v; want nothing asked and an Attach", term.reports, ms)
+	}
+	if _, d := windowed(cfg, 0); len(d.reports) != 1 {
+		t.Errorf("the window is asked for %q, want its keys in full once", d.reports)
+	}
+}
+
 // A server that ends as it is started is said why, in its own words
 func TestAServerThatEndsAsItStartsIsSaidWhy(t *testing.T) {
 	dir, err := os.MkdirTemp("", "at")
@@ -783,7 +809,8 @@ func FuzzAnyBytesFromAServer(f *testing.F) {
 // session shown: the update parsed and applied and the frame composed, one row
 // changed or every row, one row with every row composed, with a selection over it
 // being made or with the view scrolled back half a page, half of what it shows
-// history kept; and one row and every row with a link marked and with colors set
+// history kept; and one row and every row with a link marked, with colors set and with
+// the screen reversed
 func BenchmarkFrame(b *testing.B) {
 	const w, h, lines = 240, 66, 1000
 	linked := func(cl *client, s *session) { // the pointer over a link on the first row
@@ -813,6 +840,8 @@ func BenchmarkFrame(b *testing.B) {
 		{"every row, a link", h - 1, false, linked},
 		{"one row, colors set", 1, false, colored},
 		{"every row, colors set", h - 1, false, colored},
+		{"one row, reversed", 1, false, nil},
+		{"every row, reversed", h - 1, false, nil},
 	} {
 		b.Run(c.name, func(b *testing.B) {
 			term := newFake(w, h)
@@ -822,11 +851,14 @@ func BenchmarkFrame(b *testing.B) {
 			cells := make([]core.Cell, w*(h-1))
 			for i := range cells {
 				cells[i] = core.Cell{Rune: rune('a' + i%26), Fg: color.RGB{R: uint8(i)}}
-				if strings.HasSuffix(c.name, "colors set") {
+				if strings.HasSuffix(c.name, "colors set") || strings.HasSuffix(c.name, "reversed") {
 					cells[i] = core.Cell{Rune: rune('a' + i%26), Attrs: terminal.AttrFgDefault | terminal.AttrBgDefault}
 				}
 			}
 			u := update(1, 0, w, h-1, cells, core.ModeCursorVisible)
+			if strings.HasSuffix(c.name, "reversed") {
+				u.State.Modes |= core.ModeReverseScreen
+			}
 			if strings.HasSuffix(c.name, "a link") {
 				u.Planes, u.Extra = []uint64{1}, func(int) []core.Extra {
 					return append(slices.Repeat([]core.Extra{{Link: 1}}, 40), make([]core.Extra, w-40)...)
@@ -2358,7 +2390,7 @@ func TestTheWheelZoomsWithItsModifierHeld(t *testing.T) {
 // does not say it is in however often it is asked before that answers
 func TestFullScreenIsAskedForAgainstWhatTheManagerSays(t *testing.T) {
 	cfg := config.Default()
-	cfg.Chords[config.CommandFullscreen] = config.Chord{Key: terminal.KeyF11}
+	cfg.Chords[config.CommandFullscreen] = []config.Chord{{Key: terminal.KeyF11}}
 	c, d := windowed(cfg, core.ModeAltScreen)
 	for _, full := range []bool{false, true} {
 		d.full = full
