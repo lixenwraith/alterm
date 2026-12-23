@@ -143,23 +143,24 @@ tmux's server woke twice, for its status line, and its client never.
 
 ### A session searched without end
 
-The `search` row beside `alterm` and its control, at 240x66 on a Xeon at 2.3 GHz, 10,000
-lines of history; medians, of twelve rounds of 128 MiB for `plain` and `styled` and six of
-64 MiB for the rest:
+The `search` row beside `alterm` and its control, on a Xeon at 2.3 GHz with 10,000 lines of
+history: medians of eight rounds of 64 MiB, each process on a core of its own and then on
+any (`-cpus ''`), where the server has several:
 
 ```
-MB/s in    alterm   control   search
-plain        98.4       105     65.0
-styled       92.8      92.4     84.5
-scroll       21.2      22.8     21.0
-frames        113       118      113
-a key, ms    0.87      0.79     0.75
+              a core each              any core
+MB/s in    alterm control search   alterm control search
+plain         102    87.8   91.0     67.6    63.7   54.4
+styled       90.5    89.8   91.4     61.2    63.7   58.1
+scroll       24.2    25.6   22.9     16.8    16.7   15.9
+frames        108     119    124      106     102   98.6
+a key, ms    0.72    0.79   0.65     0.76    0.74   0.69
 ```
 
-- With the server on one core, some 2,000 searches while 256 MiB came by took a third of
-  `plain` and 9 % of `styled`, and nothing a round's spread shows of the rest. A search is a
-  goroutine beside the session's, so a second core takes it over.
-- A key waits for none: a step holds the session 24 us.
+- On one core the searches take what the server has to spare, and no workload reads outside
+  what the control does. With more they run beside the session, and `plain` loses 15 to 20
+  % of its speed to the lock their steps hold, the rest some 5 %.
+- A key loses nothing: a step holds the session 23 us at 80 columns, 40 at these 240.
 
 ## Where the time goes
 

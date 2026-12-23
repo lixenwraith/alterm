@@ -467,9 +467,25 @@ a key bash echoes, for scale     0.62   0.87
 
 - A motion ends in the client, but where it needs rows the session has: a page each way is
   kept, and history's top asks for its own.
-- `BenchmarkFrame` with the mode off, instructions a frame against the build before it and
-  a copy of that, 1 % apart at most themselves: one row 2,991 for 2,982 and every row
-  52,728 for 52,536; a selection being made 5,724 for 5,561, and a view scrolled back
-  30,537 for 30,264. On the clock none is told from the copy, twenty-one rounds, and none
-  allocates. In the mode an update of every row costs 29,435 for those 52,728, as no row of
-  it is drawn.
+
+With the mode off, against the build before it and a copy of that: instructions a frame of
+`BenchmarkFrame`, and `bench`'s rows, medians of ten rounds in turn:
+
+```
+                              before      copy      this
+one row                        2,962     2,952     2,992
+every row                     52,559    52,581    52,716
+one row, a selection           5,554     5,586     5,748
+one row, scrolled back        30,236    30,279    30,541
+every row, in the mode             -         -    29,456
+
+plain, MB/s                     94.3       105       101
+styled                          92.5      91.3      96.4
+scroll                          22.9      23.8      23.1
+frames                           111       123       115
+a key to the screen, ms         0.71      0.68      0.60
+```
+
+- The tests for the mode are 30 to 300 instructions a frame, which no clock here tells from
+  the copy's spread; `bench` tells none of its rows apart either, p ≥ 0.14, and no frame
+  allocates. In the mode an update draws no row.

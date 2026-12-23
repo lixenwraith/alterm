@@ -48,7 +48,7 @@ pseudo-terminal carries it, 88 to 100 MB/s, 11 to 13 times tmux nested alike,
 and a full-screen program's frames at 125 MB/s; a key reaches the screen in
 0.74 ms, tmux's in 0.48; idle, neither the server nor the client wakes, nested or
 in a window. A search reads a million lines of 80 columns in 0.2 s, and holds the session
-24 us at a time.
+23 us at a time.
 [doc/bench.md](doc/bench.md) holds the tables and where the time goes.
 
 ## Front ends
