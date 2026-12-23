@@ -99,6 +99,7 @@ type session struct {
 	asking  bool      // a History is out
 	asked   bool      // and no other goes until s changes or an answer brings lines
 	past    bool      // the last one's answer is of an update still to come
+	ahead   int64     // the lines sent to history that one counted past the update before it
 	since   time.Time // when it went
 	sought  sought    // what its view scrolled back showed, to be found again
 
@@ -176,6 +177,13 @@ type client struct {
 	edge     *time.Timer
 	at       [2]int     // the cell it is at, nowhere from a key on until it moves
 	failed   chan error // why a link's opener did
+
+	// The mode that selects by keys, nil where it is off, the events that wait for what a
+	// key asked in it, and its searches: how many were asked for, and the last text
+	mode     *mode
+	queue    []terminal.Event
+	searches uint32
+	last     searched
 }
 
 // heldKey is a key as its press, repeats and release name it
@@ -312,14 +320,17 @@ func (c *client) draw() {
 		return
 	}
 	s := c.shown()
-	if c.term.Waits() || s != nil && (s.colors != s.screen.State.Colors && c.recolor(s) ||
-		(s.screen.Back > 0 || c.sel != nil) && c.waits(s)) {
-		c.retry.Reset(retryAfter)
-		return
+	for again := true; again; s = c.shown() {
+		if c.term.Waits() || s != nil && (s.colors != s.screen.State.Colors && c.recolor(s) ||
+			(s.screen.Back > 0 || c.sel != nil || c.mode != nil) && c.waits(s)) {
+			c.retry.Reset(retryAfter)
+			return
+		}
+		again = len(c.queue) > 0 && c.catchUp()
 	}
 	f := &c.frame
 	f.Tabs, f.Current, f.Screen, f.Prefix, f.Message, f.List = f.Tabs[:0], c.current, nil, "", c.message, nil
-	f.Selected = nil
+	f.Selected, f.Mode = nil, nil
 	for _, s := range c.sessions {
 		f.Tabs = append(f.Tabs, view.Tab{ID: s.id, Title: s.title, Bell: s.bell, Copied: s.id == c.setBy[0] || s.id == c.setBy[1]})
 	}
@@ -330,6 +341,9 @@ func (c *client) draw() {
 		}
 		if s.linked || f.Link != 0 {
 			c.showLink(s, f)
+		}
+		if c.mode != nil {
+			f.Mode = c.mode.shown(c, s)
 		}
 	}
 	if c.leading {
@@ -415,6 +429,9 @@ func (c *client) attach(id uint32, argv []string) {
 // show makes session i the one shown: as a terminal tells its program, the one
 // shown before loses focus and i gains it
 func (c *client) show(i int) {
+	if c.mode != nil && i != c.current {
+		c.leaveMode()
+	}
 	if s := c.shown(); s != nil && i != c.current && c.focused {
 		c.put(&wire.Input{Session: s.id, Event: terminal.Event{Type: terminal.EventFocus}})
 	}
@@ -461,6 +478,9 @@ func (c *client) ring() {
 
 // drop takes session i's tab away; with the last gone the client is done
 func (c *client) drop(i int) {
+	if c.mode != nil && i == c.current {
+		c.leaveMode()
+	}
 	c.sessions = slices.Delete(c.sessions, i, i+1)
 	c.owed = true
 	switch {
@@ -494,15 +514,15 @@ const keyReleases = 1 << 1
 const keySources = terminal.KeySourceConsole | terminal.KeySourceProtocol | terminal.KeySourceHost
 
 // follow has the terminal report the pointer and key releases as the shown
-// session's program asks, and the pointer's buttons and drags as well where
-// alterm takes it; else the terminal's own selection and wheel are left to it.
+// session's program asks, the pointer but in the mode, and its buttons and drags as well
+// where alterm takes it; else the terminal's own selection and wheel are left to it.
 // Keys are asked for in full whatever the program asks, but nested in the legacy
 // form, where nothing is asked and each comes as a legacy terminal sends it.
 func (c *client) follow() {
 	mode, keys := terminal.MouseModeNone, terminal.KeyReportFull
 	if s := c.shown(); s != nil {
 		for _, p := range pointerModes {
-			if s.screen.State.Modes&p.mode != 0 {
+			if c.mode == nil && s.screen.State.Modes&p.mode != 0 {
 				mode = p.mouse
 				break
 			}
@@ -546,7 +566,7 @@ var handlers = [...]func(*client, wire.Message) error{
 	wire.TypeRows:  (*client).rows,
 	wire.TypeTitle: (*client).titled, wire.TypeSessions: (*client).listed,
 	wire.TypeExited: (*client).exited, wire.TypeError: (*client).refused,
-	wire.TypeFetched: (*client).fetched,
+	wire.TypeFetched: (*client).fetched, wire.TypeFound: (*client).found,
 }
 
 func (c *client) handle(m wire.Message) error {
@@ -583,7 +603,7 @@ func (c *client) update(m wire.Message) error {
 	if n > maxCells {
 		return errors.New("the server sent a screen larger than an update holds")
 	}
-	if s.screen.Back > 0 {
+	if s.screen.Back > 0 || s.screen.Held {
 		c.leave(s, u.State.Lines)
 	}
 	if len(s.screen.Cells) != n {
@@ -615,7 +635,9 @@ func (c *client) update(m wire.Message) error {
 	}
 	switch {
 	case i == c.current:
-		c.view.Damage(u.Dirty, u.Scrolled)
+		if !s.screen.Held {
+			c.view.Damage(u.Dirty, u.Scrolled)
+		}
 		if c.owed, c.rang = true, c.rang || rang; follows {
 			c.follow()
 		}
@@ -707,6 +729,9 @@ var reactions = [...]func(*client, terminal.Event) error{
 }
 
 func (c *client) event(ev terminal.Event) error {
+	if c.later(ev) {
+		return nil
+	}
 	if t := int(ev.Type); t < len(reactions) && reactions[t] != nil {
 		return reactions[t](c, ev)
 	}
@@ -714,12 +739,14 @@ func (c *client) event(ev terminal.Event) error {
 }
 
 // commands are what each command does, with the session shown, whether its key
-// needs no prefix while the view is scrolled back, and what it does over the list
-// of sessions, where none needs one: the key that asked for the list leaves it too
+// needs no prefix while the view is scrolled back, what it does over the list
+// of sessions, where none needs one: the key that asked for the list leaves it too; and what
+// it does in the mode that selects by keys, where that is another thing
 var commands = [config.Commands]struct {
 	run  func(*client, *session)
 	back bool
 	list func(*client, *listing)
+	mode func(*client, *session)
 }{
 	config.CommandNew:  {run: func(c *client, _ *session) { c.attach(0, nil) }},
 	config.CommandNext: {run: func(c *client, _ *session) { c.step(1) }},
@@ -735,21 +762,63 @@ var commands = [config.Commands]struct {
 	config.CommandList:       {run: func(c *client, _ *session) { c.put(&wire.List{}) }, list: (*client).unlist},
 	config.CommandListChoose: {list: (*client).chosen},
 	config.CommandListLeave:  {list: (*client).unlist},
-	config.CommandPageUp:     {run: func(c *client, s *session) { c.scroll(s, c.page(s)) }, back: true},
-	config.CommandPageDown:   {run: func(c *client, s *session) { c.scroll(s, -c.page(s)) }, back: true},
+	config.CommandPageUp: {run: func(c *client, s *session) { c.scroll(s, c.page(s)) }, back: true,
+		mode: down(func(c *client, s *session) int { return -c.page(s) }, true)},
+	config.CommandPageDown: {run: func(c *client, s *session) { c.scroll(s, -c.page(s)) }, back: true,
+		mode: down((*client).page, true)},
 	config.CommandLineUp: {func(c *client, s *session) { c.scroll(s, 1) }, true,
-		func(_ *client, l *listing) { l.view.Selected = max(l.view.Selected-1, 0) }},
+		func(_ *client, l *listing) { l.view.Selected = max(l.view.Selected-1, 0) },
+		down(func(*client, *session) int { return -1 }, false)},
 	config.CommandLineDown: {func(c *client, s *session) { c.scroll(s, -1) }, true,
-		func(_ *client, l *listing) { l.view.Selected = min(l.view.Selected+1, len(l.ids)-1) }},
-	config.CommandTop:          {run: func(c *client, s *session) { c.scroll(s, held(s)) }, back: true},
-	config.CommandLive:         {run: func(c *client, s *session) { c.scroll(s, -s.screen.Back) }, back: true},
-	config.CommandCopy:         {run: func(c *client, _ *session) { c.copied() }},
+		func(_ *client, l *listing) { l.view.Selected = min(l.view.Selected+1, len(l.ids)-1) },
+		down(func(*client, *session) int { return 1 }, false)},
+	config.CommandTop: {run: func(c *client, s *session) { c.scroll(s, held(s)) }, back: true,
+		mode: (*client).oldest},
+	config.CommandLive: {run: func(c *client, s *session) { c.scroll(s, -s.screen.Back) }, back: true,
+		mode: (*client).newest},
+	config.CommandCopy:         {run: func(c *client, _ *session) { c.copied() }, mode: (*client).copies},
 	config.CommandPaste:        {run: func(c *client, _ *session) { c.pasted(terminal.SelectionClipboard) }},
 	config.CommandPastePrimary: {run: func(c *client, _ *session) { c.pasted(c.primary()) }},
 	config.CommandZoomIn:       {run: func(c *client, _ *session) { c.zoom(1) }},
 	config.CommandZoomOut:      {run: func(c *client, _ *session) { c.zoom(-1) }},
 	config.CommandZoomReset:    {run: func(c *client, _ *session) { c.zoom(0) }},
 	config.CommandFullscreen:   {run: func(c *client, _ *session) { c.fill() }},
+	config.CommandSelect:       {run: (*client).enter, mode: func(c *client, _ *session) { c.leaveMode() }},
+	config.CommandSearchBack:   {run: searches(true), mode: searches(true)},
+	config.CommandSearchForth:  {run: searches(false), mode: searches(false)},
+	config.CommandSearchTake:   {mode: (*client).takeText},
+	config.CommandSearchLeave:  {mode: (*client).untype},
+	config.CommandSearchErase:  {mode: (*client).erase},
+	config.CommandLeft:         {mode: goes(view.Left)},
+	config.CommandRight:        {mode: goes(view.Right)},
+	config.CommandWordForth:    {mode: goes(view.WordForth)},
+	config.CommandWordBack:     {mode: goes(view.WordBack)},
+	config.CommandWordEnd:      {mode: goes(view.WordEnd)},
+	config.CommandLineStart:    {mode: goes(view.LineStart)},
+	config.CommandLineFirst:    {mode: goes(view.LineFirst)},
+	config.CommandLineEnd:      {mode: goes(view.LineEnd)},
+	config.CommandHalfPageUp:   {mode: down(func(c *client, s *session) int { return -max(c.height(s)/2, 1) }, true)},
+	config.CommandHalfPageDown: {mode: down(func(c *client, s *session) int { return max(c.height(s)/2, 1) }, true)},
+	config.CommandViewTop:      {mode: func(c *client, s *session) { c.toRow(s, 0) }},
+	config.CommandViewMiddle:   {mode: func(c *client, s *session) { c.toRow(s, (c.height(s)-1)/2) }},
+	config.CommandViewBottom:   {mode: func(c *client, s *session) { c.toRow(s, c.height(s)-1) }},
+	config.CommandSelectCells:  {mode: selects(view.ByCell)},
+	config.CommandSelectLines:  {mode: selects(view.ByLine)},
+	config.CommandSearchNext:   {mode: again(true)},
+	config.CommandSearchPrev:   {mode: again(false)},
+	config.CommandDrop:         {mode: (*client).drops},
+	config.CommandLeave:        {mode: func(c *client, _ *session) { c.leaveMode() }},
+}
+
+// command does what cmd asks of the session shown: in the mode what it does there
+func (c *client) command(s *session, cmd config.Command) {
+	switch does := &commands[cmd]; {
+	case s == nil:
+	case c.mode != nil && does.mode != nil:
+		does.mode(c, s)
+	case does.run != nil:
+		does.run(c, s)
+	}
 }
 
 // step shows the session d tabs on, around the strip's ends
@@ -789,7 +858,7 @@ func (c *client) fill() {
 }
 
 // key hands the program a key the client does not take, and a key's repeats
-// and release where its press was the program's
+// and release where its press was the program's. In the mode a key's repeats are presses.
 func (c *client) key(ev terminal.Event) error {
 	held := heldKey{ev.Key, ev.Rune}
 	at := slices.Index(c.taken, held)
@@ -797,6 +866,8 @@ func (c *client) key(ev terminal.Event) error {
 	case ev.Action != terminal.KeyPress && at >= 0:
 		if ev.Action == terminal.KeyRelease {
 			c.taken = slices.Delete(c.taken, at, at+1)
+		} else if c.mode != nil && c.list == nil {
+			c.claim(ev)
 		}
 		return nil
 	case ev.Action != terminal.KeyPress:
@@ -811,14 +882,14 @@ func (c *client) key(ev terminal.Event) error {
 	return c.input(ev)
 }
 
-// claim runs the command a key is bound to after the prefix, or alone: with no
-// prefix, with the view scrolled back and the command a scroll, or by its chord
-// in the window. It reports whether the key was the client's: the prefix pressed
-// twice, a chord that scrolls the alternate screen, which has no history, and every
-// other key, the list's among them, are the program's. A modifier goes with the next.
+// claim runs the command a key is bound to: over the list, after the prefix, in the mode, or
+// alone, with no prefix, with the view scrolled back and the command a scroll, or by its
+// chord in the window. It reports whether the key was the client's: every key is over the
+// list and in the mode, and else none unbound, nor the prefix pressed twice, nor a chord
+// that scrolls the alternate screen, which has no history. A modifier goes with the next.
 func (c *client) claim(ev terminal.Event) bool {
 	if config.Lone(ev.Key) {
-		return c.list != nil
+		return c.list != nil || c.mode != nil
 	}
 	if c.list != nil {
 		c.choose(ev)
@@ -830,24 +901,28 @@ func (c *client) claim(ev terminal.Event) bool {
 	c.at = nowhere
 	s, lead := c.shown(), c.leading
 	c.leading, c.owed = false, c.owed || lead
-	cmd, bound := c.cfg.Bindings.Command(ev)
-	switch {
-	case lead && c.cfg.Prefix.Is(ev):
-		return false
-	case lead, bound && commands[cmd].back && c.scrolled():
-	case c.cfg.Prefix.Is(ev):
+	cmd, bound := c.cfg.Bindings.Command(ev, config.AfterPrefix)
+	switch prefix := c.cfg.Prefix.Is(ev); {
+	case lead && !prefix:
+	case prefix && !lead:
 		c.leading, c.owed = true, true
 		return true
+	case c.mode != nil:
+		c.press(s, ev)
+		return true
+	case prefix:
+		return false
+	case bound && commands[cmd].back && c.scrolled():
 	default:
 		if bound = bound && c.cfg.Prefix == (config.Chord{}); !bound && c.desktop != nil {
-			cmd, bound = c.cfg.Chords.Command(ev)
+			cmd, bound = c.cfg.Chords.Command(ev, config.InWindow)
 		}
-		if !bound || cmd.Lists() || commands[cmd].back && s != nil && s.screen.State.Modes&core.ModeAltScreen != 0 {
+		if !bound || commands[cmd].back && s != nil && s.screen.State.Modes&core.ModeAltScreen != 0 {
 			return false
 		}
 	}
-	if bound && s != nil && !cmd.Lists() {
-		commands[cmd].run(c, s)
+	if bound {
+		c.command(s, cmd)
 	}
 	return true
 }
@@ -855,9 +930,9 @@ func (c *client) claim(ev terminal.Event) bool {
 // choose moves through the listed sessions, shows the one chosen or leaves, by the
 // keys bound to do so, the window's chords among them
 func (c *client) choose(ev terminal.Event) {
-	cmd, bound := c.cfg.Bindings.Command(ev)
+	cmd, bound := c.cfg.Bindings.Command(ev, config.OverList)
 	if !bound && c.desktop != nil {
-		cmd, bound = c.cfg.Chords.Command(ev)
+		cmd, bound = c.cfg.Chords.Command(ev, config.OverList)
 	}
 	if bound && commands[cmd].list != nil {
 		commands[cmd].list(c, c.list)
@@ -878,11 +953,11 @@ func (c *client) chosen(l *listing) {
 	}
 }
 
-// input hands ev to the shown session's program, over a list only the release
-// of a key it saw pressed; a key it reads and a paste take the view back to the
-// live screen
+// input hands ev to the shown session's program, over a list and in the mode the release of
+// a key it saw pressed and the focus alone; a key it reads and a paste take the view back to
+// the live screen
 func (c *client) input(ev terminal.Event) error {
-	if s := c.shown(); s != nil && (c.list == nil || ev.Action == terminal.KeyRelease) {
+	if s := c.shown(); s != nil && (c.list == nil && c.mode == nil || ev.Action == terminal.KeyRelease || ev.Type == terminal.EventFocus) {
 		if ev.Type == terminal.EventPaste || ev.Type == terminal.EventKey && ev.Action == terminal.KeyPress && !config.Lone(ev.Key) {
 			c.scroll(s, -s.screen.Back)
 		}
@@ -891,9 +966,17 @@ func (c *client) input(ev terminal.Event) error {
 	return nil
 }
 
-// paste hands a paste to the program in parts no message is too long for
+// paste hands a paste to the program in parts no message is too long for, leaving the mode
+// for it, or adds it to a search's text as that is typed
 func (c *client) paste(ev terminal.Event) error {
 	c.leading, c.owed = false, c.owed || c.leading
+	if m := c.mode; m != nil && c.list == nil {
+		if m.text != nil {
+			c.types(ev.Text)
+			return nil
+		}
+		c.leaveMode()
+	}
 	for text := ev.Text; text != ""; {
 		n := min(len(text), pasteBytes)
 		for n < len(text) && n > 0 && !utf8.RuneStart(text[n]) {

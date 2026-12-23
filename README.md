@@ -12,7 +12,7 @@ window. The CPU draws; a GPU is used only where one is there already.
 
 ## Status
 
-v0.17.0 is a terminal emulator end to end, its shells behind the server and its
+v0.18.0 is a terminal emulator end to end, its shells behind the server and its
 client nested in a terminal or in the window:
 
 - `core`: the boundary an emulator core is driven through, flat enough for a
@@ -25,13 +25,13 @@ client nested in a terminal or in the window:
 - `pty`: a program on a pseudo-terminal on Linux and FreeBSD, read through Go's
   poller.
 - `server`: the sessions, on a socket in a directory the user's alone, each
-  client sent one update in flight and each program its input as its modes ask;
-  `alterm -server` detaches it and it ends with its last session
-  ([doc/server.md](doc/server.md)).
+  client sent one update in flight and each program its input as its modes ask,
+  and a session's lines searched for a client; `alterm -server` detaches it and it
+  ends with its last session ([doc/server.md](doc/server.md)).
 - `client`, `view`, `config`: a client that reaches or starts the server and
   shows its sessions as tabs, nested or in the window, scrolled back through
-  history and selected by the pointer, its keys bound by one settings file
-  ([doc/client.md](doc/client.md)).
+  history, searched, and selected by the pointer or by keys, its keys bound by one
+  settings file ([doc/client.md](doc/client.md)).
 - `cmd/alterm`: the command and its three builds.
 - `bench`: the whole path measured, a program's bytes to a nested client's
   frames, a key to the screen and an idle session, beside tmux
@@ -47,7 +47,8 @@ its own of a 4-vCPU VM: a session takes a program's text as fast as the
 pseudo-terminal carries it, 88 to 100 MB/s, 11 to 13 times tmux nested alike,
 and a full-screen program's frames at 125 MB/s; a key reaches the screen in
 0.74 ms, tmux's in 0.48; idle, neither the server nor the client wakes, nested or
-in a window.
+in a window. A search reads a million lines of 80 columns in 0.2 s, and holds the session
+23 us at a time.
 [doc/bench.md](doc/bench.md) holds the tables and where the time goes.
 
 ## Front ends
@@ -131,6 +132,8 @@ session alone. The commands, after the prefix, `ctrl_b`:
 - `y` copies the selection to the clipboard, `]` pastes the clipboard and `}`
   the primary selection; the strip says so where a selection is too long to copy,
   over 512 KiB in a terminal or some 16 MB in the window on X11
+- `[` or `space` a selection by keys, and `?` and `/` a search of the session's lines,
+  back and forth ([below](#a-selection-by-keys-and-a-search))
 - `=` and `-` the window's text a size larger and smaller, `0` the size it opened
   at, and `f` full screen and back
 - the prefix again sends it to the program; any other key drops it
@@ -150,6 +153,7 @@ In the window these chords need no prefix:
 - `shift_page_up`, `shift_page_down`, `ctrl_shift_up`, `ctrl_shift_down`,
   `shift_home` and `shift_end` scroll, and are the program's on the alternate
   screen, which has no history
+- `ctrl_shift_space` begins a selection by keys, and `ctrl_shift_f` a search back
 - `ctrl_=` or `ctrl_+`, which is Ctrl with Shift and that key, and `ctrl_-` step the
   text's size, `ctrl_0` takes it back to the one it opened at, and on Windows `f11` or
   `alt_enter` fills the screen
@@ -175,12 +179,80 @@ shell. One that holds a control character opens nowhere, nor on Windows one that
 holds a space or a quote, where each program splits its command line its own way. The
 strip says why one does not open.
 
+### A selection by keys, and a search
+
+`[` or `space` after the prefix, or `ctrl_shift_space` in the window, enters a mode over
+the session shown, live or scrolled back. The view holds its lines while the program
+writes on, the terminal's cursor is the mode's, and these keys need no prefix:
+
+- `h`, `j`, `k` and `l`, or the arrows, go a cell or a row each way
+- `w` or `ctrl_right` to the next word, `b` or `ctrl_left` back a word and `e` to a word's
+  end, a word being what a double press takes
+- `0` or `home` to a line's start, `^` or `_` to its first letter and `$` or `end` to its
+  end, over all the rows it wraps on
+- `page_up` or `ctrl_b` a page back, `page_down` or `ctrl_f` forth, and `ctrl_u` and
+  `ctrl_d` half of one
+- `H`, `M` and `L` to the view's first, middle and last line
+- `g` or `ctrl_home` to history's oldest line, `G` or `ctrl_end` to the newest
+- `v` or `space` begins a selection by cells and `V` by lines, which every motion grows;
+  the same key drops it, and the other has it go by the other
+- `y` or `enter` copies what is selected and leaves the mode
+- `escape` drops what is selected, or the match shown, and stays where it is; with
+  neither it leaves the mode. `q` leaves at once
+- `?` and `/` type a text to search for, back or forth; `n` or `f3` goes to the next match
+  that way, and `N` or `shift_f3` to the one before
+
+The strip says ` select 8990/10023 17 `: the mode, the line its cursor is on of those
+there are, 0 for one history let go of since, and the column. In the mode:
+
+- No key and no press of the pointer is the program's. It writes on under the view, whose
+  lines stay as they were though history lets go of them; its bell rings; and the view is
+  live again as the mode is left.
+- A line come back to is shown as it is then, and so are those beside a match and, by `G`,
+  the newest.
+- The prefix leads the commands as ever, and comes first: pressed twice it is the mode's
+  own key, `ctrl_b` a page back, and not sent to the program. The commands that scroll and
+  `copy` do as the mode's keys do, and `[` leaves it. So do another session shown, a new
+  one, and a paste, which is the program's.
+- The pointer, where alterm has it: a press moves the cursor, a drag, a double and a
+  triple press select as ever, the motions growing that on, and the wheel scrolls.
+  Nested with the pointer the terminal's, that stays so.
+- A new size keeps the text the view begins with, and its cursor there. What is selected
+  goes as the lines are cut anew, or as a taller screen takes some back from history.
+
+A search is of every line the session keeps, history's and the screen's, as they are, or
+on the alternate screen of its rows alone:
+
+- Its text is typed on the strip, or pasted, 1 KiB at most. `enter` searches for it, or
+  with none typed for the last again; `backspace` erases; `escape` leaves it, and the mode
+  too where the search entered that.
+- It finds the text across a row's wrap, not from one line into the next, and in either
+  case unless it holds a capital.
+- In the mode it goes from the cursor. After the prefix `?` and `/` enter the mode and go
+  over all the view shows first, back from its end or forth from its start.
+- A match is shown as a selection is, the cursor on its first cell: `y` copies it, `v`
+  begins a selection there, and one begun before grows to it.
+- It does not go round: the strip says the oldest or the newest line was reached.
+- The keys pressed as it goes on wait for it, but `escape` and `q`, which end it.
+
+Of the motions `e`, `ctrl_u`, `ctrl_d`, `H`, `M` and `L` have a letter alone, and so have
+`V` and `q`; every other command has a key that is none beside it. On a layout that is not
+Latin a letter counts by its place in the US layout, in the window and in a terminal that
+reports it. Alacritty reports none, so there:
+
+- with either `key_form` the letters do nothing, and those commands have no key but what
+  the settings give them, as the layout's own letter: `view_top = ["H", "Р"]`
+- with `key_form = "legacy"` `ctrl_u`, `ctrl_d`, `ctrl_b` and `ctrl_f` work, as bytes
+- the arrows, with Ctrl too, `home`, `end`, the paging keys, `space`, `enter`, `escape`
+  and `f3` do all the rest, and `0`, `_`, `?` and `/` where the layout types them
+
 ## Settings
 
 One file, `alterm/alterm.toml` in the user's configuration directory
 (`~/.config` on Linux and FreeBSD, `%AppData%` on Windows); `-config` reads
-another. A key it does not set keeps its default, and a key alterm has no
-setting for is refused by name. Every key, at its default:
+another, named from the directory alterm is started in. A key it does not set keeps its
+default, and a key alterm has no setting for is refused by name. Every key, at its
+default:
 
 ```toml
 frontend = "auto"    # auto, window or nested
@@ -210,6 +282,12 @@ line_up = "up"
 line_down = "down"
 top = "home"
 live = "end"
+select = ["[", "space"]
+search_back = "?"
+search_forth = "/"
+search_take = "enter" # over the text typed alone, with no prefix, as these two:
+search_leave = "escape"
+search_erase = "backspace"
 copy = "y"
 paste = "]"
 paste_primary = "}"
@@ -233,6 +311,12 @@ line_up = "ctrl_shift_up"
 line_down = "ctrl_shift_down"
 top = "shift_home"
 live = "shift_end"
+select = "ctrl_shift_space"
+search_back = "ctrl_shift_f"
+search_forth = ""
+search_take = ""
+search_leave = ""
+search_erase = ""
 copy = "ctrl_shift_c"
 paste = "ctrl_shift_v"
 paste_primary = "shift_insert"
@@ -240,6 +324,36 @@ zoom_in = ["ctrl_=", "ctrl_+"]
 zoom_out = "ctrl_-"
 zoom_reset = "ctrl_0"
 fullscreen = ""
+
+[select]             # each command's key in the mode that selects, or a list; empty, none
+left = ["h", "left"]
+right = ["l", "right"]
+line_up = ["k", "up"]
+line_down = ["j", "down"]
+word_forth = ["w", "ctrl_right"]
+word_back = ["b", "ctrl_left"]
+word_end = "e"
+line_start = ["0", "home"]
+line_first = ["^", "_"]
+line_end = ["$", "end"]
+page_up = ["ctrl_b", "page_up"]
+page_down = ["ctrl_f", "page_down"]
+half_page_up = "ctrl_u"
+half_page_down = "ctrl_d"
+view_top = "H"
+view_middle = "M"
+view_bottom = "L"
+top = ["g", "ctrl_home"]
+live = ["G", "ctrl_end"]
+select_cells = ["v", "space"]
+select_lines = "V"
+copy = ["y", "enter"]
+drop = "escape"
+leave = "q"
+search_back = "?"
+search_forth = "/"
+search_next = ["n", "f3"]
+search_prev = ["N", "shift_f3"]
 
 [links]              # a program's links, opened by a click
 modifier = "ctrl"    # the key held with the click: ctrl, alt or shift
@@ -251,9 +365,22 @@ On Windows `opener` is `["rundll32", "url.dll,FileProtocolHandler"]`, the chords
 `fullscreen` are `["f11", "alt_enter"]`, and a line is `text_size` pixels times the
 display's scale.
 
-`[bindings]` and `[chords]` hold every key alterm acts on but the prefix. A command
-takes one key or a list of them, `new = ["c", "ctrl_c"]`, in place of those it has by
-default, and a key two commands name is refused.
+`[bindings]`, `[chords]` and `[select]` hold every key alterm acts on but the prefix. A
+command takes one key or a list of them, `new = ["c", "ctrl_c"]`, in place of those it
+has by default. A key is one command's in each place it is pressed, and refused where two
+name it for the same:
+
+- after the prefix, or alone where none is set: `[bindings]`
+- alone in the window: `[chords]`, and `[bindings]` where no prefix is set
+- over the list of sessions: `line_up`, `line_down`, `list`, `list_choose` and `list_leave`
+  of either
+- over a search's text: `search_take`, `search_leave` and `search_erase` of either
+- in the mode that selects by keys: `[select]`
+
+So `n` is `next` after the prefix and `search_next` in the mode, and `enter` chooses from
+the list, takes a search's text and copies; `next = "c"` beside `new = "c"` is refused. A
+key that counts in two places at once goes to the first of these: the prefix, the mode's
+own, `[bindings]` where no prefix is set, `[chords]`.
 
 `fallback_fonts` names each file by its whole path, on Windows with `/` or `\\`, and a
 character Hack lacks is drawn by the first that has it. A collection holds several faces:
@@ -284,8 +411,9 @@ for each modifier held: `alt_n`, `ctrl_shift_c`, `super_1`. It matches so:
   keys match as the main block's, and a modifier alone is no key.
 
 A key pressed alone, a chord or any binding with no prefix, must not be a
-character a program would read as text, but over the list, and is the client's
-alone: `shift_page_up` scrolls and leaves `page_up` to the program.
+character a program would read as text, and is the client's alone: `shift_page_up`
+scrolls and leaves `page_up` to the program. Over the list and in the mode that selects
+by keys any key may be bound, and over a search's text none that types.
 
 ## Building
 

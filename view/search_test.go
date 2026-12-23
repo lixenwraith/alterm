@@ -1,0 +1,248 @@
+package view
+
+import (
+	"fmt"
+	"math/rand/v2"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/lixenwraith/alterm/core"
+	"github.com/lixenwraith/alterm/core/vt"
+	"github.com/lixenwraith/terminal"
+)
+
+// glyph is a rune of a session's text and the cells it lies in, a line feed in none
+type glyph struct {
+	r           rune
+	first, last Spot
+}
+
+// held is a session's lines as its core gives them, from the oldest on, line 0 its top row
+type held struct {
+	cols, history, n int
+	cells            []core.Cell
+	wraps            []uint64
+}
+
+func hold(k *vt.VT) held {
+	st := k.State()
+	h := held{cols: int(st.Cols), history: int(st.History), n: int(st.History + st.Rows)}
+	h.cells, h.wraps = make([]core.Cell, h.n*h.cols), k.Wraps(nil, -h.history, h.n)
+	k.Rows(h.cells, -h.history, h.n)
+	return h
+}
+
+func (h *held) on(y int) bool { return h.wraps[y>>6]>>(y&63)&1 != 0 }
+
+// whole is h's text as a copy of all of it has it
+func (h *held) whole() (all []glyph) {
+	for y := range h.n {
+		row, line := h.cells[y*h.cols:(y+1)*h.cols], int64(y-h.history)
+		end := h.cols
+		for end > 0 && row[end-1].Rune == 0 {
+			end--
+		}
+		for x, c := range row[:end] {
+			switch {
+			case c.Attrs&terminal.AttrSpacer != 0:
+			case c.Attrs&terminal.AttrWide != 0:
+				all = append(all, glyph{c.Rune, Spot{line, x}, Spot{line, x + 1}})
+			default:
+				all = append(all, glyph{max(c.Rune, ' '), Spot{line, x}, Spot{line, x}})
+			}
+		}
+		if !h.on(y) {
+			all = append(all, glyph{r: '\n'})
+		}
+	}
+	return all
+}
+
+// scanned is the match a plain scan of all finds: of every place text lies, the nearest to from
+func scanned(all []glyph, text string, from Spot, back bool) (found Selection, ok bool) {
+	want := []rune(text)
+	capital := strings.ToLower(text) != text
+	for i := 0; i+len(want) <= len(all); i++ {
+		same := true
+		for j, r := range want {
+			same = same && (all[i+j].r == r || !capital && strings.EqualFold(string(all[i+j].r), string(r)))
+		}
+		at := all[i].first
+		switch {
+		case !same:
+		case back && at.before(from):
+			found, ok = Selection{at, all[i+len(want)-1].last}, true
+		case !back && from.before(at):
+			return Selection{at, all[i+len(want)-1].last}, true
+		}
+	}
+	return found, ok
+}
+
+// searched is what a Search finds in h, handed most lines at a time
+func (h *held) searched(text string, from Spot, back bool, most int) (Selection, bool) {
+	s := NewSearch(text, from, back)
+	for steps := 0; ; steps++ {
+		first, n := s.Next(-int64(h.history), int64(h.n-h.history), most)
+		if n == 0 {
+			return Selection{}, false
+		}
+		at, wraps := int(first)+h.history, make([]uint64, (n+63)>>6)
+		for y := range n {
+			if h.on(at + y) {
+				wraps[y>>6] |= 1 << (y & 63)
+			}
+		}
+		if m, ok := s.Read(h.cells[at*h.cols:(at+n)*h.cols], h.cols, first, wraps); ok {
+			return m, true
+		}
+		if steps > 2*h.n+2 {
+			panic("the search never ends")
+		}
+	}
+}
+
+// randomLines is a core of lines of random runes, some wide and some of another's case, with
+// erased cells among them, rows that wrap and rows that wrap though both their halves are erased
+func randomLines(r *rand.Rand) held {
+	runes := [][]rune{[]rune("aaAbBс ﬀСкК中Σσς  "), []rune("aaab"), []rune("a中")}[r.IntN(3)]
+	k := vt.New(1+r.IntN(12), 1+r.IntN(5), r.IntN(30))
+	cols := int(k.State().Cols)
+	for range 1 + r.IntN(30) {
+		for range r.IntN(3 * cols) {
+			switch r.IntN(12) {
+			case 0:
+				fmt.Fprintf(feeder{k}, "\x1b[%dC", 1+r.IntN(3))
+			case 1:
+				fmt.Fprintf(feeder{k}, "\x1b[%dX", 1+r.IntN(4))
+			default:
+				k.Feed([]byte(string(runes[r.IntN(len(runes))])))
+			}
+		}
+		if r.IntN(6) == 0 && cols > 1 { // the row under the cursor, half by half
+			fmt.Fprintf(feeder{k}, "\x1b[1K\x1b[K")
+		}
+		if r.IntN(4) > 0 {
+			k.Feed([]byte("\r\n"))
+		}
+	}
+	h := hold(k)
+	for y := range h.n { // a resize may leave any row wrapping, the last among them
+		if r.IntN(10) == 0 {
+			h.wraps[y>>6] |= 1 << (y & 63)
+		}
+	}
+	return h
+}
+
+type feeder struct{ k *vt.VT }
+
+func (f feeder) Write(p []byte) (int, error) { f.k.Feed(p); return len(p), nil }
+
+// Whatever a session's lines hold and wherever it goes from, a search finds what a plain
+// scan of its whole text does, back and forth, however many lines it is handed at a time,
+// and nothing where there is none
+func TestASearchFindsWhatAPlainScanFinds(t *testing.T) {
+	found, across := 0, 0
+	for seed := range uint64(60000) {
+		r := rand.New(rand.NewPCG(seed, 1))
+		h := randomLines(r)
+		all := append(h.whole(), glyph{r: '\n'})
+		var text []rune
+		switch at := r.IntN(len(all)); r.IntN(4) {
+		case 0: // of the runes there are, but in an order that may be nowhere
+			for range 1 + r.IntN(4) {
+				text = append(text, all[r.IntN(len(all))].r)
+			}
+		default: // what is there, whatever its case
+			for _, g := range all[at:min(at+1+r.IntN(1+r.IntN(40)), len(all))] {
+				if text = append(text, g.r); r.IntN(3) == 0 {
+					text[len(text)-1] = []rune(strings.ToLower(string(g.r)))[0]
+				}
+			}
+		}
+		want := strings.ReplaceAll(string(text), "\n", "")
+		if want == "" {
+			continue
+		}
+		from := Spot{int64(r.IntN(h.n+4) - h.history - 2), r.IntN(h.cols+3) - 1}
+		back, most := r.IntN(2) == 0, 1+r.IntN(1+r.IntN(20))
+		m, ok := scanned(all, want, from, back)
+		got, gotOK := h.searched(want, from, back, most)
+		if ok != gotOK || got != m {
+			t.Fatalf("seed %d: %q from %+v, back %v, %d lines at a time: found %+v, %v; a scan finds %+v, %v, in\n%q", seed, want, from, back, most,
+				got, gotOK, m, ok, text)
+		}
+		if ok {
+			if found++; m.End.Line/int64(most) != m.Start.Line/int64(most) {
+				across++
+			}
+		}
+	}
+	if found < 10000 || across < 1000 {
+		t.Errorf("%d searches found, %d of them across the lines of a step: the lines hold too little", found, across)
+	}
+}
+
+// A search reads history that shrinks and grows meanwhile to its end: no line that came
+// after it began, and none let go of since
+func TestASearchEndsWhateverALineComesTo(t *testing.T) {
+	cells := make([]core.Cell, 4*4)
+	for _, back := range []bool{false, true} {
+		s := NewSearch("x", Spot{-500, 2}, back)
+		oldest, end, read := int64(-1000), int64(10), 0
+		for {
+			first, n := s.Next(oldest, end, 4)
+			if n == 0 {
+				break
+			}
+			if first < oldest || first+int64(n) > 10 {
+				t.Fatalf("back %v: it reads from %d, %d lines, of those from %d to 10 as it began", back, first, n, oldest)
+			}
+			s.Read(cells[:n*4], 4, first, nil)
+			read, oldest, end = read+n, oldest+3, end+100
+		}
+		if most := 510; read == 0 || read > most {
+			t.Errorf("back %v: it read %d lines, want some and %d at most", back, read, most)
+		}
+	}
+}
+
+// A match is of lines that follow one another: none is made of those either side of what
+// history let go of as they were read
+func TestAMatchIsOfLinesThatFollowOneAnother(t *testing.T) {
+	for _, oldest := range []int64{-9, -5} { // as the second line is read
+		s := NewSearch("ab", Spot{-9, -1}, false)
+		read := func(oldest int64, r rune) bool { // a line of r that wraps
+			first, n := s.Next(oldest, 1, 1)
+			_, found := s.Read([]core.Cell{{Rune: r}}[:n], 1, first, []uint64{1})
+			return found
+		}
+		read(-9, 'a')
+		if found := read(oldest, 'b'); found != (oldest == -9) {
+			t.Errorf("a on line -9 and b on the oldest held then, %d: found %v", oldest, found)
+		}
+	}
+}
+
+// The letters of a text with no capital match in either case, past ASCII too, and those of
+// one that holds a capital as they are
+func TestACapitalMatchesAsItIs(t *testing.T) {
+	k := vt.New(40, 1, 0)
+	k.Feed([]byte("Ошибка ошибка ERROR Error error"))
+	h := hold(k)
+	for text, want := range map[string][]int{"ошибка": {0, 7}, "Ошибка": {0}, "error": {14, 20, 26}, "Error": {20}, "RROR": {15}, "ERRor": nil, "r e": {18, 24}, " ": {6, 13, 19, 25}} {
+		var got []int
+		for from := (Spot{0, -1}); ; {
+			m, ok := h.searched(text, from, false, 9)
+			if !ok {
+				break
+			}
+			got, from = append(got, m.Start.X), m.Start
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%q is found at %v, want %v", text, got, want)
+		}
+	}
+}

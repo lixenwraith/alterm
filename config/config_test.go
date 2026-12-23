@@ -35,7 +35,8 @@ func TestAKeyNotSetKeepsItsDefault(t *testing.T) {
 	empty := settings(t, "")
 	some := settings(t, "history = 5\nprogram_copy = false\ntext_size = 20\nzoom_modifier = \"\"\nkey_form = \"legacy\"\n"+
 		"fallback_fonts = [\""+root+"a.otf\", \""+root+"b.ttc#2\"]\n\n"+
-		"[bindings]\nnext = \"alt_n\"\nprev = [\"alt_p\", \"b\"]\n\n[chords]\ncopy = \"\"\npaste = []\n\n[links]\nschemes = [\"gemini\"]\n")
+		"[bindings]\nnext = \"alt_n\"\nprev = [\"alt_p\", \"b\"]\n\n[chords]\ncopy = \"\"\npaste = []\n\n[select]\nleave = [\"q\", \"i\"]\n\n"+
+		"[links]\nschemes = [\"gemini\"]\n")
 	for _, c := range []struct {
 		path string
 		set  func(*Config)
@@ -44,6 +45,7 @@ func TestAKeyNotSetKeepsItsDefault(t *testing.T) {
 		{some, func(cfg *Config) {
 			cfg.History, cfg.Bindings[CommandNext] = 5, []Chord{{char, 'n', alt}}
 			cfg.Bindings[CommandPrev] = []Chord{{char, 'p', alt}, {char, 'b', 0}}
+			cfg.Select[CommandLeave] = []Chord{{char, 'q', 0}, {char, 'i', 0}}
 			cfg.ProgramCopy, cfg.Chords[CommandCopy], cfg.Chords[CommandPaste], cfg.Links.Schemes = false, nil, nil, []string{"gemini"}
 			cfg.TextSize, cfg.ZoomModifier, cfg.KeyForm = 20, 0, KeysLegacy
 			cfg.FallbackFonts = []string{root + "a.otf", root + "b.ttc#2"}
@@ -58,21 +60,33 @@ func TestAKeyNotSetKeepsItsDefault(t *testing.T) {
 	}
 }
 
-// A key alterm has no setting for is refused by its name, under a table too
+// A key alterm has no setting for is refused by its name, under a table too, where a
+// command of another table's is one
 func TestAKeyWithNoSettingIsNamed(t *testing.T) {
-	_, err := Load(settings(t, "histroy = 5\n\n[bindings]\nnew = \"c\"\nnwe = \"x\"\n\n[chords]\nzoom = \"f2\"\n\n"+
-		"[links]\nscheme = \"http\"\n\n[window]\ncols = 80\n"))
-	for _, key := range []string{`"bindings.nwe"`, `"chords.zoom"`, `"histroy"`, `"links.scheme"`, `"window"`} {
+	_, err := Load(settings(t, "histroy = 5\n\n[bindings]\nnew = \"c\"\nnwe = \"x\"\nword_end = \"e\"\n\n[chords]\nzoom = \"f2\"\n\n"+
+		"[select]\nleave = \"q\"\nnew = \"c\"\n\n[links]\nscheme = \"http\"\n\n[window]\ncols = 80\n"))
+	for _, key := range []string{`"bindings.nwe"`, `"bindings.word_end"`, `"chords.zoom"`, `"select.new"`, `"histroy"`, `"links.scheme"`, `"window"`} {
 		if err == nil || !strings.Contains(err.Error(), key) {
 			t.Errorf("unknown key %s: refused with %v", key, err)
 		}
 	}
 }
 
-// A file -config names is read or refused, never passed over for the defaults
-func TestANamedFileMustBeThere(t *testing.T) {
-	if _, err := Load(filepath.Join(t.TempDir(), "none.toml")); err == nil {
-		t.Error("a settings file named that is not there is read as the defaults")
+// A file -config names is read or refused, never passed over for the defaults: from the
+// directory alterm was started in, and known or refused by its whole path
+func TestANamedFileIsReadOrRefusedByItsWholePath(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	if err := os.WriteFile("there.toml", nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if cfg, err := Load("there.toml"); err != nil || cfg.File != filepath.Join(dir, "there.toml") {
+		t.Errorf("a file there is read as %q, %v", cfg.File, err)
+	}
+	for _, name := range []string{"none.toml", "."} { // a directory cannot be read either
+		if _, err := Load(name); err == nil || !strings.Contains(err.Error(), filepath.Join(dir, name)+":") {
+			t.Errorf("%s is refused with %v, want it named", name, err)
+		}
 	}
 }
 
@@ -107,6 +121,9 @@ func TestAValueAltermCannotUseIsRefusedByItsKey(t *testing.T) {
 		"[chords]\nlist = \"ctrl_tab\"":         "chords.list: ctrl_tab is next's key",
 		"[chords]\nlist = [\"f2\", \"ctrl_+\"]": "chords.zoom_in: ctrl_+ is list's key",
 		`prefix = "ctrl_tab"`:                   "chords.next: ctrl_tab is the prefix",
+		"[bindings]\nsearch_take = \"ctrl_b\"":  "bindings.search_take: ctrl_b is the prefix",
+		"[bindings]\nsearch_erase = \"x\"":      "bindings.search_erase: x types, which over a search's text is that text",
+		"[chords]\nsearch_leave = \"space\"":    "chords.search_leave: space types",
 		"prefix = ":                             "",
 		"prefix = \"\"\n[bindings]\n" + alone:   "-",
 		"prefix = \"\"\n[bindings]\n" + alone + "[chords]\nlist = \"alt_c\"":    "chords.list: alt_c is new's key",
@@ -122,12 +139,52 @@ func TestAValueAltermCannotUseIsRefusedByItsKey(t *testing.T) {
 	}
 }
 
+// A key is one command's in each place it is pressed in, and may be another's in another:
+// after the prefix, over the list, over a search's text, in the mode, alone in the window
+func TestAKeyIsOneCommandsInEachPlace(t *testing.T) {
+	for text, refused := range map[string]string{
+		"":                                  "", // enter and escape are the list's and a search's text's both
+		"[bindings]\nkill = \"enter\"":      "",
+		"[bindings]\nsearch_erase = \"up\"": "",
+		"[select]\nselect_lines = [\"V\", \"ctrl_shift_t\", \"c\"]":   "",
+		"[select]\nleave = \"ctrl_b\"\npage_up = \"page_up\"":         "", // the prefix, pressed twice
+		"[chords]\nlist_choose = \"ctrl_tab\"":                        "",
+		"[bindings]\nlist_choose = \"up\"":                            "bindings.line_up: up is list_choose's key",
+		"[bindings]\nlist_leave = \"s\"":                              "bindings.list_leave: s is list's key",
+		"[bindings]\nsearch_erase = \"enter\"":                        "bindings.search_erase: enter is search_take's key",
+		"[bindings]\nsearch_back = \"c\"":                             "bindings.search_back: c is new's key",
+		"[select]\ndrop = \"q\"":                                      "select.leave: q is drop's key",
+		"[chords]\nlist_choose = \"down\"":                            "chords.list_choose: down is line_down's key", // over the list both tables are read
+		"[chords]\nselect = \"ctrl_tab\"":                             "chords.select: ctrl_tab is next's key",
+		"prefix = \"\"\n[bindings]\n" + alone + "kill = \"escape\"\n": "",
+	} {
+		cfg, err := Load(settings(t, strings.Replace(text, "kill = \"\"\n", "", 1)))
+		switch {
+		case refused == "" && err != nil, refused != "" && (err == nil || !strings.Contains(err.Error(), refused)):
+			t.Errorf("%q: %v, want %q", text, err, refused)
+		case refused == "" && len(cfg.Bindings[CommandSearchTake]) == 0:
+			t.Errorf("%q: taken with no key", text)
+		}
+	}
+	cfg := Default()
+	enter := event(terminal.KeyEnter, 0, 0, 0, "", 0)
+	for at, want := range map[Place]Command{AfterPrefix: Commands, InWindow: Commands, OverList: CommandListChoose, OverText: CommandSearchTake} {
+		if got, bound := cfg.Bindings.Command(enter, at); bound != (want < Commands) || bound && got != want {
+			t.Errorf("at %v enter runs %v, %v", at, got, bound)
+		}
+	}
+	if got, bound := cfg.Select.Command(enter, InMode); !bound || got != CommandCopy {
+		t.Errorf("in the mode enter runs %v, %v", got, bound)
+	}
+}
+
 // alone binds every command to a chord, as a window may with no prefix, but one
 // of the list's, which no program reads, to a character
 const alone = "new = \"alt_c\"\nnext = \"alt_n\"\nprev = \"alt_p\"\ndetach = \"alt_d\"\nkill = \"\"\nlist = \"f2\"\nlist_leave = \"q\"\n" +
 	"page_up = \"shift_page_up\"\npage_down = \"shift_page_down\"\nline_up = \"shift_up\"\nline_down = \"shift_down\"\n" +
 	"top = \"shift_home\"\nlive = \"shift_end\"\ncopy = \"ctrl_insert\"\npaste = \"\"\npaste_primary = \"alt_insert\"\n" +
-	"zoom_in = \"ctrl_=\"\nzoom_out = \"ctrl_-\"\nzoom_reset = \"ctrl_0\"\nfullscreen = \"f11\"\n"
+	"zoom_in = \"ctrl_=\"\nzoom_out = \"ctrl_-\"\nzoom_reset = \"ctrl_0\"\nfullscreen = \"f11\"\n" +
+	"select = \"ctrl_space\"\nsearch_back = \"alt_f\"\nsearch_forth = \"\"\n"
 
 // Windows' defaults, which no test runs there to read, are taken, and a chord fills
 // the screen there alone
@@ -157,19 +214,24 @@ func TestEachKeyOfAListRunsItsCommand(t *testing.T) {
 		{&cfg.Chords, event(char, '=', 0, 0, "", ctrl), CommandZoomIn}, {&cfg.Chords, event(char, '=', '+', 0, "", ctrl|shift), CommandZoomIn},
 		{&cfg.Chords, event(char, '+', 0, 0, "", ctrl), CommandZoomIn}, {&cfg.Chords, event(char, '=', '+', 0, "+", shift), Commands},
 	} {
-		if got, bound := c.keys.Command(c.ev); bound != (c.want < Commands) || bound && got != c.want {
+		at := AfterPrefix
+		if c.keys == &cfg.Chords {
+			at = InWindow
+		}
+		if got, bound := c.keys.Command(c.ev, at); bound != (c.want < Commands) || bound && got != c.want {
 			t.Errorf("%+v runs %v, %v; want command %d of %d", c.ev, got, bound, c.want, Commands)
 		}
 	}
 }
 
 // Whatever a settings file holds, it is taken or refused, and one taken holds what the
-// client rests on: a key is one command's, no key pressed alone types but over the list,
-// the lists written as they are spelled read back the same, and the numbers are within
-// their bounds
+// client rests on: a key is one command's in each place it is pressed in, none pressed
+// alone or over a search's text types, the lists written as they are spelled read back the
+// same, and the numbers are within their bounds
 func FuzzAnySettingsAreTakenOrRefused(f *testing.F) {
 	for _, text := range []string{"", "prefix = \"\"\n[bindings]\n" + alone, "text_size = 12\nhistory = 0\nzoom_modifier = \"\"\n",
-		"[bindings]\nnew = [\"c\", \"ctrl_c\", \"\"]\nkill = []\n[chords]\nzoom_in = \"ctrl_+\"\nfullscreen = [\"f11\", \"alt_enter\"]\n", "fallback_fonts = [\"/a.ttc#2\", \"/b\"]\n", "prefix = \"f12\"\n[links]\nopener = [\"a\", \"b\"]\nschemes = []\n"} {
+		"[bindings]\nnew = [\"c\", \"ctrl_c\", \"\"]\nkill = []\n[chords]\nzoom_in = \"ctrl_+\"\nfullscreen = [\"f11\", \"alt_enter\"]\n", "fallback_fonts = [\"/a.ttc#2\", \"/b\"]\n",
+		"[select]\nleave = [\"q\", \"ctrl_b\"]\npage_up = []\nword_end = \"\"\n[bindings]\nsearch_take = \"enter\"\nlist_choose = [\"enter\", \"x\"]\n", "prefix = \"f12\"\n[links]\nopener = [\"a\", \"b\"]\nschemes = []\n"} {
 		f.Add([]byte(text))
 	}
 	f.Fuzz(func(t *testing.T, data []byte) {
@@ -185,24 +247,35 @@ func FuzzAnySettingsAreTakenOrRefused(f *testing.F) {
 		}
 		f := defaults(false)
 		f.Prefix = cfg.Prefix.String()
-		owner := map[Chord]Command{}
-		for _, keys := range [...]*Keys{&cfg.Bindings, &cfg.Chords} {
-			alone := keys == &cfg.Chords || cfg.Prefix == Chord{}
-			if keys == &cfg.Chords && cfg.Prefix != (Chord{}) {
-				clear(owner) // after the prefix a key may be another command's than alone
-			}
-			spelled := f.Bindings
-			if keys == &cfg.Chords {
-				spelled = f.Chords
-			}
+		var owner [InMode + 1]map[Chord]Command
+		for i, keys := range cfg.keys() {
 			for c := range Commands {
-				spelled[c.String()] = nil
-				for _, k := range keys[c] {
-					if was, taken := owner[k]; k == (Chord{}) || k == cfg.Prefix || taken && was != c || alone && k.Types() && !c.Lists() {
-						t.Fatalf("%v is taken as %v's key, the prefix %v", k, c, cfg.Prefix)
+				if commands[c].at&tables[i].at == 0 {
+					if len(keys[c]) > 0 {
+						t.Fatalf("%v has the keys %v in %s", c, keys[c], tables[i].name)
 					}
-					owner[k], spelled[c.String()] = c, append(spelled[c.String()], k.String())
+					continue
 				}
+				spelled := []string{}
+				for _, k := range keys[c] {
+					spelled = append(spelled, k.String())
+					for _, p := range places {
+						if commands[c].at&tables[i].at&p == 0 {
+							continue
+						}
+						if p == AfterPrefix && cfg.Prefix == (Chord{}) {
+							p = InWindow // both are pressed alone
+						}
+						if owner[p] == nil {
+							owner[p] = make(map[Chord]Command)
+						}
+						if was, taken := owner[p][k]; k == (Chord{}) || k == cfg.Prefix && p != InMode || taken && was != c || p&(InWindow|OverText) != 0 && k.Types() {
+							t.Fatalf("%v is taken as %v's key at %v, the prefix %v", k, c, p, cfg.Prefix)
+						}
+						owner[p][k] = c
+					}
+				}
+				(*f.keys()[i])[c.String()] = spelled
 			}
 		}
 		text, err := toml.Marshal(f)
@@ -210,7 +283,7 @@ func FuzzAnySettingsAreTakenOrRefused(f *testing.F) {
 			t.Fatal(err)
 		}
 		if back, err := defaults(false).read(text); err != nil || back.Prefix != cfg.Prefix ||
-			!reflect.DeepEqual(back.Bindings, cfg.Bindings) || !reflect.DeepEqual(back.Chords, cfg.Chords) {
+			!reflect.DeepEqual(back.Bindings, cfg.Bindings) || !reflect.DeepEqual(back.Chords, cfg.Chords) || !reflect.DeepEqual(back.Select, cfg.Select) {
 			t.Fatalf("written as\n%s\nthe keys read back as %v, %v, %v, %v", text, back.Prefix, back.Bindings, back.Chords, err)
 		}
 	})
@@ -299,7 +372,7 @@ func TestAKeysOwnBindingComesBeforeItsTwins(t *testing.T) {
 		t.Fatal(err)
 	}
 	for k, want := range map[terminal.Key]Command{terminal.KeyPageUp: CommandPageUp, terminal.KeyKPPageUp: CommandLive} {
-		if got, ok := cfg.Bindings.Command(event(k, 0, 0, 0, "", 0)); !ok || got != want {
+		if got, ok := cfg.Bindings.Command(event(k, 0, 0, 0, "", 0), AfterPrefix); !ok || got != want {
 			t.Errorf("%s runs %v, %v; want %v", terminal.KeyName(k), got, ok, want)
 		}
 	}

@@ -5,7 +5,9 @@ import (
 	"math/rand/v2"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/lixenwraith/alterm/core"
 	"github.com/lixenwraith/color"
@@ -51,6 +53,9 @@ func TestAMessageParsesBackAsItWasSent(t *testing.T) {
 		&Error{Text: "no such session"},
 		&Fetch{Session: 9, Kind: FetchLink, N: 1 << 31},
 		&Fetched{Session: 9, Kind: FetchSelection, N: 1, Set: 7, Data: "héllo\x00"},
+		&Search{Session: 9, N: 1 << 31, Back: true, Lines: 1<<32 + 5, From: Spot{-7, -1}, Text: strings.Repeat("ё ", MaxText/3) + "x"},
+		&Search{Session: 9},
+		&Found{Session: 9, N: 3, Found: true, Lines: 1<<40 + 5, First: Spot{-1 << 31, 0}, Last: Spot{23, 1<<31 - 1}},
 	} {
 		frame := Append(nil, m)
 		if got := parsed(t, frame); !reflect.DeepEqual(got, m) {
@@ -83,6 +88,16 @@ func TestAFrameOrAPeerOfAnotherKindIsRefused(t *testing.T) {
 		frame[at]++
 		if _, err := Parse(TypeHello, frame[5:]); err != ErrPeer {
 			t.Errorf("a hello changed at byte %d: %v, want %v", at, err, ErrPeer)
+		}
+	}
+}
+
+// A text a Search may not look for is refused: one longer than its bound, one that is no
+// UTF-8, and one no line holds, for its control characters
+func TestATextNoSearchLooksForIsRefused(t *testing.T) {
+	for _, text := range []string{strings.Repeat("a", MaxText+1), "a\xff", "a\nb", "a\x00", "\x1b[m", "\u009b"} {
+		if _, err := Parse(TypeSearch, Append(nil, &Search{Text: text})[5:]); err != ErrPayload {
+			t.Errorf("%.20q: %v, want %v", text, err, ErrPayload)
 		}
 	}
 }
@@ -242,6 +257,7 @@ func FuzzAnyBytesAreMessagesOrRefused(f *testing.F) {
 		&Rows{Cols: 3, Planes: []uint64{2}, Cells: cells, Extras: extras}, &Input{Event: terminal.Event{Type: terminal.EventPaste, Text: "x"}},
 		&Input{Event: terminal.Event{Type: terminal.EventKey, Key: terminal.KeyRune, Rune: 'x', Text: "x", Report: terminal.KeyReportFull}},
 		&Fetch{Kind: FetchColors}, &Fetched{Kind: FetchLink, Data: "u"},
+		&Search{N: 1, Back: true, Lines: 1 << 33, From: Spot{-9, -1}, Text: "ё x"}, &Found{N: 1, Found: true, First: Spot{-9, 2}, Last: Spot{-8, 0}},
 		&Update{State: core.State{Cols: 3, Rows: 2}, Dirty: []uint64{3}, Planes: []uint64{1}, Row: func(int) []core.Cell { return cells },
 			Extra: func(int) []core.Extra { return extras }}} {
 		f.Add(Append(nil, m))
@@ -260,6 +276,10 @@ func FuzzAnyBytesAreMessagesOrRefused(f *testing.F) {
 			case *Rows:
 				m.Copy(make([]core.Cell, m.N()*m.Cols))
 				m.CopyExtras(make([]core.Extra, m.N()*m.Cols))
+			case *Search:
+				if len(m.Text) > MaxText || !utf8.ValidString(m.Text) || strings.ContainsAny(m.Text, "\x00\n\x1b\u0085") {
+					t.Fatalf("a search for %q is taken", m.Text)
+				}
 			}
 		}
 	})

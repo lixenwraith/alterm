@@ -19,6 +19,7 @@ import (
 	"slices"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -222,6 +223,12 @@ type conn struct {
 	mu    sync.Mutex
 	views map[uint32]*view // the sessions attached, by number
 
+	asked     atomic.Pointer[wire.Search] // the search asked for last, nil once answered or ended
+	searching bool                        // a goroutine looks for it; under mu
+	stepped   time.Time                   // that goroutine's: when its last step was,
+	fed       uint64                      // how often the session had been fed then,
+	busy      bool                        // and whether since the step before
+
 	// The reader's: the frames read and the most of them held at once, an
 	// answer, an event encoded, history's rows and their extras, a fetch's bytes
 	buf    []byte
@@ -300,9 +307,11 @@ func (c *conn) drop(v *view) {
 	}
 }
 
-// close ends the connection and takes it off every session it was attached to
+// close ends the connection and its search, and takes it off every session it was
+// attached to
 func (c *conn) close() {
 	c.nc.Close()
+	c.asked.Store(nil)
 	close(c.done)
 	c.mu.Lock()
 	views := c.views
@@ -384,6 +393,7 @@ func (c *conn) handle(kind wire.Type, payload []byte, hello *bool) bool {
 	case *wire.Attach:
 		c.attach(m)
 	case *wire.Detach:
+		c.unlook(m.Session)
 		c.mu.Lock()
 		v := c.views[m.Session]
 		delete(c.views, m.Session)
@@ -433,6 +443,10 @@ func (c *conn) handle(kind wire.Type, payload []byte, hello *bool) bool {
 		// Looked for again: the send may have outlasted the session's grace
 		if ss, v := c.view(m.Session); ss != nil && m.Kind == wire.FetchSelection {
 			ss.answered(v)
+		}
+	case *wire.Search:
+		if c.look(m); m.Text != "" && c.session(m.Session) == nil {
+			c.refuse("no session %s", m.Session)
 		}
 	case *wire.List:
 		c.send(c.s.list())

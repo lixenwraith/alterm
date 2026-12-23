@@ -21,6 +21,10 @@ The rows:
 - `alterm`: its server (`-server`) and a client nested on the screen as `alterm
   new` runs it, with no settings read, the session running the program.
 - `control`: `alterm` again, the A/A control.
+- `search`: `alterm` with a second client on the client's core, which has every line of the
+  session searched for a text none holds, again as each answer comes. It takes one update
+  and acknowledges none, so it costs the server its searches alone. It never idles, and
+  `idle` leaves it out.
 - `tmux`: its server with the program in a session of the screen's size, and its
   client nested on the screen; `history-limit 10000`, as alterm keeps, and `RGB`
   in `terminal-features`, so it sends colors as alterm does. Left out where no
@@ -72,7 +76,8 @@ bare metal.
 - The screen takes every byte at once and draws nothing: a real terminal's own
   parsing and drawing come on top, and a slow one holds alterm's frames back,
   where terminal paces them.
-- The window is not measured, nor more than one client or session.
+- The window is not measured, nor more than one client that draws, nor one session's
+  load on another.
 
 ## Measured
 
@@ -135,6 +140,27 @@ tmux's server woke twice, for its status line, and its client never.
 - A key reaches the screen 0.5 ms later than on the terminal alone, 0.3 ms
   later than through tmux, whose server writes to the outer terminal itself:
   alterm's goes client, server, program, server, client.
+
+### A session searched without end
+
+The `search` row beside `alterm` and its control, on a Xeon at 2.3 GHz with 10,000 lines of
+history: medians of eight rounds of 64 MiB, each process on a core of its own and then on
+any (`-cpus ''`), where the server has several:
+
+```
+              a core each              any core
+MB/s in    alterm control search   alterm control search
+plain         102    87.8   91.0     67.6    63.7   54.4
+styled       90.5    89.8   91.4     61.2    63.7   58.1
+scroll       24.2    25.6   22.9     16.8    16.7   15.9
+frames        108     119    124      106     102   98.6
+a key, ms    0.72    0.79   0.65     0.76    0.74   0.69
+```
+
+- On one core the searches take what the server has to spare, and no workload reads outside
+  what the control does. With more they run beside the session, and `plain` loses 15 to 20
+  % of its speed to the lock their steps hold, the rest some 5 %.
+- A key loses nothing: a step holds the session 23 us at 80 columns, 40 at these 240.
 
 ## Where the time goes
 

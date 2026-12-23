@@ -915,7 +915,10 @@ func FuzzAnyBytesFromAClient(f *testing.F) {
 		in(terminal.Event{Type: terminal.EventFocus}), &wire.Resize{Session: 1, Cols: 30, Rows: 9}, &wire.Ack{Session: 1, Seq: 1},
 		&wire.History{Session: 1, Row: -3, N: 9}, &wire.List{}, &wire.Fetch{Session: 1, Kind: wire.FetchLink, N: 1},
 		&wire.Fetch{Session: 1, Kind: wire.FetchSelection, N: 9}, &wire.Fetch{Session: 1, Kind: wire.FetchColors},
-		&wire.Fetch{Session: 1, Kind: 200}, &wire.Attach{Session: 1, Cols: 3, Rows: 3}, &wire.Detach{Session: 1}, &wire.Kill{Session: 1}))
+		&wire.Fetch{Session: 1, Kind: 200}, &wire.Search{Session: 1, N: 1, From: wire.Spot{Row: -1 << 31, X: -1 << 31}, Text: " "},
+		&wire.Attach{Session: 1, Cols: 3, Rows: 3}, &wire.Search{Session: 1, N: 2, Back: true, Lines: 1 << 63, From: wire.Spot{Row: 1<<31 - 1, X: 1<<31 - 1}, Text: "é"},
+		&wire.Search{Session: 1, N: 3, Back: true, From: wire.Spot{Row: 3}, Text: "a longer text"}, &wire.Search{Session: 1}, &wire.Search{Session: 7, Text: "x"},
+		&wire.Detach{Session: 1}, &wire.Kill{Session: 1}))
 	f.Add(frames(&wire.Hello{}, &wire.Attach{Cols: 1 << 15, Rows: 1 << 15, Argv: []string{"x"}}, &wire.History{Session: 1, Row: -1 << 30, N: 1 << 15}))
 	f.Add(frames(&wire.Hello{}, &wire.Attach{Cols: 9, Rows: 3}, in(terminal.Event{Type: terminal.EventPaste, Text: strings.Repeat("y", 3*readSize/2)}), &wire.List{}))
 	f.Add(frames(&wire.Hello{}, &wire.Attached{}, &wire.Hello{}))

@@ -77,6 +77,7 @@ type session struct {
 	u       wire.Update // made under the lock, its Row and Extra reading the core
 	replies []byte      // the reader's
 
+	fed    atomic.Uint64        // how often the core was fed, counted under the lock
 	typist atomic.Pointer[view] // the client that typed last, whose size the session takes
 	modes  atomic.Uint64        // State's modes, and its key flags above them, read by input without the lock
 
@@ -440,6 +441,7 @@ func (ss *session) read() {
 
 func (ss *session) feed(p []byte) {
 	ss.mu.Lock()
+	ss.fed.Add(1)
 	ss.core.Feed(p)
 	ss.replies = ss.core.Replies(ss.replies[:0])
 	ss.collect()

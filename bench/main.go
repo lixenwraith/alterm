@@ -35,10 +35,11 @@ import (
 )
 
 // modes are the parts bench plays, by the word after its flags: the driver
-// with none; the client, nested on a screen; the programs a session runs.
+// with none; the client, nested on a screen, and one that searches; the
+// programs a session runs.
 // The server is -server, as alterm's client and server start it.
 var modes = map[string]func(args []string) error{
-	"client": nested, "write": write, "echo": echo,
+	"client": nested, "write": write, "echo": echo, "search": search,
 }
 
 func main() {
@@ -46,7 +47,7 @@ func main() {
 	serve := flag.Bool("server", false, "be alterm's server")
 	flag.String("config", "", "ignored: the server and the client read no settings")
 	flag.IntVar(&d.rounds, "rounds", 6, "the `rounds`, each running every row in turn, one row later than the last")
-	rowNames := flag.String("rows", "pty,alterm,control,tmux", "the rows, of "+names(rows[:], func(r row) string { return r.name }))
+	rowNames := flag.String("rows", "pty,alterm,control,search,tmux", "the rows, of "+names(rows[:], func(r row) string { return r.name }))
 	loads := flag.String("workloads", names(workloads[:], func(w workload) string { return w.name }), "the workloads")
 	measures := flag.String("measure", "path,key,idle", "what to measure: the path's throughput, a key to the screen, an idle session")
 	size := flag.String("size", "240x66", "the screen's `columns x rows`")
@@ -280,8 +281,8 @@ func (d *driver) drive() error {
 			for _, table := range m.runs(d) {
 				for k := range d.rows {
 					row := d.rows[(round+k)%len(d.rows)]
-					if m.name == "idle" && row.name == "pty" {
-						continue // no server and no client to idle
+					if m.name == "idle" && (row.name == "pty" || row.name == "search") {
+						continue // no server and no client to idle, or none that does
 					}
 					fig, err := m.run(d, table, row, round)
 					if err != nil {

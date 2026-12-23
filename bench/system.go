@@ -31,6 +31,7 @@ var rows = [...]row{
 	{"pty", startAlone, func(*run) {}, false},
 	{"alterm", startAlterm, func(*run) {}, true},
 	{"control", startAlterm, func(*run) {}, true}, // alterm again, the A/A control
+	{"search", startSearch, func(*run) {}, true},  // and with a client that searches its session
 	{"tmux", startTmux, stopTmux, false},
 }
 
@@ -53,6 +54,7 @@ type run struct {
 	argv       []string
 	scr        *screen
 	pids       [roles]int
+	searches   int // the pid of the client that searches, 0 for none
 	bytes      int // what the program will write
 }
 
@@ -214,7 +216,7 @@ func (r *run) end(row row) {
 	r.scr.p.Close()
 	for until := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
 		alive := false
-		for _, pid := range r.pids {
+		for _, pid := range append(r.pids[:], r.searches) {
 			alive = alive || pid > 0 && syscall.Kill(pid, 0) == nil
 		}
 		if !alive {

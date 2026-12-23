@@ -131,7 +131,7 @@ func TestAListIsShownInTheScreensPlace(t *testing.T) {
 // draws whole, whatever changes between: rows, scrolls, the session shown, the
 // screen's size, the terminal's, a list over it, the cells selected, the link
 // marked, the colors set, the screen reversed, the view scrolled back, the lines kept
-// above the screen, what the strip shows
+// above the screen, whether the view holds its own, what the strip shows
 func TestAFrameDrawnFromDamageIsTheFrameDrawnWhole(t *testing.T) {
 	rng := rand.New(rand.NewPCG(5, 6))
 	cell := func() core.Cell {
@@ -160,12 +160,16 @@ func TestAFrameDrawnFromDamageIsTheFrameDrawnWhole(t *testing.T) {
 	var v View
 	v.Resize(9, 5)
 	shown, list, back, sel, prefix, message, bell, copied := 0, (*List)(nil), 0, (*Selection)(nil), "", "", false, false
-	link := uint32(0)
-	for step := range 4000 {
+	link, mode := uint32(0), (*Mode)(nil)
+	for step := range 6000 {
 		s := screens[shown]
 		cols, rows := int(s.State.Cols), int(s.State.Rows)
 		dirty := make([]uint64, (rows+63)>>6)
-		switch rng.IntN(14) {
+		damage := v.Damage
+		if s.Held { // whose rows an update changes none of
+			damage = func([]uint64, int) {}
+		}
+		switch rng.IntN(16) {
 		case 0, 1: // rows change, their extras too where the screen holds any
 			for range 1 + rng.IntN(3) {
 				y := rng.IntN(rows)
@@ -175,7 +179,7 @@ func TestAFrameDrawnFromDamageIsTheFrameDrawnWhole(t *testing.T) {
 				}
 				dirty[y>>6] |= 1 << (y & 63)
 			}
-			v.Damage(dirty, 0)
+			damage(dirty, 0)
 		case 2: // the screen scrolls a line, the one that comes in new
 			copy(s.Cells, s.Cells[cols:])
 			if len(s.Extras) > 0 {
@@ -185,7 +189,7 @@ func TestAFrameDrawnFromDamageIsTheFrameDrawnWhole(t *testing.T) {
 				s.Cells[(rows-1)*cols+x] = cell()
 			}
 			dirty[(rows-1)>>6] |= 1 << ((rows - 1) & 63)
-			v.Damage(dirty, 1)
+			damage(dirty, 1)
 		case 3: // the other session's rows change, unseen, and it may be shown
 			other := screens[1-shown]
 			other.Cells[rng.IntN(len(other.Cells))] = cell()
@@ -219,6 +223,7 @@ func TestAFrameDrawnFromDamageIsTheFrameDrawnWhole(t *testing.T) {
 			if s.History = (History{}); rng.IntN(2) == 0 {
 				held(s)
 			}
+			v.Damage(nil, 1) // as those of a view held are drawn for that alone
 		case 10: // the prefix leads or not, a message shows or not, a tab is marked or not
 			prefix, message = []string{"", "ctrl_b"}[rng.IntN(2)], []string{"", "no"}[rng.IntN(2)]
 			bell, copied = rng.IntN(2) == 0, rng.IntN(2) == 0
@@ -233,12 +238,21 @@ func TestAFrameDrawnFromDamageIsTheFrameDrawnWhole(t *testing.T) {
 			}
 		case 13: // the program reverses the screen, or puts it back
 			s.State.Modes ^= core.ModeReverseScreen
+		case 14: // the view holds its lines, or lets go of them
+			s.Held = !s.Held
+		case 15: // the mode begins, goes on, or ends
+			if mode = nil; rng.IntN(4) > 0 {
+				mode = &Mode{Row: rng.IntN(8), X: rng.IntN(12), Line: rng.IntN(3), Lines: 3 + rng.IntN(100), Asks: []string{"", "a"}[rng.IntN(2)], Text: "b中c"[:[]int{0, 1, 4, 5}[rng.IntN(4)]]}
+			}
 		}
 		screens[shown].Back = back
+		if s := screens[shown]; s.Held {
+			s.Hold(s.first(), s.first()+int64(s.State.Rows))
+		}
 		s.State.CursorX, s.State.CursorY = int32(rng.IntN(12)), int32(rng.IntN(8))
 		s.State.Modes = s.State.Modes&core.ModeReverseScreen | core.Mode(rng.IntN(2))
 		f := &Frame{Screen: screens[shown], Selected: sel, Link: link,
-			Tabs: []Tab{{ID: 1, Title: "one", Copied: copied}, {ID: 2, Bell: bell}}, Current: shown, List: list, Prefix: prefix, Message: message}
+			Tabs: []Tab{{ID: 1, Title: "one", Copied: copied}, {ID: 2, Bell: bell}}, Current: shown, List: list, Prefix: prefix, Message: message, Mode: mode}
 		cursor := v.Draw(f)
 		var whole View
 		whole.Resize(v.W, v.H)
@@ -344,6 +358,7 @@ func TestWhatAViewShowsIsFoundOnTheRowsAWidthCuts(t *testing.T) {
 		{"the nearest below, on the screen", 6, 1, 41, 31, 28},
 		{"a blank line", 1, 1, 29, 21, 21},
 		{"a line there twice, by the screen's, but for its last blank row", 7, 3, 21, 29, 22},
+		{"the screen's own rows, none of them history's", 8, 2, 21, 30, -1},
 		{"a line not held", -3, 2, 20, -1, -1},
 	} {
 		for s, on := range map[*Screen]int64{now: c.on, changed: c.further} {
@@ -537,6 +552,72 @@ func TestAReversedScreenIsDrawnAsXtermDrawsIt(t *testing.T) {
 	for i, want := range map[int]pair{0: {index(4), index(3)}, 4: {index(3), index(1)}} {
 		if got[i] != want {
 			t.Errorf("in the colors its program set, cell %d is drawn in %v, want %v", i, got[i], want)
+		}
+	}
+}
+
+// The mode's cursor is the terminal's, a block that is shown though the program hides its
+// own, and a line under a cell selected, which a block would show as one that is not; as a
+// text is typed it stands on the strip behind that, where there is room
+func TestTheModesCursor(t *testing.T) {
+	s := screen(30, "abc", "", "")
+	s.State.CursorX, s.State.Modes, s.State.Lines, s.Held = 9, 0, 40, true
+	at := func(x, y int, shape terminal.CursorShape) terminal.Cursor {
+		return terminal.Cursor{X: x, Y: y, Shape: shape, Visible: true}
+	}
+	from := func(y0, x0, y1, x1 int) *Selection {
+		return &Selection{Spot{40 + int64(y0), x0}, Spot{40 + int64(y1), x1}}
+	}
+	mode := Mode{Row: 1, X: 2, Line: 7, Lines: 9}
+	for _, c := range []struct {
+		what string
+		w    int
+		mode Mode
+		sel  *Selection
+		want terminal.Cursor
+	}{
+		{"over the lines", 30, mode, nil, at(2, 1, terminal.CursorBlock)},
+		{"over the one cell selected", 30, mode, from(1, 2, 1, 2), at(2, 1, terminal.CursorUnderline)},
+		{"at the end of what is selected", 30, mode, from(0, 5, 1, 2), at(2, 1, terminal.CursorUnderline)},
+		{"at its start", 30, mode, from(1, 2, 2, 0), at(2, 1, terminal.CursorUnderline)},
+		{"beside it", 30, mode, from(1, 3, 2, 0), at(2, 1, terminal.CursorBlock)},
+		{"typing", 30, Mode{Asks: "back", Text: "中a", Lines: 9}, nil, at(10, 3, terminal.CursorBlock)},
+		{"typing in a narrow window", 4, Mode{Asks: "back", Text: "a", Lines: 9}, nil, terminal.Cursor{}},
+	} {
+		var v View
+		v.Resize(c.w, 4)
+		got := v.Draw(&Frame{Screen: s, Mode: &c.mode, Selected: c.sel})
+		if !c.want.Visible {
+			got = terminal.Cursor{Visible: got.Visible && got.X < c.w}
+		}
+		if got != c.want {
+			t.Errorf("%s the cursor is %+v, want %+v", c.what, got, c.want)
+		}
+	}
+}
+
+// Lines kept stay as they are where lines that come overlap them
+func TestLinesKeptStayAsTheyAre(t *testing.T) {
+	lines := func(rs string) (all []Line) {
+		for _, r := range rs {
+			all = append(all, Line{Cells: []core.Cell{{Rune: r}}})
+		}
+		return all
+	}
+	for _, c := range []struct {
+		first int64
+		come  string
+		at    int64
+		want  string
+	}{{8, "xyzw", 8, "xyabc"}, {10, "xyzw", 10, "abcw"}, {13, "x", 10, "abcx"}, {7, "xyz", 7, "xyzabc"}, {14, "x", 14, "x"}, {5, "xy", 5, "xy"}} {
+		h := History{First: 10, Lines: lines("abc")}
+		h.Keep(c.first, lines(c.come))
+		got := ""
+		for _, l := range h.Lines {
+			got += string(l.Cells[0].Rune)
+		}
+		if got != c.want || h.First != c.at {
+			t.Errorf("%q from line %d on over abc from 10 on is %q from %d on, want %q from %d on", c.come, c.first, got, h.First, c.want, c.at)
 		}
 	}
 }

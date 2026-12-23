@@ -6,8 +6,11 @@
 package view
 
 import (
+	"fmt"
+	"math"
 	"math/bits"
 	"slices"
+	"unicode/utf8"
 
 	"github.com/lixenwraith/alterm/core"
 	"github.com/lixenwraith/color"
@@ -32,8 +35,9 @@ type Screen struct {
 	Extras  []core.Extra
 	Wraps   []uint64
 	Palette *Palette
-	Back    int
+	Back    int // below 0 where Held, by as many rows as a view shorter than the screen has gone down it
 	History History
+	Held    bool // the view shows the lines History keeps, the screen's own among them as they were
 }
 
 // Palette is colors a program set, as core's Palette gives them: 256 by index, then
@@ -49,11 +53,13 @@ type History struct {
 }
 
 // Line is a line above a screen: cells of the screen's width, their extras where
-// any may hold one, and whether its text goes on in the next
+// any may hold one, and whether its text goes on in the next; Live, it was the screen's own
+// as it was kept, and its program may have written on it since
 type Line struct {
 	Cells  []core.Cell
 	Extras []core.Extra
 	Wraps  bool
+	Live   bool
 }
 
 // lastLine bounds the lines a view numbers, so no count a server sends overflows
@@ -62,22 +68,52 @@ const lastLine = 1 << 62
 // Top is the line of the screen's top row: the lines sent to history before it
 func (s *Screen) Top() int64 { return int64(min(s.State.Lines, lastLine)) }
 
+// Since is how far a screen's top moved up from one State's Lines to another's, down
+// below 0, and how often its lines were numbered anew between: a core adds 2^32 to
+// Lines each time, so the lines it held then are none of those it holds now
+func Since(from, to uint64) (up, anew int64) {
+	moved := int64(to - from)
+	up = int64(int32(moved))
+	return up, (moved - up) >> 32
+}
+
 // Row is a line's cells and whether its text goes on in the line below: a
-// screen row from line Top on, a line its History holds above it; ok is false
-// for a line neither holds
+// screen row from line Top on, a line its History holds above it, or in its place where
+// Held; ok is false for a line neither holds
 func (s *Screen) Row(line int64) (cells []core.Cell, wraps, ok bool) {
-	cols, rows := int(s.State.Cols), int(s.State.Rows)
-	if y := line - s.Top(); y >= 0 {
-		if y >= int64(rows) || len(s.Cells) != cols*rows {
-			return nil, false, false
+	y := line - s.Top()
+	if y < 0 || s.Held {
+		if l := s.History.line(line); l != nil {
+			return l.Cells, l.Wraps, true
 		}
-		i := int(y)
-		return s.Cells[i*cols : (i+1)*cols], i>>6 < len(s.Wraps) && s.Wraps[i>>6]>>(i&63)&1 != 0, true
 	}
-	if l := s.History.line(line); l != nil {
-		return l.Cells, l.Wraps, true
+	cols, rows := int(s.State.Cols), int(s.State.Rows)
+	if y < 0 || y >= int64(rows) || len(s.Cells) != cols*rows {
+		return nil, false, false
 	}
-	return nil, false, false
+	i := int(y)
+	return s.Cells[i*cols : (i+1)*cols], i>>6 < len(s.Wraps) && s.Wraps[i>>6]>>(i&63)&1 != 0, true
+}
+
+// Lacks is how many of the lines from lo up to hi h does not keep
+func (h *History) Lacks(lo, hi int64) int64 {
+	end := h.First + int64(len(h.Lines))
+	return max(hi-lo, 0) - max(min(hi, end)-max(lo, h.First), 0)
+}
+
+// Keep takes lines from first on into h: joined to those it keeps, which stay as they are,
+// where they meet or overlap, and in their place where they do not
+func (h *History) Keep(first int64, lines []Line) {
+	end, kept := first+int64(len(lines)), h.First+int64(len(h.Lines))
+	if len(h.Lines) == 0 || first > kept || end < h.First {
+		h.First, h.Lines = first, lines
+		return
+	}
+	lo := min(first, h.First)
+	joined := make([]Line, max(end, kept)-lo)
+	copy(joined[first-lo:], lines)
+	copy(joined[h.First-lo:], h.Lines)
+	h.First, h.Lines = lo, joined
 }
 
 // line is the line numbered so of those h holds, nil for none
@@ -91,17 +127,41 @@ func (h *History) line(line int64) *Line {
 // extras is the extras of a line's cells, as Row has the cells, none where none is
 // known to hold one
 func (s *Screen) extras(line int64) []core.Extra {
-	cols, rows := int(s.State.Cols), int(s.State.Rows)
-	if y := line - s.Top(); y >= 0 {
-		if y >= int64(rows) || len(s.Extras) != cols*rows {
-			return nil
+	y := line - s.Top()
+	if y < 0 || s.Held {
+		if l := s.History.line(line); l != nil {
+			return l.Extras
 		}
+	}
+	cols, rows := int(s.State.Cols), int(s.State.Rows)
+	if y >= 0 && y < int64(rows) && len(s.Extras) == cols*rows {
 		return s.Extras[int(y)*cols : int(y+1)*cols]
 	}
-	if l := s.History.line(line); l != nil {
-		return l.Extras
-	}
 	return nil
+}
+
+// Hold has History keep the screen's own lines from lo up to hi as they are now, but those
+// it keeps already
+func (s *Screen) Hold(lo, hi int64) {
+	top, cols := s.Top(), int(s.State.Cols)
+	lo, hi = max(lo, top), min(hi, top+int64(s.State.Rows))
+	if lo >= hi || s.History.Lacks(lo, hi) == 0 || len(s.Cells) != cols*int(s.State.Rows) {
+		return
+	}
+	lines, at := make([]Line, hi-lo), int(lo-top)
+	cells := slices.Clone(s.Cells[at*cols : int(hi-top)*cols])
+	var extras []core.Extra
+	if len(s.Extras) == len(s.Cells) {
+		extras = slices.Clone(s.Extras[at*cols : int(hi-top)*cols])
+	}
+	for i := range lines {
+		y, from, to := at+i, i*cols, (i+1)*cols
+		lines[i] = Line{Cells: cells[from:to:to], Wraps: y>>6 < len(s.Wraps) && s.Wraps[y>>6]>>(y&63)&1 != 0, Live: true}
+		if extras != nil {
+			lines[i].Extras = extras[from:to:to]
+		}
+	}
+	s.History.Keep(lo, lines)
 }
 
 // Link is the number of the link the cell at p is part of, 0 for none
@@ -131,6 +191,15 @@ type Frame struct {
 	Prefix   string
 	Message  string
 	List     *List
+	Mode     *Mode // the mode that selects by keys, nil where it is off
+}
+
+// Mode is what a frame shows of the mode that selects by keys: its cursor, the terminal's
+// in the place of the program's, which line that is on, and a text as it is typed
+type Mode struct {
+	Row, X      int    // the cursor's cell in the view
+	Line, Lines int    // its line, from the oldest on, 1, of as many
+	Asks, Text  string // what is typed on the strip, "" for nothing, and what of it is
 }
 
 // View is a frame W by H cells and what drawing the next one needs: the rows of
@@ -144,6 +213,8 @@ type View struct {
 	shown      *Screen  // the screen the last Draw showed, and its size
 	cols, rows int
 	listed     bool
+	held       bool      // it held its lines, from line first on
+	first      int64     // which is 0 where it did not
 	back       int       // the lines it was scrolled back by
 	sel        Selection // the cells selected, where selected is set
 	selected   bool
@@ -152,15 +223,18 @@ type View struct {
 	turned     bool     // its program had the screen reversed
 	stripped   stripped // what the strip shows, drawn at the next Draw where restrip is set
 	restrip    bool
+	typed      int // the strip's cell a text typed on it goes on at
 }
 
 // stripped is what a strip shows: the tabs, the prefix's name, a message and,
-// scrolled back, the lines back of those held
+// scrolled back, the lines back of those held, or in the mode that selects its own
 type stripped struct {
 	tabs            []Tab
 	current         int
 	prefix, message string
 	back, held      int
+	moded           bool
+	mode            Mode
 }
 
 // The cells a view draws: the terminal's own colors, the strip in reverse
@@ -203,7 +277,7 @@ func (v *View) Damage(rows []uint64, scrolled int) {
 // whole when it is not the one drawn last, or its size, its palette or what is marked
 // changed, a selection or a link, or its program reversed it or put it back, and
 // else only its rows damaged since; scrolled back, every row is drawn, each line from
-// the screen or the history kept.
+// the screen or the history kept, but where those are held and none was damaged.
 func (v *View) Draw(f *Frame) terminal.Cursor {
 	rows := max(v.H-1, 0)
 	s, listed := f.Screen, f.List != nil
@@ -212,14 +286,23 @@ func (v *View) Draw(f *Frame) terminal.Cursor {
 		cols, srows, back, palette = int(s.State.Cols), int(s.State.Rows), max(s.Back, 0), s.Palette
 		turned = s.State.Modes&core.ModeReverseScreen != 0
 	}
+	moved := back != v.back
+	held := s != nil && s.Held
+	if held || v.held {
+		moved = held != v.held || s.first() != v.first
+	}
 	remarked := (f.Selected != nil || v.selected) && v.reselect(f.Selected) || f.Link != v.link || palette != v.palette || turned != v.turned
-	if v.whole || listed || listed != v.listed || s != v.shown || cols != v.cols || srows != v.rows || back != v.back || remarked {
+	if v.whole || listed || listed != v.listed || s != v.shown || cols != v.cols || srows != v.rows || moved || remarked {
 		v.anew(f)
 	}
 	w, h := min(cols, v.W), min(srows, rows)
 	switch {
 	case listed:
 		v.list(f.List, rows)
+	case held:
+		if len(s.Cells) == cols*srows && marked(v.damaged) {
+			v.scrolled(s, s.first(), w, h)
+		}
 	case s != nil && len(s.Cells) == cols*srows && back == 0:
 		for i, word := range v.damaged {
 			for ; word != 0; word &= word - 1 {
@@ -247,12 +330,21 @@ func (v *View) anew(f *Frame) {
 	}
 	s := f.Screen
 	v.whole, v.listed, v.shown, v.link = false, f.List != nil, s, f.Link
-	v.cols, v.rows, v.back, v.palette, v.turned = 0, 0, 0, nil, false
+	v.cols, v.rows, v.back, v.palette, v.turned, v.held, v.first = 0, 0, 0, nil, false, false, 0
 	if s != nil {
 		v.cols, v.rows, v.back, v.palette = int(s.State.Cols), int(s.State.Rows), max(s.Back, 0), s.Palette
 		v.turned = s.State.Modes&core.ModeReverseScreen != 0
+		if v.held = s.Held; v.held {
+			v.first = s.first()
+		}
 	}
 }
+
+// first is the line on s's view's first row
+func (s *Screen) first() int64 { return s.Top() - int64(s.Back) }
+
+// marked reports whether m marks a row
+func marked(m []uint64) bool { return slices.ContainsFunc(m, func(w uint64) bool { return w != 0 }) }
 
 // finish draws the strip of the frame f shows where it differs from the one
 // drawn last, and returns its cursor: apart from Draw, so no more than the view
@@ -262,12 +354,21 @@ func (v *View) finish(f *Frame) terminal.Cursor {
 	if v.H > 0 && v.restripped(f) {
 		v.strip(f, v.Cells[rows*v.W:])
 	}
-	s := f.Screen
-	if s == nil || f.List != nil || s.State.Modes&core.ModeCursorVisible == 0 {
+	s, m := f.Screen, f.Mode
+	if s == nil || f.List != nil || v.H == 0 || m == nil && s.State.Modes&core.ModeCursorVisible == 0 {
 		return terminal.Cursor{}
 	}
-	x, y := int(s.State.CursorX), int(s.State.CursorY)+v.back
-	return terminal.Cursor{X: x, Y: y, Shape: terminal.CursorShape(s.State.Cursor),
+	x, y, shape := int(s.State.CursorX), int(s.State.CursorY)+v.back, terminal.CursorShape(s.State.Cursor)
+	switch {
+	case m != nil && m.Asks != "":
+		return terminal.Cursor{X: v.typed, Y: rows, Shape: terminal.CursorBlock, Visible: v.typed < v.W}
+	case m != nil:
+		x, y, shape = m.X, m.Row, terminal.CursorBlock
+		if at := (Spot{v.first + int64(y), x}); v.selected && !at.before(v.sel.Start) && !v.sel.End.before(at) {
+			shape = terminal.CursorUnderline // a block would show a reversed cell as any other
+		}
+	}
+	return terminal.Cursor{X: x, Y: y, Shape: shape,
 		Visible: x >= 0 && y >= 0 && x < min(v.cols, v.W) && y < min(v.rows, rows)}
 }
 
@@ -419,11 +520,14 @@ func (v *View) reverse(y int, line int64, w int) {
 // drawn last showed, or every cell is to be drawn, and takes it as drawn
 func (v *View) restripped(f *Frame) bool {
 	now, last := stripped{current: f.Current, prefix: f.Prefix, message: f.Message}, &v.stripped
-	if s := f.Screen; s != nil && s.Back > 0 && f.List == nil {
+	if m := f.Mode; m != nil && f.List == nil {
+		now.moded, now.mode = true, *m
+	} else if s := f.Screen; s != nil && s.Back > 0 && f.List == nil {
 		now.back, now.held = s.Back, int(s.State.History)
 	}
 	if !v.restrip && now.current == last.current && now.prefix == last.prefix && now.message == last.message &&
-		now.back == last.back && now.held == last.held && slices.Equal(f.Tabs, last.tabs) {
+		now.back == last.back && now.held == last.held && now.moded == last.moded && (!now.moded || now.mode == last.mode) &&
+		slices.Equal(f.Tabs, last.tabs) {
 		return false
 	}
 	now.tabs = append(last.tabs[:0], f.Tabs...)
@@ -432,8 +536,9 @@ func (v *View) restripped(f *Frame) bool {
 }
 
 // strip draws the last row: the tabs from one that keeps the shown tab in view, a
-// bell and a copy marked, or a message in their place, and at its end where the view
-// stands scrolled back, the lines back of those held, and the prefix's name
+// bell and a copy marked, or a message or a text typed in their place, and at its end
+// where the view stands scrolled back, the lines back of those held, or where the cursor of
+// the mode that selects does, and the prefix's name
 func (v *View) strip(f *Frame, row []terminal.Cell) {
 	fill(row, terminal.Cell{Rune: ' ', Attrs: bar})
 	end := len(row)
@@ -442,7 +547,18 @@ func (v *View) strip(f *Frame, row []terminal.Cell) {
 		fill(row[end:], terminal.Cell{Rune: ' ', Attrs: lit})
 		put(row[min(end+1, len(row)):], f.Prefix, lit)
 	}
-	if s := f.Screen; s != nil && s.Back > 0 && f.List == nil {
+	if m := f.Mode; m != nil && f.List == nil {
+		at := fmt.Sprintf(" %s %d/%d %d ", ModeName, m.Line, m.Lines, m.X+1)
+		n := min(len(at), end)
+		put(row[end-n:end], at[:n], lit)
+		end -= n
+		if m.Asks != "" {
+			if v.typed = ask(row[:end], m); v.typed >= end {
+				v.typed = v.W // there is no room for it
+			}
+			return
+		}
+	} else if s := f.Screen; s != nil && s.Back > 0 && f.List == nil {
 		held := int(max(s.State.History, 0))
 		at := max(end-digits(uint32(min(s.Back, 1<<31)))-digits(uint32(held))-3, 0)
 		fill(row[at:end], terminal.Cell{Rune: ' ', Attrs: lit})
@@ -473,6 +589,21 @@ func (v *View) strip(f *Frame, row []terminal.Cell) {
 		}
 		at += tab(row[at:], f.Tabs[i], titled || i == f.Current, attrs)
 	}
+}
+
+// ModeName is what the strip calls the mode that selects by keys
+const ModeName = "select"
+
+// ask draws what is typed on the strip after what it is, as much of its end as there is
+// room for, and returns the cell it goes on at
+func ask(row []terminal.Cell, m *Mode) int {
+	at := 1 + put(row[min(1, len(row)):], m.Asks+": ", bar)
+	room, text := max(len(row)-at-1, 0), m.Text
+	for over := columns(text, math.MaxInt) - room; over > 0 && text != ""; {
+		r, n := utf8.DecodeRuneInString(text)
+		over, text = over-terminal.RuneWidth(r), text[n:]
+	}
+	return at + put(row[min(at, len(row)):], text, bar)
 }
 
 // width is the cells tabs take, each titled where titled is set, the current one always

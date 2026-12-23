@@ -39,19 +39,34 @@ const (
 // units are what a selection grows by after one, two and three presses
 var units = [...]view.Unit{1: view.ByCell, 2: view.ByWord, 3: view.ByLine}
 
-// selection is the cells the pointer selects on the shown session's lines,
-// from a press's cell to its drag's, grown by the unit its presses ask
+// selection is the cells selected on the shown session's lines: by the pointer, from a
+// press's cell to its drag's, grown by the unit its presses ask, or by keys, from where one
+// began it to the mode's cursor; or the match a search found
 type selection struct {
 	anchor, extent view.Spot
 	by             view.Unit
+	from           view.Selection // what by takes at anchor, as the lines there told while they were kept
+	short          bool           // by goes on, at anchor or at extent, over lines not kept yet
+	begins         bool           // and at anchor, which extent may leave only then
+	reach          span           // which are asked for
 	cells          view.Selection // what anchor, extent and by select
 	at             [2]int         // the pointer's cell, which a scroll under a drag selects to
 	some           bool           // cells are selected: a drag left the press's cell, or it took a word or a line
-	making         bool           // the button is held
-	taking         bool           // its text is to be taken, once the history it spans is kept
-	clip           bool           // and copied to the clipboard as well as the primary selection
-	text           string         // what was taken
+	found          bool           // it is a match, which no motion grows
+	drag           bool           // the button that selects is held
+	making         bool           // it is, or keys grow it
+	taking         bool           // its text is being taken, a line after another as they are kept or come
+	next           int64          // the line whose text is taken next
+	taken          []byte         // the text taken so far
+	clip           bool           // it is copied to the clipboard as well as the primary selection
+	leaves         bool           // and the mode left then
+	text           string         // the whole of what was taken
+	long           bool           // or it was longer than any terminal or window takes, and is not kept
 }
+
+// textMost bounds the text of a selection taken, past what a terminal is sent and an X
+// server takes
+var textMost = 16 << 20
 
 // press is a left press of alterm's, from which the next counts on
 type press struct {
@@ -60,15 +75,15 @@ type press struct {
 	count int
 }
 
-// programs reports whether ev is the shown program's: the live screen is shown,
-// its modes ask for the pointer, for every move where it is a bare one, and the
+// programs reports whether ev is the shown program's: the live screen is shown, and not in
+// the mode, its modes ask for the pointer, for every move where it is a bare one, and the
 // modifier that gives alterm the pointer is not held
 func (c *client) programs(s *session, ev terminal.Event) bool {
 	asks := core.ModeMouseClick | core.ModeMouseDrag | core.ModeMouseMotion
 	if ev.MouseAction == terminal.MouseActionMove {
 		asks = core.ModeMouseMotion
 	}
-	return s.screen.Back == 0 && s.screen.State.Modes&asks != 0 && ev.Modifiers&c.cfg.PointerModifier == 0
+	return c.mode == nil && s.screen.Back == 0 && s.screen.State.Modes&asks != 0 && ev.Modifiers&c.cfg.PointerModifier == 0
 }
 
 // holds reports whether the modifier the settings give a gesture is held with ev, 0 for
@@ -104,10 +119,10 @@ func (c *client) point(s *session, ev terminal.Event) {
 		c.begin(s, ev.MouseX, ev.MouseY)
 	case press && ev.MouseBtn == terminal.MouseBtnMiddle && c.desktop != nil:
 		c.desktop.Paste(terminal.SelectionPrimary)
-	case ev.MouseAction == terminal.MouseActionDrag && c.sel != nil && c.sel.making:
+	case ev.MouseAction == terminal.MouseActionDrag && c.sel != nil && c.sel.drag:
 		c.sel.at = [2]int{ev.MouseX, ev.MouseY}
 		c.extend(s)
-	case ev.MouseAction == terminal.MouseActionRelease && ev.MouseBtn == terminal.MouseBtnLeft && c.sel != nil && c.sel.making:
+	case ev.MouseAction == terminal.MouseActionRelease && ev.MouseBtn == terminal.MouseBtnLeft && c.sel != nil && c.sel.drag:
 		c.made()
 	}
 }
@@ -115,11 +130,11 @@ func (c *client) point(s *session, ev terminal.Event) {
 // spot is the cell of s's lines under the pointer at x, y; from the strip
 // down, the last row's last cell
 func (c *client) spot(s *session, x, y int) view.Spot {
-	cols, rows := max(int(s.screen.State.Cols), 1), max(min(int(s.screen.State.Rows), c.view.H-1), 1)
+	cols, rows := max(int(s.screen.State.Cols), 1), c.height(s)
 	if y >= rows {
 		x, y = cols-1, rows-1
 	}
-	return view.Spot{Line: s.screen.Top() - int64(s.screen.Back) + int64(max(y, 0)), X: min(max(x, 0), cols-1)}
+	return view.Spot{Line: c.first(s) + int64(max(y, 0)), X: min(max(x, 0), cols-1)}
 }
 
 // begin starts a selection at the pointer's cell, by the unit its presses ask
@@ -132,7 +147,8 @@ func (c *client) begin(s *session, x, y int) {
 	}
 	p.at, p.spot = now, spot
 	by := units[p.count]
-	c.sel = &selection{anchor: spot, extent: spot, by: by, at: [2]int{x, y}, some: by != view.ByCell, making: true}
+	c.sel = &selection{anchor: spot, extent: spot, by: by, from: view.Selection{Start: spot, End: spot}, at: [2]int{x, y},
+		some: by != view.ByCell, drag: true, making: true}
 	c.reselect(s)
 }
 
@@ -143,8 +159,7 @@ func (c *client) extend(s *session) {
 	sel.extent = c.spot(s, sel.at[0], sel.at[1])
 	sel.some = sel.some || sel.extent != sel.anchor
 	c.reselect(s)
-	rows := min(int(s.screen.State.Rows), c.view.H-1)
-	if y := sel.at[1]; y <= 0 && s.screen.Back < held(s) || y >= rows && s.screen.Back > 0 {
+	if y := sel.at[1]; y <= 0 && s.screen.Back < held(s) || y >= c.height(s) && s.screen.Back > 0 {
 		c.edge.Reset(edgeEvery)
 	} else {
 		c.edge.Stop()
@@ -154,7 +169,7 @@ func (c *client) extend(s *session) {
 // creep scrolls a drag held at the view's top a line back, or one held below
 // it a line forth
 func (c *client) creep() {
-	if s, sel := c.shown(), c.sel; s != nil && sel != nil && sel.making {
+	if s, sel := c.shown(), c.sel; s != nil && sel != nil && sel.drag {
 		if sel.at[1] <= 0 {
 			c.scroll(s, 1)
 		} else {
@@ -163,9 +178,26 @@ func (c *client) creep() {
 	}
 }
 
+// reselect takes the cells selected anew from the lines kept now, and wants those its line
+// or word goes on over; the mode's cursor is on the pointer's cell while that selects
 func (c *client) reselect(s *session) {
 	sel := c.sel
-	sel.cells, c.owed = view.Select(&s.screen, sel.anchor, sel.extent, sel.by), true
+	sel.short, c.owed = false, true
+	takes := func(p view.Spot) view.Selection {
+		cells, lacks, short := s.screen.Unit(p, sel.by)
+		if short && lacks != p.Line && !sel.short { // its own line gone, it takes what it did
+			sel.short = c.wants(s, &sel.reach, p.Line, lacks)
+		}
+		return cells
+	}
+	sel.from = sel.from.Join(takes(sel.anchor))
+	sel.begins = sel.short
+	if sel.cells = sel.from.Join(takes(sel.extent)); !sel.short {
+		sel.reach = span{}
+	}
+	if c.mode != nil && sel.drag {
+		c.mode.row, c.mode.x, c.mode.col = int(sel.extent.Line-c.first(s)), sel.extent.X, sel.extent.X
+	}
 }
 
 // made ends a drag: a press that selected nothing drops the selection, and any
@@ -173,24 +205,47 @@ func (c *client) reselect(s *session) {
 func (c *client) made() {
 	c.edge.Stop()
 	sel, s := c.sel, c.shown()
-	if sel.making, sel.taking, c.owed = false, sel.some, true; !sel.some {
+	if sel.drag, sel.making, sel.taking, c.owed = false, false, sel.some, true; !sel.some {
 		c.sel = nil
-	} else if lo, hi := c.wanted(s); missing(&s.screen.History, lo, hi) == 0 {
-		c.take(s)
-	}
-}
-
-// take takes the text of the selection made, for the primary selection, silent where
-// that takes none of it, and the clipboard where a copy waited for it
-func (c *client) take(s *session) {
-	sel := c.sel
-	if sel == nil || !sel.taking {
 		return
 	}
-	sel.taking, sel.text = false, view.Text(&s.screen, sel.cells)
-	c.copy(terminal.SelectionPrimary, sel.text)
-	if sel.clip {
-		c.clip(sel.text)
+	sel.taken, sel.long, s.asked = nil, false, false
+	c.take(s, 0, nil)
+}
+
+// take takes the text of the selection made on from where it came to, over the lines kept
+// and came, those of an answer from line first on, as far as they go: one more is asked for.
+// It is for the primary selection, silent where that takes none of it, and the clipboard
+// where a copy waited for it, which done leaves the mode if it began there.
+func (c *client) take(s *session, first int64, came []view.Line) {
+	sel := c.sel
+	if sel == nil || !sel.taking || sel.short {
+		return
+	}
+	if sel.taken == nil {
+		sel.taken, sel.next = []byte{}, sel.cells.Start.Line
+	}
+	oldest := s.screen.Top() - int64(max(s.screen.State.History, 0))
+	for ; sel.next <= sel.cells.End.Line && len(sel.taken) <= textMost; sel.next++ {
+		cells, wraps, ok := s.screen.Row(sel.next)
+		if i := sel.next - first; !ok && i >= 0 && i < int64(len(came)) {
+			cells, wraps, ok = came[i].Cells, came[i].Wraps, true
+		}
+		switch {
+		case ok:
+			sel.taken = sel.cells.Append(sel.taken, sel.next, cells, wraps)
+		case sel.next >= oldest: // and not let go of
+			return
+		}
+	}
+	sel.long = len(sel.taken) > textMost
+	if sel.taking = false; !sel.long {
+		sel.text = string(sel.taken)
+		c.copy(terminal.SelectionPrimary, sel.text)
+	}
+	if sel.taken = nil; sel.clip && c.clip(sel) && sel.leaves {
+		c.leaveMode()
+		return
 	}
 	c.trim(s)
 }
@@ -209,15 +264,17 @@ func (c *client) copied() {
 	case sel.making || sel.taking:
 		sel.clip = true
 	default:
-		c.clip(sel.text)
+		c.clip(sel)
 	}
 }
 
-// clip hands the clipboard a copy its user asked for, and says so where it was not taken
-func (c *client) clip(text string) {
-	if !c.copy(terminal.SelectionClipboard, text) {
-		c.message, c.owed = notCopied, true
+// clip hands the clipboard the copy its user asked for, and says so where it was not taken
+func (c *client) clip(sel *selection) bool {
+	if !sel.long && c.copy(terminal.SelectionClipboard, sel.text) {
+		return true
 	}
+	c.message, c.owed = notCopied, true
+	return false
 }
 
 // copy hands text to sel, one way in both front ends, in the place of what a program

@@ -23,7 +23,7 @@ offset  size  field
 
 Every number in a payload is little-endian. Cells cross as they lie in memory,
 twelve bytes each, and their extras eight, which a `Hello` checks: it carries a
-known cell and a known extra beside the version, 4, and a peer that lays either
+known cell and a known extra beside the version, 5, and a peer that lays either
 out otherwise, or speaks another version, is refused.
 
 ## Messages
@@ -43,6 +43,9 @@ To the server:
 - `History`: rows asked for, numbered as a core numbers them.
 - `List`: the sessions asked for.
 - `Fetch`: a session's link by its number, a selection, or its colors.
+- `Search`: the match of a text nearest a cell, back or forth, by the client's own
+  number: the text 1,024 bytes at most, the cell a `Spot`, its row numbered as with
+  `Lines` sent to history.
 
 To the client:
 
@@ -59,6 +62,8 @@ To the client:
   where the session holds no link of that number; a selection's bytes with the
   `Copies` it was put at; the 258 colors `Palette` gives, four bytes each, with
   the state's `Colors`.
+- `Found`: the answer to a `Search`, by its number: whether there is a match, and the
+  `Spot`s of its first cell and its last, their rows numbered as with `Lines`.
 - `Title`, `Sessions`, `Exited`, `Error`.
 
 A client places history's rows by `State.Lines`, row `y` line `Lines + y`. A
@@ -67,6 +72,26 @@ numbers every row anew by adding 2^32, so rows a client holds are behind the
 oldest line held after it: it drops them and asks again. That aside, `Lines`
 moves with the screen's top, so a client knows how far that went however many
 resizes an update gathers, and places an answer numbered after the state it has.
+
+## A search
+
+- A `Spot` is a row and an X, four bytes each and signed, in a `Search` and a `Found`
+  alike. X is the row's column; -1 is before its first cell, so a match that begins in
+  that cell is after it; and the session's width, or more, is past its last. A `Found`
+  gives columns alone.
+- A match that begins at the cell searched from is passed over: back, the last that
+  begins before it is found, though it may run past it, and forth the first after it.
+- The text is matched with the session's lines as a copy of them has them, history and
+  the screen as one, or the alternate screen alone where that shows: rows that wrap are
+  joined, an erased cell before a row's last rune is a space, and one after it nothing.
+  Letters match in either case, as Unicode folds one to one, unless the text holds a
+  capital. The search does not go round.
+- A client has one search at most. A later one ends it, as do one of no text, a `Detach`
+  from its session and the end of the connection, and it is then not answered; any other
+  is, once. Its number tells a client the answer to one it has ended since.
+- Where a `Found` numbers the rows anew since the `Search`, by `Lines`, the search was cut
+  short: the client asks again from where its cursor is once the update that numbers them
+  so has come.
 
 ## A session's flow
 
@@ -95,5 +120,6 @@ resizes an update gathers, and places an answer numbered after the state it has.
 A frame of no length, of no type or past 16 MiB; a payload cut short or with
 bytes left over; an `Update` whose marks lie off its screen, whose extras are of
 rows it does not mark, or whose cells and extras are not its marked rows'; a
-`Rows` whose extras are of rows it does not hold. A peer that sends one is
+`Rows` whose extras are of rows it does not hold; a `Search` whose text is past 1,024
+bytes, is not UTF-8 or holds a control character. A peer that sends one is
 disconnected.

@@ -14,8 +14,9 @@ says.
   `LOCAL_PEERCRED` on FreeBSD) and any other user's is closed before a Hello.
 - `alterm -server` makes the socket, then starts itself again in a session of its
   own, with no terminal, `/` its directory and nothing open but the socket, the
-  lock and `/dev/null`, and returns: a client that ran it can connect at once.
-  Where a server holds the socket already, it returns at once.
+  lock and `/dev/null`, and returns: a client that ran it can connect at once. The
+  copy reads the settings file again, by its whole path. Where a server holds the
+  socket already, it returns at once.
 - It ends once it holds no session and no client, or ten seconds after it starts
   where no client came.
 
@@ -67,6 +68,26 @@ A `Fetch` is answered from the core under the session's lock, as the reader
 answers a `History`: a link's URI, a selection with the count it was put at,
 or the colors the program set. A link no longer held, and a kind no `Fetch`
 names, are answered with no bytes.
+
+## Searches
+
+- A search reads the core on a goroutine of its own, one a client, which ends once the
+  client has none. It copies 256 rows at most, and no more than 32,768 cells, under the
+  session's lock, and matches them once it has let that go: between two of its steps the
+  program's writes are fed, input typed and updates made.
+- While the program writes, a client's steps are 0.4 ms apart at least, those of one search
+  and the next alike. A session that finds its lock held sleeps, to be woken costs it more
+  than the step it waited for, and the search, awake, has the lock again first: with no
+  rest one on a core of its own took a program from 65 MB/s of text to 19. A session that
+  is asleep has not been fed, so a step is told of a writer by the one before it too.
+- Forth it goes to the newest line there was as it began, so that a program which writes
+  faster than it reads keeps none going; back, to the oldest held as it comes there.
+- A later search ends the one before at the step it is in, and so does the client leaving.
+  One in a session let go of, its program ended, ends as unanswered: the client is told
+  of that by its `Exited`.
+- What a cell is to a search, and where it lies in a text, is `view.Search`'s alone. That
+  is handed rows and knows of no session, and each rune costs it as much whatever the
+  text: Knuth, Morris and Pratt's automaton, which a wrap or a step's end does not reset.
 
 ## Input
 
@@ -121,6 +142,25 @@ one acknowledging each     43.79     48.38   51.79
 
 This one read faster than both, p ≤ 0.007, as it did in a first run; nothing
 in it makes a session faster, so it is read as no slowdown and no gain.
+
+A search of a million lines of 80 columns, `BenchmarkSearch`: its steps alone, on one
+core of a Xeon at 2.3 GHz, go1.27.5 with `GOEXPERIMENT=simd`, medians of six runs; and how
+long a step holds the session, the median, what 999 in 1,000 are within, and the longest:
+
+```
+                            ms   Mrows/s   allocs        held, us
+back to the oldest line    194      5.2        29    23    116   1,231
+back to none               205      4.9        20    25    122   1,168
+forth to the newest line   181      5.5        24    23    118   1,311
+```
+
+- A row costs 200 ns and allocates nothing: the allocations are the text's tables and one
+  step's cells, which the next takes over. The longest hold is the VM's, which takes the
+  core away for a millisecond.
+- While one ran back over a million lines a program wrote a line each time its last was on
+  a client's screen: 57,000 to 74,000 of them, each there within 1.2 to 2.8 ms, and the
+  search took 1.6 s. With no rest between the steps they were 186 to 276, within 3.6.
+- What a program and a key lose to searches without end is in [bench.md](bench.md).
 
 A session's start, from an `Attach` to the update that first shows `/bin/sh`'s
 prompt, the median of four rounds of 60 with the two builds in turn: on FreeBSD
