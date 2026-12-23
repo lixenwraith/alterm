@@ -140,7 +140,7 @@ type Config struct {
 	Bindings        Keys              // each command's keys after the prefix
 	Chords          Keys              // each command's keys pressed alone in the window
 	Links           Links
-	File            string // the settings file read, "" for none
+	File            string // the settings file read, its whole path, "" for none
 }
 
 // Links is how the links a program prints are opened
@@ -240,13 +240,18 @@ func Path() string {
 
 // Load reads the settings file at path, which must be there, or with path "" the
 // one Path names where there is one. A key the file does not set keeps its
-// default, and one alterm has no setting for is refused by name.
+// default, and one alterm has no setting for is refused by name. The path is made
+// whole, as the server that reads the file again runs in another directory.
 func Load(path string) (Config, error) {
 	named := path != ""
 	if !named {
 		if path = Path(); path == "" {
 			return Default(), nil
 		}
+	}
+	path, err := filepath.Abs(path)
+	if err != nil {
+		return Config{}, fmt.Errorf("settings: %w", err)
 	}
 	data, err := os.ReadFile(path)
 	if !named && errors.Is(err, fs.ErrNotExist) {

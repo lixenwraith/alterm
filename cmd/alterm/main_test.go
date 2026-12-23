@@ -201,6 +201,26 @@ func (o *outer) shows(t *testing.T, text string) {
 	})
 }
 
+// The server a client starts, which runs in `/`, reads the settings file named from the
+// directory alterm was started in
+func TestTheServerReadsAFileNamedFromWhereAltermStarted(t *testing.T) {
+	if runtime.GOOS != "linux" && runtime.GOOS != "freebsd" {
+		t.Skip("the server runs on Linux and FreeBSD")
+	}
+	whole := own(t, "echo the shell of the settings\nexec sleep 60\n", "").File
+	t.Chdir(filepath.Dir(whole))
+	cfg, err := config.Load(filepath.Base(whole))
+	if err != nil {
+		t.Fatal(err)
+	}
+	o, ended := nest(cfg, client.Ask{New: true})
+	o.shows(t, "the shell of the settings")
+	o.keys <- []byte("\x02d")
+	if err := <-ended; err != nil {
+		t.Errorf("the client ended with %v", err)
+	}
+}
+
 // A shell runs end to end: the client, nested in a terminal, starts the
 // server, which runs the shell its settings file names; what is typed reaches
 // the shell, and what it writes the terminal, its cursor's shape, title, bell,

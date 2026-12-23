@@ -14,8 +14,9 @@ says.
   `LOCAL_PEERCRED` on FreeBSD) and any other user's is closed before a Hello.
 - `alterm -server` makes the socket, then starts itself again in a session of its
   own, with no terminal, `/` its directory and nothing open but the socket, the
-  lock and `/dev/null`, and returns: a client that ran it can connect at once.
-  Where a server holds the socket already, it returns at once.
+  lock and `/dev/null`, and returns: a client that ran it can connect at once. The
+  copy reads the settings file again, by its whole path. Where a server holds the
+  socket already, it returns at once.
 - It ends once it holds no session and no client, or ten seconds after it starts
   where no client came.
 

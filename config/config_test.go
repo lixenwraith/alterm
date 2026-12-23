@@ -69,10 +69,21 @@ func TestAKeyWithNoSettingIsNamed(t *testing.T) {
 	}
 }
 
-// A file -config names is read or refused, never passed over for the defaults
-func TestANamedFileMustBeThere(t *testing.T) {
-	if _, err := Load(filepath.Join(t.TempDir(), "none.toml")); err == nil {
-		t.Error("a settings file named that is not there is read as the defaults")
+// A file -config names is read or refused, never passed over for the defaults: from the
+// directory alterm was started in, and known or refused by its whole path
+func TestANamedFileIsReadOrRefusedByItsWholePath(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	if err := os.WriteFile("there.toml", nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if cfg, err := Load("there.toml"); err != nil || cfg.File != filepath.Join(dir, "there.toml") {
+		t.Errorf("a file there is read as %q, %v", cfg.File, err)
+	}
+	for _, name := range []string{"none.toml", "."} { // a directory cannot be read either
+		if _, err := Load(name); err == nil || !strings.Contains(err.Error(), filepath.Join(dir, name)+":") {
+			t.Errorf("%s is refused with %v, want it named", name, err)
+		}
 	}
 }
 
