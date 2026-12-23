@@ -5,28 +5,31 @@
 // the same calls through a C ABI. doc/core.md is its contract.
 package core
 
-import (
-	"github.com/lixenwraith/color"
-	"github.com/lixenwraith/terminal"
-)
+import "github.com/lixenwraith/terminal"
 
 // Cell is a screen cell, terminal's own: twelve bytes, a rune, two colors and
 // the attributes that say how to read them
 type Cell = terminal.Cell
 
-// Extra is what a cell holds past its twelve bytes, in a plane beside its row:
-// the link it is part of and its underline's color. Zero is nothing.
-type Extra struct {
-	Link  uint32    // the link's number, 0 for none: Core.Link gives its URI
-	Under color.RGB // the underline's color, as Kind reads it
-	Kind  uint8     // UnderText, UnderRGB or UnderIndex
-}
+// Extra is what a cell holds past its twelve bytes, in a plane beside its row,
+// terminal's own: the link it is part of, whose URI Core.Link gives, and its
+// underline's color. Zero is nothing.
+type Extra = terminal.Extra
 
 // How an Extra's Under is read
 const (
-	UnderText  uint8 = iota // the underline takes the text's color
-	UnderRGB                // Under is the color
-	UnderIndex              // Under.R is a palette index
+	UnderText  = terminal.UnderText  // the underline takes the text's color
+	UnderRGB   = terminal.UnderRGB   // Under is the color
+	UnderIndex = terminal.UnderIndex // Under.R is a palette index
+)
+
+// A cell's Rune from ClusterFirst on is the number of a grapheme cluster, a rune
+// and those that joined it, whose runes Core.Cluster gives. A core numbers its
+// clusters in the order it makes them, ClusterMost at most: the numbers terminal
+// has past those are a client's own.
+const (
+	ClusterFirst = terminal.ClusterFirst
+	ClusterMost  = terminal.ClusterMost - 1<<10
 )
 
 // The selections a program sets, as Clipboard numbers them
@@ -66,6 +69,10 @@ type Core interface {
 	// link of that number
 	Link(dst []byte, n uint32) []byte
 
+	// Cluster appends to dst the runes of cluster n, as UTF-8, nothing where the
+	// core made no cluster of that number
+	Cluster(dst []byte, n rune) []byte
+
 	// Damage returns, in dst's storage, a bit for each screen row that changed
 	// since the last call, and the lines the main screen moved up into history
 	// by since then: the bits are the rows as they lie after that move
@@ -100,8 +107,9 @@ type State struct {
 	Modes            Mode   // the modes in force
 	Lines            uint64 // the screen's top row's line number: row y is line Lines+y
 
-	// Titles set, bells rung, colors set or reset and selections set so far
-	Titles, Bells, Colors, Copies uint32
+	// Titles set, bells rung, colors set or reset, selections set and clusters
+	// made so far
+	Titles, Bells, Colors, Copies, Clusters uint32
 
 	Keys   uint8 // the key protocol's flags in force
 	Cursor uint8 // the cursor's shape as DECSCUSR numbers it, 0 the terminal's own

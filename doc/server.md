@@ -88,6 +88,9 @@ names, are answered with no bytes.
 - What a cell is to a search, and where it lies in a text, is `view.Search`'s alone. That
   is handed rows and knows of no session, and each rune costs it as much whatever the
   text: Knuth, Morris and Pratt's automaton, which a wrap or a step's end does not reset.
+- A cluster is searched as its first rune. A session keeps each cluster's as it is made,
+  a step takes them under the lock and reads its rows by them outside it, and a session
+  that made none pays a test of one length.
 
 ## Input
 

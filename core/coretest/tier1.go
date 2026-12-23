@@ -106,7 +106,51 @@ const (
 	erases47  = "tmux erases the alternate screen each time it shows"
 )
 
+// clustered checks that the cell at column x of row 0 names a cluster of want
+func clustered(x int, want string) func(*testing.T, core.Core) {
+	return func(t *testing.T, k core.Core) {
+		if c := at(k, x, 0); c.Rune < core.ClusterFirst || string(k.Cluster(nil, c.Rune)) != want {
+			t.Errorf("the cell at %d, 0 holds %#x, %q; want a cluster of %q", x, c.Rune, k.Cluster(nil, c.Rune), want)
+		}
+	}
+}
+
+// both runs each of checks
+func both(checks ...func(*testing.T, core.Core)) func(*testing.T, core.Core) {
+	return func(t *testing.T, k core.Core) {
+		for _, check := range checks {
+			check(t, k)
+		}
+	}
+}
+
 var tier1Cases = []kase{
+	{name: "a mark joins the rune before it in one cell", tier: Tier1, in: "e\u0301x",
+		screen: []string{"e\u0301x"}, cursor: [2]int{2, 0}, check: clustered(0, "e\u0301")},
+	{name: "a mark joins the last column's rune while it waits to wrap", tier: Tier1, cols: 3, rows: 2, in: "abc\u0301d",
+		screen: []string{"abc\u0301", "d"}, cursor: [2]int{1, 1}},
+	{name: "a mark joins a wide rune across its second column", tier: Tier1, in: "漢\u0301x",
+		screen: []string{"漢\u0301x"}, cursor: [2]int{3, 0}, check: both(pairs(0, "ws."), clustered(0, "漢\u0301"))},
+	{name: "the rune after a joiner goes on in its cell", tier: Tier1, in: "👨\u200d👩\u200d👧x",
+		screen: []string{"👨\u200d👩\u200d👧x"}, cursor: [2]int{3, 0}, check: both(pairs(0, "ws."), clustered(0, "👨\u200d👩\u200d👧"))},
+	{name: "a rune of ASCII after a joiner stands alone", tier: Tier1, in: "👨\u200da",
+		screen: []string{"👨\u200da"}, cursor: [2]int{3, 0}, check: pairs(0, "ws.")},
+	{name: "the emoji selector makes a cell of one column two", tier: Tier1, in: "\u2764\ufe0fx",
+		screen: []string{"\u2764\ufe0fx"}, cursor: [2]int{3, 0}, check: both(pairs(0, "ws."), clustered(0, "\u2764\ufe0f")),
+		apart: "tmux's capture shows the second column of a cell the selector widened as a space"},
+	{name: "a cell the selector widens over a pair's first column erases its second", tier: Tier1, in: "\u2764漢\x1b[1;2H\ufe0f",
+		screen: []string{"\u2764\ufe0f"}, cursor: [2]int{2, 0}, check: pairs(0, "ws."),
+		apart: "tmux keeps the rune of a pair whose first column a widened cell takes"},
+	{name: "the text selector joins and leaves the cell its column", tier: Tier1, in: "\u2764\ufe0ex",
+		screen: []string{"\u2764\ufe0ex"}, cursor: [2]int{2, 0}, check: clustered(0, "\u2764\ufe0e")},
+	{name: "a skin tone joins the emoji before it", tier: Tier1, in: "👍\U0001f3fdx",
+		screen: []string{"👍\U0001f3fdx"}, cursor: [2]int{3, 0}, check: both(pairs(0, "ws."), clustered(0, "👍\U0001f3fd"))},
+	{name: "a skin tone after ASCII takes two columns of its own", tier: Tier1, in: "a\U0001f3fdx",
+		screen: []string{"a\U0001f3fdx"}, cursor: [2]int{4, 0}, check: pairs(0, ".ws.")},
+	{name: "the emoji selector widens nothing in the last column", tier: Tier1, cols: 3, rows: 2, in: "ab\u2764\ufe0fd",
+		screen: []string{"ab\u2764\ufe0f", "d"}, cursor: [2]int{1, 1}, apart: "tmux loses a cell the selector widens in the last column"},
+	{name: "a cluster takes thirty-two runes and drops the rest", tier: Tier1, in: "a" + strings.Repeat("\u0301", 40) + "x",
+		screen: []string{"a" + strings.Repeat("\u0301", 31) + "x"}, cursor: [2]int{2, 0}, apart: "tmux keeps 21 bytes to a cell"},
 	// Origin mode and the cursor's save
 	{name: "origin mode counts rows from the top margin and keeps the cursor between the margins", tier: Tier1,
 		in:     "\x1b[2;3r\x1b[?6h\x1b[HA\x1b[99;5HB\x1b[1;1H\x1b[AC\x1b[99BD\x1b[6n",
@@ -529,9 +573,6 @@ var tier1Cases = []kase{
 	{name: "with wrapping off a wide rune that does not fit is dropped", tier: Tier1, cols: 5, rows: 3, in: "\x1b[?7labcd漢x",
 		screen: []string{"abcdx"}, cursor: [2]int{4, 0}},
 	{name: "a mark with no rune before it is dropped", tier: Tier1, in: "\xcc\x81ab", screen: []string{"ab"}, cursor: [2]int{2, 0}},
-	{name: "a rune of no width joins the cell before, which keeps its own rune", tier: Tier1, in: "e\xcc\x81\xe2\x80\x8b漢\xcc\x81x",
-		screen: []string{"e漢x"}, cursor: [2]int{4, 0}, check: pairs(0, ".ws."),
-		apart: "tmux keeps a mark in its base's cell, where a cell holds one rune"},
 	{name: "a rune written over a pair's first column erases its spacer", tier: Tier1, in: "漢字\x1b[1;1Hé",
 		screen: []string{"é 字"}, cursor: [2]int{1, 0}, check: pairs(0, "..ws")},
 	{name: "a rune written over a pair's spacer erases its rune", tier: Tier1, in: "漢字仮名\x1b[1;2Hé\x1b[1;6Hü",

@@ -9,6 +9,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 	"unsafe"
 
 	"github.com/lixenwraith/alterm/core"
@@ -61,6 +62,8 @@ type session struct {
 	mu      sync.Mutex
 	core    core.Core
 	state   core.State // as of the core's last bytes
+	bases   []rune     // each cluster's first rune, by its number, which a search reads it as
+	name    []byte     // a cluster's runes, read to take the first
 	title   []byte
 	views   []*view
 	syncOn  bool   // the program holds a synchronized update open
@@ -319,6 +322,17 @@ var fetchers = [...]func(k core.Core, n uint32, dst []byte) ([]byte, uint32){
 		}
 		return dst, k.State().Colors
 	},
+	wire.FetchClusters: func(k core.Core, n uint32, dst []byte) ([]byte, uint32) {
+		made := k.State().Clusters
+		for ; n < made; n++ {
+			at := len(dst)
+			if dst = k.Cluster(append(dst, 0), core.ClusterFirst+rune(n)); len(dst) > wire.MaxClusters {
+				return dst[:at], made
+			}
+			dst[at] = byte(len(dst) - at - 1)
+		}
+		return dst, made
+	},
 }
 
 // fetch answers f from the core, in dst's storage; a kind no Fetch names is
@@ -464,6 +478,11 @@ func (ss *session) collect() {
 	}
 	if resized {
 		ss.row, ss.extras = make([]core.Cell, st.Cols), make([]core.Extra, st.Cols)
+	}
+	for n := rune(len(ss.bases)); n < rune(st.Clusters); n++ {
+		ss.name = ss.core.Cluster(ss.name[:0], core.ClusterFirst+n)
+		r, _ := utf8.DecodeRune(ss.name)
+		ss.bases = append(ss.bases, r)
 	}
 	ss.state = st
 	ss.modes.Store(uint64(st.Modes) | uint64(st.Keys)<<32)

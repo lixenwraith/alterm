@@ -17,6 +17,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 	"weak"
 
 	"github.com/lixenwraith/alterm/config"
@@ -851,6 +852,36 @@ func TestWhatAProgramSetsIsFetched(t *testing.T) {
 	r := a.until("rows", func(m wire.Message) bool { _, ok := m.(*wire.Rows); return ok }).(*wire.Rows)
 	if r.N() != 1 || r.Cells[0].Rune != 'l' || r.Extras[0].Link != n || r.Extras[4].Link != 0 {
 		t.Errorf("history's line -2 is %d rows, %+v with extras %+v", r.N(), r.Cells, r.Extras)
+	}
+}
+
+// A session's clusters are fetched from any of them on, as many as an answer
+// holds, each as its length and its runes
+func TestClustersAreFetchedAsManyAsFit(t *testing.T) {
+	start, programs := fakes(1)
+	path := serve(t, config.Default(), start)
+	a := dial(t, path, true)
+	id := a.attach(0, 20, 3)
+	f := <-programs
+	var in []byte
+	for i := range 6000 {
+		in = utf8.AppendRune(utf8.AppendRune(in, 0x4e00+rune(i)), 0x301)
+	}
+	f.write("e\u0301" + string(in) + "\r\nend")
+	a.shows(id, "end")
+	var names []string
+	for most := uint32(1); len(names) < int(most); {
+		a.send(&wire.Fetch{Session: id, Kind: wire.FetchClusters, N: uint32(len(names))})
+		k := a.until("a fetch's answer", func(m wire.Message) bool { _, ok := m.(*wire.Fetched); return ok }).(*wire.Fetched)
+		if most = k.Set; len(k.Data) == 0 || len(k.Data) > wire.MaxClusters {
+			t.Fatalf("clusters from %d on are fetched as %d bytes, of %d there are", len(names), len(k.Data), k.Set)
+		}
+		for d := k.Data; len(d) > 0; d = d[1+d[0]:] {
+			names = append(names, d[1:1+d[0]])
+		}
+	}
+	if st := a.states[id]; len(names) != 6001 || st.Clusters != 6001 || names[0] != "e\u0301" || names[6000] != "\u656f\u0301" {
+		t.Errorf("%d clusters are fetched, the first %q and the last %q, the state having %d", len(names), names[0], names[len(names)-1], st.Clusters)
 	}
 }
 

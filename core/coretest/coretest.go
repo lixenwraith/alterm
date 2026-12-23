@@ -15,6 +15,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/lixenwraith/alterm/core"
 	"github.com/lixenwraith/color"
@@ -185,11 +186,22 @@ func ones(m []uint64) (n int) {
 }
 
 // sound holds a snapshot to what any core's rows hold: every pair whole, no
-// extra in an erased cell, and a row that holds an extra marked as one that may
+// extra in an erased cell, a row that holds an extra marked as one that may, and
+// every rune one a terminal draws or a cluster the core gives the runes of
 func (s snapshot) sound(t testing.TB, in []byte) {
 	t.Helper()
 	cols, n := int(s.state.Cols), len(s.cells)/int(s.state.Cols)
+	for i, name := range s.clusters {
+		first, _ := utf8.DecodeRuneInString(name)
+		if k := utf8.RuneCountInString(name); !utf8.ValidString(name) || k < 2 || k > 32 || terminal.RuneWidth(first) == 0 || i >= core.ClusterMost {
+			t.Fatalf("%q makes cluster %d of %q: two to 32 runes, the first of a column, and %d of them at most", in, i, name, core.ClusterMost)
+		}
+	}
 	for i, c := range s.cells {
+		if c.Rune > utf8.MaxRune && int(c.Rune-core.ClusterFirst) >= len(s.clusters) {
+			t.Fatalf("%q leaves at %d columns the cell at %d of row %d holding %#x, no rune and no cluster of %d", in, cols, i%cols, s.row(i/cols),
+				c.Rune, len(s.clusters))
+		}
 		wide, spacer := c.Attrs&terminal.AttrWide != 0, c.Attrs&terminal.AttrSpacer != 0
 		if wide && (i%cols == cols-1 || s.cells[i+1].Attrs&terminal.AttrSpacer == 0) ||
 			spacer && (i%cols == 0 || s.cells[i-1].Attrs&terminal.AttrWide == 0) {
@@ -215,19 +227,9 @@ func (s snapshot) sound(t testing.TB, in []byte) {
 func reflows(t testing.TB, in []byte, was, now snapshot, limit int) {
 	t.Helper()
 	old, st, stay := was.state, now.state, was.stay(now)
-	text, held := was.lines(int(old.History+old.Rows)), was.lines(stay)
-	kept := strings.TrimRight(now.lines(int(st.History+st.Rows)), "\n")
-	if st.Cols < 2 { // no row holds a pair, and the cells before one may be rows left blank
-		for _, s := range []*string{&text, &held, &kept} {
-			lines := slices.DeleteFunc(strings.Split(*s, "\n"), func(l string) bool { return strings.TrimFunc(l, wide) == "" })
-			*s = strings.Map(func(r rune) rune {
-				if wide(r) {
-					return -1
-				}
-				return r
-			}, strings.Join(lines, "\n"))
-		}
-	}
+	pairs := st.Cols >= 2 // a column holds no pair, and the cells before one may be rows left blank
+	text, held := was.lines(int(old.History+old.Rows), pairs), was.lines(stay, pairs)
+	kept := strings.TrimRight(now.lines(int(st.History+st.Rows), pairs), "\n")
 	at := strings.LastIndex(text, kept)
 	if int(st.History) < limit && strings.HasPrefix(text, kept) {
 		at = 0
@@ -258,7 +260,7 @@ func reflows(t testing.TB, in []byte, was, now snapshot, limit int) {
 func undone(t testing.TB, in []byte, before, was, now snapshot, limit int) {
 	t.Helper()
 	cols, n, m := int(now.state.Cols), before.written(), now.written()
-	if before.lines(n) != now.lines(m) {
+	if before.lines(n, true) != now.lines(m, true) {
 		return // reflows says which may be lost
 	}
 	first := 0
@@ -284,9 +286,6 @@ func undone(t testing.TB, in []byte, before, was, now snapshot, limit int) {
 		t.Fatalf("%q at %d columns, then %d, then %d again, was\n%s\nand is\n%s", in, cols, was.state.Cols, cols, before, now)
 	}
 }
-
-// wide is whether r is a rune of two columns
-func wide(r rune) bool { return terminal.RuneWidth(r) == 2 }
 
 // heights holds a resize of the main screen's height alone to the contract: the
 // rows as they were but those lost below the cursor's and the oldest of a history
@@ -347,6 +346,7 @@ type snapshot struct {
 	palette        []uint32
 	selections     string
 	links          string
+	clusters       []string // each cluster's runes, by its number less core.ClusterFirst
 }
 
 func snap(k core.Core) snapshot {
@@ -379,7 +379,18 @@ func snap(k core.Core) snapshot {
 			s.links += fmt.Sprintf("%d: %q; ", e.Link, k.Link(nil, e.Link))
 		}
 	}
+	for n := range rune(st.Clusters) {
+		s.clusters = append(s.clusters, string(k.Cluster(nil, core.ClusterFirst+n)))
+	}
 	return s
+}
+
+// name is the runes a cell's rune r stands for: its own, a cluster's, or a blank's
+func (s snapshot) name(r rune) string {
+	if i := int(r - core.ClusterFirst); r >= core.ClusterFirst && i < len(s.clusters) {
+		return s.clusters[i]
+	}
+	return string(max(r, ' '))
 }
 
 // row is the row of the core cells' row i is: the screen's from 0, then history's
@@ -390,19 +401,24 @@ func (s snapshot) row(i int) int {
 	return i
 }
 
-// lines is the first n rows, history's and then the screen's, as the runes
-// written in them, a line of the string to a line: rows that go on joined, and no
-// erased cell, which a reflow may keep or, as a wide rune's padding, drop
-func (s snapshot) lines(n int) string {
+// lines is the first n rows, history's and then the screen's, as the runes written
+// in them, a cluster as its own: a line to a line, rows that go on joined, and no
+// erased cell, which a reflow may keep or drop. With no pairs it is what a screen
+// of one column keeps: no cell of two columns, nor a line that leaves blank.
+func (s snapshot) lines(n int, pairs bool) string {
 	var b strings.Builder
+	start := 0
 	for y := range n {
 		for _, c := range s.cells[s.first(y):][:s.state.Cols] {
-			if c.Rune != 0 {
-				b.WriteRune(c.Rune)
+			if c.Rune != 0 && (pairs || c.Attrs&terminal.AttrWide == 0) {
+				b.WriteString(s.name(c.Rune))
 			}
 		}
 		if !s.on(y) || y+1 == n {
-			b.WriteByte('\n')
+			if pairs || b.Len() > start {
+				b.WriteByte('\n')
+			}
+			start = b.Len()
 		}
 	}
 	return b.String()
@@ -478,32 +494,43 @@ func (s snapshot) under() (core.Cell, bool) {
 
 func (s snapshot) equal(o snapshot) bool {
 	return s.state == o.state && s.title == o.title && s.replies == o.replies && s.selections == o.selections &&
-		s.links == o.links && slices.Equal(s.cells, o.cells) && slices.Equal(s.extras, o.extras) &&
+		s.links == o.links && slices.Equal(s.clusters, o.clusters) && slices.Equal(s.cells, o.cells) && slices.Equal(s.extras, o.extras) &&
 		slices.Equal(s.wraps, o.wraps) && slices.Equal(s.planes, o.planes) && slices.Equal(s.palette, o.palette)
 }
 
 func (s snapshot) String() string {
 	cols := int(s.state.Cols)
 	return fmt.Sprintf("%s\nstate %+v, title %q, answers %q, wraps %b, planes %b, links %s, selections %s",
-		show(text(s.cells[:int(s.state.Rows)*cols], cols)), s.state, s.title, s.replies, s.wraps, s.planes, s.links, s.selections)
+		show(text(s.cells[:int(s.state.Rows)*cols], cols, s.name)), s.state, s.title, s.replies, s.wraps, s.planes, s.links, s.selections)
 }
 
-// screen is a core's screen as rows of text, the blanks after each row's last
-// rune and the blank rows after the last one cut
+// screen is a core's screen as rows of text, a cluster as its runes, the blanks
+// after each row's last rune and the blank rows after the last one cut
 func screen(k core.Core) []string {
 	st := k.State()
 	cells := make([]core.Cell, st.Cols*st.Rows)
 	k.Rows(cells, 0, int(st.Rows))
-	return text(cells, int(st.Cols))
+	return text(cells, int(st.Cols), named(k))
 }
 
-func text(cells []core.Cell, cols int) []string {
+// named is the runes a rune of k's cells stands for: its own, a cluster's, or a
+// blank's
+func named(k core.Core) func(rune) string {
+	return func(r rune) string {
+		if r >= core.ClusterFirst {
+			return string(k.Cluster(nil, r))
+		}
+		return string(max(r, ' '))
+	}
+}
+
+func text(cells []core.Cell, cols int, name func(rune) string) []string {
 	var rows []string
 	for y := 0; y*cols < len(cells); y++ {
 		var b strings.Builder
 		for _, c := range cells[y*cols : (y+1)*cols] {
 			if c.Attrs&terminal.AttrSpacer == 0 { // a wide rune's second column adds nothing
-				b.WriteRune(max(c.Rune, ' '))
+				b.WriteString(name(c.Rune))
 			}
 		}
 		rows = append(rows, strings.TrimRight(b.String(), " "))

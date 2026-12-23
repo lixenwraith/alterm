@@ -69,7 +69,7 @@ func history(scrolled int, newest ...string) func(*testing.T, core.Core) {
 		for i, want := range newest {
 			row := make([]core.Cell, st.Cols)
 			k.Rows(row, -1-i, 1)
-			if got := text(row, int(st.Cols)); !equalRows(got, []string{want}) {
+			if got := text(row, int(st.Cols), named(k)); !equalRows(got, []string{want}) {
 				t.Errorf("history's line %d is %q, want %q", -1-i, got, want)
 			}
 		}

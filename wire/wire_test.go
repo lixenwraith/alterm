@@ -256,7 +256,7 @@ func FuzzAnyBytesAreMessagesOrRefused(f *testing.F) {
 	for _, m := range []Message{&Hello{}, &Attach{Argv: []string{"a"}}, &Sessions{List: []Session{{Title: "t"}}},
 		&Rows{Cols: 3, Planes: []uint64{2}, Cells: cells, Extras: extras}, &Input{Event: terminal.Event{Type: terminal.EventPaste, Text: "x"}},
 		&Input{Event: terminal.Event{Type: terminal.EventKey, Key: terminal.KeyRune, Rune: 'x', Text: "x", Report: terminal.KeyReportFull}},
-		&Fetch{Kind: FetchColors}, &Fetched{Kind: FetchLink, Data: "u"},
+		&Fetch{Kind: FetchClusters, N: 3}, &Fetched{Kind: FetchLink, Data: "u"},
 		&Search{N: 1, Back: true, Lines: 1 << 33, From: Spot{-9, -1}, Text: "ё x"}, &Found{N: 1, Found: true, First: Spot{-9, 2}, Last: Spot{-8, 0}},
 		&Update{State: core.State{Cols: 3, Rows: 2}, Dirty: []uint64{3}, Planes: []uint64{1}, Row: func(int) []core.Cell { return cells },
 			Extra: func(int) []core.Extra { return extras }}} {

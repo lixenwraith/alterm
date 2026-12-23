@@ -17,16 +17,24 @@ reads and a session's start, under emulation, where its leader nearly doubles it
 Closes with that check run on FreeBSD, and the benchmarks, bench and the start
 on bare metal (lixenwraith/scratch's `alterm-eval/bench.sh`).
 
-## A cluster keeps its first rune alone
+## A search reads a cluster as its first rune
 
-- Priority: P2, after terminal's cell holds a cluster
-- Affected files: `core/vt/`, `core/coretest/`, `view/`
+- Priority: P3
+- Affected files: `server/`, `view/`
 
-A cluster takes the cell, or the pair, of its first rune, and its marks are
-dropped: terminal's cell holds one rune. Closes, once it holds a cluster as an
-id past U+10FFFF, with the marks kept and their case in tier 1, and with a cluster
-read as its runes in the two places that read a cell's text: `view.Search`, which
-matches it, and `Selection.Append`, which copies it.
+A cell of a rune with marks, or of runes joined, is found by its first rune
+alone, and a text typed with a mark of its own finds none. Closes with
+`view.Search` matching a text's runes against a cluster's, the server handing it
+each cluster's runes.
+
+## A tab's title keeps a cluster's first rune
+
+- Priority: P3
+- Affected files: `view/`, `client/`
+
+The strip draws a title a rune a cell, so a mark or a joined rune in it is left
+out. Closes with a title's clusters named to the terminal by numbers past
+`core.ClusterMost`, which no session's are.
 
 ## A client killed outright leaves its terminal's keys in full
 
@@ -116,15 +124,15 @@ which the strip says. Closes with font's engine and:
 control byte folds, the main block's twin of a keypad key, and which keys are
 modifiers or locks. Closes with terminal's own used in their place.
 
-## Nested, the outer terminal shows no link of a program's
+## An underline's color by index is the terminal's
 
-- Priority: P3, after terminal draws one
+- Priority: P3
 - Affected files: `client/`, `view/`
 
-Nested, the terminal keeps the pointer unless the settings give it to alterm, and
-would show and open a link itself were it sent one: terminal's cell has no place
-for it. Closes, once terminal draws a link beside a cell, with the client passing on
-the shown session's.
+An underline colored by a palette index (SGR 58:5) goes to the terminal as the
+index, so where the session's program set that index's color (OSC 4) the terminal
+draws its own. Closes with the index read by the session's palette, as a cell's
+colors are.
 
 ## A link stays shown as the pointer leaves the window
 
@@ -134,15 +142,6 @@ the shown session's.
 No event says the pointer left, so a link it was over at the window's edge keeps
 its URI in the tabs' place until a key or the focus going. Closes with terminal
 posting it and the client taking the link away.
-
-## An underline's color draws nothing
-
-- Priority: P3, after terminal draws one
-- Affected files: `client/`, `view/`
-
-The plane carries an underline's color (SGR 58) and terminal's cell holds
-none. Closes, once terminal draws an underline's color beside a cell, with the
-client passing on the shown session's.
 
 ## A program reads no selection
 

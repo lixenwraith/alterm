@@ -107,7 +107,7 @@ func reflowed(cols, rows, lines int, want ...string) func(*testing.T, core.Core)
 		k.Resize(cols, rows)
 		cells := make([]core.Cell, (lines+rows)*cols)
 		k.Rows(cells, -lines, lines+rows)
-		if got := text(cells, cols); !equalRows(got, want) {
+		if got := text(cells, cols, named(k)); !equalRows(got, want) {
 			t.Errorf("at %d by %d history and the screen read\n%s\nwant\n%s", cols, rows, show(got), show(want))
 		}
 	}

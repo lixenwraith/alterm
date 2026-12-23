@@ -155,6 +155,22 @@ func (c *client) ask(n uint32, text string) {
 	c.until("a refusal", func(m wire.Message) bool { _, ok := m.(*wire.Error); return ok })
 }
 
+// A cluster is found by its first rune, whatever joined it
+func TestASearchReadsAClusterAsItsFirstRune(t *testing.T) {
+	start, programs := fakes(1)
+	path := serve(t, config.Default(), start)
+	a := dial(t, path, true)
+	id := a.attach(0, 20, 5)
+	f := <-programs
+	f.write("a cafe\u0301 in\r\nend")
+	a.shows(id, "end")
+	st := a.states[id]
+	if f := a.found(&wire.Search{Session: id, N: 1, Lines: st.Lines, From: wire.Spot{Row: 0, X: -1}, Text: "cafe i"}); !f.Found ||
+		f.First != (wire.Spot{Row: 0, X: 2}) || f.Last != (wire.Spot{Row: 0, X: 7}) {
+		t.Errorf("\"cafe i\" over a marked e is found as %+v", f)
+	}
+}
+
 // A client's search ends at the step it is in, unanswered, as it asks for another, for none,
 // or leaves the session; the other goes on alone
 func TestANewerSearchEndsTheOlder(t *testing.T) {

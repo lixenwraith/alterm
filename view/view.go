@@ -28,13 +28,15 @@ type Tab struct {
 // Screen is a session's screen as a client keeps it: State.Cols by State.Rows
 // cells, a bit for each row that wraps and the state beside them, its view
 // scrolled Back lines into the History kept above it. Extras are the cells', none
-// where no cell holds one, and Palette the colors its program set, nil for none.
+// where no cell holds one, Palette the colors its program set, nil for none, and
+// Names its clusters' runes, by their number less core.ClusterFirst.
 type Screen struct {
 	State   core.State
 	Cells   []core.Cell
 	Extras  []core.Extra
 	Wraps   []uint64
 	Palette *Palette
+	Names   []string
 	Back    int // below 0 where Held, by as many rows as a view shorter than the screen has gone down it
 	History History
 	Held    bool // the view shows the lines History keeps, the screen's own among them as they were
@@ -319,6 +321,41 @@ func (v *View) Draw(f *Frame) terminal.Cursor {
 	}
 	clear(v.damaged)
 	return v.finish(f)
+}
+
+// Extras is, in dst's storage, the extras of each row of the frame the last Draw
+// made, as the terminal takes a plane beside its cells: nil for a row that holds
+// none, the strip's among them. may marks the screen's rows that may hold one, a
+// bit each: of the live screen no other row is read.
+func (v *View) Extras(dst [][]core.Extra, may []uint64) [][]core.Extra {
+	dst = slices.Grow(dst[:0], v.H)[:v.H]
+	clear(dst)
+	s := v.shown
+	if s == nil || v.listed {
+		return dst
+	}
+	n, w := min(v.rows, v.H-1), min(v.cols, v.W)
+	if !v.held && v.back == 0 {
+		if len(s.Extras) != v.cols*v.rows {
+			return dst
+		}
+		for y := range n {
+			if y>>6 < len(may) && may[y>>6]>>(y&63)&1 != 0 {
+				dst[y] = s.Extras[y*v.cols:][:w]
+			}
+		}
+		return dst
+	}
+	top := s.Top() - int64(v.back)
+	if v.held {
+		top = v.first
+	}
+	for y := range n {
+		if e := s.extras(top + int64(y)); e != nil {
+			dst[y] = e[:min(len(e), w)]
+		}
+	}
+	return dst
 }
 
 // anew blanks the frame, has every row drawn and takes how f shows its screen, which a

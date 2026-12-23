@@ -205,11 +205,14 @@ func printable(p []byte) int {
 }
 
 // utf8 writes the runes past ASCII p starts with, those of one column a run at a
-// time, and returns the bytes it read. A rune cut at p's end is held for the
-// next bytes; bytes that make no rune are U+FFFD, one for each most bytes that
-// could start one.
+// time and one of none into the cell before it, and returns the bytes it read. A
+// rune cut at p's end is held for the next bytes; bytes that make no rune are
+// U+FFFD, one for each most bytes that could start one.
 func (v *VT) utf8(p []byte) int {
 	i, k := 0, 0
+	if len(v.names) != 0 && v.need == 0 {
+		i = v.goesOn(p)
+	}
 	for i < len(p) {
 		r, b := utf8.RuneError, p[i]
 		switch {
@@ -221,7 +224,12 @@ func (v *VT) utf8(p []byte) int {
 			if v.need--; v.need > 0 {
 				continue
 			}
-			r = v.cp
+			if r = v.cp; len(v.names) != 0 && width(r) != 0 {
+				text(v, v.buf[:k])
+				if k = 0; v.joins() && v.join(r) {
+					continue
+				}
+			}
 		case b < 0x80:
 			text(v, v.buf[:k])
 			return i
@@ -246,6 +254,14 @@ func (v *VT) utf8(p []byte) int {
 			text(v, v.buf[:k])
 			k = 0
 			v.wide(r)
+		default:
+			text(v, v.buf[:k])
+			k = 0
+			if joined := v.join(r); !joined && toned(r) {
+				v.wide(r)
+			} else if joined && r == joiner {
+				i += v.goesOn(p[i:])
+			}
 		}
 	}
 	text(v, v.buf[:k])

@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/lixenwraith/alterm/core"
 	"github.com/lixenwraith/alterm/core/coretest"
@@ -25,7 +26,8 @@ func FuzzAnyBytesLeaveASoundScreen(f *testing.F) {
 		"\x1b[?69h\x1b[;5s\xe6\xaa0\xe5\xad00",
 		"漢字ab\x1b[1\"q仮\x1b]8;;u\ac\x1b[1;2;2;4;1;2;3;1$v\x1b[?2J\x1bV\x1b[2J", "漢字ab\x1b[4m\x1b[88;1;2;2;3$x\x1b[1;2;1;4$z\x1b[;;2;3;0$t\x1b[#|",
 		"abcdefghijklmnopqrstuvwxyz\x1b[2;1H\x1b[1K\x1b[2;2H\x1b[K\x1b[3;1H\x1b[2K\x1b[M", "abcdefghijk字mn\x1b[2;1Hx\x1b[1;4H\x1b[8X\x1b[L",
-		"\x1b[?47h漢a\x1b[?47l\x1b[?47h\x1b[?1049s\x1b[?1047l\x1b[?1049r", "\x1b]12;#123;?\a\x1b]5;0;?\a\x1b[?6n\x1b[?63;1048575n\x1bP$qt\x1b\\\x1b#8"} {
+		"\x1b[?47h漢a\x1b[?47l\x1b[?47h\x1b[?1049s\x1b[?1047l\x1b[?1049r", "\x1b]12;#123;?\a\x1b]5;0;?\a\x1b[?6n\x1b[?63;1048575n\x1bP$qt\x1b\\\x1b#8",
+		"e\u0301👨\u200d👩x\u2764\ufe0f\x1b[1;1H\u0301👍\U0001f3fd\x1b[2b漢\u0301\x1b[4h\u200d字\r\n\U0001f3fd\u200da"} {
 		f.Add([]byte(s), len(s)/2)
 	}
 	f.Fuzz(func(t *testing.T, in []byte, cut int) { coretest.Check(t, coretest.Tier2, newCore, in, cut) })
@@ -42,7 +44,8 @@ func TestAWarmCoreAllocatesNothing(t *testing.T) {
 		"\x1bP$qm\x1b\\\x1b[>q\x1b[>c\x1b]4;3;#102030;3;?\a\x1b]10;?\a\x1b]104\a\x1b]52;c;aGVsbG8=\a\x1b[3J"+
 		"\x1b[?69h\x1b[3;40s\x1b[2;9r\x1b[9;5Hab\n\x1bM\x1b[3S\x1b[2T\x1b[L\x1b[M\x1b['}\x1b['~\x1b6\x1b9\x1b[?45h\x1b[99D\x1b[?69;45l\x1b[r"+
 		"\x1b[1\"qkept\x1b[0\"q\x1b[1;1;5;40;;8;9$v\x1b[88;3;3;4;50$x\x1b[2;2;6;6$z\x1b[1;1;9;9${\x1b[1;1;9;9;1;4$r\x1b[1;1;9;9;0$t\x1b[?2J\x1b[1;1;9;9#|"+
-		"\x1b[?1;1049s\x1b[?1;1049r\x1b[?47halt\x1b[?47l\x1b[?6;15n\x1bP$qs\x1b\\\x1bP+q436f\x1b\\\x1b]12;#123;?\a\x1b]5;0;?\a\x1b]105\a\x1b#8"...)
+		"\x1b[?1;1049s\x1b[?1;1049r\x1b[?47halt\x1b[?47l\x1b[?6;15n\x1bP$qs\x1b\\\x1bP+q436f\x1b\\\x1b]12;#123;?\a\x1b]5;0;?\a\x1b]105\a\x1b#8"+
+		"e\u0301👨\u200d👩\u200d👧\u2764\ufe0f👍\U0001f3fd"...)
 	in = append(in, lines(16<<10, true, plainWords)...)
 	v := New(80, 24, 100)
 	cells, wraps, dirty, replies := make([]core.Cell, 80*124), make([]uint64, 2), make([]uint64, 1), make([]byte, 0, 256)
@@ -60,6 +63,23 @@ func TestAWarmCoreAllocatesNothing(t *testing.T) {
 	v.Feed([]byte(strings.Repeat("\x1b]8;;https://example.org/\ax", linkMax))) // every link's slot held once
 	if n := testing.AllocsPerRun(10, pass); n != 0 {
 		t.Errorf("a warm core allocates %v times a pass", n)
+	}
+}
+
+// The core names its most clusters and no more: a new one past them keeps its
+// first rune, and the ones named go on being joined
+func TestTheCoreNamesNoMoreClustersThanItsMost(t *testing.T) {
+	v := New(20, 5, 12)
+	var in []byte
+	for i := range core.ClusterMost + 500 {
+		in = utf8.AppendRune(utf8.AppendRune(in, 0x4e00+rune(i%20000)), 0x300+rune(i/20000))
+	}
+	v.Feed(in)
+	v.Feed([]byte("\r\n一\u0300x"))
+	st, row := v.State(), make([]core.Cell, 20)
+	v.Rows(row, int(st.CursorY), 1)
+	if st.Clusters != core.ClusterMost || row[0].Rune != core.ClusterFirst || row[2].Rune != 'x' {
+		t.Errorf("the core named %d clusters, want %d, and its first again as %#x, then %q", st.Clusters, core.ClusterMost, row[0].Rune, row[2].Rune)
 	}
 }
 

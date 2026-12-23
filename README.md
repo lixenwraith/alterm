@@ -64,11 +64,11 @@ A client draws in one of two places and is the same program in both:
 
 - Nested, frames are sent only as fast as the terminal takes them, and the
   terminal reports the pointer only while the program shown asks for it, so its
-  own selection and wheel work otherwise; `pointer = "alterm"` gives the pointer
-  to alterm, as in the window, and only then are a program's links shown and opened.
-  A link opens where alterm runs: over SSH, on the far machine. A terminal may keep
-  Ctrl with a click for itself, as xterm does for a menu: `links.modifier` names
-  another key.
+  own selection and wheel work otherwise. A program's links are sent on to the
+  terminal, which shows and opens them as its own; `pointer = "alterm"` gives the
+  pointer to alterm, as in the window, and alterm then shows and opens them: where
+  it runs, so over SSH on the far machine. A terminal may keep Ctrl with a click
+  for itself, as xterm does for a menu: `links.modifier` names another key.
 - Nested, a paste is the terminal's own, and the paste commands say so. A copy is
   sent to the terminal (OSC 52), which may be set to refuse it and never says:
   tmux takes one with `set-clipboard on`, xterm with `allowWindowOps`.
@@ -77,9 +77,10 @@ A client draws in one of two places and is the same program in both:
   and one that has none leaves the window as it is.
 - A cursor a program asks to blink is the terminal's to blink nested; in the
   window it blinks for 15 s after it last moved, then rests shown.
-- The window draws every style in Hack, blinking text steady and a wide rune as
-  U+FFFD across its two cells; nested, the terminal draws each its own way, and
-  `fallback_fonts` is nothing to it.
+- The window draws every style in Hack, blinking text steady, a wide rune as
+  U+FFFD across its two cells and of a rune with marks or joined runes the first;
+  nested, the terminal draws each its own way, and `fallback_fonts` is nothing to
+  it. A terminal that joins fewer runes than alterm shows the first of them.
 - Windows has no primary selection: a selection reaches the clipboard by the
   copy command alone, `paste_primary` pastes the clipboard, and the middle button
   nothing.

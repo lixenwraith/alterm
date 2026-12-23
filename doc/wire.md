@@ -23,7 +23,7 @@ offset  size  field
 
 Every number in a payload is little-endian. Cells cross as they lie in memory,
 twelve bytes each, and their extras eight, which a `Hello` checks: it carries a
-known cell and a known extra beside the version, 5, and a peer that lays either
+known cell and a known extra beside the version, 6, and a peer that lays either
 out otherwise, or speaks another version, is refused.
 
 ## Messages
@@ -42,7 +42,8 @@ To the server:
 - `Ack`: an update is drawn.
 - `History`: rows asked for, numbered as a core numbers them.
 - `List`: the sessions asked for.
-- `Fetch`: a session's link by its number, a selection, or its colors.
+- `Fetch`: a session's link by its number, a selection, its colors, or its
+  clusters from one on.
 - `Search`: the match of a text nearest a cell, back or forth, by the client's own
   number: the text 1,024 bytes at most, the cell a `Spot`, its row numbered as with
   `Lines` sent to history.
@@ -61,7 +62,9 @@ To the client:
 - `Fetched`: the answer to a `Fetch`, and sent only so: a link's URI, empty
   where the session holds no link of that number; a selection's bytes with the
   `Copies` it was put at; the 258 colors `Palette` gives, four bytes each, with
-  the state's `Colors`.
+  the state's `Colors`; the clusters from the one asked for on that fit 32 KiB,
+  each a byte of its length and its runes, with the state's `Clusters`, so a
+  client asks on from where an answer ends.
 - `Found`: the answer to a `Search`, by its number: whether there is a match, and the
   `Spot`s of its first cell and its last, their rows numbered as with `Lines`.
 - `Title`, `Sessions`, `Exited`, `Error`.

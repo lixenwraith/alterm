@@ -233,7 +233,7 @@ func (c *client) take(s *session, first int64, came []view.Line) {
 		}
 		switch {
 		case ok:
-			sel.taken = sel.cells.Append(sel.taken, sel.next, cells, wraps)
+			sel.taken = sel.cells.Append(sel.taken, sel.next, cells, wraps, s.screen.Names)
 		case sel.next >= oldest: // and not let go of
 			return
 		}

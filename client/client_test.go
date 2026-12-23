@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math/rand/v2"
 	"net"
 	"os"
@@ -63,6 +64,9 @@ type fake struct {
 	waits   bool
 	keep    bool // each frame flushed is kept
 	frames  [][]terminal.Cell
+	planes  [][][]core.Extra // each frame's plane, nil for a frame flushed with none
+	named   map[rune]string  // the clusters named, by number, and the links
+	linked  map[uint32]string
 	cursor  terminal.Cursor
 	placed  terminal.Cursor // the cursor as the last frame was flushed
 	shapes  []terminal.CursorShape
@@ -118,7 +122,33 @@ func (f *fake) Fini() {
 	}
 }
 
-func (f *fake) Flush(cells []terminal.Cell, w, h int) {
+func (f *fake) Flush(cells []terminal.Cell, w, h int) { f.FlushExtras(cells, nil, w, h) }
+
+func (f *fake) SetCluster(n rune, runes string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.named == nil {
+		f.named = make(map[rune]string)
+	}
+	if f.named[n] = runes; runes == "" {
+		delete(f.named, n)
+	}
+	return true
+}
+
+func (f *fake) SetLink(n uint32, uri string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.linked == nil {
+		f.linked = make(map[uint32]string)
+	}
+	if f.linked[n] = uri; uri == "" {
+		delete(f.linked, n)
+	}
+	return true
+}
+
+func (f *fake) FlushExtras(cells []terminal.Cell, extras [][]core.Extra, w, h int) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.call("flush")
@@ -128,6 +158,11 @@ func (f *fake) Flush(cells []terminal.Cell, w, h int) {
 	f.flushes++
 	if f.placed = f.cursor; f.keep {
 		f.frames = append(f.frames, slices.Clone(cells))
+		var plane [][]core.Extra
+		for _, row := range extras {
+			plane = append(plane, slices.Clone(row))
+		}
+		f.planes = append(f.planes, plane)
 	}
 	select {
 	case f.drawn <- struct{}{}:
@@ -2609,6 +2644,91 @@ func TestTheTerminalHasTheShownSessionsTitleAndCursor(t *testing.T) {
 		}
 	})
 	running(t, term, played)
+}
+
+// The terminal has the shown session's clusters and, nested, its links by their
+// numbers, which another session's take as it is shown; a frame goes with its plane
+func TestTheTerminalNamesTheShownSessionsClustersAndLinks(t *testing.T) {
+	term := newFake(30, 3)
+	dir, _ := os.Getwd()
+	const first = core.ClusterFirst
+	marked := func(id, seq uint32) *wire.Update {
+		cells := make([]core.Cell, 60)
+		cells[0].Rune = first
+		u := update(id, seq, 30, 2, cells, 0)
+		u.State.Clusters, u.Planes = 1, u.Dirty
+		u.Extra = func(y int) []core.Extra { return append([]core.Extra{{Link: 1}}, make([]core.Extra, 29)...) }
+		return u
+	}
+	played := listen(t, func(s *script) {
+		answer := func(id uint32, runes, uri string) {
+			t.Helper()
+			for n := 0; n < 2; n++ {
+				f, ok := s.says().(*wire.Fetch)
+				for ; !ok; f, ok = s.says().(*wire.Fetch) { // its focus
+				}
+				switch {
+				case f.Session == id && f.Kind == wire.FetchClusters && f.N == 0:
+					s.send(&wire.Fetched{Session: id, Kind: f.Kind, Set: 1, Data: string(rune(len(runes))) + runes})
+				case f.Session == id && f.Kind == wire.FetchLink && f.N == 1:
+					s.send(&wire.Fetched{Session: id, Kind: f.Kind, N: 1, Data: uri})
+				default:
+					t.Errorf("the client fetched %+v", f)
+				}
+			}
+		}
+		has := func(runes, uri string) {
+			t.Helper()
+			var named map[rune]string
+			var linked map[uint32]string
+			var plane [][]core.Extra
+			for range 5000 {
+				term.mu.Lock()
+				named, linked, plane = maps.Clone(term.named), maps.Clone(term.linked), term.planes[len(term.planes)-1]
+				term.mu.Unlock()
+				if len(named) == 1 && named[first] == runes && len(linked) == 1 && linked[1] == uri && len(plane) == 3 && plane[0][0].Link == 1 {
+					return
+				}
+				time.Sleep(time.Millisecond)
+			}
+			t.Errorf("the terminal names its clusters %q and its links %v, its plane %v; want %q and %q", named, linked, plane, runes, uri)
+		}
+		s.start(1, 30, 2, make([]core.Cell, 60))
+		s.send(marked(1, 1))
+		answer(1, "e\u0301", "http://one")
+		has("e\u0301", "http://one")
+		term.events <- prefix
+		term.events <- keyOf(terminal.KeyRune, 'c')
+		s.awaits(&wire.Attach{Cols: 30, Rows: 2, Dir: dir})
+		s.send(&wire.Attached{Session: 2, Cols: 30, Rows: 2}, marked(2, 0))
+		answer(2, "o\u0308", "http://two")
+		has("o\u0308", "http://two")
+		term.events <- prefix
+		term.events <- keyOf(terminal.KeyRune, 'p')
+		has("e\u0301", "http://one")
+	})
+	running(t, term, played)
+}
+
+// A window is handed a link's cells and asked to name no link: its links are
+// alterm's to show, and a URI is asked for as the pointer comes over one
+func TestAWindowNamesNoLink(t *testing.T) {
+	d := newDesk(30, 3)
+	cells := make([]core.Cell, 60)
+	u := update(1, 1, 30, 2, cells, 0)
+	u.Planes = u.Dirty
+	u.Extra = func(y int) []core.Extra { return append([]core.Extra{{Link: 1}}, make([]core.Extra, 29)...) }
+	played := listen(t, func(s *script) {
+		s.start(1, 30, 2, cells)
+		s.send(u)
+		s.expect(&wire.Ack{Session: 1, Seq: 1})
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		if plane := d.planes[len(d.planes)-1]; len(d.linked) != 0 || len(plane) != 3 || plane[0][0].Link != 1 {
+			t.Errorf("the window was given the links %v beside the plane %v", d.linked, plane)
+		}
+	})
+	runningOn(t, d.fake, d.open, config.Default(), played)
 }
 
 // A bell in the shown session rings the terminal, no sooner than bellEvery after
