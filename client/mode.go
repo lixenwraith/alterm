@@ -225,7 +225,7 @@ func (c *client) move(s *session, m view.Motion, then func(*client, *session)) {
 // goOn goes on with the motion under way over the lines kept by now
 func (c *client) goOn(s *session) {
 	m := c.mode
-	if m == nil || m.goes == nil {
+	if m.goes == nil {
 		return
 	}
 	c.owed = true

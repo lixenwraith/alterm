@@ -77,31 +77,22 @@ func Since(from, to uint64) (up, anew int64) {
 	return up, (moved - up) >> 32
 }
 
-// kept is the line numbered so where History has it in the place of the screen's own: above
-// that, and on it where Held; nil else
-func (s *Screen) kept(line int64) *Line {
-	if line >= s.Top() && !s.Held {
-		return nil
-	}
-	return s.History.line(line)
-}
-
 // Row is a line's cells and whether its text goes on in the line below: a
 // screen row from line Top on, a line its History holds above it, or in its place where
 // Held; ok is false for a line neither holds
 func (s *Screen) Row(line int64) (cells []core.Cell, wraps, ok bool) {
-	if l := s.kept(line); l != nil {
-		return l.Cells, l.Wraps, true
+	y := line - s.Top()
+	if y < 0 || s.Held {
+		if l := s.History.line(line); l != nil {
+			return l.Cells, l.Wraps, true
+		}
 	}
 	cols, rows := int(s.State.Cols), int(s.State.Rows)
-	if y := line - s.Top(); y >= 0 {
-		if y >= int64(rows) || len(s.Cells) != cols*rows {
-			return nil, false, false
-		}
-		i := int(y)
-		return s.Cells[i*cols : (i+1)*cols], i>>6 < len(s.Wraps) && s.Wraps[i>>6]>>(i&63)&1 != 0, true
+	if y < 0 || y >= int64(rows) || len(s.Cells) != cols*rows {
+		return nil, false, false
 	}
-	return nil, false, false
+	i := int(y)
+	return s.Cells[i*cols : (i+1)*cols], i>>6 < len(s.Wraps) && s.Wraps[i>>6]>>(i&63)&1 != 0, true
 }
 
 // Lacks is how many of the lines from lo up to hi h does not keep
@@ -136,11 +127,14 @@ func (h *History) line(line int64) *Line {
 // extras is the extras of a line's cells, as Row has the cells, none where none is
 // known to hold one
 func (s *Screen) extras(line int64) []core.Extra {
-	if l := s.kept(line); l != nil {
-		return l.Extras
+	y := line - s.Top()
+	if y < 0 || s.Held {
+		if l := s.History.line(line); l != nil {
+			return l.Extras
+		}
 	}
 	cols, rows := int(s.State.Cols), int(s.State.Rows)
-	if y := line - s.Top(); y >= 0 && y < int64(rows) && len(s.Extras) == cols*rows {
+	if y >= 0 && y < int64(rows) && len(s.Extras) == cols*rows {
 		return s.Extras[int(y)*cols : int(y+1)*cols]
 	}
 	return nil

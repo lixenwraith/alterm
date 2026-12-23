@@ -31,6 +31,14 @@ type sought struct {
 // the mode goes on over, or the line or the word a selection takes
 type span struct{ lo, hi int64 }
 
+// with is the lines from lo up to hi and those of r, where it has any
+func (r span) with(lo, hi int64) (int64, int64) {
+	if r.lo < r.hi {
+		return min(lo, r.lo), max(hi, r.hi)
+	}
+	return lo, hi
+}
+
 // wants has r be the line lacks, come to from another, and more past it, the more the
 // further off, and reports whether it may come yet: no line past seekRows does, nor one that
 // no answer brings
@@ -158,10 +166,11 @@ func (c *client) arrived(s *session, cols int32, modes core.Mode, lines uint64, 
 
 // shows is the lines of history s's view shows, from lo up to hi
 func (c *client) shows(s *session) (lo, hi int64) {
-	top := s.screen.Top()
-	lo = c.first(s)
+	oldest, end := s.screen.Lines()
+	top := end - int64(s.screen.State.Rows)
+	lo = top - int64(s.screen.Back)
 	hi = min(lo+int64(c.height(s)), top)
-	lo = max(lo, top-int64(held(s)))
+	lo = max(lo, oldest)
 	return lo, max(lo, hi)
 }
 
@@ -180,23 +189,19 @@ func (c *client) spans(s *session, lo, hi int64) (int64, int64) {
 // looked for among and those the selection being made or taken spans or goes on over, from
 // lo up to hi; and in the mode a page each way, for its motions, and those one goes on over
 func (c *client) wanted(s *session) (lo, hi int64) {
-	lo, hi = c.shows(s)
-	top, oldest := s.screen.Top(), s.screen.Top()-int64(held(s))
+	oldest, end := s.screen.Lines()
+	top := end - int64(s.screen.State.Rows)
+	lo = max(top-int64(s.screen.Back), oldest)
+	hi = max(lo, top-int64(s.screen.Back)+int64(c.height(s)))
 	if by := s.sought.reach; by > 0 {
 		lo, hi = lo-by, hi+by
 	}
-	with := func(r span) {
-		if r.lo < r.hi {
-			lo, hi = min(lo, r.lo), max(hi, r.hi)
-		}
-	}
 	if m := c.mode; m != nil && s.screen.Held {
 		page := int64(c.page(s))
-		lo, hi = lo-page, hi+page
-		with(m.reach)
+		lo, hi = m.reach.with(lo-page, hi+page)
 	}
 	if lo, hi = c.spans(s, lo, hi); c.sel != nil && s == c.shown() {
-		with(c.sel.reach)
+		lo, hi = c.sel.reach.with(lo, hi)
 	}
 	lo, hi = max(lo, oldest), min(hi, top)
 	return lo, max(lo, hi)
@@ -208,7 +213,10 @@ func (c *client) wanted(s *session) (lo, hi int64) {
 // a selection's text taken, once those lines are kept, or once no answer can bring more.
 func (c *client) waits(s *session) bool {
 	for again := true; again; {
-		if c.goOn(s); c.sel != nil && c.sel.short {
+		if c.mode != nil {
+			c.goOn(s)
+		}
+		if c.sel != nil && c.sel.short {
 			c.reselect(s)
 		}
 		lo, hi := c.wanted(s)
