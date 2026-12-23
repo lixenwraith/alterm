@@ -46,7 +46,7 @@ func TestAKeyNotSetKeepsItsDefault(t *testing.T) {
 			cfg.Bindings[CommandPrev] = []Chord{{char, 'p', alt}, {char, 'b', 0}}
 			cfg.ProgramCopy, cfg.Chords[CommandCopy], cfg.Chords[CommandPaste], cfg.Links.Schemes = false, nil, nil, []string{"gemini"}
 			cfg.TextSize, cfg.ZoomModifier, cfg.KeyForm = 20, 0, KeysLegacy
-			cfg.FallbackFonts = []Font{{root + "a.otf", 0}, {root + "b.ttc", 2}}
+			cfg.FallbackFonts = []string{root + "a.otf", root + "b.ttc#2"}
 		}},
 	} {
 		want := Default()
@@ -122,24 +122,6 @@ func TestAValueAltermCannotUseIsRefusedByItsKey(t *testing.T) {
 	}
 }
 
-// A font is a file's whole path, and after a # the number of its face in a collection, the
-// first where none is named; a # with no number after it is the path's own
-func TestAFontIsAPathAndAFacesNumber(t *testing.T) {
-	root := filepath.VolumeName(t.TempDir()) + "/"
-	for spelled, want := range map[string]Font{"a.ttf": {"a.ttf", 0}, "a.ttc#0": {"a.ttc", 0}, "a.ttc#12": {"a.ttc", 12}, "a.ttc#65538": {"a.ttc", 65538},
-		"f#1/a.ttc": {"f#1/a.ttc", 0}, "a#1.ttc#2": {"a#1.ttc", 2}, "a.ttc#": {"a.ttc#", 0}, "a.ttc#sc": {"a.ttc#sc", 0}, "a.ttc#-1": {"a.ttc#-1", 0}} {
-		want.File = root + want.File
-		if got, err := parseFont(root + spelled); err != nil || got != want {
-			t.Errorf("%s: %+v, %v; want %+v", root+spelled, got, err, want)
-		}
-	}
-	for _, spelled := range []string{"", "a.ttf", "./a.ttf", "~/a.ttf", "a.ttc#1", "#1"} {
-		if got, err := parseFont(spelled); err == nil {
-			t.Errorf("%q is taken as %+v", spelled, got)
-		}
-	}
-}
-
 // alone binds every command to a chord, as a window may with no prefix, but one
 // of the list's, which no program reads, to a character
 const alone = "new = \"alt_c\"\nnext = \"alt_n\"\nprev = \"alt_p\"\ndetach = \"alt_d\"\nkill = \"\"\nlist = \"f2\"\nlist_leave = \"q\"\n" +
@@ -198,8 +180,8 @@ func FuzzAnySettingsAreTakenOrRefused(f *testing.F) {
 		if cfg.TextSize < 12 || cfg.TextSize > 96 || cfg.History < 0 || cfg.History > MaxHistory || len(cfg.Links.Opener) == 0 {
 			t.Fatalf("taken with %+v", cfg)
 		}
-		if i := slices.IndexFunc(cfg.FallbackFonts, func(f Font) bool { return !filepath.IsAbs(f.File) || f.Face < 0 }); i >= 0 {
-			t.Fatalf("a font is taken as %+v", cfg.FallbackFonts[i])
+		if i := slices.IndexFunc(cfg.FallbackFonts, func(font string) bool { return !filepath.IsAbs(font) }); i >= 0 {
+			t.Fatalf("%q is taken as a font", cfg.FallbackFonts[i])
 		}
 		f := defaults(false)
 		f.Prefix = cfg.Prefix.String()

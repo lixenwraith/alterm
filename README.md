@@ -257,12 +257,20 @@ default, and a key two commands name is refused.
 
 `fallback_fonts` names each file by its whole path, on Windows with `/` or `\\`, and a
 character Hack lacks is drawn by the first that has it. A collection holds several faces:
-`#` and a number after the path take one, counted from 0 as `fc-scan` lists them, and
-without it the first is taken. Noto Sans CJK's first draws Japanese forms;
-`"/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc#2"` is its Simplified Chinese. The
-number is the file's own order, which a new release of the font may change. Where one does
-not open the strip says why, of the first alone and until a key, and the window draws
-without it: today that is every one, as the engine that reads them is not built yet.
+`#` and a number after the path take one, counted from 0, and without them the first is
+taken. A path may hold a `#` of its own, as the whole of it is tried as a file first. Noto
+Sans CJK's first face draws Japanese forms, and its Simplified Chinese is
+`"/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc#2"`. The number is the file's own
+order, which an update of the font can change. Fontconfig's `fc-scan` lists a file's
+faces by it; one from 65536 up is a style of a variable font, and no face:
+
+```
+fc-scan --format '%{index} %{fullname[0]}\n' /usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc
+```
+
+A font that does not open is left out, and a number its file has no face for never takes
+the first: the strip names it and says why, of the first such font alone and until a key.
+Today that is every one, as the engine that reads them is not built yet.
 
 A key is terminal's name for it (`ctrl_b`, `f1`, `page_up`, `escape`), `space`
 or one character, after `ctrl_`, `alt_`, `shift_`, `super_`, `hyper_` or `meta_`

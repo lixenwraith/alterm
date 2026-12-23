@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
-	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -129,7 +128,7 @@ var TextSizes = [...]int{12, 16, 24, 48, 72, 96}
 type Config struct {
 	Frontend        Frontend
 	TextSize        int               // the pixels a line is tall as the window opens
-	FallbackFonts   []Font            // the faces the window asks for what Hack lacks, the first that has it
+	FallbackFonts   []string          // the window's fonts for what Hack lacks: whole paths, some with a # and a face's number
 	Pointer         Pointer           // who takes the pointer nested
 	PointerModifier terminal.Modifier // held, gives alterm the pointer a program takes
 	ZoomModifier    terminal.Modifier // held, has the wheel zoom the window; 0, it never does
@@ -142,27 +141,6 @@ type Config struct {
 	Chords          Keys              // each command's keys pressed alone in the window
 	Links           Links
 	File            string // the settings file read, "" for none
-}
-
-// Font is a face the settings name by the file that holds it
-type Font struct {
-	File string // its whole path
-	Face int    // the face's number in a collection, 0 for the first and for a file of one
-}
-
-// parseFont reads a font as the settings spell it: a file's whole path, then for a face
-// of a collection past its first a # and its number, counted from 0
-func parseFont(s string) (Font, error) {
-	f := Font{File: s}
-	if file, number, ok := strings.CutLast(s, "#"); ok {
-		if face, err := strconv.ParseUint(number, 10, 31); err == nil {
-			f = Font{file, int(face)}
-		}
-	}
-	if !filepath.IsAbs(f.File) {
-		return Font{}, fmt.Errorf("%q is not a file's whole path", s)
-	}
-	return f, nil
 }
 
 // Links is how the links a program prints are opened
@@ -342,7 +320,7 @@ func (f file) config() (Config, error) {
 			refuse(key, "%d is not from %d to %d", v, least, most)
 		}
 	}
-	cfg := Config{Shell: f.Shell, History: f.History, ProgramCopy: f.ProgramCopy, TextSize: f.TextSize,
+	cfg := Config{Shell: f.Shell, History: f.History, ProgramCopy: f.ProgramCopy, TextSize: f.TextSize, FallbackFonts: f.FallbackFonts,
 		Frontend: Frontend(pick("frontend", f.Frontend, frontends[:])), Pointer: Pointer(pick("pointer", f.Pointer, pointers[:])),
 		KeyForm: KeyForm(pick("key_form", f.KeyForm, keyForms[:]))}
 	within("history", f.History, 0, MaxHistory)
@@ -361,12 +339,10 @@ func (f file) config() (Config, error) {
 	if len(f.Links.Opener) == 0 || f.Links.Opener[0] == "" {
 		refuse("links.opener", "it names no program")
 	}
-	for _, spelled := range f.FallbackFonts {
-		font, err := parseFont(spelled)
-		if err != nil {
-			refuse("fallback_fonts", "%v", err)
+	for _, font := range f.FallbackFonts {
+		if !filepath.IsAbs(font) {
+			refuse("fallback_fonts", "%q is not a file's whole path", font)
 		}
-		cfg.FallbackFonts = append(cfg.FallbackFonts, font)
 	}
 	var err error
 	if cfg.Prefix, err = ParseChord(f.Prefix); err != nil {

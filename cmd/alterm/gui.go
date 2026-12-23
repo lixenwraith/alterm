@@ -8,6 +8,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 
 	"github.com/lixenwraith/alterm/client"
 	"github.com/lixenwraith/alterm/config"
@@ -41,26 +43,28 @@ const fontMost = 1 << 30
 
 // fallback opens the faces the settings name, in their order, and says of the first that
 // does not open why it did not, ahead of its name: the strip cuts an end
-func fallback(fonts []config.Font) (faces []glyph.Face, lacks error) {
-	for _, f := range fonts {
-		face, err := openFace(f)
+func fallback(fonts []string) (faces []glyph.Face, lacks error) {
+	for _, spelled := range fonts {
+		face, err := openFace(spelled)
 		if err == nil {
 			faces = append(faces, face)
 		} else if lacks == nil {
-			lacks = fmt.Errorf("fallback_fonts: %w: %s", err, filepath.Base(f.File))
+			lacks = fmt.Errorf("fallback_fonts: %w: %s", err, filepath.Base(spelled))
 		}
 	}
 	return faces, lacks
 }
 
-// openFace opens a face from its file; a pipe or a device is not read, as one may never end
-func openFace(f config.Font) (*font.Face, error) {
+// openFace opens the face a setting spells; a pipe or a device is not read, as one may
+// never end
+func openFace(spelled string) (*font.Face, error) {
+	path, face := faceAt(spelled)
 	var file []byte
-	info, err := os.Stat(f.File)
+	info, err := os.Stat(path)
 	if err == nil && (!info.Mode().IsRegular() || info.Size() > fontMost) {
 		err = errors.New("no font file")
 	} else if err == nil {
-		file, err = os.ReadFile(f.File)
+		file, err = os.ReadFile(path)
 	}
 	switch pathed, ok := errors.AsType[*fs.PathError](err); {
 	case ok: // the caller has the path
@@ -68,7 +72,22 @@ func openFace(f config.Font) (*font.Face, error) {
 	case err != nil:
 		return nil, err
 	}
-	return font.Open(file, f.Face)
+	return font.Open(file, face)
+}
+
+// faceAt is the file a setting spells and the number of the face in it: the whole of it
+// and its first face where there is such a file, so that a path may hold a #, else what
+// comes before its last # and the number after
+func faceAt(spelled string) (path string, face int) {
+	if _, err := os.Stat(spelled); err == nil {
+		return spelled, 0
+	}
+	if file, after, ok := strings.CutLast(spelled, "#"); ok {
+		if number, err := strconv.ParseUint(after, 10, 31); err == nil {
+			return file, int(number)
+		}
+	}
+	return spelled, 0
 }
 
 // windowed is the window's terminal and what the window alone has

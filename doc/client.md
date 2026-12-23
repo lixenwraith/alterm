@@ -147,9 +147,10 @@ ink in gray, %     0   65    0   48    0   52   28   21    0   13    0    9    0
   it at any from 12 to 96, 36 being the clearest between 24 and 48; a step from there
   lands on the next of the six, and `zoom_reset` goes back to it.
 - Hack holds no wide rune, nor many a symbol. The faces `fallback_fonts` names go to the
-  window with it, each file read as the window opens. The first that does not open is said
-  on the strip, why and then its name, and the window opens all the same, since a setting
-  is mended in a terminal: what is no file, a pipe or a device, is not read at all.
+  window with it, each file read as the window opens: the one a name spells whole, else
+  the one before its last `#`. The first that does not open is said on the strip, why and
+  then its name, number and all, and the window opens all the same, since a setting is
+  mended in a terminal: what is no file, a pipe or a device, is not read at all.
 - The window's grid follows as one `EventResize`, for a zoom as for a drag's step: the
   client gives each session one `Resize`, and a program that fills the screen is told
   its new size once. The pointer is over another cell then, which its next move tells.
