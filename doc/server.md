@@ -75,6 +75,11 @@ names, are answered with no bytes.
   client has none. It copies 256 rows at most, and no more than 32,768 cells, under the
   session's lock, and matches them once it has let that go: between two of its steps the
   program's writes are fed, input typed and updates made.
+- While the program writes, a client's steps are 0.4 ms apart at least, those of one search
+  and the next alike. A session that finds its lock held sleeps, to be woken costs it more
+  than the step it waited for, and the search, awake, has the lock again first: with no
+  rest one on a core of its own took a program from 65 MB/s of text to 19. A session that
+  is asleep has not been fed, so a step is told of a writer by the one before it too.
 - Forth it goes to the newest line there was as it began, so that a program which writes
   faster than it reads keeps none going; back, to the oldest held as it comes there.
 - A later search ends the one before at the step it is in, and so does the client leaving.

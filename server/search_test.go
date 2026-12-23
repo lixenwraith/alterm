@@ -225,39 +225,40 @@ type written struct {
 
 func (w *written) Rows(dst []core.Cell, y, n int) {
 	if w.Core.Rows(dst, y, n); w.on {
-		w.ss.fed++
+		w.ss.fed.Add(1)
 	}
 	w.read = append(w.read, time.Now())
 }
 
-// A search rests after each step that finds its program has written since the last, and after
-// no other
+// While its program writes a session is left alone between a client's steps, of one search
+// or of the next, and while it does not one follows another
 func TestASearchRestsWhileItsProgramWrites(t *testing.T) {
 	for writes, rest := range map[bool]time.Duration{false: 0, true: stepRest} {
 		synctest.Test(t, func(t *testing.T) {
 			k := vt.New(8, 4, 20*stepRows)
-			k.Feed([]byte(strings.Repeat("a line\r\n", 10*stepRows)))
-			ss := &session{fed: 1}
+			k.Feed([]byte(strings.Repeat("a line\r\n", 3*stepRows)))
+			ss := &session{}
 			w := &written{Core: k, ss: ss, on: writes}
 			ss.core = w
+			ss.fed.Add(1)
 			ss.collect()
-			c := &conn{nc: new(net.UnixConn), views: map[uint32]*view{1: {ss: ss}}} // which takes no answer
-			c.look(&wire.Search{Session: 1, N: 1, Back: true, Lines: ss.state.Lines, From: wire.Spot{Row: 4}, Text: "none"})
-			time.Sleep(time.Second)
+			c := &conn{nc: new(net.UnixConn), views: map[uint32]*view{1: {ss: ss}}, fed: 1} // which takes no answer
+			for n := range uint32(3) {
+				c.look(&wire.Search{Session: 1, N: n + 1, Back: true, Lines: ss.state.Lines, From: wire.Spot{Row: 4}, Text: "none"})
+				for c.asked.Load() != nil {
+					time.Sleep(time.Microsecond)
+				}
+			}
 			ss.mu.Lock()
 			steps := w.read
 			ss.mu.Unlock()
 			for i := 1; i < len(steps); i++ {
-				want := rest
-				if i == 1 { // the first step has none before it to tell by
-					want = 0
-				}
-				if took := steps[i].Sub(steps[i-1]); took != want {
-					t.Errorf("a program that writes %v: %v from step %d to the next, want %v", writes, took, i, want)
+				if took := steps[i].Sub(steps[i-1]); took < rest || took > rest+10*time.Microsecond {
+					t.Errorf("a program that writes %v: %v from step %d to the next, want %v", writes, took, i, rest)
 				}
 			}
-			if len(steps) < 10 || c.asked.Load() != nil {
-				t.Errorf("%d steps taken, the search ended %v", len(steps), c.asked.Load() == nil)
+			if len(steps) < 9 {
+				t.Errorf("three searches take %d steps", len(steps))
 			}
 		})
 	}

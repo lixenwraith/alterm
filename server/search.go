@@ -12,9 +12,9 @@ import (
 )
 
 // What a step of a search copies while it holds its session: as many rows, and no more
-// cells. It takes a tenth of the time a program's longest read is fed in. After one that
-// finds the program has written since the last it rests: the session, made to wait for the
-// lock, sleeps, and to wake costs it more than the step does.
+// cells. It takes a tenth of the time a program's longest read is fed in. While the program
+// writes, a client's next step is as long after its last at least: the session, made to wait
+// for the lock, sleeps, and to wake costs it more than the step does.
 const (
 	stepRows  = 256
 	stepCells = 1 << 15
@@ -22,7 +22,7 @@ const (
 )
 
 // seeker is a search as it goes on: its rows and their marks, copied into the same
-// storage by each step, and how often its session had been fed as the last was
+// storage by each step, and how often its session had been fed as the last began
 type seeker struct {
 	q     *wire.Search
 	s     *lines.Search
@@ -77,10 +77,11 @@ func (c *conn) search() {
 			if ss == nil {
 				break
 			}
-			was := s.fed
-			if f = ss.step(s); f == nil && was != 0 && s.fed != was {
-				time.Sleep(stepRest)
+			if c.busy || ss.fed.Load() != c.fed { // a session asleep on the lock is still to be fed
+				time.Sleep(time.Until(c.stepped.Add(stepRest)))
 			}
+			f = ss.step(s)
+			c.busy, c.fed, c.stepped = s.fed != c.fed, s.fed, time.Now()
 		}
 		if c.asked.CompareAndSwap(q, nil) && f != nil {
 			c.send(f)
@@ -93,6 +94,7 @@ func (c *conn) search() {
 func (ss *session) step(s *seeker) *wire.Found {
 	ss.mu.Lock()
 	q, st := s.q, ss.state
+	s.fed = ss.fed.Load()
 	cols := int(st.Cols)
 	top, anew := lines.Since(q.Lines, st.Lines)
 	oldest := top
@@ -105,7 +107,7 @@ func (ss *session) step(s *seeker) *wire.Found {
 	}
 	s.cells = slices.Grow(s.cells[:0], n*cols)[:n*cols]
 	ss.core.Rows(s.cells, int(first-top), n)
-	s.wraps, s.fed = ss.core.Wraps(s.wraps, int(first-top), n), ss.fed
+	s.wraps = ss.core.Wraps(s.wraps, int(first-top), n)
 	ss.mu.Unlock()
 	if n == 0 {
 		return &wire.Found{Session: q.Session, N: q.N, Lines: st.Lines}

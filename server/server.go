@@ -225,6 +225,9 @@ type conn struct {
 
 	asked     atomic.Pointer[wire.Search] // the search asked for last, nil once answered or ended
 	searching bool                        // a goroutine looks for it; under mu
+	stepped   time.Time                   // that goroutine's: when its last step was,
+	fed       uint64                      // how often the session had been fed then,
+	busy      bool                        // and whether since the step before
 
 	// The reader's: the frames read and the most of them held at once, an
 	// answer, an event encoded, history's rows and their extras, a fetch's bytes

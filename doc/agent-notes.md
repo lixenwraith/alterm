@@ -250,6 +250,10 @@ techniques, a bullet each. Delete a note the code has since made impossible.
 
 ## The server
 
+- A goroutine that takes a session's lock over and over starves it, however short it holds
+  it: `sync.Mutex` puts the waiter to sleep and lets one that runs take the lock again
+  first. `bench` pinned to a core each hides most of it, as the two share one: run
+  `-cpus ''` as well.
 - Under `-fuzz`, testing recovers a panic in the target and keeps the worker
   running for the minimizer: each panicking input leaks what it held, and once
   descriptors run out the input reported is whatever failed last (`accept4: too
