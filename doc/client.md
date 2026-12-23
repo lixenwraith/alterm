@@ -189,6 +189,17 @@ A state counts it and a `Fetch` brings it.
   read once it is shown. A cell of an index set, or of the terminal's own foreground
   or background where one is, is drawn in that color as it is copied into the frame,
   which a session whose program set none pays nothing for.
+- A screen its program reversed (DECSCNM), as terminfo's `flash` does for 100 ms where
+  bash, vim or less is set to a visual bell, is drawn in the colors xterm draws one in:
+  the terminal's own foreground and background change places, as the palette's 0 and 7
+  do and its 8 and 15; any other index stays, and so does every RGB color. A color the
+  program set goes with its place. No cell names the terminal's background as its
+  text's color, so one in either of the terminal's own has its two colors swapped and
+  is reversed.
+- The history of a session scrolled back is reversed with its screen; the strip, a list
+  and the cells past the screen are not, and what is selected is reversed over it.
+  xterm, its selection's color left out of the swap, also draws a cell that SGR 7
+  reverses over a background of its own in none of that color: here it keeps it.
 - What is asked of a session the server let go of meanwhile, its program ended, is
   refused, and the strip says nothing of it: only an `Attach`'s refusal is the user's.
 
@@ -347,3 +358,51 @@ a zoom step, key to the new grid, ms        -        22         -
   2,970 instructions for a one-row frame, 2,940 before, and no allocation.
 - To find a view's text again took the client 0.12 to 0.18 ms, 45 to 9,000 lines back in
   10,000 of `ls -la`, from 160 columns to 80 and back, in one or two answers.
+
+On terminal v0.33.1, which stores an SGR's colors with no bounds check, and with a
+reversed screen, against the build before them on v0.33.0: `bench`'s rows, that
+build, a copy of it, it on v0.33.1 alone and this one in turn eight rounds, two of
+them idle, pinned; medians. A frame's CPU is the client's share of its core over the
+frames a second:
+
+```
+                                before   control   v0.33.1      this
+plain, MB/s in                    99.9       100       107       101
+       client, us a frame          253       260       269       256
+styled, MB/s in                   89.6      85.5      90.8      88.7
+       client, us a frame          312       320       311       290
+scroll, MB/s in                   20.5      22.0      20.9      21.2
+       client, us a frame          207       213       214       204
+frames, MB/s in                    106       107       106       106
+       frames/s                   64.4      59.8      63.5      62.5
+       client, us a frame         1669      1734      1517      1453
+a key to the screen, ms           0.92      0.91      0.92      0.93
+idle, wakeups/s                      0         0         0         0
+```
+
+- A truecolor frame that changes every cell costs the client 1.52 ms of CPU on v0.33.1
+  for 1.67 before it, the control 1.73 (p = 0.005), and 1.59 for 1.70 in eight rounds
+  before those. The server, at 95 % of its core, bounds the frames a second, so
+  neither they nor a key's way change.
+- `BenchmarkFrame` and `BenchmarkFeed`, fourteen rounds: benchstat finds no change in
+  any row, and no frame allocates. The instructions a frame, where the control's lie
+  within 0.5 % of a one-row frame's and 0.1 % of a whole one's:
+
+```
+                               before      this
+one row                         2,947     2,944
+every row                      52,627    52,570
+one row, every row composed    28,129    28,066
+one row, a selection            5,576     5,567
+one row, scrolled back         30,565    30,256
+one row, a link                 5,921     5,945
+every row, a link             167,200   167,159
+one row, colors set            13,887    13,887
+every row, colors set         760,148   759,848
+one row, reversed                   -    15,315
+every row, reversed                 -   853,445
+```
+
+- A reversed screen costs a little more than colors its program set, 0.75 us a frame of
+  one row for 0.67 and 42 for 37 of every row, the least of fourteen rounds; the
+  frames that turn it and put it back draw every row.

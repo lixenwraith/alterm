@@ -84,6 +84,8 @@ techniques, a bullet each. Delete a note the code has since made impossible.
 
 ## The suite's conformance runs
 
+- esctest takes eight seconds: `ESCTEST=<ThomasDickey/esctest2>/esctest/esctest.py go
+  test -v -run Esctest ./core/coretest`, whose last lines count what passed.
 - esctest reads every cell by DECRQCRA and the size by CSI 18 t, at each
   test's reset too: a harness answering them from `Rows` feeds the bytes before
   the request first, or answers for the screen the test has not yet drawn.
@@ -142,8 +144,8 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   to draw what it asked for and a fuzzed server never sends.
 - Every value `view.Draw` holds across its row copies is reloaded after each
   `memmove`, so code added around them cost every-row frames up to 4 %: the
-  strip and the cursor are drawn apart, in `finish`, and the copies hold the
-  view and the frame alone. Instructions a frame under callgrind settle what
+  strip and the cursor are drawn apart, in `finish`, what a frame drawn whole takes in
+  `anew`, and the copies hold the view and the frame alone. Instructions a frame under callgrind settle what
   timings on a cloud VM leave open, a run's total over its frames.
 - The window is dragged by its edge under Xvfb with openbox: press three pixels
   under the client area and move in small steps. It has no class to search for:
@@ -162,6 +164,8 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   runs, the last of them unlike the one a fault would add.
 - A link's opener is the test binary itself, `TestMain` writing its arguments to the
   file `ALTERM_TEST_OPENS_TO` names. The fuzz target lists no scheme, so it runs none.
+- callgrind's count of a one-row frame moves by 0.5 % from run to run, by 0.1 of a whole
+  one, what the runtime does beside it: set it against a copy's, as a time is.
 - Where a frame's cost went is read by function: `callgrind_annotate` of a long run
   less that of a short one. A loop put in a longer function lost a register, 10 % of
   a selection's row, and had it back in a function of its own.
@@ -196,7 +200,12 @@ techniques, a bullet each. Delete a note the code has since made impossible.
 - xdotool given raw keycodes locks xkb's group 0 first, so a second layout is
   never pressed: lock the group with `XkbLockGroup` and send the keycodes by
   XTest, some forty lines of Python's `ctypes`. A layout alone (`-layout ru`) has no
-  Latin group for a Ctrl chord to fall back on: `us,ru`.
+  Latin group for a Ctrl chord to fall back on: `us,ru`. Xvfb forgets its layout as its
+  last client leaves, `setxkbmap` itself, unless run with `-noreset`, and Alacritty
+  reads no key until a window manager gives it the focus: openbox.
+- `xdotool type` presses no Return for a line's end: `xdotool key Return`.
+- What shows for 100 ms, as a `flash` does, is caught by reading one pixel each half
+  millisecond (`XGetImage`) and keeping the frame it first changed in.
 - The window on Windows is tried under Wine, set up as terminal's notes have it: a
   scratch test over `openWindow`, built by `GOOS=windows go test -c -overlay`, prints
   what xdotool's keys bring under openbox. `Browsers`, a value of the registry's

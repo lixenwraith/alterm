@@ -143,7 +143,7 @@ client that typed last.
 - Priority: P3
 - Affected files: `core/`, `server/`, `client/`
 
-The core in Go passes 521 of esctest's 640 tests, and each it fails asks for
+The core in Go passes 522 of esctest's 640 tests, and each it fails asks for
 what `esctestApart` in `core/coretest` names; vttest's walk differs from tmux
 where `vttestApart` says. Owed, past a window's operations and what a terminal
 with no keyboard, printer or status line of its own answers:
@@ -152,9 +152,7 @@ with no keyboard, printer or status line of its own answers:
   the boundary carries the question first; 5 tests, and vttest's clear
 - the colors of OSC 5 and 12 to 19 reaching a client: `Palette` holds none, so
   no cursor is drawn in the color a program set
-- a reversed screen, DECSCNM: terminfo's `flash` sets it for a visual bell, so
-  it is the one worth a bit of `core.Mode`
-- DECBKM and X10's mouse mode, a bit each too
+- DECBKM and X10's mouse mode, a bit of `core.Mode` each
 - concealed text: `terminal.Cell` has no bit for it; 1 test
 - colors by CIE, TekHVC and rgbi, which Xlib's color management reads: 21 tests
 - VT52 mode, a second parser and its own keys: vttest's four screens, which no

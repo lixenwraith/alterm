@@ -208,7 +208,7 @@ func play(t *testing.T, k core.Core, argv ...string) *played {
 // the core's to fix. doc/todo.md owes each, or the contract sets it.
 var esctestApart = [...]struct{ lacks, sends string }{
 	{"attributes but the contract's: DA1, DA2, DECID, DECSCL", `\x1b\[>0?c|\x1bZ|\x1b\[0?c|\x1b\[6[1-4];1"p|\$q"p`},
-	{"modes with nothing behind them here: a keyboard's, a printer's, a smooth scroll and a reversed screen", `\x1b\[(2|12|\?(4|5|18|19|35|42|60|67))\$p`},
+	{"modes with nothing behind them here: a keyboard's, a printer's and a smooth scroll", `\x1b\[(2|12|\?(4|18|19|35|42|60|67))\$p`},
 	{"concealed text, which terminal's cell has no bit for", `\x1b\[8m`},
 	{"colors in a space Xlib reads, not RGB", `(CIE[A-Za-z]+|TekHVC|rgbi):`},
 	{"a foreground of its own as black as the one esctest sets", `\x1b\]110\x1b`},

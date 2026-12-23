@@ -104,7 +104,8 @@ func TestAValueAltermCannotUseIsRefusedByItsKey(t *testing.T) {
 		`prefix = "ctrl_tab"`:                   "chords.next: ctrl_tab is the prefix",
 		"prefix = ":                             "",
 		"prefix = \"\"\n[bindings]\n" + alone:   "-",
-		"prefix = \"\"\n[bindings]\n" + alone + "[chords]\nlist = \"alt_c\"": "chords.list: alt_c is new's key",
+		"prefix = \"\"\n[bindings]\n" + alone + "[chords]\nlist = \"alt_c\"":    "chords.list: alt_c is new's key",
+		"prefix = \"\"\n[bindings]\n" + alone + "[chords]\nlist = \"ctrl_tab\"": "chords.list: ctrl_tab is next's key",
 	} {
 		_, err := Load(settings(t, text))
 		switch {

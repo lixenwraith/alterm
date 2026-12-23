@@ -130,8 +130,8 @@ func TestAListIsShownInTheScreensPlace(t *testing.T) {
 // A frame drawn from the rows damaged since the last is the frame a new view
 // draws whole, whatever changes between: rows, scrolls, the session shown, the
 // screen's size, the terminal's, a list over it, the cells selected, the link
-// marked, the colors set, the view scrolled back, the lines kept above the screen,
-// what the strip shows
+// marked, the colors set, the screen reversed, the view scrolled back, the lines kept
+// above the screen, what the strip shows
 func TestAFrameDrawnFromDamageIsTheFrameDrawnWhole(t *testing.T) {
 	rng := rand.New(rand.NewPCG(5, 6))
 	cell := func() core.Cell {
@@ -165,7 +165,7 @@ func TestAFrameDrawnFromDamageIsTheFrameDrawnWhole(t *testing.T) {
 		s := screens[shown]
 		cols, rows := int(s.State.Cols), int(s.State.Rows)
 		dirty := make([]uint64, (rows+63)>>6)
-		switch rng.IntN(13) {
+		switch rng.IntN(14) {
 		case 0, 1: // rows change, their extras too where the screen holds any
 			for range 1 + rng.IntN(3) {
 				y := rng.IntN(rows)
@@ -231,9 +231,12 @@ func TestAFrameDrawnFromDamageIsTheFrameDrawnWhole(t *testing.T) {
 					s.Palette[rng.IntN(258)] = 1<<24 | rng.Uint32N(1<<24)
 				}
 			}
+		case 13: // the program reverses the screen, or puts it back
+			s.State.Modes ^= core.ModeReverseScreen
 		}
 		screens[shown].Back = back
-		s.State.CursorX, s.State.CursorY, s.State.Modes = int32(rng.IntN(12)), int32(rng.IntN(8)), core.Mode(rng.IntN(2))
+		s.State.CursorX, s.State.CursorY = int32(rng.IntN(12)), int32(rng.IntN(8))
+		s.State.Modes = s.State.Modes&core.ModeReverseScreen | core.Mode(rng.IntN(2))
 		f := &Frame{Screen: screens[shown], Selected: sel, Link: link,
 			Tabs: []Tab{{ID: 1, Title: "one", Copied: copied}, {ID: 2, Bell: bell}}, Current: shown, List: list, Prefix: prefix, Message: message}
 		cursor := v.Draw(f)
@@ -467,6 +470,73 @@ func TestCellsAreDrawnInTheColorsTheirProgramSet(t *testing.T) {
 			if strip := v.Cells[12]; strip != (terminal.Cell{Rune: ' ', Attrs: lit}) {
 				t.Errorf("%s: the strip is drawn in %+v", c.name, strip)
 			}
+		}
+	}
+}
+
+// A reversed screen is drawn in the colors xterm draws one in: the terminal's own two
+// swapped, the palette's 0 with 7 and 8 with 15, every other as it is, a cell reversed by
+// its program the other way round; put back, it is as it was. Its history is reversed
+// with it, what its program set and the user selected go over it, and the strip and
+// the cells past it are not its.
+func TestAReversedScreenIsDrawnAsXtermDrawsIt(t *testing.T) {
+	const own, fg, bg = plain, terminal.AttrFg256, terminal.AttrBg256
+	index := func(i uint8) color.RGB { return color.RGB{R: i} }
+	ink, paper := terminal.CellColors(terminal.Cell{Attrs: own})
+	type pair struct{ fg, bg color.RGB }
+	cells := []core.Cell{
+		{Rune: 'a', Attrs: own | terminal.AttrBold}, {Rune: 'b', Attrs: own | terminal.AttrReverse},
+		{Rune: 'c', Fg: index(1), Attrs: fg | terminal.AttrBgDefault}, {Rune: 'd', Bg: index(1), Attrs: bg | terminal.AttrFgDefault},
+		{Rune: 'e', Fg: index(7), Attrs: fg | terminal.AttrBgDefault | terminal.AttrReverse}, {Attrs: own},
+	}
+	want := []pair{{paper, ink}, {ink, paper}, {color.Xterm256(1), ink}, {paper, color.Xterm256(1)}, {ink, color.Xterm256(0)}, {paper, ink}}
+	swapped := map[uint8]uint8{0: 7, 7: 0, 8: 15, 15: 8}
+	for i := range uint8(32) { // each index beside an RGB color whose red is that index
+		to, ok := swapped[i]
+		if !ok {
+			to = i
+		}
+		cells = append(cells, core.Cell{Rune: 'f', Fg: index(i), Bg: index(i), Attrs: fg}, core.Cell{Rune: 'g', Fg: index(i), Bg: index(i), Attrs: bg})
+		want = append(want, pair{color.Xterm256(to), index(i)}, pair{index(i), color.Xterm256(to)})
+	}
+	drawn := func(cells []terminal.Cell) (ps []pair) {
+		for _, c := range cells {
+			var p pair
+			p.fg, p.bg = terminal.CellColors(c)
+			ps = append(ps, p)
+		}
+		return ps
+	}
+	n := len(cells)
+	s := &Screen{State: core.State{Cols: int32(n), Rows: 1, Lines: 1, History: 1}, Cells: cells, History: History{Lines: []Line{{Cells: cells}}}}
+	var v View
+	v.Resize(n+1, 3)
+	draw := func(modes core.Mode, back int, sel *Selection) []terminal.Cell {
+		s.State.Modes, s.Back = modes, back
+		v.Draw(&Frame{Screen: s, Tabs: []Tab{{ID: 1}}, Selected: sel})
+		if beside, strip := v.Cells[n], v.Cells[2*(n+1)]; beside != none || strip != (terminal.Cell{Rune: ' ', Attrs: lit}) {
+			t.Errorf("modes %#x: past the screen a cell is drawn in %+v, the strip in %+v", modes, beside, strip)
+		}
+		return v.Cells[:n]
+	}
+	for back := range 2 {
+		if got := draw(core.ModeReverseScreen, back, nil); !slices.Equal(drawn(got), want) {
+			t.Errorf("scrolled back %d, a reversed screen is drawn\n%v\nwant\n%v", back, drawn(got), want)
+		} else if got[0].Rune != 'a' || got[0].Attrs&terminal.AttrBold == 0 {
+			t.Errorf("a bold a is drawn as %+v", got[0])
+		}
+		if got := draw(0, back, nil); !slices.Equal(got, cells) {
+			t.Errorf("put back, the screen is drawn\n%+v\nwant\n%+v", got, cells)
+		}
+	}
+	if got := drawn(draw(core.ModeReverseScreen, 0, &Selection{End: Spot{Line: 1}, Start: Spot{Line: 1}})); got[0] != (pair{ink, paper}) || got[1] != want[1] {
+		t.Errorf("the first cell selected, the first two are drawn in %v", got[:2])
+	}
+	s.Palette = &Palette{0: 1<<24 | 0x010000, 7: 1<<24 | 0x020000, 256: 1<<24 | 0x030000, 257: 1<<24 | 0x040000}
+	got := drawn(draw(core.ModeReverseScreen, 0, nil))
+	for i, want := range map[int]pair{0: {index(4), index(3)}, 4: {index(3), index(1)}} {
+		if got[i] != want {
+			t.Errorf("in the colors its program set, cell %d is drawn in %v, want %v", i, got[i], want)
 		}
 	}
 }

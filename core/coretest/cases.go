@@ -183,11 +183,15 @@ var cases = []kase{
 		screen: []string{"main"}, cursor: [2]int{4, 0}, check: state(core.State{Modes: core.ModeCursorVisible}, modes)},
 	{name: "the alternate screen keeps no history", cols: 4, rows: 3, in: "\x1b[?1049h1\r\n2\r\n3\r\n4",
 		screen: []string{"2", "3", "4"}, cursor: [2]int{1, 2}, check: history(0)},
-	{name: "modes come on", in: "\x1b[?25l\x1b[?1;1000;1002;1003;1004;1006;2004;2026h\x1b=",
+	{name: "modes come on", in: "\x1b[?25l\x1b[?1;5;1000;1002;1003;1004;1006;2004;2026h\x1b=",
 		check: state(core.State{Modes: core.ModeAppCursor | core.ModeAppKeypad | core.ModeBracketedPaste | core.ModeFocusReports |
-			core.ModeMouseClick | core.ModeMouseDrag | core.ModeMouseMotion | core.ModeMouseSGR | core.ModeSynchronized}, modes)},
-	{name: "modes go off", in: "\x1b[?1;1000;2004;2026h\x1b=\x1b[?1;1000;2004;2026l\x1b>\x1b[?25l\x1b[?25h",
+			core.ModeMouseClick | core.ModeMouseDrag | core.ModeMouseMotion | core.ModeMouseSGR | core.ModeSynchronized |
+			core.ModeReverseScreen}, modes)},
+	{name: "modes go off", in: "\x1b[?1;5;1000;2004;2026h\x1b=\x1b[?1;5;1000;2004;2026l\x1b>\x1b[?25l\x1b[?25h",
 		check: state(core.State{Modes: core.ModeCursorVisible}, modes)},
+	{name: "a reversed screen's cells are as they were written", in: "\x1b[31ma\x1b[m\x1b[?5hb\x1b[7mc", screen: []string{"abc"}, cursor: [2]int{3, 0},
+		check: styles(core.Cell{Rune: 'a', Fg: color.RGB{R: 1}, Attrs: terminal.AttrFg256 | terminal.AttrBgDefault},
+			core.Cell{Rune: 'b', Attrs: own}, core.Cell{Rune: 'c', Attrs: own | rev})},
 	{name: "the cursor's shape is the one asked for", in: "\x1b[5 q",
 		check: state(core.State{Cursor: 5}, func(s *core.State) { *s = core.State{Cursor: s.Cursor} })},
 	{name: "a title is set by a string ended either way", in: "\x1b]0;one\a\x1b]2;two\x1b\\", check: func(t *testing.T, k core.Core) {

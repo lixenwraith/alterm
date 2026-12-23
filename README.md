@@ -113,7 +113,8 @@ its program set, the one shown lit, `!` where a bell rang in another, and `+` wh
 its program, and not you, made the last copy to the clipboard or the primary
 selection. The window, or the terminal alterm is nested in, takes the shown one's
 title and its cursor's shape and rings with its bell, five times a second at most;
-a terminal has its own title and shape back as the client ends. A client ends as
+a terminal has its own title and shape back as the client ends. A visual bell,
+terminfo's `flash`, reverses the screen of the session shown. A client ends as
 its last tab goes, as its window is closed or as its X server goes away; the
 sessions it left go on, and `alterm` shows them again from any terminal. A palette,
 a foreground and a background a program sets (OSC 4, 10 and 11) color its own

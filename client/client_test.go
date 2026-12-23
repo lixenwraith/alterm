@@ -809,7 +809,8 @@ func FuzzAnyBytesFromAServer(f *testing.F) {
 // session shown: the update parsed and applied and the frame composed, one row
 // changed or every row, one row with every row composed, with a selection over it
 // being made or with the view scrolled back half a page, half of what it shows
-// history kept; and one row and every row with a link marked and with colors set
+// history kept; and one row and every row with a link marked, with colors set and with
+// the screen reversed
 func BenchmarkFrame(b *testing.B) {
 	const w, h, lines = 240, 66, 1000
 	linked := func(cl *client, s *session) { // the pointer over a link on the first row
@@ -839,6 +840,8 @@ func BenchmarkFrame(b *testing.B) {
 		{"every row, a link", h - 1, false, linked},
 		{"one row, colors set", 1, false, colored},
 		{"every row, colors set", h - 1, false, colored},
+		{"one row, reversed", 1, false, nil},
+		{"every row, reversed", h - 1, false, nil},
 	} {
 		b.Run(c.name, func(b *testing.B) {
 			term := newFake(w, h)
@@ -848,11 +851,14 @@ func BenchmarkFrame(b *testing.B) {
 			cells := make([]core.Cell, w*(h-1))
 			for i := range cells {
 				cells[i] = core.Cell{Rune: rune('a' + i%26), Fg: color.RGB{R: uint8(i)}}
-				if strings.HasSuffix(c.name, "colors set") {
+				if strings.HasSuffix(c.name, "colors set") || strings.HasSuffix(c.name, "reversed") {
 					cells[i] = core.Cell{Rune: rune('a' + i%26), Attrs: terminal.AttrFgDefault | terminal.AttrBgDefault}
 				}
 			}
 			u := update(1, 0, w, h-1, cells, core.ModeCursorVisible)
+			if strings.HasSuffix(c.name, "reversed") {
+				u.State.Modes |= core.ModeReverseScreen
+			}
 			if strings.HasSuffix(c.name, "a link") {
 				u.Planes, u.Extra = []uint64{1}, func(int) []core.Extra {
 					return append(slices.Repeat([]core.Extra{{Link: 1}}, 40), make([]core.Extra, w-40)...)

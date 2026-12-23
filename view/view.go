@@ -149,6 +149,7 @@ type View struct {
 	selected   bool
 	link       uint32   // the link marked
 	palette    *Palette // and the colors its cells were drawn in
+	turned     bool     // its program had the screen reversed
 	stripped   stripped // what the strip shows, drawn at the next Draw where restrip is set
 	restrip    bool
 }
@@ -200,24 +201,21 @@ func (v *View) Damage(rows []uint64, scrolled int) {
 
 // Draw makes Cells the frame f shows and returns its cursor. A screen is drawn
 // whole when it is not the one drawn last, or its size, its palette or what is marked
-// changed, a selection or a link, and else only its rows damaged since; scrolled
-// back, every row is drawn, each line from the screen or the history kept.
+// changed, a selection or a link, or its program reversed it or put it back, and
+// else only its rows damaged since; scrolled back, every row is drawn, each line from
+// the screen or the history kept.
 func (v *View) Draw(f *Frame) terminal.Cursor {
 	rows := max(v.H-1, 0)
 	s, listed := f.Screen, f.List != nil
-	cols, srows, back, palette := 0, 0, 0, (*Palette)(nil)
+	cols, srows, back, palette, turned := 0, 0, 0, (*Palette)(nil), false
 	if s != nil {
 		cols, srows, back, palette = int(s.State.Cols), int(s.State.Rows), max(s.Back, 0), s.Palette
+		turned = s.State.Modes&core.ModeReverseScreen != 0
 	}
-	remarked := (f.Selected != nil || v.selected) && v.reselect(f.Selected) || f.Link != v.link || palette != v.palette
+	remarked := (f.Selected != nil || v.selected) && v.reselect(f.Selected) || f.Link != v.link || palette != v.palette || turned != v.turned
 	if v.whole || listed || listed != v.listed || s != v.shown || cols != v.cols || srows != v.rows || back != v.back || remarked {
-		fill(v.Cells[:rows*v.W], terminal.Cell{Attrs: plain})
-		for i := range v.damaged {
-			v.damaged[i] = ^uint64(0)
-		}
+		v.anew(f)
 	}
-	v.whole, v.listed, v.shown, v.cols, v.rows, v.back = false, listed, s, cols, srows, back
-	v.link, v.palette = f.Link, palette
 	w, h := min(cols, v.W), min(srows, rows)
 	switch {
 	case listed:
@@ -231,13 +229,29 @@ func (v *View) Draw(f *Frame) terminal.Cursor {
 			}
 		}
 		if v.dressed() {
-			v.dress(s, w, h)
+			v.dress(s, s.Top(), w, h)
 		}
 	case s != nil && len(s.Cells) == cols*srows:
 		v.scrolled(s, s.Top()-int64(back), w, h)
 	}
 	clear(v.damaged)
 	return v.finish(f)
+}
+
+// anew blanks the frame, has every row drawn and takes how f shows its screen, which a
+// later frame is drawn whole for a change of
+func (v *View) anew(f *Frame) {
+	fill(v.Cells[:max(v.H-1, 0)*v.W], terminal.Cell{Attrs: plain})
+	for i := range v.damaged {
+		v.damaged[i] = ^uint64(0)
+	}
+	s := f.Screen
+	v.whole, v.listed, v.shown, v.link = false, f.List != nil, s, f.Link
+	v.cols, v.rows, v.back, v.palette, v.turned = 0, 0, 0, nil, false
+	if s != nil {
+		v.cols, v.rows, v.back, v.palette = int(s.State.Cols), int(s.State.Rows), max(s.Back, 0), s.Palette
+		v.turned = s.State.Modes&core.ModeReverseScreen != 0
+	}
 }
 
 // finish draws the strip of the frame f shows where it differs from the one
@@ -277,24 +291,60 @@ func (v *View) scrolled(s *Screen, top int64, w, h int) {
 		} else {
 			fill(out, terminal.Cell{Attrs: plain})
 		}
-		if v.dressed() {
-			v.mark(s, y, top+int64(y), w)
+	}
+	if v.dressed() {
+		for i := range v.damaged {
+			v.damaged[i] = ^uint64(0)
 		}
+		v.dress(s, top, w, h)
 	}
 }
 
 // dressed reports whether a row is drawn otherwise than as its cells lie
-func (v *View) dressed() bool { return v.selected || v.link != 0 || v.palette != nil }
+func (v *View) dressed() bool { return v.selected || v.link != 0 || v.palette != nil || v.turned }
 
-// dress marks the rows damaged, w by h of the live screen s
-func (v *View) dress(s *Screen, w, h int) {
+// dress turns the rows damaged, w by h of screen s from line top on, where its program
+// reversed it, and marks them
+func (v *View) dress(s *Screen, top int64, w, h int) {
 	for i, word := range v.damaged {
 		for ; word != 0; word &= word - 1 {
 			if y := i<<6 | bits.TrailingZeros64(word); y < h {
-				v.mark(s, y, s.Top()+int64(y), w)
+				if v.turned {
+					turn(v.Cells[y*v.W : y*v.W+w])
+				}
+				v.mark(s, y, top+int64(y), w)
 			}
 		}
 	}
+}
+
+// turn draws cells as xterm does those of a reversed screen: the terminal's own
+// foreground and background change places, as the palette's 0 and 7 do and its 8 and
+// 15, and no other color. No cell names the terminal's background as its foreground,
+// so one in either of the two has its colors swapped and is reversed.
+func turn(cells []terminal.Cell) {
+	const fg, bg, next = terminal.AttrFgColor, terminal.AttrBgColor, terminal.AttrBgColor / terminal.AttrFgColor
+	for i := range cells {
+		c := &cells[i]
+		if c.Attrs&terminal.AttrFg256 != 0 {
+			c.Fg.R = opposite(c.Fg.R)
+		}
+		if c.Attrs&terminal.AttrBg256 != 0 {
+			c.Bg.R = opposite(c.Bg.R)
+		}
+		if a := c.Attrs; a&plain != 0 {
+			c.Fg, c.Bg = c.Bg, c.Fg
+			c.Attrs = (a&^(fg|bg) | a&fg*next | a&bg/next) ^ terminal.AttrReverse
+		}
+	}
+}
+
+// opposite is the palette's index a reversed screen draws index i as
+func opposite(i uint8) uint8 {
+	if i < 16 && (i&7 == 0 || i&7 == 7) {
+		return i ^ 7
+	}
+	return i
 }
 
 // paint draws cells in the colors their program set: those of an index it set, and
