@@ -143,10 +143,11 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   the `Ack`; the fuzz target zeroes each session's `since` between two draws
   to draw what it asked for and a fuzzed server never sends.
 - Every value `view.Draw` holds across its row copies is reloaded after each
-  `memmove`, so code added around them cost every-row frames up to 4 %: the
-  strip and the cursor are drawn apart, in `finish`, what a frame drawn whole takes in
-  `anew`, and the copies hold the view and the frame alone. Instructions a frame under callgrind settle what
-  timings on a cloud VM leave open, a run's total over its frames.
+  `memmove`, so code added around them cost every-row frames up to 4 %: the strip
+  and the cursor are drawn apart, in `finish`, what a frame drawn whole takes in
+  `anew`, and the copies hold the view and the frame alone. Instructions a frame
+  under callgrind settle what timings on a cloud VM leave open, a run's total over
+  its frames.
 - The window is dragged by its edge under Xvfb with openbox: press three pixels
   under the client area and move in small steps. It has no class to search for:
   the root's `_NET_CLIENT_LIST` names it, and `compare -metric AE` counts the
