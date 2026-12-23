@@ -15,7 +15,6 @@ import (
 	"github.com/lixenwraith/alterm/config"
 	"github.com/lixenwraith/alterm/core"
 	"github.com/lixenwraith/alterm/core/vt"
-	lines "github.com/lixenwraith/alterm/view"
 	"github.com/lixenwraith/alterm/wire"
 )
 
@@ -114,28 +113,28 @@ func BenchmarkSearch(b *testing.B) {
 		back       bool
 	}{{"back to the oldest line", "oldest line", true}, {"back to none", "no line", true}, {"forth to the newest line", "newest line", false}} {
 		b.Run(c.name, func(b *testing.B) {
-			var cells []core.Cell
-			var wraps []uint64
 			k.held = k.held[:0]
 			b.ReportAllocs()
 			for b.Loop() {
-				from := lines.Spot{Line: int64(st.Rows)}
+				from := int(st.Rows)
 				if !c.back {
-					from.Line = -int64(st.History)
+					from = -int(st.History)
 				}
 				var f *wire.Found
-				q, s := &wire.Search{Lines: st.Lines}, lines.NewSearch(c.text, from, c.back)
+				s := newSeeker(&wire.Search{Back: c.back, Lines: st.Lines, From: wire.Spot{Row: from}, Text: c.text})
 				for f == nil {
-					f, cells, wraps = ss.step(q, s, cells, wraps)
+					f = ss.step(s)
 				}
 				if f.Found != (c.text != "no line") {
 					b.Fatalf("%q is found: %v", c.text, f.Found)
 				}
 			}
 			slices.Sort(k.held)
+			held := func(at int) float64 { return float64(k.held[at].Nanoseconds()) / 1e3 }
 			b.ReportMetric(float64(st.History+st.Rows)*float64(b.N)/b.Elapsed().Seconds()/1e6, "Mrows/s")
-			b.ReportMetric(float64(k.held[len(k.held)/2].Nanoseconds())/1e3, "held-us")
-			b.ReportMetric(float64(k.held[len(k.held)-1].Nanoseconds())/1e3, "held-us-max")
+			b.ReportMetric(held(len(k.held)/2), "held-us")
+			b.ReportMetric(held(len(k.held)*999/1000), "held-us-p99.9")
+			b.ReportMetric(held(len(k.held)-1), "held-us-max")
 		})
 	}
 }

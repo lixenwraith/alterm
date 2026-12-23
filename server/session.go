@@ -61,6 +61,7 @@ type session struct {
 	mu      sync.Mutex
 	core    core.Core
 	state   core.State // as of the core's last bytes
+	fed     uint64     // how often those came
 	title   []byte
 	views   []*view
 	syncOn  bool   // the program holds a synchronized update open
@@ -440,6 +441,7 @@ func (ss *session) read() {
 
 func (ss *session) feed(p []byte) {
 	ss.mu.Lock()
+	ss.fed++
 	ss.core.Feed(p)
 	ss.replies = ss.core.Replies(ss.replies[:0])
 	ss.collect()

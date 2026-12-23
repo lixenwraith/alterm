@@ -450,3 +450,26 @@ every row, reversed                 -   853,445
 - A reversed screen costs a little more than colors its program set, 0.75 us a frame of
   one row for 0.67 and 42 for 37 of every row, the least of fourteen rounds; the
   frames that turn it and put it back draw every row.
+
+A key of the mode that selects, written to the terminal alterm is nested in, to the read
+that brings the frame with its cursor moved: 240x66, 10,000 lines of history, three runs
+of 60 to 150 keys each, ms:
+
+```
+                                  p50    p90
+a cell, a word, a line           0.38   0.50
+a line past the view's edge      0.41   0.53
+a page back                      0.41   0.75
+the newest line                  0.56   0.77
+history's oldest line            1.03   1.50
+a key bash echoes, for scale     0.62   0.87
+```
+
+- A motion ends in the client, but where it needs rows the session has: a page each way is
+  kept, and history's top asks for its own.
+- `BenchmarkFrame` with the mode off, instructions a frame against the build before it and
+  a copy of that, 1 % apart at most themselves: one row 2,991 for 2,982 and every row
+  52,728 for 52,536; a selection being made 5,724 for 5,561, and a view scrolled back
+  30,537 for 30,264. On the clock none is told from the copy, twenty-one rounds, and none
+  allocates. In the mode an update of every row costs 29,435 for those 52,728, as no row of
+  it is drawn.

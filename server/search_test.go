@@ -4,16 +4,19 @@ package server
 
 import (
 	"fmt"
+	"net"
 	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 	"weak"
 
 	"github.com/lixenwraith/alterm/config"
 	"github.com/lixenwraith/alterm/core"
+	"github.com/lixenwraith/alterm/core/vt"
 	"github.com/lixenwraith/alterm/wire"
 	"github.com/lixenwraith/terminal"
 )
@@ -211,6 +214,55 @@ func TestASearchOutlivesNeitherItsSessionNorItsClient(t *testing.T) {
 	}
 }
 
+// written is a core whose session is fed as each step reads its rows, where it is on, and when
+// each did
+type written struct {
+	core.Core
+	ss   *session
+	on   bool
+	read []time.Time
+}
+
+func (w *written) Rows(dst []core.Cell, y, n int) {
+	if w.Core.Rows(dst, y, n); w.on {
+		w.ss.fed++
+	}
+	w.read = append(w.read, time.Now())
+}
+
+// A search rests after each step that finds its program has written since the last, and after
+// no other
+func TestASearchRestsWhileItsProgramWrites(t *testing.T) {
+	for writes, rest := range map[bool]time.Duration{false: 0, true: stepRest} {
+		synctest.Test(t, func(t *testing.T) {
+			k := vt.New(8, 4, 20*stepRows)
+			k.Feed([]byte(strings.Repeat("a line\r\n", 10*stepRows)))
+			ss := &session{fed: 1}
+			w := &written{Core: k, ss: ss, on: writes}
+			ss.core = w
+			ss.collect()
+			c := &conn{nc: new(net.UnixConn), views: map[uint32]*view{1: {ss: ss}}} // which takes no answer
+			c.look(&wire.Search{Session: 1, N: 1, Back: true, Lines: ss.state.Lines, From: wire.Spot{Row: 4}, Text: "none"})
+			time.Sleep(time.Second)
+			ss.mu.Lock()
+			steps := w.read
+			ss.mu.Unlock()
+			for i := 1; i < len(steps); i++ {
+				want := rest
+				if i == 1 { // the first step has none before it to tell by
+					want = 0
+				}
+				if took := steps[i].Sub(steps[i-1]); took != want {
+					t.Errorf("a program that writes %v: %v from step %d to the next, want %v", writes, took, i, want)
+				}
+			}
+			if len(steps) < 10 || c.asked.Load() != nil {
+				t.Errorf("%d steps taken, the search ended %v", len(steps), c.asked.Load() == nil)
+			}
+		})
+	}
+}
+
 // A search of a million lines holds no session: each line its program writes meanwhile is
 // shown before what an update may be held for has passed, all are there after it, and it ends
 func TestASearchOfAMillionLinesHoldsNoSession(t *testing.T) {
@@ -248,8 +300,8 @@ func TestASearchOfAMillionLinesHoldsNoSession(t *testing.T) {
 		}
 	}
 	t.Logf("%d lines written meanwhile, each shown within %v", wrote, longest)
-	if wrote < 20 || longest > syncMax {
-		t.Errorf("%d lines written while it ran, one shown only after %v: want some 20 at least, each within %v", wrote, longest, syncMax)
+	if wrote < 500 || longest > syncMax {
+		t.Errorf("%d lines written while it ran, one shown only after %v: want some 500 at least, each within %v", wrote, longest, syncMax)
 	}
 	a.send(&wire.History{Session: id, Row: 4 - wrote, N: wrote})
 	r := a.until("the lines written", func(m wire.Message) bool { _, ok := m.(*wire.Rows); return ok }).(*wire.Rows)

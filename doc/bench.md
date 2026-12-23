@@ -141,6 +141,26 @@ tmux's server woke twice, for its status line, and its client never.
   later than through tmux, whose server writes to the outer terminal itself:
   alterm's goes client, server, program, server, client.
 
+### A session searched without end
+
+The `search` row beside `alterm` and its control, at 240x66 on a Xeon at 2.3 GHz, 10,000
+lines of history; medians, of twelve rounds of 128 MiB for `plain` and `styled` and six of
+64 MiB for the rest:
+
+```
+MB/s in    alterm   control   search
+plain        98.4       105     65.0
+styled       92.8      92.4     84.5
+scroll       21.2      22.8     21.0
+frames        113       118      113
+a key, ms    0.87      0.79     0.75
+```
+
+- With the server on one core, some 2,000 searches while 256 MiB came by took a third of
+  `plain` and 9 % of `styled`, and nothing a round's spread shows of the rest. A search is a
+  goroutine beside the session's, so a second core takes it over.
+- A key waits for none: a step holds the session 24 us.
+
 ## Where the time goes
 
 CPU profiles of alterm's processes over three more timed rounds of each

@@ -138,6 +138,24 @@ one acknowledging each     43.79     48.38   51.79
 This one read faster than both, p ≤ 0.007, as it did in a first run; nothing
 in it makes a session faster, so it is read as no slowdown and no gain.
 
+A search of a million lines of 80 columns, `BenchmarkSearch`: its steps alone, on one
+core of a Xeon at 2.3 GHz, go1.27.5 with `GOEXPERIMENT=simd`, medians of six runs; and how
+long a step holds the session, the median, what 999 in 1,000 are within, and the longest:
+
+```
+                            ms   Mrows/s   allocs        held, us
+back to the oldest line    202      5.0        25    24    110   1,200
+back to none               197      5.1        15    23    118   1,188
+forth to the newest line   185      5.4        21    24    128   1,186
+```
+
+- A row costs 200 ns and allocates nothing: the allocations are the text's tables and one
+  step's cells, which the next takes over. The longest hold is the VM's, which takes the
+  core away for a millisecond.
+- While one ran back over a million lines a program wrote a line each time its last was on
+  a client's screen: 186 to 276 of them, each there within 3.0 to 3.6 ms.
+- What a program and a key lose to a search that never ends is in [bench.md](bench.md).
+
 A session's start, from an `Attach` to the update that first shows `/bin/sh`'s
 prompt, the median of four rounds of 60 with the two builds in turn: on FreeBSD
 15.1 in qemu under emulation, 133 ms where the shell leads its session and 244 ms
