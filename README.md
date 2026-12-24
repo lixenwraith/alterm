@@ -12,7 +12,7 @@ window. The CPU draws; a GPU is used only where one is there already.
 
 ## Status
 
-v0.18.0 is a terminal emulator end to end, its shells behind the server and its
+v0.20.0 is a terminal emulator end to end, its shells behind the server and its
 client nested in a terminal or in the window:
 
 - `core`: the boundary an emulator core is driven through, flat enough for a
@@ -79,10 +79,11 @@ A client draws in one of two places and is the same program in both:
   and one that has none leaves the window as it is.
 - A cursor a program asks to blink is the terminal's to blink nested; in the
   window it blinks for 15 s after it last moved, then rests shown.
-- The window draws every style in Hack, blinking text steady, a wide rune as
-  U+FFFD across its two cells and of a rune with marks or joined runes the first;
-  nested, the terminal draws each its own way, and `fallback_fonts` is nothing to
-  it. A terminal that joins fewer runes than alterm shows the first of them.
+- The window draws every style in Hack, blinking text steady, and signs and letters that
+  Hack lacks, such as ❤ ☀ ✔ ➜, in DejaVu Sans Mono. A rune neither has is ▯, a wide one,
+  as CJK and emoji are, across its two cells; of a rune with marks or of joined runes the
+  first is drawn. Nested, the terminal draws each its own way, and `fallback_fonts` is
+  nothing to it. A terminal that joins fewer runes than alterm shows the first of them.
 - Windows has no primary selection: a selection reaches the clipboard by the
   copy command alone, `paste_primary` pastes the clipboard, and the middle button
   nothing.
@@ -261,7 +262,7 @@ default:
 ```toml
 frontend = "auto"    # auto, window or nested
 text_size = 24       # the pixels a line is tall as the window opens, from 12 to 96
-fallback_fonts = []  # font files for what Hack lacks, in the window; none opens yet
+fallback_fonts = []  # font files for what Hack and DejaVu lack, in the window; none opens yet
 pointer = "terminal" # nested, the pointer's taker: the terminal, or alterm
 pointer_modifier = "shift" # held, takes the pointer from a program: ctrl, alt or shift
 zoom_modifier = "ctrl" # held in the window, the wheel zooms: ctrl, alt or shift; empty, never
@@ -387,7 +388,7 @@ key that counts in two places at once goes to the first of these: the prefix, th
 own, `[bindings]` where no prefix is set, `[chords]`.
 
 `fallback_fonts` names each file by its whole path, on Windows with `/` or `\\`, and a
-character Hack lacks is drawn by the first that has it. A collection holds several faces:
+character shown as ▯ is drawn by the first that has it. A collection holds several faces:
 `#` and a number after the path take one, counted from 0, and without them the first is
 taken. A path may hold a `#` of its own, as the whole of it is tried as a file first. Noto
 Sans CJK's first face draws Japanese forms, and its Simplified Chinese is
