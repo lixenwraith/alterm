@@ -25,9 +25,10 @@ on bare metal (lixenwraith/scratch's `alterm-eval/bench.sh`).
 terminal v0.38.0 holds one descriptor in a thread with a table of its own, all others
 closed there. Go's scheduler wakes its poller from whichever thread parks or ends, and from
 that one it cannot: the program dies with status 2 and nothing said (`netpollBreak write
-failed`), one client in some 2,000 as it ends, its terminal given back by then, and one in
-some 600 as another guard is asked for. Closes with terminal keeping the poller's eventfd in
-that table, and `crashed` gone from the test.
+failed`), or freezes as it says so to the one descriptor there is. So ends one client in some
+2,000 as it leaves, its terminal given back by then, and one in some 600 as another guard is
+asked for. Closes with terminal keeping the poller's eventfd in that table, and `crashed`
+gone from the test.
 
 ## bench nests its client under no guard
 

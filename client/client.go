@@ -280,8 +280,8 @@ func (c *client) run(r *reader) error {
 	}()
 	defer c.term.PostEvent(terminal.Event{Type: terminal.EventClosed}) // for the poll, if Fini leaves it waiting
 	defer close(quit)
-	// Terminal ends the client by SIGTERM and SIGHUP alone; dead by an interrupt
-	// from elsewhere it would leave the terminal its keys in full, which no shell reads
+	// Terminal ends the client by SIGTERM and SIGHUP alone; dead by an interrupt from
+	// elsewhere it would leave its terminal to the guard, and raw where it has none
 	interrupt := make(chan os.Signal, 1)
 	if !signal.Ignored(os.Interrupt) {
 		signal.Notify(interrupt, os.Interrupt)

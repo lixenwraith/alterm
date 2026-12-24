@@ -13,11 +13,6 @@ lays out its frames and `config` reads its settings.
 - `Hello` each way, then for `alterm` alone a `List`, whose newest session it
   shows or else starts one, then the `Attach`: the screen's size less the
   strip's row, and the directory alterm was started in.
-- The client ends as its last tab goes, as its window is closed, and as the X server
-  the window is on goes away, which the window posts as its close (with a libX11
-  before 1.7 Xlib ends the process there). Each ends the client alone: the server is a
-  process of its own, and its sessions are there for the next client, nested or in a
-  window on another display.
 
 ## A frame
 
@@ -76,13 +71,19 @@ lays out its frames and `config` reads its settings.
 
 ## How a client ends
 
+- The client ends as its last tab goes, as its window is closed, and as the X server
+  the window is on goes away, which the window posts as its close (with a libX11
+  before 1.7 Xlib ends the process there). Each ends the client alone: the server is a
+  process of its own, and its sessions are there for the next client, nested or in a
+  window on another display.
 - The client puts its terminal back as it ends, on SIGTERM, SIGHUP and SIGINT too. What
   ends it outright, SIGKILL, SIGQUIT or a crash, leaves that to its guard, a second process
   that terminal's `Guard` starts (its doc/guard.md has what it does): alterm's own binary
   run again as `terminal-guard`, asked for as the terminal is opened to nest in, in each
   build that nests. The terminal then has the termios and the main screen it was found with,
   no mode set, and what the crash said.
-- A window goes with its client and has no guard, Windows has none, and neither is said.
+- A window, which goes with its client, has no guard, nor has Windows: nothing is said of
+  either.
 - A guard that ends first, or does not start, is asked for again, and nothing is said where
   another is there. A client asks for three more in its life (`guardsMost`), so what ends
   every one has none started without end. A kernel console reports its keys in full under a

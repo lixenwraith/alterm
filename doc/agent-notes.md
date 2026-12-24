@@ -57,6 +57,9 @@ techniques, a bullet each. Delete a note the code has since made impossible.
 - tmux 3.4 reads of DA1 its first number, and a 4 for sixels: 64 turns on side
   margins and DECFRA, 65 does not, as VTE claims it without them; of DA2 41, 61
   and 64 turn on both. `list-clients -F '#{client_termfeatures}'` shows it.
+- The cases are checked against tmux 3.4. 3.7c, FreeBSD 15.1's package, captures a tab as
+  it was sent and wraps a pair another way, six cases apart: a guest that has it for work by
+  hand has it off the path for `make verify`.
 - DEC STD 070 says what each number of DA1 commits a terminal to: EL-00070-04
   lists them by level, EL-00070-05 marks each control with its extension.
 - Random screens resized in tmux and in the core side by side, a session each,
