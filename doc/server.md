@@ -77,7 +77,8 @@ bound of history it was made with. In order:
   said when it started. Its connection is listed as the hold left it: the bytes read and not
   acted on; those still to go, a frame's rest first; a search, which begins again; and at
   each session its size, the rows, the state, the title and the end it is owed, and the
-  update it is to acknowledge. It is told nothing, and is not drawn anew.
+  update it is to acknowledge. A session killed or ended crosses too while a client is to be
+  told of its end. The client is told nothing of all this, and is not drawn anew.
 - Where the versions differ each client is told so and takes its leave, what it had typed
   until then its program's. One whose connection the new server cannot have is told why.
 - The stand-in is sent every descriptor, and the server becomes the binary, where the file is
@@ -91,12 +92,12 @@ of each version, and the leader's end. What a failure leaves:
 
 - Up to the exec, whether the new binary ends, is silent, for 5 s as it starts and for 10 s
   and ten times what saving took as it loads, or refuses: the server, going on as it was.
-- An exec that fails: the server again, without the clients of another version than the new
-  binary's, told by then.
+- An exec that fails: the server again, its clients gone where the versions differ, as they
+  were told by then.
 - After it, where the new server ends before it serves, or in 10 s and ten times what the
   stand-in took to load does neither: the stand-in, which ends it and serves in its place,
-  from the same memory, terminals and connections. The programs are not its children, so it sees each end
-  and not its status, which it tells as -1.
+  from the same memory, terminals and connections. The programs are not its children, so it
+  sees each end and not its status, which it tells as -1.
 - Nothing, where the stand-in is lost as well: as when a server is killed, every program is
   hung up.
 

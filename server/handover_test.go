@@ -881,8 +881,11 @@ func TestWhatAClientWaitsForComesAcrossAHandOver(t *testing.T) {
 			}
 		}},
 		{"a search", "alterm", func(t *testing.T, s *stage, a, b *client) {
-			id := a.attach(0, 10, 5, "sh", "-c", `yes "" | head -n 200000; echo end; : >"$0.written"; read x; while [ ! -e "$0" ]; do echo; done`, filepath.Join(s.dir, "stop"))
-			s.file("stop.written")
+			lines := filepath.Join(s.dir, "lines") // written by the block: by the line they take emulation a minute
+			if err := os.WriteFile(lines, bytes.Repeat([]byte("\n"), 200_000), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			id := a.attach(0, 10, 5, "sh", "-c", `cat "$0"; echo end; read x; while [ ! -e "$1" ]; do echo; done`, lines, filepath.Join(s.dir, "stop"))
 			a.shows(id, "end")
 			was := a.states[id].Lines
 			a.send(typed(id, "\n")) // while its program writes a search rests between its steps

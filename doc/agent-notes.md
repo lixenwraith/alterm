@@ -308,6 +308,8 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   an overlay of the test. Their races are seen where a copy builds them with `-race`, by
   `GORACE=log_path=<file>`: a server's standard error is `/dev/null`, and `go test -race`
   watches the tests alone.
+- A test that ends by its timeout, as a mutant's does, leaves its servers and what they run,
+  one of which may write without end: `pgrep -f alterm-builds` before any timing.
 - `encoding/json` adds 0.8 MB to the binary, a sixth of it: the list a server hands on is
   written and read by one walk of its fields, which its test holds to every field there is
   by reflection.
@@ -347,7 +349,11 @@ techniques, a bullet each. Delete a note the code has since made impossible.
 - Modules reach the guest as a `file://` `GOPROXY`: the host's
   `$GOMODCACHE/cache/download` of the modules `go.mod` names, with
   `GOSUMDB=off` and `GOTOOLCHAIN=local`. `make verify` there takes twenty
-  minutes; under `nohup`, as a long run is started, SIGHUP is ignored.
+  minutes; under `nohup`, as a long run is started, SIGHUP is ignored. Run it a
+  package at a time (`GOFLAGS=-p=1`): with others beside them the tests that hold
+  alterm to a time fail under emulation.
+- FreeBSD's `head` and `tr` write a terminal a line at a time, a system call each:
+  a test that fills a session has `cat` write a file.
 - A cloud session's image has no qemu: apt's `qemu-system-x86`, `qemu-utils`,
   `genisoimage` and `openssh-client` (for `ssh-keygen`) bring the machine up, and
   Go's FreeBSD tarball from go.dev goes in over `ssh`. The guest has no python.
