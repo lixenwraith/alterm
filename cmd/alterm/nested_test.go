@@ -269,3 +269,31 @@ func TestATerminalThatIsGoneEndsItsClient(t *testing.T) {
 		})
 	}
 }
+
+// What a client ends with is on the terminal it gave back, though its guard had what alterm
+// prints there go nowhere until then. A client hung up on a terminal that is there still has
+// nothing to say.
+func TestAClientsLastWordsAreOnItsTerminal(t *testing.T) {
+	for name, c := range map[string]struct {
+		asks string
+		sig  unix.Signal // sent to a client that has a guard
+		rows []string
+	}{
+		"refused": {"attach 99", 0, []string{"a shell", "alterm: no session 99", "ended with 1"}},
+		"hung up": {"new", unix.SIGHUP, []string{"a shell", "ended with 0"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			o := onTTY(t, own(t, busy, ""), `echo a shell; alterm `+c.asks+`; echo "ended with $?"; exec cat`)
+			if c.sig != 0 {
+				pid, _ := o.guarded(0)
+				o.showsBusy("a session")
+				unix.Kill(pid, c.sig)
+			}
+			rows := ""
+			for _, row := range c.rows {
+				rows += fmt.Sprintf("%-80s", row)
+			}
+			o.says(rows)
+		})
+	}
+}
