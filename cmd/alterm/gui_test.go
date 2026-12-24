@@ -283,7 +283,15 @@ func TestAnEdgeDraggedAfterAZoomStopsAtWholeCells(t *testing.T) {
 		}
 	}
 	xvfb(t)
-	term, _ := windowOf(t, own(t, "exec sleep 60\n", ""))
+	term, ended := windowOf(t, own(t, "exec sleep 60\n", ""))
+	t.Cleanup(func() { // ahead of the X server, whose end as a window closes ends the process
+		press(term, terminal.Event{Key: terminal.KeyRune, Rune: 'w', Modifiers: terminal.ModCtrl | terminal.ModShift})
+		select {
+		case <-ended:
+		case <-time.After(10 * time.Second):
+			t.Error("the client detached goes on")
+		}
+	})
 	id := managed(t)
 	place := func(name string) (n int) {
 		fmt.Sscan(says(t, name+":", "xwininfo", "-id", id), &n)
