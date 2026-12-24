@@ -60,16 +60,22 @@ func xvfb(t *testing.T) (end func()) {
 	return end
 }
 
-// managed has openbox manage the window open on the test's X server, whose id it returns: as
-// it starts it takes a window that is there, and may miss one that opens. A machine with
-// none, or with no xprop to ask it by, skips.
-func managed(t *testing.T) string {
+// tools skips a test on a machine that lacks a program it drives its window with. A test
+// asks before it opens one: a skip with a window open ends the X server as the window closes.
+func tools(t *testing.T, names ...string) {
 	t.Helper()
-	for _, tool := range []string{"openbox", "xprop"} {
-		if _, err := exec.LookPath(tool); err != nil {
-			t.Skipf("no %s to manage the window", tool)
+	for _, name := range names {
+		if _, err := exec.LookPath(name); err != nil {
+			t.Skipf("no %s to drive the window with", name)
 		}
 	}
+}
+
+// managed has openbox manage the window open on the test's X server, whose id it returns: as
+// it starts it takes a window that is there, and may miss one that opens. Its test has asked
+// for openbox, and for xprop to ask it by.
+func managed(t *testing.T) string {
+	t.Helper()
 	manager := exec.Command("openbox", "--sm-disable")
 	if err := manager.Start(); err != nil {
 		t.Skip(err)
@@ -213,6 +219,7 @@ func TestTheWindowOpensWithoutAFontThatDoesNot(t *testing.T) {
 // until it is back. The X server going away ends the client alone: its session is the
 // next one's, here nested.
 func TestTheWindowZoomsFillsTheScreenAndLeavesItsSessions(t *testing.T) {
+	tools(t, "openbox", "xprop")
 	end := xvfb(t)
 	told := filepath.Join(t.TempDir(), "told")
 	cfg := own(t, "echo the session goes on\ntrap 'stty size >>\""+told+"\"' WINCH\nstty size >>\""+told+"\"\nwhile :; do sleep 9 & wait; kill $!; done\n",
@@ -277,11 +284,7 @@ func TestTheWindowZoomsFillsTheScreenAndLeavesItsSessions(t *testing.T) {
 // After a zoom the window's corner, dragged, stops at whole cells: its manager resizes it by
 // the cell the zoom left, and nothing is black around the grid
 func TestAnEdgeDraggedAfterAZoomStopsAtWholeCells(t *testing.T) {
-	for _, tool := range []string{"xdotool", "xwininfo"} {
-		if _, err := exec.LookPath(tool); err != nil {
-			t.Skipf("no %s to drag an edge with", tool)
-		}
-	}
+	tools(t, "xdotool", "xwininfo", "openbox", "xprop")
 	xvfb(t)
 	term, ended := windowOf(t, own(t, "exec sleep 60\n", ""))
 	t.Cleanup(func() { // ahead of the X server, whose end as a window closes ends the process

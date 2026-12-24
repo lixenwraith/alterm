@@ -157,8 +157,9 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   its frames.
 - openbox may miss a window that opens as it starts, and takes one that is there: open the
   window, then start it, then wait for `_NET_CLIENT_LIST`.
-- A test ends its client before its X server: one lost as a window closes goes to Xlib's own
-  handler, which ends the test binary, once in some 20 runs and naming no test.
+- A test ends its client before its X server, and looks for its tools before it opens a
+  window, since a skip ends both at once: a server lost as a window closes goes to Xlib's
+  own handler, which ends the test binary, once in some 20 runs and naming no test.
 - The window is dragged by its edge under Xvfb with openbox: press three pixels
   under the client area and move in small steps. It has no class to search for:
   the root's `_NET_CLIENT_LIST` names it, and `compare -metric AE` counts the
