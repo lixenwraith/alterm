@@ -269,7 +269,7 @@ func TestASearchRestsWhileItsProgramWrites(t *testing.T) {
 			ss.core = w
 			ss.fed.Add(1)
 			ss.collect()
-			c := &conn{nc: new(net.UnixConn), views: map[uint32]*view{1: {ss: ss}}, fed: 1} // which takes no answer
+			c := &conn{s: newServer(config.Default(), nil, nil), nc: new(net.UnixConn), views: map[uint32]*view{1: {ss: ss}}, fed: 1} // which takes no answer
 			for n := range uint32(3) {
 				c.look(&wire.Search{Session: 1, N: n + 1, Back: true, Lines: ss.state.Lines, From: wire.Spot{Row: 4}, Text: "none"})
 				for c.asked.Load() != nil {

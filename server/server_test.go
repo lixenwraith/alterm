@@ -6,9 +6,11 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -22,6 +24,7 @@ import (
 
 	"github.com/lixenwraith/alterm/config"
 	"github.com/lixenwraith/alterm/core"
+	"github.com/lixenwraith/alterm/pty"
 	"github.com/lixenwraith/alterm/wire"
 	"github.com/lixenwraith/terminal"
 	"golang.org/x/sys/unix"
@@ -29,13 +32,16 @@ import (
 
 // The test binary is the server Run detaches, as `alterm -server` is
 func TestMain(m *testing.M) {
-	if len(os.Args) == 2 && os.Args[1] == "-server" {
-		if Run(config.Default()) != nil {
+	if len(os.Args) >= 2 && os.Args[1] == "-server" {
+		if err := Run(config.Default(), os.Args[2:]...); err != nil {
+			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
 		os.Exit(0)
 	}
-	os.Exit(m.Run())
+	status := m.Run()
+	os.RemoveAll(builds.dir)
+	os.Exit(status)
 }
 
 // shortDir is a directory of the test's own with a short path: a socket's is at
@@ -58,7 +64,7 @@ func serve(t testing.TB, cfg config.Config, start func([]string, string, int, in
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := newServer(cfg, ln)
+	s := newServer(cfg, ln, lock)
 	if start != nil {
 		s.start = start
 	}
@@ -143,6 +149,11 @@ func (f *fake) Close() error {
 	return nil
 }
 
+// No test holds a fake, nor hands one on
+func (f *fake) Hold()            {}
+func (f *fake) Release()         {}
+func (f *fake) State() pty.State { return pty.State{Terminal: -1} }
+
 // write has the program write b, and returns once its core has read it
 func (f *fake) write(b string) {
 	f.out <- []byte(b)
@@ -172,6 +183,8 @@ type client struct {
 	t       testing.TB
 	nc      *net.UnixConn
 	acks    bool
+	idles   func(n int) int      // where set, a wait now and then, and a number below n: it reads late and writes in pieces
+	drawn   func(u *wire.Update) // where set, called behind each update's Ack
 	buf     []byte
 	eof     bool
 	screens map[uint32][]core.Cell
@@ -197,7 +210,15 @@ func dial(t testing.TB, path string, acks bool) *client {
 
 func (c *client) send(m wire.Message) {
 	c.t.Helper()
-	if _, err := c.nc.Write(wire.Append(nil, m)); err != nil {
+	b := wire.Append(nil, m)
+	for c.idles != nil && len(b) > 1 {
+		n := 1 + c.idles(len(b))
+		if _, err := c.nc.Write(b[:min(n, len(b)-1)]); err != nil {
+			c.t.Fatal(err)
+		}
+		b = b[min(n, len(b)-1):]
+	}
+	if _, err := c.nc.Write(b); err != nil {
 		c.t.Fatal(err)
 	}
 }
@@ -229,6 +250,9 @@ func (c *client) next(wait time.Duration) wire.Message {
 			return m
 		}
 		b := make([]byte, 64<<10)
+		if c.idles != nil {
+			b = b[:1+c.idles(len(b))]
+		}
 		n, err := c.nc.Read(b)
 		c.buf = append(c.buf, b[:n]...)
 		switch {
@@ -250,6 +274,9 @@ func (c *client) apply(u *wire.Update) {
 	c.states[u.Session] = u.State
 	if c.acks {
 		c.send(&wire.Ack{Session: u.Session, Seq: u.Seq})
+	}
+	if c.drawn != nil {
+		c.drawn(u)
 	}
 }
 
@@ -929,6 +956,44 @@ func TestAShellRunsBehindTheServer(t *testing.T) {
 	t.Error("the server outlived its last session")
 }
 
+// install puts a copy of the test binary, which is the server as `alterm -server` is, at
+// path, in the place of whatever file is there, as a release installed takes its place
+func install(t testing.TB, path string) {
+	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(exe)
+	if err == nil {
+		err = os.WriteFile(path+".new", b, 0o700)
+	}
+	if err == nil {
+		err = os.Rename(path+".new", path)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A server whose file another has taken the place of starts sessions still
+func TestASessionStartsThoughTheServersFileIsReplaced(t *testing.T) {
+	dir := shortDir(t)
+	t.Setenv("XDG_RUNTIME_DIR", dir)
+	exe := filepath.Join(dir, "alterm.test")
+	install(t, exe)
+	if out, err := exec.Command(exe, "-server").CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	a := dial(t, config.Socket(), true)
+	for _, text := range []string{"before", "after"} {
+		id := a.attach(0, 20, 5, "sh", "-c", "echo "+text+"; read x")
+		a.shows(id, text)
+		defer a.send(&wire.Kill{Session: id})
+		install(t, exe)
+	}
+}
+
 // Whatever bytes a client sends, the server neither panics nor holds more than a
 // frame of them at once
 func FuzzAnyBytesFromAClient(f *testing.F) {
@@ -964,7 +1029,7 @@ func FuzzAnyBytesFromAClient(f *testing.F) {
 			t.Fatal(err)
 		}
 		defer ln.Close()
-		s := newServer(config.Config{History: 10}, ln)
+		s := newServer(config.Config{History: 10}, ln, nil)
 		s.start, _ = fakes(4)
 		cl, err := net.DialUnix("unix", nil, ln.Addr().(*net.UnixAddr))
 		if err != nil {
@@ -982,6 +1047,7 @@ func FuzzAnyBytesFromAClient(f *testing.F) {
 			close(wrote)
 		}()
 		go io.Copy(io.Discard, cl)
+		s.gate.join()
 		c := s.serveConn(sc)
 		cl.Close() // b is the engine's again once its write returns
 		<-wrote

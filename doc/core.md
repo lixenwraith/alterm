@@ -20,6 +20,8 @@ A core is one terminal's parser and screen, with the lines that scrolled off it:
 - `State()`, `Title(dst)`: the size, the cursor, the modes, the counts; the title.
 - `Palette(dst)`, `Clipboard(dst, sel)`: the colors the program set, and what
   it last put on a selection.
+- `Save(dst, n)`, `Load(p)`: all that a core is, a part after another, and a core just
+  made given it ([A saved core](#a-saved-core)).
 
 Nothing crosses but numbers, cells and bytes. A core keeps no slice it is handed
 and hands out none it keeps: every `dst` is the caller's storage. Making a core
@@ -236,6 +238,86 @@ The cursor's line stands where tmux leaves it, but where tmux
   ECH too; whichever came last says which for all of them. Protection moves with
   its cell, and is the core's alone: no call hands it out.
 
+## A saved core
+
+A server that another version replaces hands its cores on saved ([server.md](server.md)).
+What `Save` gives is all of a core: one that `Load` is given it goes on as the core saved
+would have, whatever bytes, sizes and questions come. The form is the contract's, no
+core's own, so a core takes what one of another version, or in another language, saved.
+
+- A saved core is its parts, `Save(dst, n)` from 0 on until nothing is appended. No part is
+  longer than `PartMost`, 4 MiB, so a buffer of as much holds any. Saving changes nothing:
+  the core goes on, and is saved the same again.
+- `Load` is given to a core just made: the parts in order, and then an empty one, which says
+  that the last came. By that one a saved core that ends early is refused, at a part's end
+  too, since its head counts what follows it.
+- The size and the bound of history are the saved core's, whatever the core was made with
+  and whatever the settings name since: those are a new session's.
+- A core that refused a part, or the end, is good for being let go of (`core_free`) and no
+  other call: what it was is gone.
+- Refused is what would have a core step out of its rows, half a pair, an extra in an erased
+  cell, a cluster not among those saved, a link's number not given yet, and any bit, field
+  or form the core does not know, which it would lose.
+
+A server reads what another version of it wrote, so the form holds between versions:
+
+- A field added goes at the head's end. A core takes a head that ends before one it knows,
+  with that field as a new core has it, and refuses a head that goes on past those.
+- Any other change makes another form and moves `Form`. `FormLeast` is the oldest taken.
+- `core/coretest/testdata` keeps a core saved in each form, which the suite has every core
+  take, or refuse where it is older than `FormLeast`: letting go of one is a decision.
+
+Every number is little-endian, its bytes ahead of it here. A string is 4 for its length and
+its bytes; bits are named from the lowest.
+
+```
+part 0, the head
+ 4  "altc"                         2  the form, 1
+ 4  the columns, the rows, the bound of history, the lines of history to come
+ 8  Lines; the top row's number as the main screen was last erased whole, and as a shorter
+    one last lost rows below the cursor's; the furthest end, one past its last row, it then had
+ 4  Titles, Bells, Colors, Copies, the last link's number, the links to come, the clusters to
+    come, the lines scrolled and not told yet, Modes
+ 4  bits: insert mode, no wraparound, newline mode, reverse wraparound (45), that from any row
+    (1045), DECLRMM, SPA's protection, the alternate screen holds rows
+ 1  DECSACE's extent, the cursor's shape
+ 4  the rune REP repeats; the first and the last scrolling row; the left margin and the
+    column past the right one
+    three cursors, the one in force and those saved on the main and the alternate screen:
+ 4    the column, the row
+ 1    bits: a wrap pending, origin mode, what is written is protected
+ 1    1 where G1 is in force; what G0 holds, and G1: 0 ASCII, 1 special graphics, 2 British
+12    the pen, a cell with no rune
+ 8    the link open and the underline's color, an extra
+ 1  how many key flags the main screen's stack has, and each; then the alternate one's
+ 1  how many private modes XTSAVE kept as on, and 2 for each
+    the tab stops, a bit a column in as few bytes as hold them
+ 2  how many colors are set, and for each 2 its number and 4 the color as Palette has it: a
+    palette's index, 256 and 257 OSC 10's and 11's, 258 to 265 OSC 12's to 19's, 266 on OSC 5's
+    strings: the title, the answers not taken, the bytes of a sequence or a rune half read
+
+the lists behind it, each part whole entries of one of them
+    the selections, the clipboard's and the primary one's: 4 the count it was put at, a string
+    the links held, the oldest first: 4 the number, the id and the URI, strings
+    the clusters by number: 1 the length of the runes, and they as UTF-8
+    the rows: the main screen's, the alternate one's where it holds any, history's from the oldest
+
+a row
+ 1  bits: it wraps, its last cell is the padding of a wide rune that went on, it changed since
+    the last Damage, it may hold extras
+ 2  its cells up to the last that is not erased in the terminal's own colors, and those in runs:
+ 2    how many     1  the bytes a rune takes, 1 or 4
+ 8    the last eight of each cell, less AttrWide and AttrSpacer
+      their runes; ffffffff is the second column of the wide rune before it
+    where it may hold extras, those of all its columns in runs: 2 how many, 8 the extra, the
+    top bit of its Kind set where the cell is protected
+```
+
+- The bytes half read are fed to the core last. They are those that came, or any others that
+  leave a core in the same place, less the controls it acted on between them.
+- `vt` puts at most 1,024 links, 8,192 clusters and rows of 16,384 cells in a part; a core
+  takes any number of entries.
+
 ## Tiers
 
 Each tier holds the ones below it. A core says which it passes.
@@ -276,7 +358,8 @@ Package `core/coretest` is the contract as tests:
   bytes to: the same end, extras and selections among it, however they are cut;
   rows not marked unchanged; nothing reported twice; a cursor on the screen;
   bounded answers and history; no pair split and no erased cell holding an
-  extra; any size taken after, every row marked. At tier 2 a resize, of a side
+  extra; the same again, through every size and on both screens, by a core made at the cut
+  of the one saved there; any size taken after, every row marked. At tier 2 a resize, of a side
   or of both, and its undoing double no line of the main screen and history and
   lose none but a full history's oldest and those that follow the cursor's row
   off the screen; bring in no blank row that a line of history could fill, but
@@ -287,6 +370,9 @@ Package `core/coretest` is the contract as tests:
   blank rows stood at its foot; number every row anew where the width changes or
   a line comes back; and leave the main screen behind the alternate one as they
   do shown.
+- `coretest.CheckLoad(t, new, in, at, put)`, from another fuzz target, holds any bytes taken
+  for a saved core to be refused or to make one that is sound and goes on so, as `Run` does
+  with every byte of one in turn another.
 - The cases' own test replays each through tmux, its history held to the
   cases' eight lines, resized and resized back as a case is, and compares the
   screen and the cursor, so a case is not one reading of a standard. A case tmux
@@ -334,6 +420,10 @@ side margins, rectangles and protection passed 260, both under one harness;
   (`BenchmarkReflow`, the median of six, pinned) and allocates the two lists of
   row numbers, 84.5 KB. A taller screen takes history's rows back by number
   alone.
+- A core of 240 by 66 with 10,000 lines of words, 29 MB of cells, is saved in 0.6 to 1.7 MB
+  in 3.3 to 4.4 ms and made anew in 10 to 13 (`BenchmarkSave`, medians of three). Nothing is
+  kept for it while a core is fed, the bytes half read being written back from what the
+  parser holds: no workload of `BenchmarkFeed` takes 0.03 % more instructions than before.
 - Once history is full, the alternate screen has shown and every slot of the
   links has held one, `Feed`, `Rows`, `Wraps`, `Extras`, `Planes` and `Damage`
   allocate nothing (`TestAWarmCoreAllocatesNothing`).
@@ -395,6 +485,7 @@ core_damage(handle, words) -> scrolled
 core_replies(handle, buf, cap) -> len         core_state(handle, state)
 core_title(handle, buf, cap) -> len           core_palette(handle, words)
 core_clipboard(handle, sel, buf, cap, &set) -> len
+core_save(handle, n, buf, cap) -> len         core_load(handle, bytes, len) -> ok
 ```
 
 `core.State` and `core.Extra` are laid out as their C structs, and a wrapper in

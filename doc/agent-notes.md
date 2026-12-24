@@ -88,6 +88,11 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   wide rune's own, and it drops the cell where that is a row's last.
 - The suite reads a cell's text by `Cluster`, and a wide cell by its attribute: a
   cluster's number has no width of its own, and its first rune may be one of a column.
+- A property of random bytes says little of what a loader refuses until a fuzzer runs: of 55
+  mutants of `Load`'s checks 50 lived through the suite until it changed each byte of a rich
+  saved core in turn. What no one byte reaches is a row of `TestACoreNoProgramLeavesIsRefused`.
+- A mutant may loop for ever and take the machine's memory with it, other processes first:
+  mutants run under `ulimit -v`.
 
 ## The suite's conformance runs
 
@@ -293,6 +298,23 @@ techniques, a bullet each. Delete a note the code has since made impossible.
 - What keeps a session in memory is asked of a `weak.Pointer` to it and `runtime.GC`:
   a stopped `time.AfterFunc` holds what its function does for as long as the timer is
   held, and a slice cut to `[:0]` what it had.
+- A hand-over's tests run alterm's own binaries, `variants` of it built with lines put in by
+  an overlay: a line of `handover.go` changed there is changed in `faults` too. A fault
+  that waits makes the file `at` and goes on once there is one named `on`: a test that
+  sleeps to be in the middle of a hand-over is not, under emulation.
+- Those binaries are built of the tree, so a mutant of the server is a copy of the tree, not
+  an overlay of the test. Their races are seen where a copy builds them with `-race`, by
+  `GORACE=log_path=<file>`: a server's standard error is `/dev/null`, and `go test -race`
+  watches the tests alone.
+- A test that ends by its timeout, as a mutant's does, leaves its servers and what they run,
+  one of which may write without end: `pgrep -f alterm-builds` before any timing.
+- `encoding/json` adds 0.8 MB to the binary, a sixth of it: the list a server hands on is
+  written and read by one walk of its fields, which its test holds to every field there is
+  by reflection.
+- An end of a socket pair that a parent keeps open hides that its child ended: a failure is
+  then seen by its bound alone, seconds late, and every test still passes.
+- `syscall.Exec` puts back the descriptor limit the process was started with, and a call
+  that fails leaves it so; Go's own `Setrlimit` would hand the new one to every child.
 - The client and the server are tried whole, a copy counted at the outer terminal, by
   `alterm new` on a `pty.PTY` whose far end is a `vt` core that answers, late where a
   link is meant: 12 ms a run, and faults of order showed there at 1 run in 100.
@@ -325,7 +347,11 @@ techniques, a bullet each. Delete a note the code has since made impossible.
 - Modules reach the guest as a `file://` `GOPROXY`: the host's
   `$GOMODCACHE/cache/download` of the modules `go.mod` names, with
   `GOSUMDB=off` and `GOTOOLCHAIN=local`. `make verify` there takes twenty
-  minutes; under `nohup`, as a long run is started, SIGHUP is ignored.
+  minutes; under `nohup`, as a long run is started, SIGHUP is ignored. Run it a
+  package at a time (`GOFLAGS=-p=1`): with others beside them the tests that hold
+  alterm to a time fail under emulation.
+- FreeBSD's `head` and `tr` write a terminal a line at a time, a system call each:
+  a test that fills a session has `cat` write a file.
 - A cloud session's image has no qemu: apt's `qemu-system-x86`, `qemu-utils`,
   `genisoimage` and `openssh-client` (for `ssh-keygen`) bring the machine up, and
   Go's FreeBSD tarball from go.dev goes in over `ssh`. The guest has no python.
@@ -344,3 +370,11 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   where readers racing the program lost 0.2 to 1.6 % of runs under load.
 - Under emulation a Go binary's start and a fork of a Go process take about 25 ms
   each: the session leader's cost, where a shell's start to its prompt is 130.
+- FreeBSD 15.1 loses writes to a file of memory that two threads make longer at once, 1 in
+  9 (`shm_open2` with its flag to grow): one thread at a time loses none.
+- The guest's disk is one file laid over another (`qemu-img create -b`), set up once: a
+  machine that runs out of memory ends qemu first, and leaves a file system that no `fsck`
+  of the boot repairs.
+- FreeBSD names a process's file (`os.Executable`) only while it is there: once another
+  has taken its place the call fails, where Linux goes on naming the path. No file is run
+  by its descriptor alone there either: `/dev/fd` holds 0 to 2 and `/proc` is not mounted.

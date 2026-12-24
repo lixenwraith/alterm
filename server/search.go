@@ -46,6 +46,7 @@ func (c *conn) look(m *wire.Search) {
 	defer c.mu.Unlock()
 	if c.asked.Store(m); !c.searching {
 		c.searching = true
+		c.s.gate.join()
 		go c.search()
 	}
 }
@@ -69,10 +70,14 @@ func (c *conn) next() *wire.Search {
 // search looks for what the client asks for, a step at a time while that is what it asked
 // for last. One in a session let go of meanwhile ends unanswered: the client is told of that.
 func (c *conn) search() {
+	defer c.s.gate.leave()
 	for q := c.next(); q != nil; q = c.next() {
 		s := newSeeker(q)
 		var f *wire.Found
 		for f == nil && c.asked.Load() == q {
+			if c.s.gate.shut.Load() {
+				c.s.gate.pass()
+			}
 			ss := c.session(q.Session)
 			if ss == nil {
 				break

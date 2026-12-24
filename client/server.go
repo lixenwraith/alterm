@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/lixenwraith/alterm/config"
@@ -56,22 +57,72 @@ func Kill(cfg config.Config, id uint32) error {
 	return err
 }
 
-// connect reaches the server, starting one where start is set and none
-// answers, and exchanges hellos with it
-func connect(start bool, cfg config.Config) (net.Conn, *reader, error) {
-	conn, err := reach(start, cfg)
+// Replace has the server that runs become this binary, its sessions kept, and returns what
+// it says of that
+func Replace(cfg config.Config) (string, error) {
+	self, err := os.Executable()
 	if err != nil {
-		return nil, nil, err
+		return "", err
 	}
-	r := &reader{src: conn, buf: make([]byte, 0, 64<<10)}
-	if _, err := request(conn, r, wire.TypeHello, &wire.Hello{}); err != nil {
-		conn.Close()
-		if errors.Is(err, wire.ErrPeer) {
-			return nil, nil, errors.New("the server is another version of alterm: leave its sessions or use that version")
+	conn, err := reach(false, cfg)
+	if err != nil {
+		return "", err
+	}
+	defer conn.Close()
+	if _, err = conn.Write(wire.AppendWord(nil, wire.WordReplace, self)); err != nil {
+		return "", err
+	}
+	// It answers once it is this binary, or says why it is not: each thing it waits for
+	// has its bound. Its Hello, of whatever version, comes first.
+	var buf []byte
+	for {
+		kind, payload, rest, err := wire.Next(buf)
+		switch {
+		case err != nil:
+			return "", err
+		case kind == wire.TypeReplace:
+			w, text, err := wire.ParseWord(payload)
+			if err == nil && w != wire.WordDone {
+				err = fmt.Errorf("the server goes on as it was: %s", text)
+			}
+			return text, err
+		case kind != 0:
+			buf = rest
+			continue
 		}
-		return nil, nil, fmt.Errorf("the server's hello: %w", err)
+		read := make([]byte, 4096)
+		n, err := conn.Read(read)
+		if buf = append(buf, read[:n]...); err != nil {
+			return "", errors.New("the server hands no sessions on: it is older than v0.21.0, or ended. Leave its sessions, and the next is this alterm")
+		}
 	}
-	return conn, r, nil
+}
+
+// connect reaches the server, starting one where start is set and none
+// answers, and exchanges hellos with it. One that an alterm of another version replaces
+// may close a client it took just then: that one is there at once, and says what it is.
+func connect(start bool, cfg config.Config) (net.Conn, *reader, error) {
+	for more := 2; ; more-- {
+		conn, err := reach(start, cfg)
+		if err != nil {
+			return nil, nil, err
+		}
+		r := &reader{src: conn, buf: make([]byte, 0, 64<<10)}
+		_, err = request(conn, r, wire.TypeHello, &wire.Hello{})
+		if err == nil {
+			return conn, r, nil
+		}
+		conn.Close()
+		peer, other := errors.AsType[wire.PeerError](err)
+		switch {
+		case other && peer.Version > 0 && peer.Version < wire.Version:
+			return nil, nil, errors.New("the server is an older alterm: `alterm replace` puts this one in its place, its sessions kept")
+		case other:
+			return nil, nil, errors.New("the server is another version of alterm: leave its sessions or use that version")
+		case more == 0 || !errors.Is(err, io.EOF) && !errors.Is(err, syscall.ECONNRESET) && !errors.Is(err, syscall.EPIPE):
+			return nil, nil, fmt.Errorf("the server's hello: %w", err)
+		}
+	}
 }
 
 // request sends ms and returns the server's next message of type want, which
@@ -105,7 +156,13 @@ type reader struct {
 	buf    []byte // read and not yet split, from at on
 	at     int
 	update wire.Update // each update is parsed into, its marks' storage kept
+	last   string      // the last message's text, where that was an Error
 }
+
+// told is why the server let go of its client, as it said last
+type told string
+
+func (t told) Error() string { return string(t) }
 
 // next is the server's next message, valid until the next call
 func (r *reader) next() (wire.Message, error) {
@@ -114,16 +171,21 @@ func (r *reader) next() (wire.Message, error) {
 		if err != nil {
 			return nil, err
 		}
+		if kind != 0 {
+			r.at, r.last = len(r.buf)-len(rest), ""
+		}
 		if kind == wire.TypeUpdate {
-			r.at = len(r.buf) - len(rest)
 			if err := r.update.Parse(payload); err != nil {
 				return nil, err
 			}
 			return &r.update, nil
 		}
 		if kind != 0 {
-			r.at = len(r.buf) - len(rest)
-			return wire.Parse(kind, payload)
+			m, err := wire.Parse(kind, payload)
+			if e, ok := m.(*wire.Error); ok {
+				r.last = e.Text
+			}
+			return m, err
 		}
 		n := copy(r.buf, r.buf[r.at:])
 		r.buf, r.at = r.buf[:n], 0
@@ -132,6 +194,9 @@ func (r *reader) next() (wire.Message, error) {
 		}
 		got, err := r.src.Read(r.buf[n:cap(r.buf)])
 		r.buf = r.buf[:n+got]
+		if got == 0 && err == io.EOF && r.last != "" {
+			return nil, told(r.last)
+		}
 		if got == 0 && err != nil {
 			return nil, err
 		}

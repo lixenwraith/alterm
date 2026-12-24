@@ -1,10 +1,10 @@
 //go:build linux || freebsd
 
-// Command bench measures alterm end to end: a program's bytes through its
-// pseudo-terminal, the server, the socket and a client nested on a terminal
-// that counts what it is sent and drops it; a key from that terminal to the
-// screen; an idle session. tmux nested alike is the reference, and the program
-// alone on that terminal the floor. doc/bench.md holds what it measured.
+// Command bench measures alterm end to end: a program's bytes through its pseudo-terminal,
+// the server, the socket and a client nested on a terminal that counts what it is sent and
+// drops it; a key from that terminal to the screen; an idle session; the server replaced.
+// tmux nested alike is the reference, and the program alone on that terminal the floor.
+// doc/bench.md holds what it measured.
 package main
 
 import (
@@ -30,7 +30,6 @@ import (
 
 	"github.com/lixenwraith/alterm/client"
 	"github.com/lixenwraith/alterm/config"
-	"github.com/lixenwraith/alterm/server"
 	"github.com/lixenwraith/terminal"
 )
 
@@ -39,7 +38,7 @@ import (
 // programs a session runs.
 // The server is -server, as alterm's client and server start it.
 var modes = map[string]func(args []string) error{
-	"client": nested, "write": write, "echo": echo, "search": search,
+	"client": nested, "write": write, "echo": echo, "search": search, "fill": fill,
 }
 
 func main() {
@@ -49,7 +48,7 @@ func main() {
 	flag.IntVar(&d.rounds, "rounds", 6, "the `rounds`, each running every row in turn, one row later than the last")
 	rowNames := flag.String("rows", "pty,alterm,control,search,tmux", "the rows, of "+names(rows[:], func(r row) string { return r.name }))
 	loads := flag.String("workloads", names(workloads[:], func(w workload) string { return w.name }), "the workloads")
-	measures := flag.String("measure", "path,key,idle", "what to measure: the path's throughput, a key to the screen, an idle session")
+	measures := flag.String("measure", "path,key,idle", "what to measure: the path's throughput, a key to the screen, an idle session; and replace, the server replaced")
 	size := flag.String("size", "240x66", "the screen's `columns x rows`")
 	flag.IntVar(&d.mib, "mib", 128, "each workload's size, in MiB")
 	flag.IntVar(&d.keys, "keys", 200, "the keys timed a run")
@@ -158,17 +157,6 @@ func pick[T any](all []T, list string, name func(T) string) ([]T, error) {
 	return got, nil
 }
 
-// serveMode is alterm's server, as `alterm -server` is: once to detach it,
-// once as the server detached
-func serveMode() error {
-	if err := announce("server", 0); err != nil {
-		return err
-	}
-	stop := profiled("server")
-	defer stop()
-	return server.Run(config.Default())
-}
-
 // nested is alterm's client nested in the terminal it was started from, as
 // `alterm new argv` runs it there, with no settings read
 func nested(argv []string) error {
@@ -250,6 +238,11 @@ var measures = [...]measure{
 	{"idle", func(*driver) []string { return []string{"idle"} }, (*driver).idleRun, []unit{
 		{"server-wakeups/s", "server wakeups/s"}, {"client-wakeups/s", "client wakeups/s"},
 		{"server-us/s", "server CPU µs/s"}, {"client-us/s", "client CPU µs/s"}}},
+	{"replace", func(*driver) []string {
+		return strings.Split(names(fills[:], func(f filled) string { return f.name }), ",")
+	},
+		(*driver).replace, []unit{{"waits-ms", "a program waits, ms"}, {"whole-ms", "asked to done, ms"},
+			{"server-MiB", "server, MiB"}, {"peak-MiB", "both at the peak"}, {"crossed-MiB", "crossed, MiB"}}},
 }
 
 func (d *driver) drive() error {
@@ -267,6 +260,7 @@ func (d *driver) drive() error {
 		<-stop
 		if c := d.current.Load(); c != nil {
 			c.row.stop(c.r)
+			c.r.meet() // it may be as they start
 			c.r.signal(syscall.SIGKILL)
 			os.RemoveAll(c.r.dir)
 		}
@@ -283,6 +277,9 @@ func (d *driver) drive() error {
 					row := d.rows[(round+k)%len(d.rows)]
 					if m.name == "idle" && (row.name == "pty" || row.name == "search") {
 						continue // no server and no client to idle, or none that does
+					}
+					if m.name == "replace" && row.name != "alterm" && row.name != "control" {
+						continue
 					}
 					fig, err := m.run(d, table, row, round)
 					if err != nil {

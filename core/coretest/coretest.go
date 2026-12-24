@@ -72,13 +72,19 @@ func Run(t *testing.T, tier Tier, new New) {
 		})
 	}
 	t.Run("a terminal program's frames", func(t *testing.T) { frames(t, new) })
+	t.Run("a saved core that is not whole is refused", func(t *testing.T) { ends(t, new) })
+	t.Run("a saved core any byte of which is another", func(t *testing.T) { altered(t, new) })
+	t.Run("no part of a saved core is past PartMost", func(t *testing.T) { largest(t, tier, new) })
+	if tier >= Tier2 {
+		t.Run("a core saved by a version before", func(t *testing.T) { kept(t, new) })
+	}
 }
 
 // Check holds a core of tier to what any bytes must leave, for a core's own
-// fuzz target: the same screen, extras, state and answers however they are cut;
-// rows not marked unchanged, and nothing reported twice; a cursor on the screen;
-// answers bounded; extras marked; and any size taken after by the contract's
-// resize, the main screen behind the alternate one as it is with that one left
+// fuzz target: the same screen, extras, state and answers however they are cut, and by a
+// core made at the cut of the one saved there; rows not marked unchanged, and nothing
+// reported twice; a cursor on the screen; answers bounded; extras marked; and any size
+// taken after by the contract's resize, the main screen behind the alternate one alike
 func Check(t testing.TB, tier Tier, new New, in []byte, cut int) {
 	t.Helper()
 	const cols, rows, history = 12, 5, 4
@@ -89,9 +95,13 @@ func Check(t testing.TB, tier Tier, new New, in []byte, cut int) {
 	before := snap(whole)
 	whole.Feed(in)
 	parts.Feed(in[:cut])
+	saved := save(t, parts, in[:cut])
+	moved := made(t, new, saved, in[:cut])
 	parts.Feed(in[cut:])
+	moved.Feed(in[cut:])
 	dirty, scrolled := whole.Damage(nil)
 	dirtyParts, scrolledParts := parts.Damage(nil)
+	dirtyMoved, scrolledMoved := moved.Damage(nil)
 	a, b := snap(whole), snap(parts)
 	if again, moved := whole.Damage(nil); moved != 0 || slices.ContainsFunc(again, func(w uint64) bool { return w != 0 }) ||
 		len(whole.Replies(nil)) != 0 {
@@ -100,6 +110,10 @@ func Check(t testing.TB, tier Tier, new New, in []byte, cut int) {
 	if !a.equal(b) || !slices.Equal(dirty, dirtyParts) || scrolled != scrolledParts {
 		t.Fatalf("%q whole and cut at %d differ:\n%s\nchanged %b, scrolled %d, and\n%s\nchanged %b, scrolled %d",
 			in, cut, a, dirty, scrolled, b, dirtyParts, scrolledParts)
+	}
+	if b = snap(moved); !a.equal(b) || !slices.Equal(dirty, dirtyMoved) || scrolled != scrolledMoved {
+		t.Fatalf("%q whole, and by a core saved and made anew at %d, differ:\n%s\nchanged %b, scrolled %d, and\n%s\nchanged %b, scrolled %d",
+			in, cut, a, dirty, scrolled, b, dirtyMoved, scrolledMoved)
 	}
 	st := whole.State()
 	switch {
@@ -124,6 +138,16 @@ func Check(t testing.TB, tier Tier, new New, in []byte, cut int) {
 		}
 	}
 	a.sound(t, in)
+	for i, name := range a.clusters {
+		if first, _ := utf8.DecodeRuneInString(name); terminal.RuneWidth(first) == 0 {
+			t.Fatalf("%q makes cluster %d of %q, whose first rune takes no column", in, i, name)
+		}
+	}
+	whole.Feed([]byte(tells))
+	moved.Feed([]byte(tells))
+	if a, b := snap(whole), snap(moved); !a.equal(b) {
+		t.Fatalf("%q whole, and by a core saved and made anew at %d, tell of themselves apart:\n%s\nand\n%s", in, cut, a, b)
+	}
 	const leave = "\x1b[?1049l"
 	behind := tier >= Tier2 && st.Modes&core.ModeAltScreen != 0
 	for _, sizes := range [][][2]int{
@@ -135,17 +159,20 @@ func Check(t testing.TB, tier Tier, new New, in []byte, cut int) {
 		// The width alone: narrower and back, then wider and back
 		{{cols/2 + 1, rows}, {cols, rows}, {cols + 9, rows}, {cols, rows}},
 	} {
-		whole, parts = new(cols, rows, history), new(cols, rows, history)
+		whole, parts, moved = new(cols, rows, history), new(cols, rows, history), made(t, new, saved, in[:cut])
 		whole.Feed(in)
 		parts.Feed(in)
+		moved.Feed(in[cut:])
 		if behind {
 			parts.Feed([]byte(leave))
 		}
 		var before, was snapshot
 		now := snap(whole)
+		moved.Replies(nil) // whole's were taken
 		for _, size := range sizes {
 			whole.Resize(size[0], size[1])
 			parts.Resize(size[0], size[1])
+			moved.Resize(size[0], size[1])
 			st := whole.State()
 			if int(st.Cols) != size[0] || int(st.Rows) != size[1] || st.CursorX < 0 || int(st.CursorX) >= size[0] ||
 				st.CursorY < 0 || int(st.CursorY) >= size[1] || st.History > history {
@@ -157,6 +184,9 @@ func Check(t testing.TB, tier Tier, new New, in []byte, cut int) {
 			}
 			before, was, now = was, now, snap(whole)
 			now.sound(t, in)
+			if m := snap(moved); !now.equal(m) {
+				t.Fatalf("%q then a resize to %v, whole and by a core saved and made anew at %d, differ:\n%s\nand\n%s", in, size, cut, now, m)
+			}
 			switch {
 			case tier < Tier2 || st.Modes&core.ModeAltScreen != 0:
 			case was.state.Cols == st.Cols:
@@ -169,10 +199,19 @@ func Check(t testing.TB, tier Tier, new New, in []byte, cut int) {
 		}
 		if behind {
 			whole.Feed([]byte(leave))
-			a, b := snap(whole), snap(parts)
+			moved.Feed([]byte(leave))
+			a, b, m := snap(whole), snap(parts), snap(moved)
+			if !a.equal(m) {
+				t.Fatalf("%q resized behind the alternate screen, whole and by a core saved and made anew at %d, differ:\n%s\nand\n%s", in, cut, a, m)
+			}
 			if a.replies, b.replies = "", ""; !a.equal(b) {
 				t.Fatalf("%q resized behind the alternate screen, and once it is left, differ:\n%s\nand\n%s", in, a, b)
 			}
+		}
+		whole.Feed([]byte(tells))
+		moved.Feed([]byte(tells))
+		if a, b := snap(whole), snap(moved); !a.equal(b) {
+			t.Fatalf("%q resized, whole and by a core saved and made anew at %d, tell of themselves apart:\n%s\nand\n%s", in, cut, a, b)
 		}
 	}
 }
@@ -186,29 +225,34 @@ func ones(m []uint64) (n int) {
 }
 
 // sound holds a snapshot to what any core's rows hold: every pair whole, no
-// extra in an erased cell, a row that holds an extra marked as one that may, and
-// every rune one a terminal draws or a cluster the core gives the runes of
+// extra in an erased cell nor of a kind there is none of, a row that holds an extra marked
+// as one that may, every rune one a terminal draws or a cluster the core gives the runes
+// of, each named once; and to colors, modes, key flags and a cursor's shape there are
 func (s snapshot) sound(t testing.TB, in []byte) {
 	t.Helper()
-	cols, n := int(s.state.Cols), len(s.cells)/int(s.state.Cols)
+	cols, n, named := int(s.state.Cols), len(s.cells)/int(s.state.Cols), map[string]bool{}
+	if s.state.Modes >= core.ModeReverseScreen<<1 || s.state.Keys > 31 || s.state.Cursor > 6 ||
+		slices.ContainsFunc(s.palette, func(w uint32) bool { return w != 0 && w>>24 != 1 }) {
+		t.Fatalf("%q leaves the state %+v and the colors %x", in, s.state, s.palette)
+	}
 	for i, name := range s.clusters {
-		first, _ := utf8.DecodeRuneInString(name)
-		if k := utf8.RuneCountInString(name); !utf8.ValidString(name) || k < 2 || k > 32 || terminal.RuneWidth(first) == 0 || i >= core.ClusterMost {
-			t.Fatalf("%q makes cluster %d of %q: two to 32 runes, the first of a column, and %d of them at most", in, i, name, core.ClusterMost)
+		if k := utf8.RuneCountInString(name); !utf8.ValidString(name) || k < 2 || k > 32 || i >= core.ClusterMost || named[name] {
+			t.Fatalf("%q makes cluster %d of %q: two to 32 runes, once and %d of them at most", in, i, name, core.ClusterMost)
 		}
+		named[name] = true
 	}
 	for i, c := range s.cells {
-		if c.Rune > utf8.MaxRune && int(c.Rune-core.ClusterFirst) >= len(s.clusters) {
+		if c.Rune < 0 || c.Rune > utf8.MaxRune && int(c.Rune-core.ClusterFirst) >= len(s.clusters) {
 			t.Fatalf("%q leaves at %d columns the cell at %d of row %d holding %#x, no rune and no cluster of %d", in, cols, i%cols, s.row(i/cols),
 				c.Rune, len(s.clusters))
 		}
 		wide, spacer := c.Attrs&terminal.AttrWide != 0, c.Attrs&terminal.AttrSpacer != 0
-		if wide && (i%cols == cols-1 || s.cells[i+1].Attrs&terminal.AttrSpacer == 0) ||
-			spacer && (i%cols == 0 || s.cells[i-1].Attrs&terminal.AttrWide == 0) {
+		if wide && (i%cols == cols-1 || s.cells[i+1].Attrs&terminal.AttrSpacer == 0 || spacer || c.Rune == 0) ||
+			spacer && (i%cols == 0 || s.cells[i-1].Attrs&terminal.AttrWide == 0 || c.Rune != 0) {
 			t.Fatalf("%q leaves at %d columns the cell at %d of row %d half a pair: %+v", in, cols, i%cols, s.row(i/cols), c)
 		}
-		if c.Rune == 0 && !spacer && s.extras[i] != (core.Extra{}) {
-			t.Fatalf("%q leaves at %d columns the erased cell at %d of row %d holding %+v", in, cols, i%cols, s.row(i/cols), s.extras[i])
+		if c.Rune == 0 && !spacer && s.extras[i] != (core.Extra{}) || s.extras[i].Kind > core.UnderIndex {
+			t.Fatalf("%q leaves at %d columns the cell %+v at %d of row %d holding %+v", in, cols, c, i%cols, s.row(i/cols), s.extras[i])
 		}
 	}
 	for y := range n {

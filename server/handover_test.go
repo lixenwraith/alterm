@@ -1,0 +1,1197 @@
+//go:build linux || freebsd
+
+package server
+
+import (
+	"bytes"
+	"encoding/base64"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"io"
+	"math/rand/v2"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"runtime"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/lixenwraith/alterm/config"
+	"github.com/lixenwraith/alterm/core"
+	"github.com/lixenwraith/alterm/core/vt"
+	"github.com/lixenwraith/alterm/pty"
+	"github.com/lixenwraith/alterm/wire"
+	"github.com/lixenwraith/terminal"
+	"golang.org/x/sys/unix"
+)
+
+var keep = flag.Bool("keep", false, "keep a list in listVersion under testdata, where none is yet")
+
+// faults are the points of handover.go at which a binary fails where ALTERM_FAULT, which the
+// server is started with, says so, by the lines each comes before
+var faults = [][2]string{
+	{"here", "	if err = st.say(wire.WordHere, strconv.Itoa(wire.Version)); err == nil {\n"},
+	{"trial", "	l, err := k.readList()\n	if err == nil {\n"},
+	{"serving", "	if err = st.say(wire.WordServing, \"\"); err == nil {\n"},
+	{"rebuild", "	s, err := rebuild(cfg, l, k)\n	if err == nil {\n		err = s.adopt(l)\n	}\n	if err != nil {\n		return err\n	}\n	st, err := newLine(l.StandIn)\n"},
+	{"standing", "	if _, err = st.hear(wire.WordServing, bound); err == nil {\n"},
+}
+
+const failing = `// fail does at a point what ALTERM_FAULT, point=what, says: kill, hang, refuse, or wait,
+// once it made the file at in XDG_RUNTIME_DIR, until there is one named on
+func fail(point string) {
+	at, what, _ := strings.Cut(os.Getenv("ALTERM_FAULT"), "=")
+	dir := os.Getenv("XDG_RUNTIME_DIR")
+	switch {
+	case at != point:
+	case what == "kill":
+		unix.Kill(os.Getpid(), unix.SIGKILL)
+		time.Sleep(time.Hour)
+	case what == "hang":
+		time.Sleep(time.Hour)
+	case what == "wait":
+		os.WriteFile(filepath.Join(dir, "at"), nil, 0o600)
+		for _, err := os.Stat(filepath.Join(dir, "on")); err != nil; _, err = os.Stat(filepath.Join(dir, "on")) {
+			time.Sleep(time.Millisecond)
+		}
+	case what == "refuse":
+		fmt.Fprintln(os.Stderr, "alterm: it was told to refuse")
+		os.Exit(1)
+	}
+}
+
+`
+
+// faulty is handover.go's lines that fail so, and those of more, each what takes its place
+func faulty(more ...[2]string) [][2]string {
+	const last = "// clock is the system's time"
+	for _, f := range faults {
+		more = append(more, [2]string{f[1], "	fail(\"" + f[0] + "\")\n" + f[1]})
+	}
+	return append(more, [2]string{last, failing + last})
+}
+
+// The binaries of the hand-over's tests, each alterm's own but for lines of its files: one
+// whose saved form is of the next version, one whose messages are, one that fails where it
+// is told to, and that with short bounds
+var variants = map[string]map[string][][2]string{
+	"alterm": nil,
+	"form":   {"core/core.go": {{"	Form      = 1\n	FormLeast = 1\n", "	Form      = 2\n	FormLeast = 2\n"}}},
+	"wire":   {"wire/wire.go": {{"const Version = 6\n", "const Version = 7\n"}}},
+	"faulty": {"server/handover.go": faulty()},
+	"hasty": {"server/handover.go": faulty([2]string{"	hereWait  = 5 * time.Second\n", "	hereWait  = 2 * time.Second\n"},
+		[2]string{"	loadWait  = 10 * time.Second\n", "	loadWait  = time.Second\n"}),
+		"server/session.go": {{"	endGrace = 10 * time.Second ", "	endGrace = 100 * time.Millisecond "}}},
+}
+
+// builds are the variants made, each once by the go command, in a directory that goes with
+// the tests
+var builds = struct {
+	sync.Mutex
+	dir  string
+	made map[string]func() (string, error)
+}{made: map[string]func() (string, error){}}
+
+// build is the binary named so
+func build(t testing.TB, name string) string {
+	t.Helper()
+	if _, err := exec.LookPath("go"); err != nil {
+		t.Skip("no go command to build alterm with")
+	}
+	builds.Lock()
+	var err error
+	if builds.dir == "" {
+		builds.dir, err = os.MkdirTemp("", "alterm-builds")
+	}
+	made := builds.made[name]
+	if made == nil {
+		made = sync.OnceValues(func() (string, error) { return builds.dir + "/" + name, compile(builds.dir, name) })
+		builds.made[name] = made
+	}
+	builds.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	path, err := made()
+	if err != nil {
+		t.Fatalf("building %s: %v", name, err)
+	}
+	return path
+}
+
+// compile builds the variant named so into dir, its lines put in by an overlay
+func compile(dir, name string) error {
+	root, err := filepath.Abs("..")
+	if err != nil {
+		return err
+	}
+	replace := map[string]string{}
+	for file, lines := range variants[name] {
+		b, err := os.ReadFile(filepath.Join(root, file))
+		if err != nil {
+			return err
+		}
+		src := string(b)
+		for _, l := range lines {
+			if n := strings.Count(src, l[0]); n != 1 {
+				return fmt.Errorf("%s has %d of the lines %q", file, n, l[0])
+			}
+			src = strings.Replace(src, l[0], l[1], 1)
+		}
+		copied := filepath.Join(dir, name+"-"+filepath.Base(file))
+		if err := os.WriteFile(copied, []byte(src), 0o600); err != nil {
+			return err
+		}
+		replace[filepath.Join(root, file)] = copied
+	}
+	overlay, _ := json.Marshal(map[string]any{"Replace": replace})
+	over := filepath.Join(dir, name+".json")
+	if err := os.WriteFile(over, overlay, 0o600); err != nil {
+		return err
+	}
+	cmd := exec.Command("go", "build", "-tags", "alterm_nogui", "-overlay", over, "-o", filepath.Join(dir, name), "./cmd/alterm")
+	cmd.Dir = root
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("%w\n%s", err, out)
+	}
+	return nil
+}
+
+// stage is a server of one of those binaries, on a socket in a directory of its own
+type stage struct {
+	t      testing.TB
+	dir    string
+	env    []string
+	binary string
+}
+
+// onStage starts the server named so, which keeps lines enough for a test to read whole
+func onStage(t testing.TB, name, fault string) *stage {
+	t.Helper()
+	s := &stage{t: t, dir: shortDir(t), binary: build(t, name)}
+	s.env = append(os.Environ(), "XDG_RUNTIME_DIR="+s.dir, "SHELL=/bin/sh", "ALTERM_FAULT="+fault)
+	settings := filepath.Join(s.dir, "alterm.toml")
+	if err := os.WriteFile(settings, []byte("history = 1000000\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := s.run(name, "-server", "-config", settings); err != nil {
+		t.Fatalf("the server %s: %v: %s", name, err, out)
+	}
+	t.Cleanup(func() { // the server ends with its last session
+		for _, id := range s.sessions("alterm", "wire") {
+			s.run(id[1], "kill", id[0])
+		}
+	})
+	return s
+}
+
+// run runs the binary named so with args, and returns what it says
+func (s *stage) run(name string, args ...string) (string, error) {
+	s.t.Helper()
+	cmd := exec.Command(build(s.t, name), args...)
+	cmd.Env = s.env
+	out, err := cmd.CombinedOutput()
+	return strings.TrimSpace(string(out)), err
+}
+
+// sessions is the number of each session there is, with the first of names that lists it
+func (s *stage) sessions(names ...string) (all [][2]string) {
+	for _, name := range names {
+		out, err := s.run(name, "ls")
+		if err != nil {
+			continue
+		}
+		for line := range strings.Lines(out) {
+			id, _, _ := strings.Cut(line, ":")
+			all = append(all, [2]string{id, name})
+		}
+		return all
+	}
+	return nil
+}
+
+func (s *stage) socket() string { return filepath.Join(s.dir, "alterm", "server.sock") }
+
+// replaced has the server become the binary named so, and returns what that says
+func (s *stage) replaced(name string) string {
+	s.t.Helper()
+	out, err := s.run(name, "replace")
+	if err != nil {
+		s.t.Fatalf("replacing the server by %s: %v: %s", name, err, out)
+	}
+	return out
+}
+
+// refused has the server asked to become the binary at path, and not become it: it says
+// why, and that has to hold want
+func (s *stage) refused(path, want string) {
+	s.t.Helper()
+	word, text := s.ask(path)
+	if word != wire.WordRefused || !strings.Contains(text, want) {
+		s.t.Errorf("asked to become %s the server answers %d, %q; want a refusal of %q", path, word, text, want)
+	}
+}
+
+// ask asks the server to become the binary at path, whatever that is
+func (s *stage) ask(path string) (wire.Word, string) {
+	s.t.Helper()
+	nc, err := net.Dial("unix", s.socket())
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	defer nc.Close()
+	nc.Write(wire.AppendWord(nil, wire.WordReplace, path))
+	b, _ := io.ReadAll(nc)
+	for {
+		kind, payload, rest, err := wire.Next(b)
+		if err != nil || kind == 0 {
+			return 0, fmt.Sprintf("no answer, %v", err)
+		}
+		if kind == wire.TypeReplace {
+			w, text, _ := wire.ParseWord(payload)
+			return w, text
+		}
+		b = rest
+	}
+}
+
+// lines is every line of session id, history's and the screen's, as its runes
+func (c *client) lines(id uint32) (all []string) {
+	c.t.Helper()
+	st := c.states[id]
+	for row := -int(st.History); row < int(st.Rows); {
+		c.send(&wire.History{Session: id, Row: row, N: 4096})
+		r := c.until("rows", func(m wire.Message) bool { _, ok := m.(*wire.Rows); return ok }).(*wire.Rows)
+		for y := range r.N() {
+			var b strings.Builder
+			for _, cell := range r.Cells[y*r.Cols : (y+1)*r.Cols] {
+				if cell.Attrs&terminal.AttrSpacer == 0 {
+					b.WriteRune(max(cell.Rune, ' '))
+				}
+			}
+			all = append(all, strings.TrimRight(b.String(), " "))
+		}
+		if r.N() == 0 {
+			c.t.Fatalf("session %d gives no row from %d on", id, row)
+		}
+		row = r.Row + r.N()
+	}
+	return all
+}
+
+// counts checks that all holds the numbers from 1 on, a line each, once and in order,
+// before a line that says end, and returns how many
+func counts(t testing.TB, all []string) int {
+	t.Helper()
+	n := 0
+	for _, line := range all {
+		if line == "end" {
+			return n
+		}
+		if n++; line != strconv.Itoa(n) {
+			t.Fatalf("line %d is %q", n, line)
+		}
+	}
+	t.Fatalf("%d lines, and none that says end", n)
+	return n
+}
+
+// typing is a client of session id that types numbers, a line each, until it is told to
+// stop or its server lets go of it: every one it wrote before that is typed
+type typing struct {
+	*client
+	id      uint32
+	n       int
+	stopped chan struct{}
+	stop    chan struct{}
+}
+
+func (s *stage) types(id uint32, from int) *typing {
+	s.t.Helper()
+	k := &typing{client: dial(s.t, s.socket(), true), id: id, n: from, stopped: make(chan struct{}), stop: make(chan struct{})}
+	k.attach(id, 80, 24)
+	k.nc.SetReadDeadline(time.Time{})
+	told := make(chan struct{})
+	go func() { // what a client does: it leaves once told, or let go of
+		b := make([]byte, 64<<10)
+		for {
+			if _, err := k.nc.Read(b); err != nil {
+				close(told)
+				return
+			}
+		}
+	}()
+	go func() {
+		defer close(k.stopped)
+		for {
+			select {
+			case <-told:
+				k.nc.Close()
+				return
+			case <-k.stop:
+				k.nc.CloseWrite()
+				return
+			default:
+			}
+			k.n++
+			text := strconv.Itoa(k.n) + "\n"
+			if _, err := k.nc.Write(wire.Append(nil, &wire.Input{Session: id, Event: terminal.Event{Type: terminal.EventPaste, Text: text}})); err != nil {
+				k.n--
+				return
+			}
+			time.Sleep(50 * time.Microsecond)
+		}
+	}()
+	return k
+}
+
+// ended waits for the typing's end, told to stop or not, and returns the last number typed
+func (k *typing) ended(stop bool) int {
+	k.t.Helper()
+	if stop {
+		close(k.stop)
+	}
+	select {
+	case <-k.stopped:
+	case <-time.After(20 * time.Second):
+		k.t.Fatal("a client that types is neither told nor let go of")
+	}
+	return k.n
+}
+
+const counter = `i=0; while [ ! -e "$0" ]; do i=$((i+1)); echo $i; done; echo end; stty size; read x`
+
+// A server replaced loses nothing of its sessions: each number a program counts is read
+// once and in order, each byte typed reaches its program once, no signal does, the
+// terminal has its size, an alternate screen is left for the main one behind it, and a
+// program's last words and its status are told as ever
+func TestAServerReplacedLosesNothing(t *testing.T) {
+	t.Parallel()
+	s := onStage(t, "alterm", "")
+	stop, typed := filepath.Join(s.dir, "stop"), "typed"
+	a := dial(t, s.socket(), true)
+	var counted []uint32
+	for range 6 {
+		counted = append(counted, a.attach(0, 30, 10, "sh", "-c", counter, stop))
+	}
+	quiet := a.attach(0, 40, 6, "sh", "-c", `for s in HUP INT QUIT TERM WINCH CONT TSTP TTIN TTOU USR1 USR2 PIPE ALRM; do trap "echo got $s" $s; done; echo armed; read x; echo "read $x"; read x`)
+	a.shows(quiet, "armed")
+	echo := a.attach(0, 80, 24, "sh", "-c", "stty raw -echo; echo ready; exec cat >"+filepath.Join(s.dir, typed))
+	a.shows(echo, "ready")
+	full := a.attach(0, 40, 6, "sh", "-c", `echo main; printf '\033[?1049h\033[2;3Halternate'; read x; printf '\033[?1049l'; echo back; stty size; read x`)
+	a.shows(full, "alternate")
+	last := a.attach(0, 40, 5, "sh", "-c", "read x; i=0; while [ $i -lt 2000 ]; do i=$((i+1)); echo $i; done; echo last words; exit 7")
+	k := s.types(echo, 0)
+	for hop := range 3 { // each time by another process of the file
+		if said := s.replaced("alterm"); !strings.Contains(said, "10 sessions kept") {
+			t.Errorf("hand-over %d: %q", hop, said)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	n := k.ended(true)
+
+	b := dial(t, s.socket(), true)
+	b.attach(last, 40, 5)
+	b.send(key(last, terminal.KeyEnter, 0))
+	if m := b.until("its end", func(m wire.Message) bool { _, ok := m.(*wire.Exited); return ok }).(*wire.Exited); m.Session != last || m.Status != 7 {
+		t.Errorf("session %d ended %d after it, want session %d and 7", m.Session, m.Status, last)
+	}
+	if got := b.text(last); got != "1998\n1999\n2000\nlast words" {
+		t.Errorf("its program's last words are\n%s", got)
+	}
+	b.attach(quiet, 40, 6)
+	b.send(&wire.Input{Session: quiet, Event: terminal.Event{Type: terminal.EventPaste, Text: "on\n"}})
+	b.shows(quiet, "read on")
+	if got := b.text(quiet); got != "armed\non\nread on" {
+		t.Errorf("a program that tells of signals writes\n%s", got)
+	}
+	b.attach(full, 40, 6)
+	b.shows(full, "alternate")
+	b.send(key(full, terminal.KeyEnter, 0))
+	b.shows(full, "6 40")
+	if got := b.text(full); got != "main\nback\n6 40" {
+		t.Errorf("the main screen behind the alternate one is\n%s", got)
+	}
+	s.put("stop")
+	for _, id := range counted {
+		b.attach(id, 30, 10)
+		b.shows(id, "10 30")
+		if n := counts(t, b.lines(id)); n < 1000 {
+			t.Errorf("session %d counted to %d alone", id, n)
+		}
+	}
+	s.took(typed, n)
+	if a.list(); a.eof || a.text(echo) != "ready" {
+		t.Errorf("a client attached before them all is let go of, or shows\n%s", a.text(echo))
+	}
+}
+
+// took checks that file holds the numbers from 1 to n as they were typed, each once
+func (s *stage) took(file string, n int) {
+	s.t.Helper()
+	var got []byte
+	want := ""
+	for i := range n {
+		want += strconv.Itoa(i+1) + "\r" // as a paste's lines end
+	}
+	for end := time.Now().Add(10 * time.Second); len(got) < len(want) && time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		got, _ = os.ReadFile(filepath.Join(s.dir, file))
+	}
+	if string(got) != want || n == 0 {
+		i := 0
+		for i < len(got) && i < len(want) && got[i] == want[i] {
+			i++
+		}
+		s.t.Errorf("%d numbers typed are %d bytes, read as %d, apart from byte %d on: %q", n, len(want), len(got), i, got[i:min(i+40, len(got))])
+	}
+}
+
+// A binary that speaks other messages takes the server's place, and hands the sessions back:
+// it is asked in no message. One that does not take the form the cores are saved in is
+// refused, and the server goes on.
+func TestABinaryOfAnotherVersionTakesTheServersPlaceOrIsRefused(t *testing.T) {
+	t.Parallel()
+	s := onStage(t, "alterm", "")
+	a := dial(t, s.socket(), true)
+	id := a.attach(0, 30, 6, "sh", "-c", `echo kept; read x; echo "$x"; read x`)
+	a.shows(id, "kept")
+	s.refused(build(t, "form"), "a form this alterm does not take")
+	a.send(&wire.Input{Session: id, Event: terminal.Event{Type: terminal.EventPaste, Text: "still\n"}})
+	a.shows(id, "still")
+
+	// A client of other messages than the new server's is let go of, and what it typed
+	// until it left is its program's
+	echo := a.attach(0, 80, 24, "sh", "-c", "stty raw -echo; echo ready; exec cat >"+filepath.Join(s.dir, "typed"))
+	a.shows(echo, "ready")
+	k := s.types(echo, 0)
+	time.Sleep(10 * time.Millisecond)
+	s.replaced("wire")
+	s.took("typed", k.ended(false))
+	if _, err := s.run("alterm", "ls"); err == nil {
+		t.Error("a client of other messages is taken by the new server")
+	}
+	if got := s.sessions("wire"); len(got) != 2 || got[0][0] != strconv.Itoa(int(id)) || got[1][0] != strconv.Itoa(int(echo)) {
+		t.Errorf("the new server has the sessions %v, want %d and %d", got, id, echo)
+	}
+	if out, err := s.run("alterm", "ls"); err == nil || !strings.Contains(out, "another version of alterm") {
+		t.Errorf("a client older than the server says %q, %v", out, err)
+	}
+	s.replaced("alterm")
+	if out, err := s.run("wire", "ls"); err == nil || !strings.Contains(out, "`alterm replace`") {
+		t.Errorf("a client newer than the server says %q, %v; want the command to give", out, err)
+	}
+	b := dial(t, s.socket(), true)
+	b.attach(id, 30, 6)
+	b.shows(id, "still")
+}
+
+// Whatever becomes of the new binary, no session is lost and no client let go of: refused,
+// killed or silent before the server is it, the server goes on; and after, its stand-in
+// serves, every program running, though how it ends is not told
+func TestAHandOverThatFailsLosesNoSession(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		fault, want string // where the binary fails, and why the server is not it, "" where the stand-in serves
+	}{
+		{"here=kill", "it says nothing"}, {"here=hang", "it says nothing"}, {"here=refuse", "told to refuse"},
+		{"trial=kill", "it ended, or took too long"}, {"trial=hang", "it ended, or took too long"},
+		{"rebuild=kill", ""}, {"rebuild=refuse", ""}, {"serving=hang", ""},
+		{"standing=kill", "none"}, {"standing=hang", "none"},
+	} {
+		t.Run(c.fault, func(t *testing.T) {
+			t.Parallel()
+			name := "faulty"
+			if strings.HasSuffix(c.fault, "=hang") {
+				name = "hasty"
+			}
+			s := onStage(t, name, c.fault)
+			stop := filepath.Join(s.dir, "stop")
+			a := dial(t, s.socket(), true)
+			count := a.attach(0, 30, 10, "sh", "-c", counter, stop)
+			id := a.attach(0, 30, 6, "sh", "-c", `echo here; read x; echo "$x"; read x; exit 7`)
+			a.shows(id, "here")
+			word, text := s.ask(build(t, name))
+			switch {
+			case c.want == "none": // the new server serves, though its stand-in is gone
+				if word != wire.WordDone || !strings.Contains(text, "2 sessions kept") || strings.Contains(text, "stand-in") {
+					t.Errorf("the server answers %d, %q", word, text)
+				}
+			case c.want == "":
+				if word != wire.WordDone || !strings.Contains(text, "its stand-in does") || !strings.Contains(text, "2 sessions kept") {
+					t.Errorf("the server answers %d, %q", word, text)
+				}
+				if own, err := os.ReadFile("/proc/self/oom_score_adj"); err == nil && s.expends(" stand-in") != strings.TrimSpace(string(own)) {
+					t.Errorf("the stand-in that serves is as ready to be ended as %s, and this test as %s", s.expends(" stand-in"), own)
+				}
+			default:
+				if word != wire.WordRefused || !strings.Contains(text, c.want) {
+					t.Errorf("the server answers %d, %q; want a refusal of %q", word, text, c.want)
+				}
+			}
+			a.send(&wire.Input{Session: id, Event: terminal.Event{Type: terminal.EventPaste, Text: "attached\n"}})
+			a.shows(id, "attached")
+			b := dial(t, s.socket(), true)
+			b.attach(id, 30, 6)
+			b.shows(id, "here")
+			s.put("stop")
+			b.attach(count, 30, 10)
+			b.shows(count, "10 30")
+			counts(t, b.lines(count))
+			want := 7
+			if c.want == "" {
+				want = -1
+			}
+			b.send(&wire.Input{Session: id, Event: terminal.Event{Type: terminal.EventPaste, Text: "y\n"}})
+			for _, c := range []*client{a, b} {
+				if m := c.until("its end", func(m wire.Message) bool { _, ok := m.(*wire.Exited); return ok }).(*wire.Exited); m.Status != want {
+					t.Errorf("a program ends %d after it, want %d", m.Status, want)
+				}
+			}
+		})
+	}
+}
+
+// A file that is no alterm, or none, is refused before anything is held
+func TestWhatIsNoAltermIsRefused(t *testing.T) {
+	t.Parallel()
+	s := onStage(t, "alterm", "")
+	a := dial(t, s.socket(), true)
+	id := a.attach(0, 30, 6, "sh", "-c", "echo here; read x")
+	a.shows(id, "here")
+	text := filepath.Join(s.dir, "text")
+	if err := os.WriteFile(text, []byte("no program"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	s.refused(filepath.Join(s.dir, "none"), "no such file")
+	s.refused("alterm", "no whole path")
+	s.refused(text, "exec format error")
+	s.refused("/bin/cat", "takes no server's place")
+	s.refused("/bin/sh", "takes no server's place")
+	if l := a.list(); len(l) != 1 || l[0].Clients != 1 {
+		t.Errorf("after them the sessions are %+v", l)
+	}
+}
+
+// file waits until there is a file named so on the stage, and put makes one
+func (s *stage) file(name string) {
+	s.t.Helper()
+	for end := time.Now().Add(60 * time.Second); time.Now().Before(end); time.Sleep(time.Millisecond) {
+		if _, err := os.Stat(filepath.Join(s.dir, name)); err == nil {
+			return
+		}
+	}
+	s.t.Fatalf("waited for the file %s", name)
+}
+
+func (s *stage) put(name string) {
+	s.t.Helper()
+	if err := os.WriteFile(filepath.Join(s.dir, name), nil, 0o600); err != nil {
+		s.t.Fatal(err)
+	}
+}
+
+// expends is how ready the kernel is to end the process of the stage's that args end in,
+// where memory runs out: Linux's alone to say, "" elsewhere
+func (s *stage) expends(args string) string {
+	s.t.Helper()
+	all, _ := filepath.Glob("/proc/[0-9]*/cmdline")
+	for _, name := range all {
+		b, _ := os.ReadFile(name)
+		if line := strings.ReplaceAll(string(b), "\x00", " "); strings.Contains(line, s.dir) && strings.HasSuffix(line, args+" ") {
+			b, _ = os.ReadFile(filepath.Join(filepath.Dir(name), "oom_score_adj"))
+			return strings.TrimSpace(string(b))
+		}
+	}
+	if runtime.GOOS == "linux" {
+		s.t.Errorf("no process of alterm's ends in %q", args)
+	}
+	return ""
+}
+
+// While one binary takes the server's place another that asks is refused, a client that
+// comes is served once it is there, and no other server takes the socket: as its stand-in
+// starts, when nothing is held, and as that loads what is
+func TestAHandOverUnderWayTakesNoOther(t *testing.T) {
+	t.Parallel()
+	for _, at := range []string{"here", "trial"} {
+		t.Run(at, func(t *testing.T) {
+			t.Parallel()
+			s := onStage(t, "faulty", at+"=wait")
+			a := dial(t, s.socket(), true)
+			id := a.attach(0, 30, 6, "sh", "-c", "echo here; read x")
+			a.shows(id, "here")
+			self, first, came := build(t, "faulty"), make(chan string, 1), make(chan int, 1)
+			go func() {
+				_, text := s.ask(self)
+				first <- text
+			}()
+			s.file("at")
+			comes := func() { came <- len(s.sessions("alterm")) }
+			if at == "here" { // nothing is held yet
+				s.refused(self, "another alterm is taking the server's place")
+				comes()
+			} else {
+				go comes()
+				if got := s.expends(" stand-in"); got != "1000" && runtime.GOOS == "linux" {
+					t.Errorf("the stand-in, as it loads the cores, is as ready to be ended as %s of 1000", got)
+				}
+			}
+			if out, err := s.run("alterm", "-server"); err != nil || out != "" {
+				t.Errorf("another server, started meanwhile, says %q, %v", out, err)
+			}
+			s.put("on")
+			if text := <-first; !strings.Contains(text, "1 session kept") {
+				t.Fatalf("the one under way is answered %q", text)
+			}
+			if n := <-came; n != 1 {
+				t.Errorf("a client that came meanwhile is told of %d sessions", n)
+			}
+			b := dial(t, s.socket(), true)
+			b.attach(id, 30, 6)
+			b.shows(id, "here")
+		})
+	}
+}
+
+// pieces are what a program of the property below writes, any of them after any other
+var pieces = []string{"word ", "abcdefghijklmnopqrstuvwxyz ", "漢字 ", "e\u0301 ", "👨\u200d👩 ", "x\ufe0f", "\r\n", "\r\n", "\n\n\n", "\t", "\a", "\x1b7", "\x1b8", "\x1bM",
+	"\x1b[?1049h", "\x1b[?1049l", "\x1b[?47h", "\x1b[?47l", "\x1b[2;5r", "\x1b[r", "\x1b[?69h\x1b[3;9s", "\x1b[?69l", "\x1b[?25l", "\x1b[?1000;1006h", "\x1b[?2026h", "\x1b[?2026l",
+	"\x1b[31m", "\x1b[1;4:3;58:5:9m", "\x1b[48;2;1;2;3m", "\x1b[m", "\x1b]8;id=a;https://example.org/\x1b\\", "\x1b]8;;file:///x\x1b\\", "\x1b]8;;\x1b\\",
+	"\x1b]4;3;#123456\a", "\x1b]104\a", "\x1b]52;c;aGVsbG8=\a", "\x1b]52;p;d29ybGQ=\a", "\x1b[2J", "\x1b[J", "\x1b[K", "\x1b[3J", "\x1b[H", "\x1b[9;30H", "\x1b[2S", "\x1b[3L", "\x1bc"}
+
+// played is what a client has at a round's end: the session as it shows it, and what it
+// was answered
+type played struct {
+	screen  []core.Cell
+	extras  []core.Extra
+	state   core.State
+	list    []wire.Session
+	rows    []wire.Rows
+	fetched []wire.Fetched
+	found   []wire.Found
+}
+
+// plays is a round of a client's: the session joined again or not, the program told to
+// write its n-th files, at a new size or not, and once that is shown what asks asks for
+func (c *client) plays(id uint32, n int, size [2]int, again bool, asks []wire.Message) (p played) {
+	c.t.Helper()
+	if again { // it joins the session once more, which takes its size as it types
+		c.attach(id, size[0], size[1])
+		c.until("the first update", func(m wire.Message) bool { u, ok := m.(*wire.Update); return ok && u.Seq == 1 })
+	} else if st := c.states[id]; size[0] > 0 && (st.Cols != int32(size[0]) || st.Rows != int32(size[1])) {
+		c.send(&wire.Resize{Session: id, Cols: size[0], Rows: size[1]})
+		c.until("the new size", func(wire.Message) bool {
+			return c.states[id].Cols == int32(size[0]) && c.states[id].Rows == int32(size[1])
+		})
+	}
+	c.send(&wire.Input{Session: id, Event: terminal.Event{Type: terminal.EventPaste, Text: strconv.Itoa(n) + "\n"}})
+	c.until("the round's title", func(wire.Message) bool { return c.states[id].Titles == uint32(n) })
+	for _, m := range append(asks, &wire.List{}) {
+		if q, ok := m.(*wire.Search); ok {
+			q.Lines = c.states[id].Lines
+		}
+		c.send(m)
+	}
+	for left := len(asks) + 1; left > 0; left-- {
+		c.until("an answer", func(m wire.Message) bool {
+			switch m := m.(type) {
+			case *wire.Rows:
+				p.rows = append(p.rows, wire.Rows{Row: m.Row, Cols: m.Cols, Lines: m.Lines, Wraps: m.Wraps, Planes: m.Planes, Cells: m.Cells, Extras: m.Extras})
+			case *wire.Fetched:
+				p.fetched = append(p.fetched, *m)
+			case *wire.Found:
+				p.found = append(p.found, *m)
+			case *wire.Sessions:
+				p.list = m.List
+			default:
+				return false
+			}
+			return true
+		})
+	}
+	p.screen, p.extras, p.state = slices.Clone(c.screens[id]), slices.Clone(c.planes[id]), c.states[id]
+	return p
+}
+
+// A client that stays across a hand-over, met at any point of its flow, shows what one
+// shows that met none, and is answered alike: with a frame half sent or half read, an
+// update not acknowledged, history's rows, a fetch or a search asked for
+func TestAClientThatStaysShowsWhatOneShowsThatMetNone(t *testing.T) {
+	t.Parallel()
+	for name, sizes := range map[string][][2]int{"small": {{30, 8}, {44, 12}}, "past a socket's room": {{500, 160}, {420, 190}}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			const rounds, chunks = 20, 6
+			seed := uint64(time.Now().UnixNano())
+			rng, waits := rand.New(rand.NewPCG(seed, 1)), rand.New(rand.NewPCG(seed, 2))
+			moved, still := onStage(t, "alterm", ""), onStage(t, "alterm", "")
+			var clients [2]*client
+			var id uint32
+			for i, s := range []*stage{moved, still} {
+				clients[i] = dial(t, s.socket(), true)
+				id = clients[i].attach(0, sizes[0][0], sizes[0][1], "sh", "-c",
+					`stty -echo -opost; echo ready; while read -r n; do for f in "$0/$n".*; do cat "$f"; sleep 0.002; done; done; exit 5`, s.dir)
+				clients[i].shows(id, "ready")
+			}
+			clients[0].idles = func(n int) int {
+				if waits.IntN(6) == 0 {
+					time.Sleep(time.Duration(waits.IntN(2000)) * time.Microsecond)
+				}
+				return waits.IntN(n)
+			}
+			for n := 1; n <= rounds; n++ {
+				for chunk := range chunks {
+					var b strings.Builder
+					if n == 1 && chunk == 0 && name == "small" {
+						b.WriteString(strings.Repeat("\n", 100_000)) // history a search takes some ms over
+					}
+					for range 1 + rng.IntN(50) {
+						b.WriteString(pieces[rng.IntN(len(pieces))])
+					}
+					if chunk == chunks-1 {
+						fmt.Fprintf(&b, "\x1b]2;round %d\a", n)
+					}
+					for _, s := range []*stage{moved, still} {
+						if err := os.WriteFile(filepath.Join(s.dir, fmt.Sprintf("%d.%d", n, chunk)), []byte(b.String()), 0o600); err != nil {
+							t.Fatal(err)
+						}
+					}
+				}
+				asks := []wire.Message{&wire.Fetch{Session: id, Kind: wire.FetchClusters}, &wire.Fetch{Session: id, Kind: wire.FetchColors},
+					&wire.Fetch{Session: id, Kind: wire.FetchSelection, N: uint32(rng.IntN(2))}, &wire.Fetch{Session: id, Kind: wire.FetchLink, N: uint32(rng.IntN(9))},
+					&wire.History{Session: id, Row: -rng.IntN(400), N: 1 + rng.IntN(200)}, &wire.History{Session: id, Row: -rng.IntN(40), N: 1 + rng.IntN(20)}}
+				size, again := sizes[rng.IntN(len(sizes))], rng.IntN(3) == 0
+				plays := func(c *client) played {
+					return c.plays(id, n, size, again, append(asks, &wire.Search{Session: id, N: uint32(n), Back: true, From: wire.Spot{Row: size[1]}, Text: "none"}))
+				}
+				want := plays(clients[1])
+				asked, after := make(chan string, 1), time.Duration(rng.IntN(60000))*time.Microsecond
+				go func() {
+					time.Sleep(after)
+					_, text := moved.ask(moved.binary)
+					asked <- text
+				}()
+				got := plays(clients[0])
+				if !reflect.DeepEqual(got, want) {
+					t.Errorf("seed %d, round %d at %v, a hand-over asked after %v: the client shows the state %+v, want %+v;\nits screen the same: %v, extras %v, list %v, rows %v, what it fetched %v, found %v",
+						seed, n, size, after, got.state, want.state, slices.Equal(got.screen, want.screen), slices.Equal(got.extras, want.extras), reflect.DeepEqual(got.list, want.list),
+						reflect.DeepEqual(got.rows, want.rows), reflect.DeepEqual(got.fetched, want.fetched), reflect.DeepEqual(got.found, want.found))
+				}
+				if text := <-asked; !strings.Contains(text, "1 session kept") || t.Failed() {
+					t.Fatalf("seed %d, round %d: the server answers %q", seed, n, text)
+				}
+			}
+		})
+	}
+}
+
+// A client across a hand-over is sent what it is owed and no more: one that has drawn all
+// nothing, one that has an update to acknowledge no other until it does, and one that has
+// said half its Hello is waited for
+func TestAClientThatStaysIsSentNoMoreThanItIsOwed(t *testing.T) {
+	t.Parallel()
+	s := onStage(t, "alterm", "")
+	drawn, behind := dial(t, s.socket(), true), dial(t, s.socket(), false)
+	id := drawn.attach(0, 30, 6, "sh", "-c", `printf '\033]2;a title\a'; echo here; read x; echo "$x"; read x`)
+	drawn.shows(id, "here")
+	behind.attach(id, 30, 6)
+	sent := behind.update()
+	half, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: s.socket(), Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer half.Close()
+	hello := wire.Append(nil, &wire.Hello{})
+	half.Write(hello[:7])
+	for drawn.next(200*time.Millisecond) != nil {
+	}
+	s.replaced("alterm")
+	if m := drawn.next(200 * time.Millisecond); m != nil || drawn.eof {
+		t.Errorf("a client that has drawn all is sent %#v, or let go of: %v", m, drawn.eof)
+	}
+	drawn.send(&wire.Input{Session: id, Event: terminal.Event{Type: terminal.EventPaste, Text: "more\n"}})
+	drawn.shows(id, "more")
+	if m := behind.next(200 * time.Millisecond); m != nil {
+		t.Errorf("sent %#v before it acknowledged update %d", m, sent.Seq)
+	}
+	behind.send(&wire.Ack{Session: id, Seq: sent.Seq})
+	if u := behind.update(); u.Seq != sent.Seq+1 || !strings.Contains(behind.text(id), "more") {
+		t.Errorf("update %d follows %d, and shows\n%s", u.Seq, sent.Seq, behind.text(id))
+	}
+	half.Write(append(hello[7:], wire.Append(nil, &wire.List{})...))
+	c := &client{t: t, nc: half, screens: map[uint32][]core.Cell{}, planes: map[uint32][]core.Extra{}, states: map[uint32]core.State{}}
+	if l := c.until("the sessions", func(m wire.Message) bool { _, ok := m.(*wire.Sessions); return ok }).(*wire.Sessions); len(l.List) != 1 {
+		t.Errorf("a client whose Hello came in halves is told of %+v", l.List)
+	}
+}
+
+// What chance rarely meets of a client's flow, each brought about: a first update that waits
+// behind one its client does not read, lines scrolled behind an update not acknowledged, a
+// search half way, a program ended whose client may ask for its selection yet, a session
+// killed whose program goes on, and one let go of whose end alone is owed
+func TestWhatAClientWaitsForComesAcrossAHandOver(t *testing.T) {
+	t.Parallel()
+	typed := func(id uint32, text string) *wire.Input {
+		return &wire.Input{Session: id, Event: terminal.Event{Type: terminal.EventPaste, Text: text}}
+	}
+	for _, c := range []struct {
+		name, binary string
+		run          func(t *testing.T, s *stage, a, b *client)
+	}{
+		{"a first update", "alterm", func(t *testing.T, s *stage, a, b *client) {
+			id := b.attach(0, 20, 5, "sh", "-c", "echo joined; read x")
+			b.shows(id, "joined")
+			a.send(&wire.Attach{Cols: 500, Rows: 200, Argv: []string{"sh", "-c", "read x"}})
+			first := make([]byte, 100) // of an update past what a socket holds: nothing more goes until it is read
+			if _, err := io.ReadFull(a.nc, first); err != nil {
+				t.Fatal(err)
+			}
+			a.buf = append(a.buf, first...)
+			a.send(&wire.Attach{Session: id, Cols: 20, Rows: 5})
+			for i := 0; i < 5000 && !slices.ContainsFunc(b.list(), func(s wire.Session) bool { return s.ID == id && s.Clients == 2 }); i++ {
+				time.Sleep(time.Millisecond) // until it has joined
+			}
+			s.replaced("alterm")
+			a.shows(id, "joined")
+		}},
+		{"lines scrolled", "alterm", func(t *testing.T, s *stage, a, b *client) {
+			id := a.attach(0, 20, 5, "sh", "-c", "stty -echo; seq 5; read x; seq 6 8; read x")
+			a.acks = false
+			for u := a.update(); !strings.HasSuffix(a.text(id), "4\n5"); u = a.update() {
+				a.send(&wire.Ack{Session: id, Seq: u.Seq})
+			}
+			sent := a.states[id]
+			b.attach(id, 20, 5)
+			b.send(typed(id, "\n"))
+			b.shows(id, "8")
+			s.replaced("alterm")
+			for seq := uint32(1); seq < 20 && a.states[id] == sent; seq++ { // whichever is in flight
+				a.send(&wire.Ack{Session: id, Seq: seq})
+			}
+			if a.shows(id, "8"); a.text(id) != b.text(id) {
+				t.Errorf("it shows\n%s\nand another client\n%s", a.text(id), b.text(id))
+			}
+		}},
+		{"a search", "alterm", func(t *testing.T, s *stage, a, b *client) {
+			lines := filepath.Join(s.dir, "lines") // written by the block: by the line they take emulation a minute
+			if err := os.WriteFile(lines, bytes.Repeat([]byte("\n"), 200_000), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			id := a.attach(0, 10, 5, "sh", "-c", `cat "$0"; echo end; read x; while [ ! -e "$1" ]; do echo; done`, lines, filepath.Join(s.dir, "stop"))
+			a.shows(id, "end")
+			was := a.states[id].Lines
+			a.send(typed(id, "\n")) // while its program writes a search rests between its steps
+			a.until("the program's lines", func(wire.Message) bool { return a.states[id].Lines > was+100 })
+			a.send(&wire.Search{Session: id, N: 7, Back: true, Lines: a.states[id].Lines, From: wire.Spot{Row: 5}, Text: "none"})
+			asked := time.Now()
+			s.replaced("alterm")
+			f := a.until("its answer", func(m wire.Message) bool { _, ok := m.(*wire.Found); return ok }).(*wire.Found)
+			if f.N != 7 || f.Found {
+				t.Errorf("after %v it is answered %+v", time.Since(asked), f)
+			}
+			s.put("stop")
+		}},
+		{"an end", "alterm", func(t *testing.T, s *stage, a, b *client) {
+			b.attach(0, 20, 5, "sh", "-c", "read x")
+			a.acks = false
+			id := a.attach(0, 20, 5, "sh", "-c", `read x; printf 'bye\033]52;c;aGVsbG8=\a'; exit 3`)
+			u := a.update()
+			a.send(typed(id, "\n"))
+			for a.states[id].Copies == 0 {
+				a.send(&wire.Ack{Session: id, Seq: u.Seq})
+				u = a.update()
+			}
+			for i := 0; i < 5000 && len(b.list()) > 1; i++ {
+				time.Sleep(time.Millisecond) // until its program has ended
+			}
+			s.replaced("alterm")
+			got := ""
+			a.send(&wire.Ack{Session: id, Seq: u.Seq})
+			a.until("its end", func(m wire.Message) bool {
+				switch m := m.(type) {
+				case *wire.Update:
+					if got == "" {
+						a.send(&wire.Fetch{Session: id, Kind: wire.FetchSelection, N: core.SelClipboard})
+					}
+					a.send(&wire.Ack{Session: id, Seq: m.Seq})
+				case *wire.Fetched:
+					got = m.Data
+				case *wire.Exited:
+					if m.Status != 3 || got != "hello" || strings.TrimSpace(a.text(id)) != "bye" {
+						t.Errorf("it ends %d, its selection fetched as %q, showing\n%s", m.Status, got, a.text(id))
+					}
+					return true
+				}
+				return false
+			})
+		}},
+		{"a session killed", "alterm", func(t *testing.T, s *stage, a, b *client) {
+			b.attach(0, 20, 5, "sh", "-c", "read x")
+			s.put("on")
+			on := filepath.Join(s.dir, "on") // gone with the test's directory at the latest, and the program then
+			id := a.attach(0, 20, 5, "sh", "-c", `trap "" HUP; echo here; while [ -e "$0" ]; do sleep 0.01; done; exit 4`, on)
+			a.shows(id, "here")
+			b.send(&wire.Kill{Session: id})
+			if l := b.list(); len(l) != 1 {
+				t.Fatalf("with one killed the sessions are %+v", l)
+			}
+			for hop := range 2 {
+				if said := s.replaced("alterm"); !strings.Contains(said, "1 session kept") {
+					t.Errorf("hand-over %d: %q", hop, said)
+				}
+			}
+			a.send(&wire.Resize{Session: id, Cols: 30, Rows: 5})
+			a.send(typed(id, "nobody reads it\n"))
+			if a.list(); a.text(id) != "here" {
+				t.Errorf("its client shows\n%s", a.text(id))
+			}
+			os.Remove(on)
+			if m := a.until("its end", func(m wire.Message) bool { _, ok := m.(*wire.Exited); return ok }).(*wire.Exited); m.Session != id || m.Status != 4 {
+				t.Errorf("session %d ends %d, want session %d and 4", m.Session, m.Status, id)
+			}
+		}},
+		{"an end alone", "hasty", func(t *testing.T, s *stage, a, b *client) {
+			id := a.attach(0, 20, 5, "sh", "-c", `echo here; while [ ! -e "$0" ]; do sleep 0.01; done; echo unseen; exit 6`, filepath.Join(s.dir, "stop"))
+			a.shows(id, "here")
+			a.send(&wire.Attach{Cols: 500, Rows: 200, Argv: []string{"sh", "-c", "read x"}})
+			first := make([]byte, 100) // as above: its end does not go while this is not read
+			if _, err := io.ReadFull(a.nc, first); err != nil {
+				t.Fatal(err)
+			}
+			a.buf = append(a.buf, first...)
+			s.put("stop")
+			for i := 0; i < 5000 && len(b.list()) > 1; i++ {
+				time.Sleep(time.Millisecond) // until its program has ended
+			}
+			time.Sleep(300 * time.Millisecond) // past hasty's grace
+			s.replaced("hasty")
+			m := a.until("its end", func(m wire.Message) bool { _, ok := m.(*wire.Exited); return ok }).(*wire.Exited)
+			if m.Session != id || m.Status != 6 || a.text(id) != "here" {
+				t.Errorf("session %d ends %d, want session %d and 6; it shows\n%s", m.Session, m.Status, id, a.text(id))
+			}
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			s := onStage(t, c.binary, "")
+			c.run(t, s, dial(t, s.socket(), true), dial(t, s.socket(), true))
+		})
+	}
+}
+
+// A client whose connection the new server cannot have is told why, behind what was still
+// to go to it, and holds no place in a session
+func TestAClientThatCannotBeTakenIsToldWhy(t *testing.T) {
+	k, err := newChest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer k.Close()
+	parts, err := k.save(vt.New(10, 3, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: filepath.Join(shortDir(t), "s"), Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	r, w, err := os.Pipe() // no socket: no connection is made of it, as of none with no descriptor left
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	own := func(c syscall.Conn) int {
+		fd, err := unix.Dup(descriptor(c))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return fd
+	}
+	l := &list{Socket: own(ln), Lock: own(r), Sessions: []listed{{ID: 1, Program: pty.State{Terminal: -1, Ended: true}, Core: parts}},
+		Clients: []joined{{Socket: own(w), Hello: true, Kept: wire.Append(nil, &wire.Title{Session: 1, Text: "kept"}),
+			Views: []seen{{Session: 1, Cols: 10, Rows: 3, Dirty: []uint64{7}, Typist: true}}}}}
+	w.Close()
+	s, err := rebuild(config.Default(), l, k)
+	if err == nil {
+		err = s.adopt(l)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.lock.Close()
+	defer s.ln.Close()
+	told, _ := io.ReadAll(r)
+	kind, payload, told, _ := wire.Next(told)
+	if m, err := wire.Parse(kind, payload); err != nil || !reflect.DeepEqual(m, &wire.Title{Session: 1, Text: "kept"}) {
+		t.Errorf("it is sent %#v first, %v", m, err)
+	}
+	kind, payload, told, _ = wire.Next(told)
+	if m, err := wire.Parse(kind, payload); err != nil || !strings.Contains(m.(*wire.Error).Text, "its sessions kept, and could not take this client") || len(told) > 0 {
+		t.Errorf("it is told %#v, %v, and %d bytes behind", m, err, len(told))
+	}
+	if ss := l.Sessions[0].ss; len(s.conns) != 0 || len(ss.views) != 0 || ss.typist.Load() != nil {
+		t.Errorf("%d clients are left, and %d places in its session", len(s.conns), len(ss.views))
+	}
+}
+
+// A program that ends as the server is replaced, whenever in that, is told of as ever: its
+// last words, the selection it set last, which its client asks for as alterm's does, and
+// its status
+func TestAProgramThatEndsAcrossAHandOverIsToldOfWhole(t *testing.T) {
+	t.Parallel()
+	const each, hops = 12, 8
+	s := onStage(t, "alterm", "")
+	kept := dial(t, s.socket(), true)
+	kept.attach(0, 20, 5, "sh", "-c", "read x")
+	for hop := range hops {
+		a := dial(t, s.socket(), true)
+		type end struct {
+			text   string
+			status int
+		}
+		ends, asks := map[uint32]*end{}, map[uint32]bool{}
+		a.drawn = func(u *wire.Update) {
+			if u.State.Copies == 1 && !asks[u.Session] {
+				asks[u.Session] = true
+				a.send(&wire.Fetch{Session: u.Session, Kind: wire.FetchSelection, N: core.SelClipboard})
+			}
+		}
+		answers := map[uint32]string{}
+		for i := range each {
+			text := fmt.Sprintf("last words of %d", i)
+			set := base64.StdEncoding.EncodeToString([]byte(text))
+			id := a.attach(0, 30, 4, "sh", "-c", fmt.Sprintf(`until [ -e "$0" ]; do sleep 0.01; done; sleep 0.0%d; printf '%s\033]52;c;%s\a'; exit %d`,
+				i*4/each, text, set, 10+i), filepath.Join(s.dir, fmt.Sprint("go", hop)))
+			ends[id] = &end{text, 10 + i}
+		}
+		asked := make(chan string, 1)
+		s.put(fmt.Sprint("go", hop))
+		go func() {
+			time.Sleep(time.Duration(hop*4) * time.Millisecond)
+			_, text := s.ask(s.binary)
+			asked <- text
+		}()
+		for left := each; left > 0; {
+			a.until("a message", func(m wire.Message) bool {
+				switch m := m.(type) {
+				case *wire.Fetched:
+					answers[m.Session] = m.Data
+				case *wire.Exited:
+					if e := ends[m.Session]; m.Status != e.status || a.text(m.Session) != e.text || answers[m.Session] != e.text {
+						t.Errorf("hop %d: session %d ended %d, showing %q, its selection %q; want %+v", hop, m.Session, m.Status, a.text(m.Session), answers[m.Session], *e)
+					}
+					left--
+				case *wire.Error:
+					t.Errorf("hop %d: %s", hop, m.Text)
+				}
+				return true
+			})
+		}
+		if text := <-asked; !strings.Contains(text, "kept") {
+			t.Fatalf("hop %d: the server answers %q", hop, text)
+		}
+		a.nc.Close()
+	}
+}
+
+// What many put in a chest at once is there, each whole
+func TestAChestHoldsWhatManyPutThere(t *testing.T) {
+	k, err := newChest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer k.Close()
+	var all sync.WaitGroup
+	for g := range 8 {
+		all.Go(func() {
+			for i := range 40 {
+				b := bytes.Repeat([]byte{byte(8*i + g)}, 50000+777*i)
+				at, err := k.write(b)
+				defer func() { // once all are there
+					got := make([]byte, len(b))
+					if _, rerr := k.ReadAt(got, at); err != nil || rerr != nil || !bytes.Equal(got, b) {
+						t.Errorf("what was put at %d is not there: %v, %v", at, err, rerr)
+					}
+				}()
+			}
+		})
+	}
+	all.Wait()
+}
+
+// every sets each field below v to a value of its own
+func every(v reflect.Value, n *int) {
+	switch *n++; {
+	case v.Kind() == reflect.Struct:
+		for f, field := range v.Fields() {
+			if f.IsExported() {
+				every(field, n)
+			}
+		}
+	case v.Kind() == reflect.Slice:
+		v.Set(reflect.MakeSlice(v.Type(), 2, 2))
+		every(v.Index(0), n)
+		every(v.Index(1), n)
+	case v.Kind() == reflect.Bool:
+		v.SetBool(true)
+	case v.Kind() == reflect.String:
+		v.SetString(strconv.Itoa(*n))
+	case v.CanInt():
+		v.SetInt(-int64(*n))
+	default:
+		v.SetUint(uint64(*n))
+	}
+}
+
+// Every field of a list is read as it was written, and one that is not whole, or holds what
+// would be lost, is refused. The list kept of each version is read, or refused where it is of
+// before listLeast: that a release takes none of the last one's is then a decision.
+func TestAListOfEachVersionIsReadOrRefused(t *testing.T) {
+	full := &list{}
+	every(reflect.ValueOf(full).Elem(), new(int))
+	full.Version = listVersion
+	b := full.bytes()
+	if l, err := parseList(b); err != nil || !reflect.DeepEqual(l, full) {
+		t.Errorf("a list of every field is read, %v, as\n%+v\nand was\n%+v", err, l, full)
+	}
+	for n := range b {
+		if l, err := parseList(b[:n]); err == nil {
+			t.Errorf("%d bytes of its %d are read as %+v", n, len(b), l)
+		}
+		for _, x := range []byte{1, 0x80, 0xff} {
+			altered := slices.Clone(b)
+			altered[n] ^= x
+			if l, err := parseList(altered); err == nil && !bytes.Equal(l.bytes(), altered) {
+				t.Errorf("with byte %d %#x it is read as another, %+v", n, altered[n], l)
+			}
+		}
+	}
+	if l, err := parseList(append(b, 0)); err == nil {
+		t.Errorf("a byte past its end it is read as %+v", l)
+	}
+	for version := 1; version <= listVersion; version++ {
+		name := fmt.Sprintf("testdata/list%d", version)
+		kept, err := os.ReadFile(name)
+		if err != nil && *keep && version == listVersion {
+			kept, err = b, os.WriteFile(name, b, 0o644)
+		}
+		if err != nil {
+			t.Fatalf("no list of version %d is kept: %v", version, err)
+		}
+		switch l, err := parseList(kept); {
+		case (err == nil) != (version >= listLeast):
+			t.Errorf("the list of version %d is read, %v, as %+v", version, err, l)
+		case version == listVersion && !bytes.Equal(l.bytes(), kept):
+			t.Errorf("the list of version %d is another now: a change of what is listed makes the next version", version)
+		}
+	}
+}

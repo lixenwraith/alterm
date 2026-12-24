@@ -33,6 +33,10 @@ says.
   leads it, and the program is its child, in its group: the leader leaves once
   the program has ended and the terminal holds nothing unread (`TIOCDRAIN`), with
   the program's status, and passes it the hang-up that reaches the leader alone.
+- The leader's file is found by the path the server was started from, which another
+  version may have taken since. A leader's start so names its form: a leader that does not
+  know it, and a file that is none, start no session, and the client is told so with the
+  command to give. Between versions a leader's end alone holds still.
 - One reader a session reads the terminal through Go's poller, so no thread
   waits in a read, and feeds the core 64 KiB at most under the session's lock.
   The core's answers and the clients' input queue for the program, past 1 MiB
@@ -45,6 +49,64 @@ says.
   alone, which it answers: until each is sent its `Exited`, detaches or leaves, ten
   seconds at most. A client's writer holds no session while it waits on the socket,
   so one that reads nothing keeps none longer, and one with no client goes at once.
+
+## A server replaced
+
+`alterm replace` has the server that runs become the alterm that asks, its sessions kept. It
+is the same process with another binary in it, by exec(2): its programs stay its children,
+whose status it alone is told, and the socket and its lock are never let go of, so no other
+server can take them. Its environment is the one it had, of which every later program's is
+made; the settings file is read again, by the path it was read by; and a session keeps the
+bound of history it was made with. In order:
+
+- The ask stands in the place of a client's `Hello` ([wire.md](wire.md)) and names the binary
+  by its whole path. Who reaches the socket is the user, for whom an `Attach` runs any
+  program already.
+- The binary is started beside the server as its stand-in, `alterm -server stand-in`, and
+  has to say so within 5 s. A file that is not there, is no alterm or is one of before
+  v0.21.0 is refused here, with nothing held.
+- The server holds. Each of its goroutines is inside of a gate but while it waits, and stops
+  as it would wait next: no byte is then between a terminal and its core. What programs write
+  waits in their terminals, and one that ends is reaped by whoever goes on.
+- Each core is saved ([core.md](core.md#a-saved-core)) in a file of memory that has no name
+  (`memfd_create`, on FreeBSD `shm_open2` of `SHM_ANON`) and so no reader but who is handed
+  its descriptor, and beside them a list of the sessions and the clients.
+- The stand-in makes the whole server of what was saved, but for the descriptors, and says
+  that it could, or why not.
+- A client stays where the new binary speaks its version of the messages, as the stand-in
+  said when it started. Its connection is listed as the hold left it: the bytes read and not
+  acted on; those still to go, a frame's rest first; a search, which begins again; and at
+  each session its size, the rows, the state, the title and the end it is owed, and the
+  update it is to acknowledge. A session killed or ended crosses too while a client is to be
+  told of its end. The client is told nothing of all this, and is not drawn anew.
+- Where the versions differ each client is told so and takes its leave, what it had typed
+  until then its program's. One whose connection the new server cannot have is told why.
+- The stand-in is sent every descriptor, and the server becomes the binary, where the file is
+  the one the stand-in was started from still. `alterm -server handed <n>` names the memory
+  by its descriptor, and the list there the rest: nothing is said in the environment.
+- The new server makes the sessions, and tells the stand-in, which leaves. Only then is a
+  terminal read again, and whoever asked is answered.
+
+Between versions hold the words, a saved core's form, the list, of which `testdata` keeps one
+of each version, and the leader's end. What a failure leaves:
+
+- Up to the exec, whether the new binary ends, is silent, for 5 s as it starts and for 10 s
+  and ten times what saving took as it loads, or refuses: the server, going on as it was.
+- An exec that fails: the server again, its clients gone where the versions differ, as they
+  were told by then.
+- After it, where the new server ends before it serves, or in 10 s and ten times what the
+  stand-in took to load does neither: the stand-in, which ends it and serves in its place,
+  from the same memory, terminals and connections. The programs are not its children, so it
+  sees each end and not its status, which it tells as -1. No signal tells it of an end: it
+  looks ten times a second until the last of those programs has ended, whatever replaces it
+  meanwhile, and so wakes at rest, where any other server sleeps. On Linux that is 50 wakeups
+  and 1.5 ms of CPU a second, with one session or with ten.
+- Nothing, where the stand-in is lost as well: as when a server is killed, every program is
+  hung up.
+
+As the stand-in loads, two processes hold cores. Where memory runs out then Linux ends the
+stand-in and not the server, as it asked to be the one (`oom_score_adj`); FreeBSD takes no
+word of that and ends the largest.
 
 ## Updates
 
@@ -187,6 +249,34 @@ forth to the newest line, marked         -      -    390
   instructions back for 1,694, and allocates and holds the session as before.
 - The dearest text there is, a kilobyte of marked letters over rows of the same one, costs
   34 ns a cell.
+
+The server replaced by itself, whole, `bench -measure replace` ([bench.md](bench.md)): the
+longest one of its programs waited for its terminal's answer, from the ask to the server's,
+and the memory. Medians of twelve runs on Linux, and of three on FreeBSD 15.1 in qemu, which
+emulates its processors:
+
+```
+                                     ms                    MiB
+                             a program  asked to   the server  both at    what
+                             waits      answered   before it   the peak   crosses
+Linux
+  10 of 10,000 lines at 240      162        165          523        861      18.5
+  1 of 1,000,000 at 80         1,584      1,589        1,916      3,048      84.8
+FreeBSD, emulated
+  10 of 10,000 lines at 240    3,619      3,868          488        829      18.5
+  1 of 1,000,000 at 80        41,431     41,492        1,924      3,049      84.8
+```
+
+- Of Linux's 162 ms a quarter is the saving, a third the stand-in's making of the cores, a
+  tenth the exec and the new binary's start, and the rest that one's making of them. The
+  sessions are saved, and made, side by side, and each one's own rows one after another.
+- To make a core is to fill fresh memory, which costs Linux here 0.25 s a GiB and the
+  emulated guest 7.4, where a loop of sums takes the guest 1.6 times as long.
+- A core's pool of rows is made by `make`, whose memory comes zero. `slices.Grow`, which
+  clears it once more, had the two wait 315 and 2,770 ms.
+- A server that is not replaced pays nothing. `BenchmarkFeed` and `BenchmarkUpdate` take the
+  instructions they took before within 0.3 % (callgrind); `BenchmarkThroughput` and bench's
+  workloads, keys and idle runs show no change from the build before it (p ≥ 0.08).
 
 A session's start, from an `Attach` to the update that first shows `/bin/sh`'s
 prompt, the median of four rounds of 60 with the two builds in turn: on FreeBSD

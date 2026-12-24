@@ -1,13 +1,36 @@
 package coretest
 
 import (
+	"flag"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/lixenwraith/alterm/core"
+	"github.com/lixenwraith/alterm/core/vt"
 )
+
+var keep = flag.Bool("keep", false, "keep a core saved in core.Form under testdata, where none is yet")
+
+// One core of each version of the form is kept, saved the day that was new: -keep saves
+// one of a new version, and none is ever saved again
+func TestACoreOfEachFormIsKept(t *testing.T) {
+	name := filepath.Join("testdata", fmt.Sprint("form", core.Form))
+	if _, err := os.Stat(name + ".core"); err == nil {
+		return
+	} else if !*keep {
+		t.Fatalf("%v: go test -run %s -keep saves one", err, t.Name())
+	}
+	new := func(cols, rows, history int) core.Core { return vt.New(cols, rows, history) }
+	for ext, b := range map[string][]byte{".in": []byte(wealth), ".core": join(save(t, wealthy(new, []byte(wealth)), []byte(wealth)))} {
+		if err := os.WriteFile(name+ext, b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
 
 // tmuxServer starts nothing yet: it gives a call that runs tmux's commands on a
 // server of the test's own, ended with it, and what a shell runs them by there

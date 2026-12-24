@@ -37,12 +37,16 @@ const (
 // Run is the server from its socket's making to its last session's end. Run as
 // `alterm -server`, it makes the socket, hands it to that command started again
 // in a session of its own, detached from whoever started it, and returns: the
-// copy serves. Where a server holds the socket already, it returns at once.
-func Run(cfg config.Config) error {
+// copy serves. Where a server holds the socket already, it returns at once. A
+// server that is to be another binary runs that with a role behind -server.
+func Run(cfg config.Config, role ...string) error {
 	path := config.Socket()
+	if len(role) > 0 {
+		return takeOver(cfg, path, role)
+	}
 	if ln, lock := inherited(path); ln != nil {
 		defer lock.Close()
-		return newServer(cfg, ln).serve(path)
+		return newServer(cfg, ln, lock).serve(path)
 	}
 	ln, lock, err := listen(path)
 	if errors.Is(err, errServing) {
@@ -132,16 +136,21 @@ func detach(ln *net.UnixListener, lock *os.File, settings string) error {
 		return err
 	}
 	defer null.Close()
-	argv := []string{exe, "-server"}
-	if settings != "" {
-		argv = append(argv, "-config", settings)
-	}
-	p, err := os.StartProcess(exe, argv, &os.ProcAttr{Dir: "/", Env: os.Environ(),
+	p, err := os.StartProcess(exe, command(exe, settings), &os.ProcAttr{Dir: "/", Env: os.Environ(),
 		Files: []*os.File{null, null, null, sock, lock}, Sys: &syscall.SysProcAttr{Setsid: true}})
 	if err != nil {
 		return err
 	}
 	return p.Release()
+}
+
+// command is exe run as a server that reads the settings file, in a role where it has one
+func command(exe, settings string, role ...string) []string {
+	argv := []string{exe, "-server"}
+	if settings != "" {
+		argv = append(argv, "-config", settings)
+	}
+	return append(argv, role...)
 }
 
 // server is the sessions and the clients connected
@@ -150,7 +159,11 @@ type server struct {
 	uid   int           // the user served: a peer of any other is refused
 	grace time.Duration // endGrace
 	ln    *net.UnixListener
+	lock  *os.File // the socket's directory
 	start func(argv []string, dir string, cols, rows int) (program, error)
+
+	gate      gate        // which a hand-over shuts
+	replacing atomic.Bool // one is under way
 
 	mu       sync.Mutex
 	sessions map[uint32]*session
@@ -159,8 +172,8 @@ type server struct {
 	closing  bool
 }
 
-func newServer(cfg config.Config, ln *net.UnixListener) *server {
-	return &server{cfg: cfg, uid: os.Getuid(), grace: endGrace, ln: ln, start: startProgram,
+func newServer(cfg config.Config, ln *net.UnixListener, lock *os.File) *server {
+	return &server{cfg: cfg, uid: os.Getuid(), grace: endGrace, ln: ln, lock: lock, start: startProgram,
 		sessions: make(map[uint32]*session), conns: make(map[*conn]bool)}
 }
 
@@ -168,14 +181,19 @@ func newServer(cfg config.Config, ln *net.UnixListener) *server {
 func (s *server) serve(path string) error {
 	defer os.Remove(path)
 	time.AfterFunc(startGrace, s.idle)
+	s.gate.enter()
+	defer s.gate.leave()
 	for {
 		nc, err := s.ln.AcceptUnix()
 		switch {
 		case errors.Is(err, net.ErrClosed):
 			return nil
+		case errors.Is(err, os.ErrDeadlineExceeded): // held
+			s.gate.pass()
 		case err != nil: // out of descriptors, say: the sessions go on
 			time.Sleep(10 * time.Millisecond)
 		default:
+			s.gate.join()
 			go s.serveConn(nc)
 		}
 	}
@@ -217,6 +235,7 @@ type conn struct {
 	s    *server
 	nc   *net.UnixConn
 	wmu  sync.Mutex    // one frame on the socket at a time
+	kept []byte        // what a hold kept from going, a frame's rest first; under wmu
 	kick chan struct{} // something may be owed
 	done chan struct{} // the connection ended
 
@@ -229,9 +248,12 @@ type conn struct {
 	fed       uint64                      // how often the session had been fed then,
 	busy      bool                        // and whether since the step before
 
-	// The reader's: the frames read and the most of them held at once, an
-	// answer, an event encoded, history's rows and their extras, a fetch's bytes
+	// The reader's: whether a Hello came, the frames read, where the next of them
+	// lies and the most of them held at once, an answer, an event encoded, history's
+	// rows and their extras, a fetch's bytes
+	hello  bool
 	buf    []byte
+	at     int
 	most   int
 	ans    []byte
 	enc    []byte
@@ -244,29 +266,41 @@ type conn struct {
 }
 
 // serveConn serves a client until it leaves, and returns its connection, nil
-// for a peer refused
+// for a peer refused. Its caller joined the gate for it.
 func (s *server) serveConn(nc *net.UnixConn) *conn {
 	if uid, err := peerUID(nc); err != nil || uid != s.uid {
 		nc.Close()
+		s.gate.leave()
 		return nil
 	}
-	c := &conn{s: s, nc: nc, kick: make(chan struct{}, 1), done: make(chan struct{}), views: make(map[uint32]*view)}
+	c := s.newConn(nc)
 	s.mu.Lock()
 	if s.closing {
 		s.mu.Unlock()
 		nc.Close()
+		s.gate.leave()
 		return nil
 	}
 	s.conns[c] = true
 	s.mu.Unlock()
+	s.attend(c, c.read)
+	return c
+}
+
+func (s *server) newConn(nc *net.UnixConn) *conn {
+	return &conn{s: s, nc: nc, kick: make(chan struct{}, 1), done: make(chan struct{}), views: make(map[uint32]*view)}
+}
+
+// attend serves c, one of s's, by read, which returns as the client leaves
+func (s *server) attend(c *conn, read func()) {
+	defer s.gate.leave()
 	go c.write()
-	c.read()
+	read()
 	c.close()
 	s.mu.Lock()
 	delete(s.conns, c)
 	s.mu.Unlock()
 	s.idle()
-	return c
 }
 
 // wake tells the writer something may be owed
@@ -328,10 +362,26 @@ func (c *conn) send(m wire.Message) {
 	c.wmu.Lock()
 	defer c.wmu.Unlock()
 	c.ans = wire.Append(c.ans[:0], m)
-	c.nc.Write(c.ans)
+	c.put(c.ans)
 	if cap(c.ans) > readSize {
 		c.ans = nil
 	}
+}
+
+// put writes whole frames to the client, behind what a hold kept of those before, and
+// keeps what one keeps of them; under wmu
+func (c *conn) put(b []byte) error {
+	if len(c.kept) > 0 {
+		b, c.kept = append(c.kept, b...), nil
+	}
+	if len(b) == 0 {
+		return nil
+	}
+	n, err := c.nc.Write(b)
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		c.kept, err = slices.Clone(b[n:]), nil
+	}
+	return err
 }
 
 func (c *conn) refuse(format string, id uint32) {
@@ -339,31 +389,44 @@ func (c *conn) refuse(format string, id uint32) {
 }
 
 // read reads the client's frames, a Hello first, and acts on each until the
-// client leaves or sends what wire refuses. It holds no more than a frame of
-// the client's bytes: its buffer grows toward a frame only as the frame arrives.
+// client leaves or sends what wire refuses
 func (c *conn) read() {
 	c.send(&wire.Hello{})
-	c.buf = make([]byte, 0, readSize)
-	hello, at := false, 0
+	c.serve()
+}
+
+// serve is read past the server's own Hello
+func (c *conn) serve() {
 	for {
-		kind, payload, rest, err := wire.Next(c.buf[at:])
-		switch {
-		case err != nil:
-			return
-		case kind != 0:
-			if !c.handle(kind, payload, &hello) {
-				return
-			}
-			at = len(c.buf) - len(rest)
+		if c.s.gate.shut.Load() {
+			c.s.gate.pass()
+		}
+		kind, payload, err := c.frame()
+		if errors.Is(err, os.ErrDeadlineExceeded) { // held
 			continue
+		}
+		if err != nil || !c.handle(kind, payload) {
+			return
+		}
+	}
+}
+
+// frame is the client's next frame, valid until the next call. It holds no more than a
+// frame of the client's bytes: its buffer grows toward one only as that arrives.
+func (c *conn) frame() (wire.Type, []byte, error) {
+	for {
+		kind, payload, rest, err := wire.Next(c.buf[c.at:])
+		if err != nil || kind != 0 {
+			c.at = len(c.buf) - len(rest)
+			return kind, payload, err
 		}
 		// What is left is a frame begun: it moves to the front, into a buffer of
 		// the usual size once the one a long frame needed is let go
-		left := c.buf[at:]
-		if cap(c.buf) > readSize && len(left) < readSize {
+		left := c.buf[c.at:]
+		if cap(c.buf) != readSize && len(left) < readSize {
 			c.buf = make([]byte, 0, readSize)
 		}
-		c.buf, at = c.buf[:copy(c.buf[:cap(c.buf)], left)], 0
+		c.buf, c.at = c.buf[:copy(c.buf[:cap(c.buf)], left)], 0
 		if len(c.buf) == cap(c.buf) {
 			need := 4 + int(binary.LittleEndian.Uint32(c.buf)) // Next checked it is a frame's
 			grown := make([]byte, len(c.buf), min(need, 2*cap(c.buf)))
@@ -373,21 +436,26 @@ func (c *conn) read() {
 		n, err := c.nc.Read(c.buf[len(c.buf):cap(c.buf)])
 		c.buf = c.buf[:len(c.buf)+n]
 		if err != nil {
-			return
+			return 0, nil, err
 		}
 	}
 }
 
 // handle acts on one message, and reports whether the connection goes on: a
-// message only a server sends, or none before a Hello, ends it
-func (c *conn) handle(kind wire.Type, payload []byte, hello *bool) bool {
+// message only a server sends, or none before a Hello, ends it, and so does the
+// ask to become another binary, which stands in a Hello's place
+func (c *conn) handle(kind wire.Type, payload []byte) bool {
+	if kind == wire.TypeReplace && !c.hello {
+		c.replace(payload)
+		return false
+	}
 	m, err := wire.Parse(kind, payload)
 	if err != nil {
 		return false
 	}
-	if !*hello {
-		_, *hello = m.(*wire.Hello)
-		return *hello
+	if !c.hello {
+		_, c.hello = m.(*wire.Hello)
+		return c.hello
 	}
 	switch m := m.(type) {
 	case *wire.Attach:
@@ -518,22 +586,25 @@ func (c *conn) write() {
 		case <-c.done:
 			return
 		}
+		c.s.gate.enter()
 		c.mu.Lock()
 		ids = ids[:0]
 		for id := range c.views {
 			ids = append(ids, id)
 		}
 		c.mu.Unlock()
-		for _, id := range ids {
-			if c.owed(id); len(c.out) == 0 {
-				continue
+		c.wmu.Lock()
+		err := c.put(nil) // what a hold kept
+		c.wmu.Unlock()
+		for i := 0; i < len(ids) && err == nil; i++ {
+			if c.owed(ids[i]); len(c.out) > 0 {
+				c.wmu.Lock()
+				err = c.put(c.out)
+				c.wmu.Unlock()
 			}
-			c.wmu.Lock()
-			_, err := c.nc.Write(c.out)
-			c.wmu.Unlock()
-			if err != nil {
-				return
-			}
+		}
+		if c.s.gate.leave(); err != nil {
+			return
 		}
 	}
 }

@@ -315,9 +315,11 @@ func (c *client) run(r *reader) error {
 	}
 }
 
-// gone words why the server's connection ended
+// gone words why the server's connection ended, in the server's own words where it said
 func gone(err error) error {
 	switch {
+	case errors.As(err, new(told)):
+		return err
 	case errors.Is(err, io.EOF):
 		return errors.New("the server went away")
 	case errors.Is(err, wire.ErrFrame), errors.Is(err, wire.ErrPayload), errors.Is(err, wire.ErrPeer):

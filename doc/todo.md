@@ -148,15 +148,6 @@ pipe, and a gui build linked with a console. Closes with a session on ConPTY,
 the server on a named pipe of the user's own, and `make gui` linked
 `-H=windowsgui`, taking its parent's console where it has one.
 
-## A server is replaced only by ending its sessions
-
-- Priority: P3
-- Affected files: `server/`
-
-A new version of the server starts with no session of the old one's. Closes
-with the old server handing its pseudo-terminals and each core's screen to the
-new one over the socket.
-
 ## A core in another language
 
 - Priority: P3

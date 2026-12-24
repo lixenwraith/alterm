@@ -88,14 +88,20 @@ func startAlone(r *run) (err error) {
 // startAlterm starts the server, which detaches, and the client nested on the
 // screen, which starts a session of the program
 func startAlterm(r *run) error {
+	err := startServer(r, r.pin(roleServer, self(), "-server"))
+	if err != nil {
+		return err
+	}
+	r.scr, err = newScreen(r.pin(roleClient, append([]string{self(), "client"}, r.prog()...)...), r.dir, r.cols, r.rows)
+	return err
+}
+
+func startServer(r *run, argv []string) error {
 	os.Setenv("XDG_RUNTIME_DIR", r.dir)
-	argv := r.pin(roleServer, self(), "-server")
 	if out, err := exec.Command(argv[0], argv[1:]...).CombinedOutput(); err != nil {
 		return fmt.Errorf("the server: %v: %s", err, out)
 	}
-	var err error
-	r.scr, err = newScreen(r.pin(roleClient, append([]string{self(), "client"}, r.prog()...)...), r.dir, r.cols, r.rows)
-	return err
+	return nil
 }
 
 // tmuxConf is tmux's settings for the run: alterm's history, and the RGB an
@@ -132,15 +138,20 @@ func (r *run) settle(row row) error {
 	if !r.scr.quiet(300*time.Millisecond, func() bool { return r.announced(row) }) {
 		return errors.New("the row never settled")
 	}
-	for role := range roles {
-		r.pids[role], _ = r.announcement(roleNames[role])
-	}
+	r.meet()
 	_, r.bytes = r.announcement("program")
 	if row.name == "tmux" {
 		r.pids[roleServer] = r.tmuxPid("display", "-p", "#{pid}")
 		r.pids[roleClient] = r.tmuxPid("list-clients", "-F", "#{client_pid}")
 	}
 	return nil
+}
+
+// meet reads the pid of each of the row's processes that announced itself
+func (r *run) meet() {
+	for role := range roles {
+		r.pids[role], _ = r.announcement(roleNames[role])
+	}
 }
 
 // announced is whether every process of the row that announces itself has

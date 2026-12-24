@@ -65,6 +65,14 @@ func usageOf(pid int) (usage, error) {
 	return u, nil
 }
 
+// resident is the memory a process holds, in bytes: its statm's second figure, in pages
+func resident(pid int) int {
+	var all, held int
+	data, _ := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "statm"))
+	fmt.Sscan(string(data), &all, &held)
+	return held * os.Getpagesize()
+}
+
 // machine is the processor's name and its count of cores
 func machine() string {
 	data, _ := os.ReadFile("/proc/cpuinfo")

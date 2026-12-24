@@ -12,7 +12,7 @@ window. The CPU draws; a GPU is used only where one is there already.
 
 ## Status
 
-v0.20.0 is a terminal emulator end to end, its shells behind the server and its
+v0.21.0 is a terminal emulator end to end, its shells behind the server and its
 client nested in a terminal or in the window:
 
 - `core`: the boundary an emulator core is driven through, flat enough for a
@@ -26,8 +26,9 @@ client nested in a terminal or in the window:
   poller.
 - `server`: the sessions, on a socket in a directory the user's alone, each
   client sent one update in flight and each program its input as its modes ask,
-  and a session's lines searched for a client; `alterm -server` detaches it and it
-  ends with its last session ([doc/server.md](doc/server.md)).
+  and a session's lines searched for a client; `alterm -server` detaches it, it ends
+  with its last session, and a newer one takes its place and its sessions
+  ([doc/server.md](doc/server.md)).
 - `client`, `view`, `config`: a client that reaches or starts the server and
   shows its sessions as tabs, nested or in the window, scrolled back through
   history, searched, and selected by the pointer or by keys, its keys bound by one
@@ -112,6 +113,7 @@ alterm attach <id>     show session id
 alterm new [command]   show a new session running command, the shell with none
 alterm ls              list the sessions
 alterm kill <id>       end session id
+alterm replace         put this alterm in the running server's place, its sessions kept
 ```
 
 Each session shown is a tab on the strip at the foot: its number and the title
@@ -141,6 +143,14 @@ session alone. The commands, after the prefix, `ctrl_b`:
 - `=` and `-` the window's text a size larger and smaller, `0` the size it opened
   at, and `f` full screen and back
 - the prefix again sends it to the program; any other key drops it
+
+The server goes on as the alterm it was started as, whatever is installed since, until
+its last session ends. `alterm replace` puts the alterm it is given to in its place: a
+program in a session sees a pause and nothing else, and so does a client. Only where the
+two speak other versions of the messages do the clients end, and `alterm` shows the
+sessions again. A server of before v0.21.0 hands nothing on. A client that finds the
+server speaks an older version than its own says so and does no more, as the clients of
+that one would end with it.
 
 The prefix's name shows at the strip's end while it waits for a command's key.
 Scrolled back, the strip shows the lines back of those held, the view holds its

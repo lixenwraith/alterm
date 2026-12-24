@@ -23,12 +23,24 @@ import (
 
 // PTY is a program on a pseudo-terminal, seen from the side its parent holds
 type PTY struct {
-	master *os.File        // non-blocking, so a read waits in Go's poller and holds no thread
-	conn   syscall.RawConn // master's: File.Fd would make it blocking
-	pid    int
-	ended  chan struct{} // closed once the program has ended
-	status int
-	left   int // what may still be read once the program ended
+	master  *os.File        // non-blocking, so a read waits in Go's poller and holds no thread
+	conn    syscall.RawConn // master's: File.Fd would make it blocking
+	pid     int
+	foreign bool          // it is another process's child
+	ended   chan struct{} // closed once the program has ended
+	status  int
+	left    int // what may still be read once the program ended
+}
+
+// ErrHeld is what a read or a write returns that Hold kept from waiting
+var ErrHeld = errors.New("pty: the program is held")
+
+// State is what a process takes over a program by that another ran: its terminal, a
+// descriptor of the process that asks or -1 once closed, its process, or its status where
+// it has ended, and whether it is no child of the process that takes it over
+type State struct {
+	Terminal, Pid, Status int
+	Ended, Foreign        bool
 }
 
 // drainMax bounds what is read after a program's end: what its terminal still
@@ -89,11 +101,13 @@ func (p *PTY) run(exe string, args []string, attr *os.ProcAttr) error {
 func (p *PTY) Read(b []byte) (int, error) {
 	n, err := p.master.Read(b)
 	switch {
+	case errors.Is(err, os.ErrDeadlineExceeded) && !p.over():
+		err = ErrHeld
 	case errors.Is(err, os.ErrDeadlineExceeded):
 		// The program ended and another holds the terminal: what is there is
 		// read without waiting, up to drainMax
 		var rerr error
-		if err = p.conn.Control(func(fd uintptr) { n, rerr = unix.Read(int(fd), b[:min(len(b), p.left)]) }); err != nil {
+		if err = p.control(func(fd uintptr) { n, rerr = unix.Read(int(fd), b[:min(len(b), p.left)]) }); err != nil {
 			return 0, err
 		}
 		if n <= 0 || rerr != nil {
@@ -107,13 +121,93 @@ func (p *PTY) Read(b []byte) (int, error) {
 }
 
 // Write sends the program b as typed, waiting in the poller while its input is full
-func (p *PTY) Write(b []byte) (int, error) { return p.master.Write(b) }
+func (p *PTY) Write(b []byte) (int, error) {
+	n, err := p.master.Write(b)
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		err = ErrHeld
+	}
+	return n, err
+}
+
+// past is a deadline gone by: what would wait returns at once
+var past = time.Unix(1, 0)
+
+// Hold has every read and write that waits, or would, return ErrHeld until Release: what
+// the program writes meanwhile stays in its terminal
+func (p *PTY) Hold() { p.master.SetDeadline(past) }
+
+func (p *PTY) Release() {
+	if p.master.SetDeadline(time.Time{}); p.over() {
+		p.master.SetReadDeadline(past) // as reap set it
+	}
+}
+
+// over is whether the program has ended
+func (p *PTY) over() bool {
+	select {
+	case <-p.ended:
+		return true
+	default:
+		return false
+	}
+}
+
+// control has f act on the terminal, unless that is closed
+func (p *PTY) control(f func(fd uintptr)) error {
+	if p.conn == nil {
+		return os.ErrClosed
+	}
+	return p.conn.Control(f)
+}
+
+// State is p's, for Adopt in the process this one is about to be, or in another that holds
+// the terminal too
+func (p *PTY) State() State {
+	st := State{Terminal: -1, Pid: p.pid, Foreign: p.foreign}
+	p.control(func(fd uintptr) { st.Terminal = int(fd) })
+	if p.over() {
+		st.Ended, st.Status = true, p.status
+	}
+	return st
+}
+
+// Adopt is the program st tells of, run by this process before it was another binary, or
+// by another process. One whose terminal is closed is waited for alone: nothing is read of
+// it, and a write to it fails.
+func Adopt(st State) (*PTY, error) {
+	p := &PTY{pid: st.Pid, foreign: st.Foreign, status: st.Status, ended: make(chan struct{}), left: drainMax}
+	if st.Terminal >= 0 {
+		p.master = os.NewFile(uintptr(st.Terminal), "/dev/ptmx")
+		err := p.master.SetDeadline(time.Time{}) // nothing but what a read may wait on takes one
+		if err == nil {
+			p.conn, err = p.master.SyscallConn()
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	watch()
+	if st.Ended {
+		close(p.ended)
+		p.master.SetReadDeadline(past)
+		return p, nil
+	}
+	reaper.Lock()
+	reaper.ptys[p.pid] = p
+	if p.foreign && !reaper.polls {
+		reaper.polls = true
+		go poll()
+	}
+	reaper.Unlock()
+	reap() // it may have ended while no one waited for it
+	return p, nil
+}
 
 // Resize sets the terminal's size, which sends its foreground programs SIGWINCH
 func (p *PTY) Resize(cols, rows int) error {
 	ws := unix.Winsize{Col: uint16(min(max(cols, 1), 1<<16-1)), Row: uint16(min(max(rows, 1), 1<<16-1))}
 	var err error
-	if cerr := p.conn.Control(func(fd uintptr) { err = unix.IoctlSetWinsize(int(fd), unix.TIOCSWINSZ, &ws) }); cerr != nil {
+	if cerr := p.control(func(fd uintptr) { err = unix.IoctlSetWinsize(int(fd), unix.TIOCSWINSZ, &ws) }); cerr != nil {
 		return cerr
 	}
 	return err
@@ -140,9 +234,11 @@ func shellStatus(ws unix.WaitStatus) int {
 // for each, and no child of anyone else is taken
 var reaper struct {
 	sync.Mutex
-	ptys map[int]*PTY
-	once sync.Once
-	drop chan os.Signal
+	ptys    map[int]*PTY
+	once    sync.Once
+	drop    chan os.Signal
+	ignored []os.Signal // those dropped that this process was started ignoring
+	polls   bool        // poll runs
 }
 
 // The signals a program on a terminal takes at their default. An ignored one
@@ -169,7 +265,49 @@ func watch() {
 	for _, sig := range defaulted {
 		if signal.Ignored(sig) {
 			signal.Notify(reaper.drop, sig)
+			reaper.ignored = append(reaper.ignored, sig)
 		}
+	}
+}
+
+// Running is the processes started that have not ended, those whose terminal is closed
+// among them, asked while Still holds
+func Running() (pids []int) {
+	for pid := range reaper.ptys {
+		pids = append(pids, pid)
+	}
+	return pids
+}
+
+// Still has no program reaped until resume is called, for a process about to be another
+// binary: whichever of the two goes on reaps those that end. A signal this process was
+// started ignoring is ignored again, for the other to be started so.
+func Still() (resume func()) {
+	reaper.Lock()
+	if len(reaper.ignored) > 0 { // Ignore takes none for all
+		signal.Ignore(reaper.ignored...)
+	}
+	return func() {
+		if len(reaper.ignored) > 0 {
+			signal.Notify(reaper.drop, reaper.ignored...)
+		}
+		reaper.Unlock()
+	}
+}
+
+// poll looks for the end of programs that are another's children, of which no signal
+// tells, while there are any
+func poll() {
+	for polls := true; polls; {
+		time.Sleep(100 * time.Millisecond)
+		reap()
+		reaper.Lock()
+		polls = false
+		for _, p := range reaper.ptys {
+			polls = polls || p.foreign
+		}
+		reaper.polls = polls
+		reaper.Unlock()
 	}
 }
 
@@ -182,13 +320,15 @@ func reap() {
 		for errors.Is(err, unix.EINTR) {
 			got, err = unix.Wait4(pid, &ws, unix.WNOHANG, nil)
 		}
-		if got != pid && err == nil {
+		if got != pid && err == nil || p.foreign && unix.Kill(pid, 0) != unix.ESRCH {
 			continue
 		}
 		delete(reaper.ptys, pid)
-		p.status = shellStatus(ws)
+		if p.status = shellStatus(ws); p.foreign {
+			p.status = -1 // its parent's to know
+		}
 		close(p.ended)
-		p.master.SetReadDeadline(time.Unix(1, 0)) // a read waiting on a terminal another holds returns
+		p.master.SetReadDeadline(past) // a read waiting on a terminal another holds returns
 	}
 }
 

@@ -55,6 +55,13 @@ var verbs = [...]verb{
 	{"kill", "<id>", "end session id", session, func(cfg config.Config, ask client.Ask) error {
 		return client.Kill(cfg, ask.Session)
 	}},
+	{"replace", "", "put this alterm in the running server's place, its sessions kept", none, func(cfg config.Config, _ client.Ask) error {
+		said, err := client.Replace(cfg)
+		if err == nil {
+			fmt.Println(said)
+		}
+		return err
+	}},
 }
 
 func main() {
@@ -64,14 +71,16 @@ func main() {
 	file := flag.String("config", "", "read the settings from `file`, not "+config.Path())
 	flag.Usage = usage
 	flag.Parse()
-	v, ask, err := parse(flag.Args())
+	args := flag.Args()
+	if *serve {
+		args = nil // the server's own, where another starts it
+	}
+	v, ask, err := parse(args)
 	switch {
 	case err != nil:
 		fmt.Fprintln(os.Stderr, "alterm:", err)
 		usage()
 		os.Exit(2)
-	case *serve && flag.NArg() > 0:
-		fail(errors.New("-server takes no command"))
 	case *window && *nested:
 		fail(errors.New("-window and -nested are one or the other"))
 	}
@@ -82,7 +91,7 @@ func main() {
 	run := v.run
 	switch {
 	case *serve:
-		run = func(cfg config.Config, _ client.Ask) error { return server.Run(cfg) }
+		run = func(cfg config.Config, _ client.Ask) error { return server.Run(cfg, flag.Args()...) }
 	case *window:
 		cfg.Frontend = config.FrontendWindow
 	case *nested:

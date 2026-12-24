@@ -1,0 +1,1061 @@
+//go:build linux || freebsd
+
+package server
+
+import (
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"net"
+	"os"
+	"path/filepath"
+	"runtime/debug"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"syscall"
+	"time"
+	"unsafe"
+
+	"github.com/lixenwraith/alterm/config"
+	"github.com/lixenwraith/alterm/core"
+	"github.com/lixenwraith/alterm/core/vt"
+	"github.com/lixenwraith/alterm/pty"
+	"github.com/lixenwraith/alterm/wire"
+	"golang.org/x/sys/unix"
+)
+
+// How long a hand-over waits: for the stand-in to say that it is one, for everything the
+// server does to stop, for a client to end once told why, and for either of the new server
+// and its stand-in to answer the other. What goes with the cores' size is waited for as
+// long as that and ten times what it took before.
+const (
+	hereWait  = 5 * time.Second
+	holdWait  = 5 * time.Second
+	leaveWait = time.Second
+	loadWait  = 10 * time.Second
+)
+
+// The roles a binary is run in behind -server, by the server it is to replace: beside it,
+// and in its place with the descriptor of what it handed on
+const (
+	roleStandIn = "stand-in"
+	roleHanded  = "handed"
+)
+
+// The descriptors a stand-in is started with
+const (
+	standInLine  = 3 // the socket to the server
+	standInChest = 4 // the memory file
+)
+
+// gate is what each of a server's goroutines is inside of but while it waits for another
+// or for a descriptor with no hold: shut, all that a hand-over carries stands still
+type gate struct {
+	mu     sync.Mutex
+	inside int
+	shut   atomic.Bool
+	moved  chan struct{} // closed, and another made, as inside or shut moves
+}
+
+// wait waits until holds, under the lock, or until passed, and reports which
+func (g *gate) wait(holds func() bool, passed <-chan time.Time) bool {
+	for !holds() {
+		if g.moved == nil {
+			g.moved = make(chan struct{})
+		}
+		moved := g.moved
+		g.mu.Unlock()
+		select {
+		case <-moved:
+		case <-passed:
+			g.mu.Lock()
+			return holds()
+		}
+		g.mu.Lock()
+	}
+	return true
+}
+
+func (g *gate) move() {
+	if g.moved != nil {
+		close(g.moved)
+		g.moved = nil
+	}
+}
+
+// enter waits until the gate is open; join is for another goroutine, by one inside
+func (g *gate) enter() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.wait(func() bool { return !g.shut.Load() }, nil)
+	g.inside++
+}
+
+func (g *gate) join() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.inside++
+}
+
+func (g *gate) leave() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.inside--; g.inside == 0 {
+		g.move()
+	}
+}
+
+// pass is for one whose wait a hold cut short
+func (g *gate) pass() {
+	g.leave()
+	g.enter()
+}
+
+// set shuts the gate or opens it, and empty waits until no one is inside, or for d
+func (g *gate) set(shut bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.shut.Store(shut)
+	g.move()
+}
+
+func (g *gate) empty(d time.Duration) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.wait(func() bool { return g.inside == 0 }, time.After(d))
+}
+
+// hold stops everything the server does where it waits next, and reports whether all did:
+// what a program writes stays in its terminal, and what a client sends in its socket. From
+// then on, or at once where something did not stop, release has it go on.
+func (s *server) hold() bool {
+	s.gate.set(true)
+	s.cut(true)
+	return s.gate.empty(holdWait)
+}
+
+func (s *server) release() {
+	s.cut(false)
+	s.gate.set(false)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for c := range s.conns {
+		c.wake() // what the hold kept from going
+	}
+	for _, ss := range s.sessions {
+		ss.queue(nil)
+	}
+}
+
+// cut has every wait for a descriptor end at once, or last again
+func (s *server) cut(short bool) {
+	var deadline time.Time
+	if short {
+		deadline = time.Unix(1, 0)
+	}
+	s.ln.SetDeadline(deadline)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for c := range s.conns {
+		c.nc.SetDeadline(deadline)
+	}
+	for _, ss := range s.sessions {
+		if short {
+			ss.prog.Hold()
+		} else {
+			ss.prog.Release()
+		}
+	}
+}
+
+// listVersion is the version of list, which another version of the server reads, and
+// listLeast the oldest this one does
+const listVersion, listLeast = 1, 1
+
+// list is what a server hands on beside its cores: every descriptor by its number in the
+// server that wrote it, -1 for none
+type list struct {
+	Version  int
+	Held     int64  // when the hold began, by the clock both read
+	Last     uint32 // the last session's number
+	Socket   int
+	Lock     int
+	Asker    int // the client that asked, to be answered
+	StandIn  int // the socket to the stand-in, and its process
+	Pid      int
+	Rest     []int // programs hung up that go on yet, to be reaped
+	Sessions []listed
+	Clients  []joined
+}
+
+// listed is a session of a list: one the server has, or, its terminal closed, one killed or
+// ended whose clients are still to be told of its end
+type listed struct {
+	ID      uint32
+	Program pty.State
+	Input   []byte   // what the program has not taken yet
+	Core    []int64  // where each part of its core lies in the chest
+	ss      *session // in the server that saved it, or was made of the list
+}
+
+// joined is a client of a list that stays, its connection as it was left: what it sent
+// that was not acted on yet, what is still to go to it, a frame's rest first, and the
+// search it asked for, of no text where it did not, which begins again
+type joined struct {
+	Socket     int
+	Hello      bool
+	Read, Kept []byte
+	Search     wire.Search
+	Views      []seen
+	c          *conn // in the server made of the list
+}
+
+// seen is a client's place in a session, as view has it, or, Over, the end alone it is
+// still to be told of one let go of
+type seen struct {
+	Session    uint32
+	Over       bool
+	Status     int
+	Cols, Rows int
+	First      []byte
+	Dirty      []uint64
+	Scrolled   int
+	Seq        uint32
+	Waiting    bool
+	State      core.State
+	Titles     uint32
+	Asks       int
+	Typist     bool
+}
+
+// pack is a list as it is written, or read, by the same steps: a number, or a flag, in eight
+// bytes, and what there may be several of behind its count
+type pack struct {
+	b    []byte
+	read bool
+	bad  bool // what is read ends early, or holds a number its field does not
+}
+
+func num[T ~int | ~int32 | ~int64 | ~uint8 | ~uint32 | ~uint64](p *pack, fields ...*T) {
+	for _, f := range fields {
+		if !p.read {
+			p.b = binary.LittleEndian.AppendUint64(p.b, uint64(*f))
+		} else if p.bad = p.bad || len(p.b) < 8; !p.bad {
+			n := binary.LittleEndian.Uint64(p.b)
+			*f, p.b = T(n), p.b[8:]
+			p.bad = uint64(*f) != n
+		}
+	}
+}
+
+func (p *pack) flag(fields ...*bool) {
+	for _, f := range fields {
+		n := 0
+		if *f {
+			n = 1
+		}
+		num(p, &n)
+		*f, p.bad = n == 1, p.bad || n&^1 != 0
+	}
+}
+
+func (p *pack) bytes(f *[]byte) {
+	n := len(*f)
+	if num(p, &n); !p.read {
+		p.b = append(p.b, *f...)
+	} else if p.bad = p.bad || uint(n) > uint(len(p.b)); !p.bad && n > 0 {
+		*f, p.b = slices.Clone(p.b[:n]), p.b[n:]
+	}
+}
+
+func several[T any](p *pack, fields *[]T, walk func(*T)) {
+	n := len(*fields)
+	if num(p, &n); p.read {
+		if p.bad = p.bad || uint(n) > uint(len(p.b))/8; !p.bad && n > 0 { // each a number at least
+			*fields = make([]T, n)
+		}
+	}
+	for i := range *fields {
+		walk(&(*fields)[i])
+	}
+}
+
+// walk writes or reads all of l but its version, which is ahead. Other fields, or another
+// order, are another listVersion: a list of one before is read here by the fields that had.
+func (l *list) walk(p *pack) {
+	num(p, &l.Held)
+	num(p, &l.Last)
+	num(p, &l.Socket, &l.Lock, &l.Asker, &l.StandIn, &l.Pid)
+	several(p, &l.Rest, func(pid *int) { num(p, pid) })
+	several(p, &l.Sessions, func(is *listed) {
+		num(p, &is.ID)
+		num(p, &is.Program.Terminal, &is.Program.Pid, &is.Program.Status)
+		p.flag(&is.Program.Ended, &is.Program.Foreign)
+		p.bytes(&is.Input)
+		several(p, &is.Core, func(at *int64) { num(p, at) })
+	})
+	several(p, &l.Clients, func(j *joined) {
+		num(p, &j.Socket)
+		p.flag(&j.Hello)
+		p.bytes(&j.Read)
+		p.bytes(&j.Kept)
+		q, text := &j.Search, []byte(j.Search.Text)
+		num(p, &q.Session, &q.N)
+		p.flag(&q.Back)
+		num(p, &q.Lines)
+		num(p, &q.From.Row, &q.From.X)
+		p.bytes(&text)
+		q.Text = string(text)
+		several(p, &j.Views, func(v *seen) {
+			num(p, &v.Session, &v.Seq, &v.Titles)
+			num(p, &v.Status, &v.Cols, &v.Rows, &v.Scrolled, &v.Asks)
+			p.flag(&v.Over, &v.Waiting, &v.Typist)
+			p.bytes(&v.First)
+			several(p, &v.Dirty, func(w *uint64) { num(p, w) })
+			st := &v.State
+			num(p, &st.Cols, &st.Rows, &st.CursorX, &st.CursorY, &st.History)
+			num(p, &st.Modes)
+			num(p, &st.Lines)
+			num(p, &st.Titles, &st.Bells, &st.Colors, &st.Copies, &st.Clusters)
+			num(p, &st.Keys, &st.Cursor)
+		})
+	})
+}
+
+// descriptors are those a list names, in the order the stand-in is sent them
+func (l *list) descriptors() []*int {
+	all := []*int{&l.Socket, &l.Lock, &l.Asker}
+	for i := range l.Sessions {
+		all = append(all, &l.Sessions[i].Program.Terminal)
+	}
+	for i := range l.Clients {
+		all = append(all, &l.Clients[i].Socket)
+	}
+	return slices.DeleteFunc(all, func(fd *int) bool { return *fd < 0 })
+}
+
+// chest is the memory file that carries the cores and the list: it has no name, and is
+// read by who holds its descriptor alone. Its first 16 bytes are where the list lies and
+// its length; a core's parts lie each behind its length in four.
+type chest struct {
+	*os.File
+	mu  sync.Mutex
+	end int64
+}
+
+const chestHead = 16
+
+func newChest() (*chest, error) {
+	f, err := memory()
+	if err != nil {
+		return nil, fmt.Errorf("memory for the sessions: %w", err)
+	}
+	return &chest{File: f, end: chestHead}, nil
+}
+
+// write puts b at the chest's end, and returns where that was: one after another, as
+// FreeBSD's memory loses writes where two make it longer at once
+func (k *chest) write(b []byte) (int64, error) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	at := k.end
+	k.end += int64(len(b))
+	_, err := k.WriteAt(b, at)
+	return at, err
+}
+
+// save puts a core's parts in the chest
+func (k *chest) save(c core.Core) (parts []int64, err error) {
+	buf := make([]byte, 4, 1<<20)
+	for {
+		if buf = c.Save(buf[:4], len(parts)); len(buf) == 4 {
+			return parts, nil
+		}
+		binary.LittleEndian.PutUint32(buf, uint32(len(buf)-4))
+		at, err := k.write(buf)
+		if err != nil {
+			return nil, err
+		}
+		parts = append(parts, at)
+	}
+}
+
+// errForm is a core saved that this alterm does not take
+var errForm = errors.New("its screen is saved in a form this alterm does not take")
+
+// load makes a core of the parts that lie at parts
+func (k *chest) load(parts []int64) (core.Core, error) {
+	c := vt.New(1, 1, 0)
+	var size [4]byte
+	var buf []byte
+	for _, at := range parts {
+		if _, err := k.ReadAt(size[:], at); err != nil {
+			return nil, err
+		}
+		n := int(binary.LittleEndian.Uint32(size[:]))
+		if n > core.PartMost {
+			return nil, errForm
+		}
+		buf = slices.Grow(buf[:0], n)[:n]
+		if _, err := k.ReadAt(buf, at+4); err != nil {
+			return nil, err
+		}
+		if !c.Load(buf) {
+			return nil, errForm
+		}
+	}
+	if !c.Load(nil) {
+		return nil, errForm
+	}
+	return c, nil
+}
+
+// writeList puts l in the chest as the list that holds from now on
+func (k *chest) writeList(l *list) error {
+	b := l.bytes()
+	at, err := k.write(b)
+	if err == nil {
+		var head [chestHead]byte
+		binary.LittleEndian.PutUint64(head[:], uint64(at))
+		binary.LittleEndian.PutUint64(head[8:], uint64(len(b)))
+		_, err = k.WriteAt(head[:], 0)
+	}
+	return err
+}
+
+func (k *chest) readList() (*list, error) {
+	var head [chestHead]byte
+	if _, err := k.ReadAt(head[:], 0); err != nil {
+		return nil, err
+	}
+	n := binary.LittleEndian.Uint64(head[8:])
+	if st, err := k.Stat(); err != nil || n > uint64(st.Size()) {
+		return nil, errors.New("no list of sessions")
+	}
+	b := make([]byte, n)
+	if _, err := k.ReadAt(b, int64(binary.LittleEndian.Uint64(head[:]))); err != nil {
+		return nil, err
+	}
+	return parseList(b)
+}
+
+func (l *list) bytes() []byte {
+	p := &pack{}
+	num(p, &l.Version)
+	l.walk(p)
+	return p.b
+}
+
+// parseList is the list b holds: one of a version this alterm does not read is refused, and
+// so is one that is not whole
+func parseList(b []byte) (*list, error) {
+	p, l := &pack{b: b, read: true}, &list{}
+	if num(p, &l.Version); !p.bad && (l.Version < listLeast || l.Version > listVersion) {
+		return nil, fmt.Errorf("the sessions are listed in form %d, and this alterm reads %d to %d", l.Version, listLeast, listVersion)
+	}
+	if l.walk(p); p.bad || len(p.b) > 0 {
+		return nil, errors.New("the sessions' list is not whole")
+	}
+	return l, nil
+}
+
+// each runs f for every session of l, side by side, and returns the first's error there is
+func (l *list) each(f func(is *listed) error) error {
+	errs := make([]error, len(l.Sessions))
+	var all sync.WaitGroup
+	for i := range l.Sessions {
+		all.Go(func() { errs[i] = f(&l.Sessions[i]) })
+	}
+	all.Wait()
+	for i, err := range errs {
+		if err != nil {
+			return fmt.Errorf("session %d: %w", l.Sessions[i].ID, err)
+		}
+	}
+	return nil
+}
+
+// line is the socket between a server and its stand-in, which say words over it
+type line struct{ *net.UnixConn }
+
+// newLine is the socket fd, which it takes
+func newLine(fd int) (line, error) {
+	f := os.NewFile(uintptr(fd), "line")
+	defer f.Close()
+	nc, err := net.FileConn(f)
+	if err != nil {
+		return line{}, err
+	}
+	return line{nc.(*net.UnixConn)}, nil
+}
+
+func (l line) say(w wire.Word, text string) error {
+	_, err := l.Write(wire.AppendWord(nil, w, text))
+	return err
+}
+
+// hear is what the other end says within wait, where that is want: else an error, of its
+// reason where it refuses, and where it is no alterm of these words of what it wrote. It
+// reads no byte past the word, as descriptors may follow it.
+func (l line) hear(want wire.Word, wait time.Duration) (string, error) {
+	if wait > 0 {
+		l.SetReadDeadline(time.Now().Add(wait))
+		defer l.SetReadDeadline(time.Time{})
+	}
+	buf := make([]byte, 4, 4096)
+	n, err := io.ReadFull(l, buf)
+	if err != nil && n == 0 {
+		return "", err
+	}
+	if size := int(binary.LittleEndian.Uint32(buf)); err == nil && size > 0 && size <= cap(buf)-4 {
+		buf = buf[:4+size]
+		if _, err = io.ReadFull(l, buf[4:]); err != nil {
+			return "", err
+		}
+		if kind, payload, _, _ := wire.Next(buf); kind == wire.TypeReplace {
+			switch w, text, err := wire.ParseWord(payload); {
+			case err != nil:
+				return "", err
+			case w == want:
+				return text, nil
+			case w == wire.WordRefused:
+				return "", errors.New(text)
+			}
+		}
+		return "", errors.New("it answers in words this alterm does not know")
+	}
+	rest, _ := io.ReadAll(io.LimitReader(l, 4096))
+	said, _, _ := strings.Cut(string(append(buf[:n], rest...)), "\n")
+	return "", fmt.Errorf("it takes no server's place: %s", strings.TrimPrefix(strings.TrimSpace(said), "alterm: "))
+}
+
+// send hands the other end the descriptor fd, and receive takes one
+func (l line) send(fd int) error {
+	_, _, err := l.WriteMsgUnix([]byte{0}, unix.UnixRights(fd), nil)
+	return err
+}
+
+func (l line) receive() (int, error) {
+	var b [1]byte
+	oob := make([]byte, unix.CmsgSpace(4))
+	n, oobn, _, _, err := l.ReadMsgUnix(b[:], oob)
+	if err != nil {
+		return -1, err
+	}
+	msgs, err := unix.ParseSocketControlMessage(oob[:oobn])
+	if err != nil || n != 1 || len(msgs) != 1 {
+		return -1, errors.New("no descriptor came")
+	}
+	fds, err := unix.ParseUnixRights(&msgs[0])
+	if err != nil || len(fds) != 1 {
+		return -1, errors.New("no descriptor came")
+	}
+	return fds[0], nil
+}
+
+// standIn is the new binary run beside the server it is to replace: it loads the cores
+// first, and then holds all that the server hands on, to serve in the new server's place
+// where that does not
+type standIn struct {
+	line
+	pid  int
+	wire string // the version of the messages it speaks
+}
+
+// newStandIn starts exe as one, which has to say that it is
+func newStandIn(exe, settings string, k *chest) (*standIn, error) {
+	null, err := os.OpenFile(os.DevNull, os.O_RDWR, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer null.Close()
+	pair, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
+	if err != nil {
+		return nil, err
+	}
+	l, err := newLine(pair[0])
+	if err != nil {
+		unix.Close(pair[1])
+		return nil, err
+	}
+	// What it writes as it ends, its settings refused or itself no alterm, is heard as its
+	// words are: its standard error is the socket too
+	pid, err := syscall.ForkExec(exe, command(exe, settings, roleStandIn), &syscall.ProcAttr{Dir: "/", Env: os.Environ(),
+		Files: []uintptr{null.Fd(), null.Fd(), uintptr(pair[1]), uintptr(pair[1]), k.Fd()}})
+	unix.Close(pair[1]) // the stand-in's alone: its end is heard
+	if err != nil {
+		l.Close()
+		return nil, err
+	}
+	st := &standIn{line: l, pid: pid}
+	if st.wire, err = st.hear(wire.WordHere, hereWait); err != nil {
+		if st.dismiss(); errors.Is(err, io.EOF) || errors.Is(err, os.ErrDeadlineExceeded) {
+			err = errors.New("it says nothing, and is no alterm that takes a server's place")
+		}
+		return nil, err
+	}
+	return st, nil
+}
+
+// dismiss ends the stand-in, of no more use
+func (st *standIn) dismiss() {
+	unix.Kill(st.pid, unix.SIGKILL)
+	unix.Wait4(st.pid, nil, 0, nil)
+	st.Close()
+}
+
+// replace answers a client that asks the server to become another binary. Where it does,
+// the new one answers.
+func (c *conn) replace(payload []byte) {
+	w, path, err := wire.ParseWord(payload)
+	if err == nil && w != wire.WordReplace {
+		err = errors.New("the server does not know what it is asked")
+	}
+	if err == nil {
+		if !c.s.replacing.CompareAndSwap(false, true) {
+			err = errors.New("another alterm is taking the server's place")
+		} else {
+			err = fmt.Errorf("%s: %w", path, c.s.become(c, path))
+			c.s.replacing.Store(false)
+		}
+	}
+	c.wmu.Lock()
+	defer c.wmu.Unlock()
+	c.put(wire.AppendWord(nil, wire.WordRefused, err.Error()))
+}
+
+// become is the server becoming the binary at path, for asker: it returns only where it
+// did not, and goes on then as it was. The stand-in is started, and has said that it is
+// one, before anything is held.
+func (s *server) become(asker *conn, path string) error {
+	if !filepath.IsAbs(path) {
+		return errors.New("no whole path")
+	}
+	was, err := os.Stat(path)
+	if perr, ok := errors.AsType[*fs.PathError](err); ok {
+		return perr.Err
+	}
+	k, err := newChest()
+	if err != nil {
+		return err
+	}
+	defer k.Close()
+	st, err := newStandIn(path, s.cfg.File, k)
+	if err != nil {
+		return err
+	}
+	defer st.dismiss()
+
+	s.gate.leave() // the asker's goroutine is this one
+	defer s.gate.enter()
+	defer s.release()
+	l := &list{Version: listVersion, Held: clock(), Pid: st.pid}
+	if !s.hold() {
+		return errors.New("the server is in the middle of what does not end")
+	}
+	defer pty.Still()()
+	asker.nc.SetDeadline(time.Time{})
+	stay := st.wire == strconv.Itoa(wire.Version)
+	if stay {
+		l.Clients = s.staying(asker)
+	}
+	if err = s.save(l, k); err != nil {
+		return err
+	}
+	if err = st.say(wire.WordTry, ""); err == nil {
+		_, err = st.hear(wire.WordDone, loadWait+10*time.Duration(clock()-l.Held))
+	}
+	if err != nil {
+		if errors.Is(err, io.EOF) || errors.Is(err, os.ErrDeadlineExceeded) {
+			err = errors.New("it ended, or took too long, as it loaded the sessions")
+		}
+		return err
+	}
+	if now, err := os.Stat(path); err != nil || !os.SameFile(was, now) || was.Size() != now.Size() || !was.ModTime().Equal(now.ModTime()) {
+		return errors.New("another file took its place meanwhile")
+	}
+	if !stay {
+		s.tell(asker, "another version of alterm serves now, its sessions kept: that one shows them")
+	}
+	for i := range l.Sessions { // with what a client let go of had typed yet
+		l.Sessions[i].Input = l.Sessions[i].ss.in
+	}
+	l.Socket, l.Lock, l.Asker, l.StandIn = descriptor(s.ln), descriptor(s.lock), descriptor(asker.nc), descriptor(st)
+	if err = k.writeList(l); err == nil {
+		err = st.say(wire.WordYours, "")
+	}
+	for _, fd := range l.descriptors() {
+		if err == nil {
+			err = st.send(*fd)
+		}
+	}
+	if err != nil {
+		return fmt.Errorf("its stand-in: %w", err)
+	}
+	return s.exec(path, l, int(k.Fd()))
+}
+
+// exec makes this process the binary at path, with the descriptors l names, the socket to
+// the stand-in and the chest open
+func (s *server) exec(path string, l *list, chest int) error {
+	kept := append(l.descriptors(), &l.StandIn, &chest)
+	for _, fd := range kept {
+		unix.FcntlInt(uintptr(*fd), unix.F_SETFD, 0)
+	}
+	var files unix.Rlimit
+	unix.Getrlimit(unix.RLIMIT_NOFILE, &files)
+	err := syscall.Exec(path, command(path, s.cfg.File, roleHanded, strconv.Itoa(chest)), os.Environ())
+	// Exec put back the limit this process was started with, for the other; set by the
+	// system call, as Go's hands what it sets to every program started from then on
+	unix.RawSyscall(unix.SYS_SETRLIMIT, unix.RLIMIT_NOFILE, uintptr(unsafe.Pointer(&files)), 0)
+	for _, fd := range kept {
+		unix.CloseOnExec(*fd)
+	}
+	return err
+}
+
+// save puts every session's core in the chest, and the sessions in l, for the stand-in:
+// those there are, and those that clients are still to be told the end of
+func (s *server) save(l *list, k *chest) error {
+	var all []*session
+	s.mu.Lock()
+	for _, ss := range s.sessions {
+		all = append(all, ss)
+	}
+	for c := range s.conns {
+		for _, v := range c.views {
+			if v.ss != nil && !slices.Contains(all, v.ss) {
+				all = append(all, v.ss)
+			}
+		}
+	}
+	l.Last = s.last
+	s.mu.Unlock()
+	slices.SortFunc(all, func(a, b *session) int { return int(a.id) - int(b.id) })
+	l.Rest = pty.Running()
+	for _, ss := range all {
+		st := ss.prog.State()
+		l.Sessions = append(l.Sessions, listed{ID: ss.id, Program: st, ss: ss})
+		l.Rest = slices.DeleteFunc(l.Rest, func(pid int) bool { return pid == st.Pid && !st.Ended })
+	}
+	err := l.each(func(is *listed) (err error) {
+		is.ss.mu.Lock()
+		defer is.ss.mu.Unlock()
+		is.Core, err = k.save(is.ss.core)
+		return err
+	})
+	if err == nil {
+		err = k.writeList(l)
+	}
+	return err
+}
+
+// staying is every client but asker as it is left
+func (s *server) staying(asker *conn) (all []joined) {
+	for c := range s.conns {
+		if c == asker {
+			continue
+		}
+		j := joined{Socket: descriptor(c.nc), Hello: c.hello, Read: c.buf[c.at:], Kept: c.kept}
+		if q := c.asked.Load(); q != nil {
+			j.Search = *q
+		}
+		for id, v := range c.views {
+			n := seen{Session: id, Cols: v.cols, Rows: v.rows, First: v.first, Dirty: v.dirty, Scrolled: v.scrolled, Seq: v.seq,
+				Waiting: v.waiting, State: v.state, Titles: v.titles, Asks: v.asks}
+			if n.Over, n.Status = v.ss == nil, v.exited.Status; !n.Over {
+				n.Typist = v.ss.typist.Load() == v
+			}
+			j.Views = append(j.Views, n)
+		}
+		all = append(all, j)
+	}
+	return all
+}
+
+// tell tells every client but asker why it is let go of, and takes what each had sent
+// until it ends: a key typed is its program's still
+func (s *server) tell(asker *conn, why string) {
+	s.mu.Lock()
+	var all sync.WaitGroup
+	for c := range s.conns {
+		if c != asker {
+			all.Go(func() { c.farewell(why) })
+		}
+	}
+	s.mu.Unlock()
+	all.Wait()
+}
+
+// farewell tells the client why, and hands its programs what it sent until it left
+func (c *conn) farewell(why string) {
+	c.nc.SetDeadline(time.Now().Add(leaveWait))
+	c.wmu.Lock()
+	c.put(wire.Append(nil, &wire.Error{Text: why}))
+	c.wmu.Unlock()
+	c.nc.CloseWrite()
+	for {
+		kind, payload, err := c.frame()
+		if err != nil {
+			break
+		}
+		if m, err := wire.Parse(kind, payload); err != nil {
+			break
+		} else if m, ok := m.(*wire.Input); ok {
+			if ss, v := c.view(m.Session); ss != nil {
+				c.enc = ss.input(v, &m.Event, c.enc[:0])
+			}
+		}
+	}
+	c.nc.Close()
+}
+
+// takeOver is a binary run by the server it is to replace: its stand-in, or itself in its
+// place
+func takeOver(cfg config.Config, path string, role []string) error {
+	switch {
+	case len(role) == 1 && role[0] == roleStandIn:
+		return standBy(cfg, path)
+	case len(role) == 2 && role[0] == roleHanded:
+		if fd, err := strconv.Atoi(role[1]); err == nil {
+			return handed(cfg, path, fd)
+		}
+	}
+	return fmt.Errorf("-server takes no %q", strings.Join(role, " "))
+}
+
+// handed is the new server, in the process of the one before: it has all of it before the
+// stand-in lets it serve. An error, or its end, leaves the sessions to the stand-in.
+func handed(cfg config.Config, path string, fd int) error {
+	unix.CloseOnExec(fd)
+	k := &chest{File: os.NewFile(uintptr(fd), "chest")}
+	l, err := k.readList()
+	if err != nil {
+		return err
+	}
+	for _, fd := range append(l.descriptors(), &l.StandIn) {
+		unix.CloseOnExec(*fd)
+	}
+	s, err := rebuild(cfg, l, k)
+	if err == nil {
+		err = s.adopt(l)
+	}
+	if err != nil {
+		return err
+	}
+	st, err := newLine(l.StandIn)
+	if err != nil {
+		return err
+	}
+	if err = st.say(wire.WordServing, ""); err == nil {
+		_, err = st.hear(wire.WordServe, loadWait)
+	}
+	if errors.Is(err, os.ErrDeadlineExceeded) { // it is stopped, and must not go on beside this one
+		unix.Kill(l.Pid, unix.SIGKILL)
+	}
+	st.Close()
+	k.Close()
+	for _, pid := range append(l.Rest, l.Pid) { // to be reaped
+		pty.Adopt(pty.State{Terminal: -1, Pid: pid})
+	}
+	return s.goOn(path, l, "this alterm serves now")
+}
+
+// standBy is the stand-in's part
+func standBy(cfg config.Config, path string) error {
+	unix.CloseOnExec(standInLine)
+	unix.CloseOnExec(standInChest)
+	undo, server := expendable(), os.Getppid()
+	st, err := newLine(standInLine)
+	if err != nil {
+		return err
+	}
+	k := &chest{File: os.NewFile(standInChest, "chest")}
+	if err = st.say(wire.WordHere, strconv.Itoa(wire.Version)); err == nil {
+		_, err = st.hear(wire.WordTry, 0)
+	}
+	if err != nil { // the server ended, or thought better of it
+		return nil
+	}
+	at := time.Now()
+	l, err := k.readList()
+	if err == nil {
+		_, err = rebuild(cfg, l, k) // all that the new server is to do but take the descriptors
+	}
+	if err != nil {
+		return st.say(wire.WordRefused, err.Error())
+	}
+	bound := loadWait + 10*time.Since(at)
+	st.say(wire.WordDone, "")
+	debug.FreeOSMemory() // for the new server, which makes them again
+	if _, err = st.hear(wire.WordYours, 0); err != nil {
+		return nil
+	}
+	if l, err = k.readList(); err != nil {
+		return err
+	}
+	for _, fd := range l.descriptors() {
+		if *fd, err = st.receive(); err != nil {
+			return err
+		}
+	}
+	if _, err = st.hear(wire.WordServing, bound); err == nil {
+		return st.say(wire.WordServe, "")
+	}
+	// The new server ended before it served, or does neither: ended by this one it has
+	// read nothing of a terminal, and once the socket to it is closed it is gone
+	if errors.Is(err, os.ErrDeadlineExceeded) && os.Getppid() == server {
+		unix.Kill(server, unix.SIGKILL)
+		io.Copy(io.Discard, st)
+	}
+	st.Close()
+	undo()
+	for i := range l.Sessions {
+		l.Sessions[i].Program.Foreign = true
+	}
+	s, err := rebuild(cfg, l, k)
+	if err == nil {
+		err = s.adopt(l)
+	}
+	if err != nil {
+		return err
+	}
+	k.Close()
+	return s.goOn(path, l, "the new server did not serve, and its stand-in does: how a program running now ends is not told")
+}
+
+// rebuild is the server l tells of, each session's core made of the chest's and each client
+// at its place, but for what descriptors give: the socket, the programs and the connections
+func rebuild(cfg config.Config, l *list, k *chest) (*server, error) {
+	s := newServer(cfg, nil, nil)
+	s.last = l.Last
+	if err := l.each(func(is *listed) error {
+		c, err := k.load(is.Core)
+		if err != nil {
+			return err
+		}
+		is.ss = s.newSession(nil, c)
+		is.ss.id, is.ss.in = is.ID, is.Input
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	byID := map[uint32]*session{}
+	for _, is := range l.Sessions {
+		if byID[is.ID] = is.ss; is.Program.Terminal >= 0 {
+			s.sessions[is.ID] = is.ss
+		}
+	}
+	for i := range l.Clients {
+		j := &l.Clients[i]
+		c := s.newConn(nil)
+		j.c, c.hello, c.buf, c.kept = c, j.Hello, j.Read, j.Kept
+		if j.Search.Text != "" {
+			c.asked.Store(&j.Search)
+		}
+		for _, n := range j.Views {
+			v := &view{c: c, cols: n.Cols, rows: n.Rows, first: n.First, dirty: n.Dirty, scrolled: n.Scrolled, seq: n.Seq,
+				waiting: n.Waiting, state: n.State, titles: n.Titles, asks: n.Asks}
+			c.views[n.Session] = v
+			if n.Over {
+				v.exited = wire.Exited{Session: n.Session, Status: n.Status}
+				continue
+			}
+			ss := byID[n.Session]
+			if ss == nil || len(v.dirty) != len(all(nil, int(ss.state.Rows))) {
+				return nil, fmt.Errorf("a client is at no place of session %d", n.Session)
+			}
+			ss.mu.Lock() // the end of a synchronized update's hold may come already
+			v.ss, ss.views = ss, append(ss.views, v)
+			ss.mu.Unlock()
+			if n.Typist {
+				ss.typist.Store(v)
+			}
+		}
+	}
+	return s, nil
+}
+
+// adopt gives s, rebuilt of l, its descriptors. A client whose connection it cannot have is
+// told why, and let go of.
+func (s *server) adopt(l *list) error {
+	f := os.NewFile(uintptr(l.Socket), "socket")
+	ln, err := net.FileListener(f)
+	f.Close()
+	if err != nil {
+		return err
+	}
+	s.ln, s.lock = ln.(*net.UnixListener), os.NewFile(uintptr(l.Lock), "lock")
+	for _, is := range l.Sessions {
+		prog, err := pty.Adopt(is.Program)
+		if err != nil {
+			return fmt.Errorf("session %d: %w", is.ID, err)
+		}
+		is.ss.prog = prog
+	}
+	for _, j := range l.Clients {
+		f := os.NewFile(uintptr(j.Socket), "client")
+		if nc, err := net.FileConn(f); err == nil {
+			j.c.nc = nc.(*net.UnixConn)
+			s.conns[j.c] = true
+		} else {
+			f.Write(wire.Append(j.Kept, &wire.Error{Text: "another alterm serves now, its sessions kept, and could not take this client: " + err.Error()}))
+			for _, v := range j.c.views {
+				j.c.drop(v)
+			}
+		}
+		f.Close()
+	}
+	return nil
+}
+
+// goOn serves the sessions handed on, and answers who asked for it, with what became of
+// the server
+func (s *server) goOn(path string, l *list, what string) error {
+	defer s.lock.Close()
+	said := fmt.Sprintf("%s: %d sessions kept", what, len(s.sessions))
+	if len(s.sessions) == 1 {
+		said = what + ": 1 session kept"
+	}
+	held := time.Duration(clock() - l.Held).Round(time.Millisecond)
+	s.mu.Lock() // what runs from here on may end at once
+	for _, is := range l.Sessions {
+		is.ss.run()
+		is.ss.queue(nil)
+	}
+	for c := range s.conns {
+		if q := c.asked.Load(); q != nil { // before a later one is read
+			c.look(q)
+		}
+		s.gate.join()
+		go s.attend(c, c.serve)
+		c.wake()
+	}
+	s.mu.Unlock()
+	if asker, err := newLine(l.Asker); err == nil {
+		asker.say(wire.WordDone, fmt.Sprintf("%s, held %v", said, held))
+		asker.Close()
+	}
+	return s.serve(path)
+}
+
+// descriptor is the number of c's
+func descriptor(c syscall.Conn) int {
+	n := -1
+	if raw, err := c.SyscallConn(); err == nil {
+		raw.Control(func(fd uintptr) { n = int(fd) })
+	}
+	return n
+}
+
+// clock is the system's time since it started, in nanoseconds: the same in any process
+func clock() int64 {
+	var ts unix.Timespec
+	unix.ClockGettime(unix.CLOCK_MONOTONIC, &ts)
+	return ts.Nano()
+}

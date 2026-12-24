@@ -93,6 +93,7 @@ type VT struct {
 	copies  uint32
 
 	parser
+	loading *loading // while Load is given its parts
 }
 
 // cursor is where the next rune goes and how it is drawn: all DECSC keeps

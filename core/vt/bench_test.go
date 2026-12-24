@@ -70,6 +70,43 @@ func BenchmarkReflow(b *testing.B) {
 	}
 }
 
+// A core saved, and one made of that: a screen of 240 by 66 and a full history of 10,000
+// lines of words, plain, styled as ls and compilers color them, and past ASCII
+func BenchmarkSave(b *testing.B) {
+	for name, in := range map[string][]byte{"plain": lines(benchBytes, false, plainWords), "styled": lines(benchBytes, true, plainWords),
+		"utf8": lines(benchBytes, false, utf8Words)} {
+		v := New(240, 66, benchHistory)
+		for v.State().History < benchHistory {
+			v.Feed(in)
+		}
+		var saved [][]byte
+		size := 0
+		for p := []byte{0}; len(p) > 0; saved = append(saved, p) {
+			p = v.Save(nil, len(saved))
+			size += len(p)
+		}
+		b.Run(name+"/save", func(b *testing.B) {
+			var p []byte
+			for b.Loop() {
+				for n := range saved {
+					p = v.Save(p[:0], n)
+				}
+			}
+			b.ReportMetric(float64(size)/1e6, "MB")
+		})
+		b.Run(name+"/load", func(b *testing.B) {
+			for b.Loop() {
+				w := New(1, 1, 0)
+				for _, p := range saved {
+					if !w.Load(p) {
+						b.Fatal("the core saved is refused")
+					}
+				}
+			}
+		})
+	}
+}
+
 var (
 	plainWords = []string{"the", "quick", "brown", "fox", "func", "return", "err", "!=", "nil", "{", "}", "if", "for",
 		"range", "INFO", "2026-12-21T08:32:20Z", "core/vt/vt.go:142:", "0x7f3a2c", "connection", "established", "--",
