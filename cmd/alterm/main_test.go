@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"math/rand/v2"
 	"net"
 	"os"
 	"path/filepath"
@@ -278,4 +279,136 @@ func TestAShellRunsEndToEnd(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Error("the server went on past its last session")
+}
+
+// shown is what a terminal shows and was given
+type shown struct {
+	cells       []core.Cell
+	extras      []core.Extra
+	x, y        int32
+	modes       core.Mode
+	shape       uint8
+	title       string
+	copied, own string
+}
+
+func (o *outer) shown() shown {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	st := o.core.State()
+	s := shown{cells: make([]core.Cell, 80*24), extras: make([]core.Extra, 80*24), x: st.CursorX, y: st.CursorY,
+		modes: st.Modes &^ core.ModeSynchronized, shape: st.Cursor, title: string(o.core.Title(nil))}
+	o.core.Rows(s.cells, 0, 24)
+	o.core.Extras(s.extras, 0, 24)
+	// A frame's blanks are erased or written as what it draws over asks, and its links
+	// numbered as they come: neither shows
+	for i := range s.cells {
+		c := &s.cells[i]
+		if c.Rune&^' ' == 0 && c.Attrs&(terminal.AttrUnderline|terminal.AttrReverse|terminal.AttrStrikethrough) == 0 {
+			c.Rune, c.Fg, c.Attrs = 0, color.RGB{}, c.Attrs&terminal.AttrBgColor
+		}
+		s.extras[i].Link = min(s.extras[i].Link, 1)
+	}
+	a, _ := o.core.Clipboard(nil, core.SelClipboard)
+	b, _ := o.core.Clipboard(nil, core.SelPrimary)
+	s.copied, s.own = string(a), string(b)
+	return s
+}
+
+func (s shown) String() string {
+	var b strings.Builder
+	for y := range 24 {
+		for _, c := range s.cells[y*80 : (y+1)*80] {
+			b.WriteRune(max(c.Rune, ' '))
+		}
+		b.WriteByte('\n')
+	}
+	return fmt.Sprintf("%scursor %d, %d, shape %d, modes %b, title %q, copies %q and %q", b.String(), s.x, s.y, s.shape, s.modes, s.title, s.copied, s.own)
+}
+
+// A client whose server is replaced shows what any other does, whatever it is in the
+// middle of: a view scrolled back, a selection held by keys or by a button, a search and
+// its match, another session's tab, a program that writes and one that ends
+func TestAClientWhoseServerIsReplacedShowsWhatAnyOtherDoes(t *testing.T) {
+	if runtime.GOOS != "linux" && runtime.GOOS != "freebsd" {
+		t.Skip("the server runs on Linux and FreeBSD")
+	}
+	const lines = `i=0; while [ $i -lt 90 ]; do i=$((i+1)); printf 'line %d of \033[3%dmsome\033[m words\n' $i $((i%8)); done; `
+	const script = "stty -echo\n" + lines + "echo ready\n" + `while read -r x; do case $x in
+more) ` + lines + `echo more of them;;
+link) printf '\033]8;;https://example.org/\033\\a link\033]8;;\033\\ \033[4:3;58:5:9mcurly\033[m\n';;
+*) exit 3;; esac; done`
+	steps := []struct{ name, keys, text string }{ // each changes what is shown, at last to hold the text
+		{"started", "", "ready"}, {"a page back", "\x02\x1b[5~", ""}, {"a page more", "\x1b[5~", ""}, {"a line forth", "\x1b[B", ""},
+		{"the mode", "\x02[", ""}, {"up in it", "kkk", ""}, {"a selection by keys", "v", ""}, {"it grown", "kkww", ""}, {"it copied", "y", ""},
+		{"a search", "\x02?line 4 \r", ""}, {"the match before", "n", ""}, {"a selection from it", "vj", ""}, {"back live", "q\x02\x1b[F", "ready"},
+		{"a program that writes", "more\r", "more of them"}, {"a link", "link\r", "curly"},
+		{"the pointer pressed and dragged", "\x1b[<0;6;3M\x1b[<32;20;7M", ""}, {"and dragged on", "\x1b[<32;30;5M", ""},
+		{"and let go", "\x1b[<0;30;5m", ""}, {"the wheel", "\x1b[<64;5;5M\x1b[<64;5;5M", ""},
+		{"another session", "\x02c", "ready"}, {"the first again", "\x02n", ""}, {"its program ended", "end\r", "ready"},
+	}
+	var want []shown
+	run := func(t *testing.T, moves bool) {
+		cfg := own(t, script, "pointer = \"alterm\"\n")
+		o, ended := nest(cfg, client.Ask{New: true})
+		last := o.shown()
+		o.shows(t, "ready") // from here on there is a server to replace
+		for i, s := range steps {
+			replaced := make(chan error, 1)
+			if after := time.Duration(rand.IntN(12000)) * time.Microsecond; moves {
+				go func() {
+					time.Sleep(after)
+					_, err := client.Replace(cfg)
+					replaced <- err
+				}()
+			}
+			select {
+			case err := <-ended:
+				t.Fatalf("before %s the client ended with %v, showing\n%v", s.name, err, o.shown())
+			case o.keys <- []byte(s.keys):
+			}
+			if !moves { // what it comes to rest on
+				o.shows(t, s.text)
+				before := last
+				for end, still := time.Now().Add(10*time.Second), 0; still < 10 || reflect.DeepEqual(last, before); still++ {
+					time.Sleep(10 * time.Millisecond)
+					if now := o.shown(); !reflect.DeepEqual(now, last) {
+						last, still = now, 0
+					} else if time.Now().After(end) {
+						t.Fatalf("%s changes nothing it shows:\n%v", s.name, last)
+					}
+				}
+				want = append(want, last)
+				continue
+			}
+			same := func() bool { return reflect.DeepEqual(o.shown(), want[i]) }
+			for end := time.Now().Add(10 * time.Second); !same() && time.Now().Before(end); {
+				time.Sleep(time.Millisecond)
+			}
+			if err := <-replaced; err != nil {
+				t.Fatalf("%s: the server is not replaced: %v", s.name, err)
+			}
+			if time.Sleep(20 * time.Millisecond); !same() {
+				t.Fatalf("%s: across a hand-over it shows\n%v\nand else\n%v", s.name, o.shown(), want[i])
+			}
+		}
+		select {
+		case o.keys <- []byte("end\r"):
+		case <-time.After(time.Second):
+		}
+		select {
+		case err := <-ended:
+			if err != nil {
+				t.Errorf("the client ended with %v", err)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatalf("the client goes on past its last session, and shows\n%v", o.shown())
+		}
+	}
+	t.Run("left alone", func(t *testing.T) { run(t, false) })
+	for n := range 3 {
+		if !t.Failed() {
+			t.Run(fmt.Sprint("replaced at every step, ", n), func(t *testing.T) { run(t, true) })
+		}
+	}
 }

@@ -183,6 +183,8 @@ type client struct {
 	t       testing.TB
 	nc      *net.UnixConn
 	acks    bool
+	idles   func(n int) int      // where set, a wait now and then, and a number below n: it reads late and writes in pieces
+	drawn   func(u *wire.Update) // where set, called behind each update's Ack
 	buf     []byte
 	eof     bool
 	screens map[uint32][]core.Cell
@@ -208,7 +210,15 @@ func dial(t testing.TB, path string, acks bool) *client {
 
 func (c *client) send(m wire.Message) {
 	c.t.Helper()
-	if _, err := c.nc.Write(wire.Append(nil, m)); err != nil {
+	b := wire.Append(nil, m)
+	for c.idles != nil && len(b) > 1 {
+		n := 1 + c.idles(len(b))
+		if _, err := c.nc.Write(b[:min(n, len(b)-1)]); err != nil {
+			c.t.Fatal(err)
+		}
+		b = b[min(n, len(b)-1):]
+	}
+	if _, err := c.nc.Write(b); err != nil {
 		c.t.Fatal(err)
 	}
 }
@@ -240,6 +250,9 @@ func (c *client) next(wait time.Duration) wire.Message {
 			return m
 		}
 		b := make([]byte, 64<<10)
+		if c.idles != nil {
+			b = b[:1+c.idles(len(b))]
+		}
 		n, err := c.nc.Read(b)
 		c.buf = append(c.buf, b[:n]...)
 		switch {
@@ -261,6 +274,9 @@ func (c *client) apply(u *wire.Update) {
 	c.states[u.Session] = u.State
 	if c.acks {
 		c.send(&wire.Ack{Session: u.Session, Seq: u.Seq})
+	}
+	if c.drawn != nil {
+		c.drawn(u)
 	}
 }
 

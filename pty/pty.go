@@ -36,8 +36,8 @@ type PTY struct {
 var ErrHeld = errors.New("pty: the program is held")
 
 // State is what a process takes over a program by that another ran: its terminal, a
-// descriptor of the process that asks, its process, or its status where it has ended, and
-// whether it is no child of the process that takes it over
+// descriptor of the process that asks or -1 once closed, its process, or its status where
+// it has ended, and whether it is no child of the process that takes it over
 type State struct {
 	Terminal, Pid, Status int
 	Ended, Foreign        bool
@@ -107,7 +107,7 @@ func (p *PTY) Read(b []byte) (int, error) {
 		// The program ended and another holds the terminal: what is there is
 		// read without waiting, up to drainMax
 		var rerr error
-		if err = p.conn.Control(func(fd uintptr) { n, rerr = unix.Read(int(fd), b[:min(len(b), p.left)]) }); err != nil {
+		if err = p.control(func(fd uintptr) { n, rerr = unix.Read(int(fd), b[:min(len(b), p.left)]) }); err != nil {
 			return 0, err
 		}
 		if n <= 0 || rerr != nil {
@@ -152,11 +152,19 @@ func (p *PTY) over() bool {
 	}
 }
 
+// control has f act on the terminal, unless that is closed
+func (p *PTY) control(f func(fd uintptr)) error {
+	if p.conn == nil {
+		return os.ErrClosed
+	}
+	return p.conn.Control(f)
+}
+
 // State is p's, for Adopt in the process this one is about to be, or in another that holds
 // the terminal too
 func (p *PTY) State() State {
 	st := State{Terminal: -1, Pid: p.pid, Foreign: p.foreign}
-	p.conn.Control(func(fd uintptr) { st.Terminal = int(fd) })
+	p.control(func(fd uintptr) { st.Terminal = int(fd) })
 	if p.over() {
 		st.Ended, st.Status = true, p.status
 	}
@@ -164,16 +172,19 @@ func (p *PTY) State() State {
 }
 
 // Adopt is the program st tells of, run by this process before it was another binary, or
-// by another process
+// by another process. One whose terminal is closed is waited for alone: nothing is read of
+// it, and a write to it fails.
 func Adopt(st State) (*PTY, error) {
-	p := &PTY{master: os.NewFile(uintptr(st.Terminal), "/dev/ptmx"), pid: st.Pid, foreign: st.Foreign, status: st.Status,
-		ended: make(chan struct{}), left: drainMax}
-	err := p.master.SetDeadline(time.Time{}) // nothing but what a read may wait on takes one
-	if err == nil {
-		p.conn, err = p.master.SyscallConn()
-	}
-	if err != nil {
-		return nil, err
+	p := &PTY{pid: st.Pid, foreign: st.Foreign, status: st.Status, ended: make(chan struct{}), left: drainMax}
+	if st.Terminal >= 0 {
+		p.master = os.NewFile(uintptr(st.Terminal), "/dev/ptmx")
+		err := p.master.SetDeadline(time.Time{}) // nothing but what a read may wait on takes one
+		if err == nil {
+			p.conn, err = p.master.SyscallConn()
+		}
+		if err != nil {
+			return nil, err
+		}
 	}
 	watch()
 	if st.Ended {
@@ -196,7 +207,7 @@ func Adopt(st State) (*PTY, error) {
 func (p *PTY) Resize(cols, rows int) error {
 	ws := unix.Winsize{Col: uint16(min(max(cols, 1), 1<<16-1)), Row: uint16(min(max(rows, 1), 1<<16-1))}
 	var err error
-	if cerr := p.conn.Control(func(fd uintptr) { err = unix.IoctlSetWinsize(int(fd), unix.TIOCSWINSZ, &ws) }); cerr != nil {
+	if cerr := p.control(func(fd uintptr) { err = unix.IoctlSetWinsize(int(fd), unix.TIOCSWINSZ, &ws) }); cerr != nil {
 		return cerr
 	}
 	return err
@@ -260,22 +271,12 @@ func watch() {
 }
 
 // Running is the processes started that have not ended, those whose terminal is closed
-// among them, asked while Still holds, and Reap has this process reap others, its own children, as they end
+// among them, asked while Still holds
 func Running() (pids []int) {
 	for pid := range reaper.ptys {
 		pids = append(pids, pid)
 	}
 	return pids
-}
-
-func Reap(pids []int) {
-	watch()
-	reaper.Lock()
-	for _, pid := range pids {
-		reaper.ptys[pid] = &PTY{pid: pid, ended: make(chan struct{})}
-	}
-	reaper.Unlock()
-	reap()
 }
 
 // Still has no program reaped until resume is called, for a process about to be another

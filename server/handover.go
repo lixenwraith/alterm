@@ -192,14 +192,45 @@ type list struct {
 	Pid      int
 	Rest     []int // programs hung up that go on yet, to be reaped
 	Sessions []listed
+	Clients  []joined
 }
 
-// listed is a session of a list
+// listed is a session of a list: one the server has, or, its terminal closed, one killed or
+// ended whose clients are still to be told of its end
 type listed struct {
 	ID      uint32
 	Program pty.State
-	Input   []byte  // what the program has not taken yet
-	Core    []int64 // where each part of its core lies in the chest
+	Input   []byte   // what the program has not taken yet
+	Core    []int64  // where each part of its core lies in the chest
+	ss      *session // in the server that saved it, or was made of the list
+}
+
+// joined is a client of a list that stays, its connection as it was left: what it sent
+// that was not acted on yet, what is still to go to it, a frame's rest first, and the
+// search it asked for, which begins again
+type joined struct {
+	Socket     int
+	Hello      bool
+	Read, Kept []byte
+	Search     *wire.Search
+	Views      []seen
+	c          *conn // in the server made of the list
+}
+
+// seen is a client's place in a session, as view has it
+type seen struct {
+	Session    uint32
+	Exited     *wire.Exited // the end it is still to be told of a session let go of
+	Cols, Rows int
+	First      []byte
+	Dirty      []uint64
+	Scrolled   int
+	Seq        uint32
+	Waiting    bool
+	State      core.State
+	Titles     uint32
+	Asks       int
+	Typist     bool
 }
 
 // descriptors are those a list names, in the order the stand-in is sent them
@@ -207,6 +238,9 @@ func (l *list) descriptors() []*int {
 	all := []*int{&l.Socket, &l.Lock, &l.Asker}
 	for i := range l.Sessions {
 		all = append(all, &l.Sessions[i].Program.Terminal)
+	}
+	for i := range l.Clients {
+		all = append(all, &l.Clients[i].Socket)
 	}
 	return slices.DeleteFunc(all, func(fd *int) bool { return *fd < 0 })
 }
@@ -338,11 +372,11 @@ func parseList(b []byte) (*list, error) {
 }
 
 // each runs f for every session of l, side by side, and returns the first's error there is
-func (l *list) each(f func(i int) error) error {
+func (l *list) each(f func(is *listed) error) error {
 	errs := make([]error, len(l.Sessions))
 	var all sync.WaitGroup
 	for i := range l.Sessions {
-		all.Go(func() { errs[i] = f(i) })
+		all.Go(func() { errs[i] = f(&l.Sessions[i]) })
 	}
 	all.Wait()
 	for i, err := range errs {
@@ -436,7 +470,8 @@ func (l line) receive() (int, error) {
 // where that does not
 type standIn struct {
 	line
-	pid int
+	pid  int
+	wire string // the version of the messages it speaks
 }
 
 // newStandIn starts exe as one, which has to say that it is
@@ -465,7 +500,7 @@ func newStandIn(exe, settings string, k *chest) (*standIn, error) {
 		return nil, err
 	}
 	st := &standIn{line: l, pid: pid}
-	if _, err = st.hear(wire.WordHere, hereWait); err != nil {
+	if st.wire, err = st.hear(wire.WordHere, hereWait); err != nil {
 		if st.dismiss(); errors.Is(err, io.EOF) || errors.Is(err, os.ErrDeadlineExceeded) {
 			err = errors.New("it says nothing, and is no alterm that takes a server's place")
 		}
@@ -532,6 +567,10 @@ func (s *server) become(asker *conn, path string) error {
 	}
 	defer pty.Still()()
 	asker.nc.SetDeadline(time.Time{})
+	stay := st.wire == strconv.Itoa(wire.Version)
+	if stay {
+		l.Clients = s.staying(asker)
+	}
 	if err = s.save(l, k); err != nil {
 		return err
 	}
@@ -547,9 +586,11 @@ func (s *server) become(asker *conn, path string) error {
 	if now, err := os.Stat(path); err != nil || !os.SameFile(was, now) || was.Size() != now.Size() || !was.ModTime().Equal(now.ModTime()) {
 		return errors.New("another file took its place meanwhile")
 	}
-	s.tell(asker, "another alterm serves now, its sessions kept: alterm shows them")
-	for i := range l.Sessions { // what the clients had typed yet
-		l.Sessions[i].Input = s.sessions[l.Sessions[i].ID].in
+	if !stay {
+		s.tell(asker, "another version of alterm serves now, its sessions kept: that one shows them")
+	}
+	for i := range l.Sessions { // with what a client let go of had typed yet
+		l.Sessions[i].Input = l.Sessions[i].ss.in
 	}
 	l.Socket, l.Lock, l.Asker, l.StandIn = descriptor(s.ln), descriptor(s.lock), descriptor(asker.nc), descriptor(st)
 	if err = k.writeList(l); err == nil {
@@ -585,12 +626,20 @@ func (s *server) exec(path string, l *list, chest int) error {
 	return err
 }
 
-// save puts every session's core in the chest, and the sessions in l, for the stand-in
+// save puts every session's core in the chest, and the sessions in l, for the stand-in:
+// those there are, and those that clients are still to be told the end of
 func (s *server) save(l *list, k *chest) error {
 	var all []*session
 	s.mu.Lock()
 	for _, ss := range s.sessions {
 		all = append(all, ss)
+	}
+	for c := range s.conns {
+		for _, v := range c.views {
+			if v.ss != nil && !slices.Contains(all, v.ss) {
+				all = append(all, v.ss)
+			}
+		}
 	}
 	l.Last = s.last
 	s.mu.Unlock()
@@ -598,19 +647,41 @@ func (s *server) save(l *list, k *chest) error {
 	l.Rest = pty.Running()
 	for _, ss := range all {
 		st := ss.prog.State()
-		l.Sessions = append(l.Sessions, listed{ID: ss.id, Program: st})
-		l.Rest = slices.DeleteFunc(l.Rest, func(pid int) bool { return pid == st.Pid })
+		l.Sessions = append(l.Sessions, listed{ID: ss.id, Program: st, ss: ss})
+		l.Rest = slices.DeleteFunc(l.Rest, func(pid int) bool { return pid == st.Pid && !st.Ended })
 	}
-	err := l.each(func(i int) (err error) {
-		all[i].mu.Lock()
-		defer all[i].mu.Unlock()
-		l.Sessions[i].Core, err = k.save(all[i].core)
+	err := l.each(func(is *listed) (err error) {
+		is.ss.mu.Lock()
+		defer is.ss.mu.Unlock()
+		is.Core, err = k.save(is.ss.core)
 		return err
 	})
 	if err == nil {
 		err = k.writeList(l)
 	}
 	return err
+}
+
+// staying is every client but asker as it is left
+func (s *server) staying(asker *conn) (all []joined) {
+	for c := range s.conns {
+		if c == asker {
+			continue
+		}
+		j := joined{Socket: descriptor(c.nc), Hello: c.hello, Read: c.buf[c.at:], Kept: c.kept, Search: c.asked.Load()}
+		for id, v := range c.views {
+			n := seen{Session: id, Cols: v.cols, Rows: v.rows, First: v.first, Dirty: v.dirty, Scrolled: v.scrolled, Seq: v.seq,
+				Waiting: v.waiting, State: v.state, Titles: v.titles, Asks: v.asks}
+			if v.ss == nil {
+				n.Exited = &v.exited
+			} else {
+				n.Typist = v.ss.typist.Load() == v
+			}
+			j.Views = append(j.Views, n)
+		}
+		all = append(all, j)
+	}
+	return all
 }
 
 // tell tells every client but asker why it is let go of, and takes what each had sent
@@ -677,6 +748,9 @@ func handed(cfg config.Config, path string, fd int) error {
 		unix.CloseOnExec(*fd)
 	}
 	s, err := rebuild(cfg, l, k)
+	if err == nil {
+		err = s.adopt(l)
+	}
 	if err != nil {
 		return err
 	}
@@ -692,7 +766,9 @@ func handed(cfg config.Config, path string, fd int) error {
 	}
 	st.Close()
 	k.Close()
-	pty.Reap(append(l.Rest, l.Pid))
+	for _, pid := range append(l.Rest, l.Pid) { // to be reaped
+		pty.Adopt(pty.State{Terminal: -1, Pid: pid})
+	}
 	return s.goOn(path, l, "this alterm serves now")
 }
 
@@ -715,10 +791,7 @@ func standBy(cfg config.Config, path string) error {
 	at := time.Now()
 	l, err := k.readList()
 	if err == nil {
-		err = l.each(func(i int) error {
-			_, err := k.load(l.Sessions[i].Core)
-			return err
-		})
+		_, err = rebuild(cfg, l, k) // all that the new server is to do but take the descriptors
 	}
 	if err != nil {
 		return st.say(wire.WordRefused, err.Error())
@@ -752,6 +825,9 @@ func standBy(cfg config.Config, path string) error {
 		l.Sessions[i].Program.Foreign = true
 	}
 	s, err := rebuild(cfg, l, k)
+	if err == nil {
+		err = s.adopt(l)
+	}
 	if err != nil {
 		return err
 	}
@@ -759,55 +835,114 @@ func standBy(cfg config.Config, path string) error {
 	return s.goOn(path, l, "the new server did not serve, and its stand-in does: how a program running now ends is not told")
 }
 
-// rebuild is the server l tells of, each session's core made of the chest's, which reads
-// nothing yet
+// rebuild is the server l tells of, each session's core made of the chest's and each client
+// at its place, but for what descriptors give: the socket, the programs and the connections
 func rebuild(cfg config.Config, l *list, k *chest) (*server, error) {
-	f := os.NewFile(uintptr(l.Socket), "socket")
-	ln, err := net.FileListener(f)
-	f.Close()
-	if err != nil {
-		return nil, err
-	}
-	s := newServer(cfg, ln.(*net.UnixListener), os.NewFile(uintptr(l.Lock), "lock"))
+	s := newServer(cfg, nil, nil)
 	s.last = l.Last
-	made := make([]*session, len(l.Sessions))
-	err = l.each(func(i int) error {
-		is := &l.Sessions[i]
+	if err := l.each(func(is *listed) error {
 		c, err := k.load(is.Core)
 		if err != nil {
 			return err
 		}
-		prog, err := pty.Adopt(is.Program)
-		if err != nil {
-			return err
-		}
-		made[i] = s.newSession(prog, c)
-		made[i].id, made[i].in = is.ID, is.Input
+		is.ss = s.newSession(nil, c)
+		is.ss.id, is.ss.in = is.ID, is.Input
 		return nil
-	})
-	for _, ss := range made {
-		if ss != nil {
-			s.sessions[ss.id] = ss
+	}); err != nil {
+		return nil, err
+	}
+	byID := map[uint32]*session{}
+	for _, is := range l.Sessions {
+		if byID[is.ID] = is.ss; is.Program.Terminal >= 0 {
+			s.sessions[is.ID] = is.ss
 		}
 	}
-	return s, err
+	for i := range l.Clients {
+		j := &l.Clients[i]
+		c := s.newConn(nil)
+		j.c, c.hello, c.buf, c.kept = c, j.Hello, j.Read, j.Kept
+		c.asked.Store(j.Search)
+		for _, n := range j.Views {
+			v := &view{c: c, cols: n.Cols, rows: n.Rows, first: n.First, dirty: n.Dirty, scrolled: n.Scrolled, seq: n.Seq,
+				waiting: n.Waiting, state: n.State, titles: n.Titles, asks: n.Asks}
+			c.views[n.Session] = v
+			if n.Exited != nil {
+				v.exited = *n.Exited
+				continue
+			}
+			ss := byID[n.Session]
+			if ss == nil || len(v.dirty) != len(all(nil, int(ss.state.Rows))) {
+				return nil, fmt.Errorf("a client is at no place of session %d", n.Session)
+			}
+			ss.mu.Lock() // the end of a synchronized update's hold may come already
+			v.ss, ss.views = ss, append(ss.views, v)
+			ss.mu.Unlock()
+			if n.Typist {
+				ss.typist.Store(v)
+			}
+		}
+	}
+	return s, nil
+}
+
+// adopt gives s, rebuilt of l, its descriptors. A client whose connection it cannot have is
+// told why, and let go of.
+func (s *server) adopt(l *list) error {
+	f := os.NewFile(uintptr(l.Socket), "socket")
+	ln, err := net.FileListener(f)
+	f.Close()
+	if err != nil {
+		return err
+	}
+	s.ln, s.lock = ln.(*net.UnixListener), os.NewFile(uintptr(l.Lock), "lock")
+	for _, is := range l.Sessions {
+		prog, err := pty.Adopt(is.Program)
+		if err != nil {
+			return fmt.Errorf("session %d: %w", is.ID, err)
+		}
+		is.ss.prog = prog
+	}
+	for _, j := range l.Clients {
+		f := os.NewFile(uintptr(j.Socket), "client")
+		if nc, err := net.FileConn(f); err == nil {
+			j.c.nc = nc.(*net.UnixConn)
+			s.conns[j.c] = true
+		} else {
+			f.Write(wire.Append(j.Kept, &wire.Error{Text: "another alterm serves now, its sessions kept, and could not take this client: " + err.Error()}))
+			for _, v := range j.c.views {
+				j.c.drop(v)
+			}
+		}
+		f.Close()
+	}
+	return nil
 }
 
 // goOn serves the sessions handed on, and answers who asked for it, with what became of
 // the server
 func (s *server) goOn(path string, l *list, what string) error {
 	defer s.lock.Close()
-	for _, ss := range s.sessions {
-		ss.run()
-		ss.queue(nil)
+	said := fmt.Sprintf("%s: %d sessions kept", what, len(s.sessions))
+	if len(s.sessions) == 1 {
+		said = what + ": 1 session kept"
 	}
 	held := time.Duration(clock() - l.Held).Round(time.Millisecond)
-	if asker, err := newLine(l.Asker); err == nil {
-		sessions := "sessions"
-		if len(l.Sessions) == 1 {
-			sessions = "session"
+	s.mu.Lock() // what runs from here on may end at once
+	for _, is := range l.Sessions {
+		is.ss.run()
+		is.ss.queue(nil)
+	}
+	for c := range s.conns {
+		if q := c.asked.Load(); q != nil { // before a later one is read
+			c.look(q)
 		}
-		asker.say(wire.WordDone, fmt.Sprintf("%s: %d %s kept, held %v", what, len(l.Sessions), sessions, held))
+		s.gate.join()
+		go s.attend(c, c.serve)
+		c.wake()
+	}
+	s.mu.Unlock()
+	if asker, err := newLine(l.Asker); err == nil {
+		asker.say(wire.WordDone, fmt.Sprintf("%s, held %v", said, held))
 		asker.Close()
 	}
 	return s.serve(path)

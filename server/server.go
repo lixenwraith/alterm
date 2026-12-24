@@ -268,28 +268,39 @@ type conn struct {
 // serveConn serves a client until it leaves, and returns its connection, nil
 // for a peer refused. Its caller joined the gate for it.
 func (s *server) serveConn(nc *net.UnixConn) *conn {
-	defer s.gate.leave()
 	if uid, err := peerUID(nc); err != nil || uid != s.uid {
 		nc.Close()
+		s.gate.leave()
 		return nil
 	}
-	c := &conn{s: s, nc: nc, kick: make(chan struct{}, 1), done: make(chan struct{}), views: make(map[uint32]*view)}
+	c := s.newConn(nc)
 	s.mu.Lock()
 	if s.closing {
 		s.mu.Unlock()
 		nc.Close()
+		s.gate.leave()
 		return nil
 	}
 	s.conns[c] = true
 	s.mu.Unlock()
+	s.attend(c, c.read)
+	return c
+}
+
+func (s *server) newConn(nc *net.UnixConn) *conn {
+	return &conn{s: s, nc: nc, kick: make(chan struct{}, 1), done: make(chan struct{}), views: make(map[uint32]*view)}
+}
+
+// attend serves c, one of s's, by read, which returns as the client leaves
+func (s *server) attend(c *conn, read func()) {
+	defer s.gate.leave()
 	go c.write()
-	c.read()
+	read()
 	c.close()
 	s.mu.Lock()
 	delete(s.conns, c)
 	s.mu.Unlock()
 	s.idle()
-	return c
 }
 
 // wake tells the writer something may be owed

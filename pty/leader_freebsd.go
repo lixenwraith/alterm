@@ -76,7 +76,7 @@ func (p *PTY) start(path string, argv []string, attr *os.ProcAttr) error {
 // program, unless a job of its own holds the foreground, takes it before it can
 // see its terminal gone, where the hang-up of the close reaches the leader alone
 func (p *PTY) Close() error {
-	p.conn.Control(func(fd uintptr) { unix.IoctlSetInt(int(fd), unix.TIOCSIG, int(unix.SIGHUP)) })
+	p.control(func(fd uintptr) { unix.IoctlSetInt(int(fd), unix.TIOCSIG, int(unix.SIGHUP)) })
 	return p.master.Close()
 }
 

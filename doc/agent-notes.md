@@ -304,6 +304,10 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   an overlay: a line of `handover.go` changed there is changed in `faults` too. A fault
   that waits makes the file `at` and goes on once there is one named `on`: a test that
   sleeps to be in the middle of a hand-over is not, under emulation.
+- Those binaries are built of the tree, so a mutant of the server is a copy of the tree, not
+  an overlay of the test. Their races are seen where a copy builds them with `-race`, by
+  `GORACE=log_path=<file>`: a server's standard error is `/dev/null`, and `go test -race`
+  watches the tests alone.
 - An end of a socket pair that a parent keeps open hides that its child ended: a failure is
   then seen by its bound alone, seconds late, and every test still passes.
 - `syscall.Exec` puts back the descriptor limit the process was started with, and a call

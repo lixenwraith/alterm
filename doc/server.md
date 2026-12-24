@@ -70,10 +70,16 @@ bound of history it was made with. In order:
   waits in their terminals, and one that ends is reaped by whoever goes on.
 - Each core is saved ([core.md](core.md#a-saved-core)) in a file of memory that has no name
   (`memfd_create`, on FreeBSD `shm_open2` of `SHM_ANON`) and so no reader but who is handed
-  its descriptor, and beside them a list of the sessions, as JSON.
-- The stand-in makes every core of what was saved, and says that it could, or why not.
-- The clients are told that another alterm serves, and each takes its leave; what one had
-  typed until then is its program's.
+  its descriptor, and beside them a list of the sessions and the clients, as JSON.
+- The stand-in makes the whole server of what was saved, but for the descriptors, and says
+  that it could, or why not.
+- A client stays where the new binary speaks its version of the messages, as the stand-in
+  said when it started. Its connection is listed as the hold left it: the bytes read and not
+  acted on; those still to go, a frame's rest first; a search, which begins again; and at
+  each session its size, the rows, the state, the title and the end it is owed, and the
+  update it is to acknowledge. It is told nothing, and is not drawn anew.
+- Where the versions differ each client is told so and takes its leave, what it had typed
+  until then its program's. One whose connection the new server cannot have is told why.
 - The stand-in is sent every descriptor, and the server becomes the binary, where the file is
   the one the stand-in was started from still. `alterm -server handed <n>` names the memory
   by its descriptor, and the list there the rest: nothing is said in the environment.
@@ -85,11 +91,11 @@ of each version, and the leader's end. What a failure leaves:
 
 - Up to the exec, whether the new binary ends, is silent, for 5 s as it starts and for 10 s
   and ten times what saving took as it loads, or refuses: the server, going on as it was.
-  Until every core was loaded its clients are told nothing.
-- An exec that fails: the server again, its clients gone.
+- An exec that fails: the server again, without the clients of another version than the new
+  binary's, told by then.
 - After it, where the new server ends before it serves, or in 10 s and ten times what the
   stand-in took to load does neither: the stand-in, which ends it and serves in its place,
-  from the same memory and terminals. The programs are not its children, so it sees each end
+  from the same memory, terminals and connections. The programs are not its children, so it sees each end
   and not its status, which it tells as -1.
 - Nothing, where the stand-in is lost as well: as when a server is killed, every program is
   hung up.
