@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"reflect"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -172,12 +171,6 @@ func (o *tty) unguarded() {
 	o.t.Fatal("the client has a guard still")
 }
 
-// crashed is whether a client ended by a crash of Go's scheduler that says nothing, as one in
-// some hundreds does under terminal v0.38.0's guard (doc/todo.md): that end is not alterm's
-func crashed(status int, said string) bool {
-	return runtime.GOOS == "linux" && status == 2 && said == ""
-}
-
 // busy is a session's program that has a client set all it sets of a terminal
 const busy = `printf '\033[?1003;1006h\033[4 q\033]2;its title\007a session\n'; exec cat` + "\n"
 
@@ -277,9 +270,8 @@ func TestATerminalThatIsGoneEndsItsClient(t *testing.T) {
 				o := onTTY(t, cfg, c.script)
 				o.shows(t, "a session")
 				status := o.goes()
-				b, _ := os.ReadFile(cfg.File + ".said")
-				if said := string(b); !crashed(status, said) &&
-					(status != 1 || !strings.HasPrefix(said, "alterm: the terminal is gone") || strings.Count(said, "\n") != 1) {
+				said, _ := os.ReadFile(cfg.File + ".said")
+				if status != 1 || !strings.HasPrefix(string(said), "alterm: the terminal is gone") || strings.Count(string(said), "\n") != 1 {
 					t.Errorf("the client ended with status %d, saying %q", status, said)
 				}
 			}
@@ -328,27 +320,20 @@ func TestALateHangUpTakesNoWords(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pipe.Close()
-	for {
-		pipe.SetDeadline(time.Now().Add(50 * time.Millisecond))
-		pipe.Write(make([]byte, 1<<20)) // as much as there is room for
-		o := onTTY(t, cfg, `trap : HUP; alterm 2>"$1.said"; exit $?`)
-		o.showsBusy("a session")
-		pid, _ := o.guarded(0)
-		ended := make(chan int, 1)
-		go func() { ended <- o.goes() }()
-		o.unguarded()                     // it let its guard go,
-		time.Sleep(50 * time.Millisecond) // and comes to its words
-		unix.Kill(pid, unix.SIGHUP)
-		time.Sleep(50 * time.Millisecond)
-		pipe.SetDeadline(time.Now().Add(5 * time.Second))
-		text, _ := bufio.NewReader(pipe).ReadString('\n')
-		status, said := <-ended, strings.TrimLeft(text, "\x00")
-		if crashed(status, said) {
-			continue
-		}
-		if status != 1 || !strings.HasPrefix(said, "alterm: the terminal is gone") {
-			t.Errorf("the client ended with status %d, saying %q", status, said)
-		}
-		return
+	pipe.SetDeadline(time.Now().Add(50 * time.Millisecond))
+	pipe.Write(make([]byte, 1<<20)) // as much as there is room for
+	o := onTTY(t, cfg, `trap : HUP; alterm 2>"$1.said"; exit $?`)
+	o.showsBusy("a session")
+	pid, _ := o.guarded(0)
+	ended := make(chan int, 1)
+	go func() { ended <- o.goes() }()
+	o.unguarded()                     // it let its guard go,
+	time.Sleep(50 * time.Millisecond) // and comes to its words
+	unix.Kill(pid, unix.SIGHUP)
+	time.Sleep(50 * time.Millisecond)
+	pipe.SetDeadline(time.Now().Add(5 * time.Second))
+	text, _ := bufio.NewReader(pipe).ReadString('\n')
+	if status, said := <-ended, strings.TrimLeft(text, "\x00"); status != 1 || !strings.HasPrefix(said, "alterm: the terminal is gone") {
+		t.Errorf("the client ended with status %d, saying %q", status, said)
 	}
 }
