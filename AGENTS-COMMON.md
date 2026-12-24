@@ -1,4 +1,4 @@
-# AGENTS-COMMON 261213
+# AGENTS-COMMON 261222
 
 This is a contract, not a suggestion.
 
@@ -131,8 +131,9 @@ The working rules every lixenwraith repository shares. Each repository's
   feature and the next patch otherwise, and Lixen tags it. Lixen squash-merges: a
   PR of one commit lands under that commit's subject and a PR of several under its
   title, so the title and every commit's subject start with the version.
-- A change to documents alone makes no version and no tag: its subject starts
-  `docs:` and its PR body with `doc only`.
+- A change to documents alone is a version too, the next patch, so that a file's
+  last commit always places it in time: its area is `docs` (`v0.1.2 docs: what
+  changed`), and its PR body starts with `doc only`.
 - A PR body is a summary, never documentation: a list of what changed, in its own
   words and never the prompt's, half a line an item at most, with the why only
   where the diff does not show it. The code and the docs hold the detail: the body
@@ -143,7 +144,7 @@ The working rules every lixenwraith repository shares. Each repository's
   before and after, on one line at most. A table, a log or a count of many rows is
   never in a body.
 - A body says nothing a reader can infer, no reasoning and no caveat: `doc only`,
-  never `doc only, so no new tag`.
+  never `doc only, so a patch version`.
 - A commit message and a PR's title, body and comments carry no URL and nothing of
   where or by whom the work was done: no session, conversation, project, workspace,
   account or organization id, no person's name or email, no agent, model or tool
