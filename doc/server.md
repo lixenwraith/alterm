@@ -97,7 +97,10 @@ of each version, and the leader's end. What a failure leaves:
 - After it, where the new server ends before it serves, or in 10 s and ten times what the
   stand-in took to load does neither: the stand-in, which ends it and serves in its place,
   from the same memory, terminals and connections. The programs are not its children, so it
-  sees each end and not its status, which it tells as -1.
+  sees each end and not its status, which it tells as -1. No signal tells it of an end: it
+  looks ten times a second until the last of those programs has ended, whatever replaces it
+  meanwhile, and so wakes at rest, where any other server sleeps. On Linux that is 50 wakeups
+  and 1.5 ms of CPU a second, with one session or with ten.
 - Nothing, where the stand-in is lost as well: as when a server is killed, every program is
   hung up.
 

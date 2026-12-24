@@ -59,7 +59,8 @@ and the cross builds: `CGO_ENABLED=0 GOOS=freebsd GOARCH=amd64 go build
 all, with the checks of what each build links. The repository has no CI: the
 gates are the only check.
 - A change to a core or to `core/coretest` runs `go test ./core/...`, whose cases
-  are checked against tmux where it is installed, and the core's fuzz target a
-  minute (`go test -run '^$' -fuzz '^FuzzAnyBytesLeaveASoundScreen$'
-  -fuzztime=1m ./core/vt`).
+  are checked against tmux where it is installed, and the core's fuzz target and
+  its loader's a minute each (`go test -run '^$' -fuzz
+  '^FuzzAnyBytesLeaveASoundScreen$' -fuzztime=1m ./core/vt`, and again with
+  `'^FuzzAnyBytesLoadASoundCoreOrNone$'`).
 - A change to `wire` runs its fuzz target a minute.

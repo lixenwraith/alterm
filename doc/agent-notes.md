@@ -88,8 +88,6 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   wide rune's own, and it drops the cell where that is a row's last.
 - The suite reads a cell's text by `Cluster`, and a wide cell by its attribute: a
   cluster's number has no width of its own, and its first rune may be one of a column.
-- A change to `Save` or `Load` runs a second fuzz target a minute,
-  `FuzzAnyBytesLoadASoundCoreOrNone`, beside the one `AGENTS.md` names.
 - A property of random bytes says little of what a loader refuses until a fuzzer runs: of 55
   mutants of `Load`'s checks 50 lived through the suite until it changed each byte of a rich
   saved core in turn. What no one byte reaches is a row of `TestACoreNoProgramLeavesIsRefused`.
