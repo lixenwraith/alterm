@@ -749,6 +749,38 @@ func TestTheLegacyFormAsksNothingOfTheOuterTerminalsKeys(t *testing.T) {
 	}
 }
 
+// asked is a host that keeps what it is asked to report of each key; a guard asked for one
+// is no error
+type asked struct {
+	terminal.Host
+	keys []terminal.KeyReport
+}
+
+func (h *asked) Size() (int, int)          { return 40, 2 }
+func (h *asked) SetPointerMode(bool, bool) {}
+func (h *asked) SetKeyReport(r terminal.KeyReport, _ terminal.KeySource) error {
+	h.keys = append(h.keys, r)
+	return nil
+}
+
+// As a guard ends another is asked for, and with it the keys in full, which a console
+// reports under one alone; past the last, neither, and the strip is to say why that ended
+func TestAnotherGuardIsAskedForToABound(t *testing.T) {
+	h := &asked{}
+	c := newClient(terminal.NewWithHost(h), io.Discard, config.Default())
+	for n := 1; n <= guardsMost+2; n++ {
+		c.event(terminal.Event{Type: terminal.EventGuardLost, Err: errors.New("terminal: the guard ended: killed")})
+		says := ""
+		if n > guardsMost {
+			says = "a kill leaves this terminal raw: the guard ended: killed"
+		}
+		keys := slices.Repeat([]terminal.KeyReport{terminal.KeyReportFull}, 1+min(n, guardsMost))
+		if c.message != says || c.owed != (says != "") || !slices.Equal(h.keys, keys) {
+			t.Fatalf("after %d guards the strip is to say %q, a frame owed %v, the keys asked for as %v; want %q and %v", n, c.message, c.owed, h.keys, says, keys)
+		}
+	}
+}
+
 // A server that ends as it is started is said why, in its own words
 func TestAServerThatEndsAsItStartsIsSaidWhy(t *testing.T) {
 	dir, err := os.MkdirTemp("", "at")

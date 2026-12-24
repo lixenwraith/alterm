@@ -83,10 +83,14 @@ lays out its frames and `config` reads its settings.
   each build that nests. The terminal then has the termios and the main screen it was found
   with, no mode set, and what the crash said.
 - A window goes with its client and has no guard, nor has Windows, and nothing is said of it.
-- Where none starts the client goes on without one, and the strip says why until a key. Killed
-  then, it leaves the terminal raw, on the alternate screen and, where it has the protocol,
-  still sending keys in full, so nothing typed there is read. From another terminal
-  `reset >/dev/pts/N </dev/pts/N 2>&1` puts it back.
+- A guard that ends first, or does not start, is asked for again, and nothing is said where
+  another is there. A client asks for three more in its life (`guardsMost`), so what ends
+  every one has no guard started without end. A kernel console reports its keys in full under
+  a guard alone, so with another they are asked for again.
+- Where none starts, or past the last, the client goes on without one, and the strip says why
+  until a key. Killed then, it leaves the terminal raw, on the alternate screen and, where it
+  has the protocol, still sending keys in full, so nothing typed there is read. From another
+  terminal `reset >/dev/pts/N </dev/pts/N 2>&1` puts it back.
 
 ## History scrolled back
 

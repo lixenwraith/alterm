@@ -182,6 +182,36 @@ func TestAKilledClientLeavesTheTerminalAsFound(t *testing.T) {
 	}
 }
 
+// A guard that ends first has another in its place, which gives the terminal back as it would
+// have. Where something ends each a client asks for three more and no others, says so on the
+// strip and goes on.
+func TestAGuardThatEndsFirstIsAskedForAgain(t *testing.T) {
+	o := onTTY(t, own(t, busy, ""), `echo a shell; read -r _; alterm new; read -r _; alterm`)
+	o.says("a shell")
+	found := o.termios()
+	o.types("\r")
+	o.showsBusy("a session")
+	_, first := o.guarded(0)
+	unix.Kill(first, unix.SIGKILL)
+	pid, _ := o.guarded(first)
+	unix.Kill(pid, unix.SIGKILL)
+	o.restored(found)
+	o.types("\r")
+	o.showsBusy("a session")
+	guard := 0
+	for range 1 + 3 {
+		_, guard = o.guarded(guard)
+		unix.Kill(guard, unix.SIGKILL)
+	}
+	o.shows(t, "a kill leaves this terminal raw: the guard ended: killed")
+	if _, guard := o.client(); guard != 0 {
+		t.Error("there is a guard all the same")
+	}
+	o.types("typed\r")
+	o.shows(t, "typed")
+	o.shows(t, " 1 its title")
+}
+
 // Where no guard starts the client goes on without one, and says so on the strip until a key
 func TestAClientNoGuardStartsForGoesOn(t *testing.T) {
 	cfg := own(t, busy, "")

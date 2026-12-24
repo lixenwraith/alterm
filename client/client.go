@@ -51,6 +51,10 @@ const (
 	maxCells   = wire.MaxFrame / int(unsafe.Sizeof(core.Cell{}))
 )
 
+// guardsMost bounds the guards a client asks for past its first, one as each before it
+// ends: something may end every one
+const guardsMost = 3
+
 // Run is a client from start to end: it reaches the server, starting one where
 // none runs, shows what ask names on the screen open makes, sends its keys,
 // pointer, pastes and focus there, and ends as the last session it shows ends
@@ -199,6 +203,8 @@ type client struct {
 	queue    []terminal.Event
 	searches uint32
 	last     searched
+
+	guards int // those asked for past the first
 }
 
 // heldKey is a key as its press, repeats and release name it
@@ -1111,9 +1117,20 @@ func unguarded(why error) error {
 	return errors.New("a kill leaves this terminal raw: " + strings.TrimPrefix(why.Error(), "terminal: "))
 }
 
-// guardLost has the strip say that no guard started, or that it ended first: the client
-// goes on without one
+// guardLost asks for another guard as one ended first or did not start, guardsMost of them
+// at most, and has the strip say so where none is there from here on: the client goes on.
+// A console's keys come in full under a guard alone, so they are asked for with it.
 func (c *client) guardLost(ev terminal.Event) error {
-	c.message, c.owed = unguarded(ev.Err).Error(), true
+	err := unguarded(ev.Err)
+	if c.guards < guardsMost {
+		c.guards++
+		err = Guard(c.term)
+	}
+	if err != nil {
+		c.message, c.owed = err.Error(), true
+		return nil
+	}
+	c.asked = terminal.KeyReportPresses
+	c.follow()
 	return nil
 }
