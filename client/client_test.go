@@ -788,7 +788,7 @@ func FuzzAnyBytesFromAServer(f *testing.F) {
 		&wire.Fetched{Session: 1, Kind: wire.FetchColors, Set: 3, Data: strings.Repeat("\x01\x02\x03\x01", 258)},
 		&wire.Rows{Session: 1, Row: -8, Cols: 20, Lines: 31, Wraps: []uint64{0x3}, Cells: cells, Planes: []uint64{0x81}, Extras: links},
 		recut, &wire.Rows{Session: 1, Row: -60, Cols: 10, Lines: 1<<32 + 60, Wraps: []uint64{0x5555}, Cells: slices.Repeat(cells, 4)[:600]},
-		&wire.Title{Session: 1, Text: "a title"}, &wire.Attached{Session: 2, Cols: 3, Rows: 2}, update(2, 0, 3, 2, cells, 0),
+		&wire.Title{Session: 1, Text: "a ti\u0301tle \U0001f469\u200d\U0001f680"}, &wire.Attached{Session: 2, Cols: 3, Rows: 2}, update(2, 0, 3, 2, cells, 0),
 		&wire.Found{Session: 1, N: 1, Found: true, Lines: 30, First: wire.Spot{Row: -9, X: 3}, Last: wire.Spot{Row: -7, X: 40}},
 		&wire.Found{Session: 1, N: 2, Lines: 31},
 		&wire.Sessions{List: []wire.Session{{ID: 1, Title: "x"}, {ID: 2}}}, &wire.Exited{Session: 1}, &wire.Error{Text: "no"},
@@ -2725,6 +2725,58 @@ func TestTheTerminalNamesTheShownSessionsClustersAndLinks(t *testing.T) {
 		has("e\u0301", "http://one")
 	})
 	running(t, term, played)
+}
+
+// A tab shows its title's marked letter and joined emoji, and the list those of the titles
+// in it, by numbers that are none of its session's. The terminal is told their runes as long
+// as a title shown holds them, and that they are nothing after.
+func TestATitlesClustersAreNamedWhileTheyAreShown(t *testing.T) {
+	const astronaut, own = "\U0001f469\u200d\U0001f680", core.ClusterFirst + core.ClusterMost
+	term := newFake(40, 4)
+	c := newClient(term, io.Discard, config.Default())
+	cells := make([]core.Cell, 40*3)
+	cells[0].Rune = core.ClusterFirst
+	u := update(1, 0, 40, 3, cells, 0)
+	u.State.Clusters = 1
+	c.handle(&wire.Attached{Session: 1, Cols: 40, Rows: 3})
+	c.handle(arrives(u))
+	c.draw()
+	c.handle(&wire.Fetched{Session: 1, Kind: wire.FetchClusters, Set: 1, Data: "\x03o\u0308"})
+	shows := func(what string, y int, want string, named ...string) {
+		t.Helper()
+		c.draw()
+		frame, _ := term.last()
+		got, numbers := "", []string{term.named[core.ClusterFirst]}
+		for x, cell := range frame[y*40 : (y+1)*40] {
+			switch wide := cell.Attrs&terminal.AttrWide != 0; {
+			case cell.Rune < core.ClusterFirst:
+				got += string(cell.Rune)
+			case cell.Rune < own || wide != (frame[y*40+x+1].Attrs&terminal.AttrSpacer != 0):
+				t.Errorf("%s: cell %d holds the number %#x, wide %v", what, x, cell.Rune, wide)
+			default:
+				got += term.named[cell.Rune]
+			}
+		}
+		for n, runes := range term.named {
+			if n >= own {
+				numbers = append(numbers, runes)
+			}
+		}
+		slices.Sort(numbers[1:])
+		if named = append([]string{"o\u0308"}, named...); strings.TrimRight(got, " ") != want || !slices.Equal(numbers, named) {
+			t.Errorf("%s: row %d shows %+q, and the terminal has %+q named; want %+q and %+q", what, y, got, numbers, want, named)
+		}
+	}
+	c.handle(&wire.Title{Session: 1, Text: "cafe\u0301 " + astronaut})
+	shows("a title", 3, " 1 cafe\u0301 "+astronaut+"\x00", "e\u0301", astronaut)
+	c.handle(&wire.Sessions{List: []wire.Session{{ID: 2, Cols: 1, Rows: 1, Title: "a\u0301 e\u0301"}}})
+	shows("a list", 1, " 2: 1x1, 0 attached: a\u0301 e\u0301", "a\u0301", "e\u0301", astronaut)
+	c.event(keyOf(terminal.KeyEscape, 0))
+	shows("the list left", 3, " 1 cafe\u0301 "+astronaut+"\x00", "e\u0301", astronaut)
+	c.handle(&wire.Title{Session: 1, Text: "u\u0308 plain"})
+	shows("another title", 3, " 1 u\u0308 plain", "u\u0308")
+	c.handle(&wire.Title{Session: 1, Text: "plain"})
+	shows("a title of none", 3, " 1 plain")
 }
 
 // A window is handed a link's cells and asked to name no link: its links are

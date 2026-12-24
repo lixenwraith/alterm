@@ -256,6 +256,11 @@ A state counts it and a `Fetch` brings it.
   named (`SetCluster`). As `Clusters` moves past the names a session's screen has, the
   frame asks for the rest and waits, 50 ms at most; a selection reads them. Sessions
   number alike, so as another is shown each number is named as it has it, or nothing.
+- The texts alterm writes itself, a tab's title, a list, a message and a text typed, are
+  laid in cells as a core lays them, and their clusters take the numbers past
+  `core.ClusterMost`, which no session's has: one each as long as the strip or the list
+  shows it, named nothing after. A terminal has 1,024 of them; a cluster past those is
+  its first rune.
 - A frame of a session that has sent an extra goes with its plane (`FlushExtras`): each
   row's extras as the view shows the row, history's among them. The terminal draws an
   underline in its color, in the window too.

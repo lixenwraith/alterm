@@ -10,6 +10,7 @@ import (
 	"math"
 	"math/bits"
 	"slices"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/lixenwraith/alterm/core"
@@ -209,6 +210,9 @@ type Mode struct {
 type View struct {
 	W, H  int
 	Cells []terminal.Cell
+	// Name tells the terminal what runes a number in a cell stands for, "" for none, for the
+	// clusters in the texts a view writes itself; nil, each of those is drawn as its first rune
+	Name func(n rune, runes string)
 
 	damaged    []uint64 // screen rows changed since the last Draw, a bit each
 	whole      bool     // every cell is drawn at the next Draw
@@ -225,8 +229,20 @@ type View struct {
 	turned     bool     // its program had the screen reversed
 	stripped   stripped // what the strip shows, drawn at the next Draw where restrip is set
 	restrip    bool
-	typed      int // the strip's cell a text typed on it goes on at
+	typed      int                  // the strip's cell a text typed on it goes on at
+	own        map[string]*owned    // the clusters in the strip and a list, by their runes
+	taken      [ownMost / 64]uint64 // a bit for each number they have
 }
+
+// owned is a cluster in a text the view writes itself: its number, and whether what was
+// drawn since numbers were last taken back holds it
+type owned struct {
+	n     rune
+	drawn bool
+}
+
+// ownFirst and ownMost are the numbers a view gives, past those of any core's clusters
+const ownFirst, ownMost = core.ClusterFirst + core.ClusterMost, terminal.ClusterMost - core.ClusterMost
 
 // stripped is what a strip shows: the tabs, the prefix's name, a message and,
 // scrolled back, the lines back of those held, or in the mode that selects its own
@@ -366,6 +382,7 @@ func (v *View) anew(f *Frame) {
 		v.damaged[i] = ^uint64(0)
 	}
 	s := f.Screen
+	v.restrip = v.restrip || f.List != nil || v.listed // with a list, which holds numbers too
 	v.whole, v.listed, v.shown, v.link = false, f.List != nil, s, f.Link
 	v.cols, v.rows, v.back, v.palette, v.turned, v.held, v.first = 0, 0, 0, nil, false, false, 0
 	if s != nil {
@@ -390,6 +407,7 @@ func (v *View) finish(f *Frame) terminal.Cursor {
 	rows := max(v.H-1, 0)
 	if v.H > 0 && v.restripped(f) {
 		v.strip(f, v.Cells[rows*v.W:])
+		v.takeBack()
 	}
 	s, m := f.Screen, f.Mode
 	if s == nil || f.List != nil || v.H == 0 || m == nil && s.State.Modes&core.ModeCursorVisible == 0 {
@@ -582,15 +600,15 @@ func (v *View) strip(f *Frame, row []terminal.Cell) {
 	if f.Prefix != "" {
 		end = max(end-columns(f.Prefix, end)-2, 0)
 		fill(row[end:], terminal.Cell{Rune: ' ', Attrs: lit})
-		put(row[min(end+1, len(row)):], f.Prefix, lit)
+		v.put(row[min(end+1, len(row)):], f.Prefix, lit)
 	}
 	if m := f.Mode; m != nil && f.List == nil {
 		at := fmt.Sprintf(" %s %d/%d %d ", ModeName, m.Line, m.Lines, m.X+1)
 		n := min(len(at), end)
-		put(row[end-n:end], at[:n], lit)
+		v.put(row[end-n:end], at[:n], lit)
 		end -= n
 		if m.Asks != "" {
-			if v.typed = ask(row[:end], m); v.typed >= end {
+			if v.typed = v.ask(row[:end], m); v.typed >= end {
 				v.typed = v.W // there is no room for it
 			}
 			return
@@ -608,7 +626,7 @@ func (v *View) strip(f *Frame, row []terminal.Cell) {
 	}
 	row = row[:end]
 	if f.Message != "" {
-		put(row[min(1, len(row)):], f.Message, bar)
+		v.put(row[min(1, len(row)):], f.Message, bar)
 		return
 	}
 	titled, first := true, 0
@@ -624,7 +642,7 @@ func (v *View) strip(f *Frame, row []terminal.Cell) {
 		if i == f.Current {
 			attrs = lit
 		}
-		at += tab(row[at:], f.Tabs[i], titled || i == f.Current, attrs)
+		at += v.tab(row[at:], f.Tabs[i], titled || i == f.Current, attrs)
 	}
 }
 
@@ -633,14 +651,14 @@ const ModeName = "select"
 
 // ask draws what is typed on the strip after what it is, as much of its end as there is
 // room for, and returns the cell it goes on at
-func ask(row []terminal.Cell, m *Mode) int {
-	at := 1 + put(row[min(1, len(row)):], m.Asks+": ", bar)
+func (v *View) ask(row []terminal.Cell, m *Mode) int {
+	at := 1 + v.put(row[min(1, len(row)):], m.Asks+": ", bar)
 	room, text := max(len(row)-at-1, 0), m.Text
 	for over := columns(text, math.MaxInt) - room; over > 0 && text != ""; {
-		r, n := utf8.DecodeRuneInString(text)
-		over, text = over-terminal.RuneWidth(r), text[n:]
+		runes, cols := cell(text)
+		over, text = over-cols, text[len(runes):]
 	}
-	return at + put(row[min(at, len(row)):], text, bar)
+	return at + v.put(row[min(at, len(row)):], text, bar)
 }
 
 // width is the cells tabs take, each titled where titled is set, the current one always
@@ -667,7 +685,7 @@ func tabCells(t Tab, titled bool) int {
 }
 
 // tab draws t at the start of row in attrs and returns the cells it took
-func tab(row []terminal.Cell, t Tab, titled bool, attrs terminal.Attr) int {
+func (v *View) tab(row []terminal.Cell, t Tab, titled bool, attrs terminal.Attr) int {
 	n := min(tabCells(t, titled), len(row))
 	cells := row[:n]
 	fill(cells, terminal.Cell{Rune: ' ', Attrs: attrs})
@@ -679,7 +697,7 @@ func tab(row []terminal.Cell, t Tab, titled bool, attrs terminal.Attr) int {
 	}
 	if titled && t.Title != "" {
 		at++
-		at += put(cells[min(at, n):min(at+titleCells, n)], t.Title, attrs)
+		at += v.put(cells[min(at, n):min(at+titleCells, n)], t.Title, attrs)
 	}
 	if t.Bell && at < n {
 		cells[at].Rune = '!'
@@ -707,26 +725,27 @@ func (v *View) list(l *List, rows int) {
 			attrs = bar
 		}
 		fill(row, terminal.Cell{Rune: ' ', Attrs: attrs &^ terminal.AttrBold})
-		put(row[1:], text, attrs)
+		v.put(row[1:], text, attrs)
 	}
 }
 
 // put writes s into cells from the first, as far as they go, and returns the
-// cells written: a wide rune as a pair, a rune of no column in none
-func put(cells []terminal.Cell, s string, attrs terminal.Attr) int {
+// cells written: a wide rune or cluster as a pair, a rune of no column in none
+func (v *View) put(cells []terminal.Cell, s string, attrs terminal.Attr) int {
 	n := 0
-	for _, r := range s {
-		w := terminal.RuneWidth(r)
-		if n+w > len(cells) {
+	for s != "" {
+		runes, cols := cell(s)
+		s = s[len(runes):]
+		if n+cols > len(cells) {
 			break
 		}
-		switch w {
+		switch cols {
 		case 1:
-			cells[n] = terminal.Cell{Rune: r, Attrs: attrs}
+			cells[n] = terminal.Cell{Rune: v.runeOf(runes), Attrs: attrs}
 		case 2:
-			cells[n], cells[n+1] = terminal.Cell{Rune: r, Attrs: attrs | terminal.AttrWide}, terminal.Cell{Attrs: attrs | terminal.AttrSpacer}
+			cells[n], cells[n+1] = terminal.Cell{Rune: v.runeOf(runes), Attrs: attrs | terminal.AttrWide}, terminal.Cell{Attrs: attrs | terminal.AttrSpacer}
 		}
-		n += w
+		n += cols
 	}
 	return n
 }
@@ -734,14 +753,76 @@ func put(cells []terminal.Cell, s string, attrs terminal.Attr) int {
 // columns is the cells put writes s in, given most
 func columns(s string, most int) int {
 	n := 0
-	for _, r := range s {
-		w := terminal.RuneWidth(r)
-		if n+w > most {
+	for s != "" {
+		runes, cols := cell(s)
+		if n+cols > most {
 			break
 		}
-		n += w
+		n, s = n+cols, s[len(runes):]
 	}
 	return n
+}
+
+// cell is the runes of the first cell a core lays s in (doc/core.md) and the columns they
+// take: a rune and the marks after it, a rune past ASCII after a joiner, or a skin tone
+// after any past ASCII. A rune of no column with none before it is in no cell.
+func cell(s string) (runes string, cols int) {
+	if s[0] >= ' ' && s[0] < 0x7f && (len(s) == 1 || s[1] < utf8.RuneSelf) { // as most text is
+		return s[:1], 1
+	}
+	first, n := utf8.DecodeRuneInString(s)
+	cols = terminal.RuneWidth(first)
+	for last := first; cols > 0; {
+		r, size := utf8.DecodeRuneInString(s[n:])
+		tone := r >= 0x1f3fb && r <= 0x1f3ff
+		switch {
+		case size < 2 || unicode.IsControl(r), // s ends, or goes on with ASCII or bytes of no rune
+			tone && first < utf8.RuneSelf, !tone && terminal.RuneWidth(r) > 0 && last != '\u200d':
+			return s[:n], cols
+		case tone || r == '\ufe0f':
+			cols = 2
+		}
+		n, last = n+size, r
+	}
+	return s[:n], cols
+}
+
+// runeOf is what a cell of runes holds: the one there is, or the number of a cluster of more,
+// the first of them where there is no number left or none to tell of it
+func (v *View) runeOf(runes string) rune {
+	first, n := utf8.DecodeRuneInString(runes)
+	if n == len(runes) || v.Name == nil {
+		return first
+	}
+	c := v.own[runes]
+	if c == nil {
+		i := slices.IndexFunc(v.taken[:], func(w uint64) bool { return w != ^uint64(0) })
+		if i < 0 {
+			return first
+		}
+		if v.own == nil {
+			v.own = make(map[string]*owned)
+		}
+		bit := bits.TrailingZeros64(^v.taken[i])
+		c = &owned{n: ownFirst + rune(i<<6|bit)}
+		v.own[runes], v.taken[i] = c, v.taken[i]|1<<bit
+		v.Name(c.n, runes)
+	}
+	c.drawn = true
+	return c.n
+}
+
+// takeBack takes back the numbers of the clusters nothing drawn since the last call holds
+func (v *View) takeBack() {
+	for runes, c := range v.own {
+		if !c.drawn {
+			i := c.n - ownFirst
+			delete(v.own, runes)
+			v.taken[i>>6] &^= 1 << (i & 63)
+			v.Name(c.n, "")
+		}
+		c.drawn = false
+	}
 }
 
 // fill sets every cell of cells to c

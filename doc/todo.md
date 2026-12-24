@@ -27,15 +27,6 @@ alone, and a text typed with a mark of its own finds none. Closes with
 `view.Search` matching a text's runes against a cluster's, the server handing it
 each cluster's runes.
 
-## A tab's title keeps a cluster's first rune
-
-- Priority: P3
-- Affected files: `view/`, `client/`
-
-The strip draws a title a rune a cell, so a mark or a joined rune in it is left
-out. Closes with a title's clusters named to the terminal by numbers past
-`core.ClusterMost`, which no session's are.
-
 ## A client killed outright leaves its terminal's keys in full
 
 - Priority: P2, after terminal guards any terminal

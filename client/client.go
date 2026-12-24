@@ -229,6 +229,7 @@ func newClient(term terminal.Terminal, w io.Writer, cfg config.Config) *client {
 	c.windows = runtime.GOOS == "windows"
 	c.pointing = c.desktop != nil || cfg.Pointer == config.PointerAlterm
 	c.view.Resize(term.Size())
+	c.view.Name = func(n rune, runes string) { term.SetCluster(n, runes) }
 	term.SetPasteMode(true)
 	term.SetFocusMode(true)
 	c.follow()

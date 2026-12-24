@@ -5,8 +5,10 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/lixenwraith/alterm/core"
+	"github.com/lixenwraith/alterm/core/vt"
 	"github.com/lixenwraith/color"
 	"github.com/lixenwraith/terminal"
 )
@@ -262,17 +264,154 @@ func TestAFrameDrawnFromDamageIsTheFrameDrawnWhole(t *testing.T) {
 	}
 }
 
-// A title takes the columns its runes are drawn in: a wide rune a pair of
-// cells, a mark none
-func TestATitleTakesTheColumnsItIsDrawnIn(t *testing.T) {
-	var v View
-	v.Resize(12, 1)
-	v.Draw(&Frame{Tabs: []Tab{{ID: 1, Title: "a中\u0301b"}}})
-	want := slices.Concat(row(4, onBar, seg{" 1 a", lit}),
-		[]terminal.Cell{{Rune: '中', Attrs: lit | terminal.AttrWide}, {Attrs: lit | terminal.AttrSpacer}},
-		row(6, onBar, seg{"b ", lit}))
-	if !slices.Equal(v.Cells, want) {
-		t.Errorf("strip:\n%v\nwant\n%v", v.Cells, want)
+// joining are runes that take a cell, a pair or none, and join the one before or not by
+// what that is
+var joining = []rune("ab1 é中❤👩🚀🏽하\u0301\u0323\u20e3\u200b\u200d\u200d\ufe0f")
+
+// laid is a cell as a view or a core lays a text in it: its runes, a spacer's "\x00", and
+// whether it is a pair's
+type laid struct {
+	runes string
+	attrs terminal.Attr
+}
+
+// lay is cells with the runes of their clusters, as name has them
+func lay(cells []core.Cell, name func(n rune) string) (all []laid) {
+	for _, c := range cells {
+		l := laid{string(c.Rune), c.Attrs & (terminal.AttrWide | terminal.AttrSpacer)}
+		if c.Rune >= core.ClusterFirst {
+			l.runes = name(c.Rune)
+		}
+		all = append(all, l)
+	}
+	return all
+}
+
+// A title, and a text typed as far back from its end as there is room, is laid in cells as
+// a core lays it, whatever runes join in it: a cluster by a number the terminal is told the
+// runes of, or where there is none to tell by its first
+func TestATextIsLaidInCellsAsACoreLaysIt(t *testing.T) {
+	rng := rand.New(rand.NewPCG(11, 12))
+	clusters := 0
+	for range 30000 {
+		var runes []rune
+		for range 1 + rng.IntN(30) {
+			runes = append(runes, joining[rng.IntN(len(joining))])
+		}
+		text, k := string(runes), vt.New(80, 1, 0)
+		k.Feed([]byte(text))
+		row := make([]core.Cell, 80)
+		k.Rows(row, 0, 1)
+		want := lay(row[:k.State().CursorX], func(n rune) string { clusters++; return string(k.Cluster(nil, n)) })
+		names := map[rune]string{}
+		v, plain := View{Name: func(n rune, runes string) { names[n] = runes }}, View{}
+		shows := func(what string, w int, f *Frame, from int, want []laid) {
+			t.Helper()
+			for _, v := range []*View{&v, &plain} {
+				v.Resize(w, 1)
+				v.Draw(f)
+			}
+			all := lay(v.Cells[from:], func(n rune) string { return names[n] })
+			for x, l := range want {
+				first, _ := utf8.DecodeRuneInString(l.runes)
+				if c := plain.Cells[from+x]; all[x] != l || c.Rune != first || c.Attrs != v.Cells[from+x].Attrs {
+					t.Fatalf("%s %+q: cell %d shows %+q, or with no numbers %+q; a core has %+q there", what, text, x, all[x].runes, c.Rune, l.runes)
+				}
+			}
+		}
+		n := min(len(want), titleCells)
+		if n < len(want) && want[n].attrs&terminal.AttrSpacer != 0 {
+			n-- // no room is left for the pair
+		}
+		shows("the title", 40, &Frame{Tabs: []Tab{{ID: 1, Title: text}}}, len(" 1 "), want[:n])
+		room := rng.IntN(20)
+		if from := len(want) - room; from > 0 {
+			if from < len(want) && want[from].attrs&terminal.AttrSpacer != 0 {
+				from++
+			}
+			want = want[from:]
+		}
+		mode := &Mode{Asks: "a", Text: text}
+		shows("typed", len(" a: ")+room+1+len(" select 0/0 1 "), &Frame{Screen: screen(1, ""), Mode: mode}, len(" a: "), want)
+		if v.typed != len(" a: ")+len(want) {
+			t.Fatalf("%+q typed in %d cells: the next goes at %d, want it after %d", text, room, v.typed, len(want))
+		}
+	}
+	if clusters < 50000 {
+		t.Errorf("the texts held %d clusters: too few to tell", clusters)
+	}
+}
+
+// The numbers a view gives are past any a core does, each cluster's one while a tab, a
+// message, a text typed or a list shows it and named nothing after, whatever is drawn
+// between; with more clusters than numbers the rest are drawn as their first runes
+func TestAClusterHasANumberWhileItIsShown(t *testing.T) {
+	const cores = core.ClusterFirst + core.ClusterMost
+	rng := rand.New(rand.NewPCG(13, 14))
+	names := map[rune]string{}
+	v := View{Name: func(n rune, runes string) {
+		if names[n] = runes; runes == "" {
+			delete(names, n)
+		}
+	}}
+	v.Resize(60, 8)
+	text := func(letters, marks int) string { // clusters of a letter and a mark, and plain ones
+		var b []rune
+		for range 1 + rng.IntN(20) {
+			if b = append(b, rune('a'+rng.IntN(letters))); rng.IntN(3) > 0 {
+				b = append(b, rune(0x300+rng.IntN(marks)))
+			}
+		}
+		return string(b)
+	}
+	f, full := &Frame{Tabs: []Tab{{ID: 1}, {ID: 2}}}, 0
+	for step := range 20000 {
+		switch rng.IntN(6) {
+		case 0, 1:
+			f.Tabs[rng.IntN(2)].Title = text(3, 3)
+		case 2:
+			f.Message = []string{"", text(3, 3)}[rng.IntN(2)]
+		case 3:
+			if f.Mode = nil; rng.IntN(2) == 0 {
+				f.Mode = &Mode{Asks: "a", Text: text(3, 3)}
+			}
+		case 4:
+			if f.List = nil; rng.IntN(2) == 0 {
+				f.List = &List{Title: text(3, 3), Lines: []string{text(3, 3), text(3, 3)}}
+			}
+		case 5:
+			v.Resize(rng.IntN(70), 1+rng.IntN(8))
+		}
+		if step%1000 == 999 { // more than there are numbers for
+			v.Resize(200, 60)
+			f.List = &List{Lines: make([]string, 59)}
+			for i := range 9 * 59 {
+				f.List.Lines[i%59] += text(26, 0x70)
+			}
+		}
+		v.Draw(f)
+		held := map[rune]bool{}
+		for _, c := range v.Cells {
+			if c.Rune >= core.ClusterFirst {
+				held[c.Rune] = true
+			}
+		}
+		runes := map[string]bool{}
+		for n, name := range names {
+			if !held[n] || n < cores || n >= core.ClusterFirst+terminal.ClusterMost || runes[name] {
+				t.Fatalf("step %d: %#x is %+q, in a cell %v", step, n, name, held[n])
+			}
+			runes[name] = true
+		}
+		if len(held) != len(names) {
+			t.Fatalf("step %d: %d numbers are in cells, %d have names", step, len(held), len(names))
+		}
+		if len(names) == ownMost {
+			full++
+		}
+	}
+	if full < 10 {
+		t.Errorf("every number was taken %d times", full)
 	}
 }
 
