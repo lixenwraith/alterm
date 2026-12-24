@@ -7,10 +7,12 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"os/signal"
 	"runtime"
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/lixenwraith/alterm/client"
 	"github.com/lixenwraith/alterm/config"
@@ -163,16 +165,20 @@ func show(cfg config.Config, ask client.Ask) error {
 	if err != nil {
 		return err
 	}
-	open := func() (terminal.Terminal, error) {
+	if front == config.FrontendWindow {
+		return client.Run(func() (terminal.Terminal, error) { return openWindow(cfg) }, cfg, ask)
+	}
+	// A terminal that is gone is told of by a read, by a write or by the signal of its hang-up,
+	// which ends a client as a kill does, in silence, or comes late: it takes no words either way
+	if !signal.Ignored(syscall.SIGHUP) {
+		signal.Notify(make(chan os.Signal, 1), syscall.SIGHUP)
+	}
+	err = client.Run(func() (terminal.Terminal, error) {
 		t := terminal.New()
 		return t, client.Guard(t)
-	}
-	if front == config.FrontendWindow {
-		open = func() (terminal.Terminal, error) { return openWindow(cfg) }
-	}
-	err = client.Run(open, cfg, ask)
-	if err == nil && front == config.FrontendNested && !onTerminal() {
-		err = client.ErrGone // the signal of its hang-up came first, which ends a client as a kill does
+	}, cfg, ask)
+	if err == nil && !onTerminal() {
+		err = client.ErrGone
 	}
 	return err
 }

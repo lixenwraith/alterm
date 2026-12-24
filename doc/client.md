@@ -97,7 +97,8 @@ lays out its frames and `config` reads its settings.
   session going on, whichever tells of it first: a read or a write that failed (terminal's
   `EventError`, whose reason goes behind those words) or the signal of the hang-up (its
   `EventClosed`). That is a kill's as well, which ends a client in silence with status 0, so
-  alterm looks as it ends whether its terminal is there.
+  alterm looks as it ends whether its terminal is there; and it may come last of the three,
+  so alterm holds it until it has said why it ended.
 
 ## History scrolled back
 
