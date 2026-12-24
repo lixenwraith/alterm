@@ -32,6 +32,14 @@ const (
 	ClusterMost  = terminal.ClusterMost - 1<<10
 )
 
+// Form is the version of the form Save gives a core in, which doc/core.md lays out,
+// FormLeast the oldest that Load takes, and PartMost the bytes a part has at most
+const (
+	Form      = 1
+	FormLeast = 1
+	PartMost  = 4 << 20
+)
+
 // The selections a program sets, as Clipboard numbers them
 const (
 	SelClipboard = iota // OSC 52's c, and its selection named by none
@@ -96,6 +104,15 @@ type Core interface {
 	// Clipboard appends to dst what the program last put on selection sel, and
 	// returns the State().Copies it was put there at, 0 where it put nothing
 	Clipboard(dst []byte, sel int) ([]byte, uint32)
+
+	// Save appends to dst part n, from 0, of what Load makes a core of that goes on as
+	// this one does, and nothing past the last part. It changes nothing.
+	Save(dst []byte, n int) []byte
+
+	// Load takes a saved core's parts into one just made, in order, and then an empty
+	// one, which says that the last came. It reports whether it could: a core that
+	// refused a part, or its end, is to be let go of.
+	Load(p []byte) bool
 }
 
 // State is what a view and an input encoder read of a core beside its cells.

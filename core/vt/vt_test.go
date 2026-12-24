@@ -1,6 +1,9 @@
 package vt
 
 import (
+	"fmt"
+	"os"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -8,6 +11,7 @@ import (
 
 	"github.com/lixenwraith/alterm/core"
 	"github.com/lixenwraith/alterm/core/coretest"
+	"github.com/lixenwraith/terminal"
 )
 
 func newCore(cols, rows, history int) core.Core { return New(cols, rows, history) }
@@ -31,6 +35,95 @@ func FuzzAnyBytesLeaveASoundScreen(f *testing.F) {
 		f.Add([]byte(s), len(s)/2)
 	}
 	f.Fuzz(func(t *testing.T, in []byte, cut int) { coretest.Check(t, coretest.Tier2, newCore, in, cut) })
+}
+
+// Every field of a core is saved but those made anew of others: each is set by the
+// programs here, and is the same in the cores made of the ones saved
+func TestEveryFieldOfACoreIsSaved(t *testing.T) {
+	anew := map[string]string{"cells": "the pool, whose rows Check compares", "wraps": "", "changed": "", "padded": "", "stride": "", "free": "",
+		"screens": "", "scr": "", "hist": "", "start": "", "plane": "", "extras": "", "spares": "", "spare": "of the screen's size",
+		"blanks": "", "joined": "a rune's storage", "buf": "", "parser": "what the half of a sequence fed last leaves", "loading": "nil but in a load"}
+	set := map[string]bool{}
+	for _, in := range []string{
+		"\x1b[?1049h\x1b[4h\x1b[20h\x1b[?7l\x1b[?45;1045;69;1004h\x1b[?1004;45s\x1bV\x1b[2*x\x1b[3;9s\x1b[2;3r\x1b[?6h\x1b[3 q\x1b[>5u\a",
+		"\r\n\r\n\x1b]8;id=a;u\a\x1b[4;58:5:3;1me\u0301\x1b7\x1b]0;t\a\x1b]4;1;#123\a\x1b]52;c;aGk=\a\x1b[c\x1b[H",
+	} {
+		v := New(12, 5, 4)
+		v.Feed([]byte("\r\n\r\n\r\n\r\n\r\n\x1b[2J\x1b[H"))
+		v.Resize(12, 3) // rows below the cursor's lost
+		v.Feed([]byte(in))
+		w := New(1, 1, 0)
+		for n, p := 0, []byte{0}; len(p) > 0; n++ {
+			if p = v.Save(nil, n); !w.Load(p) {
+				t.Fatalf("%q: part %d is refused", in, n)
+			}
+		}
+		a, b := reflect.ValueOf(v).Elem(), reflect.ValueOf(w).Elem()
+		for i := range a.NumField() {
+			name := a.Type().Field(i).Name
+			if _, ok := anew[name]; ok {
+				continue
+			}
+			set[name] = set[name] || !a.Field(i).IsZero()
+			if got, want := fmt.Sprintf("%+v", b.Field(i)), fmt.Sprintf("%+v", a.Field(i)); got != want {
+				t.Errorf("%q: %s is %s, and in the core made of the one saved %s", in, name, want, got)
+			}
+		}
+	}
+	for name, ok := range set {
+		if !ok {
+			t.Errorf("no program here sets %s: whether it is saved shows nowhere", name)
+		}
+	}
+}
+
+// A core that no program leaves is refused, though it is saved: one a bound of its strings
+// is passed in, or one whose fields would have it step out of its rows
+func TestACoreNoProgramLeavesIsRefused(t *testing.T) {
+	for name, breaks := range map[string]func(v *VT){
+		"none broken":              func(v *VT) {},
+		"no key flags":             func(v *VT) { v.depth[1] = 0 },
+		"key flags too deep":       func(v *VT) { v.depth[0] = 17 },
+		"too wide":                 func(v *VT) { v.cols, v.rgt = sideMost+1, sideMost+1 },
+		"lines lost yet to come":   func(v *VT) { v.lost, v.foot = v.lines+9, v.lines+99 },
+		"an alternate with no row": func(v *VT) { v.modes |= core.ModeAltScreen },
+		"a cluster of one rune":    func(v *VT) { v.names[0] = "e" },
+		"a cluster too long":       func(v *VT) { v.names[0] = strings.Repeat("e", runesMost+1) },
+		"a cluster named twice":    func(v *VT) { v.names = append(v.names, v.names[0]) },
+		"half a pair":              func(v *VT) { v.row(1)[0].Attrs |= terminal.AttrSpacer },
+		"a title too long":         func(v *VT) { v.title = make([]byte, stringMax+1) },
+		"answers too long":         func(v *VT) { v.replies = make([]byte, replyMax+1) },
+		"a selection too long":     func(v *VT) { v.clip[1] = make([]byte, clipMax+1) },
+		"a link's id too long":     func(v *VT) { v.links[1].id = make([]byte, idMax+1) },
+		"a link's URI too long":    func(v *VT) { v.links[1].uri = make([]byte, uriMax+1) },
+	} {
+		v, w := New(12, 5, 4), New(1, 1, 0)
+		v.Feed([]byte("\x1b]8;;u\ae\u0301\r\nab"))
+		breaks(v)
+		took := true
+		for n, p := 0, []byte{0}; took && len(p) > 0; n++ {
+			p = v.Save(nil, n)
+			took = w.Load(p)
+		}
+		if took != (name == "none broken") {
+			t.Errorf("a core with %s is taken: %v", name, took)
+		}
+	}
+}
+
+// Any bytes taken for a saved core make a sound one or are refused
+func FuzzAnyBytesLoadASoundCoreOrNone(f *testing.F) {
+	for _, s := range []string{"ab\r\ncd\r\n\n\n\n\n", "\x1b[?47h漢字e\u0301\x1b]8;;u\ax\x1b[4;58:5:3my\x1b7\x1b[?69h\x1b[2;5s", "\x1b[1\"qab\x1b[?6h\x1b[2;4r\x1b[12;3"} {
+		for at := range 40 {
+			f.Add([]byte(s), 7*at, []byte{byte(at)})
+		}
+	}
+	if form, err := os.ReadFile("../coretest/testdata/form1.core"); err == nil {
+		f.Add([]byte(nil), -1, form)
+	}
+	f.Fuzz(func(t *testing.T, in []byte, at int, put []byte) {
+		coretest.CheckLoad(t, newCore, in, at, put)
+	})
 }
 
 // A core warmed by what programs write, every slot of its links held once,
