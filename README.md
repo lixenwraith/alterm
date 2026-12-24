@@ -163,8 +163,9 @@ In the window these chords need no prefix:
 
 A line of the window's text is 24 pixels tall as it opens (`text_size`), and the zoom
 steps through 12, 16, 24, 48, 72 and 96: those Hack is drawn at in whole pixels, a
-size between two being the smaller stretched, its edges gray. A zoom lasts as long as
-its window.
+size between two being the smaller stretched, its edges gray. On a scaled Windows display
+the steps are its own pixels and go on by 24, to 144 at 150 %: a line that opens there at
+36 steps to 48 or 24. A zoom lasts as long as its window.
 
 In the window, where the program shown does not take the pointer, or with Shift
 held where it does (`pointer_modifier`): the wheel scrolls history, or with Ctrl

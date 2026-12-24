@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"math"
 	"math/rand/v2"
 	"net"
 	"os"
@@ -950,14 +951,15 @@ type desk struct {
 	*fake
 	boards     [2]string
 	wide, high int       // its pixels
-	cell       int       // a line's height
+	density    float64   // and how many of them a dp is
+	cell       float64   // a line's height in dp
 	sizes      []float64 // each asked for
 	full       bool      // full screen, as its manager says
 	fills      []bool    // each state asked for
 }
 
 func newDesk(w, h int) *desk {
-	return &desk{fake: newFake(w, h), wide: w * 12, high: h * 24, cell: 24}
+	return &desk{fake: newFake(w, h), wide: w * 12, high: h * 24, density: 1, cell: 24}
 }
 
 func (d *desk) open() (terminal.Terminal, error) { return d, nil }
@@ -969,13 +971,16 @@ func (d *desk) Paste(sel terminal.Selection) {
 func (d *desk) Cell() float64 {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return float64(d.cell)
+	return d.cell
 }
+
+func (d *desk) Density() float64 { return d.density }
 
 func (d *desk) SetCell(dp float64) {
 	d.mu.Lock()
-	d.cell, d.sizes = int(dp), append(d.sizes, dp)
-	d.w, d.h = max(2*d.wide/d.cell, 1), max(d.high/d.cell, 1)
+	d.cell, d.sizes = dp, append(d.sizes, dp)
+	line := int(math.Round(dp * d.density))
+	d.w, d.h = max(2*d.wide/line, 1), max(d.high/line, 1)
 	w, h := d.w, d.h
 	d.mu.Unlock()
 	d.PostEvent(terminal.Event{Type: terminal.EventResize, Width: w, Height: h})
@@ -2387,7 +2392,7 @@ func arrives(m wire.Message) wire.Message {
 // set modes, 100 lines of history held
 func windowed(cfg config.Config, modes core.Mode) (*client, *desk) {
 	d := newDesk(80, 25)
-	d.cell = cfg.TextSize
+	d.cell = float64(cfg.TextSize)
 	c := newClient(d, io.Discard, cfg)
 	c.handle(&wire.Attached{Session: 1, Cols: 80, Rows: 24})
 	n := numbered{cols: 80, rows: 24, lines: 100, held: 100}
@@ -2399,22 +2404,28 @@ func windowed(cfg config.Config, modes core.Mode) (*client, *desk) {
 }
 
 // The commands that zoom, each by its binding and by its chord, step the window's text
-// through the sizes its font draws whole and no further, from one between two to the next
-// of them, and back to the size it opened at; their keys are never the program's
+// through the sizes its font draws whole in the display's own pixels and no further, from
+// one between two to the next of them, and back to the size it opened at; their keys are
+// never the program's
 func TestTheZoomStepsThroughTheSizesTheFontDrawsWhole(t *testing.T) {
 	for _, c := range []struct {
-		opens int
-		keys  string
-		want  []float64
+		opens   int
+		density float64
+		keys    string
+		want    []float64 // the display's pixels
 	}{
-		{24, "=====", []float64{48, 72, 96}}, {24, "----", []float64{16, 12}}, {24, "=0-0", []float64{48, 24, 16, 24}},
-		{20, "=", []float64{24}}, {20, "-", []float64{16}}, {20, "==0--", []float64{24, 48, 20, 16, 12}},
-		{12, "-=", []float64{16}}, {96, "=-", []float64{72}},
+		{24, 1, "=====", []float64{48, 72, 96}}, {24, 1, "----", []float64{16, 12}}, {24, 1, "=0-0", []float64{48, 24, 16, 24}},
+		{20, 1, "=", []float64{24}}, {20, 1, "-", []float64{16}}, {20, 1, "==0--", []float64{24, 48, 20, 16, 12}},
+		{12, 1, "-=", []float64{16}}, {96, 1, "=-", []float64{72}},
+		{24, 1.5, "=======", []float64{48, 72, 96, 120, 144}}, {24, 1.5, "-----", []float64{24, 16, 12}},
+		{24, 1.5, "=0-0", []float64{48, 36, 24, 36}}, {96, 1.5, "=-", []float64{120}},
+		{24, 113. / 96, "==-", []float64{48, 72, 48}}, // where 48 pixels in dp come back as less than 48
 	} {
 		for _, alone := range []bool{false, true} {
 			cfg := config.Default()
 			cfg.TextSize = c.opens
 			cl, d := windowed(cfg, core.ModeAltScreen) // which keeps no key of these for itself
+			d.density = c.density
 			for _, r := range c.keys {
 				if alone {
 					cl.event(chord(r, terminal.ModCtrl))
@@ -2423,9 +2434,10 @@ func TestTheZoomStepsThroughTheSizesTheFontDrawsWhole(t *testing.T) {
 					cl.event(keyOf(terminal.KeyRune, r))
 				}
 			}
-			if ms := said(cl); !slices.Equal(d.sizes, c.want) || len(ms) > 0 {
-				t.Errorf("from %d, %q pressed, alone %v: the sizes asked for are %v, want %v, and the server was sent %v",
-					c.opens, c.keys, alone, d.sizes, c.want, ms)
+			same := func(dp, want float64) bool { return math.Abs(dp*c.density-want) < 1e-9 }
+			if ms := said(cl); !slices.EqualFunc(d.sizes, c.want, same) || len(ms) > 0 {
+				t.Errorf("from %d at %v of the display's to a pixel, %q pressed, alone %v: the sizes asked for are %v, want %v over that, and the server was sent %v",
+					c.opens, c.density, c.keys, alone, d.sizes, c.want, ms)
 			}
 		}
 	}

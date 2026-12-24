@@ -191,15 +191,26 @@ func (c Command) String() string { return commands[c].name }
 // MaxHistory bounds the lines of history a session keeps
 const MaxHistory = 1_000_000
 
-// TextSizes are the pixels a line is tall at each step of the window's zoom: those its
-// font draws whole, a strike's or a whole multiple of the largest's. Any size between two
+// textLeast and textMost bound text_size, as the window does: its font's smallest strike,
+// and four times its largest
+const textLeast, textMost = 12, 96
+
+// TextSizes are the pixels a line is tall at each step of the window's zoom, the display's
+// own, of which density make one of text_size's: those its font draws whole, a strike's or
+// a whole multiple of the largest's, as far as the window takes them. Any size between two
 // is the strike below it stretched, its edges gray.
-var TextSizes = [...]int{12, 16, 24, 48, 72, 96}
+func TextSizes(density float64) []int {
+	sizes := []int{textLeast, 16}
+	for size := 24; float64(size) <= textMost*density; size += 24 {
+		sizes = append(sizes, size)
+	}
+	return sizes
+}
 
 // Config is every setting
 type Config struct {
 	Frontend        Frontend
-	TextSize        int               // the pixels a line is tall as the window opens
+	TextSize        int               // the pixels a line is tall as the window opens, on Windows times its display's scale
 	FallbackFonts   []string          // the window's fonts for what Hack lacks: whole paths, some with a # and a face's number
 	Pointer         Pointer           // who takes the pointer nested
 	PointerModifier terminal.Modifier // held, gives alterm the pointer a program takes
@@ -413,7 +424,7 @@ func (f file) config() (Config, error) {
 		Frontend: Frontend(pick("frontend", f.Frontend, frontends[:])), Pointer: Pointer(pick("pointer", f.Pointer, pointers[:])),
 		KeyForm: KeyForm(pick("key_form", f.KeyForm, keyForms[:]))}
 	within("history", f.History, 0, MaxHistory)
-	within("text_size", f.TextSize, TextSizes[0], TextSizes[len(TextSizes)-1])
+	within("text_size", f.TextSize, textLeast, textMost)
 	held := func(key, name string) terminal.Modifier { return mods[pick(key, name, modifiers[:])].mod }
 	cfg.PointerModifier = held("pointer_modifier", f.PointerModifier)
 	if f.ZoomModifier != "" {

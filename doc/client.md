@@ -185,6 +185,9 @@ ink in gray, %     0   65    0   48    0   52   28   21    0   13    0    9    0
   holds to the font: every size a window takes that is drawn whole. `text_size` opens
   it at any from 12 to 96, 36 being the clearest between 24 and 48; a step from there
   lands on the next of the six, and `zoom_reset` goes back to it.
+- The steps are the display's own pixels, which a line is `Density` times its size of. A
+  Windows display's scale is in that, and the window takes 96 times it: at 150 % one that
+  opens at 24 is 36 pixels a line, and the steps go on from 96 to 120 and 144.
 - Hack holds no wide rune, nor many a symbol. The faces `fallback_fonts` names go to the
   window with it, each file read as the window opens: the one a name spells whole, else
   the one before its last `#`. The first that does not open is said on the strip, why and

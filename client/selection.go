@@ -10,12 +10,13 @@ import (
 
 // Desktop is what a window has beside its terminal, as window.Window has it: a paste of
 // what the system keeps in sel, posted as the terminal's EventPaste; the size of its text,
-// a line's height, whose grid comes as a resize; and full screen, as its manager says it
-// is. A client finds it on the terminal open gives; nested, there is none.
+// a line's height in dp, Density of the display's pixels each, whose grid comes as a resize;
+// and full screen, as its manager says it is. Nested, the terminal open gives has none.
 type Desktop interface {
 	Paste(sel terminal.Selection)
 	Cell() float64
 	SetCell(dp float64)
+	Density() float64
 	Fullscreen() bool
 	SetFullscreen(on bool)
 }

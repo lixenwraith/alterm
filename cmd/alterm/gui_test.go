@@ -119,21 +119,26 @@ func press(term terminal.Terminal, ev terminal.Event) {
 	term.PostEvent(ev)
 }
 
-// The sizes the zoom steps through are those of all a window takes that its font draws
-// in whole pixels: a strike's own, or a whole multiple of the one drawing it. The size a
-// window opens at with no setting is the font's own.
+// The sizes the zoom steps through are those of all a window takes that its font draws in
+// whole pixels of the display's, whatever its scale: a strike's own, or a whole multiple of
+// the one drawing it. The size a window opens at with no setting is the font's own.
 func TestTheZoomsSizesAreThoseTheFontDrawsWhole(t *testing.T) {
 	font := atlas.HackFamily()
 	strikes := font.Strikes()
 	least, face := strikes[0].Height, strikes[len(strikes)-1].Height
-	var whole []int
-	for size := least; size <= 4*face; size++ {
-		if a, w, h := font.Cell(1, float64(size)); h == size && w%a.Width == 0 && h%a.Height == 0 && w/a.Width == h/a.Height {
-			whole = append(whole, size)
+	for _, density := range []float64{1, 110. / 96, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 3, 3.5} {
+		var whole []int
+		for size := least; float64(size) <= 4*float64(face)*density; size++ {
+			if a, w, h := font.Cell(density, float64(size)/density); h == size && w%a.Width == 0 && h%a.Height == 0 && w/a.Width == h/a.Height {
+				whole = append(whole, size)
+			}
+		}
+		if steps := config.TextSizes(density); !slices.Equal(whole, steps) {
+			t.Errorf("at %v of the display's pixels to one the font draws %v whole; the zoom steps through %v", density, whole, steps)
 		}
 	}
-	if own := config.Default().TextSize; !slices.Equal(whole, config.TextSizes[:]) || own != face {
-		t.Errorf("the font draws %v whole, its own %d; the zoom steps through %v from %d", whole, face, config.TextSizes, own)
+	if own := config.Default().TextSize; own != face {
+		t.Errorf("the window opens at %d, the font's own size %d", own, face)
 	}
 }
 

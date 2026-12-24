@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"math/bits"
 	"os"
 	"os/signal"
@@ -861,25 +862,27 @@ func (c *client) step(d int) {
 	}
 }
 
-// zoom takes the window's text to the size of config.TextSizes next above its own, d 1, or
-// below, -1, and back to the one it opened at, 0. Past either end, and nested, where the
-// outer terminal has a zoom of its own, it does nothing.
+// zoom takes the window's text to the size of config.TextSizes, in its display's pixels,
+// next above its own, d 1, or below, -1, and back to the one it opened at, 0. Past either
+// end, and nested, where the outer terminal has a zoom of its own, it does nothing.
 func (c *client) zoom(d int) {
 	if c.desktop == nil {
 		return
 	}
-	sizes, to := config.TextSizes[:], c.cfg.TextSize
+	to := float64(c.cfg.TextSize)
 	if d != 0 {
-		i, on := slices.BinarySearch(sizes, int(c.desktop.Cell()))
+		density := c.desktop.Density()
+		sizes := config.TextSizes(density)
+		i, on := slices.BinarySearch(sizes, int(math.Round(c.desktop.Cell()*density)))
 		if d > 0 && !on {
 			i-- // between two, the one above is where its own would go
 		}
 		if i += d; i < 0 || i == len(sizes) {
 			return
 		}
-		to = sizes[i]
+		to = float64(sizes[i]) / density
 	}
-	c.desktop.SetCell(float64(to))
+	c.desktop.SetCell(to)
 }
 
 // fill asks for full screen, or back: the state the window is not said to be in.

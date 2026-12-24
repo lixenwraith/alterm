@@ -55,15 +55,6 @@ Hack's tallest strike is 24 pixels a line, and the next size it draws whole twic
 that, so one step of the zoom halves the grid each way. Closes with a strike of 32
 or 36 pixels in terminal's font, and `config.TextSizes` the sizes it then draws whole.
 
-## On a scaled Windows display the zoom lands between strikes
-
-- Priority: P3, after terminal's window says how many pixels a dp is
-- Affected files: `client/`, `config/`
-
-A line there is its size times the display's scale: at 150 %, 16, 48 and 96 are
-drawn whole and 12, 24 and 72 with gray edges. The window does not say its scale.
-Closes with the steps chosen by it, in the display's own pixels.
-
 ## A line is found again on a new width by its text
 
 - Priority: P3
