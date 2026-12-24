@@ -6,15 +6,17 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/lixenwraith/alterm/core"
 	"github.com/lixenwraith/alterm/core/vt"
 	"github.com/lixenwraith/terminal"
 )
 
-// glyph is a rune of a session's text and the cells it lies in, a line feed in none
+// glyph is what a cell of a session's text holds, a rune and those that join it, and the
+// cells it lies in, a line feed in none
 type glyph struct {
-	r           rune
+	runes       string
 	first, last Spot
 }
 
@@ -23,6 +25,7 @@ type held struct {
 	cols, history, n int
 	cells            []core.Cell
 	wraps            []uint64
+	names            []string
 }
 
 func hold(k *vt.VT) held {
@@ -30,6 +33,9 @@ func hold(k *vt.VT) held {
 	h := held{cols: int(st.Cols), history: int(st.History), n: int(st.History + st.Rows)}
 	h.cells, h.wraps = make([]core.Cell, h.n*h.cols), k.Wraps(nil, -h.history, h.n)
 	k.Rows(h.cells, -h.history, h.n)
+	for n := range rune(st.Clusters) {
+		h.names = append(h.names, string(k.Cluster(nil, core.ClusterFirst+n)))
+	}
 	return h
 }
 
@@ -44,29 +50,54 @@ func (h *held) whole() (all []glyph) {
 			end--
 		}
 		for x, c := range row[:end] {
-			switch {
-			case c.Attrs&terminal.AttrSpacer != 0:
-			case c.Attrs&terminal.AttrWide != 0:
-				all = append(all, glyph{c.Rune, Spot{line, x}, Spot{line, x + 1}})
-			default:
-				all = append(all, glyph{max(c.Rune, ' '), Spot{line, x}, Spot{line, x}})
+			g := glyph{string(max(c.Rune, ' ')), Spot{line, x}, Spot{line, x}}
+			if c.Rune >= core.ClusterFirst {
+				g.runes = h.names[c.Rune-core.ClusterFirst]
+			}
+			if c.Attrs&terminal.AttrWide != 0 {
+				g.last.X++
+			}
+			if c.Attrs&terminal.AttrSpacer == 0 {
+				all = append(all, g)
 			}
 		}
 		if !h.on(y) {
-			all = append(all, glyph{r: '\n'})
+			all = append(all, glyph{runes: "\n"})
 		}
 	}
 	return all
 }
 
-// scanned is the match a plain scan of all finds: of every place text lies, the nearest to from
+// laidOut is text as a core lays it, what each cell holds of it; a rune that joins, with none
+// before it, is by itself, as it is in no cell
+func laidOut(text string) (cells []string) {
+	for r, n := utf8.DecodeRuneInString(text); n > 0 && terminal.RuneWidth(r) == 0; r, n = utf8.DecodeRuneInString(text) {
+		cells, text = append(cells, text[:n]), text[n:]
+	}
+	k := vt.New(2*len(text)+2, 1, 0)
+	k.Feed([]byte(text))
+	h := hold(k)
+	for _, g := range h.whole() {
+		cells = append(cells, g.runes)
+	}
+	return cells[:len(cells)-1] // but the line's end
+}
+
+// scanned is the match a plain scan of all finds: of every place text lies, the nearest to
+// from. A cell is of text where its first rune is, and every other text has there is among
+// its others.
 func scanned(all []glyph, text string, from Spot, back bool) (found Selection, ok bool) {
-	want := []rune(text)
+	want := laidOut(text)
 	capital := strings.ToLower(text) != text
+	is := func(a, b rune) bool { return a == b || !capital && strings.EqualFold(string(a), string(b)) }
 	for i := 0; i+len(want) <= len(all); i++ {
 		same := true
-		for j, r := range want {
-			same = same && (all[i+j].r == r || !capital && strings.EqualFold(string(all[i+j].r), string(r)))
+		for j := 0; j < len(want) && same; j++ {
+			has, asks := []rune(all[i+j].runes), []rune(want[j])
+			same = is(has[0], asks[0])
+			for _, r := range asks[1:] {
+				same = same && slices.ContainsFunc(has[1:], func(q rune) bool { return is(q, r) })
+			}
 		}
 		at := all[i].first
 		switch {
@@ -94,7 +125,7 @@ func (h *held) searched(text string, from Spot, back bool, most int) (Selection,
 				wraps[y>>6] |= 1 << (y & 63)
 			}
 		}
-		if m, ok := s.Read(h.cells[at*h.cols:(at+n)*h.cols], h.cols, first, wraps); ok {
+		if m, ok := s.Read(h.cells[at*h.cols:(at+n)*h.cols], h.cols, first, wraps, h.names); ok {
 			return m, true
 		}
 		if steps > 2*h.n+2 {
@@ -103,12 +134,17 @@ func (h *held) searched(text string, from Spot, back bool, most int) (Selection,
 	}
 }
 
-// randomLines is a core of lines of random runes, some wide and some of another's case, with
-// erased cells among them, rows that wrap and rows that wrap though both their halves are erased
+// randomLines is a core of lines of random runes, some wide, some of another's case and some
+// that join the one before, with erased cells among them, rows that wrap and rows that wrap
+// though both their halves are erased
 func randomLines(r *rand.Rand) held {
-	runes := [][]rune{[]rune("aaAbBс ﬀСкК中Σσς  "), []rune("aaab"), []rune("a中")}[r.IntN(3)]
-	k := vt.New(1+r.IntN(12), 1+r.IntN(5), r.IntN(30))
-	cols := int(k.State().Cols)
+	runes := [][]rune{[]rune("aaAbBс ﬀСкК中Σσς  "), []rune("aaab"), []rune("a中"),
+		[]rune("aab\u0301\u0301\u0308"), []rune("aA \u0301\u0345\u0399é中👩\u200d\u200d🚀🏽\ufe0f")}[r.IntN(5)]
+	cols, ends := 1+r.IntN(12), r.IntN(4) > 0
+	if !ends { // all is one line, a long one
+		cols *= 3
+	}
+	k := vt.New(cols, 1+r.IntN(5), r.IntN(30))
 	for range 1 + r.IntN(30) {
 		for range r.IntN(3 * cols) {
 			switch r.IntN(12) {
@@ -123,7 +159,7 @@ func randomLines(r *rand.Rand) held {
 		if r.IntN(6) == 0 && cols > 1 { // the row under the cursor, half by half
 			fmt.Fprintf(feeder{k}, "\x1b[1K\x1b[K")
 		}
-		if r.IntN(4) > 0 {
+		if ends && r.IntN(4) > 0 {
 			k.Feed([]byte("\r\n"))
 		}
 	}
@@ -142,25 +178,36 @@ func (f feeder) Write(p []byte) (int, error) { f.k.Feed(p); return len(p), nil }
 
 // Whatever a session's lines hold and wherever it goes from, a search finds what a plain
 // scan of its whole text does, back and forth, however many lines it is handed at a time,
-// and nothing where there is none
+// and nothing where there is none: a letter whatever its marks, and one typed with some
+// where they are among them
 func TestASearchFindsWhatAPlainScanFinds(t *testing.T) {
-	found, across := 0, 0
+	found, across, marked, without, long := 0, 0, 0, 0, 0
 	for seed := range uint64(60000) {
 		r := rand.New(rand.NewPCG(seed, 1))
 		h := randomLines(r)
-		all := append(h.whole(), glyph{r: '\n'})
+		all := append(h.whole(), glyph{runes: "\n"})
 		var text []rune
 		switch at := r.IntN(len(all)); r.IntN(4) {
 		case 0: // of the runes there are, but in an order that may be nowhere
 			for range 1 + r.IntN(4) {
-				text = append(text, all[r.IntN(len(all))].r)
+				some := []rune(all[r.IntN(len(all))].runes)
+				text = append(text, some[r.IntN(len(some)):]...)
 			}
-		default: // what is there, whatever its case
-			for _, g := range all[at:min(at+1+r.IntN(1+r.IntN(40)), len(all))] {
-				if text = append(text, g.r); r.IntN(3) == 0 {
-					text[len(text)-1] = []rune(strings.ToLower(string(g.r)))[0]
+		default: // what is there, whatever its case, with all that joins it, some or none
+			keeps := r.IntN(3)
+			for _, g := range all[at:min(at+1+r.IntN(1+r.IntN([]int{40, 200}[r.IntN(2)])), len(all))] {
+				for i, q := range []rune(g.runes) {
+					if i > 0 && r.IntN(2) >= keeps {
+						continue
+					}
+					if text = append(text, q); r.IntN(3) == 0 {
+						text[len(text)-1] = []rune(strings.ToLower(string(q)))[0]
+					}
 				}
 			}
+		}
+		if r.IntN(8) == 0 { // and one mark more than is there
+			text = slices.Insert(text, 1+r.IntN(len(text)), '\u0301')
 		}
 		want := strings.ReplaceAll(string(text), "\n", "")
 		if want == "" {
@@ -178,10 +225,25 @@ func TestASearchFindsWhatAPlainScanFinds(t *testing.T) {
 			if found++; m.End.Line/int64(most) != m.Start.Line/int64(most) {
 				across++
 			}
+			there := ""
+			for _, g := range all {
+				if !g.first.before(m.Start) && !m.End.before(g.first) && g.runes != "\n" {
+					there += g.runes
+				}
+			}
+			if joins := strings.ContainsFunc(want, func(q rune) bool { return terminal.RuneWidth(q) == 0 }); joins {
+				if marked++; len(laidOut(want)) > 64 { // the places of a word of bits
+					long++
+				}
+			}
+			if utf8.RuneCountInString(there) > utf8.RuneCountInString(want) {
+				without++
+			}
 		}
 	}
-	if found < 10000 || across < 1000 {
-		t.Errorf("%d searches found, %d of them across the lines of a step: the lines hold too little", found, across)
+	if found < 10000 || across < 1000 || marked < 2000 || without < 2000 || long < 20 {
+		t.Errorf("%d searches found, %d of them across the lines of a step, %d of a text with marks, %d of a long one, %d where there are more: too few to tell",
+			found, across, marked, long, without)
 	}
 }
 
@@ -200,7 +262,7 @@ func TestASearchEndsWhateverALineComesTo(t *testing.T) {
 			if first < oldest || first+int64(n) > 10 {
 				t.Fatalf("back %v: it reads from %d, %d lines, of those from %d to 10 as it began", back, first, n, oldest)
 			}
-			s.Read(cells[:n*4], 4, first, nil)
+			s.Read(cells[:n*4], 4, first, nil, nil)
 			read, oldest, end = read+n, oldest+3, end+100
 		}
 		if most := 510; read == 0 || read > most {
@@ -216,7 +278,7 @@ func TestAMatchIsOfLinesThatFollowOneAnother(t *testing.T) {
 		s := NewSearch("ab", Spot{-9, -1}, false)
 		read := func(oldest int64, r rune) bool { // a line of r that wraps
 			first, n := s.Next(oldest, 1, 1)
-			_, found := s.Read([]core.Cell{{Rune: r}}[:n], 1, first, []uint64{1})
+			_, found := s.Read([]core.Cell{{Rune: r}}[:n], 1, first, []uint64{1}, nil)
 			return found
 		}
 		read(-9, 'a')

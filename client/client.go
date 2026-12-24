@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"math/bits"
 	"os"
 	"os/signal"
@@ -189,7 +190,7 @@ type client struct {
 	grab     int
 	pressed  press
 	edge     *time.Timer
-	at       [2]int     // the cell it is at, nowhere from a key on until it moves
+	at       [2]int     // the cell it is at, nowhere from a key or its leave on until it moves
 	failed   chan error // why a link's opener did
 
 	// The mode that selects by keys, nil where it is off, the events that wait for what a
@@ -228,6 +229,7 @@ func newClient(term terminal.Terminal, w io.Writer, cfg config.Config) *client {
 	c.windows = runtime.GOOS == "windows"
 	c.pointing = c.desktop != nil || cfg.Pointer == config.PointerAlterm
 	c.view.Resize(term.Size())
+	c.view.Name = func(n rune, runes string) { term.SetCluster(n, runes) }
 	term.SetPasteMode(true)
 	term.SetFocusMode(true)
 	c.follow()
@@ -757,8 +759,8 @@ var reactions = [...]func(*client, terminal.Event) error{
 	terminal.EventKey: (*client).key, terminal.EventResize: (*client).resized,
 	terminal.EventPaste: (*client).paste, terminal.EventMouse: (*client).pointed,
 	terminal.EventFocus: (*client).focus, terminal.EventClosed: (*client).closed,
-	terminal.EventKeyReport: (*client).reported,
-	terminal.EventError:     func(_ *client, ev terminal.Event) error { return fmt.Errorf("the terminal's input: %w", ev.Err) },
+	terminal.EventKeyReport: (*client).reported, terminal.EventMouseLeave: (*client).left,
+	terminal.EventError: func(_ *client, ev terminal.Event) error { return fmt.Errorf("the terminal's input: %w", ev.Err) },
 }
 
 func (c *client) event(ev terminal.Event) error {
@@ -861,25 +863,27 @@ func (c *client) step(d int) {
 	}
 }
 
-// zoom takes the window's text to the size of config.TextSizes next above its own, d 1, or
-// below, -1, and back to the one it opened at, 0. Past either end, and nested, where the
-// outer terminal has a zoom of its own, it does nothing.
+// zoom takes the window's text to the size of config.TextSizes, in its display's pixels,
+// next above its own, d 1, or below, -1, and back to the one it opened at, 0. Past either
+// end, and nested, where the outer terminal has a zoom of its own, it does nothing.
 func (c *client) zoom(d int) {
 	if c.desktop == nil {
 		return
 	}
-	sizes, to := config.TextSizes[:], c.cfg.TextSize
+	to := float64(c.cfg.TextSize)
 	if d != 0 {
-		i, on := slices.BinarySearch(sizes, int(c.desktop.Cell()))
+		density := c.desktop.Density()
+		sizes := config.TextSizes(density)
+		i, on := slices.BinarySearch(sizes, int(math.Round(c.desktop.Cell()*density)))
 		if d > 0 && !on {
 			i-- // between two, the one above is where its own would go
 		}
 		if i += d; i < 0 || i == len(sizes) {
 			return
 		}
-		to = sizes[i]
+		to = float64(sizes[i]) / density
 	}
-	c.desktop.SetCell(float64(to))
+	c.desktop.SetCell(to)
 }
 
 // fill asks for full screen, or back: the state the window is not said to be in.
@@ -921,7 +925,7 @@ func (c *client) key(ev terminal.Event) error {
 // list and in the mode, and else none unbound, nor the prefix pressed twice, nor a chord
 // that scrolls the alternate screen, which has no history. A modifier goes with the next.
 func (c *client) claim(ev terminal.Event) bool {
-	if config.Lone(ev.Key) {
+	if terminal.LoneKey(ev.Key) {
 		return c.list != nil || c.mode != nil
 	}
 	if c.list != nil {
@@ -991,7 +995,7 @@ func (c *client) chosen(l *listing) {
 // the live screen
 func (c *client) input(ev terminal.Event) error {
 	if s := c.shown(); s != nil && (c.list == nil && c.mode == nil || ev.Action == terminal.KeyRelease || ev.Type == terminal.EventFocus) {
-		if ev.Type == terminal.EventPaste || ev.Type == terminal.EventKey && ev.Action == terminal.KeyPress && !config.Lone(ev.Key) {
+		if ev.Type == terminal.EventPaste || ev.Type == terminal.EventKey && ev.Action == terminal.KeyPress && !terminal.LoneKey(ev.Key) {
 			c.scroll(s, -s.screen.Back)
 		}
 		c.put(&wire.Input{Session: s.id, Event: ev})
@@ -1056,9 +1060,15 @@ func (c *client) pointed(ev terminal.Event) error {
 	return nil
 }
 
+// left takes the link shown away as the pointer leaves the window, until it is back
+func (c *client) left(terminal.Event) error {
+	c.at, c.owed = nowhere, c.owed || c.frame.Link != 0
+	return nil
+}
+
 func (c *client) focus(ev terminal.Event) error {
 	if c.focused = ev.Focused; !c.focused {
-		c.at, c.owed = nowhere, c.owed || c.frame.Link != 0
+		c.left(ev)
 	}
 	return c.input(ev)
 }

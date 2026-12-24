@@ -17,25 +17,6 @@ reads and a session's start, under emulation, where its leader nearly doubles it
 Closes with that check run on FreeBSD, and the benchmarks, bench and the start
 on bare metal (lixenwraith/scratch's `alterm-eval/bench.sh`).
 
-## A search reads a cluster as its first rune
-
-- Priority: P3
-- Affected files: `server/`, `view/`
-
-A cell of a rune with marks, or of runes joined, is found by its first rune
-alone, and a text typed with a mark of its own finds none. Closes with
-`view.Search` matching a text's runes against a cluster's, the server handing it
-each cluster's runes.
-
-## A tab's title keeps a cluster's first rune
-
-- Priority: P3
-- Affected files: `view/`, `client/`
-
-The strip draws a title a rune a cell, so a mark or a joined rune in it is left
-out. Closes with a title's clusters named to the terminal by numbers past
-`core.ClusterMost`, which no session's are.
-
 ## A client killed outright leaves its terminal's keys in full
 
 - Priority: P2, after terminal guards any terminal
@@ -54,24 +35,6 @@ once terminal's guard, which restores a console alone, restores any terminal
 Hack's tallest strike is 24 pixels a line, and the next size it draws whole twice
 that, so one step of the zoom halves the grid each way. Closes with a strike of 32
 or 36 pixels in terminal's font, and `config.TextSizes` the sizes it then draws whole.
-
-## On a scaled Windows display the zoom lands between strikes
-
-- Priority: P3, after terminal's window says how many pixels a dp is
-- Affected files: `client/`, `config/`
-
-A line there is its size times the display's scale: at 150 %, 16, 48 and 96 are
-drawn whole and 12, 24 and 72 with gray edges. The window does not say its scale.
-Closes with the steps chosen by it, in the display's own pixels.
-
-## After a zoom the window's edge stops between cells
-
-- Priority: P3, after terminal's window gives its manager the cell a zoom leaves
-- Affected files: `cmd/alterm/`
-
-On X11 the manager resizes the window by the cell it opened with: at 48 pixels a line
-an edge dragged stops at each 24, and half a cell is black around the grid. Closes
-with the manager told the cell as it changes, where that moves no window.
 
 ## A line is found again on a new width by its text
 
@@ -100,48 +63,38 @@ line, and all but a plain literal costs it 2 us a row of 80 columns for the sear
   answer the strip shows, neither by the connection's end
 - a key that types one, bound as the others are
 
+## A search takes é for another letter than e with a mark
+
+- Priority: P3
+- Affected files: `view/`
+
+Most keyboards type é as one rune, and where its program wrote e and a mark, as macOS
+names files, a search finds none; nor the other way about. Closes with `view.Search`
+reading both in one form, by Unicode's decompositions, which the standard library has not.
+
+## Which runes join in a cell is written twice
+
+- Priority: P3
+- Affected files: `core/vt/`, `view/`
+
+`view.cell` lays the texts alterm writes itself, and those it searches for, as `core/vt`
+lays a program's, and says again which runes join: a test holds one to the other. Closes
+with one function that both call, terminal's own beside its `RuneWidth` for one.
+
 ## The window draws no wide rune
 
 - Priority: P2, after lixenwraith/font has an engine
 - Affected files: `cmd/alterm/gui.go`, `config/`, `README.md`, `AGENTS.md`
 
-Hack holds none, so CJK and emoji show as U+FFFD across their two cells.
-`fallback_fonts` names files to draw them from, and lixenwraith/font opens none yet,
-which the strip says. Closes with font's engine and:
+Its font holds none, so CJK and emoji show as ▯ across their two cells, and a letter with
+a mark as the letter alone. `fallback_fonts` names files to draw them from, and
+lixenwraith/font opens none yet, which the strip says. Closes with font's engine and:
 
 - a test that the window draws with the faces that open, and one that a number its file
   has no face for is refused on the strip by name, the first never taken for it;
 - a family's name taken in a path's place, which an update of the font leaves as it is;
 - the system's fonts found where the setting names none;
 - terminal's GPU drawing their glyphs as its raster does, an item of its own.
-
-## Terminal's folds of a key are written twice
-
-- Priority: P3, after terminal exports them
-- Affected files: `config/`
-
-`Chord.full`, `twins` and `Lone` say again what terminal knows: the key a legacy
-control byte folds, the main block's twin of a keypad key, and which keys are
-modifiers or locks. Closes with terminal's own used in their place.
-
-## An underline's color by index is the terminal's
-
-- Priority: P3
-- Affected files: `client/`, `view/`
-
-An underline colored by a palette index (SGR 58:5) goes to the terminal as the
-index, so where the session's program set that index's color (OSC 4) the terminal
-draws its own. Closes with the index read by the session's palette, as a cell's
-colors are.
-
-## A link stays shown as the pointer leaves the window
-
-- Priority: P3, after terminal tells of it
-- Affected files: `client/`
-
-No event says the pointer left, so a link it was over at the window's edge keeps
-its URI in the tabs' place until a key or the focus going. Closes with terminal
-posting it and the client taking the link away.
 
 ## A program reads no selection
 

@@ -108,19 +108,12 @@ func (ss *session) step(s *seeker) *wire.Found {
 	s.cells = slices.Grow(s.cells[:0], n*cols)[:n*cols]
 	ss.core.Rows(s.cells, int(first-top), n)
 	s.wraps = ss.core.Wraps(s.wraps, int(first-top), n)
-	bases := ss.bases
+	names := ss.names
 	ss.mu.Unlock()
 	if n == 0 {
 		return &wire.Found{Session: q.Session, N: q.N, Lines: st.Lines}
 	}
-	if len(bases) != 0 { // a cluster is searched as its first rune
-		for i := range s.cells {
-			if r := s.cells[i].Rune - core.ClusterFirst; r >= 0 && int(r) < len(bases) {
-				s.cells[i].Rune = bases[r]
-			}
-		}
-	}
-	m, ok := s.s.Read(s.cells, cols, first, s.wraps)
+	m, ok := s.s.Read(s.cells, cols, first, s.wraps, names)
 	if !ok {
 		return nil
 	}

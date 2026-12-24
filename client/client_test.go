@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"math"
 	"math/rand/v2"
 	"net"
 	"os"
@@ -787,7 +788,7 @@ func FuzzAnyBytesFromAServer(f *testing.F) {
 		&wire.Fetched{Session: 1, Kind: wire.FetchColors, Set: 3, Data: strings.Repeat("\x01\x02\x03\x01", 258)},
 		&wire.Rows{Session: 1, Row: -8, Cols: 20, Lines: 31, Wraps: []uint64{0x3}, Cells: cells, Planes: []uint64{0x81}, Extras: links},
 		recut, &wire.Rows{Session: 1, Row: -60, Cols: 10, Lines: 1<<32 + 60, Wraps: []uint64{0x5555}, Cells: slices.Repeat(cells, 4)[:600]},
-		&wire.Title{Session: 1, Text: "a title"}, &wire.Attached{Session: 2, Cols: 3, Rows: 2}, update(2, 0, 3, 2, cells, 0),
+		&wire.Title{Session: 1, Text: "a ti\u0301tle \U0001f469\u200d\U0001f680"}, &wire.Attached{Session: 2, Cols: 3, Rows: 2}, update(2, 0, 3, 2, cells, 0),
 		&wire.Found{Session: 1, N: 1, Found: true, Lines: 30, First: wire.Spot{Row: -9, X: 3}, Last: wire.Spot{Row: -7, X: 40}},
 		&wire.Found{Session: 1, N: 2, Lines: 31},
 		&wire.Sessions{List: []wire.Session{{ID: 1, Title: "x"}, {ID: 2}}}, &wire.Exited{Session: 1}, &wire.Error{Text: "no"},
@@ -801,7 +802,7 @@ func FuzzAnyBytesFromAServer(f *testing.F) {
 		return pointer(x, y, terminal.MouseBtnLeft, action, 0)
 	}
 	over := pointer(3, 1, terminal.MouseBtnNone, terminal.MouseActionMove, 0)
-	acts := []terminal.Event{{}, {}, over, over, pointer(3, 1, terminal.MouseBtnLeft, terminal.MouseActionPress, terminal.ModCtrl|terminal.ModShift),
+	acts := []terminal.Event{{}, {}, over, over, {Type: terminal.EventMouseLeave}, over, pointer(3, 1, terminal.MouseBtnLeft, terminal.MouseActionPress, terminal.ModCtrl|terminal.ModShift),
 		pointer(3, 1, terminal.MouseBtnWheelUp, terminal.MouseActionPress, 0), chord('-', terminal.ModCtrl),
 		left(1, 2, terminal.MouseActionPress), left(11, 0, terminal.MouseActionDrag), {}, left(2, 4, terminal.MouseActionDrag), {},
 		left(2, 4, terminal.MouseActionRelease), prefix, keyOf(terminal.KeyPageUp, 0),
@@ -856,12 +857,11 @@ func FuzzAnyBytesFromAServer(f *testing.F) {
 	})
 }
 
-// A frame's making at 240x66, as a client makes one for each update of the
-// session shown: the update parsed and applied and the frame composed, one row
-// changed or every row, one row with every row composed, with a selection over it
-// being made or with the view scrolled back half a page, half of what it shows
-// history kept; and one row and every row with a link marked, with colors set and with
-// the screen reversed
+// A frame's making at 240x66, as a client makes one for each update of the session shown: the
+// update parsed and applied and the frame composed, one row changed or every row, one row with
+// every row composed, with a selection over it being made or the view scrolled back half a
+// page, half of what it shows history kept; and either with a link marked, with colors set,
+// with those and underlines colored by index, and with the screen reversed
 func BenchmarkFrame(b *testing.B) {
 	const w, h, lines = 240, 66, 1000
 	linked := func(cl *client, s *session) { // the pointer over a link on the first row
@@ -891,6 +891,8 @@ func BenchmarkFrame(b *testing.B) {
 		{"every row, a link", h - 1, false, linked},
 		{"one row, colors set", 1, false, colored},
 		{"every row, colors set", h - 1, false, colored},
+		{"one row, underlines by index", 1, false, colored},
+		{"every row, underlines by index", h - 1, false, colored},
 		{"one row, reversed", 1, false, nil},
 		{"every row, reversed", h - 1, false, nil},
 		{"every row, in the mode", h - 1, false, (*client).enter},
@@ -921,6 +923,11 @@ func BenchmarkFrame(b *testing.B) {
 			for y := range c.changed {
 				u.Dirty[y>>6] |= 1 << (y & 63)
 			}
+			if strings.HasSuffix(c.name, "by index") {
+				u.Planes, u.Extra = u.Dirty, func(int) []core.Extra {
+					return append(slices.Repeat([]core.Extra{{Under: color.RGB{R: 1}, Kind: core.UnderIndex}}, 40), make([]core.Extra, w-40)...)
+				}
+			}
 			_, payload, _, _ := wire.Next(wire.Append(nil, u))
 			var kept wire.Update
 			kept.Parse(payload)
@@ -950,14 +957,15 @@ type desk struct {
 	*fake
 	boards     [2]string
 	wide, high int       // its pixels
-	cell       int       // a line's height
+	density    float64   // and how many of them a dp is
+	cell       float64   // a line's height in dp
 	sizes      []float64 // each asked for
 	full       bool      // full screen, as its manager says
 	fills      []bool    // each state asked for
 }
 
 func newDesk(w, h int) *desk {
-	return &desk{fake: newFake(w, h), wide: w * 12, high: h * 24, cell: 24}
+	return &desk{fake: newFake(w, h), wide: w * 12, high: h * 24, density: 1, cell: 24}
 }
 
 func (d *desk) open() (terminal.Terminal, error) { return d, nil }
@@ -969,13 +977,16 @@ func (d *desk) Paste(sel terminal.Selection) {
 func (d *desk) Cell() float64 {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return float64(d.cell)
+	return d.cell
 }
+
+func (d *desk) Density() float64 { return d.density }
 
 func (d *desk) SetCell(dp float64) {
 	d.mu.Lock()
-	d.cell, d.sizes = int(dp), append(d.sizes, dp)
-	d.w, d.h = max(2*d.wide/d.cell, 1), max(d.high/d.cell, 1)
+	d.cell, d.sizes = dp, append(d.sizes, dp)
+	line := int(math.Round(dp * d.density))
+	d.w, d.h = max(2*d.wide/line, 1), max(d.high/line, 1)
 	w, h := d.w, d.h
 	d.mu.Unlock()
 	d.PostEvent(terminal.Event{Type: terminal.EventResize, Width: w, Height: h})
@@ -1216,10 +1227,10 @@ func TestASelectionAProgramSetsIsCopiedOnce(t *testing.T) {
 	})
 }
 
-// The link under the pointer is shown, its cells marked and its URI, asked for
-// once, on the strip, until a key; a click with the settings' modifier opens it
-// where its scheme is listed, the URI one argument whatever it holds, and the strip
-// says why not. A program that takes the pointer is sent no move it did not ask for.
+// The link under the pointer is shown, its cells marked and its URI, asked for once, on
+// the strip, until a key or the pointer's leave; a click with the settings' modifier opens
+// it where its scheme is listed, the URI one argument whatever it holds, and the strip says
+// why not. A program that takes the pointer is sent no move it did not ask for.
 func TestTheLinkUnderThePointerIsShownAndOpened(t *testing.T) {
 	const cols, rows = 60, 7
 	const fails = rows - 1
@@ -1319,6 +1330,11 @@ func TestTheLinkUnderThePointerIsShownAndOpened(t *testing.T) {
 		d.events <- terminal.Event{Type: terminal.EventFocus}
 		s.expect(&wire.Input{Session: 1, Event: terminal.Event{Type: terminal.EventFocus}})
 		strip(" 1")
+		d.events <- at(1, 1, terminal.MouseActionMove, 0)
+		strip(" " + uris[1])
+		d.events <- terminal.Event{Type: terminal.EventMouseLeave}
+		strip(" 1")
+		d.unmarked(t)
 		d.events <- at(1, 1, terminal.MouseActionMove, 0)
 		strip(" " + uris[1])
 		d.resize(cols, rows+1) // as a zoom does: over what the pointer is, its next move tells
@@ -1565,6 +1581,54 @@ func TestAProgramsColorsAreDrawnWithTheUpdateThatSetThem(t *testing.T) {
 		s.expect(ask)
 	})
 	running(t, term, played)
+}
+
+// An underline colored by an index goes to the terminal in the color its session's program
+// set that index to, a new one though no row of its changed, and by the index where that is
+// not set or reset, as another session shows it
+func TestAnUnderlinesIndexIsTheSessionsColor(t *testing.T) {
+	const cols, rows = 12, 1
+	term := newFake(cols, rows+1)
+	c := newClient(term, io.Discard, config.Default())
+	by := func(index uint8) core.Extra { return core.Extra{Under: color.RGB{R: index}, Kind: core.UnderIndex} }
+	attach := func(id uint32) {
+		cells := slices.Repeat([]core.Cell{{Rune: 'x', Attrs: terminal.AttrUnderline}}, cols)
+		u := update(id, 0, cols, rows, cells, 0)
+		u.Planes, u.Extra = u.Dirty, func(int) []core.Extra { return append([]core.Extra{by(5), by(6)}, make([]core.Extra, cols-2)...) }
+		c.handle(&wire.Attached{Session: id, Cols: cols, Rows: rows})
+		c.handle(arrives(u))
+	}
+	sets := func(count uint32, five color.RGB, set bool) { // and the update that says so changes no row
+		u := update(1, count, cols, rows, nil, 0)
+		u.Dirty, u.State.Colors = nil, count
+		c.handle(arrives(u))
+		c.draw() // which asks for them
+		data := make([]byte, 4*258)
+		if set {
+			copy(data[4*5:], []byte{five.B, five.G, five.R, 1})
+		}
+		c.handle(&wire.Fetched{Session: 1, Kind: wire.FetchColors, Set: count, Data: string(data)})
+	}
+	shows := func(what string, five core.Extra) {
+		t.Helper()
+		c.draw()
+		if plane := term.planes[len(term.planes)-1]; len(plane) != rows+1 || plane[0][0] != five || plane[0][1] != by(6) || plane[0][2] != (core.Extra{}) {
+			t.Errorf("%s: the terminal is handed the plane %+v, want %+v first, index 6 and none", what, plane, five)
+		}
+	}
+	red, blue := color.RGB{R: 0xf0, G: 1, B: 2}, color.RGB{B: 0xf0}
+	attach(1)
+	shows("no color set", by(5))
+	sets(1, red, true)
+	shows("set", core.Extra{Under: red, Kind: core.UnderRGB})
+	attach(2)
+	shows("in another session", by(5))
+	c.show(0)
+	shows("back in the one", core.Extra{Under: red, Kind: core.UnderRGB})
+	sets(2, blue, true)
+	shows("set anew", core.Extra{Under: blue, Kind: core.UnderRGB})
+	sets(3, blue, false)
+	shows("reset", by(5))
 }
 
 // A copy of the user's takes the place of a program's the terminal is not given yet
@@ -2382,7 +2446,7 @@ func arrives(m wire.Message) wire.Message {
 // set modes, 100 lines of history held
 func windowed(cfg config.Config, modes core.Mode) (*client, *desk) {
 	d := newDesk(80, 25)
-	d.cell = cfg.TextSize
+	d.cell = float64(cfg.TextSize)
 	c := newClient(d, io.Discard, cfg)
 	c.handle(&wire.Attached{Session: 1, Cols: 80, Rows: 24})
 	n := numbered{cols: 80, rows: 24, lines: 100, held: 100}
@@ -2394,22 +2458,28 @@ func windowed(cfg config.Config, modes core.Mode) (*client, *desk) {
 }
 
 // The commands that zoom, each by its binding and by its chord, step the window's text
-// through the sizes its font draws whole and no further, from one between two to the next
-// of them, and back to the size it opened at; their keys are never the program's
+// through the sizes its font draws whole in the display's own pixels and no further, from
+// one between two to the next of them, and back to the size it opened at; their keys are
+// never the program's
 func TestTheZoomStepsThroughTheSizesTheFontDrawsWhole(t *testing.T) {
 	for _, c := range []struct {
-		opens int
-		keys  string
-		want  []float64
+		opens   int
+		density float64
+		keys    string
+		want    []float64 // the display's pixels
 	}{
-		{24, "=====", []float64{48, 72, 96}}, {24, "----", []float64{16, 12}}, {24, "=0-0", []float64{48, 24, 16, 24}},
-		{20, "=", []float64{24}}, {20, "-", []float64{16}}, {20, "==0--", []float64{24, 48, 20, 16, 12}},
-		{12, "-=", []float64{16}}, {96, "=-", []float64{72}},
+		{24, 1, "=====", []float64{48, 72, 96}}, {24, 1, "----", []float64{16, 12}}, {24, 1, "=0-0", []float64{48, 24, 16, 24}},
+		{20, 1, "=", []float64{24}}, {20, 1, "-", []float64{16}}, {20, 1, "==0--", []float64{24, 48, 20, 16, 12}},
+		{12, 1, "-=", []float64{16}}, {96, 1, "=-", []float64{72}},
+		{24, 1.5, "=======", []float64{48, 72, 96, 120, 144}}, {24, 1.5, "-----", []float64{24, 16, 12}},
+		{24, 1.5, "=0-0", []float64{48, 36, 24, 36}}, {96, 1.5, "=-", []float64{120}},
+		{24, 113. / 96, "==-", []float64{48, 72, 48}}, // where 48 pixels in dp come back as less than 48
 	} {
 		for _, alone := range []bool{false, true} {
 			cfg := config.Default()
 			cfg.TextSize = c.opens
 			cl, d := windowed(cfg, core.ModeAltScreen) // which keeps no key of these for itself
+			d.density = c.density
 			for _, r := range c.keys {
 				if alone {
 					cl.event(chord(r, terminal.ModCtrl))
@@ -2418,9 +2488,10 @@ func TestTheZoomStepsThroughTheSizesTheFontDrawsWhole(t *testing.T) {
 					cl.event(keyOf(terminal.KeyRune, r))
 				}
 			}
-			if ms := said(cl); !slices.Equal(d.sizes, c.want) || len(ms) > 0 {
-				t.Errorf("from %d, %q pressed, alone %v: the sizes asked for are %v, want %v, and the server was sent %v",
-					c.opens, c.keys, alone, d.sizes, c.want, ms)
+			same := func(dp, want float64) bool { return math.Abs(dp*c.density-want) < 1e-9 }
+			if ms := said(cl); !slices.EqualFunc(d.sizes, c.want, same) || len(ms) > 0 {
+				t.Errorf("from %d at %v of the display's to a pixel, %q pressed, alone %v: the sizes asked for are %v, want %v over that, and the server was sent %v",
+					c.opens, c.density, c.keys, alone, d.sizes, c.want, ms)
 			}
 		}
 	}
@@ -2708,6 +2779,58 @@ func TestTheTerminalNamesTheShownSessionsClustersAndLinks(t *testing.T) {
 		has("e\u0301", "http://one")
 	})
 	running(t, term, played)
+}
+
+// A tab shows its title's marked letter and joined emoji, and the list those of the titles
+// in it, by numbers that are none of its session's. The terminal is told their runes as long
+// as a title shown holds them, and that they are nothing after.
+func TestATitlesClustersAreNamedWhileTheyAreShown(t *testing.T) {
+	const astronaut, own = "\U0001f469\u200d\U0001f680", core.ClusterFirst + core.ClusterMost
+	term := newFake(40, 4)
+	c := newClient(term, io.Discard, config.Default())
+	cells := make([]core.Cell, 40*3)
+	cells[0].Rune = core.ClusterFirst
+	u := update(1, 0, 40, 3, cells, 0)
+	u.State.Clusters = 1
+	c.handle(&wire.Attached{Session: 1, Cols: 40, Rows: 3})
+	c.handle(arrives(u))
+	c.draw()
+	c.handle(&wire.Fetched{Session: 1, Kind: wire.FetchClusters, Set: 1, Data: "\x03o\u0308"})
+	shows := func(what string, y int, want string, named ...string) {
+		t.Helper()
+		c.draw()
+		frame, _ := term.last()
+		got, numbers := "", []string{term.named[core.ClusterFirst]}
+		for x, cell := range frame[y*40 : (y+1)*40] {
+			switch wide := cell.Attrs&terminal.AttrWide != 0; {
+			case cell.Rune < core.ClusterFirst:
+				got += string(cell.Rune)
+			case cell.Rune < own || wide != (frame[y*40+x+1].Attrs&terminal.AttrSpacer != 0):
+				t.Errorf("%s: cell %d holds the number %#x, wide %v", what, x, cell.Rune, wide)
+			default:
+				got += term.named[cell.Rune]
+			}
+		}
+		for n, runes := range term.named {
+			if n >= own {
+				numbers = append(numbers, runes)
+			}
+		}
+		slices.Sort(numbers[1:])
+		if named = append([]string{"o\u0308"}, named...); strings.TrimRight(got, " ") != want || !slices.Equal(numbers, named) {
+			t.Errorf("%s: row %d shows %+q, and the terminal has %+q named; want %+q and %+q", what, y, got, numbers, want, named)
+		}
+	}
+	c.handle(&wire.Title{Session: 1, Text: "cafe\u0301 " + astronaut})
+	shows("a title", 3, " 1 cafe\u0301 "+astronaut+"\x00", "e\u0301", astronaut)
+	c.handle(&wire.Sessions{List: []wire.Session{{ID: 2, Cols: 1, Rows: 1, Title: "a\u0301 e\u0301"}}})
+	shows("a list", 1, " 2: 1x1, 0 attached: a\u0301 e\u0301", "a\u0301", "e\u0301", astronaut)
+	c.event(keyOf(terminal.KeyEscape, 0))
+	shows("the list left", 3, " 1 cafe\u0301 "+astronaut+"\x00", "e\u0301", astronaut)
+	c.handle(&wire.Title{Session: 1, Text: "u\u0308 plain"})
+	shows("another title", 3, " 1 u\u0308 plain", "u\u0308")
+	c.handle(&wire.Title{Session: 1, Text: "plain"})
+	shows("a title of none", 3, " 1 plain")
 }
 
 // A window is handed a link's cells and asked to name no link: its links are

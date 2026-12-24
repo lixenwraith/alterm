@@ -155,6 +155,10 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   `anew`, and the copies hold the view and the frame alone. Instructions a frame
   under callgrind settle what timings on a cloud VM leave open, a run's total over
   its frames.
+- openbox may miss a window that opens as it starts, and takes one that is there: open the
+  window, then start it, then wait for `_NET_CLIENT_LIST`.
+- A test ends its client before its X server: one lost as a window closes goes to Xlib's own
+  handler, which ends the test binary, once in some 20 runs and naming no test.
 - The window is dragged by its edge under Xvfb with openbox: press three pixels
   under the client area and move in small steps. It has no class to search for:
   the root's `_NET_CLIENT_LIST` names it, and `compare -metric AE` counts the
@@ -208,6 +212,10 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   `alterm-eval/window.py`). Its refs may be a tree not committed: `git stash create`.
 - The client's fuzz target stops counting at some 80 runs while the fuzzer
   minimizes: `-fuzzminimizetime=20x` runs it 570,000 times in its minute.
+- A mark is typed into tmux as its bytes, `send-keys -l $'cafe\xcc\x81'`: bash leaves a
+  `\u0301` as it is written in a C locale, and the search then looks for a backslash.
+- A range over extras copies each field by field, 25 instructions a cell where one read in
+  place by its index takes 13.
 - A frame's instructions are counted by building the benchmark before and after
   (`go test -c`, `GOEXPERIMENT=simd`) and running each under callgrind at two
   `-test.benchtime=Nx`: the difference over the frames between is a frame's, whatever the

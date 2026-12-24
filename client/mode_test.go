@@ -37,7 +37,7 @@ func (d *driven) search(m *wire.Search) {
 		if n == 0 {
 			break
 		}
-		if sel, ok := q.Read(d.rows(int(first-top), n), int(st.Cols), first, d.core.Wraps(nil, int(first-top), n)); ok {
+		if sel, ok := q.Read(d.rows(int(first-top), n), int(st.Cols), first, d.core.Wraps(nil, int(first-top), n), nil); ok {
 			f.Found = true
 			f.First, f.Last = wire.Spot{Row: int(sel.Start.Line - top), X: sel.Start.X}, wire.Spot{Row: int(sel.End.Line - top), X: sel.End.X}
 			break
@@ -1006,6 +1006,26 @@ func TestTheKeysThatWaitAreBounded(t *testing.T) {
 	c.handle(arrives(&wire.Found{Session: 1, N: c.searches, Lines: 100}))
 	if served(c); len(c.queue) > 0 || c.cursor(c.shown()).Line != 0 {
 		t.Errorf("answered, %d wait still, the cursor on line %d", len(c.queue), c.cursor(c.shown()).Line)
+	}
+}
+
+// The pointer's leave waits for a search in its turn, behind the moves that came before it:
+// a link it was over then is not shown once that is answered
+func TestThePointersLeaveWaitsBehindItsMoves(t *testing.T) {
+	for _, leaves := range []bool{false, true} {
+		c, d := windowed(config.Default(), 0)
+		s := c.shown()
+		s.linked, s.screen.Extras, s.uris = true, slices.Repeat([]core.Extra{{Link: 1}}, len(s.screen.Cells)), map[uint32]string{1: "x://1"}
+		pressed(t, c, "ctrl_b ? a enter")
+		c.event(pointer(3, 3, terminal.MouseBtnNone, terminal.MouseActionMove, 0))
+		if leaves {
+			c.event(terminal.Event{Type: terminal.EventMouseLeave})
+		}
+		c.handle(arrives(&wire.Found{Session: 1, N: c.searches, Lines: 100}))
+		served(c)
+		if strip, _ := stripOf(d.fake); c.frame.Link != 0 == leaves || strings.Contains(strip, "x://1") == leaves {
+			t.Errorf("the pointer moved over a link, then gone %v: link %d is shown, and the strip says %q", leaves, c.frame.Link, strip)
+		}
 	}
 }
 

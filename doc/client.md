@@ -185,14 +185,20 @@ ink in gray, %     0   65    0   48    0   52   28   21    0   13    0    9    0
   holds to the font: every size a window takes that is drawn whole. `text_size` opens
   it at any from 12 to 96, 36 being the clearest between 24 and 48; a step from there
   lands on the next of the six, and `zoom_reset` goes back to it.
-- Hack holds no wide rune, nor many a symbol. The faces `fallback_fonts` names go to the
-  window with it, each file read as the window opens: the one a name spells whole, else
-  the one before its last `#`. The first that does not open is said on the strip, why and
-  then its name, number and all, and the window opens all the same, since a setting is
-  mended in a terminal: what is no file, a pipe or a device, is not read at all.
+- The steps are the display's own pixels, which a line is `Density` times its size of. A
+  Windows display's scale is in that, and the window takes 96 times it: at 150 % one that
+  opens at 24 is 36 pixels a line, and the steps go on from 96 to 120 and 144.
+- The strikes hold no wide rune. Signs and letters of one column that Hack lacks are in
+  them from DejaVu Sans Mono, and a rune in neither is ▯. The faces `fallback_fonts` names
+  go to the window with them, each file read as the window opens: the one a name spells
+  whole, else the one before its last `#`. The first that does not open is said on the
+  strip, why and then its name, number and all, and the window opens all the same, since a
+  setting is mended in a terminal: what is no file, a pipe or a device, is not read at all.
 - The window's grid follows as one `EventResize`, for a zoom as for a drag's step: the
   client gives each session one `Resize`, and a program that fills the screen is told
   its new size once. The pointer is over another cell then, which its next move tells.
+- The window's manager resizes it by the cell a zoom left, so an edge dragged stops at
+  whole cells at any size, with nothing black around the grid.
 - `fullscreen` asks for the state the window does not say it is in, on X11 its
   manager's word: pressed again before the manager answered it asks for the same.
 
@@ -215,9 +221,9 @@ A state counts it and a `Fetch` brings it.
   while a row of it may hold one, a bit a row saying which, and those of the history
   it keeps: a session with no link costs an update a test of two lengths.
 - The link under the pointer is found as each frame is drawn, so it is the one there
-  as the screen moves under a pointer at rest; a key or the focus lost takes it away
-  until the pointer moves. Its URI is asked for once, and it is shown once that is
-  here: a link the session holds no more is not.
+  as the screen moves under a pointer at rest; a key, the focus lost or the pointer
+  leaving the window takes it away until that moves over it again. Its URI is asked for
+  once, and it is shown once that is here: a link the session holds no more is not.
 - The pointer's every move is asked of the terminal only once a session has sent an
   extra, and is its program's only where that asks for it.
 - A click opens the link the last frame showed and no other, so what opens is what
@@ -250,9 +256,17 @@ A state counts it and a `Fetch` brings it.
   named (`SetCluster`). As `Clusters` moves past the names a session's screen has, the
   frame asks for the rest and waits, 50 ms at most; a selection reads them. Sessions
   number alike, so as another is shown each number is named as it has it, or nothing.
+- The texts alterm writes itself, a tab's title, a list, a message and a text typed, are
+  laid in cells as a core lays them, and their clusters take the numbers past
+  `core.ClusterMost`, which no session's has: one each as long as the strip or the list
+  shows it, named nothing after. A terminal has 1,024 of them; a cluster past those is
+  its first rune.
 - A frame of a session that has sent an extra goes with its plane (`FlushExtras`): each
   row's extras as the view shows the row, history's among them. The terminal draws an
   underline in its color, in the window too.
+- An underline's color by index is read as a cell's is, turned on a reversed screen and in
+  the color its program set: with the cells of each row drawn, where a program set colors
+  or reversed its screen, so no other session's frame is looked at for it.
 - Nested, a link's URI is asked for as an update or history brings its cells, once, and
   named to the terminal (`SetLink`), which shows the link itself; as another session is
   shown its links take the numbers. A window is named none: its links are alterm's.
@@ -517,3 +531,46 @@ every row, a link            167,456   167,407   170,016
   test terminal's own.
 - A session that has sent an extra pays 2,600 a frame for its plane's rows and, nested,
   for the links in the rows an update brings, each asked for once.
+
+On terminal v0.37.0, with an underline's index read by its session's palette and a title's
+clusters numbered, against the build before them on v0.36.0 and a copy of that:
+instructions a frame of `BenchmarkFrame` under callgrind, a long run less a short one:
+
+```
+                                  before      copy      this
+one row                            3,122     3,137     3,057
+every row                         52,732    52,797    52,776
+one row, scrolled back            30,564    30,671    30,677
+one row, a link                    8,680     8,623     8,642
+every row, a link                170,059   170,303   170,496
+one row, colors set               14,076    14,045    13,976
+every row, colors set            760,334   760,086   760,013
+one row, underlines by index       9,275     9,264    12,920
+every row, underlines by index   365,538   365,396   574,671
+```
+
+- A frame with neither pays for neither: the other rows lie within the copy's spread, 0.4 %.
+  An index is looked for in each row drawn that holds extras, in a session whose program set
+  colors or reversed its screen alone: 15 instructions a cell where the row has one.
+- In time, sixteen rounds, benchstat finds no change in them (p ≥ 0.1) but in one row with
+  a link, 2.5 % slower at p = 0.03, which 25 rounds more put between the build before and
+  its copy.
+- Clusters are looked for as the strip or a list is drawn again: 0.3 us more a strip of
+  three titles of 24 letters.
+
+`bench`'s rows, those three in turn, eight rounds of 64 MiB and two idle, pinned; medians,
+in which benchstat finds no change (p ≥ 0.2):
+
+```
+                               before      copy      this
+plain, MB/s in                    107       103       112
+       frames/s                   343       372       323
+styled, MB/s in                    98      95.7        95
+       frames/s                   121       112       180
+scroll, MB/s in                  20.5      20.6        21
+       frames/s                   311       292       279
+frames, MB/s in                   120       117       119
+       frames/s                  54.8        49      52.4
+a key to the screen, ms          0.95     0.965     0.925
+idle, wakeups/s                     0         0         0
+```

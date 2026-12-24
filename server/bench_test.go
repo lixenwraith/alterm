@@ -87,55 +87,67 @@ func (t *timed) Wraps(dst []uint64, y, n int) []uint64 {
 }
 
 // A search of a million lines of 80 columns, words of 1 to 9 letters, in the steps it reads
-// them in: to a match in the line furthest off, and to none; and how long a step holds the
-// session, the median of all and the longest
+// them in: to a match in the line furthest off, and to none; and the same of words that begin
+// with a marked letter, one of the text's marked too. How long a step holds the session, the
+// median of all and the longest
 func BenchmarkSearch(b *testing.B) {
 	const most, cols = 1_000_000, 80
-	rng, some := rand.New(rand.NewPCG(7, 7)), []byte(nil)
-	for range 1000 {
-		row := []byte(nil)
-		for len(row) < cols {
-			row = append(row, strings.Repeat(string(rune('a'+rng.IntN(26))), 1+rng.IntN(9))+" "...)
+	for _, marked := range []bool{false, true} {
+		mark, of := "", ""
+		if marked {
+			mark, of = "\u0301", ", marked"
 		}
-		some = append(append(some, row[:cols-1]...), "z\r\n"...)
-	}
-	k := &timed{Core: vt.New(cols, 24, most)}
-	ss := &session{core: k}
-	k.Feed([]byte("the oldest line\r\n"))
-	for range (most + 22) / 1000 {
-		k.Feed(some)
-	}
-	k.Feed([]byte("\x1b[H\x1b[J" + strings.Repeat("\r\n", 23) + "the newest line"))
-	ss.collect()
-	st := ss.state
-	for _, c := range []struct {
-		name, text string
-		back       bool
-	}{{"back to the oldest line", "oldest line", true}, {"back to none", "no line", true}, {"forth to the newest line", "newest line", false}} {
-		b.Run(c.name, func(b *testing.B) {
-			k.held = k.held[:0]
-			b.ReportAllocs()
-			for b.Loop() {
-				from := int(st.Rows)
-				if !c.back {
-					from = -int(st.History)
-				}
-				var f *wire.Found
-				s := newSeeker(&wire.Search{Back: c.back, Lines: st.Lines, From: wire.Spot{Row: from}, Text: c.text})
-				for f == nil {
-					f = ss.step(s)
-				}
-				if f.Found != (c.text != "no line") {
-					b.Fatalf("%q is found: %v", c.text, f.Found)
+		rng, some := rand.New(rand.NewPCG(7, 7)), []byte(nil)
+		for range 1000 {
+			row := []byte(nil)
+			for len(row) < cols {
+				row = append(row, strings.Repeat(string(rune('a'+rng.IntN(26))), 1+rng.IntN(9))+" "...)
+			}
+			for i, letter := range row[:cols-1] {
+				if some = append(some, letter); letter != ' ' && (i == 0 || row[i-1] == ' ') {
+					some = append(some, mark...)
 				}
 			}
-			slices.Sort(k.held)
-			held := func(at int) float64 { return float64(k.held[at].Nanoseconds()) / 1e3 }
-			b.ReportMetric(float64(st.History+st.Rows)*float64(b.N)/b.Elapsed().Seconds()/1e6, "Mrows/s")
-			b.ReportMetric(held(len(k.held)/2), "held-us")
-			b.ReportMetric(held(len(k.held)*999/1000), "held-us-p99.9")
-			b.ReportMetric(held(len(k.held)-1), "held-us-max")
-		})
+			some = append(some, "z\r\n"...)
+		}
+		k := &timed{Core: vt.New(cols, 24, most)}
+		ss := &session{core: k}
+		k.Feed([]byte("the o" + mark + "ldest line\r\n"))
+		for range (most + 22) / 1000 {
+			k.Feed(some)
+		}
+		k.Feed([]byte("\x1b[H\x1b[J" + strings.Repeat("\r\n", 23) + "the n" + mark + "ewest line"))
+		ss.collect()
+		st := ss.state
+		for _, c := range []struct {
+			name, text string
+			back       bool
+		}{{"back to the oldest line", "o" + mark + "ldest line", true}, {"back to none", "no" + mark + " line", true}, {"forth to the newest line", "n" + mark + "ewest line", false}} {
+			b.Run(c.name+of, func(b *testing.B) {
+				k.held = k.held[:0]
+				b.ReportAllocs()
+				for b.Loop() {
+					from := int(st.Rows)
+					if !c.back {
+						from = -int(st.History)
+					}
+					var f *wire.Found
+					s := newSeeker(&wire.Search{Back: c.back, Lines: st.Lines, From: wire.Spot{Row: from}, Text: c.text})
+					for f == nil {
+						f = ss.step(s)
+					}
+					if f.Found != (c.name != "back to none") {
+						b.Fatalf("%q is found: %v", c.text, f.Found)
+					}
+				}
+				slices.Sort(k.held)
+				held := func(at int) float64 { return float64(k.held[at].Nanoseconds()) / 1e3 }
+				b.ReportMetric(float64(st.History+st.Rows)*float64(b.N)/b.Elapsed().Seconds()/1e6, "Mrows/s")
+				b.ReportMetric(held(len(k.held)/2), "held-us")
+				b.ReportMetric(held(len(k.held)*999/1000), "held-us-p99.9")
+				b.ReportMetric(held(len(k.held)-1), "held-us-max")
+			})
+		}
 	}
 }
 

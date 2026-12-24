@@ -4,7 +4,9 @@ import (
 	"math"
 	"math/bits"
 	"slices"
+	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/lixenwraith/alterm/core"
 	"github.com/lixenwraith/terminal"
@@ -13,9 +15,11 @@ import (
 // Search looks for a text in lines it is handed some at a time, those Next names, from a
 // cell back or forth: the lines as Text has them, a row that wraps joined to the next, an
 // erased cell a space but after a row's last rune. It is the one reader of a cell as what
-// is searched, and does as much for each whatever the text (Knuth, Morris and Pratt).
+// is searched, and does as much for each whatever the text: Knuth, Morris and Pratt's
+// automaton over the first rune of each, and beside it the marks the text has.
 type Search struct {
-	want  []letter // the text's, in the order the lines are read
+	want  []letter // the first rune of each cell the text is laid in, in the order the lines are read
+	marks []marks  // and what joins those it does, none where the text has no marks
 	fail  []int    // how many of want still match where one past so many does not
 	back  bool
 	from  Spot
@@ -27,7 +31,20 @@ type Search struct {
 	at    int    // how many of want the runes read last match
 	trail []Spot // the cells of those, the newest at n-1, as a ring
 	n     int
-	past  int // ahead: the runes from the cell on, so far
+	past  int      // ahead: the runes from the cell on, so far
+	names []string // the runes of the clusters in the lines being read, by number
+
+	// Where the text has marks, a bit for each place in want: those the cell read last may have
+	// in a match some cell of which so far lacks a mark; and those whose marks a cell of a lone
+	// rune lacks, and one of each cluster met
+	lacks, bare []uint64
+	lack        map[rune][]uint64
+}
+
+// marks are the runes of a text that join one in its cell, the one at a place in want
+type marks struct {
+	at  int
+	all []letter
 }
 
 // letter is what a rune of a text matches: itself, or whatever differs from it in case
@@ -50,6 +67,15 @@ func letterOf(r rune, fold bool) letter {
 	l := letter{all[0], all[0], all[0], all[0]}
 	copy(l[:], all)
 	return l
+}
+
+// firstOf is the first rune of what a cell holds: r itself, or of the cluster names has by
+// that number its first
+func firstOf(r rune, names []string) rune {
+	if i := int(r - core.ClusterFirst); i >= 0 && i < len(names) {
+		r, _ = utf8.DecodeRuneInString(names[i])
+	}
+	return r
 }
 
 // next is the first cell of row from x on, back or forth to stop, whose rune is of l: stop
@@ -83,17 +109,51 @@ func (l *letter) next(row []core.Cell, x, stop int) int {
 	return stop
 }
 
+// nextOf is next where cells hold clusters, each its first rune
+func (l *letter) nextOf(row []core.Cell, x, stop int, names []string) int {
+	step := 1
+	if x > stop {
+		step = -1
+	}
+	for ; x != stop; x += step {
+		r := row[x].Rune
+		if r >= core.ClusterFirst {
+			r = firstOf(r, names)
+		}
+		if l.has(r) {
+			return x
+		}
+	}
+	return stop
+}
+
 // NewSearch looks for text, of a rune at least, from the cell from: the match that begins
 // nearest before it, back, or after it. Letters match in either case unless text holds a
-// capital.
+// capital, and whatever marks theirs have, but for those a letter of text has, which are
+// among them: so do all the runes that join one in a cell, as a core lays them.
 func NewSearch(text string, from Spot, back bool) *Search {
 	s := &Search{back: back, from: from, line: from.Line}
 	fold := !slices.ContainsFunc([]rune(text), unicode.IsUpper)
-	for _, r := range text {
-		s.want = append(s.want, letterOf(r, fold))
+	for text != "" {
+		runes, _ := cell(text)
+		text = text[len(runes):]
+		for i, r := range runes {
+			switch l := letterOf(r, fold); {
+			case i == 0:
+				s.want = append(s.want, l)
+			case len(s.marks) == 0 || s.marks[len(s.marks)-1].at < len(s.want)-1:
+				s.marks = append(s.marks, marks{len(s.want) - 1, []letter{l}})
+			default:
+				m := &s.marks[len(s.marks)-1]
+				m.all = append(m.all, l)
+			}
+		}
 	}
 	if back {
 		slices.Reverse(s.want)
+		for i := range s.marks {
+			s.marks[i].at = len(s.want) - 1 - s.marks[i].at
+		}
 	}
 	s.ahead = back && len(s.want) > 1
 	s.fail = make([]int, len(s.want)+1)
@@ -107,7 +167,39 @@ func NewSearch(text string, from Spot, back bool) *Search {
 		s.fail[i+1] = k
 	}
 	s.trail = make([]Spot, 1<<bits.Len(uint(len(s.want))))
+	if len(s.marks) > 0 {
+		s.lacks, s.bare, s.lack = make([]uint64, (len(s.want)+63)>>6), s.short(""), make(map[rune][]uint64)
+	}
 	return s
+}
+
+// short is the places in want whose marks are not all among joined, what joins a cell's
+// first rune
+func (s *Search) short(joined string) []uint64 {
+	places := make([]uint64, (len(s.want)+63)>>6)
+	for _, m := range s.marks {
+		if slices.ContainsFunc(m.all, func(l letter) bool { return !strings.ContainsFunc(joined, l.has) }) {
+			places[m.at>>6] |= 1 << (m.at & 63)
+		}
+	}
+	return places
+}
+
+// mark goes on with lacks to a cell of a match, which holds r: a match that lacked a mark
+// lacks it a place on, and so does one with this cell at a place whose marks it lacks
+func (s *Search) mark(r rune) {
+	own := s.bare
+	if i := int(r - core.ClusterFirst); i >= 0 && i < len(s.names) {
+		if own = s.lack[r]; own == nil {
+			_, n := utf8.DecodeRuneInString(s.names[i])
+			own = s.short(s.names[i][n:])
+			s.lack[r] = own
+		}
+	}
+	over := uint64(0)
+	for i, places := range s.lacks {
+		s.lacks[i], over = places<<1|over|own[i], places>>63
+	}
 }
 
 // Next is the lines to be read next, n from first on and most at most, of a session that
@@ -132,9 +224,11 @@ func (s *Search) Next(oldest, end int64, most int) (first int64, n int) {
 	return s.line, int(max(min(int64(most), end-s.line), 0))
 }
 
-// Read takes the lines Next named, cols cells each, with a bit for each that wraps, and
-// reports the match among them and those before
-func (s *Search) Read(cells []core.Cell, cols int, first int64, wraps []uint64) (Selection, bool) {
+// Read takes the lines Next named, cols cells each, with a bit for each that wraps and the
+// runes of the clusters they hold, as a Screen's Names, and reports the match among them and
+// those before
+func (s *Search) Read(cells []core.Cell, cols int, first int64, wraps []uint64, names []string) (Selection, bool) {
+	s.names = names
 	n := len(cells) / max(cols, 1)
 	row := func(y int) []core.Cell { return cells[y*cols : (y+1)*cols] }
 	on := func(y int) bool { return y>>6 < len(wraps) && wraps[y>>6]>>(y&63)&1 != 0 }
@@ -197,7 +291,12 @@ func (s *Search) match(row []core.Cell, line int64) (Selection, bool) {
 	want := s.want
 	for ; x != stop; x += step {
 		if s.at == 0 {
-			if x = want[0].next(row, x, stop); x == stop {
+			if len(s.names) > 0 {
+				x = want[0].nextOf(row, x, stop, s.names)
+			} else {
+				x = want[0].next(row, x, stop)
+			}
+			if x == stop {
 				break
 			}
 		}
@@ -205,11 +304,14 @@ func (s *Search) match(row []core.Cell, line int64) (Selection, bool) {
 		if c.Attrs&terminal.AttrSpacer != 0 {
 			continue
 		}
-		at := s.at
-		for at > 0 && !want[at].has(c.Rune) {
+		at, r := s.at, c.Rune
+		if r >= core.ClusterFirst {
+			r = firstOf(r, s.names)
+		}
+		for at > 0 && !want[at].has(r) {
 			at = s.fail[at]
 		}
-		if !want[at].has(c.Rune) {
+		if !want[at].has(r) {
 			s.at = 0
 			continue
 		}
@@ -224,6 +326,9 @@ func (s *Search) match(row []core.Cell, line int64) (Selection, bool) {
 		}
 		s.trail[s.n&mask] = here
 		s.n++
+		if s.lacks != nil {
+			s.mark(c.Rune)
+		}
 		if at < len(want) {
 			s.at = at
 			continue
@@ -233,7 +338,7 @@ func (s *Search) match(row []core.Cell, line int64) (Selection, bool) {
 		if s.back {
 			m = Selection{Spot{line, x}, m.Start}
 		}
-		if !s.back || m.Start.before(s.from) {
+		if k := at - 1; (!s.back || m.Start.before(s.from)) && (s.lacks == nil || s.lacks[k>>6]>>(k&63)&1 == 0) {
 			return m, true
 		}
 	}

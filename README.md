@@ -12,7 +12,7 @@ window. The CPU draws; a GPU is used only where one is there already.
 
 ## Status
 
-v0.18.0 is a terminal emulator end to end, its shells behind the server and its
+v0.20.0 is a terminal emulator end to end, its shells behind the server and its
 client nested in a terminal or in the window:
 
 - `core`: the boundary an emulator core is driven through, flat enough for a
@@ -68,7 +68,9 @@ A client draws in one of two places and is the same program in both:
   terminal, which shows and opens them as its own; `pointer = "alterm"` gives the
   pointer to alterm, as in the window, and alterm then shows and opens them: where
   it runs, so over SSH on the far machine. A terminal may keep Ctrl with a click
-  for itself, as xterm does for a menu: `links.modifier` names another key.
+  for itself, as xterm does for a menu: `links.modifier` names another key. None says
+  that the pointer left it, so a link it was over at the edge stays shown until a key
+  or its next move.
 - Nested, a paste is the terminal's own, and the paste commands say so. A copy is
   sent to the terminal (OSC 52), which may be set to refuse it and never says:
   tmux takes one with `set-clipboard on`, xterm with `allowWindowOps`.
@@ -77,10 +79,11 @@ A client draws in one of two places and is the same program in both:
   and one that has none leaves the window as it is.
 - A cursor a program asks to blink is the terminal's to blink nested; in the
   window it blinks for 15 s after it last moved, then rests shown.
-- The window draws every style in Hack, blinking text steady, a wide rune as
-  U+FFFD across its two cells and of a rune with marks or joined runes the first;
-  nested, the terminal draws each its own way, and `fallback_fonts` is nothing to
-  it. A terminal that joins fewer runes than alterm shows the first of them.
+- The window draws every style in Hack, blinking text steady, and signs and letters that
+  Hack lacks, such as ❤ ☀ ✔ ➜, in DejaVu Sans Mono. A rune neither has is ▯, a wide one,
+  as CJK and emoji are, across its two cells; of a rune with marks or of joined runes the
+  first is drawn. Nested, the terminal draws each its own way, and `fallback_fonts` is
+  nothing to it. A terminal that joins fewer runes than alterm shows the first of them.
 - Windows has no primary selection: a selection reaches the clipboard by the
   copy command alone, `paste_primary` pastes the clipboard, and the middle button
   nothing.
@@ -161,8 +164,9 @@ In the window these chords need no prefix:
 
 A line of the window's text is 24 pixels tall as it opens (`text_size`), and the zoom
 steps through 12, 16, 24, 48, 72 and 96: those Hack is drawn at in whole pixels, a
-size between two being the smaller stretched, its edges gray. A zoom lasts as long as
-its window.
+size between two being the smaller stretched, its edges gray. On a scaled Windows display
+the steps are its own pixels and go on by 24, to 144 at 150 %: a line that opens there at
+36 steps to 48 or 24. A zoom lasts as long as its window.
 
 In the window, where the program shown does not take the pointer, or with Shift
 held where it does (`pointer_modifier`): the wheel scrolls history, or with Ctrl
@@ -172,13 +176,13 @@ the screen; a selection is the primary selection as it is made; the middle butto
 pastes the primary selection; and a click with Ctrl held (`links.modifier`) opens
 the link shown.
 
-The link under the pointer, one a program prints as such (OSC 8), is shown until a
-key: its cells underlined, or not where its program underlines them, and its URI
-on the strip. A program wrote that URI, so a link opens only where `links.schemes`
-lists its scheme, and `links.opener` is run with the URI as one argument, through no
-shell. One that holds a control character opens nowhere, nor on Windows one that
-holds a space or a quote, where each program splits its command line its own way. The
-strip says why one does not open.
+The link under the pointer, one a program prints as such (OSC 8), is shown until a key
+or until the pointer leaves the window: its cells underlined, or not where its program
+underlines them, and its URI on the strip. A program wrote that URI, so a link opens only
+where `links.schemes` lists its scheme, and `links.opener` is run with the URI as one
+argument, through no shell. One that holds a control character opens nowhere, nor on
+Windows one that holds a space or a quote, where each program splits its command line its
+own way. The strip says why one does not open.
 
 ### A selection by keys, and a search
 
@@ -229,6 +233,9 @@ on the alternate screen of its rows alone:
   too where the search entered that.
 - It finds the text across a row's wrap, not from one line into the next, and in either
   case unless it holds a capital.
+- A letter is found whatever marks it has, and one typed with a mark only where it has that
+  mark. An emoji joined of several is found by its first, or by as many as are typed. é
+  typed as one character finds that alone, and not the e and a mark some programs print.
 - In the mode it goes from the cursor. After the prefix `?` and `/` enter the mode and go
   over all the view shows first, back from its end or forth from its start.
 - A match is shown as a selection is, the cursor on its first cell: `y` copies it, `v`
@@ -258,7 +265,7 @@ default:
 ```toml
 frontend = "auto"    # auto, window or nested
 text_size = 24       # the pixels a line is tall as the window opens, from 12 to 96
-fallback_fonts = []  # font files for what Hack lacks, in the window; none opens yet
+fallback_fonts = []  # font files for what Hack and DejaVu lack, in the window; none opens yet
 pointer = "terminal" # nested, the pointer's taker: the terminal, or alterm
 pointer_modifier = "shift" # held, takes the pointer from a program: ctrl, alt or shift
 zoom_modifier = "ctrl" # held in the window, the wheel zooms: ctrl, alt or shift; empty, never
@@ -384,7 +391,7 @@ key that counts in two places at once goes to the first of these: the prefix, th
 own, `[bindings]` where no prefix is set, `[chords]`.
 
 `fallback_fonts` names each file by its whole path, on Windows with `/` or `\\`, and a
-character Hack lacks is drawn by the first that has it. A collection holds several faces:
+character shown as ▯ is drawn by the first that has it. A collection holds several faces:
 `#` and a number after the path take one, counted from 0, and without them the first is
 taken. A path may hold a `#` of its own, as the whole of it is tried as a file first. Noto
 Sans CJK's first face draws Japanese forms, and its Simplified Chinese is

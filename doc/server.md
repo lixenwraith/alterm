@@ -88,9 +88,13 @@ names, are answered with no bytes.
 - What a cell is to a search, and where it lies in a text, is `view.Search`'s alone. That
   is handed rows and knows of no session, and each rune costs it as much whatever the
   text: Knuth, Morris and Pratt's automaton, which a wrap or a step's end does not reset.
-- A cluster is searched as its first rune. A session keeps each cluster's as it is made,
-  a step takes them under the lock and reads its rows by them outside it, and a session
-  that made none pays a test of one length.
+- The text is laid in cells as a core lays it. A cell matches one of the text's where their
+  first runes do and each rune that joins the text's is among those that join it: `e` finds
+  an e with any mark, and one typed with its mark an e with that mark. The automaton needs
+  letters that match alike wherever they match at all, so it goes by the first runes, and a
+  bit for each cell of the text beside it says whether a match as far as there lacks a mark.
+- A session keeps each cluster's runes as it is made, and a step takes them under the lock
+  and reads its rows by them outside it.
 
 ## Input
 
@@ -164,6 +168,25 @@ forth to the newest line   181      5.5        24    23    118   1,311
   a client's screen: 57,000 to 74,000 of them, each there within 1.2 to 2.8 ms, and the
   search took 1.6 s. With no rest between the steps they were 186 to 276, within 3.6.
 - What a program and a key lose to searches without end is in [bench.md](bench.md).
+
+With a cluster's runes matched, against the build before and a copy of it, six rounds in
+turn; and lines whose every word begins with a marked letter, each text with one marked too,
+which the build before finds nowhere but where there is none to find. Medians, ms:
+
+```
+                                    before   copy   this
+back to the oldest line                203    203    201
+back to none                           204    207    203
+forth to the newest line               189    203    181
+back to the oldest line, marked          -      -    399
+back to none, marked                   357    363    370
+forth to the newest line, marked         -      -    390
+```
+
+- benchstat finds no change in a row both have (p ≥ 0.18). A plain row takes 1,706
+  instructions back for 1,694, and allocates and holds the session as before.
+- The dearest text there is, a kilobyte of marked letters over rows of the same one, costs
+  34 ns a cell.
 
 A session's start, from an `Attach` to the update that first shows `/bin/sh`'s
 prompt, the median of four rounds of 60 with the two builds in turn: on FreeBSD
