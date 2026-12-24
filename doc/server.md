@@ -88,9 +88,13 @@ names, are answered with no bytes.
 - What a cell is to a search, and where it lies in a text, is `view.Search`'s alone. That
   is handed rows and knows of no session, and each rune costs it as much whatever the
   text: Knuth, Morris and Pratt's automaton, which a wrap or a step's end does not reset.
-- A cluster is searched as its first rune. A session keeps each cluster's as it is made,
-  a step takes them under the lock and reads its rows by them outside it, and a session
-  that made none pays a test of one length.
+- The text is laid in cells as a core lays it. A cell matches one of the text's where their
+  first runes do and each rune that joins the text's is among those that join it: `e` finds
+  an e with any mark, and one typed with its mark an e with that mark. The automaton needs
+  letters that match alike wherever they match at all, so it goes by the first runes, and a
+  bit for each cell of the text beside it says whether a match as far as there lacks a mark.
+- A session keeps each cluster's runes as it is made, and a step takes them under the lock
+  and reads its rows by them outside it.
 
 ## Input
 

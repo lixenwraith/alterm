@@ -155,20 +155,31 @@ func (c *client) ask(n uint32, text string) {
 	c.until("a refusal", func(m wire.Message) bool { _, ok := m.(*wire.Error); return ok })
 }
 
-// A cluster is found by its first rune, whatever joined it
-func TestASearchReadsAClusterAsItsFirstRune(t *testing.T) {
+// A search has the runes of each cluster its session made, one made since the last among
+// them: a letter is found with its mark typed and without, and not with another
+func TestASearchHasTheRunesOfTheClusters(t *testing.T) {
 	start, programs := fakes(1)
 	path := serve(t, config.Default(), start)
 	a := dial(t, path, true)
 	id := a.attach(0, 20, 5)
-	f := <-programs
+	f, n := <-programs, uint32(0)
+	finds := func(text string, want wire.Spot, cells int) {
+		t.Helper()
+		n++
+		st := a.states[id]
+		f := a.found(&wire.Search{Session: id, N: n, Lines: st.Lines, From: wire.Spot{Row: 0, X: -1}, Text: text})
+		if f.Found != (cells > 0) || f.Found && (f.First != want || f.Last != wire.Spot{Row: want.Row, X: want.X + cells - 1}) {
+			t.Errorf("%+q is found %v from %+v to %+v; want %d cells from %+v", text, f.Found, f.First, f.Last, cells, want)
+		}
+	}
 	f.write("a cafe\u0301 in\r\nend")
 	a.shows(id, "end")
-	st := a.states[id]
-	if f := a.found(&wire.Search{Session: id, N: 1, Lines: st.Lines, From: wire.Spot{Row: 0, X: -1}, Text: "cafe i"}); !f.Found ||
-		f.First != (wire.Spot{Row: 0, X: 2}) || f.Last != (wire.Spot{Row: 0, X: 7}) {
-		t.Errorf("\"cafe i\" over a marked e is found as %+v", f)
-	}
+	finds("cafe i", wire.Spot{Row: 0, X: 2}, 6)
+	finds("cafe\u0301 i", wire.Spot{Row: 0, X: 2}, 6)
+	finds("cafe\u0300 i", wire.Spot{}, 0)
+	f.write(" \U0001f469\u200d\U0001f680 here")
+	a.shows(id, "here")
+	finds("d \U0001f469\u200d\U0001f680 h", wire.Spot{Row: 1, X: 2}, 6)
 }
 
 // A client's search ends at the step it is in, unanswered, as it asks for another, for none,

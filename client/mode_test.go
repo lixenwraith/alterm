@@ -37,7 +37,7 @@ func (d *driven) search(m *wire.Search) {
 		if n == 0 {
 			break
 		}
-		if sel, ok := q.Read(d.rows(int(first-top), n), int(st.Cols), first, d.core.Wraps(nil, int(first-top), n)); ok {
+		if sel, ok := q.Read(d.rows(int(first-top), n), int(st.Cols), first, d.core.Wraps(nil, int(first-top), n), nil); ok {
 			f.Found = true
 			f.First, f.Last = wire.Spot{Row: int(sel.Start.Line - top), X: sel.Start.X}, wire.Spot{Row: int(sel.End.Line - top), X: sel.End.X}
 			break

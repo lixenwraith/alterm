@@ -9,7 +9,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
-	"unicode/utf8"
 	"unsafe"
 
 	"github.com/lixenwraith/alterm/core"
@@ -62,8 +61,8 @@ type session struct {
 	mu      sync.Mutex
 	core    core.Core
 	state   core.State // as of the core's last bytes
-	bases   []rune     // each cluster's first rune, by its number, which a search reads it as
-	name    []byte     // a cluster's runes, read to take the first
+	names   []string   // each cluster's runes, by its number, which a search reads it as
+	name    []byte     // and one's, as the core gives them
 	title   []byte
 	views   []*view
 	syncOn  bool   // the program holds a synchronized update open
@@ -479,10 +478,9 @@ func (ss *session) collect() {
 	if resized {
 		ss.row, ss.extras = make([]core.Cell, st.Cols), make([]core.Extra, st.Cols)
 	}
-	for n := rune(len(ss.bases)); n < rune(st.Clusters); n++ {
+	for n := rune(len(ss.names)); n < rune(st.Clusters); n++ {
 		ss.name = ss.core.Cluster(ss.name[:0], core.ClusterFirst+n)
-		r, _ := utf8.DecodeRune(ss.name)
-		ss.bases = append(ss.bases, r)
+		ss.names = append(ss.names, string(ss.name))
 	}
 	ss.state = st
 	ss.modes.Store(uint64(st.Modes) | uint64(st.Keys)<<32)

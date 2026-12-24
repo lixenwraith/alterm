@@ -17,16 +17,6 @@ reads and a session's start, under emulation, where its leader nearly doubles it
 Closes with that check run on FreeBSD, and the benchmarks, bench and the start
 on bare metal (lixenwraith/scratch's `alterm-eval/bench.sh`).
 
-## A search reads a cluster as its first rune
-
-- Priority: P3
-- Affected files: `server/`, `view/`
-
-A cell of a rune with marks, or of runes joined, is found by its first rune
-alone, and a text typed with a mark of its own finds none. Closes with
-`view.Search` matching a text's runes against a cluster's, the server handing it
-each cluster's runes.
-
 ## A client killed outright leaves its terminal's keys in full
 
 - Priority: P2, after terminal guards any terminal
@@ -72,6 +62,15 @@ line, and all but a plain literal costs it 2 us a row of 80 columns for the sear
 - a flag in `Search` that says the text is one, and one that does not compile refused by an
   answer the strip shows, neither by the connection's end
 - a key that types one, bound as the others are
+
+## A search takes é for another letter than e with a mark
+
+- Priority: P3
+- Affected files: `view/`
+
+Most keyboards type é as one rune, and where its program wrote e and a mark, as macOS
+names files, a search finds none; nor the other way about. Closes with `view.Search`
+reading both in one form, by Unicode's decompositions, which the standard library has not.
 
 ## The window draws no wide rune
 
