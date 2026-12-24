@@ -91,6 +91,11 @@ lays out its frames and `config` reads its settings.
   until a key. Killed then, it leaves the terminal raw, on the alternate screen and, where it
   has the protocol, still sending keys in full, so nothing typed there is read. From another
   terminal `reset >/dev/pts/N </dev/pts/N 2>&1` puts it back.
+- A terminal that is gone ends the client with status 1 and `the terminal is gone`, every
+  session going on, whichever tells of it first: a read or a write that failed (terminal's
+  `EventError`, whose reason goes behind those words) or the signal of the hang-up (its
+  `EventClosed`). That is a kill's as well, which ends a client in silence with status 0, so
+  alterm looks as it ends whether its terminal is there.
 
 ## History scrolled back
 

@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lixenwraith/alterm/client"
 	"github.com/lixenwraith/alterm/config"
 	"github.com/lixenwraith/alterm/core"
 	"github.com/lixenwraith/alterm/core/vt"
@@ -56,6 +57,22 @@ func onTTY(t *testing.T, cfg config.Config, script string) *tty {
 }
 
 func (o *tty) types(keys string) { o.pty.Write([]byte(keys)) }
+
+// goes closes the far end as a terminal that goes away does, and returns the status the
+// script ends with. PTY.Close may signal the client itself ahead of the hang-up, and a
+// second signal that finds the first one's event unread ends a client by itself.
+func (o *tty) goes() int {
+	o.t.Helper()
+	null, err := os.Open(os.DevNull)
+	if err != nil {
+		o.t.Fatal(err)
+	}
+	defer null.Close()
+	if err := unix.Dup3(int(null.Fd()), o.pty.State().Terminal, unix.O_CLOEXEC); err != nil {
+		o.t.Fatal(err)
+	}
+	return o.pty.Wait()
+}
 
 // says waits until text is on a line the terminal shows or has shown on its main screen
 func (o *tty) says(text string) {
@@ -224,4 +241,31 @@ func TestAClientNoGuardStartsForGoesOn(t *testing.T) {
 	o.types("typed\r")
 	o.shows(t, "typed")
 	o.shows(t, " 1 its title")
+}
+
+// A terminal that is gone ends its client, whether the signal of its hang-up tells of it, a
+// read or a write: with the same status and in the same words, its session there for the next
+func TestATerminalThatIsGoneEndsItsClient(t *testing.T) {
+	const draws = "while :; do echo a session; done\n"
+	for name, c := range map[string]struct{ shell, script string }{
+		"leading its session": {busy, `exec alterm 2>"$1.said"`},
+		"under a shell":       {busy, `trap : HUP; alterm 2>"$1.said"; exit $?`},
+		"as it draws":         {draws, `trap : HUP; alterm 2>"$1.said"; exit $?`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg := own(t, c.shell, "")
+			for range 10 {
+				o := onTTY(t, cfg, c.script)
+				o.shows(t, "a session")
+				status := o.goes()
+				said, _ := os.ReadFile(cfg.File + ".said")
+				if status != 1 || !strings.HasPrefix(string(said), "alterm: the terminal is gone") || strings.Count(string(said), "\n") != 1 {
+					t.Errorf("the client ended with status %d, saying %q", status, said)
+				}
+			}
+			if left, err := client.List(cfg); len(left) != 1 || !strings.HasPrefix(left[0], "1: ") {
+				t.Errorf("of the first client's session, which each after it showed, there is %q, %v", left, err)
+			}
+		})
+	}
 }

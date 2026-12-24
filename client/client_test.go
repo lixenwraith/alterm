@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -494,26 +495,35 @@ func TestNothingIsFlushedWhileTheTerminalWaits(t *testing.T) {
 }
 
 // A server that goes away ends the client, saying so, one that lets go of it in the
-// server's words and no others, and an interrupt from elsewhere ends it, each with the
-// terminal left as it was found: given back once, and drawn on no more
+// server's words and no others, a terminal that is gone in those of what failed, and an
+// interrupt from elsewhere in none, each with the terminal left as it was found: given
+// back once, and drawn on no more
 func TestAClientThatEndsLeavesTheTerminalAsFound(t *testing.T) {
+	fails := func(err error) func(*script, *fake) {
+		return func(s *script, term *fake) {
+			term.PostEvent(terminal.Event{Type: terminal.EventError, Err: err})
+			s.r.next() // until the client is gone
+		}
+	}
 	for name, c := range map[string]struct {
-		end  func(s *script)
+		end  func(s *script, term *fake)
 		says string
 	}{
-		"the server went away":    {func(*script) {}, "the server went away"},
-		"the server let go of it": {func(s *script) { s.send(&wire.Error{Text: "another version serves now"}) }, "another version serves now"},
-		"an interrupt": {func(s *script) {
+		"the server went away":    {func(*script, *fake) {}, "the server went away"},
+		"the server let go of it": {func(s *script, _ *fake) { s.send(&wire.Error{Text: "another version serves now"}) }, "another version serves now"},
+		"its terminal hung up":    {fails(io.EOF), "the terminal is gone"},
+		"a write to it failed":    {fails(syscall.EIO), "the terminal is gone: input/output error"},
+		"an interrupt": {func(s *script, _ *fake) {
 			self, _ := os.FindProcess(os.Getpid())
 			self.Signal(os.Interrupt)
-			s.r.next() // until the client is gone
+			s.r.next()
 		}, "<nil>"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			term := newFake(4, 2)
 			played := listen(t, func(s *script) {
 				s.start(1, 4, 1, make([]core.Cell, 4))
-				c.end(s)
+				c.end(s, term)
 			})
 			select {
 			case err := <-running(t, term, played):

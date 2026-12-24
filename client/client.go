@@ -768,8 +768,7 @@ var reactions = [...]func(*client, terminal.Event) error{
 	terminal.EventPaste: (*client).paste, terminal.EventMouse: (*client).pointed,
 	terminal.EventFocus: (*client).focus, terminal.EventClosed: (*client).closed,
 	terminal.EventKeyReport: (*client).reported, terminal.EventMouseLeave: (*client).left,
-	terminal.EventError:     func(_ *client, ev terminal.Event) error { return fmt.Errorf("the terminal's input: %w", ev.Err) },
-	terminal.EventGuardLost: (*client).guardLost,
+	terminal.EventError: (*client).lost, terminal.EventGuardLost: (*client).guardLost,
 }
 
 func (c *client) event(ev terminal.Event) error {
@@ -1099,6 +1098,17 @@ func (c *client) resized(ev terminal.Event) error {
 func (c *client) closed(terminal.Event) error {
 	c.done = true
 	return nil
+}
+
+// ErrGone is what a client ends with whose terminal is gone: every session goes on
+var ErrGone = errors.New("the terminal is gone")
+
+// lost ends the client as a read or a write of its terminal failed, which is gone with it
+func (c *client) lost(ev terminal.Event) error {
+	if errors.Is(ev.Err, io.EOF) {
+		return ErrGone
+	}
+	return fmt.Errorf("%w: %w", ErrGone, ev.Err)
 }
 
 // Guard asks for the second process that gives t back whatever ends this one. Its error is

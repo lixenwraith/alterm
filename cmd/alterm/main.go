@@ -157,9 +157,9 @@ func session(ask *client.Ask, args []string) error {
 // show is a client in the front end the settings, the flags, this build and
 // this start choose, a terminal it is nested in under a guard
 func show(cfg config.Config, ask client.Ask) error {
-	onTerminal := term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd()))
+	onTerminal := func() bool { return term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd())) }
 	display := runtime.GOOS == "windows" || os.Getenv("DISPLAY") != "" || os.Getenv("WAYLAND_DISPLAY") != ""
-	front, err := choose(cfg.Frontend, openWindow != nil, windowByDefault, onTerminal, display)
+	front, err := choose(cfg.Frontend, openWindow != nil, windowByDefault, onTerminal(), display)
 	if err != nil {
 		return err
 	}
@@ -170,7 +170,11 @@ func show(cfg config.Config, ask client.Ask) error {
 	if front == config.FrontendWindow {
 		open = func() (terminal.Terminal, error) { return openWindow(cfg) }
 	}
-	return client.Run(open, cfg, ask)
+	err = client.Run(open, cfg, ask)
+	if err == nil && front == config.FrontendNested && !onTerminal() {
+		err = client.ErrGone // the signal of its hang-up came first, which ends a client as a kill does
+	}
+	return err
 }
 
 // choose is the front end a client draws in: the one asked for where this build
