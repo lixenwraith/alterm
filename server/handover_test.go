@@ -932,7 +932,9 @@ func TestWhatAClientWaitsForComesAcrossAHandOver(t *testing.T) {
 		}},
 		{"a session killed", "alterm", func(t *testing.T, s *stage, a, b *client) {
 			b.attach(0, 20, 5, "sh", "-c", "read x")
-			id := a.attach(0, 20, 5, "sh", "-c", `trap "" HUP; echo here; while [ ! -e "$0" ]; do sleep 0.01; done; exit 4`, filepath.Join(s.dir, "stop"))
+			s.put("on")
+			on := filepath.Join(s.dir, "on") // gone with the test's directory at the latest, and the program then
+			id := a.attach(0, 20, 5, "sh", "-c", `trap "" HUP; echo here; while [ -e "$0" ]; do sleep 0.01; done; exit 4`, on)
 			a.shows(id, "here")
 			b.send(&wire.Kill{Session: id})
 			if l := b.list(); len(l) != 1 {
@@ -948,7 +950,7 @@ func TestWhatAClientWaitsForComesAcrossAHandOver(t *testing.T) {
 			if a.list(); a.text(id) != "here" {
 				t.Errorf("its client shows\n%s", a.text(id))
 			}
-			s.put("stop")
+			os.Remove(on)
 			if m := a.until("its end", func(m wire.Message) bool { _, ok := m.(*wire.Exited); return ok }).(*wire.Exited); m.Session != id || m.Status != 4 {
 				t.Errorf("session %d ends %d, want session %d and 4", m.Session, m.Status, id)
 			}
@@ -1123,45 +1125,70 @@ func TestAChestHoldsWhatManyPutThere(t *testing.T) {
 	all.Wait()
 }
 
-// A list of sessions of another version is refused, and one that has what this alterm
-// would lose; the one kept of each version there was, by -keep the day that was new and
-// never since, is read as it was written
+// every sets each field below v to a value of its own
+func every(v reflect.Value, n *int) {
+	switch *n++; {
+	case v.Kind() == reflect.Struct:
+		for f, field := range v.Fields() {
+			if f.IsExported() {
+				every(field, n)
+			}
+		}
+	case v.Kind() == reflect.Slice:
+		v.Set(reflect.MakeSlice(v.Type(), 2, 2))
+		every(v.Index(0), n)
+		every(v.Index(1), n)
+	case v.Kind() == reflect.Bool:
+		v.SetBool(true)
+	case v.Kind() == reflect.String:
+		v.SetString(strconv.Itoa(*n))
+	case v.CanInt():
+		v.SetInt(-int64(*n))
+	default:
+		v.SetUint(uint64(*n))
+	}
+}
+
+// Every field of a list is read as it was written, and one that is not whole, or holds what
+// would be lost, is refused. The list kept of each version is read, or refused where it is of
+// before listLeast: that a release takes none of the last one's is then a decision.
 func TestAListOfEachVersionIsReadOrRefused(t *testing.T) {
+	full := &list{}
+	every(reflect.ValueOf(full).Elem(), new(int))
+	full.Version = listVersion
+	b := full.bytes()
+	if l, err := parseList(b); err != nil || !reflect.DeepEqual(l, full) {
+		t.Errorf("a list of every field is read, %v, as\n%+v\nand was\n%+v", err, l, full)
+	}
+	for n := range b {
+		if l, err := parseList(b[:n]); err == nil {
+			t.Errorf("%d bytes of its %d are read as %+v", n, len(b), l)
+		}
+		for _, x := range []byte{1, 0x80, 0xff} {
+			altered := slices.Clone(b)
+			altered[n] ^= x
+			if l, err := parseList(altered); err == nil && !bytes.Equal(l.bytes(), altered) {
+				t.Errorf("with byte %d %#x it is read as another, %+v", n, altered[n], l)
+			}
+		}
+	}
+	if l, err := parseList(append(b, 0)); err == nil {
+		t.Errorf("a byte past its end it is read as %+v", l)
+	}
 	for version := 1; version <= listVersion; version++ {
-		name := fmt.Sprintf("testdata/list%d.json", version)
-		b, err := os.ReadFile(name)
+		name := fmt.Sprintf("testdata/list%d", version)
+		kept, err := os.ReadFile(name)
 		if err != nil && *keep && version == listVersion {
-			b, _ = json.MarshalIndent(&list{Version: listVersion, Held: 1 << 50, Last: 9, Socket: 3, Lock: 4, Asker: 11, StandIn: 12, Pid: 4711, Rest: []int{99},
-				Sessions: []listed{{ID: 2, Program: pty.State{Terminal: 7, Pid: 101}, Input: []byte("typed\x00\xff"), Core: []int64{16, 1 << 33}},
-					{ID: 9, Program: pty.State{Terminal: 8, Pid: 102, Status: 143, Ended: true, Foreign: true}}},
-				Clients: []joined{{Socket: 13, Hello: true, Read: []byte{9, 0, 0}, Kept: []byte{1, 2}, Search: &wire.Search{Session: 2, N: 3, Back: true, Lines: 1 << 40, From: wire.Spot{Row: -1, X: 4}, Text: "é"},
-					Views: []seen{{Session: 2, Cols: 80, Rows: 24, First: []byte{5}, Dirty: []uint64{1<<64 - 1, 3}, Scrolled: 6, Seq: 7, Waiting: true,
-						State:  core.State{Cols: 80, Rows: 66, CursorX: 1, CursorY: 2, History: 3, Modes: 4, Lines: 1 << 63, Titles: 5, Bells: 6, Colors: 7, Copies: 8, Clusters: 9, Keys: 10, Cursor: 11},
-						Titles: 5, Asks: 2, Typist: true}, {Session: 8, Exited: &wire.Exited{Session: 8, Status: 7}}}}}}, "", "\t")
-			b = append(b, '\n')
-			err = os.WriteFile(name, b, 0o644)
+			kept, err = b, os.WriteFile(name, b, 0o644)
 		}
 		if err != nil {
 			t.Fatalf("no list of version %d is kept: %v", version, err)
 		}
-		l, err := parseList(b)
-		if version < listLeast {
-			if err == nil {
-				t.Errorf("a list of version %d is taken: %+v", version, l)
-			}
-			continue
-		}
-		if err != nil {
-			t.Errorf("the list of version %d: %v", version, err)
-			continue
-		}
-		if again, _ := json.MarshalIndent(l, "", "\t"); !bytes.Equal(append(again, '\n'), b) {
-			t.Errorf("the list of version %d is read as\n%s", version, again)
-		}
-	}
-	for _, b := range []string{"", "{}", `{"Version":1000}`, `{"Version":1,"Sessions":[{"ID":1,"Nested":true}]}`} {
-		if l, err := parseList([]byte(b)); err == nil {
-			t.Errorf("%s is read as %+v", b, l)
+		switch l, err := parseList(kept); {
+		case (err == nil) != (version >= listLeast):
+			t.Errorf("the list of version %d is read, %v, as %+v", version, err, l)
+		case version == listVersion && !bytes.Equal(l.bytes(), kept):
+			t.Errorf("the list of version %d is another now: a change of what is listed makes the next version", version)
 		}
 	}
 }

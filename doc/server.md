@@ -70,7 +70,7 @@ bound of history it was made with. In order:
   waits in their terminals, and one that ends is reaped by whoever goes on.
 - Each core is saved ([core.md](core.md#a-saved-core)) in a file of memory that has no name
   (`memfd_create`, on FreeBSD `shm_open2` of `SHM_ANON`) and so no reader but who is handed
-  its descriptor, and beside them a list of the sessions and the clients, as JSON.
+  its descriptor, and beside them a list of the sessions and the clients.
 - The stand-in makes the whole server of what was saved, but for the descriptors, and says
   that it could, or why not.
 - A client stays where the new binary speaks its version of the messages, as the stand-in

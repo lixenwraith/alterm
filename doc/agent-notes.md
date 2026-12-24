@@ -308,6 +308,9 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   an overlay of the test. Their races are seen where a copy builds them with `-race`, by
   `GORACE=log_path=<file>`: a server's standard error is `/dev/null`, and `go test -race`
   watches the tests alone.
+- `encoding/json` adds 0.8 MB to the binary, a sixth of it: the list a server hands on is
+  written and read by one walk of its fields, which its test holds to every field there is
+  by reflection.
 - An end of a socket pair that a parent keeps open hides that its child ended: a failure is
   then seen by its bound alone, seconds late, and every test still passes.
 - `syscall.Exec` puts back the descriptor limit the process was started with, and a call

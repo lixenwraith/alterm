@@ -3,9 +3,7 @@
 package server
 
 import (
-	"bytes"
 	"encoding/binary"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -179,8 +177,8 @@ func (s *server) cut(short bool) {
 // listLeast the oldest this one does
 const listVersion, listLeast = 1, 1
 
-// list is what a server hands on beside its cores, as JSON: every descriptor by its number
-// in the server that wrote it, -1 for none
+// list is what a server hands on beside its cores: every descriptor by its number in the
+// server that wrote it, -1 for none
 type list struct {
 	Version  int
 	Held     int64  // when the hold began, by the clock both read
@@ -207,20 +205,22 @@ type listed struct {
 
 // joined is a client of a list that stays, its connection as it was left: what it sent
 // that was not acted on yet, what is still to go to it, a frame's rest first, and the
-// search it asked for, which begins again
+// search it asked for, of no text where it did not, which begins again
 type joined struct {
 	Socket     int
 	Hello      bool
 	Read, Kept []byte
-	Search     *wire.Search
+	Search     wire.Search
 	Views      []seen
 	c          *conn // in the server made of the list
 }
 
-// seen is a client's place in a session, as view has it
+// seen is a client's place in a session, as view has it, or, Over, the end alone it is
+// still to be told of one let go of
 type seen struct {
 	Session    uint32
-	Exited     *wire.Exited // the end it is still to be told of a session let go of
+	Over       bool
+	Status     int
 	Cols, Rows int
 	First      []byte
 	Dirty      []uint64
@@ -231,6 +231,100 @@ type seen struct {
 	Titles     uint32
 	Asks       int
 	Typist     bool
+}
+
+// pack is a list as it is written, or read, by the same steps: a number, or a flag, in eight
+// bytes, and what there may be several of behind its count
+type pack struct {
+	b    []byte
+	read bool
+	bad  bool // what is read ends early, or holds a number its field does not
+}
+
+func num[T ~int | ~int32 | ~int64 | ~uint8 | ~uint32 | ~uint64](p *pack, fields ...*T) {
+	for _, f := range fields {
+		if !p.read {
+			p.b = binary.LittleEndian.AppendUint64(p.b, uint64(*f))
+		} else if p.bad = p.bad || len(p.b) < 8; !p.bad {
+			n := binary.LittleEndian.Uint64(p.b)
+			*f, p.b = T(n), p.b[8:]
+			p.bad = uint64(*f) != n
+		}
+	}
+}
+
+func (p *pack) flag(fields ...*bool) {
+	for _, f := range fields {
+		n := 0
+		if *f {
+			n = 1
+		}
+		num(p, &n)
+		*f, p.bad = n == 1, p.bad || n&^1 != 0
+	}
+}
+
+func (p *pack) bytes(f *[]byte) {
+	n := len(*f)
+	if num(p, &n); !p.read {
+		p.b = append(p.b, *f...)
+	} else if p.bad = p.bad || uint(n) > uint(len(p.b)); !p.bad && n > 0 {
+		*f, p.b = p.b[:n:n], p.b[n:]
+	}
+}
+
+func several[T any](p *pack, fields *[]T, walk func(*T)) {
+	n := len(*fields)
+	if num(p, &n); p.read {
+		if p.bad = p.bad || uint(n) > uint(len(p.b))/8; !p.bad && n > 0 { // each a number at least
+			*fields = make([]T, n)
+		}
+	}
+	for i := range *fields {
+		walk(&(*fields)[i])
+	}
+}
+
+// walk writes or reads all of l but its version, which is ahead. Other fields, or another
+// order, are another listVersion: a list of one before is read here by the fields that had.
+func (l *list) walk(p *pack) {
+	num(p, &l.Held)
+	num(p, &l.Last)
+	num(p, &l.Socket, &l.Lock, &l.Asker, &l.StandIn, &l.Pid)
+	several(p, &l.Rest, func(pid *int) { num(p, pid) })
+	several(p, &l.Sessions, func(is *listed) {
+		num(p, &is.ID)
+		num(p, &is.Program.Terminal, &is.Program.Pid, &is.Program.Status)
+		p.flag(&is.Program.Ended, &is.Program.Foreign)
+		p.bytes(&is.Input)
+		several(p, &is.Core, func(at *int64) { num(p, at) })
+	})
+	several(p, &l.Clients, func(j *joined) {
+		num(p, &j.Socket)
+		p.flag(&j.Hello)
+		p.bytes(&j.Read)
+		p.bytes(&j.Kept)
+		q, text := &j.Search, []byte(j.Search.Text)
+		num(p, &q.Session, &q.N)
+		p.flag(&q.Back)
+		num(p, &q.Lines)
+		num(p, &q.From.Row, &q.From.X)
+		p.bytes(&text)
+		q.Text = string(text)
+		several(p, &j.Views, func(v *seen) {
+			num(p, &v.Session, &v.Seq, &v.Titles)
+			num(p, &v.Status, &v.Cols, &v.Rows, &v.Scrolled, &v.Asks)
+			p.flag(&v.Over, &v.Waiting, &v.Typist)
+			p.bytes(&v.First)
+			several(p, &v.Dirty, func(w *uint64) { num(p, w) })
+			st := &v.State
+			num(p, &st.Cols, &st.Rows, &st.CursorX, &st.CursorY, &st.History)
+			num(p, &st.Modes)
+			num(p, &st.Lines)
+			num(p, &st.Titles, &st.Bells, &st.Colors, &st.Copies, &st.Clusters)
+			num(p, &st.Keys, &st.Cursor)
+		})
+	})
 }
 
 // descriptors are those a list names, in the order the stand-in is sent them
@@ -323,10 +417,7 @@ func (k *chest) load(parts []int64) (core.Core, error) {
 
 // writeList puts l in the chest as the list that holds from now on
 func (k *chest) writeList(l *list) error {
-	b, err := json.Marshal(l)
-	if err != nil {
-		return err
-	}
+	b := l.bytes()
 	at, err := k.write(b)
 	if err == nil {
 		var head [chestHead]byte
@@ -353,20 +444,22 @@ func (k *chest) readList() (*list, error) {
 	return parseList(b)
 }
 
-// parseList is the list b holds: one of another version is refused, and so is one of this
-// that has what this alterm knows no use of, and would lose
+func (l *list) bytes() []byte {
+	p := &pack{}
+	num(p, &l.Version)
+	l.walk(p)
+	return p.b
+}
+
+// parseList is the list b holds: one of a version this alterm does not read is refused, and
+// so is one that is not whole
 func parseList(b []byte) (*list, error) {
-	var version struct{ Version int }
-	if err := json.Unmarshal(b, &version); err != nil {
-		return nil, err
+	p, l := &pack{b: b, read: true}, &list{}
+	if num(p, &l.Version); !p.bad && (l.Version < listLeast || l.Version > listVersion) {
+		return nil, fmt.Errorf("the sessions are listed in form %d, and this alterm reads %d to %d", l.Version, listLeast, listVersion)
 	}
-	if version.Version < listLeast || version.Version > listVersion {
-		return nil, fmt.Errorf("the sessions are listed in form %d, and this alterm reads %d to %d", version.Version, listLeast, listVersion)
-	}
-	l, d := &list{}, json.NewDecoder(bytes.NewReader(b))
-	d.DisallowUnknownFields()
-	if err := d.Decode(l); err != nil {
-		return nil, err
+	if l.walk(p); p.bad || len(p.b) > 0 {
+		return nil, errors.New("the sessions' list is not whole")
 	}
 	return l, nil
 }
@@ -668,13 +761,14 @@ func (s *server) staying(asker *conn) (all []joined) {
 		if c == asker {
 			continue
 		}
-		j := joined{Socket: descriptor(c.nc), Hello: c.hello, Read: c.buf[c.at:], Kept: c.kept, Search: c.asked.Load()}
+		j := joined{Socket: descriptor(c.nc), Hello: c.hello, Read: c.buf[c.at:], Kept: c.kept}
+		if q := c.asked.Load(); q != nil {
+			j.Search = *q
+		}
 		for id, v := range c.views {
 			n := seen{Session: id, Cols: v.cols, Rows: v.rows, First: v.first, Dirty: v.dirty, Scrolled: v.scrolled, Seq: v.seq,
 				Waiting: v.waiting, State: v.state, Titles: v.titles, Asks: v.asks}
-			if v.ss == nil {
-				n.Exited = &v.exited
-			} else {
+			if n.Over, n.Status = v.ss == nil, v.exited.Status; !n.Over {
 				n.Typist = v.ss.typist.Load() == v
 			}
 			j.Views = append(j.Views, n)
@@ -861,13 +955,15 @@ func rebuild(cfg config.Config, l *list, k *chest) (*server, error) {
 		j := &l.Clients[i]
 		c := s.newConn(nil)
 		j.c, c.hello, c.buf, c.kept = c, j.Hello, j.Read, j.Kept
-		c.asked.Store(j.Search)
+		if j.Search.Text != "" {
+			c.asked.Store(&j.Search)
+		}
 		for _, n := range j.Views {
 			v := &view{c: c, cols: n.Cols, rows: n.Rows, first: n.First, dirty: n.Dirty, scrolled: n.Scrolled, seq: n.Seq,
 				waiting: n.Waiting, state: n.State, titles: n.Titles, asks: n.Asks}
 			c.views[n.Session] = v
-			if n.Exited != nil {
-				v.exited = *n.Exited
+			if n.Over {
+				v.exited = wire.Exited{Session: n.Session, Status: n.Status}
 				continue
 			}
 			ss := byID[n.Session]
