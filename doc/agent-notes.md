@@ -155,6 +155,8 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   `anew`, and the copies hold the view and the frame alone. Instructions a frame
   under callgrind settle what timings on a cloud VM leave open, a run's total over
   its frames.
+- openbox may miss a window that opens as it starts, and takes one that is there: open the
+  window, then start it, then wait for `_NET_CLIENT_LIST`.
 - The window is dragged by its edge under Xvfb with openbox: press three pixels
   under the client area and move in small steps. It has no class to search for:
   the root's `_NET_CLIENT_LIST` names it, and `compare -metric AE` counts the

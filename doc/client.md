@@ -193,6 +193,8 @@ ink in gray, %     0   65    0   48    0   52   28   21    0   13    0    9    0
 - The window's grid follows as one `EventResize`, for a zoom as for a drag's step: the
   client gives each session one `Resize`, and a program that fills the screen is told
   its new size once. The pointer is over another cell then, which its next move tells.
+- The window's manager resizes it by the cell a zoom left: an edge dragged stops at whole
+  cells at any size, and nothing is black around the grid.
 - `fullscreen` asks for the state the window does not say it is in, on X11 its
   manager's word: pressed again before the manager answered it asks for the same.
 

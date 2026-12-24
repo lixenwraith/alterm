@@ -64,15 +64,6 @@ A line there is its size times the display's scale: at 150 %, 16, 48 and 96 are
 drawn whole and 12, 24 and 72 with gray edges. The window does not say its scale.
 Closes with the steps chosen by it, in the display's own pixels.
 
-## After a zoom the window's edge stops between cells
-
-- Priority: P3, after terminal's window gives its manager the cell a zoom leaves
-- Affected files: `cmd/alterm/`
-
-On X11 the manager resizes the window by the cell it opened with: at 48 pixels a line
-an edge dragged stops at each 24, and half a cell is black around the grid. Closes
-with the manager told the cell as it changes, where that moves no window.
-
 ## A line is found again on a new width by its text
 
 - Priority: P3

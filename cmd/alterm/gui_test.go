@@ -60,6 +60,41 @@ func xvfb(t *testing.T) (end func()) {
 	return end
 }
 
+// managed has openbox manage the window open on the test's X server, whose id it returns: as
+// it starts it takes a window that is there, and may miss one that opens. A machine with
+// none, or with no xprop to ask it by, skips.
+func managed(t *testing.T) string {
+	t.Helper()
+	for _, tool := range []string{"openbox", "xprop"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skipf("no %s to manage the window", tool)
+		}
+	}
+	manager := exec.Command("openbox", "--sm-disable")
+	if err := manager.Start(); err != nil {
+		t.Skip(err)
+	}
+	t.Cleanup(func() {
+		manager.Process.Kill()
+		manager.Wait()
+	})
+	return "0x" + strings.TrimSpace(says(t, "# 0x", "xprop", "-root", "_NET_CLIENT_LIST"))
+}
+
+// says waits until a program run says text, and returns what it says after that
+func says(t *testing.T, text string, argv ...string) string {
+	t.Helper()
+	var out []byte
+	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+		out, _ = exec.Command(argv[0], argv[1:]...).Output()
+		if _, rest, ok := strings.Cut(string(out), text); ok {
+			return rest
+		}
+	}
+	t.Fatalf("%q says %q, never %q", argv, out, text)
+	return ""
+}
+
 // windowOf runs a client in a window, showing a new session
 func windowOf(t *testing.T, cfg config.Config) (terminal.Terminal, <-chan error) {
 	t.Helper()
@@ -174,22 +209,11 @@ func TestTheWindowOpensWithoutAFontThatDoesNot(t *testing.T) {
 // next one's, here nested.
 func TestTheWindowZoomsFillsTheScreenAndLeavesItsSessions(t *testing.T) {
 	end := xvfb(t)
-	openbox, err := exec.LookPath("openbox")
-	if err != nil {
-		t.Skip("no openbox to manage the window")
-	}
-	manager := exec.Command(openbox, "--sm-disable")
-	if err := manager.Start(); err != nil {
-		t.Skip(err)
-	}
-	t.Cleanup(func() {
-		manager.Process.Kill()
-		manager.Wait()
-	})
 	told := filepath.Join(t.TempDir(), "told")
 	cfg := own(t, "echo the session goes on\ntrap 'stty size >>\""+told+"\"' WINCH\nstty size >>\""+told+"\"\nwhile :; do sleep 9 & wait; kill $!; done\n",
 		"[chords]\nfullscreen = \"f11\"\n")
 	term, ended := windowOf(t, cfg)
+	managed(t)
 	var want []string
 	sized := func(what string, cols, rows int) {
 		t.Helper()
@@ -242,6 +266,39 @@ func TestTheWindowZoomsFillsTheScreenAndLeavesItsSessions(t *testing.T) {
 	next.keys <- []byte("\x02d")
 	if err := <-left; err != nil {
 		t.Errorf("the next client ended with %v", err)
+	}
+}
+
+// After a zoom the window's corner, dragged, stops at whole cells: its manager resizes it by
+// the cell the zoom left, and nothing is black around the grid
+func TestAnEdgeDraggedAfterAZoomStopsAtWholeCells(t *testing.T) {
+	for _, tool := range []string{"xdotool", "xwininfo"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skipf("no %s to drag an edge with", tool)
+		}
+	}
+	xvfb(t)
+	term, _ := windowOf(t, own(t, "exec sleep 60\n", ""))
+	id := managed(t)
+	place := func(name string) (n int) {
+		fmt.Sscan(says(t, name+":", "xwininfo", "-id", id), &n)
+		return n
+	}
+	for _, line := range []int{48, 72} {
+		press(term, terminal.Event{Key: terminal.KeyRune, Rune: '=', Modifiers: terminal.ModCtrl})
+		says(t, fmt.Sprintf("resize increment: %d by %d", line/2, line), "xprop", "-id", id, "WM_NORMAL_HINTS")
+		width, height := place("Width"), place("Height")
+		x, y := place("Absolute upper-left X")+width-4, place("Absolute upper-left Y")+height+3 // the grip of the frame's corner
+		drag := []string{"mousemove", strconv.Itoa(x), strconv.Itoa(y), "sleep", "0.1", "mousedown", "1", "sleep", "0.1"}
+		for i := range 10 {
+			drag = append(drag, "mousemove", strconv.Itoa(x+11*(i+1)), strconv.Itoa(y+9*(i+1)), "sleep", "0.02")
+		}
+		if err := exec.Command("xdotool", append(drag, "mouseup", "1", "sleep", "0.2")...).Run(); err != nil {
+			t.Fatal(err)
+		}
+		if w, h := place("Width"), place("Height"); w == width || h == height || w%(line/2) != 0 || h%line != 0 {
+			t.Errorf("a line of %d pixels: dragged from %d by %d the window is %d by %d, want another size of whole cells", line, width, height, w, h)
+		}
 	}
 }
 
