@@ -269,7 +269,7 @@ func (p *pack) bytes(f *[]byte) {
 	if num(p, &n); !p.read {
 		p.b = append(p.b, *f...)
 	} else if p.bad = p.bad || uint(n) > uint(len(p.b)); !p.bad && n > 0 {
-		*f, p.b = p.b[:n:n], p.b[n:]
+		*f, p.b = slices.Clone(p.b[:n]), p.b[n:]
 	}
 }
 

@@ -99,8 +99,8 @@ func Replace(cfg config.Config) (string, error) {
 }
 
 // connect reaches the server, starting one where start is set and none
-// answers, and exchanges hellos with it. One that another alterm replaces closes a client
-// it took just then: that one is there at once.
+// answers, and exchanges hellos with it. One that an alterm of another version replaces
+// may close a client it took just then: that one is there at once, and says what it is.
 func connect(start bool, cfg config.Config) (net.Conn, *reader, error) {
 	for more := 2; ; more-- {
 		conn, err := reach(start, cfg)
