@@ -857,12 +857,11 @@ func FuzzAnyBytesFromAServer(f *testing.F) {
 	})
 }
 
-// A frame's making at 240x66, as a client makes one for each update of the
-// session shown: the update parsed and applied and the frame composed, one row
-// changed or every row, one row with every row composed, with a selection over it
-// being made or with the view scrolled back half a page, half of what it shows
-// history kept; and one row and every row with a link marked, with colors set, with those
-// and underlines colored by index, and with the screen reversed
+// A frame's making at 240x66, as a client makes one for each update of the session shown: the
+// update parsed and applied and the frame composed, one row changed or every row, one row with
+// every row composed, with a selection over it being made or the view scrolled back half a
+// page, half of what it shows history kept; and either with a link marked, with colors set,
+// with those and underlines colored by index, and with the screen reversed
 func BenchmarkFrame(b *testing.B) {
 	const w, h, lines = 240, 66, 1000
 	linked := func(cl *client, s *session) { // the pointer over a link on the first row
