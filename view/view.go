@@ -227,7 +227,7 @@ type View struct {
 	link       uint32         // the link marked
 	palette    *Palette       // and the colors its cells were drawn in
 	turned     bool           // its program had the screen reversed
-	under      [][]core.Extra // the extras of each row whose underlines' indexes are read otherwise by those, none for any other
+	under      [][]core.Extra // a row's extras where an underline's index is read otherwise by those two, else none
 	stripped   stripped       // what the strip shows, drawn at the next Draw where restrip is set
 	restrip    bool
 	typed      int                  // the strip's cell a text typed on it goes on at
@@ -341,10 +341,23 @@ func (v *View) Draw(f *Frame) terminal.Cursor {
 }
 
 // Extras is, in dst's storage, the extras of each row of the frame the last Draw
-// made, as the terminal takes a plane beside its cells: nil for a row that holds
-// none, the strip's among them. may marks the screen's rows that may hold one, a
-// bit each: of the live screen no other row is read.
+// made, as the terminal takes a plane beside its cells, an underline's index read as
+// its cells' are: nil for a row that holds none, the strip's among them. may marks the
+// screen's rows that may hold one, a bit each: of the live screen no other row is read.
 func (v *View) Extras(dst [][]core.Extra, may []uint64) [][]core.Extra {
+	dst = v.kept(dst, may)
+	if v.palette != nil || v.turned {
+		for y, e := range dst {
+			if e != nil && y < len(v.under) && len(v.under[y]) > 0 {
+				dst[y] = v.under[y]
+			}
+		}
+	}
+	return dst
+}
+
+// kept is Extras as the session keeps them
+func (v *View) kept(dst [][]core.Extra, may []uint64) [][]core.Extra {
 	dst = slices.Grow(dst[:0], v.H)[:v.H]
 	clear(dst)
 	s := v.shown
@@ -352,28 +365,24 @@ func (v *View) Extras(dst [][]core.Extra, may []uint64) [][]core.Extra {
 		return dst
 	}
 	n, w := min(v.rows, v.H-1), min(v.cols, v.W)
-	if v.held || v.back != 0 {
-		top := s.Top() - int64(v.back)
-		if v.held {
-			top = v.first
+	if !v.held && v.back == 0 {
+		if len(s.Extras) != v.cols*v.rows {
+			return dst
 		}
-		for y := range n {
-			if e := s.extras(top + int64(y)); e != nil {
-				dst[y] = e[:min(len(e), w)]
-			}
-		}
-	} else if len(s.Extras) == v.cols*v.rows {
 		for y := range n {
 			if y>>6 < len(may) && may[y>>6]>>(y&63)&1 != 0 {
 				dst[y] = s.Extras[y*v.cols:][:w]
 			}
 		}
+		return dst
 	}
-	if v.palette != nil || v.turned {
-		for y := range min(n, len(v.under)) {
-			if len(v.under[y]) > 0 && dst[y] != nil {
-				dst[y] = v.under[y]
-			}
+	top := s.Top() - int64(v.back)
+	if v.held {
+		top = v.first
+	}
+	for y := range n {
+		if e := s.extras(top + int64(y)); e != nil {
+			dst[y] = e[:min(len(e), w)]
 		}
 	}
 	return dst
@@ -491,13 +500,14 @@ func (v *View) dress(s *Screen, top int64, w, h int) {
 // cell's is: turned where the screen is, and the color its program set in its place; none
 // where no color is by index
 func (v *View) indexed(dst, extras []core.Extra) []core.Extra {
-	for x, e := range extras {
-		if e.Kind != core.UnderIndex {
+	for x := range extras {
+		if extras[x].Kind != core.UnderIndex {
 			continue
 		}
 		if len(dst) == 0 {
 			dst = append(dst, extras...)
 		}
+		e := &dst[x]
 		if v.turned {
 			e.Under.R = opposite(e.Under.R)
 		}
@@ -506,7 +516,6 @@ func (v *View) indexed(dst, extras []core.Extra) []core.Extra {
 				e.Under, e.Kind = rgb(set), core.UnderRGB
 			}
 		}
-		dst[x] = e
 	}
 	return dst
 }
