@@ -1,11 +1,15 @@
 package main
 
 import (
+	"encoding/binary"
 	"fmt"
+	"os"
 	"os/exec"
 	"strconv"
 	"strings"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // pinner starts a program on one core
@@ -37,6 +41,17 @@ func usageOf(pid int) (usage, error) {
 		}
 	}
 	return u, nil
+}
+
+// resident is the memory a process holds, in bytes: ki_rssize of its struct kinfo_proc, in
+// pages, which a fork of ps for each look would take the time of a hand-over to tell
+func resident(pid int) int {
+	const size, rssize = 1088, 264
+	info, err := unix.SysctlRaw("kern.proc.pid", pid)
+	if err != nil || len(info) != size {
+		return 0
+	}
+	return int(binary.LittleEndian.Uint64(info[rssize:])) * os.Getpagesize()
 }
 
 // clock reads hh:mm:ss.ffffff

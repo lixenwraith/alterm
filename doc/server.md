@@ -246,6 +246,34 @@ forth to the newest line, marked         -      -    390
 - The dearest text there is, a kilobyte of marked letters over rows of the same one, costs
   34 ns a cell.
 
+The server replaced by itself, whole, `bench -measure replace` ([bench.md](bench.md)): the
+longest one of its programs waited for its terminal's answer, from the ask to the server's,
+and the memory. Medians of twelve runs on Linux, and of three on FreeBSD 15.1 in qemu, which
+emulates its processors:
+
+```
+                                     ms                    MiB
+                             a program  asked to   the server  both at    what
+                             waits      answered   before it   the peak   crosses
+Linux
+  10 of 10,000 lines at 240      162        165          523        861      18.5
+  1 of 1,000,000 at 80         1,584      1,589        1,916      3,048      84.8
+FreeBSD, emulated
+  10 of 10,000 lines at 240    3,619      3,868          488        829      18.5
+  1 of 1,000,000 at 80        41,431     41,492        1,924      3,049      84.8
+```
+
+- Of Linux's 162 ms a quarter is the saving, a third the stand-in's making of the cores, a
+  tenth the exec and the new binary's start, and the rest that one's making of them. The
+  sessions are saved, and made, side by side, and each one's own rows one after another.
+- To make a core is to fill fresh memory, which costs Linux here 0.25 s a GiB and the
+  emulated guest 7.4, where a loop of sums takes the guest 1.6 times as long.
+- A core's pool of rows is made by `make`, whose memory comes zero. `slices.Grow`, which
+  clears it once more, had the two wait 315 and 2,770 ms.
+- A server that is not replaced pays nothing. `BenchmarkFeed` and `BenchmarkUpdate` take the
+  instructions they took before within 0.3 % (callgrind); `BenchmarkThroughput` and bench's
+  workloads, keys and idle runs show no change from the build before it (p ≥ 0.08).
+
 A session's start, from an `Attach` to the update that first shows `/bin/sh`'s
 prompt, the median of four rounds of 60 with the two builds in turn: on FreeBSD
 15.1 in qemu under emulation, 133 ms where the shell leads its session and 244 ms

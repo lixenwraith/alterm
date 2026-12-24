@@ -67,7 +67,9 @@ func (v *VT) grow() {
 // pool makes the pool m rows, more than it is, the new ones free
 func (v *VT) pool(m int) {
 	n := len(v.wraps)
-	v.cells = slices.Grow(v.cells, (m-n)*v.stride)[:m*v.stride]
+	cells := make([]core.Cell, m*v.stride) // zero as it comes, where Grow writes it all once more
+	copy(cells, v.cells)
+	v.cells = cells
 	v.wraps = slices.Grow(v.wraps, m-n)[:m]
 	v.changed = slices.Grow(v.changed, m-n)[:m]
 	v.padded = slices.Grow(v.padded, m-n)[:m]

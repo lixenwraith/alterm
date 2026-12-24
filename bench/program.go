@@ -39,25 +39,30 @@ func lines(n int, styled bool) []byte {
 	rng := rand.New(rand.NewPCG(7, 7))
 	b := make([]byte, 0, n+256)
 	for len(b) < n {
-		for col, end := 0, 20+rng.IntN(180); col < end; {
-			k, c := 1+rng.IntN(9), byte('a'+rng.IntN(26))
-			colored := styled && rng.IntN(6) == 0
-			if colored {
-				b = append(b, "\x1b[3"...)
-				b = append(b, byte('1'+rng.IntN(6)), 'm')
-			}
-			for range k {
-				b = append(b, c)
-			}
-			if colored {
-				b = append(b, "\x1b[m"...)
-			}
-			b = append(b, ' ')
-			col += k + 1
-		}
-		b = append(b, '\n')
+		b = append(words(b, rng, 20+rng.IntN(180), styled), '\n')
 	}
 	return b[:n]
+}
+
+// words appends words of 1 to 9 letters, up to the one that reaches column end
+func words(b []byte, rng *rand.Rand, end int, styled bool) []byte {
+	for col := 0; col < end; {
+		k, c := 1+rng.IntN(9), byte('a'+rng.IntN(26))
+		colored := styled && rng.IntN(6) == 0
+		if colored {
+			b = append(b, "\x1b[3"...)
+			b = append(b, byte('1'+rng.IntN(6)), 'm')
+		}
+		for range k {
+			b = append(b, c)
+		}
+		if colored {
+			b = append(b, "\x1b[m"...)
+		}
+		b = append(b, ' ')
+		col += k + 1
+	}
+	return b
 }
 
 // numbers is n bytes of lines of a number each, from 1
