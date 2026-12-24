@@ -159,6 +159,11 @@ type reader struct {
 	last   string      // the last message's text, where that was an Error
 }
 
+// told is why the server let go of its client, as it said last
+type told string
+
+func (t told) Error() string { return string(t) }
+
 // next is the server's next message, valid until the next call
 func (r *reader) next() (wire.Message, error) {
 	for {
@@ -190,7 +195,7 @@ func (r *reader) next() (wire.Message, error) {
 		got, err := r.src.Read(r.buf[n:cap(r.buf)])
 		r.buf = r.buf[:n+got]
 		if got == 0 && err == io.EOF && r.last != "" {
-			return nil, errors.New(r.last) // why the server ended the connection
+			return nil, told(r.last)
 		}
 		if got == 0 && err != nil {
 			return nil, err

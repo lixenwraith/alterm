@@ -493,15 +493,16 @@ func TestNothingIsFlushedWhileTheTerminalWaits(t *testing.T) {
 	}
 }
 
-// A server that goes away ends the client, saying so, and an interrupt from
-// elsewhere ends it, both with the terminal left as it was found: given back
-// once, and drawn on no more
+// A server that goes away ends the client, saying so, one that lets go of it in the
+// server's words and no others, and an interrupt from elsewhere ends it, each with the
+// terminal left as it was found: given back once, and drawn on no more
 func TestAClientThatEndsLeavesTheTerminalAsFound(t *testing.T) {
 	for name, c := range map[string]struct {
 		end  func(s *script)
 		says string
 	}{
-		"the server went away": {func(*script) {}, "went away"},
+		"the server went away":    {func(*script) {}, "the server went away"},
+		"the server let go of it": {func(s *script) { s.send(&wire.Error{Text: "another version serves now"}) }, "another version serves now"},
 		"an interrupt": {func(s *script) {
 			self, _ := os.FindProcess(os.Getpid())
 			self.Signal(os.Interrupt)
@@ -516,8 +517,8 @@ func TestAClientThatEndsLeavesTheTerminalAsFound(t *testing.T) {
 			})
 			select {
 			case err := <-running(t, term, played):
-				if !strings.Contains(fmt.Sprint(err), c.says) {
-					t.Errorf("the client ended with %v", err)
+				if fmt.Sprint(err) != c.says {
+					t.Errorf("the client ended with %v, want %s", err, c.says)
 				}
 			case <-time.After(5 * time.Second):
 				t.Fatal("the client did not end")
