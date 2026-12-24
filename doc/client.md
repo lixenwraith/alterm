@@ -264,6 +264,9 @@ A state counts it and a `Fetch` brings it.
 - A frame of a session that has sent an extra goes with its plane (`FlushExtras`): each
   row's extras as the view shows the row, history's among them. The terminal draws an
   underline in its color, in the window too.
+- An underline's color by index is read as a cell's is, turned on a reversed screen and in
+  the color its program set: with the cells of each row drawn, where a program set colors
+  or reversed its screen, so no other session's frame is looked at for it.
 - Nested, a link's URI is asked for as an update or history brings its cells, once, and
   named to the terminal (`SetLink`), which shows the link itself; as another session is
   shown its links take the numbers. A window is named none: its links are alterm's.

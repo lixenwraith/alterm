@@ -130,8 +130,8 @@ func TestAListIsShownInTheScreensPlace(t *testing.T) {
 }
 
 // A frame drawn from the rows damaged since the last is the frame a new view
-// draws whole, whatever changes between: rows, scrolls, the session shown, the
-// screen's size, the terminal's, a list over it, the cells selected, the link
+// draws whole, its plane too, whatever changes between: rows, scrolls, the session
+// shown, the screen's size, the terminal's, a list over it, the cells selected, the link
 // marked, the colors set, the screen reversed, the view scrolled back, the lines kept
 // above the screen, whether the view holds its own, what the strip shows
 func TestAFrameDrawnFromDamageIsTheFrameDrawnWhole(t *testing.T) {
@@ -140,10 +140,10 @@ func TestAFrameDrawnFromDamageIsTheFrameDrawnWhole(t *testing.T) {
 		return core.Cell{Rune: rune('a' + rng.IntN(26)), Bg: color.RGB{B: uint8(rng.IntN(256))}, Attrs: terminal.Attr(rng.IntN(1 << 10))}
 	}
 	screens := [2]*Screen{screen(7, "", "", "", ""), screen(7, "", "", "", "")}
-	extras := func(n int) []core.Extra { // each cell of a link of three, or of none
+	extras := func(n int) []core.Extra { // each cell of a link of three, or of none, and some underlined by an index
 		e := make([]core.Extra, n)
-		for i := range e {
-			e[i].Link = uint32(rng.IntN(4))
+		for i, kind := range slices.Repeat([]uint8{uint8(rng.IntN(3))}, n) {
+			e[i] = core.Extra{Link: uint32(rng.IntN(4)), Under: color.RGB{R: uint8(rng.IntN(256))}, Kind: kind}
 		}
 		return e
 	}
@@ -260,6 +260,11 @@ func TestAFrameDrawnFromDamageIsTheFrameDrawnWhole(t *testing.T) {
 		whole.Resize(v.W, v.H)
 		if want := whole.Draw(f); !slices.Equal(v.Cells, whole.Cells) || cursor != want {
 			t.Fatalf("step %d, %dx%d: the frame drawn from damage is not the frame drawn whole", step, v.W, v.H)
+		}
+		every := []uint64{^uint64(0)}
+		past := func(row []core.Extra) bool { return len(row) > v.W }
+		if got, want := v.Extras(nil, every), whole.Extras(nil, every); !slices.EqualFunc(got, want, slices.Equal) || slices.ContainsFunc(got, past) {
+			t.Fatalf("step %d, %dx%d: the plane of the frame drawn from damage is\n%v\nand of the frame drawn whole\n%v", step, v.W, v.H, got, want)
 		}
 	}
 }
@@ -660,6 +665,48 @@ func TestCellsAreDrawnInTheColorsTheirProgramSet(t *testing.T) {
 			}
 			if strip := v.Cells[12]; strip != (terminal.Cell{Rune: ' ', Attrs: lit}) {
 				t.Errorf("%s: the strip is drawn in %+v", c.name, strip)
+			}
+		}
+	}
+}
+
+// An underline's color by index is the color a cell of that index is drawn in, whatever
+// colors its program set and its screen reversed or not, on the screen and in the lines
+// kept above it; no other color of one changes, no link, nor the extras the session keeps
+func TestAnUnderlinesIndexIsReadAsACells(t *testing.T) {
+	const n = 256
+	cells, extras := make([]core.Cell, n+2), make([]core.Extra, n+2)
+	for i := range n {
+		index := color.RGB{R: uint8(i)}
+		cells[i] = core.Cell{Rune: 'x', Fg: index, Attrs: terminal.AttrFg256 | terminal.AttrUnderline}
+		extras[i] = core.Extra{Link: uint32(i % 3), Under: index, Kind: core.UnderIndex}
+	}
+	extras[n], extras[n+1] = core.Extra{Under: color.RGB{R: 7}, Kind: core.UnderRGB}, core.Extra{Link: 9}
+	kept := slices.Clone(extras)
+	s := &Screen{State: core.State{Cols: n + 2, Rows: 1, Lines: 1, History: 1}, Cells: cells, Extras: extras,
+		History: History{Lines: []Line{{Cells: cells, Extras: extras}}}}
+	for _, palette := range []*Palette{nil, {0: 1<<24 | 0x010203, 5: 1 << 24, 200: 1<<24 | 0xa0b0c0}} {
+		for _, modes := range []core.Mode{0, core.ModeReverseScreen} {
+			for s.Back = range 2 {
+				s.Palette, s.State.Modes = palette, modes
+				var v View
+				v.Resize(n+2, 2)
+				v.Draw(&Frame{Screen: s})
+				plane := v.Extras(nil, []uint64{1})[0]
+				for i, e := range plane {
+					want := kept[i]
+					if c := v.Cells[i]; i < n && c.Attrs&terminal.AttrFg256 == 0 {
+						want.Under, want.Kind = c.Fg, core.UnderRGB
+					} else if i < n {
+						want.Under = c.Fg
+					}
+					if e != want {
+						t.Fatalf("colors set %v, reversed %v, scrolled back %d: the extra of cell %d is %+v, want %+v", palette != nil, modes != 0, s.Back, i, e, want)
+					}
+				}
+				if len(plane) != n+2 || !slices.Equal(extras, kept) {
+					t.Fatalf("the plane is of %d cells, the session's own %+v", len(plane), extras)
+				}
 			}
 		}
 	}

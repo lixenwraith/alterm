@@ -224,10 +224,11 @@ type View struct {
 	back       int       // the lines it was scrolled back by
 	sel        Selection // the cells selected, where selected is set
 	selected   bool
-	link       uint32   // the link marked
-	palette    *Palette // and the colors its cells were drawn in
-	turned     bool     // its program had the screen reversed
-	stripped   stripped // what the strip shows, drawn at the next Draw where restrip is set
+	link       uint32         // the link marked
+	palette    *Palette       // and the colors its cells were drawn in
+	turned     bool           // its program had the screen reversed
+	under      [][]core.Extra // the extras of each row whose underlines' indexes are read otherwise by those, none for any other
+	stripped   stripped       // what the strip shows, drawn at the next Draw where restrip is set
 	restrip    bool
 	typed      int                  // the strip's cell a text typed on it goes on at
 	own        map[string]*owned    // the clusters in the strip and a list, by their runes
@@ -351,24 +352,28 @@ func (v *View) Extras(dst [][]core.Extra, may []uint64) [][]core.Extra {
 		return dst
 	}
 	n, w := min(v.rows, v.H-1), min(v.cols, v.W)
-	if !v.held && v.back == 0 {
-		if len(s.Extras) != v.cols*v.rows {
-			return dst
+	if v.held || v.back != 0 {
+		top := s.Top() - int64(v.back)
+		if v.held {
+			top = v.first
 		}
+		for y := range n {
+			if e := s.extras(top + int64(y)); e != nil {
+				dst[y] = e[:min(len(e), w)]
+			}
+		}
+	} else if len(s.Extras) == v.cols*v.rows {
 		for y := range n {
 			if y>>6 < len(may) && may[y>>6]>>(y&63)&1 != 0 {
 				dst[y] = s.Extras[y*v.cols:][:w]
 			}
 		}
-		return dst
 	}
-	top := s.Top() - int64(v.back)
-	if v.held {
-		top = v.first
-	}
-	for y := range n {
-		if e := s.extras(top + int64(y)); e != nil {
-			dst[y] = e[:min(len(e), w)]
+	if v.palette != nil || v.turned {
+		for y := range min(n, len(v.under)) {
+			if len(v.under[y]) > 0 && dst[y] != nil {
+				dst[y] = v.under[y]
+			}
 		}
 	}
 	return dst
@@ -462,6 +467,10 @@ func (v *View) dressed() bool { return v.selected || v.link != 0 || v.palette !=
 // dress turns the rows damaged, w by h of screen s from line top on, where its program
 // reversed it, and marks them
 func (v *View) dress(s *Screen, top int64, w, h int) {
+	reads := (v.palette != nil || v.turned) && (len(s.Extras) > 0 || len(s.History.Lines) > 0)
+	if reads && len(v.under) < h {
+		v.under = append(v.under, make([][]core.Extra, h-len(v.under))...)
+	}
 	for i, word := range v.damaged {
 		for ; word != 0; word &= word - 1 {
 			if y := i<<6 | bits.TrailingZeros64(word); y < h {
@@ -469,9 +478,37 @@ func (v *View) dress(s *Screen, top int64, w, h int) {
 					turn(v.Cells[y*v.W : y*v.W+w])
 				}
 				v.mark(s, y, top+int64(y), w)
+				if reads {
+					e := s.extras(top + int64(y))
+					v.under[y] = v.indexed(v.under[y][:0], e[:min(len(e), w)])
+				}
 			}
 		}
 	}
+}
+
+// indexed is extras, in dst's storage, with the index of each underline's color read as a
+// cell's is: turned where the screen is, and the color its program set in its place; none
+// where no color is by index
+func (v *View) indexed(dst, extras []core.Extra) []core.Extra {
+	for x, e := range extras {
+		if e.Kind != core.UnderIndex {
+			continue
+		}
+		if len(dst) == 0 {
+			dst = append(dst, extras...)
+		}
+		if v.turned {
+			e.Under.R = opposite(e.Under.R)
+		}
+		if v.palette != nil {
+			if set := v.palette[e.Under.R]; set != 0 {
+				e.Under, e.Kind = rgb(set), core.UnderRGB
+			}
+		}
+		dst[x] = e
+	}
+	return dst
 }
 
 // turn draws cells as xterm does those of a reversed screen: the terminal's own
@@ -514,7 +551,7 @@ func (p *Palette) paint(cells []terminal.Cell) {
 				fg = p[c.Fg.R]
 			}
 			if fg != 0 {
-				c.Fg, c.Attrs = color.RGB{R: uint8(fg >> 16), G: uint8(fg >> 8), B: uint8(fg)}, c.Attrs&^terminal.AttrFgColor
+				c.Fg, c.Attrs = rgb(fg), c.Attrs&^terminal.AttrFgColor
 			}
 		}
 		if read := c.Attrs & terminal.AttrBgColor; read != 0 {
@@ -523,10 +560,15 @@ func (p *Palette) paint(cells []terminal.Cell) {
 				bg = p[c.Bg.R]
 			}
 			if bg != 0 {
-				c.Bg, c.Attrs = color.RGB{R: uint8(bg >> 16), G: uint8(bg >> 8), B: uint8(bg)}, c.Attrs&^terminal.AttrBgColor
+				c.Bg, c.Attrs = rgb(bg), c.Attrs&^terminal.AttrBgColor
 			}
 		}
 	}
+}
+
+// rgb is a color of a Palette's that is set
+func rgb(set uint32) color.RGB {
+	return color.RGB{R: uint8(set >> 16), G: uint8(set >> 8), B: uint8(set)}
 }
 
 // mark shows the cells of frame row y, which shows line of s, as far as w columns,

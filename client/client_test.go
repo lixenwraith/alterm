@@ -861,8 +861,8 @@ func FuzzAnyBytesFromAServer(f *testing.F) {
 // session shown: the update parsed and applied and the frame composed, one row
 // changed or every row, one row with every row composed, with a selection over it
 // being made or with the view scrolled back half a page, half of what it shows
-// history kept; and one row and every row with a link marked, with colors set and with
-// the screen reversed
+// history kept; and one row and every row with a link marked, with colors set, with those
+// and underlines colored by index, and with the screen reversed
 func BenchmarkFrame(b *testing.B) {
 	const w, h, lines = 240, 66, 1000
 	linked := func(cl *client, s *session) { // the pointer over a link on the first row
@@ -892,6 +892,8 @@ func BenchmarkFrame(b *testing.B) {
 		{"every row, a link", h - 1, false, linked},
 		{"one row, colors set", 1, false, colored},
 		{"every row, colors set", h - 1, false, colored},
+		{"one row, underlines by index", 1, false, colored},
+		{"every row, underlines by index", h - 1, false, colored},
 		{"one row, reversed", 1, false, nil},
 		{"every row, reversed", h - 1, false, nil},
 		{"every row, in the mode", h - 1, false, (*client).enter},
@@ -921,6 +923,11 @@ func BenchmarkFrame(b *testing.B) {
 			u.Dirty = make([]uint64, 2)
 			for y := range c.changed {
 				u.Dirty[y>>6] |= 1 << (y & 63)
+			}
+			if strings.HasSuffix(c.name, "by index") {
+				u.Planes, u.Extra = u.Dirty, func(int) []core.Extra {
+					return append(slices.Repeat([]core.Extra{{Under: color.RGB{R: 1}, Kind: core.UnderIndex}}, 40), make([]core.Extra, w-40)...)
+				}
 			}
 			_, payload, _, _ := wire.Next(wire.Append(nil, u))
 			var kept wire.Update
@@ -1575,6 +1582,54 @@ func TestAProgramsColorsAreDrawnWithTheUpdateThatSetThem(t *testing.T) {
 		s.expect(ask)
 	})
 	running(t, term, played)
+}
+
+// An underline colored by an index goes to the terminal in the color its session's program
+// set that index to, a new one though no row of its changed, and by the index where that is
+// not set or reset, as another session shows it
+func TestAnUnderlinesIndexIsTheSessionsColor(t *testing.T) {
+	const cols, rows = 12, 1
+	term := newFake(cols, rows+1)
+	c := newClient(term, io.Discard, config.Default())
+	by := func(index uint8) core.Extra { return core.Extra{Under: color.RGB{R: index}, Kind: core.UnderIndex} }
+	attach := func(id uint32) {
+		cells := slices.Repeat([]core.Cell{{Rune: 'x', Attrs: terminal.AttrUnderline}}, cols)
+		u := update(id, 0, cols, rows, cells, 0)
+		u.Planes, u.Extra = u.Dirty, func(int) []core.Extra { return append([]core.Extra{by(5), by(6)}, make([]core.Extra, cols-2)...) }
+		c.handle(&wire.Attached{Session: id, Cols: cols, Rows: rows})
+		c.handle(arrives(u))
+	}
+	sets := func(count uint32, five color.RGB, set bool) { // and the update that says so changes no row
+		u := update(1, count, cols, rows, nil, 0)
+		u.Dirty, u.State.Colors = nil, count
+		c.handle(arrives(u))
+		c.draw() // which asks for them
+		data := make([]byte, 4*258)
+		if set {
+			copy(data[4*5:], []byte{five.B, five.G, five.R, 1})
+		}
+		c.handle(&wire.Fetched{Session: 1, Kind: wire.FetchColors, Set: count, Data: string(data)})
+	}
+	shows := func(what string, five core.Extra) {
+		t.Helper()
+		c.draw()
+		if plane := term.planes[len(term.planes)-1]; len(plane) != rows+1 || plane[0][0] != five || plane[0][1] != by(6) || plane[0][2] != (core.Extra{}) {
+			t.Errorf("%s: the terminal is handed the plane %+v, want %+v first, index 6 and none", what, plane, five)
+		}
+	}
+	red, blue := color.RGB{R: 0xf0, G: 1, B: 2}, color.RGB{B: 0xf0}
+	attach(1)
+	shows("no color set", by(5))
+	sets(1, red, true)
+	shows("set", core.Extra{Under: red, Kind: core.UnderRGB})
+	attach(2)
+	shows("in another session", by(5))
+	c.show(0)
+	shows("back in the one", core.Extra{Under: red, Kind: core.UnderRGB})
+	sets(2, blue, true)
+	shows("set anew", core.Extra{Under: blue, Kind: core.UnderRGB})
+	sets(3, blue, false)
+	shows("reset", by(5))
 }
 
 // A copy of the user's takes the place of a program's the terminal is not given yet

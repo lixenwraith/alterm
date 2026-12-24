@@ -88,16 +88,6 @@ lixenwraith/font opens none yet, which the strip says. Closes with font's engine
 - the system's fonts found where the setting names none;
 - terminal's GPU drawing their glyphs as its raster does, an item of its own.
 
-## An underline's color by index is the terminal's
-
-- Priority: P3
-- Affected files: `client/`, `view/`
-
-An underline colored by a palette index (SGR 58:5) goes to the terminal as the
-index, so where the session's program set that index's color (OSC 4) the terminal
-draws its own. Closes with the index read by the session's palette, as a cell's
-colors are.
-
 ## A program reads no selection
 
 - Priority: P3
