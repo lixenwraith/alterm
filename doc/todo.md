@@ -134,15 +134,6 @@ index, so where the session's program set that index's color (OSC 4) the termina
 draws its own. Closes with the index read by the session's palette, as a cell's
 colors are.
 
-## A link stays shown as the pointer leaves the window
-
-- Priority: P3, after terminal tells of it
-- Affected files: `client/`
-
-No event says the pointer left, so a link it was over at the window's edge keeps
-its URI in the tabs' place until a key or the focus going. Closes with terminal
-posting it and the client taking the link away.
-
 ## A program reads no selection
 
 - Priority: P3

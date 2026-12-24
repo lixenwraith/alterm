@@ -68,7 +68,9 @@ A client draws in one of two places and is the same program in both:
   terminal, which shows and opens them as its own; `pointer = "alterm"` gives the
   pointer to alterm, as in the window, and alterm then shows and opens them: where
   it runs, so over SSH on the far machine. A terminal may keep Ctrl with a click
-  for itself, as xterm does for a menu: `links.modifier` names another key.
+  for itself, as xterm does for a menu: `links.modifier` names another key. None says
+  that the pointer left it, so a link it was over at the edge stays shown until a key
+  or its next move.
 - Nested, a paste is the terminal's own, and the paste commands say so. A copy is
   sent to the terminal (OSC 52), which may be set to refuse it and never says:
   tmux takes one with `set-clipboard on`, xterm with `allowWindowOps`.
@@ -172,13 +174,13 @@ the screen; a selection is the primary selection as it is made; the middle butto
 pastes the primary selection; and a click with Ctrl held (`links.modifier`) opens
 the link shown.
 
-The link under the pointer, one a program prints as such (OSC 8), is shown until a
-key: its cells underlined, or not where its program underlines them, and its URI
-on the strip. A program wrote that URI, so a link opens only where `links.schemes`
-lists its scheme, and `links.opener` is run with the URI as one argument, through no
-shell. One that holds a control character opens nowhere, nor on Windows one that
-holds a space or a quote, where each program splits its command line its own way. The
-strip says why one does not open.
+The link under the pointer, one a program prints as such (OSC 8), is shown until a key
+or until the pointer leaves the window: its cells underlined, or not where its program
+underlines them, and its URI on the strip. A program wrote that URI, so a link opens only
+where `links.schemes` lists its scheme, and `links.opener` is run with the URI as one
+argument, through no shell. One that holds a control character opens nowhere, nor on
+Windows one that holds a space or a quote, where each program splits its command line its
+own way. The strip says why one does not open.
 
 ### A selection by keys, and a search
 

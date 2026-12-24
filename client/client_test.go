@@ -1216,10 +1216,10 @@ func TestASelectionAProgramSetsIsCopiedOnce(t *testing.T) {
 	})
 }
 
-// The link under the pointer is shown, its cells marked and its URI, asked for
-// once, on the strip, until a key; a click with the settings' modifier opens it
-// where its scheme is listed, the URI one argument whatever it holds, and the strip
-// says why not. A program that takes the pointer is sent no move it did not ask for.
+// The link under the pointer is shown, its cells marked and its URI, asked for once, on
+// the strip, until a key or the pointer's leave; a click with the settings' modifier opens
+// it where its scheme is listed, the URI one argument whatever it holds, and the strip says
+// why not. A program that takes the pointer is sent no move it did not ask for.
 func TestTheLinkUnderThePointerIsShownAndOpened(t *testing.T) {
 	const cols, rows = 60, 7
 	const fails = rows - 1
@@ -1319,6 +1319,11 @@ func TestTheLinkUnderThePointerIsShownAndOpened(t *testing.T) {
 		d.events <- terminal.Event{Type: terminal.EventFocus}
 		s.expect(&wire.Input{Session: 1, Event: terminal.Event{Type: terminal.EventFocus}})
 		strip(" 1")
+		d.events <- at(1, 1, terminal.MouseActionMove, 0)
+		strip(" " + uris[1])
+		d.events <- terminal.Event{Type: terminal.EventMouseLeave}
+		strip(" 1")
+		d.unmarked(t)
 		d.events <- at(1, 1, terminal.MouseActionMove, 0)
 		strip(" " + uris[1])
 		d.resize(cols, rows+1) // as a zoom does: over what the pointer is, its next move tells

@@ -189,7 +189,7 @@ type client struct {
 	grab     int
 	pressed  press
 	edge     *time.Timer
-	at       [2]int     // the cell it is at, nowhere from a key on until it moves
+	at       [2]int     // the cell it is at, nowhere from a key or its leave on until it moves
 	failed   chan error // why a link's opener did
 
 	// The mode that selects by keys, nil where it is off, the events that wait for what a
@@ -757,8 +757,8 @@ var reactions = [...]func(*client, terminal.Event) error{
 	terminal.EventKey: (*client).key, terminal.EventResize: (*client).resized,
 	terminal.EventPaste: (*client).paste, terminal.EventMouse: (*client).pointed,
 	terminal.EventFocus: (*client).focus, terminal.EventClosed: (*client).closed,
-	terminal.EventKeyReport: (*client).reported,
-	terminal.EventError:     func(_ *client, ev terminal.Event) error { return fmt.Errorf("the terminal's input: %w", ev.Err) },
+	terminal.EventKeyReport: (*client).reported, terminal.EventMouseLeave: (*client).left,
+	terminal.EventError: func(_ *client, ev terminal.Event) error { return fmt.Errorf("the terminal's input: %w", ev.Err) },
 }
 
 func (c *client) event(ev terminal.Event) error {
@@ -1056,9 +1056,15 @@ func (c *client) pointed(ev terminal.Event) error {
 	return nil
 }
 
+// left takes the link shown away as the pointer leaves the window, until it is back
+func (c *client) left(terminal.Event) error {
+	c.at, c.owed = nowhere, c.owed || c.frame.Link != 0
+	return nil
+}
+
 func (c *client) focus(ev terminal.Event) error {
 	if c.focused = ev.Focused; !c.focused {
-		c.at, c.owed = nowhere, c.owed || c.frame.Link != 0
+		c.left(ev)
 	}
 	return c.input(ev)
 }

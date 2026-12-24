@@ -1009,6 +1009,26 @@ func TestTheKeysThatWaitAreBounded(t *testing.T) {
 	}
 }
 
+// The pointer's leave waits for a search in its turn, behind the moves that came before it:
+// a link it was over then is not shown once that is answered
+func TestThePointersLeaveWaitsBehindItsMoves(t *testing.T) {
+	for _, leaves := range []bool{false, true} {
+		c, d := windowed(config.Default(), 0)
+		s := c.shown()
+		s.linked, s.screen.Extras, s.uris = true, slices.Repeat([]core.Extra{{Link: 1}}, len(s.screen.Cells)), map[uint32]string{1: "x://1"}
+		pressed(t, c, "ctrl_b ? a enter")
+		c.event(pointer(3, 3, terminal.MouseBtnNone, terminal.MouseActionMove, 0))
+		if leaves {
+			c.event(terminal.Event{Type: terminal.EventMouseLeave})
+		}
+		c.handle(arrives(&wire.Found{Session: 1, N: c.searches, Lines: 100}))
+		served(c)
+		if strip, _ := stripOf(d.fake); c.frame.Link != 0 == leaves || strings.Contains(strip, "x://1") == leaves {
+			t.Errorf("the pointer moved over a link, then gone %v: link %d is shown, and the strip says %q", leaves, c.frame.Link, strip)
+		}
+	}
+}
+
 // A motion over lines that do not come waits for them no longer than a frame does, and goes
 // as far as the lines there are tell; a key pressed meanwhile comes after it
 func TestAMotionWaitsForItsLinesNoLongerThanAFrame(t *testing.T) {

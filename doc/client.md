@@ -215,9 +215,9 @@ A state counts it and a `Fetch` brings it.
   while a row of it may hold one, a bit a row saying which, and those of the history
   it keeps: a session with no link costs an update a test of two lengths.
 - The link under the pointer is found as each frame is drawn, so it is the one there
-  as the screen moves under a pointer at rest; a key or the focus lost takes it away
-  until the pointer moves. Its URI is asked for once, and it is shown once that is
-  here: a link the session holds no more is not.
+  as the screen moves under a pointer at rest; a key, the focus lost or the pointer
+  leaving the window takes it away until that moves over it again. Its URI is asked for
+  once, and it is shown once that is here: a link the session holds no more is not.
 - The pointer's every move is asked of the terminal only once a session has sent an
   extra, and is its program's only where that asks for it.
 - A click opens the link the last frame showed and no other, so what opens is what

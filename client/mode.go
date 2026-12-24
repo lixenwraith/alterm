@@ -91,7 +91,7 @@ const queueMost = 1 << 10
 // what it would have had it been waited for. A search may be long: the key that drops or
 // leaves ends it at once, with the keys pressed since.
 func (c *client) later(ev terminal.Event) bool {
-	if !c.busy() || ev.Type != terminal.EventKey && ev.Type != terminal.EventMouse && ev.Type != terminal.EventPaste {
+	if !c.busy() || ev.Type != terminal.EventKey && ev.Type != terminal.EventPaste && ev.Type != terminal.EventMouse && ev.Type != terminal.EventMouseLeave {
 		return false
 	}
 	if cmd, bound := c.cfg.Select.Command(ev, config.InMode); bound && c.mode.out != 0 && c.list == nil &&
