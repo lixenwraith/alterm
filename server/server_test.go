@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -927,6 +928,44 @@ func TestAShellRunsBehindTheServer(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Error("the server outlived its last session")
+}
+
+// install puts a copy of the test binary, which is the server as `alterm -server` is, at
+// path, in the place of whatever file is there, as a release installed takes its place
+func install(t testing.TB, path string) {
+	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(exe)
+	if err == nil {
+		err = os.WriteFile(path+".new", b, 0o700)
+	}
+	if err == nil {
+		err = os.Rename(path+".new", path)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A server whose file another has taken the place of starts sessions still
+func TestASessionStartsThoughTheServersFileIsReplaced(t *testing.T) {
+	dir := shortDir(t)
+	t.Setenv("XDG_RUNTIME_DIR", dir)
+	exe := filepath.Join(dir, "alterm.test")
+	install(t, exe)
+	if out, err := exec.Command(exe, "-server").CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	a := dial(t, config.Socket(), true)
+	for _, text := range []string{"before", "after"} {
+		id := a.attach(0, 20, 5, "sh", "-c", "echo "+text+"; read x")
+		a.shows(id, text)
+		defer a.send(&wire.Kill{Session: id})
+		install(t, exe)
+	}
 }
 
 // Whatever bytes a client sends, the server neither panics nor holds more than a

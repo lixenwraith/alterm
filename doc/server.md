@@ -33,6 +33,10 @@ says.
   leads it, and the program is its child, in its group: the leader leaves once
   the program has ended and the terminal holds nothing unread (`TIOCDRAIN`), with
   the program's status, and passes it the hang-up that reaches the leader alone.
+- The leader's file is found by the path the server was started from, which another
+  version may have taken since. A leader's start so names its form: a leader that does not
+  know it, and a file that is none, start no session, and the client is told so with the
+  command to give. Between versions a leader's end alone holds still.
 - One reader a session reads the terminal through Go's poller, so no thread
   waits in a read, and feeds the core 64 KiB at most under the session's lock.
   The core's answers and the clients' input queue for the program, past 1 MiB

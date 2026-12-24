@@ -344,3 +344,6 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   where readers racing the program lost 0.2 to 1.6 % of runs under load.
 - Under emulation a Go binary's start and a fork of a Go process take about 25 ms
   each: the session leader's cost, where a shell's start to its prompt is 130.
+- FreeBSD names a process's file (`os.Executable`) only while it is there: once another
+  has taken its place the call fails, where Linux goes on naming the path. No file is run
+  by its descriptor alone there either: `/dev/fd` holds 0 to 2 and `/proc` is not mounted.
