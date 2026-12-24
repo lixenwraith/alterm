@@ -197,8 +197,8 @@ ink in gray, %     0   65    0   48    0   52   28   21    0   13    0    9    0
 - The window's grid follows as one `EventResize`, for a zoom as for a drag's step: the
   client gives each session one `Resize`, and a program that fills the screen is told
   its new size once. The pointer is over another cell then, which its next move tells.
-- The window's manager resizes it by the cell a zoom left: an edge dragged stops at whole
-  cells at any size, and nothing is black around the grid.
+- The window's manager resizes it by the cell a zoom left, so an edge dragged stops at
+  whole cells at any size, with nothing black around the grid.
 - `fullscreen` asks for the state the window does not say it is in, on X11 its
   manager's word: pressed again before the manager answered it asks for the same.
 
@@ -531,3 +531,46 @@ every row, a link            167,456   167,407   170,016
   test terminal's own.
 - A session that has sent an extra pays 2,600 a frame for its plane's rows and, nested,
   for the links in the rows an update brings, each asked for once.
+
+On terminal v0.37.0, with an underline's index read by its session's palette and a title's
+clusters numbered, against the build before them on v0.36.0 and a copy of that:
+instructions a frame of `BenchmarkFrame` under callgrind, a long run less a short one:
+
+```
+                                  before      copy      this
+one row                            3,122     3,137     3,057
+every row                         52,732    52,797    52,776
+one row, scrolled back            30,564    30,671    30,677
+one row, a link                    8,680     8,623     8,642
+every row, a link                170,059   170,303   170,496
+one row, colors set               14,076    14,045    13,976
+every row, colors set            760,334   760,086   760,013
+one row, underlines by index       9,275     9,264    12,920
+every row, underlines by index   365,538   365,396   574,671
+```
+
+- A frame with neither pays for neither: the other rows lie within the copy's spread, 0.4 %.
+  An index is looked for in each row drawn that holds extras, in a session whose program set
+  colors or reversed its screen alone: 15 instructions a cell where the row has one.
+- In time, sixteen rounds, benchstat finds no change in them (p ≥ 0.1) but in one row with
+  a link, 2.5 % slower at p = 0.03, which 25 rounds more put between the build before and
+  its copy.
+- Clusters are looked for as the strip or a list is drawn again: 0.3 us more a strip of
+  three titles of 24 letters.
+
+`bench`'s rows, those three in turn, eight rounds of 64 MiB and two idle, pinned; medians,
+in which benchstat finds no change (p ≥ 0.2):
+
+```
+                               before      copy      this
+plain, MB/s in                    107       103       112
+       frames/s                   343       372       323
+styled, MB/s in                    98      95.7        95
+       frames/s                   121       112       180
+scroll, MB/s in                  20.5      20.6        21
+       frames/s                   311       292       279
+frames, MB/s in                   120       117       119
+       frames/s                  54.8        49      52.4
+a key to the screen, ms          0.95     0.965     0.925
+idle, wakeups/s                     0         0         0
+```

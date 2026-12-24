@@ -802,7 +802,7 @@ func FuzzAnyBytesFromAServer(f *testing.F) {
 		return pointer(x, y, terminal.MouseBtnLeft, action, 0)
 	}
 	over := pointer(3, 1, terminal.MouseBtnNone, terminal.MouseActionMove, 0)
-	acts := []terminal.Event{{}, {}, over, over, pointer(3, 1, terminal.MouseBtnLeft, terminal.MouseActionPress, terminal.ModCtrl|terminal.ModShift),
+	acts := []terminal.Event{{}, {}, over, over, {Type: terminal.EventMouseLeave}, over, pointer(3, 1, terminal.MouseBtnLeft, terminal.MouseActionPress, terminal.ModCtrl|terminal.ModShift),
 		pointer(3, 1, terminal.MouseBtnWheelUp, terminal.MouseActionPress, 0), chord('-', terminal.ModCtrl),
 		left(1, 2, terminal.MouseActionPress), left(11, 0, terminal.MouseActionDrag), {}, left(2, 4, terminal.MouseActionDrag), {},
 		left(2, 4, terminal.MouseActionRelease), prefix, keyOf(terminal.KeyPageUp, 0),

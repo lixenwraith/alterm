@@ -72,6 +72,15 @@ Most keyboards type é as one rune, and where its program wrote e and a mark, as
 names files, a search finds none; nor the other way about. Closes with `view.Search`
 reading both in one form, by Unicode's decompositions, which the standard library has not.
 
+## Which runes join in a cell is written twice
+
+- Priority: P3
+- Affected files: `core/vt/`, `view/`
+
+`view.cell` lays the texts alterm writes itself, and those it searches for, as `core/vt`
+lays a program's, and says again which runes join: a test holds one to the other. Closes
+with one function that both call, terminal's own beside its `RuneWidth` for one.
+
 ## The window draws no wide rune
 
 - Priority: P2, after lixenwraith/font has an engine

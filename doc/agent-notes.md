@@ -212,6 +212,10 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   `alterm-eval/window.py`). Its refs may be a tree not committed: `git stash create`.
 - The client's fuzz target stops counting at some 80 runs while the fuzzer
   minimizes: `-fuzzminimizetime=20x` runs it 570,000 times in its minute.
+- A mark is typed into tmux as its bytes, `send-keys -l $'cafe\xcc\x81'`: bash leaves a
+  `\u0301` as it is written in a C locale, and the search then looks for a backslash.
+- A range over extras copies each field by field, 25 instructions a cell where one read in
+  place by its index takes 13.
 - A frame's instructions are counted by building the benchmark before and after
   (`go test -c`, `GOEXPERIMENT=simd`) and running each under callgrind at two
   `-test.benchtime=Nx`: the difference over the frames between is a frame's, whatever the

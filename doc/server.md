@@ -169,6 +169,25 @@ forth to the newest line   181      5.5        24    23    118   1,311
   search took 1.6 s. With no rest between the steps they were 186 to 276, within 3.6.
 - What a program and a key lose to searches without end is in [bench.md](bench.md).
 
+With a cluster's runes matched, against the build before and a copy of it, six rounds in
+turn; and lines whose every word begins with a marked letter, each text with one marked too,
+which the build before finds nowhere but where there is none to find. Medians, ms:
+
+```
+                                    before   copy   this
+back to the oldest line                203    203    201
+back to none                           204    207    203
+forth to the newest line               189    203    181
+back to the oldest line, marked          -      -    399
+back to none, marked                   357    363    370
+forth to the newest line, marked         -      -    390
+```
+
+- benchstat finds no change in a row both have (p ≥ 0.18). A plain row takes 1,706
+  instructions back for 1,694, and allocates and holds the session as before.
+- The dearest text there is, a kilobyte of marked letters over rows of the same one, costs
+  34 ns a cell.
+
 A session's start, from an `Attach` to the update that first shows `/bin/sh`'s
 prompt, the median of four rounds of 60 with the two builds in turn: on FreeBSD
 15.1 in qemu under emulation, 133 ms where the shell leads its session and 244 ms
