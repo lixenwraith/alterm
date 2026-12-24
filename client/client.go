@@ -762,7 +762,8 @@ var reactions = [...]func(*client, terminal.Event) error{
 	terminal.EventPaste: (*client).paste, terminal.EventMouse: (*client).pointed,
 	terminal.EventFocus: (*client).focus, terminal.EventClosed: (*client).closed,
 	terminal.EventKeyReport: (*client).reported, terminal.EventMouseLeave: (*client).left,
-	terminal.EventError: func(_ *client, ev terminal.Event) error { return fmt.Errorf("the terminal's input: %w", ev.Err) },
+	terminal.EventError:     func(_ *client, ev terminal.Event) error { return fmt.Errorf("the terminal's input: %w", ev.Err) },
+	terminal.EventGuardLost: (*client).guardLost,
 }
 
 func (c *client) event(ev terminal.Event) error {
@@ -1091,5 +1092,28 @@ func (c *client) resized(ev terminal.Event) error {
 // closed ends the client as its screen closes: every session goes on
 func (c *client) closed(terminal.Event) error {
 	c.done = true
+	return nil
+}
+
+// Guard asks for the second process that gives t back whatever ends this one. Its error is
+// what the strip says where none starts, and none where the system has no guards; one that
+// fails to start as t is set up comes as an event.
+func Guard(t terminal.Terminal) error {
+	err := terminal.Guard(t)
+	if err == nil || runtime.GOOS != "linux" && runtime.GOOS != "freebsd" {
+		return nil
+	}
+	return unguarded(err)
+}
+
+// unguarded says what it is to have no guard, and why there is none
+func unguarded(why error) error {
+	return errors.New("a kill leaves this terminal raw: " + strings.TrimPrefix(why.Error(), "terminal: "))
+}
+
+// guardLost has the strip say that no guard started, or that it ended first: the client
+// goes on without one
+func (c *client) guardLost(ev terminal.Event) error {
+	c.message, c.owed = unguarded(ev.Err).Error(), true
 	return nil
 }

@@ -155,7 +155,7 @@ func session(ask *client.Ask, args []string) error {
 }
 
 // show is a client in the front end the settings, the flags, this build and
-// this start choose
+// this start choose, a terminal it is nested in under a guard
 func show(cfg config.Config, ask client.Ask) error {
 	onTerminal := term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd()))
 	display := runtime.GOOS == "windows" || os.Getenv("DISPLAY") != "" || os.Getenv("WAYLAND_DISPLAY") != ""
@@ -163,7 +163,10 @@ func show(cfg config.Config, ask client.Ask) error {
 	if err != nil {
 		return err
 	}
-	open := func() (terminal.Terminal, error) { return terminal.New(), nil }
+	open := func() (terminal.Terminal, error) {
+		t := terminal.New()
+		return t, client.Guard(t)
+	}
 	if front == config.FrontendWindow {
 		open = func() (terminal.Terminal, error) { return openWindow(cfg) }
 	}

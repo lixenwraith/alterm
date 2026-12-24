@@ -73,10 +73,20 @@ lays out its frames and `config` reads its settings.
 - A modifier or a lock alone goes to the program, drops no prefix, leaves a
   scrolled view where it is, and types nothing that would make its client the
   session's size.
-- The client puts the terminal back as it ends, on SIGTERM, SIGHUP and SIGINT
-  too. SIGKILL and SIGQUIT leave it raw, on the alternate screen and, where it
-  has the protocol, still sending keys in full, so nothing typed there is read:
-  `reset >/dev/pts/N </dev/pts/N 2>&1` from another terminal puts it back.
+
+## How a client ends
+
+- The client puts its terminal back as it ends, on SIGTERM, SIGHUP and SIGINT too. What
+  ends it outright, SIGKILL, SIGQUIT or a crash, leaves that to its guard, the second
+  process terminal's `Guard` starts (its doc/guard.md has what it does): alterm's own
+  binary run again as `terminal-guard`, asked for as the terminal is opened to nest in, in
+  each build that nests. The terminal then has the termios and the main screen it was found
+  with, no mode set, and what the crash said.
+- A window goes with its client and has no guard, nor has Windows, and nothing is said of it.
+- Where none starts the client goes on without one, and the strip says why until a key. Killed
+  then, it leaves the terminal raw, on the alternate screen and, where it has the protocol,
+  still sending keys in full, so nothing typed there is read. From another terminal
+  `reset >/dev/pts/N </dev/pts/N 2>&1` puts it back.
 
 ## History scrolled back
 
