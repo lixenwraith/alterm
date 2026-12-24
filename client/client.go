@@ -51,6 +51,10 @@ const (
 	maxCells   = wire.MaxFrame / int(unsafe.Sizeof(core.Cell{}))
 )
 
+// guardsMost bounds the guards a client asks for past its first, one as each before it
+// ends: what ended that may end every one
+const guardsMost = 3
+
 // Run is a client from start to end: it reaches the server, starting one where
 // none runs, shows what ask names on the screen open makes, sends its keys,
 // pointer, pastes and focus there, and ends as the last session it shows ends
@@ -199,6 +203,8 @@ type client struct {
 	queue    []terminal.Event
 	searches uint32
 	last     searched
+
+	guards int // those asked for past the first
 }
 
 // heldKey is a key as its press, repeats and release name it
@@ -274,8 +280,8 @@ func (c *client) run(r *reader) error {
 	}()
 	defer c.term.PostEvent(terminal.Event{Type: terminal.EventClosed}) // for the poll, if Fini leaves it waiting
 	defer close(quit)
-	// Terminal ends the client by SIGTERM and SIGHUP alone; dead by an interrupt
-	// from elsewhere it would leave the terminal its keys in full, which no shell reads
+	// Terminal ends the client by SIGTERM and SIGHUP alone; dead by an interrupt from
+	// elsewhere it would leave its terminal to the guard, and raw where it has none
 	interrupt := make(chan os.Signal, 1)
 	if !signal.Ignored(os.Interrupt) {
 		signal.Notify(interrupt, os.Interrupt)
@@ -762,7 +768,7 @@ var reactions = [...]func(*client, terminal.Event) error{
 	terminal.EventPaste: (*client).paste, terminal.EventMouse: (*client).pointed,
 	terminal.EventFocus: (*client).focus, terminal.EventClosed: (*client).closed,
 	terminal.EventKeyReport: (*client).reported, terminal.EventMouseLeave: (*client).left,
-	terminal.EventError: func(_ *client, ev terminal.Event) error { return fmt.Errorf("the terminal's input: %w", ev.Err) },
+	terminal.EventError: (*client).lost, terminal.EventGuardLost: (*client).guardLost,
 }
 
 func (c *client) event(ev terminal.Event) error {
@@ -1091,5 +1097,50 @@ func (c *client) resized(ev terminal.Event) error {
 // closed ends the client as its screen closes: every session goes on
 func (c *client) closed(terminal.Event) error {
 	c.done = true
+	return nil
+}
+
+// ErrGone is what a client ends with whose terminal is gone: every session goes on
+var ErrGone = errors.New("the terminal is gone")
+
+// lost ends the client whose terminal is gone, as the read or the write that failed says
+func (c *client) lost(ev terminal.Event) error {
+	if errors.Is(ev.Err, io.EOF) {
+		return ErrGone
+	}
+	return fmt.Errorf("%w: %w", ErrGone, ev.Err)
+}
+
+// Guard asks for the second process that gives t back whatever ends this one. Its error is
+// what the strip says where none starts, and none where the system has no guards; one that
+// fails to start as t is set up comes as an event.
+func Guard(t terminal.Terminal) error {
+	err := terminal.Guard(t)
+	if err == nil || runtime.GOOS != "linux" && runtime.GOOS != "freebsd" {
+		return nil
+	}
+	return unguarded(err)
+}
+
+// unguarded says what it is to have no guard, and why there is none
+func unguarded(why error) error {
+	return errors.New("a kill leaves this terminal raw: " + strings.TrimPrefix(why.Error(), "terminal: "))
+}
+
+// guardLost asks for another guard as one ended first or did not start, guardsMost of them
+// at most, and has the strip say so where none is there from here on: the client goes on.
+// A console's keys come in full under a guard alone, so they are asked for with it.
+func (c *client) guardLost(ev terminal.Event) error {
+	err := unguarded(ev.Err)
+	if c.guards < guardsMost {
+		c.guards++
+		err = Guard(c.term)
+	}
+	if err != nil {
+		c.message, c.owed = err.Error(), true
+		return nil
+	}
+	c.asked = terminal.KeyReportPresses
+	c.follow()
 	return nil
 }

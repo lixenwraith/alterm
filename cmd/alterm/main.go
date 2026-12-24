@@ -7,10 +7,12 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"os/signal"
 	"runtime"
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/lixenwraith/alterm/client"
 	"github.com/lixenwraith/alterm/config"
@@ -155,19 +157,30 @@ func session(ask *client.Ask, args []string) error {
 }
 
 // show is a client in the front end the settings, the flags, this build and
-// this start choose
+// this start choose, a terminal it is nested in under a guard
 func show(cfg config.Config, ask client.Ask) error {
-	onTerminal := term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd()))
+	onTerminal := func() bool { return term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd())) }
 	display := runtime.GOOS == "windows" || os.Getenv("DISPLAY") != "" || os.Getenv("WAYLAND_DISPLAY") != ""
-	front, err := choose(cfg.Frontend, openWindow != nil, windowByDefault, onTerminal, display)
+	front, err := choose(cfg.Frontend, openWindow != nil, windowByDefault, onTerminal(), display)
 	if err != nil {
 		return err
 	}
-	open := func() (terminal.Terminal, error) { return terminal.New(), nil }
 	if front == config.FrontendWindow {
-		open = func() (terminal.Terminal, error) { return openWindow(cfg) }
+		return client.Run(func() (terminal.Terminal, error) { return openWindow(cfg) }, cfg, ask)
 	}
-	return client.Run(open, cfg, ask)
+	// A terminal that goes is a read or a write that fails, and a signal, in any order. The
+	// signal is held: one that comes last would end alterm ahead of its words.
+	if !signal.Ignored(syscall.SIGHUP) {
+		signal.Notify(make(chan os.Signal, 1), syscall.SIGHUP)
+	}
+	err = client.Run(func() (terminal.Terminal, error) {
+		t := terminal.New()
+		return t, client.Guard(t)
+	}, cfg, ask)
+	if err == nil && !onTerminal() {
+		err = client.ErrGone // the signal came first, which ends a client in silence, as a kill does
+	}
+	return err
 }
 
 // choose is the front end a client draws in: the one asked for where this build

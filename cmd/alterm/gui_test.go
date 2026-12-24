@@ -214,6 +214,72 @@ func TestTheWindowOpensWithoutAFontThatDoesNot(t *testing.T) {
 	}
 }
 
+// watched is a window that keeps the last frame drawn in it
+type watched struct {
+	windowed
+	drawn chan []terminal.Cell
+}
+
+func (w *watched) Flush(cells []terminal.Cell, width, height int) {
+	select {
+	case <-w.drawn:
+	default:
+	}
+	w.drawn <- slices.Clone(cells)
+	w.windowed.Flush(cells, width, height)
+}
+
+// A window goes with its client, which starts no guard for it and has nothing to say of one
+func TestAWindowHasNoGuard(t *testing.T) {
+	xvfb(t)
+	open, opened, drawn := openWindow, false, make(chan []terminal.Cell, 1)
+	defer func() { openWindow = open }()
+	openWindow = func(cfg config.Config) (terminal.Terminal, error) {
+		term, err := open(cfg)
+		if opened = term != nil; !opened {
+			return nil, err
+		}
+		return &watched{term.(windowed), drawn}, err
+	}
+	cfg := own(t, "echo a shell\nread -r _\n", "")
+	cfg.Frontend = config.FrontendWindow
+	ended := make(chan error, 1)
+	go func() { ended <- show(cfg, client.Ask{New: true}) }()
+	for rows := []string(nil); len(rows) == 0 || !strings.HasPrefix(rows[0], "a shell"); {
+		select {
+		case err := <-ended:
+			if !opened {
+				t.Skip("no window opens")
+			}
+			t.Fatalf("the client ended with %v", err)
+		case cells := <-drawn:
+			rows = rows[:0]
+			for row := range slices.Chunk(cells, 80) {
+				var b strings.Builder
+				for _, c := range row {
+					b.WriteRune(max(c.Rune, ' '))
+				}
+				rows = append(rows, strings.TrimRight(b.String(), " "))
+			}
+			if strip := rows[len(rows)-1]; strip != "" && strip != " 1" {
+				t.Errorf("the strip shows %q", strip)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatalf("the window shows %q", rows)
+		}
+	}
+	parents, guards := processes(t)
+	for _, guard := range guards {
+		if parents[guard] == os.Getpid() {
+			t.Error("the client in a window has a guard")
+		}
+	}
+	client.Kill(cfg, 1)
+	if err := <-ended; err != nil {
+		t.Errorf("the client ended with %v", err)
+	}
+}
+
 // Under a window manager each zoom step gives the grid its cell leaves of the window, of
 // which a program inside is told once, and full screen the screen's, the window saying so
 // until it is back. The X server going away ends the client alone: its session is the

@@ -22,10 +22,10 @@ import (
 	"github.com/lixenwraith/terminal"
 )
 
-// TestMain is the command where a client starts it as the server, as the
-// client of the shell's test does
+// TestMain is the command where a client starts it as the server, as the client of the
+// shell's test does, or a test runs it whole
 func TestMain(m *testing.M) {
-	if len(os.Args) > 1 && os.Args[1] == "-server" {
+	if len(os.Args) > 1 && !strings.HasPrefix(os.Args[1], "-test.") {
 		main()
 		os.Exit(0)
 	}

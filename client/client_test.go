@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -494,26 +495,35 @@ func TestNothingIsFlushedWhileTheTerminalWaits(t *testing.T) {
 }
 
 // A server that goes away ends the client, saying so, one that lets go of it in the
-// server's words and no others, and an interrupt from elsewhere ends it, each with the
-// terminal left as it was found: given back once, and drawn on no more
+// server's words and no others, a terminal that is gone in those of what failed, and an
+// interrupt from elsewhere in none, each with the terminal left as it was found: given
+// back once, and drawn on no more
 func TestAClientThatEndsLeavesTheTerminalAsFound(t *testing.T) {
+	fails := func(err error) func(*script, *fake) {
+		return func(s *script, term *fake) {
+			term.PostEvent(terminal.Event{Type: terminal.EventError, Err: err})
+			s.r.next() // until the client is gone
+		}
+	}
 	for name, c := range map[string]struct {
-		end  func(s *script)
+		end  func(s *script, term *fake)
 		says string
 	}{
-		"the server went away":    {func(*script) {}, "the server went away"},
-		"the server let go of it": {func(s *script) { s.send(&wire.Error{Text: "another version serves now"}) }, "another version serves now"},
-		"an interrupt": {func(s *script) {
+		"the server went away":    {func(*script, *fake) {}, "the server went away"},
+		"the server let go of it": {func(s *script, _ *fake) { s.send(&wire.Error{Text: "another version serves now"}) }, "another version serves now"},
+		"its terminal hung up":    {fails(io.EOF), "the terminal is gone"},
+		"a write to it failed":    {fails(syscall.EIO), "the terminal is gone: input/output error"},
+		"an interrupt": {func(s *script, _ *fake) {
 			self, _ := os.FindProcess(os.Getpid())
 			self.Signal(os.Interrupt)
-			s.r.next() // until the client is gone
+			s.r.next()
 		}, "<nil>"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			term := newFake(4, 2)
 			played := listen(t, func(s *script) {
 				s.start(1, 4, 1, make([]core.Cell, 4))
-				c.end(s)
+				c.end(s, term)
 			})
 			select {
 			case err := <-running(t, term, played):
@@ -746,6 +756,38 @@ func TestTheLegacyFormAsksNothingOfTheOuterTerminalsKeys(t *testing.T) {
 	}
 	if _, d := windowed(cfg, 0); len(d.reports) != 1 {
 		t.Errorf("the window is asked for %q, want its keys in full once", d.reports)
+	}
+}
+
+// asked is a host that keeps what it is asked to report of each key; a guard asked for one
+// is no error
+type asked struct {
+	terminal.Host
+	keys []terminal.KeyReport
+}
+
+func (h *asked) Size() (int, int)          { return 40, 2 }
+func (h *asked) SetPointerMode(bool, bool) {}
+func (h *asked) SetKeyReport(r terminal.KeyReport, _ terminal.KeySource) error {
+	h.keys = append(h.keys, r)
+	return nil
+}
+
+// As a guard ends another is asked for, and with it the keys in full, which a console
+// reports under one alone; past the last, neither, and the strip is to say why that ended
+func TestAnotherGuardIsAskedForToABound(t *testing.T) {
+	h := &asked{}
+	c := newClient(terminal.NewWithHost(h), io.Discard, config.Default())
+	for n := 1; n <= guardsMost+2; n++ {
+		c.event(terminal.Event{Type: terminal.EventGuardLost, Err: errors.New("terminal: the guard ended: killed")})
+		says := ""
+		if n > guardsMost {
+			says = "a kill leaves this terminal raw: the guard ended: killed"
+		}
+		keys := slices.Repeat([]terminal.KeyReport{terminal.KeyReportFull}, 1+min(n, guardsMost))
+		if c.message != says || c.owed != (says != "") || !slices.Equal(h.keys, keys) {
+			t.Fatalf("after %d guards the strip is to say %q, a frame owed %v, the keys asked for as %v; want %q and %v", n, c.message, c.owed, h.keys, says, keys)
+		}
 	}
 }
 
