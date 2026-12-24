@@ -229,6 +229,18 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   terminal: add them in a worktree outside the tree.
 - tmux started with `-u` and `terminal-features 'xterm*:hyperlinks:usstyle:RGB'` shows what
   a nested client hands on: `capture-pane -e` gives a link's OSC 8 and an underline's color.
+- alterm whole runs in a test by `onTTY` (cmd/alterm): the test binary is the command for
+  any first argument but a test's own, and the guard of itself. What `make` builds goes
+  through the same tests by an overlay with its path in `os.Args[0]`'s place there.
+- An end that goes wrong once in 500 is found by counting ends by the thousand, status and
+  words, a few runs at once. strace slows a client past such a race; the kernel's trace does
+  not (`/sys/kernel/tracing`: `signal_generate`, `sys_enter_exit_group`, `sys_enter_write`,
+  by `comm`), and words written to a closed descriptor are read in the binary, by address.
+- `bench` opens its client's terminal itself: what `show` does beside, as asking for a
+  guard, is in its rows by an overlay alone.
+- A nested client's first frame comes 4 ms later in half of its starts, tried again
+  (`retryAfter`) as the terminal had yet to answer: medians of one binary part by that, so
+  builds are compared by the starts that had it at once.
 
 ## Keys by hand
 
@@ -237,6 +249,10 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   after it, whatever ended it. kitty and Alacritty run under Xvfb with
   `LIBGL_ALWAYS_SOFTWARE=1`, a display each so both run at once, and answer all
   three; tmux 3.4 has no key flags.
+- A letter typed comes unshifted with keys in full, Shift beside it, from a terminal of
+  bytes too: a line put in to act on `ev.Rune == 'P'` never does.
+- A kernel console is there to try: `/dev/tty8`, on FreeBSD `/dev/ttyv9`, as the controlling
+  terminal of a session of its own, its keyboard's mode read by `KDGKBMODE`.
 - xdotool given raw keycodes locks xkb's group 0 first, so a second layout is
   never pressed: lock the group with `XkbLockGroup` and send the keycodes by
   XTest, some forty lines of Python's `ctypes`. A layout alone (`-layout ru`) has no
@@ -359,6 +375,9 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   `signal.Ignored` reports none of the three: Go sees an inherited ignore of
   SIGHUP and SIGINT alone. A test of a program's signals runs itself again
   under `trap ''`, as an ignore set in the process is one Go sees.
+- `PTY.Close` signals the foreground job there itself, and the leader passes the hang-up on:
+  a client gets two SIGHUPs and dies of one that finds the first's event unread. A test
+  that closes a far end puts `/dev/null` over the master instead (`dup3`).
 - FreeBSD flags a process group orphaned only as one becomes so: a group that
   `setsid` made is not, so a typed stop at its default stops a session's leader,
   and `TIOCDRAIN` from the background signals its group unless SIGTTOU is

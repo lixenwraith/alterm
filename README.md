@@ -12,7 +12,7 @@ window. The CPU draws; a GPU is used only where one is there already.
 
 ## Status
 
-v0.21.0 is a terminal emulator end to end, its shells behind the server and its
+v0.22.0 is a terminal emulator end to end, its shells behind the server and its
 client nested in a terminal or in the window:
 
 - `core`: the boundary an emulator core is driven through, flat enough for a
@@ -72,6 +72,14 @@ A client draws in one of two places and is the same program in both:
   for itself, as xterm does for a menu: `links.modifier` names another key. None says
   that the pointer left it, so a link it was over at the edge stays shown until a key
   or its next move.
+- A window goes with alterm, whatever ends it. Nested, alterm killed outright, or ended by a
+  crash of its own, leaves the terminal as it was found, with what the crash said on it, up
+  to 16 KB, and its sessions go on: on Linux and FreeBSD a second process, `terminal-guard`,
+  gives the terminal back. Where none runs the strip says so. Now and then it comes too
+  late, by terminal's own count: on Linux after none of 780 kills under a shell and none of
+  300 over `ssh -t`, on FreeBSD after 35 of 160 with no shell between, as over `ssh -t`, and
+  after 14 of 80 where alterm is a container's first process.
+  [doc/client.md](doc/client.md#how-a-client-ends) has how to put the terminal back then.
 - Nested, a paste is the terminal's own, and the paste commands say so. A copy is
   sent to the terminal (OSC 52), which may be set to refuse it and never says:
   tmux takes one with `set-clipboard on`, xterm with `allowWindowOps`.
@@ -123,8 +131,8 @@ selection. The window, or the terminal alterm is nested in, takes the shown one'
 title and its cursor's shape and rings with its bell, five times a second at most;
 a terminal has its own title and shape back as the client ends. A visual bell,
 terminfo's `flash`, reverses the screen of the session shown. A client ends as
-its last tab goes, as its window is closed or as its X server goes away; the
-sessions it left go on, and `alterm` shows them again from any terminal. A palette,
+its last tab goes, as its window or its terminal is closed or as its X server goes away;
+the sessions it left go on, and `alterm` shows them again from any terminal. A palette,
 a foreground and a background a program sets (OSC 4, 10 and 11) color its own
 session alone. The commands, after the prefix, `ctrl_b`:
 

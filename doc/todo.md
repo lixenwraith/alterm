@@ -25,18 +25,18 @@ on bare metal (lixenwraith/scratch's `alterm-eval/bench.sh`).
 terminal v0.38.0 holds one descriptor in a thread with a table of its own, all others
 closed there. Go's scheduler wakes its poller from whichever thread parks or ends, and from
 that one it cannot: the program dies with status 2 and nothing said (`netpollBreak write
-failed`), one client in some 2,000 as it ends, its terminal given back by then. Closes with
-terminal keeping the poller's eventfd in that table, and `crashed` gone from the test.
+failed`), one client in some 2,000 as it ends, its terminal given back by then, and one in
+some 600 as another guard is asked for. Closes with terminal keeping the poller's eventfd in
+that table, and `crashed` gone from the test.
 
-## A client killed outright leaves its terminal's keys in full
+## bench nests its client under no guard
 
-- Priority: P2, after terminal guards any terminal
-- Affected files: `client/`
+- Priority: P3
+- Affected files: `bench/main.go`
 
-SIGKILL, SIGQUIT and a panic off the client's own goroutine leave the outer
-terminal raw and its key protocol on, and a shell there reads no key. Closes
-once terminal's guard, which restores a console alone, restores any terminal
-(its item on a program's own panic), with the client asking for it.
+`bench` opens its client's terminal itself and asks for no guard, where `alterm new` runs
+under one: its rows are of a client nobody runs. Closes with `nested` there asking as
+`show` does, by `client.Guard`.
 
 ## The zoom has no size between 24 and 48 pixels
 

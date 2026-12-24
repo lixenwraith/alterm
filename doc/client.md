@@ -77,22 +77,23 @@ lays out its frames and `config` reads its settings.
 ## How a client ends
 
 - The client puts its terminal back as it ends, on SIGTERM, SIGHUP and SIGINT too. What
-  ends it outright, SIGKILL, SIGQUIT or a crash, leaves that to its guard, the second
-  process terminal's `Guard` starts (its doc/guard.md has what it does): alterm's own
-  binary run again as `terminal-guard`, asked for as the terminal is opened to nest in, in
-  each build that nests. The terminal then has the termios and the main screen it was found
-  with, no mode set, and what the crash said.
-- A window goes with its client and has no guard, nor has Windows, and nothing is said of it.
+  ends it outright, SIGKILL, SIGQUIT or a crash, leaves that to its guard, a second process
+  that terminal's `Guard` starts (its doc/guard.md has what it does): alterm's own binary
+  run again as `terminal-guard`, asked for as the terminal is opened to nest in, in each
+  build that nests. The terminal then has the termios and the main screen it was found with,
+  no mode set, and what the crash said.
+- A window goes with its client and has no guard, Windows has none, and neither is said.
 - A guard that ends first, or does not start, is asked for again, and nothing is said where
   another is there. A client asks for three more in its life (`guardsMost`), so what ends
-  every one has no guard started without end. A kernel console reports its keys in full under
-  a guard alone, so with another they are asked for again.
-- Where none starts, or past the last, the client goes on without one, and the strip says why
-  until a key. Killed then, it leaves the terminal raw, on the alternate screen and, where it
-  has the protocol, still sending keys in full, so nothing typed there is read. From another
-  terminal `reset >/dev/pts/N </dev/pts/N 2>&1` puts it back.
-- What alterm says as it ends it says once `Run` has given the terminal back: under a guard a
-  standard error that is the terminal goes nowhere until then.
+  every one has none started without end. A kernel console reports its keys in full under a
+  guard alone, so with another they are asked for again.
+- Where none starts, or past the last, the client goes on without one, and the strip says
+  why until a key. Killed then, or where a guard comes too late, it leaves the terminal raw,
+  on the alternate screen and, where it has the protocol, still sending keys in full, so
+  nothing typed there is read. From another terminal `reset >/dev/pts/N </dev/pts/N 2>&1`
+  puts it back.
+- What alterm says as it ends it says once `Run` has given the terminal back: under a guard
+  a standard error that is the terminal goes nowhere until then.
 - A terminal that is gone ends the client with status 1 and `the terminal is gone`, every
   session going on, whichever tells of it first: a read or a write that failed (terminal's
   `EventError`, whose reason goes behind those words) or the signal of the hang-up (its
@@ -594,5 +595,46 @@ scroll, MB/s in                  20.5      20.6        21
 frames, MB/s in                   120       117       119
        frames/s                  54.8        49      52.4
 a key to the screen, ms          0.95     0.965     0.925
+idle, wakeups/s                     0         0         0
+```
+
+The guard: a nested client from its exec to its first whole frame, its server and session
+there already, without the guard, a copy of that build and with it, medians in ms by
+lixenwraith/scratch's `alterm-eval/start`; and the memory the guard holds, in MB. Linux in
+400 rounds in turn, of those whose frame the terminal took at once, and FreeBSD 15.1 in
+qemu, emulated, in 100:
+
+```
+                              without    copy    with    resident    its own
+Linux, make nested                3.4     3.4     4.1         3.8        1.0
+       make release               4.6     4.5     5.2         6.6        1.3
+FreeBSD, make nested               57      58      77         5.3          -
+         make release             108     108     127         9.0          -
+```
+
+- Half the starts of every build have their first frame 4 ms later, tried again as the
+  terminal had yet to answer.
+- On FreeBSD the guard runs from a link in `$TMPDIR`, which takes nothing there. Where that
+  is another file system it runs from a copy: that holds as much as alterm's file until the
+  guard ends, 4.3 MB or 5.2, and the start takes 148 ms or 208. No entry is left there once
+  the guard runs, however the client ends.
+- `BenchmarkFrame` against the build before (v0.21.0) and a copy of it, twenty rounds:
+  benchstat finds no change in any row (p ≥ 0.12), and no frame allocates.
+
+`bench`'s rows against the same two, its client under a guard by an overlay, eight rounds of
+64 MiB and two idle, pinned; medians, in which benchstat finds none slower (MB/s p ≥ 0.23, a
+key p = 0.72):
+
+```
+                               before      copy      this
+plain, MB/s in                   98.6      99.0       100
+       frames/s                   347       312       351
+styled, MB/s in                  94.8      91.5      92.5
+       frames/s                   174       168       145
+scroll, MB/s in                  18.6      18.7      17.8
+       frames/s                   441       393       398
+frames, MB/s in                   115       118       118
+       frames/s                  37.3      47.2      59.2
+a key to the screen, ms          0.91      0.92      0.94
 idle, wakeups/s                     0         0         0
 ```
