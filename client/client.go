@@ -52,7 +52,7 @@ const (
 )
 
 // guardsMost bounds the guards a client asks for past its first, one as each before it
-// ends: something may end every one
+// ends: what ended that may end every one
 const guardsMost = 3
 
 // Run is a client from start to end: it reaches the server, starting one where
@@ -1103,7 +1103,7 @@ func (c *client) closed(terminal.Event) error {
 // ErrGone is what a client ends with whose terminal is gone: every session goes on
 var ErrGone = errors.New("the terminal is gone")
 
-// lost ends the client as a read or a write of its terminal failed, which is gone with it
+// lost ends the client whose terminal is gone, as the read or the write that failed says
 func (c *client) lost(ev terminal.Event) error {
 	if errors.Is(ev.Err, io.EOF) {
 		return ErrGone

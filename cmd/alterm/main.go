@@ -168,8 +168,8 @@ func show(cfg config.Config, ask client.Ask) error {
 	if front == config.FrontendWindow {
 		return client.Run(func() (terminal.Terminal, error) { return openWindow(cfg) }, cfg, ask)
 	}
-	// A terminal that is gone is told of by a read, by a write or by the signal of its hang-up,
-	// which ends a client as a kill does, in silence, or comes late: it takes no words either way
+	// A terminal that goes is a read or a write that fails, and a signal, in any order. The
+	// signal is held: one that comes last would end alterm ahead of its words.
 	if !signal.Ignored(syscall.SIGHUP) {
 		signal.Notify(make(chan os.Signal, 1), syscall.SIGHUP)
 	}
@@ -178,7 +178,7 @@ func show(cfg config.Config, ask client.Ask) error {
 		return t, client.Guard(t)
 	}, cfg, ask)
 	if err == nil && !onTerminal() {
-		err = client.ErrGone
+		err = client.ErrGone // the signal came first, which ends a client in silence, as a kill does
 	}
 	return err
 }
