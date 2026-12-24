@@ -1,0 +1,42 @@
+{
+	"Version": 1,
+	"Held": 1125899906842624,
+	"Last": 9,
+	"Socket": 3,
+	"Lock": 4,
+	"Asker": 11,
+	"StandIn": 12,
+	"Pid": 4711,
+	"Rest": [
+		99
+	],
+	"Sessions": [
+		{
+			"ID": 2,
+			"Program": {
+				"Terminal": 7,
+				"Pid": 101,
+				"Status": 0,
+				"Ended": false,
+				"Foreign": false
+			},
+			"Input": "dHlwZWQA/w==",
+			"Core": [
+				16,
+				8589934592
+			]
+		},
+		{
+			"ID": 9,
+			"Program": {
+				"Terminal": 8,
+				"Pid": 102,
+				"Status": 143,
+				"Ended": true,
+				"Foreign": true
+			},
+			"Input": null,
+			"Core": null
+		}
+	]
+}

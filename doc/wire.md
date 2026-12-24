@@ -24,7 +24,16 @@ offset  size  field
 Every number in a payload is little-endian. Cells cross as they lie in memory,
 twelve bytes each, and their extras eight, which a `Hello` checks: it carries a
 known cell and a known extra beside the version, 6, and a peer that lays either
-out otherwise, or speaks another version, is refused.
+out otherwise, or speaks another version, is refused. The version is told of one refused, so
+a client knows an older server from a newer.
+
+A frame of type 255 is no message, and none will be of that type: it asks a server, in the
+place of a `Hello`, to become another binary, its sessions kept ([server.md](server.md)), and
+answers it. The two may speak any versions, so its payload is one between all of them: `altm`,
+a word of one byte and a text up to its end. 1 asks, by the binary's whole path; 2 refuses,
+and says why; 3 says what was done. The server's `Hello` comes ahead of the answer, whatever
+its version. Words 4 to 8 pass between a server and its stand-in, and one that either does not
+know it refuses.
 
 ## Messages
 

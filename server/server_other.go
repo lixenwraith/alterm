@@ -9,6 +9,6 @@ import (
 )
 
 // Run is the server, which runs on Linux and FreeBSD alone for now
-func Run(config.Config) error {
+func Run(config.Config, ...string) error {
 	return errors.New("the server runs on Linux and FreeBSD, not here yet")
 }

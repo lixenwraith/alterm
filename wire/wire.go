@@ -63,6 +63,50 @@ var (
 	ErrPeer    = errors.New("wire: the peer is no alterm of this version and cell layout")
 )
 
+// PeerError is ErrPeer of a Hello that names a version, 0 where it is no alterm's
+type PeerError struct{ Version int }
+
+func (PeerError) Error() string        { return ErrPeer.Error() }
+func (PeerError) Is(target error) bool { return target == ErrPeer }
+
+// TypeReplace is the type of a frame that is no message, whatever the version of those: a
+// server is asked by one, in the place of a Hello, to become another binary, and answers by
+// one. The two may be of any versions, so its bytes hold still: a word and a text.
+const TypeReplace Type = 0xff
+
+// Word is what a frame of TypeReplace says. One that a peer does not know it refuses.
+type Word uint8
+
+const (
+	WordReplace Word = iota + 1 // to a server: become the binary at this path
+	WordRefused                 // why it did not
+	WordDone                    // what it did
+
+	// Between a server and its stand-in, the new binary run beside it
+	WordHere    // the stand-in is there, and speaks this version of the messages
+	WordTry     // the cores are saved, for it to load
+	WordYours   // it has all that the server hands on, and serves should the new server not
+	WordServing // the new server has it all too, and is to serve
+	WordServe   // it may: the stand-in leaves
+)
+
+// AppendWord appends to dst the frame that says w and text
+func AppendWord(dst []byte, w Word, text string) []byte {
+	dst = binary.LittleEndian.AppendUint32(dst, uint32(2+len(mark)+len(text)))
+	return append(append(append(append(dst, byte(TypeReplace)), mark...), byte(w)), text...)
+}
+
+// ParseWord is what a payload of TypeReplace says
+func ParseWord(payload []byte) (Word, string, error) {
+	if len(payload) <= len(mark) || string(payload[:len(mark)]) != mark {
+		return 0, "", ErrPayload
+	}
+	return Word(payload[len(mark)]), string(payload[len(mark)+1:]), nil
+}
+
+// mark is what an alterm's Hello and its words start with
+const mark = "altm"
+
 // Message is one of the messages below
 type Message interface {
 	Type() Type
@@ -426,13 +470,16 @@ func (d *dec) words(dst []uint64) []uint64 {
 }
 
 func (*Hello) put(b []byte) []byte {
-	return append(append(u16(append(b, "altm"...), Version), cellBytes(probe[:])...), extraBytes(probeExtra[:])...)
+	return append(append(u16(append(b, mark...), Version), cellBytes(probe[:])...), extraBytes(probeExtra[:])...)
 }
 
 func (*Hello) get(d *dec) {
-	if string(d.take(4)) != "altm" || d.u16() != Version || string(d.take(cellSize)) != string(cellBytes(probe[:])) ||
-		string(d.take(extraSize)) != string(extraBytes(probeExtra[:])) {
-		d.err = ErrPeer
+	version := 0
+	if string(d.take(len(mark))) == mark {
+		version = d.u16()
+	}
+	if version != Version || string(d.take(cellSize)) != string(cellBytes(probe[:])) || string(d.take(extraSize)) != string(extraBytes(probeExtra[:])) {
+		d.p, d.err = nil, PeerError{version}
 	}
 }
 

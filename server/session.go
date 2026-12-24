@@ -41,6 +41,9 @@ type program interface {
 	Resize(cols, rows int) error
 	Wait() int
 	Close() error
+	Hold()
+	Release()
+	State() pty.State
 }
 
 func startProgram(argv []string, dir string, cols, rows int) (program, error) {
@@ -136,16 +139,21 @@ func (s *server) open(a *wire.Attach) (*session, error) {
 	if err != nil {
 		return nil, err
 	}
-	ss := &session{srv: s, prog: prog, done: make(chan struct{}), core: vt.New(cols, rows, s.cfg.History),
-		inKick: make(chan struct{}, 1)}
-	ss.u.Row, ss.u.Extra = ss.rowAt, ss.extraAt
-	ss.collect()
+	ss := s.newSession(prog, vt.New(cols, rows, s.cfg.History))
 	s.mu.Lock()
 	s.last++
 	ss.id = s.last
 	s.sessions[ss.id] = ss
 	s.mu.Unlock()
 	return ss, nil
+}
+
+// newSession is prog and the core that reads it, of no number yet
+func (s *server) newSession(prog program, k core.Core) *session {
+	ss := &session{srv: s, prog: prog, done: make(chan struct{}), core: k, inKick: make(chan struct{}, 1)}
+	ss.u.Row, ss.u.Extra = ss.rowAt, ss.extraAt
+	ss.collect()
+	return ss
 }
 
 // run reads the program and writes it its input, until it ends
@@ -260,7 +268,7 @@ func (ss *session) input(v *view, ev *terminal.Event, enc []byte) []byte {
 		}
 	}
 	if len(enc) > 0 {
-		if ev.Type != terminal.EventFocus && ss.typist.Load() != v {
+		if ev.Type != terminal.EventFocus && ss.typist.Load() != v && !ss.srv.gate.shut.Load() { // a core saved keeps its size
 			ss.mu.Lock()
 			ss.typist.Store(v)
 			ss.fit(v)
@@ -439,17 +447,25 @@ func (ss *session) extraAt(y int) []core.Extra {
 // read feeds the core what the program writes, a read at a time under the
 // lock, until the program ends
 func (ss *session) read() {
+	gate := &ss.srv.gate
 	buf := make([]byte, readSize)
+	gate.enter()
 	for {
 		n, err := ss.prog.Read(buf)
 		if n > 0 {
 			ss.feed(buf[:n])
 		}
-		if err != nil {
+		if err == pty.ErrHeld {
+			gate.pass()
+		} else if err != nil {
 			break
 		}
 	}
-	ss.end(ss.prog.Wait())
+	gate.leave()
+	status := ss.prog.Wait()
+	gate.enter()
+	ss.end(status)
+	gate.leave()
 }
 
 func (ss *session) feed(p []byte) {
@@ -544,6 +560,8 @@ func (ss *session) end(status int) {
 // expire lets the ended session go for v, whose client is owed the end alone from
 // here on: whatever holds v holds the session no more
 func (ss *session) expire(v *view) {
+	ss.srv.gate.enter()
+	defer ss.srv.gate.leave()
 	ss.drop(v)
 	v.c.mu.Lock()
 	v.ss, v.exited = nil, wire.Exited{Session: ss.id, Status: ss.status}
@@ -574,6 +592,7 @@ func (ss *session) write() {
 		case <-ss.done:
 			return
 		}
+		ss.srv.gate.enter()
 		for {
 			ss.inMu.Lock()
 			p := ss.in
@@ -583,7 +602,7 @@ func (ss *session) write() {
 			}
 			n, err := ss.prog.Write(p)
 			ss.inMu.Lock()
-			if ss.in = ss.in[n:]; err != nil || len(ss.in) == 0 && cap(ss.in) > readSize {
+			if ss.in = ss.in[n:]; err != nil && err != pty.ErrHeld || len(ss.in) == 0 && cap(ss.in) > readSize {
 				ss.in = nil
 			}
 			ss.inMu.Unlock()
@@ -591,6 +610,7 @@ func (ss *session) write() {
 				break
 			}
 		}
+		ss.srv.gate.leave()
 	}
 }
 

@@ -162,7 +162,7 @@ func BenchmarkThroughput(b *testing.B) {
 	}
 	argv := []string{"cat", file}
 	b.Run("unattached", func(b *testing.B) {
-		s := newServer(config.Default(), nil) // no socket: its sessions are opened here
+		s := newServer(config.Default(), nil, nil) // no socket: its sessions are opened here
 		b.SetBytes(int64(len(data)))
 		for b.Loop() {
 			ss, err := s.open(&wire.Attach{Cols: 240, Rows: 66, Argv: argv})

@@ -2,6 +2,7 @@ package wire
 
 import (
 	"encoding/binary"
+	"errors"
 	"math/rand/v2"
 	"reflect"
 	"slices"
@@ -83,11 +84,31 @@ func TestAFrameOrAPeerOfAnotherKindIsRefused(t *testing.T) {
 		}
 	}
 	hello := Append(nil, &Hello{})
-	for _, at := range []int{5, 9, len(hello) - 1} { // its mark, its version, its cell
+	for at, version := range map[int]int{5: 0, 9: Version + 1, len(hello) - 1: Version} { // its mark, its version, its cell
 		frame := slices.Clone(hello)
 		frame[at]++
-		if _, err := Parse(TypeHello, frame[5:]); err != ErrPeer {
-			t.Errorf("a hello changed at byte %d: %v, want %v", at, err, ErrPeer)
+		if _, err := Parse(TypeHello, frame[5:]); !errors.Is(err, ErrPeer) || err != error(PeerError{version}) {
+			t.Errorf("a hello changed at byte %d: %v of version %v, want %v of %d", at, err, err, ErrPeer, version)
+		}
+	}
+}
+
+// The words of a hand-over are no message, and their bytes are those every version reads
+func TestTheWordsOfAHandOverHoldStill(t *testing.T) {
+	frame := AppendWord(nil, WordReplace, "/bin/alterm")
+	if want := "\x11\x00\x00\x00\xffaltm\x01/bin/alterm"; string(frame) != want {
+		t.Errorf("the ask is %q, want %q", frame, want)
+	}
+	kind, payload, rest, err := Next(frame)
+	if _, perr := Parse(kind, payload); kind != TypeReplace || err != nil || len(rest) != 0 || perr == nil {
+		t.Errorf("it splits into type %d, %v, %d bytes left, a message: %v", kind, err, len(rest), perr == nil)
+	}
+	if w, text, err := ParseWord(payload); w != WordReplace || text != "/bin/alterm" || err != nil {
+		t.Errorf("it says %d and %q, %v", w, text, err)
+	}
+	for _, payload := range []string{"", "alt", "altm", "blah\x01x"} {
+		if _, _, err := ParseWord([]byte(payload)); err != ErrPayload {
+			t.Errorf("%q: %v, want %v", payload, err, ErrPayload)
 		}
 	}
 }

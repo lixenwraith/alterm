@@ -166,7 +166,7 @@ func serveMode() error {
 	}
 	stop := profiled("server")
 	defer stop()
-	return server.Run(config.Default())
+	return server.Run(config.Default(), flag.Args()...)
 }
 
 // nested is alterm's client nested in the terminal it was started from, as

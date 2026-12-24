@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"os"
@@ -23,6 +24,7 @@ import (
 
 	"github.com/lixenwraith/alterm/config"
 	"github.com/lixenwraith/alterm/core"
+	"github.com/lixenwraith/alterm/pty"
 	"github.com/lixenwraith/alterm/wire"
 	"github.com/lixenwraith/terminal"
 	"golang.org/x/sys/unix"
@@ -30,13 +32,16 @@ import (
 
 // The test binary is the server Run detaches, as `alterm -server` is
 func TestMain(m *testing.M) {
-	if len(os.Args) == 2 && os.Args[1] == "-server" {
-		if Run(config.Default()) != nil {
+	if len(os.Args) >= 2 && os.Args[1] == "-server" {
+		if err := Run(config.Default(), os.Args[2:]...); err != nil {
+			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
 		os.Exit(0)
 	}
-	os.Exit(m.Run())
+	status := m.Run()
+	os.RemoveAll(builds.dir)
+	os.Exit(status)
 }
 
 // shortDir is a directory of the test's own with a short path: a socket's is at
@@ -59,7 +64,7 @@ func serve(t testing.TB, cfg config.Config, start func([]string, string, int, in
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := newServer(cfg, ln)
+	s := newServer(cfg, ln, lock)
 	if start != nil {
 		s.start = start
 	}
@@ -143,6 +148,11 @@ func (f *fake) Close() error {
 	f.end.Do(func() { close(f.ended) })
 	return nil
 }
+
+// No test holds a fake, nor hands one on
+func (f *fake) Hold()            {}
+func (f *fake) Release()         {}
+func (f *fake) State() pty.State { return pty.State{Terminal: -1} }
 
 // write has the program write b, and returns once its core has read it
 func (f *fake) write(b string) {
@@ -1003,7 +1013,7 @@ func FuzzAnyBytesFromAClient(f *testing.F) {
 			t.Fatal(err)
 		}
 		defer ln.Close()
-		s := newServer(config.Config{History: 10}, ln)
+		s := newServer(config.Config{History: 10}, ln, nil)
 		s.start, _ = fakes(4)
 		cl, err := net.DialUnix("unix", nil, ln.Addr().(*net.UnixAddr))
 		if err != nil {
@@ -1021,6 +1031,7 @@ func FuzzAnyBytesFromAClient(f *testing.F) {
 			close(wrote)
 		}()
 		go io.Copy(io.Discard, cl)
+		s.gate.join()
 		c := s.serveConn(sc)
 		cl.Close() // b is the engine's again once its write returns
 		<-wrote

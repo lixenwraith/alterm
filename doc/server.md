@@ -50,6 +50,54 @@ says.
   seconds at most. A client's writer holds no session while it waits on the socket,
   so one that reads nothing keeps none longer, and one with no client goes at once.
 
+## A server replaced
+
+`alterm replace` has the server that runs become the alterm that asks, its sessions kept. It
+is the same process with another binary in it, by exec(2): its programs stay its children,
+whose status it alone is told, and the socket and its lock are never let go of, so no other
+server can take them. Its environment is the one it had, of which every later program's is
+made; the settings file is read again, by the path it was read by; and a session keeps the
+bound of history it was made with. In order:
+
+- The ask stands in the place of a client's `Hello` ([wire.md](wire.md)) and names the binary
+  by its whole path. Who reaches the socket is the user, for whom an `Attach` runs any
+  program already.
+- The binary is started beside the server as its stand-in, `alterm -server stand-in`, and
+  has to say so within 5 s. A file that is not there, is no alterm or is one of before
+  v0.21.0 is refused here, with nothing held.
+- The server holds. Each of its goroutines is inside of a gate but while it waits, and stops
+  as it would wait next: no byte is then between a terminal and its core. What programs write
+  waits in their terminals, and one that ends is reaped by whoever goes on.
+- Each core is saved ([core.md](core.md#a-saved-core)) in a file of memory that has no name
+  (`memfd_create`, on FreeBSD `shm_open2` of `SHM_ANON`) and so no reader but who is handed
+  its descriptor, and beside them a list of the sessions, as JSON.
+- The stand-in makes every core of what was saved, and says that it could, or why not.
+- The clients are told that another alterm serves, and each takes its leave; what one had
+  typed until then is its program's.
+- The stand-in is sent every descriptor, and the server becomes the binary, where the file is
+  the one the stand-in was started from still. `alterm -server handed <n>` names the memory
+  by its descriptor, and the list there the rest: nothing is said in the environment.
+- The new server makes the sessions, and tells the stand-in, which leaves. Only then is a
+  terminal read again, and whoever asked is answered.
+
+Between versions hold the words, a saved core's form, the list, of which `testdata` keeps one
+of each version, and the leader's end. What a failure leaves:
+
+- Up to the exec, whether the new binary ends, is silent, for 5 s as it starts and for 10 s
+  and ten times what saving took as it loads, or refuses: the server, going on as it was.
+  Until every core was loaded its clients are told nothing.
+- An exec that fails: the server again, its clients gone.
+- After it, where the new server ends before it serves, or in 10 s and ten times what the
+  stand-in took to load does neither: the stand-in, which ends it and serves in its place,
+  from the same memory and terminals. The programs are not its children, so it sees each end
+  and not its status, which it tells as -1.
+- Nothing, where the stand-in is lost as well: as when a server is killed, every program is
+  hung up.
+
+As the stand-in loads, two processes hold cores. Where memory runs out then Linux ends the
+stand-in and not the server, as it asked to be the one (`oom_score_adj`); FreeBSD takes no
+word of that and ends the largest.
+
 ## Updates
 
 - Each client is owed, for each session, the rows changed since its last update

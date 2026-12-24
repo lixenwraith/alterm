@@ -249,6 +249,73 @@ func gone(file string) bool {
 	return false
 }
 
+// A program held at any moment loses nothing: every number it counts is read once, in
+// order, and every byte typed reaches it once
+func TestAProgramHeldLosesNothing(t *testing.T) {
+	p, err := Start([]string{"sh", "-c", "stty raw -echo; echo ready; i=0; while [ $i -lt 3000 ]; do i=$((i+1)); echo $i; done; head -c 300000 | cksum"}, "/", 80, 24)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	typed := []byte(strings.Repeat("0123456789abcdef\n", 20000)[:300000])
+	stop, held := make(chan struct{}), 0
+	go func() { // held and let go again and again, over its output and its input
+		for {
+			select {
+			case <-stop:
+				return
+			case <-time.After(300 * time.Microsecond):
+				p.Hold()
+				time.Sleep(100 * time.Microsecond)
+				p.Release()
+			}
+		}
+	}()
+	ready, wrote := make(chan struct{}), make(chan int, 1)
+	go func(ready chan struct{}) {
+		<-ready
+		n := 0
+		for n < len(typed) {
+			k, err := p.Write(typed[n:])
+			if n += k; err == ErrHeld {
+				time.Sleep(50 * time.Microsecond)
+			} else if err != nil {
+				break
+			}
+		}
+		wrote <- n
+	}(ready)
+	var got []byte
+	buf := make([]byte, 4096)
+	for err = nil; err == nil || err == ErrHeld; {
+		var n int
+		if n, err = p.Read(buf); err == ErrHeld {
+			held++
+			time.Sleep(50 * time.Microsecond)
+		}
+		if got = append(got, buf[:n]...); ready != nil && strings.Contains(string(got), "ready\n") {
+			close(ready)
+			ready = nil
+		}
+	}
+	close(stop)
+	lines := strings.Fields(string(got))[1:]
+	for i := range 3000 {
+		if i >= len(lines) || lines[i] != strconv.Itoa(i+1) {
+			t.Fatalf("held %d times, line %d of %d is not %d", held, i, len(lines), i+1)
+		}
+	}
+	cmd := exec.Command("cksum")
+	cmd.Stdin = strings.NewReader(string(typed))
+	want, _ := cmd.Output()
+	if n := <-wrote; n != len(typed) || len(lines) < 3002 || lines[3000] != strings.Fields(string(want))[0] || lines[3001] != "300000" {
+		t.Errorf("%d of %d bytes are typed, and the program sums them as %v, not %s", n, len(typed), lines[3000:], want)
+	}
+	if status := p.Wait(); status != 0 || held == 0 {
+		t.Errorf("status %d, held %d times", status, held)
+	}
+}
+
 // A program's environment names its terminal and none it was started from
 func TestAProgramsEnvironmentNamesItsTerminal(t *testing.T) {
 	for _, kv := range []string{"TERM=screen", "COLORTERM=24bit", "TERM_PROGRAM=other", "TMUX=/tmp/s,1,0", "KITTY_WINDOW_ID=3", "ALTERM_KEPT=1"} {
