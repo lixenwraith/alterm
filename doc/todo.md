@@ -115,15 +115,6 @@ which the strip says. Closes with font's engine and:
 - the system's fonts found where the setting names none;
 - terminal's GPU drawing their glyphs as its raster does, an item of its own.
 
-## Terminal's folds of a key are written twice
-
-- Priority: P3, after terminal exports them
-- Affected files: `config/`
-
-`Chord.full`, `twins` and `Lone` say again what terminal knows: the key a legacy
-control byte folds, the main block's twin of a keypad key, and which keys are
-modifiers or locks. Closes with terminal's own used in their place.
-
 ## An underline's color by index is the terminal's
 
 - Priority: P3

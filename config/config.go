@@ -515,25 +515,6 @@ var mods = [...]struct {
 }{{"ctrl_", terminal.ModCtrl}, {"alt_", terminal.ModAlt}, {"shift_", terminal.ModShift},
 	{"super_", terminal.ModSuper}, {"hyper_", terminal.ModHyper}, {"meta_", terminal.ModMeta}}
 
-// controls are the characters of the keys a legacy terminal folds Ctrl into,
-// from terminal.KeyCtrlA on
-const controls = `abcdefghijklmnopqrstuvwxyz \[]^_`
-
-// twins are the keypad's keys that type nothing, as the main block has them: a
-// chord of the main block's is pressed by either
-var twins = [...]terminal.Key{
-	terminal.KeyKPEnter: terminal.KeyEnter, terminal.KeyKPLeft: terminal.KeyLeft, terminal.KeyKPRight: terminal.KeyRight,
-	terminal.KeyKPUp: terminal.KeyUp, terminal.KeyKPDown: terminal.KeyDown, terminal.KeyKPPageUp: terminal.KeyPageUp,
-	terminal.KeyKPPageDown: terminal.KeyPageDown, terminal.KeyKPHome: terminal.KeyHome, terminal.KeyKPEnd: terminal.KeyEnd,
-	terminal.KeyKPInsert: terminal.KeyInsert, terminal.KeyKPDelete: terminal.KeyDelete,
-}
-
-// Lone reports whether k is a modifier or a lock, which goes with the next key
-// and is no chord by itself
-func Lone(k terminal.Key) bool {
-	return k >= terminal.KeyCapsLock && k <= terminal.KeyNumLock || k >= terminal.KeyLeftShift && k <= terminal.KeyISOLevel5Shift
-}
-
 // ParseChord reads a chord as the settings spell it: terminal's name of a key
 // (ctrl_b, f1, page_up), space or one character, after ctrl_, alt_, shift_,
 // super_, hyper_ or meta_ for each modifier held. "" is none.
@@ -543,17 +524,14 @@ func ParseChord(s string) (Chord, error) {
 		k, named := terminal.KeyByName(spelled)
 		r, n := utf8.DecodeRuneInString(spelled)
 		switch {
-		case named && Lone(k):
+		case named && terminal.LoneKey(k):
 			return Chord{}, fmt.Errorf("%q is a modifier or a lock, no key by itself", s)
 		case named:
-			c.Key = k
-			return c.full(), nil
+			return unfolded(k, 0, c.Mods), nil
 		case spelled == "space":
-			c.Key, c.Rune = terminal.KeyRune, ' '
-			return c, nil
+			return Chord{terminal.KeyRune, ' ', c.Mods}, nil
 		case n == len(spelled) && r != utf8.RuneError:
-			c.Key, c.Rune = terminal.KeyRune, r
-			return c.full(), nil
+			return unfolded(terminal.KeyRune, r, c.Mods), nil
 		}
 		i := len(mods) - 1
 		for i >= 0 && !strings.HasPrefix(spelled, mods[i].name) {
@@ -571,27 +549,19 @@ func ParseChord(s string) (Chord, error) {
 	return Chord{}, fmt.Errorf("%q names no key", s)
 }
 
-// full is c, spelled or pressed as a legacy terminal folds a key, as one in
-// full names it: a control key its character with Ctrl, backtab Tab with Shift,
-// a capital its letter with Shift
-func (c Chord) full() Chord {
-	lower := unicode.ToLower(c.Rune)
-	switch {
-	case c.Key >= terminal.KeyCtrlA && c.Key <= terminal.KeyCtrlUnderscore:
-		c.Key, c.Rune, c.Mods = terminal.KeyRune, rune(controls[c.Key-terminal.KeyCtrlA]), c.Mods|terminal.ModCtrl
-	case c.Key == terminal.KeyBacktab:
-		c.Key, c.Mods = terminal.KeyTab, c.Mods|terminal.ModShift
-	case c.Key == terminal.KeyRune && lower != c.Rune:
-		c.Rune, c.Mods = lower, c.Mods|terminal.ModShift
-	}
-	return c
+// unfolded is the chord a key is with the modifiers held, spelled or pressed, as one in full
+// names it where a legacy terminal folds it. A key reported in full is unfolded as well: some
+// layouts type a capital with no Shift, and its spelling names the letter with it.
+func unfolded(k terminal.Key, r rune, held terminal.Modifier) Chord {
+	ev := terminal.UnfoldKey(terminal.Event{Key: k, Rune: r, Modifiers: held})
+	return Chord{ev.Key, ev.Rune, ev.Modifiers}
 }
 
 // presses are the chords ev presses, the first that is bound the one meant, the
 // locks left out: the character Shift or AltGr makes it type; its key; where
-// that key's layout is not Latin, the one it is in the base layout; and a
-// keypad key's twin. A Latin layout's own keys stay where they are: Ctrl+X on
-// Dvorak is no ctrl_b.
+// that key's layout is not Latin, the one it is in the base layout; and the
+// twin of a keypad key that types nothing. A Latin layout's own keys stay where
+// they are: Ctrl+X on Dvorak is no ctrl_b.
 func presses(ev terminal.Event) (p [4]Chord) {
 	if ev.Type != terminal.EventKey || ev.Action == terminal.KeyRelease {
 		return p
@@ -604,12 +574,12 @@ func presses(ev terminal.Event) (p [4]Chord) {
 	if typed != 0 && unicode.ToLower(typed) != unicode.ToLower(ev.Rune) {
 		p[0] = Chord{terminal.KeyRune, typed, held &^ terminal.ModShift}
 	}
-	p[1] = Chord{ev.Key, ev.Rune, held}.full()
+	p[1] = unfolded(ev.Key, ev.Rune, held)
 	if ev.Base != 0 && ev.Rune > unicode.MaxASCII {
 		p[2] = Chord{terminal.KeyRune, ev.Base, held}
 	}
-	if int(ev.Key) < len(twins) && twins[ev.Key] != terminal.KeyNone {
-		p[3] = Chord{twins[ev.Key], 0, held}
+	if twin, types := terminal.KeypadTwin(ev.Key); twin != terminal.KeyNone && types == 0 {
+		p[3] = Chord{twin, 0, held}
 	}
 	return p
 }

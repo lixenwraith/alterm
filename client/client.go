@@ -921,7 +921,7 @@ func (c *client) key(ev terminal.Event) error {
 // list and in the mode, and else none unbound, nor the prefix pressed twice, nor a chord
 // that scrolls the alternate screen, which has no history. A modifier goes with the next.
 func (c *client) claim(ev terminal.Event) bool {
-	if config.Lone(ev.Key) {
+	if terminal.LoneKey(ev.Key) {
 		return c.list != nil || c.mode != nil
 	}
 	if c.list != nil {
@@ -991,7 +991,7 @@ func (c *client) chosen(l *listing) {
 // the live screen
 func (c *client) input(ev terminal.Event) error {
 	if s := c.shown(); s != nil && (c.list == nil && c.mode == nil || ev.Action == terminal.KeyRelease || ev.Type == terminal.EventFocus) {
-		if ev.Type == terminal.EventPaste || ev.Type == terminal.EventKey && ev.Action == terminal.KeyPress && !config.Lone(ev.Key) {
+		if ev.Type == terminal.EventPaste || ev.Type == terminal.EventKey && ev.Action == terminal.KeyPress && !terminal.LoneKey(ev.Key) {
 			c.scroll(s, -s.screen.Back)
 		}
 		c.put(&wire.Input{Session: s.id, Event: ev})

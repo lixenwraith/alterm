@@ -316,7 +316,8 @@ func TestAChordIsTheKeyATerminalReports(t *testing.T) {
 			[]terminal.Event{event(char, 'b', 'B', 0, "", ctrl|shift), event(char, 'b', 0, 0, "b", 0), event(char, 'x', 0, 'b', "", ctrl)}}, // Dvorak's x
 		"ctrl_shift_c": {[]terminal.Event{event(char, 'c', 'C', 0, "", ctrl|shift), event(char, 'с', 'С', 'c', "", ctrl|shift)},
 			[]terminal.Event{event(char, 'c', 0, 0, "", ctrl), folded(terminal.KeyCtrlC, 0, 0)}},
-		"ctrl_1":          {[]terminal.Event{event(char, '1', 0, 0, "", ctrl)}, []terminal.Event{event(char, '1', '!', 0, "", ctrl|shift)}},
+		"ctrl_1": {[]terminal.Event{event(char, '1', 0, 0, "", ctrl)},
+			[]terminal.Event{event(char, '1', '!', 0, "", ctrl|shift), event(terminal.KeyKP1, 0, 0, 0, "", ctrl)}},
 		"ctrl_h":          {[]terminal.Event{event(char, 'h', 0, 0, "", ctrl)}, []terminal.Event{event(terminal.KeyBackspace, 0, 0, 0, "", 0)}},
 		"shift_alt_x":     {[]terminal.Event{event(char, 'x', 'X', 0, "X", alt|shift), folded(char, 'X', alt)}, []terminal.Event{event(char, 'x', 0, 0, "", alt)}},
 		"super_v":         {[]terminal.Event{event(char, 'v', 0, 0, "v", terminal.ModSuper)}, []terminal.Event{event(char, 'v', 0, 0, "v", 0)}},
@@ -330,6 +331,7 @@ func TestAChordIsTheKeyATerminalReports(t *testing.T) {
 		"kp_enter": {[]terminal.Event{event(terminal.KeyKPEnter, 0, 0, 0, "", 0)}, []terminal.Event{event(terminal.KeyEnter, 0, 0, 0, "", 0)}},
 		"n":        {[]terminal.Event{event(char, 'n', 0, 0, "N", terminal.ModCapsLock)}, []terminal.Event{event(char, 'n', 'N', 0, "n", shift|terminal.ModCapsLock)}},
 		"A":        {[]terminal.Event{event(char, 'a', 'A', 0, "A", shift), folded(char, 'A', 0)}, []terminal.Event{event(char, 'a', 0, 0, "a", 0)}},
+		"Ꭰ":        {[]terminal.Event{event(char, 'Ꭰ', 0, 0, "Ꭰ", 0)}, []terminal.Event{event(char, 'ꭰ', 0, 0, "ꭰ", 0)}}, // a capital typed with no Shift
 		"&": {[]terminal.Event{event(char, '7', '&', 0, "&", shift), event(char, '&', 0, '1', "&", 0), folded(char, '&', 0)}, // US's, then French
 			[]terminal.Event{event(char, '7', 0, 0, "7", 0), event(char, '7', '&', 0, "", ctrl|shift)}},
 		"]": {[]terminal.Event{event(char, '9', 0, 0, "]", 0), event(char, 'ъ', 0, ']', "ъ", 0)}, nil}, // German's AltGr+9, then Russian
