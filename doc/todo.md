@@ -17,15 +17,6 @@ reads and a session's start, under emulation, where its leader nearly doubles it
 Closes with that check run on FreeBSD, and the benchmarks, bench and the start
 on bare metal (lixenwraith/scratch's `alterm-eval/bench.sh`).
 
-## bench nests its client under no guard
-
-- Priority: P3
-- Affected files: `bench/main.go`
-
-`bench` opens its client's terminal itself and asks for no guard, where `alterm new` runs
-under one: its rows are of a client nobody runs. Closes with `nested` there asking as
-`show` does, by `client.Guard`.
-
 ## The zoom has no size between 24 and 48 pixels
 
 - Priority: P3, after terminal's font has a strike there

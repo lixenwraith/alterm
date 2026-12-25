@@ -631,20 +631,5 @@ FreeBSD, make nested               57      58      77         5.3          -
 - `BenchmarkFrame` against the build before (v0.21.0) and a copy of it, twenty rounds:
   benchstat finds no change in any row (p ≥ 0.12), and no frame allocates.
 
-`bench`'s rows against the same two, its client under a guard by an overlay, eight rounds of
-64 MiB and two idle, pinned; medians, in which benchstat finds none slower (MB/s p ≥ 0.23, a
-key p = 0.72):
-
-```
-                               before      copy      this
-plain, MB/s in                   98.6      99.0       100
-       frames/s                   347       312       351
-styled, MB/s in                  94.8      91.5      92.5
-       frames/s                   174       168       145
-scroll, MB/s in                  18.6      18.7      17.8
-       frames/s                   441       393       398
-frames, MB/s in                   115       118       118
-       frames/s                  37.3      47.2      59.2
-a key to the screen, ms          0.91      0.92      0.94
-idle, wakeups/s                     0         0         0
-```
+`bench`'s rows with the guard, without it and with a copy of that are in
+[bench.md](bench.md#the-client-under-its-guard): none is slower for it.

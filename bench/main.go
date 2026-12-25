@@ -158,14 +158,17 @@ func pick[T any](all []T, list string, name func(T) string) ([]T, error) {
 }
 
 // nested is alterm's client nested in the terminal it was started from, as
-// `alterm new argv` runs it there, with no settings read
+// `alterm new argv` runs it there, under its guard, with no settings read
 func nested(argv []string) error {
 	if err := announce("client", 0); err != nil {
 		return err
 	}
 	stop := profiled("client")
 	defer stop()
-	open := func() (terminal.Terminal, error) { return terminal.New(), nil }
+	open := func() (terminal.Terminal, error) {
+		t := terminal.New()
+		return t, client.Guard(t)
+	}
 	return client.Run(open, config.Default(), client.Ask{New: true, Argv: argv})
 }
 

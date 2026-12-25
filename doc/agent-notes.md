@@ -268,8 +268,11 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   words, a few runs at once. strace slows a client past such a race; the kernel's trace does
   not (`/sys/kernel/tracing`: `signal_generate`, `sys_enter_exit_group`, `sys_enter_write`,
   by `comm`), and words written to a closed descriptor are read in the binary, by address.
-- `bench` opens its client's terminal itself: what `show` does beside, as asking for a
-  guard, is in its rows by an overlay alone.
+- `bench` opens its client's terminal itself (`nested`): what `show` comes to do beside is in
+  its rows only once that does it too. The same tree without a thing is built by an overlay
+  of `bench/main.go`, and runs in turn with its copy.
+- A client's CPU in a run of 64 MiB is two to four of `/proc`'s ticks, and medians of twelve
+  parted by a fifth on nothing: `-mib 512` tells.
 - A nested client's first frame comes 4 ms later in half of its starts, tried again
   (`retryAfter`) as the terminal had yet to answer: medians of one binary part by that, so
   builds are compared by the starts that had it at once.
