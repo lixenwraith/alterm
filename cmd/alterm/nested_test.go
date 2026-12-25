@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -25,39 +26,60 @@ import (
 // answers what it is asked, as a terminal does
 type tty struct {
 	*outer
-	t   *testing.T
-	pty *pty.PTY
+	t     *testing.T
+	pty   *pty.PTY
+	sends chan []byte // its answers and the keys typed at it, in their order
 }
 
 // onTTY runs script on a terminal of its own, where alterm is the command whole, nested, with
 // the settings of cfg's file
 func onTTY(t *testing.T, cfg config.Config, script string) *tty {
 	t.Helper()
+	return onSlowTTY(t, cfg, 0, script)
+}
+
+// onSlowTTY is onTTY on a terminal that is late with each answer, one after another, and with
+// the keys typed at it, which go behind the answers to all that it shows by then
+func onSlowTTY(t *testing.T, cfg config.Config, late time.Duration, script string) *tty {
+	t.Helper()
 	script = strings.ReplaceAll(script, "alterm", `"$0" -nested -config "$1"`)
 	p, err := pty.Start([]string{"/bin/sh", "-c", script, os.Args[0], cfg.File}, "", 80, 24)
 	if err != nil {
 		t.Fatal(err)
 	}
-	o := &tty{&outer{core: vt.New(80, 24, 1000)}, t, p}
+	o := &tty{&outer{core: vt.New(80, 24, 1000)}, t, p, make(chan []byte, 1024)}
 	go func() {
-		var answers []byte
 		for b := make([]byte, 1<<16); ; {
 			n, err := p.Read(b)
 			if err != nil {
 				return
 			}
 			o.mu.Lock()
-			o.core.Feed(b[:n])
-			answers = o.core.Replies(answers[:0])
+			for i := range n { // a byte at a time, to have each answer apart from the next
+				o.core.Feed(b[i : i+1])
+				if answer := o.core.Replies(nil); len(answer) > 0 {
+					o.sends <- answer
+				}
+			}
 			o.mu.Unlock()
-			p.Write(answers)
+		}
+	}()
+	go func() {
+		for {
+			select {
+			case b := <-o.sends:
+				time.Sleep(late)
+				p.Write(b)
+			case <-t.Context().Done():
+				return
+			}
 		}
 	}()
 	t.Cleanup(func() { p.Close() })
 	return o
 }
 
-func (o *tty) types(keys string) { o.pty.Write([]byte(keys)) }
+func (o *tty) types(keys string) { o.sends <- []byte(keys) }
 
 // goes closes the far end as a terminal that goes away does, and returns the status the
 // script ends with. PTY.Close may signal the client itself ahead of the hang-up, and a
@@ -78,16 +100,19 @@ func (o *tty) goes() int {
 // says waits until text is on a line the terminal shows or has shown on its main screen
 func (o *tty) says(text string) {
 	o.t.Helper()
-	o.await(o.t, fmt.Sprintf("%q", text), func(c *vt.VT) bool {
-		st := c.State()
-		cells := make([]core.Cell, 80*(st.History+24))
-		c.Rows(cells, -int(st.History), int(st.History)+24)
-		var b strings.Builder
-		for _, c := range cells {
-			b.WriteRune(max(c.Rune, ' '))
-		}
-		return strings.Contains(b.String(), text)
-	})
+	o.await(o.t, fmt.Sprintf("%q", text), func(c *vt.VT) bool { return strings.Contains(said(c), text) })
+}
+
+// said is every line a terminal shows or has shown on its main screen, 80 columns each
+func said(c *vt.VT) string {
+	st := c.State()
+	cells := make([]core.Cell, 80*(st.History+24))
+	c.Rows(cells, -int(st.History), int(st.History)+24)
+	var b strings.Builder
+	for _, c := range cells {
+		b.WriteRune(max(c.Rune, ' '))
+	}
+	return b.String()
 }
 
 // termios is the terminal's, read at its far end
@@ -282,28 +307,34 @@ func TestATerminalThatIsGoneEndsItsClient(t *testing.T) {
 	}
 }
 
-// What a client ends with is on the terminal it gave back, though its guard had what alterm
-// prints there go nowhere until then. One hung up on a terminal that is there still has
+// After a client its terminal shows what that ended with, though its guard had what alterm
+// prints there go nowhere until then, and no more: an answer still on its way as it ends is
+// the client's to read, not its shell's. One hung up on a terminal that is there still has
 // nothing to say.
-func TestAClientsLastWordsAreOnItsTerminal(t *testing.T) {
+func TestAClientsLastWordsAreAllThatFollowsIt(t *testing.T) {
 	for name, c := range map[string]struct {
 		asks string
 		sig  unix.Signal // sent once it shows a session
 		says []string
 	}{
 		"refused": {"attach 99", 0, []string{"alterm: no session 99", "ended with 1"}},
-		"hung up": {"new", unix.SIGHUP, []string{fmt.Sprintf("%-80s", "a shell") + "ended with 0"}},
+		"hung up": {"new", unix.SIGHUP, []string{"ended with 0"}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			o := onTTY(t, own(t, busy, ""), `echo a shell; alterm `+c.asks+`; echo "ended with $?"; exec cat`)
+			o := onSlowTTY(t, own(t, busy, ""), 20*time.Millisecond, `echo a shell; alterm `+c.asks+`; echo "ended with $?"; exec cat -v`)
 			if c.sig != 0 {
 				o.showsBusy("a session")
 				pid, _ := o.guarded(0)
 				unix.Kill(pid, c.sig)
 			}
-			for _, text := range c.says {
-				o.says(text)
+			o.says("ended with")
+			o.types("typed\r")
+			all := ""
+			for _, line := range slices.Concat([]string{"a shell"}, c.says, []string{"typed", "typed"}) { // echoed, and read
+				all += fmt.Sprintf("%-80s", line)
 			}
+			all += strings.Repeat(" ", 80*24-len(all))
+			o.await(t, fmt.Sprintf("%q, what is typed behind it and no more", c.says), func(c *vt.VT) bool { return said(c) == all })
 		})
 	}
 }

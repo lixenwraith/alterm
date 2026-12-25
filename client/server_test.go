@@ -80,6 +80,22 @@ func TestAClientTellsAnOlderServerFromANewer(t *testing.T) {
 	}
 }
 
+// A client started beside another finds that one's server: its own leaves the socket to it,
+// which has the lock a moment before it listens
+func TestAClientsServerLeavesTheSocketToAnother(t *testing.T) {
+	serves(t, hello(wire.Version))
+	path := config.Socket()
+	if err := os.Rename(path, path+".2"); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(serverLeaves, path)
+	conn, _, err := connect(true, config.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn.Close()
+}
+
 // A server that ends the connection says why by its last message, an Error, which is then
 // what the client ends with; one before other messages is not
 func TestAConnectionEndsForTheReasonTheServerGave(t *testing.T) {

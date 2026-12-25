@@ -34,11 +34,13 @@ import (
 )
 
 // serverSays is what this test binary, started as the server, writes as it ends,
-// and opensTo the file it writes its arguments to, a line each run, started as a
-// link's opener
+// or serverLeaves the socket that it leaves to another server, which listens there by the
+// second time; and opensTo the file it writes its arguments to, a line each run, started
+// as a link's opener
 const (
-	serverSays = "ALTERM_TEST_SERVER_SAYS"
-	opensTo    = "ALTERM_TEST_OPENS_TO"
+	serverSays   = "ALTERM_TEST_SERVER_SAYS"
+	serverLeaves = "ALTERM_TEST_SERVER_LEAVES"
+	opensTo      = "ALTERM_TEST_OPENS_TO"
 )
 
 func TestMain(m *testing.M) {
@@ -53,6 +55,12 @@ func TestMain(m *testing.M) {
 	if says := os.Getenv(serverSays); says != "" && slices.Contains(os.Args[1:], "-server") {
 		fmt.Fprintln(os.Stderr, "alterm:", says)
 		os.Exit(1)
+	}
+	if path := os.Getenv(serverLeaves); path != "" && slices.Contains(os.Args[1:], "-server") {
+		if os.Rename(path+".1", path) != nil {
+			os.Rename(path+".2", path+".1")
+		}
+		os.Exit(0)
 	}
 	os.Exit(m.Run())
 }

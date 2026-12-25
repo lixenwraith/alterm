@@ -12,7 +12,7 @@ window. The CPU draws; a GPU is used only where one is there already.
 
 ## Status
 
-v0.23.0 is a terminal emulator end to end, its shells behind the server and its
+v0.23.1 is a terminal emulator end to end, its shells behind the server and its
 client nested in a terminal or in the window:
 
 - `core`: the boundary an emulator core is driven through, flat enough for a
@@ -49,10 +49,10 @@ sequences, and what waits on terminal.
 
 Nested on a terminal that takes every byte at once, each process on a core of
 its own of a 4-vCPU VM: a session takes a program's text as fast as the
-pseudo-terminal carries it, 88 to 100 MB/s, 11 to 13 times tmux nested alike,
-and a full-screen program's frames at 125 MB/s; a key reaches the screen in
-0.74 ms, tmux's in 0.48; idle, neither the server nor the client wakes, nested or
-in a window. A search reads a million lines of 80 columns in 0.2 s, and holds the session
+pseudo-terminal carries it, 89 to 102 MB/s, 13 times tmux nested alike, and a
+full-screen program's frames at 114 MB/s; a key reaches the screen in 1.1 ms,
+tmux's in 0.7; idle, neither the server nor the client wakes, nested or in a
+window. A search reads a million lines of 80 columns in 0.2 s, and holds the session
 23 us at a time.
 [doc/bench.md](doc/bench.md) holds the tables and where the time goes.
 

@@ -10,6 +10,9 @@ lays out its frames and `config` reads its settings.
   binary as `alterm -server`, leading a session of its own with no terminal,
   and waits up to 5 s for the socket: a server that ends first is reported in
   its own words, one that never answers by its pid.
+- Clients that start at once start a server each: the first to lock the socket's directory
+  serves them all. One whose own left the socket to another asks again, twice at most, as
+  that has its lock a moment before it listens.
 - `Hello` each way, then for `alterm` alone a `List`, whose newest session it
   shows or else starts one, then the `Attach`: the screen's size less the
   strip's row, and the directory alterm was started in.
@@ -72,29 +75,35 @@ lays out its frames and `config` reads its settings.
 ## How a client ends
 
 - The client ends as its last tab goes, as its window is closed, and as the X server
-  the window is on goes away, which the window posts as its close (with a libX11
-  before 1.7 Xlib ends the process there). Each ends the client alone: the server is a
-  process of its own, and its sessions are there for the next client, nested or in a
-  window on another display.
+  the window is on goes away, which the window posts as its close. One that goes in the
+  middle of a close changes nothing of it. (With a libX11 before 1.7 Xlib ends the process
+  in both.) Each ends the client alone: the server is a process of its own, and its
+  sessions are there for the next client, nested or in a window on another display.
 - The client puts its terminal back as it ends, on SIGTERM, SIGHUP and SIGINT too. What
   ends it outright, SIGKILL, SIGQUIT or a crash, leaves that to its guard, a second process
   that terminal's `Guard` starts (its doc/guard.md has what it does): alterm's own binary
   run again as `terminal-guard`, asked for as the terminal is opened to nest in, in each
   build that nests. The terminal then has the termios and the main screen it was found with,
-  no mode set, and what the crash said.
+  no mode set, and what the crash said. An answer of the terminal's on its way by then is
+  typed into the shell, as over a link: the guard reads none.
 - A window, which goes with its client, has no guard, nor has Windows: nothing is said of
   either.
 - A guard that ends first, or does not start, is asked for again, and nothing is said where
   another is there. A client asks for three more in its life (`guardsMost`), so what ends
   every one has none started without end. A kernel console reports its keys in full under a
   guard alone, so with another they are asked for again.
+- An upgrade under a client takes no guard from it: another is of the client's own version,
+  whatever file has alterm's name by then. Linux runs the binary the client is, and FreeBSD
+  the file the first guard ran from, which stays in `$TMPDIR` for that.
 - Where none starts, or past the last, the client goes on without one, and the strip says
   why until a key. Killed then, or where a guard comes too late, it leaves the terminal raw,
   on the alternate screen and, where it has the protocol, still sending keys in full, so
   nothing typed there is read. From another terminal `reset >/dev/pts/N </dev/pts/N 2>&1`
   puts it back.
 - What alterm says as it ends it says once `Run` has given the terminal back: under a guard
-  a standard error that is the terminal goes nowhere until then.
+  a standard error that is the terminal goes nowhere until then. Each answer the terminal
+  still owes is read first, which takes the rest of a round trip. Past half a second none is
+  waited for, and it is typed into the shell.
 - A terminal that is gone ends the client with status 1 and `the terminal is gone`, every
   session going on, whichever tells of it first: a read or a write that failed (terminal's
   `EventError`, whose reason goes behind those words) or the signal of the hang-up (its
@@ -615,27 +624,13 @@ FreeBSD, make nested               57      58      77         5.3          -
 
 - Half the starts of every build have their first frame 4 ms later, tried again as the
   terminal had yet to answer.
-- On FreeBSD the guard runs from a link in `$TMPDIR`, which takes nothing there. Where that
-  is another file system it runs from a copy: that holds as much as alterm's file until the
-  guard ends, 4.3 MB or 5.2, and the start takes 148 ms or 208. No entry is left there once
-  the guard runs, however the client ends.
+- On FreeBSD the guard runs from a link in `$TMPDIR`, or from a copy where that is another
+  file system, which has the start take 148 ms or 208. A copy holds as much as alterm's file,
+  4.3 MB or 5.2, and a link nothing until another file takes that one's place. Either is there
+  as long as the terminal is the client's, and is left there only by a client killed with no
+  guard beside it.
 - `BenchmarkFrame` against the build before (v0.21.0) and a copy of it, twenty rounds:
   benchstat finds no change in any row (p ≥ 0.12), and no frame allocates.
 
-`bench`'s rows against the same two, its client under a guard by an overlay, eight rounds of
-64 MiB and two idle, pinned; medians, in which benchstat finds none slower (MB/s p ≥ 0.23, a
-key p = 0.72):
-
-```
-                               before      copy      this
-plain, MB/s in                   98.6      99.0       100
-       frames/s                   347       312       351
-styled, MB/s in                  94.8      91.5      92.5
-       frames/s                   174       168       145
-scroll, MB/s in                  18.6      18.7      17.8
-       frames/s                   441       393       398
-frames, MB/s in                   115       118       118
-       frames/s                  37.3      47.2      59.2
-a key to the screen, ms          0.91      0.92      0.94
-idle, wakeups/s                     0         0         0
-```
+`bench`'s rows with the guard, without it and with a copy of that are in
+[bench.md](bench.md#the-client-under-its-guard): none is slower for it.

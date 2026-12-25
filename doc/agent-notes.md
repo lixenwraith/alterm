@@ -170,7 +170,8 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   `XDG_RUNTIME_DIR`: `t.TempDir()` holds the test's name, and a Unix socket's
   path is at most 104 bytes on FreeBSD.
 - The client's tests start their own binary as the server where none answers:
-  `TestMain` plays a server that ends, saying `ALTERM_TEST_SERVER_SAYS`.
+  `TestMain` plays a server that ends, saying `ALTERM_TEST_SERVER_SAYS`, or that leaves
+  the socket to another, `ALTERM_TEST_SERVER_LEAVES` its path.
 - A client is driven by hand in tmux (`new-session -d -x -y`, `send-keys`,
   `capture-pane -e`) against the real server, its `XDG_RUNTIME_DIR` a scratch
   directory; `send-keys -l $'\e[<64;5;5M'` is the wheel, as an SGR report. The
@@ -190,9 +191,9 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   its frames.
 - openbox may miss a window that opens as it starts, and takes one that is there: open the
   window, then start it, then wait for `_NET_CLIENT_LIST`.
-- A test ends its client before its X server, and looks for its tools before it opens a
-  window, since a skip ends both at once: a server lost as a window closes goes to Xlib's
-  own handler, which ends the test binary, once in some 20 runs and naming no test.
+- A window test may end, or skip, in any order: an X server lost as a window closes ends no
+  process, but with a libX11 before 1.7, whose last words are `X connection to :1 broken`. A
+  close meets that loss within half a millisecond of the server's SIGTERM, and hardly after.
 - The window is dragged by its edge under Xvfb with openbox: press three pixels
   under the client area and move in small steps. It has no class to search for:
   the root's `_NET_CLIENT_LIST` names it, and `compare -metric AE` counts the
@@ -260,12 +261,19 @@ techniques, a bullet each. Delete a note the code has since made impossible.
 - alterm whole runs in a test by `onTTY` (cmd/alterm): the test binary is the command for
   any first argument but a test's own, and the guard of itself. What `make` builds goes
   through the same tests by an overlay with its path in `os.Args[0]`'s place there.
+- A far end that answers all it read in one write hides an answer that an end did not wait
+  for: `onTTY`'s has each apart, and `onSlowTTY`'s each late too. One that comes as the termios
+  is given back is echoed by nobody, so what runs after the client reads by `cat -v`. Under
+  tmux and in real terminals lixenwraith/scratch's `render-eval/strays` counts them.
 - An end that goes wrong once in 500 is found by counting ends by the thousand, status and
   words, a few runs at once. strace slows a client past such a race; the kernel's trace does
   not (`/sys/kernel/tracing`: `signal_generate`, `sys_enter_exit_group`, `sys_enter_write`,
   by `comm`), and words written to a closed descriptor are read in the binary, by address.
-- `bench` opens its client's terminal itself: what `show` does beside, as asking for a
-  guard, is in its rows by an overlay alone.
+- `bench` opens its client's terminal itself (`nested`): what `show` comes to do beside is in
+  its rows only once that does it too. The same tree without a thing is built by an overlay
+  of `bench/main.go`, and runs in turn with its copy.
+- A client's CPU in a run of 64 MiB is two to four of `/proc`'s ticks, and medians of twelve
+  parted by a fifth on nothing: `-mib 512` tells.
 - A nested client's first frame comes 4 ms later in half of its starts, tried again
   (`retryAfter`) as the terminal had yet to answer: medians of one binary part by that, so
   builds are compared by the starts that had it at once.
@@ -425,3 +433,6 @@ techniques, a bullet each. Delete a note the code has since made impossible.
 - FreeBSD names a process's file (`os.Executable`) only while it is there: once another
   has taken its place the call fails, where Linux goes on naming the path. No file is run
   by its descriptor alone there either: `/dev/fd` holds 0 to 2 and `/proc` is not mounted.
+- So a client's guards there all run from one file, `$TMPDIR/terminal-guard<n>/terminal-guard`
+  (`ps -o args`), which a client killed with no guard beside it leaves: tests have a `$TMPDIR`
+  of their own (`own`). An upgrade is played by another build renamed over alterm's file.
