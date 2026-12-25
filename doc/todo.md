@@ -150,8 +150,19 @@ the server on a named pipe of the user's own, and `make gui` linked
 ## A core in another language
 
 - Priority: P3
-- Affected files: `core/`, `doc/core.md`
+- Affected files: a library of its own
 
-The boundary is flat and nothing stands behind a C ABI yet. Closes with the
-header of the functions `doc/core.md` names, a wrapper that implements
-`core.Core` over them, and the suite run through it.
+Behind `core/altcore.h` stands the core in Go alone. Closes with one in jai: a library of
+the header's functions that passes the suite to tier 2, run as
+[core.md](core.md#the-suite) has it.
+
+## A server holds three times its cells until it has rested
+
+- Priority: P3
+- Affected files: `core/vt/`, `server/`
+
+A session of 10,000 lines at 240 columns, 28 MiB of cells, has its server at 82 MiB as the
+program falls quiet, and at 38 only once Go has collected by itself twice, after some five
+minutes: the pool left a copy at each doubling, and the collector waits for the heap to
+double. Closes with a pool that grows and leaves no copy, or a collection as a session
+comes to rest, timed against the next bytes.

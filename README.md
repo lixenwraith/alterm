@@ -12,15 +12,19 @@ window. The CPU draws; a GPU is used only where one is there already.
 
 ## Status
 
-v0.22.0 is a terminal emulator end to end, its shells behind the server and its
+v0.23.0 is a terminal emulator end to end, its shells behind the server and its
 client nested in a terminal or in the window:
 
 - `core`: the boundary an emulator core is driven through, flat enough for a
-  core in another language behind a C ABI ([doc/core.md](doc/core.md)).
+  core in another language: `core/altcore.h` is it in C
+  ([doc/core.md](doc/core.md)).
 - `core/coretest`: the conformance suite any core passes: cases by tier,
   checked against tmux, the properties any input holds a core to, and a
   terminal program's frames read back cell for cell.
 - `core/vt`: a core in Go, which passes the suite to tier 2.
+- `core/clib`: a core in another language, from a C library with the header's
+  functions, on which the suite runs too; no build of alterm uses one yet.
+  `core/capi` is the core in Go as such a library.
 - `wire`: the messages of a client and the server ([doc/wire.md](doc/wire.md)).
 - `pty`: a program on a pseudo-terminal on Linux and FreeBSD, read through Go's
   poller.
@@ -443,13 +447,15 @@ by keys any key may be bound, and over a search's text none that types.
 
 ## Building
 
-Go 1.27.5 or later, and no C compiler: every build has cgo off.
+Go 1.27.5 or later, and no C compiler: every build of alterm has cgo off.
 
 ```
-make release   bin/alterm          both front ends
-make gui       bin/alterm-gui      the window wherever it is started
-make nested    bin/alterm-nested   the terminal alone: no window, no purego
-make verify    the gates: every build, vet, the tests, what each build links
+make release   bin/alterm           both front ends
+make gui       bin/alterm-gui       the window wherever it is started
+make nested    bin/alterm-nested    the terminal alone: no window, no purego
+make core      bin/libaltcore.so    the core in Go as a C library: takes a C compiler
+make verify    the gates: every build, vet, the tests, what each build links,
+               and where there is a C compiler the core's suite on its library
 ```
 
 `SIMD=0` leaves out `GOEXPERIMENT=simd`, under which terminal compares cells as
@@ -457,7 +463,8 @@ vectors.
 
 ## Layout
 
-- `core`: the boundary; `core/coretest`: its suite; `core/vt`: the core in Go
+- `core`: the boundary; `core/coretest`: its suite; `core/vt`: the core in Go;
+  `core/clib`: a core from a C library; `core/capi`: the core in Go as one
 - `wire`: the protocol's messages and their bytes
 - `pty`: a program on a pseudo-terminal
 - `server`: the sessions and the socket

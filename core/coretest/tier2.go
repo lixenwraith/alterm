@@ -116,7 +116,7 @@ func reflowed(cols, rows, lines int, want ...string) func(*testing.T, core.Core)
 // unseen checks that no color Palette has was set or reset
 func unseen(t *testing.T, k core.Core) {
 	p, n := k.Palette(nil), k.State().Colors
-	if len(p) != 258 || slices.ContainsFunc(p, func(w uint32) bool { return w != 0 }) || n != 0 {
+	if len(p) != core.PaletteLen || slices.ContainsFunc(p, func(w uint32) bool { return w != 0 }) || n != 0 {
 		t.Errorf("the palette is %v and its colors set or reset %d times, want none", p, n)
 	}
 }
@@ -200,7 +200,7 @@ var tier2Cases = []kase{
 		check: all(replied("\x1b]4;1;rgb:1212/3434/5656\a\x1b]4;2;rgb:abab/cdcd/efef\a\x1b]10;rgb:ffff/8888/0000\x1b\\"+
 			"\x1b]11;rgb:1010/2020/3030\a\x1b]4;1;"+rgb(color.Xterm256(1))+"\a\x1b]10;"+rgb(ownColor(256))+"\a\x1b]11;rgb:1010/2020/3030\a"+
 			"\x1b]4;2;rgb:abab/cdcd/efef\a\x1b]4;2;"+rgb(color.Xterm256(2))+"\a"), func(t *testing.T, k core.Core) {
-			if p, n := k.Palette(nil), k.State().Colors; len(p) != 258 || slices.ContainsFunc(p, func(w uint32) bool { return w != 0 }) || n != 8 {
+			if p, n := k.Palette(nil), k.State().Colors; len(p) != core.PaletteLen || slices.ContainsFunc(p, func(w uint32) bool { return w != 0 }) || n != 8 {
 				t.Errorf("after every color reset the palette is %v, colors set or reset %d times; want none, 8 times", p, n)
 			}
 		})},
