@@ -379,7 +379,8 @@ Package `core/coretest` is the contract as tests:
   other saved.
 - `ALTERM_TEST_CORE=<library> go test -count=1 ./core/clib` is all of it on a core in
   another language ([A core in another language](#a-core-in-another-language)), with `-fuzz`
-  either target. `ALTERM_TEST_TIER` names a tier below the highest.
+  either target. `ALTERM_TEST_TIER` names a tier below the highest; a core is saved and made
+  anew at every one, as `Check` does it at each cut.
 - The cases' own test replays each through tmux, its history held to the
   cases' eight lines, resized and resized back as a case is, and compares the
   screen and the cursor, so a case is not one reading of a standard. A case tmux

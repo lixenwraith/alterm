@@ -161,7 +161,8 @@ techniques, a bullet each. Delete a note the code has since made impossible.
 - A library, and a test binary with cgo, is built for FreeBSD on Linux in seconds: `CC` a
   script that runs `clang --target=x86_64-unknown-freebsd15.1 --sysroot=<dir> -fuse-ld=lld`,
   `<dir>` the guest's `/usr/include`, `/usr/lib` and `/lib`. The suite on it takes the guest
-  seven minutes.
+  some five minutes; a test binary run by itself there wants `go` on its path, or the tests
+  that ask it for a C compiler skip.
 
 ## The client
 
