@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"cmp"
 	"fmt"
+	"math/rand/v2"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -60,8 +61,7 @@ func xvfb(t *testing.T) (end func()) {
 	return end
 }
 
-// tools skips a test on a machine that lacks a program it drives its window with. A test
-// asks before it opens one: a skip with a window open ends the X server as the window closes.
+// tools skips a test on a machine that lacks a program it drives its window with
 func tools(t *testing.T, names ...string) {
 	t.Helper()
 	for _, name := range names {
@@ -104,19 +104,31 @@ func says(t *testing.T, text string, argv ...string) string {
 // windowOf runs a client in a window, showing a new session
 func windowOf(t *testing.T, cfg config.Config) (terminal.Terminal, <-chan error) {
 	t.Helper()
-	opened, ended := make(chan terminal.Terminal, 1), make(chan error, 1)
-	go func() {
-		ended <- client.Run(func() (terminal.Terminal, error) {
-			term, err := openWindow(cfg)
-			opened <- term
-			return term, err
-		}, cfg, client.Ask{New: true})
-	}()
-	term := <-opened
-	if term == nil {
-		t.Skip("no window opens")
+	terms, ended := windowsOf(t, cfg, 1)
+	return terms[0], ended
+}
+
+// windowsOf runs n of them at once
+func windowsOf(t *testing.T, cfg config.Config, n int) (terms []terminal.Terminal, ended <-chan error) {
+	t.Helper()
+	opened, ends := make(chan terminal.Terminal, n), make(chan error, n)
+	for range n {
+		go func() {
+			ends <- client.Run(func() (terminal.Terminal, error) {
+				term, err := openWindow(cfg)
+				opened <- term
+				return term, err
+			}, cfg, client.Ask{New: true})
+		}()
 	}
-	return term, ended
+	for range n {
+		term := <-opened
+		if term == nil {
+			t.Skip("no window opens")
+		}
+		terms = append(terms, term)
+	}
+	return terms, ends
 }
 
 // press is a key pressed in a window, in full
@@ -347,20 +359,44 @@ func TestTheWindowZoomsFillsTheScreenAndLeavesItsSessions(t *testing.T) {
 	}
 }
 
+// An X server that ends as a client closes its window has the client end as at any close, its
+// session going on, and the process it is in go on: a hundred windows, ten to a server that is
+// told to end in the moment they are closed in
+func TestAnXServerThatEndsAsAWindowClosesEndsNothingElse(t *testing.T) {
+	const servers, windows = 10, 10
+	cfg := own(t, "exec cat\n", "")
+	for range servers {
+		end := xvfb(t)
+		terms, ended := windowsOf(t, cfg, windows)
+		go end()
+		for _, term := range terms {
+			go func() {
+				time.Sleep(rand.N(500 * time.Microsecond))
+				term.PostEvent(terminal.Event{Type: terminal.EventClosed})
+			}()
+		}
+		for range terms {
+			select {
+			case err := <-ended:
+				if err != nil {
+					t.Errorf("a client ended with %v", err)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatal("a client goes on past its window's close")
+			}
+		}
+	}
+	if left, err := client.List(cfg); len(left) != servers*windows {
+		t.Errorf("of %d sessions %d go on, %v", servers*windows, len(left), err)
+	}
+}
+
 // After a zoom the window's corner, dragged, stops at whole cells: its manager resizes it by
 // the cell the zoom left, and nothing is black around the grid
 func TestAnEdgeDraggedAfterAZoomStopsAtWholeCells(t *testing.T) {
 	tools(t, "xdotool", "xwininfo", "openbox", "xprop")
 	xvfb(t)
-	term, ended := windowOf(t, own(t, "exec sleep 60\n", ""))
-	t.Cleanup(func() { // ahead of the X server, whose end as a window closes ends the process
-		press(term, terminal.Event{Key: terminal.KeyRune, Rune: 'w', Modifiers: terminal.ModCtrl | terminal.ModShift})
-		select {
-		case <-ended:
-		case <-time.After(10 * time.Second):
-			t.Error("the client detached goes on")
-		}
-	})
+	term, _ := windowOf(t, own(t, "exec sleep 60\n", ""))
 	id := managed(t)
 	place := func(name string) (n int) {
 		fmt.Sscan(says(t, name+":", "xwininfo", "-id", id), &n)

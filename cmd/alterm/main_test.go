@@ -88,8 +88,9 @@ func TestTheArgumentsNameACommand(t *testing.T) {
 	}
 }
 
-// own is settings of the test's own, whose server listens in a directory of its own and
-// whose shell is script, with text's keys beside; the sessions a test leaves are ended with it
+// own is settings of the test's own, whose server listens in a directory of its own, where
+// FreeBSD's guards run from too, and whose shell is script, with text's keys beside; the
+// sessions a test leaves are ended with it
 func own(t *testing.T, script, text string) config.Config {
 	t.Helper()
 	dir, err := os.MkdirTemp("", "alt")
@@ -98,6 +99,7 @@ func own(t *testing.T, script, text string) config.Config {
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
 	t.Setenv("XDG_RUNTIME_DIR", dir)
+	t.Setenv("TMPDIR", dir)
 	shell, settings := filepath.Join(dir, "shell"), filepath.Join(dir, "alterm.toml")
 	if err := os.WriteFile(shell, []byte("#!/bin/sh\n"+script), 0o700); err != nil {
 		t.Fatal(err)

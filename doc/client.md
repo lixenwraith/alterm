@@ -75,10 +75,10 @@ lays out its frames and `config` reads its settings.
 ## How a client ends
 
 - The client ends as its last tab goes, as its window is closed, and as the X server
-  the window is on goes away, which the window posts as its close (with a libX11
-  before 1.7 Xlib ends the process there). Each ends the client alone: the server is a
-  process of its own, and its sessions are there for the next client, nested or in a
-  window on another display.
+  the window is on goes away, which the window posts as its close. One that goes in the
+  middle of a close changes nothing of it. (With a libX11 before 1.7 Xlib ends the process
+  in both.) Each ends the client alone: the server is a process of its own, and its
+  sessions are there for the next client, nested or in a window on another display.
 - The client puts its terminal back as it ends, on SIGTERM, SIGHUP and SIGINT too. What
   ends it outright, SIGKILL, SIGQUIT or a crash, leaves that to its guard, a second process
   that terminal's `Guard` starts (its doc/guard.md has what it does): alterm's own binary
@@ -91,6 +91,9 @@ lays out its frames and `config` reads its settings.
   another is there. A client asks for three more in its life (`guardsMost`), so what ends
   every one has none started without end. A kernel console reports its keys in full under a
   guard alone, so with another they are asked for again.
+- An upgrade under a client takes no guard from it: another is of the client's own version,
+  whatever file has alterm's name by then. Linux runs the binary the client is, and FreeBSD
+  the file the first guard ran from, which stays in `$TMPDIR` for that.
 - Where none starts, or past the last, the client goes on without one, and the strip says
   why until a key. Killed then, or where a guard comes too late, it leaves the terminal raw,
   on the alternate screen and, where it has the protocol, still sending keys in full, so
@@ -620,10 +623,11 @@ FreeBSD, make nested               57      58      77         5.3          -
 
 - Half the starts of every build have their first frame 4 ms later, tried again as the
   terminal had yet to answer.
-- On FreeBSD the guard runs from a link in `$TMPDIR`, which takes nothing there. Where that
-  is another file system it runs from a copy: that holds as much as alterm's file until the
-  guard ends, 4.3 MB or 5.2, and the start takes 148 ms or 208. No entry is left there once
-  the guard runs, however the client ends.
+- On FreeBSD the guard runs from a link in `$TMPDIR`, or from a copy where that is another
+  file system, which has the start take 148 ms or 208. A copy holds as much as alterm's file,
+  4.3 MB or 5.2, and a link nothing until another file takes that one's place. Either is there
+  as long as the terminal is the client's, and is left there only by a client killed with no
+  guard beside it.
 - `BenchmarkFrame` against the build before (v0.21.0) and a copy of it, twenty rounds:
   benchstat finds no change in any row (p ≥ 0.12), and no frame allocates.
 

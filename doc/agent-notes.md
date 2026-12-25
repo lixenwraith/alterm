@@ -190,9 +190,9 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   its frames.
 - openbox may miss a window that opens as it starts, and takes one that is there: open the
   window, then start it, then wait for `_NET_CLIENT_LIST`.
-- A test ends its client before its X server, and looks for its tools before it opens a
-  window, since a skip ends both at once: a server lost as a window closes goes to Xlib's
-  own handler, which ends the test binary, once in some 20 runs and naming no test.
+- A window test may end, or skip, in any order: an X server lost as a window closes ends no
+  process, but with a libX11 before 1.7, whose last words are `X connection to :1 broken`. A
+  close meets that loss within half a millisecond of the server's SIGTERM, and hardly after.
 - The window is dragged by its edge under Xvfb with openbox: press three pixels
   under the client area and move in small steps. It has no class to search for:
   the root's `_NET_CLIENT_LIST` names it, and `compare -metric AE` counts the
@@ -429,3 +429,6 @@ techniques, a bullet each. Delete a note the code has since made impossible.
 - FreeBSD names a process's file (`os.Executable`) only while it is there: once another
   has taken its place the call fails, where Linux goes on naming the path. No file is run
   by its descriptor alone there either: `/dev/fd` holds 0 to 2 and `/proc` is not mounted.
+- So a client's guards there all run from one file, `$TMPDIR/terminal-guard<n>/terminal-guard`
+  (`ps -o args`), which a client killed with no guard beside it leaves: tests have a `$TMPDIR`
+  of their own (`own`). An upgrade is played by another build renamed over alterm's file.
