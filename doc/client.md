@@ -84,7 +84,8 @@ lays out its frames and `config` reads its settings.
   that terminal's `Guard` starts (its doc/guard.md has what it does): alterm's own binary
   run again as `terminal-guard`, asked for as the terminal is opened to nest in, in each
   build that nests. The terminal then has the termios and the main screen it was found with,
-  no mode set, and what the crash said.
+  no mode set, and what the crash said. An answer of the terminal's on its way by then is
+  typed into the shell, as over a link: the guard reads none.
 - A window, which goes with its client, has no guard, nor has Windows: nothing is said of
   either.
 - A guard that ends first, or does not start, is asked for again, and nothing is said where
@@ -101,8 +102,8 @@ lays out its frames and `config` reads its settings.
   puts it back.
 - What alterm says as it ends it says once `Run` has given the terminal back: under a guard
   a standard error that is the terminal goes nowhere until then. Each answer the terminal
-  still owes is waited for first, the rest of a round trip and half a second at most, so none
-  is typed into the shell after it.
+  still owes is read first, which takes the rest of a round trip. Past half a second none is
+  waited for, and it is typed into the shell.
 - A terminal that is gone ends the client with status 1 and `the terminal is gone`, every
   session going on, whichever tells of it first: a read or a write that failed (terminal's
   `EventError`, whose reason goes behind those words) or the signal of the hang-up (its

@@ -170,7 +170,8 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   `XDG_RUNTIME_DIR`: `t.TempDir()` holds the test's name, and a Unix socket's
   path is at most 104 bytes on FreeBSD.
 - The client's tests start their own binary as the server where none answers:
-  `TestMain` plays a server that ends, saying `ALTERM_TEST_SERVER_SAYS`.
+  `TestMain` plays a server that ends, saying `ALTERM_TEST_SERVER_SAYS`, or that leaves
+  the socket to another, `ALTERM_TEST_SERVER_LEAVES` its path.
 - A client is driven by hand in tmux (`new-session -d -x -y`, `send-keys`,
   `capture-pane -e`) against the real server, its `XDG_RUNTIME_DIR` a scratch
   directory; `send-keys -l $'\e[<64;5;5M'` is the wheel, as an SGR report. The
