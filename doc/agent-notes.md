@@ -260,6 +260,10 @@ techniques, a bullet each. Delete a note the code has since made impossible.
 - alterm whole runs in a test by `onTTY` (cmd/alterm): the test binary is the command for
   any first argument but a test's own, and the guard of itself. What `make` builds goes
   through the same tests by an overlay with its path in `os.Args[0]`'s place there.
+- A far end that answers all it read in one write hides an answer that an end did not wait
+  for: `onTTY`'s has each apart, and `onSlowTTY`'s each late too. One that comes as the termios
+  is given back is echoed by nobody, so what runs after the client reads by `cat -v`. Under
+  tmux and in real terminals lixenwraith/scratch's `render-eval/strays` counts them.
 - An end that goes wrong once in 500 is found by counting ends by the thousand, status and
   words, a few runs at once. strace slows a client past such a race; the kernel's trace does
   not (`/sys/kernel/tracing`: `signal_generate`, `sys_enter_exit_group`, `sys_enter_write`,

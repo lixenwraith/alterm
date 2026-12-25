@@ -94,7 +94,9 @@ lays out its frames and `config` reads its settings.
   nothing typed there is read. From another terminal `reset >/dev/pts/N </dev/pts/N 2>&1`
   puts it back.
 - What alterm says as it ends it says once `Run` has given the terminal back: under a guard
-  a standard error that is the terminal goes nowhere until then.
+  a standard error that is the terminal goes nowhere until then. Each answer the terminal
+  still owes is waited for first, the rest of a round trip and half a second at most, so none
+  is typed into the shell after it.
 - A terminal that is gone ends the client with status 1 and `the terminal is gone`, every
   session going on, whichever tells of it first: a read or a write that failed (terminal's
   `EventError`, whose reason goes behind those words) or the signal of the hang-up (its

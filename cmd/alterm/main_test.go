@@ -185,7 +185,7 @@ func (o *outer) await(t *testing.T, what string, is func(*vt.VT) bool) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	t.Fatalf("the terminal never had %s", what)
+	t.Fatalf("the terminal never had %s, and shows\n%v", what, o.shown())
 }
 
 // shows waits until the screen shows text
