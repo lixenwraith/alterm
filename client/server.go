@@ -101,9 +101,14 @@ func Replace(cfg config.Config) (string, error) {
 // connect reaches the server, starting one where start is set and none
 // answers, and exchanges hellos with it. One that an alterm of another version replaces
 // may close a client it took just then: that one is there at once, and says what it is.
+// So is one that another client started just then, or this one's own once that is gone.
 func connect(start bool, cfg config.Config) (net.Conn, *reader, error) {
 	for more := 2; ; more-- {
 		conn, err := reach(start, cfg)
+		if errors.Is(err, errLeft) && more > 0 {
+			time.Sleep(10 * time.Millisecond)
+			continue
+		}
 		if err != nil {
 			return nil, nil, err
 		}
@@ -219,6 +224,10 @@ func reach(start bool, cfg config.Config) (net.Conn, error) {
 	return serve(cfg, path)
 }
 
+// errLeft is of a server that left the socket to another, whose lock it found and which
+// does not answer there: it has yet to listen, or has ended since
+var errLeft = errors.New("the server left the socket to another, which does not answer")
+
 // serve starts this binary as the server, detached in a session of its own,
 // and connects once its socket answers. Where it never does it says why: what
 // the server wrote as it ended, or that it did not answer in time.
@@ -254,6 +263,9 @@ func serve(cfg config.Config, path string) (net.Conn, error) {
 		case err := <-ended:
 			if conn, derr := net.Dial("unix", path); derr == nil {
 				return conn, nil // another client's server took the socket
+			}
+			if err == nil {
+				return nil, errLeft
 			}
 			return nil, fmt.Errorf("the server ended as it started: %s", why(said, err))
 		case <-deadline:

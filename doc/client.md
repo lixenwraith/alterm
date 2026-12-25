@@ -10,6 +10,9 @@ lays out its frames and `config` reads its settings.
   binary as `alterm -server`, leading a session of its own with no terminal,
   and waits up to 5 s for the socket: a server that ends first is reported in
   its own words, one that never answers by its pid.
+- Clients that start at once start a server each: the first to lock the socket's directory
+  serves them all. One whose own left the socket to another asks again, twice at most, as
+  that has its lock a moment before it listens.
 - `Hello` each way, then for `alterm` alone a `List`, whose newest session it
   shows or else starts one, then the `Attach`: the screen's size less the
   strip's row, and the directory alterm was started in.
