@@ -17,6 +17,17 @@ reads and a session's start, under emulation, where its leader nearly doubles it
 Closes with that check run on FreeBSD, and the benchmarks, bench and the start
 on bare metal (lixenwraith/scratch's `alterm-eval/bench.sh`).
 
+## Nothing says that the server is an older alterm
+
+- Priority: P2
+- Affected files: `wire/`, `server/`, `client/`
+
+A server goes on as the alterm it was started as, whatever is installed since. A client
+names `alterm replace` only where the two speak other versions of the messages. Where they
+speak the same it shows the sessions and nothing of that, so a fix in the server reaches
+who thinks of the command. Closes with the version of each end's alterm in its `Hello`, and
+the strip naming the command where the server's is the older.
+
 ## The zoom has no size between 24 and 48 pixels
 
 - Priority: P3, after terminal's font has a strike there
