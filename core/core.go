@@ -2,7 +2,7 @@
 // program writes go in, and the screen's cells, the rows that changed and the
 // bytes that answer the program come out. Nothing crosses it but numbers, cells
 // and bytes in the caller's slices, so a core in another language sits behind
-// the same calls through a C ABI. doc/core.md is its contract.
+// the same calls, altcore.h's in C. doc/core.md is its contract.
 package core
 
 import "github.com/lixenwraith/terminal"
@@ -16,7 +16,7 @@ type Cell = terminal.Cell
 // underline's color. Zero is nothing.
 type Extra = terminal.Extra
 
-// How an Extra's Under is read
+// How an Extra's Under is read, by its Kind
 const (
 	UnderText  = terminal.UnderText  // the underline takes the text's color
 	UnderRGB   = terminal.UnderRGB   // Under is the color
@@ -39,6 +39,13 @@ const (
 	FormLeast = 1
 	PartMost  = 4 << 20
 )
+
+// ABI is the version of the boundary in C, which a library answers with: any change to
+// altcore.h makes the next
+const ABI = 1
+
+// PaletteLen is how many colors Palette gives
+const PaletteLen = 258
 
 // The selections a program sets, as Clipboard numbers them
 const (

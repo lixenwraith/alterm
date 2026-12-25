@@ -139,6 +139,31 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   instructions. Where `go tool nm` gives `Feed` another address modulo 64 in the
   two builds, pad one with a function of a file named to sort first.
 
+## A core from a library
+
+- The core in Go's library is a second Go runtime in the test binary. The suite, the fuzzer's
+  workers and goroutines side by side pass on it, on Linux and on FreeBSD in qemu, under
+  `GOGC=10`, on one processor and with `GODEBUG=clobberfree=1` too.
+- What a host in Go loses to it is in core.md: the signal that preempts its loops, and on
+  FreeBSD without cgo its own faults as well, where a nil dereference ends the test binary
+  with no trace. The suite runs on it with cgo on there, as `go test` has it by itself.
+- A fuzzer sees no coverage inside a library: a minute through one tests the boundary, and
+  the core by chance alone. The core in Go is fuzzed as Go, in `core/vt`.
+- Go keeps a test's pass by the variables it reads and the files it opens itself: a library
+  built again at the same path is `(cached)`, and never run, but for `-count=1`.
+- purego's `SyscallN` allocates its list of arguments, since a pointer written there escapes.
+  A list that lies on the heap, passed on as `args...`, allocates nothing, and what it points
+  to is then the caller's to keep there and alive: a field that holds the pointer does both.
+  `go build -gcflags=-m` says `leaking param` of each slice kept so.
+- cgo exports a function under a header's own declaration where the file includes it: the C
+  compiler refuses one that differs. A `const` is a typedef in the preamble, and a handle
+  that is a number a pointer to a struct left incomplete, which the collector passes over.
+- A library, and a test binary with cgo, is built for FreeBSD on Linux in seconds: `CC` a
+  script that runs `clang --target=x86_64-unknown-freebsd15.1 --sysroot=<dir> -fuse-ld=lld`,
+  `<dir>` the guest's `/usr/include`, `/usr/lib` and `/lib`. The suite on it takes the guest
+  some five minutes; a test binary run by itself there wants `go` on its path, or the tests
+  that ask it for a C compiler skip.
+
 ## The client
 
 - A test's socket goes under `os.MkdirTemp("", ...)` named in

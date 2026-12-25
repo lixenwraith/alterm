@@ -564,6 +564,9 @@ func (v *VT) Replies(dst []byte) []byte {
 	return dst
 }
 
+// Waiting is how many bytes of answers Replies has to hand over
+func (v *VT) Waiting() int { return len(v.replies) }
+
 func (v *VT) State() core.State {
 	return core.State{Cols: int32(v.cols), Rows: int32(v.rows), CursorX: int32(v.x), CursorY: int32(v.y),
 		History: int32(len(v.hist)), Modes: v.modes, Lines: v.lines, Titles: v.titles, Bells: v.bells,

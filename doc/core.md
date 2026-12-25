@@ -26,7 +26,7 @@ A core is one terminal's parser and screen, with the lines that scrolled off it:
 Nothing crosses but numbers, cells and bytes. A core keeps no slice it is handed
 and hands out none it keeps: every `dst` is the caller's storage. Making a core
 is each core's own call (`vt.New(cols, rows, history)`). A core is used from one
-goroutine at a time.
+goroutine at a time. [`core/altcore.h`](../core/altcore.h) has the same calls in C.
 
 ## Cells
 
@@ -373,6 +373,14 @@ Package `core/coretest` is the contract as tests:
 - `coretest.CheckLoad(t, new, in, at, put)`, from another fuzz target, holds any bytes taken
   for a saved core to be refused or to make one that is sound and goes on so, as `Run` does
   with every byte of one in turn another.
+- `coretest.FuzzCheck` and `coretest.FuzzLoad` are those two fuzz targets whole, their seeds
+  with them.
+- `coretest.Swap(t, a, b)` holds two cores to the one saved form: each goes on as what the
+  other saved.
+- `ALTERM_TEST_CORE=<library> go test -count=1 ./core/clib` is all of it on a core in
+  another language ([A core in another language](#a-core-in-another-language)), with `-fuzz`
+  either target. `ALTERM_TEST_TIER` names a tier below the highest; a core is saved and made
+  anew at every one, as `Check` does it at each cut.
 - The cases' own test replays each through tmux, its history held to the
   cases' eight lines, resized and resized back as a case is, and compares the
   screen and the cursor, so a case is not one reading of a standard. A case tmux
@@ -471,22 +479,75 @@ frames-scroll     45,976,857   45,934,259   45,851,084
   joined apart from that path, and a core that has named its clusters allocates
   for none again.
 
-## Behind a C ABI
+## A core in another language
 
-A core in another language exports one function a call, over a handle:
+A core in another language is a library of the functions `core/altcore.h` declares: one for
+each call of `core.Core`, over a handle, and `core_abi`, `core_new` and `core_free`. `go
+test ./core` holds the header to the package: its constants and structs are written from
+Go, by `-update` once one has moved, and a function that is missing, over or not of its
+call's types is named. What the two sides keep to beside:
+
+- `core_abi` is `CORE_ABI` as the library was built with it, one number that any change to
+  the header moves. A caller asks it first and takes a library of its own number alone.
+- Calls on a handle come one at a time, each after the last has returned, from any thread, so
+  a library keeps nothing by thread. Calls on two handles may run at once.
+- A pointer is to the caller's memory, lent for the call and as long as it says, `NULL` only
+  where that is nothing. A library writes all of what the call names, and nothing beside it.
+- A call with a buffer returns how many bytes it has and writes them only where all fit: one
+  with no room asks how many there are. `core_replies` takes the answers it wrote, no others.
+- A size is at least 1 each way, and a bound of history and a number of rows at least 0. Any
+  row, link, cluster, selection or part may be asked for: one there is none of is erased
+  cells, or nothing.
+- `core_new` gives `NULL` where there is no memory for a core. Nothing else fails: a fault
+  ends the process. A handle let go of names nothing, no call has it again, and a library
+  need not check.
+- A library calls nothing back and takes no signal: those are its program's.
+
+### A library from Go
+
+Package `core/clib` is a `core.Core` over any such library, on Linux and FreeBSD. It calls
+through purego, so what imports it needs no cgo; nothing does yet but its tests, and it is in
+no build with `alterm_nogui`.
+
+- A library is code: `Open` runs it in this process, able to do all that the process is, and
+  for good, as none is closed, nor one refused unloaded. So a path to one comes from whoever
+  runs the tests, by `ALTERM_TEST_CORE`, and from no setting, program or client. A bare name
+  is a file here, never looked for among the system's.
+- `Open` refuses by name a path with no library, another version of the boundary and a
+  function that is missing.
+- A core is let go of once nothing in Go holds it, as one in Go is: `core.Core` has no call
+  for it, and no one can use a core freed. Go's collector counts none of a library's memory,
+  so a server with sessions on one wants a call that frees a core as its session ends.
+- `Feed`, `Rows`, `Wraps`, `Extras`, `Planes`, `Damage` and `State` allocate nothing on their
+  way (`TestAFramesPathAllocatesNothing`).
+
+What a call costs on a screen of 120 by 40 with 10,000 lines of history: the core in Go
+called as Go, the same in its library, and functions in C that do nothing, which is the way
+there and back alone (`BenchmarkCall`, medians of twelve rounds pinned to one core of a cloud
+VM).
 
 ```
-core_new(cols, rows, history) -> handle       core_free(handle)
-core_feed(handle, bytes, len)                 core_resize(handle, cols, rows)
-core_rows(handle, cells, y, n)                core_wraps(handle, words, y, n)
-core_extras(handle, extras, y, n)             core_planes(handle, words, y, n)
-core_link(handle, n, buf, cap) -> len         core_cluster(handle, n, buf, cap) -> len
-core_damage(handle, words) -> scrolled
-core_replies(handle, buf, cap) -> len         core_state(handle, state)
-core_title(handle, buf, cap) -> len           core_palette(handle, words)
-core_clipboard(handle, sel, buf, cap, &set) -> len
-core_save(handle, n, buf, cap) -> len         core_load(handle, bytes, len) -> ok
+                          as Go      its library    nothing, in C
+Feed, 64 KiB         112,000 ns       118,000 ns            80 ns
+Rows, the screen's        1,420            1,780               89
+Damage                       42              192               81
 ```
 
-`core.State` and `core.Extra` are laid out as their C structs, and a wrapper in
-Go that implements `core.Core` over those functions is held to the same suite.
+### The core in Go as a library
+
+`make core` builds `bin/libaltcore.so`, the core in Go behind the header: `core/capi`, by
+cgo, under the tag `alterm_capi`, which no build of alterm's has. It is for the suite, which
+`make verify` runs on it where there is a C compiler, and for a program in C: alterm has the
+same core as Go. What it takes of the program that opens it:
+
+- It is the one library that takes signals. It brings Go's runtime and threads, which stay for
+  as long as the process does, and whose handlers for SIGSEGV, SIGBUS, SIGFPE, SIGPIPE and
+  SIGURG go in over those they find; a fault that is not the library's is handed on to those.
+- A host in Go is then preempted at its calls alone, as SIGURG is how Go interrupts a loop
+  that makes none: a collection waits for such a loop to end. The suite has none.
+- On FreeBSD a host in Go built without cgo is handed none of its faults, and dies of a nil
+  dereference or a broken pipe it would have recovered from: it set its handlers by system
+  calls, and the library asks libthr for them, which knows only those set through it. The
+  suite so runs on this library with cgo on there, as `go test` has it with a C compiler.
+- A program in C installs a handler of its own with `SA_ONSTACK`, as Go's threads need, and
+  calls nothing here in a child it forked, which has none of those threads.

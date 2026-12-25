@@ -216,6 +216,24 @@ func Check(t testing.TB, tier Tier, new New, in []byte, cut int) {
 	}
 }
 
+// FuzzCheck is a core's own fuzz target: Check on programs that each left a core unsound
+// once, or go where one may, and on what the fuzzer makes of them
+func FuzzCheck(f *testing.F, tier Tier, new New) {
+	for _, s := range []string{"ab\r\ncd", "\x1b[2;3r\x1b[3;1H\n\n\n", "\x1b[?1049h\x1b[31mx\x1b[?1049l", "\x1b[6n\x1b[c\x1b[?u",
+		"a\x1b[999b", "\xe2\x82", "\x1b]0;t\x1b\\\x1b_x\x1b\\", "\x1b[38:2::1:2:3;4:3m\x1b[K", "0;_x\x10\x1bt\x1b\x1b\xdf",
+		"漢字ab\x1b[1;2H\x1b[@\x1b[4h仮\x1b[2b", "漢字0\x1b[Z00\x1b[@\x1b0\x1b[4h0000", "00000000000字\x1b[Z0",
+		"\x1b]8;id=1;u\x1b\\a\x1b[4;58:5:3mb\x1b]52;c;eA==\a\x1b]4;1;#123\a\x1b[?1$p\x1bP$qm\x1b\\\x1b[3J",
+		"\x1b[?69h\x1b[2;5s漢字ab漢\r\n\x1b[2;4r\x1b[2;3H\x1b['}\x1bM\x1b6\x1b9\x1b[L\x1b[2S\x1b[P", "\x1b[?1045h漢字\x1b[40D\x1b[?45h\b\b",
+		"\x1b[?69h\x1b[;5s\xe6\xaa0\xe5\xad00",
+		"漢字ab\x1b[1\"q仮\x1b]8;;u\ac\x1b[1;2;2;4;1;2;3;1$v\x1b[?2J\x1bV\x1b[2J", "漢字ab\x1b[4m\x1b[88;1;2;2;3$x\x1b[1;2;1;4$z\x1b[;;2;3;0$t\x1b[#|",
+		"abcdefghijklmnopqrstuvwxyz\x1b[2;1H\x1b[1K\x1b[2;2H\x1b[K\x1b[3;1H\x1b[2K\x1b[M", "abcdefghijk字mn\x1b[2;1Hx\x1b[1;4H\x1b[8X\x1b[L",
+		"\x1b[?47h漢a\x1b[?47l\x1b[?47h\x1b[?1049s\x1b[?1047l\x1b[?1049r", "\x1b]12;#123;?\a\x1b]5;0;?\a\x1b[?6n\x1b[?63;1048575n\x1bP$qt\x1b\\\x1b#8",
+		"e\u0301👨\u200d👩x\u2764\ufe0f\x1b[1;1H\u0301👍\U0001f3fd\x1b[2b漢\u0301\x1b[4h\u200d字\r\n\U0001f3fd\u200da"} {
+		f.Add([]byte(s), len(s)/2)
+	}
+	f.Fuzz(func(t *testing.T, in []byte, cut int) { Check(t, tier, new, in, cut) })
+}
+
 // ones counts the bits set in m
 func ones(m []uint64) (n int) {
 	for _, w := range m {

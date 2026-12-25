@@ -107,7 +107,7 @@ func linkID(params []byte) []byte {
 // The colors kept by number: the palette's 256, OSC 10 to 19's, the first two of
 // which Palette has with them, and from shades on OSC 5's, which OSC 4 numbers
 // from 256: those of bold, underlined, blinking, reversed and italic text
-const paletteMax, shades = 258, 256 + 10
+const paletteMax, shades = core.PaletteLen, 256 + 10
 
 // recolor sets or asks for the colors OSC 4 or 5 names, by index and color
 func (v *VT) recolor(osc int, arg []byte, st string) {

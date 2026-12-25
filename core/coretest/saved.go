@@ -76,6 +76,22 @@ func CheckLoad(t testing.TB, new New, in []byte, at int, put []byte) {
 	goesOn(t, new, alter(save(t, k, in), at, put), fmt.Sprintf("%q, %q put at %d", in, put, at))
 }
 
+// FuzzLoad is a core's own fuzz target: CheckLoad on cores saved, those kept of each form
+// among them, with bytes put over them, and on what the fuzzer makes of both
+func FuzzLoad(f *testing.F, new New) {
+	for _, s := range []string{"ab\r\ncd\r\n\n\n\n\n", "\x1b[?47h漢字e\u0301\x1b]8;;u\ax\x1b[4;58:5:3my\x1b7\x1b[?69h\x1b[2;5s", "\x1b[1\"qab\x1b[?6h\x1b[2;4r\x1b[12;3"} {
+		for at := range 40 {
+			f.Add([]byte(s), 7*at, []byte{byte(at)})
+		}
+	}
+	for form := 1; form <= core.Form; form++ {
+		if file, err := forms.ReadFile(fmt.Sprintf("testdata/form%d.core", form)); err == nil {
+			f.Add([]byte(nil), -1, file)
+		}
+	}
+	f.Fuzz(func(t *testing.T, in []byte, at int, put []byte) { CheckLoad(t, new, in, at, put) })
+}
+
 // alter is a saved core's parts, put over their bytes from at on
 func alter(parts [][]byte, at int, put []byte) [][]byte {
 	all := bytes.Join(parts, nil)
@@ -278,14 +294,32 @@ func kept(t *testing.T, new New) {
 		if took := load(k, split(file)); took != (form >= core.FormLeast) {
 			t.Errorf("a core of form %d is taken: %v; core.FormLeast is %d", form, took, core.FormLeast)
 		} else if took {
-			fed := wealthy(new, in)
-			for _, more := range []string{"", ";3mx", tells} {
-				k.Feed([]byte(more))
-				fed.Feed([]byte(more))
-				if a, b := snap(fed), snap(k); !a.equal(b) {
-					t.Fatalf("a core of form %d, then %q, is not the one its program leaves:\n%s\nand\n%s", form, more, a, b)
-				}
-			}
+			alike(t, wealthy(new, in), k, "its program leaves and a core of form "+strconv.Itoa(form))
+		}
+	}
+}
+
+// Swap holds two cores to the one form they save themselves in: what either saves the
+// other takes, and goes on as
+func Swap(t *testing.T, a, b New) {
+	for _, way := range [][2]New{{a, b}, {b, a}} {
+		k, to := wealthy(way[0], []byte(wealth)), way[1](1, 1, 0)
+		if !load(to, save(t, k, []byte(wealth))) {
+			t.Fatal("one core refuses what the other saved")
+		}
+		alike(t, k, to, "a core saved and the one another made of it")
+	}
+}
+
+// alike holds two cores fed a program that ends in the middle of a sequence to be one: as
+// they are, once it ends, and in what they tell of themselves
+func alike(t *testing.T, a, b core.Core, what string) {
+	t.Helper()
+	for _, more := range []string{"", ";3mx", tells} {
+		a.Feed([]byte(more))
+		b.Feed([]byte(more))
+		if x, y := snap(a), snap(b); !x.equal(y) {
+			t.Fatalf("%s, fed %q, differ:\n%s\nand\n%s", what, more, x, y)
 		}
 	}
 }

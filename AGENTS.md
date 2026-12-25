@@ -17,10 +17,13 @@ and a window or the terminal alterm was started from is its client.
 ## Scope
 
 - The module imports the standard library, `lixenwraith/terminal` and its
-  `window` module, which brings `ebitengine/purego`, `lixenwraith/font`,
-  `lixenwraith/color`, `lixenwraith/toml`, `lixenwraith/config`, `lixenwraith/log`,
-  `golang.org/x/sys` and `golang.org/x/term` alone. A change terminal or font needs
-  lands in that module, under its own rules, and alterm takes its tag.
+  `window` module, `ebitengine/purego`, which the window brings and `core/clib`
+  alone names, `lixenwraith/font`, `lixenwraith/color`, `lixenwraith/toml`,
+  `lixenwraith/config`, `lixenwraith/log`, `golang.org/x/sys` and
+  `golang.org/x/term` alone. A change terminal or font needs lands in that module,
+  under its own rules, and alterm takes its tag.
+- cgo is `core/capi`'s alone, the core in Go as a C library, behind the tag
+  `alterm_capi`: no build of alterm has the tag, and none links cgo.
 - The core boundary is flat: nothing crosses `core.Core` but numbers, cells and
   bytes in the caller's slices. No pointer is kept, nothing is called back, and
   no type crosses that a C ABI cannot carry, so a core in another language
@@ -63,4 +66,9 @@ gates are the only check.
   its loader's a minute each (`go test -run '^$' -fuzz
   '^FuzzAnyBytesLeaveASoundScreen$' -fuzztime=1m ./core/vt`, and again with
   `'^FuzzAnyBytesLoadASoundCoreOrNone$'`).
+- A change to the boundary, `core/clib` or `core/capi` runs the suite and both
+  targets on the core in Go's library too: `make core`, then
+  `ALTERM_TEST_CORE=$PWD/bin/libaltcore.so go test -count=1 ./core/clib`, and with
+  each `-fuzz` for its minute. `make verify` does all but the minutes where there
+  is a C compiler.
 - A change to `wire` runs its fuzz target a minute.

@@ -1,0 +1,205 @@
+/* altcore.h: the core boundary in C. A library with these functions is a core of
+ * alterm's, which package core/clib calls from Go. doc/core.md is the contract of both,
+ * and core/coretest the suite that holds any such library to it. */
+#ifndef ALTCORE_H
+#define ALTCORE_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* BEGIN GENERATED: go test ./core -update writes it from Go, whose names its comments have */
+
+/* Cell is a screen cell, terminal's own: twelve bytes, a rune, two colors and
+ * the attributes that say how to read them */
+struct core_cell {
+	uint32_t rune;
+	uint8_t fg[3];
+	uint8_t bg[3];
+	uint16_t attrs;
+};
+
+/* Extra is what a cell holds past its twelve bytes, in a plane beside its row,
+ * terminal's own: the link it is part of, whose URI Core.Link gives, and its
+ * underline's color. Zero is nothing. */
+struct core_extra {
+	uint32_t link;
+	uint8_t under[3];
+	uint8_t kind;
+};
+
+/* How an Extra's Under is read, by its Kind */
+#define CORE_UNDER_TEXT 0 /* the underline takes the text's color */
+#define CORE_UNDER_RGB 1 /* Under is the color */
+#define CORE_UNDER_INDEX 2 /* Under.R is a palette index */
+
+/* A cell's Rune from ClusterFirst on is the number of a grapheme cluster, a rune
+ * and those that joined it, whose runes Core.Cluster gives. A core numbers its
+ * clusters in the order it makes them, ClusterMost at most: the numbers terminal
+ * has past those are a client's own. */
+#define CORE_CLUSTER_FIRST 0x110000
+#define CORE_CLUSTER_MOST 64512
+
+/* Form is the version of the form Save gives a core in, which doc/core.md lays out,
+ * FormLeast the oldest that Load takes, and PartMost the bytes a part has at most */
+#define CORE_FORM 1
+#define CORE_FORM_LEAST 1
+#define CORE_PART_MOST 4194304
+
+/* ABI is the version of the boundary in C, which a library answers with: any change to
+ * altcore.h makes the next */
+#define CORE_ABI 1
+
+/* PaletteLen is how many colors Palette gives */
+#define CORE_PALETTE_LEN 258
+
+/* The selections a program sets, as Clipboard numbers them */
+#define CORE_SEL_CLIPBOARD 0 /* OSC 52's c, and its selection named by none */
+#define CORE_SEL_PRIMARY 1 /* its p and s */
+#define CORE_SELECTIONS 2
+
+/* State is what a view and an input encoder read of a core beside its cells.
+ * It is laid out as its C struct: fixed-width fields and no pointers. */
+struct core_state {
+	int32_t cols, rows;
+	int32_t cursor_x, cursor_y; /* within the screen */
+	int32_t history; /* lines of history held */
+	uint32_t modes; /* the modes in force */
+	uint64_t lines; /* the screen's top row's line number: row y is line Lines+y */
+	/* Titles set, bells rung, colors set or reset, selections set and clusters
+	 * made so far */
+	uint32_t titles, bells, colors, copies, clusters;
+	uint8_t keys; /* the key protocol's flags in force */
+	uint8_t cursor; /* the cursor's shape as DECSCUSR numbers it, 0 the terminal's own */
+};
+
+/* Mode is the set of modes a program has turned on */
+#define CORE_MODE_CURSOR_VISIBLE 0x1 /* DECTCEM, 25 */
+#define CORE_MODE_ALT_SCREEN 0x2 /* the alternate screen, 1049 */
+#define CORE_MODE_APP_CURSOR 0x4 /* DECCKM, 1: cursor keys as SS3 */
+#define CORE_MODE_APP_KEYPAD 0x8 /* DECKPAM */
+#define CORE_MODE_BRACKETED_PASTE 0x10 /* 2004 */
+#define CORE_MODE_FOCUS_REPORTS 0x20 /* 1004 */
+#define CORE_MODE_MOUSE_CLICK 0x40 /* 1000: presses and releases */
+#define CORE_MODE_MOUSE_DRAG 0x80 /* 1002: and moves with a button held */
+#define CORE_MODE_MOUSE_MOTION 0x100 /* 1003: and every move */
+#define CORE_MODE_MOUSE_SGR 0x200 /* 1006: reports in SGR's encoding */
+#define CORE_MODE_SYNCHRONIZED 0x400 /* 2026: an update is open, its frame not yet whole */
+#define CORE_MODE_REVERSE_SCREEN 0x800 /* DECSCNM, 5: the screen drawn with its colors swapped, its cells as written */
+
+/* Attr represents text attributes, how to read a cell's colors, and whether it
+ * holds a wide rune or that rune's second column (bitmask) */
+#define CORE_ATTR_NONE 0x0
+#define CORE_ATTR_BOLD 0x1
+#define CORE_ATTR_DIM 0x2
+#define CORE_ATTR_ITALIC 0x4
+#define CORE_ATTR_UNDERLINE 0x8 /* a single underline, or the shape AttrUnderlineShape names */
+#define CORE_ATTR_BLINK 0x10
+#define CORE_ATTR_REVERSE 0x20
+#define CORE_ATTR_FG256 0x40 /* Fg.R is 256-color palette index */
+#define CORE_ATTR_BG256 0x80 /* Bg.R is 256-color palette index */
+#define CORE_ATTR_FG_DEFAULT 0x100 /* Fg is the terminal's own (SGR 39); Fg is ignored */
+#define CORE_ATTR_BG_DEFAULT 0x200 /* Bg is the terminal's own (SGR 49); Bg is ignored */
+#define CORE_ATTR_STRIKETHROUGH 0x400
+#define CORE_ATTR_WIDE 0x2000 /* Rune is drawn in this column and the next, an AttrSpacer */
+#define CORE_ATTR_SPACER 0x4000 /* the second column of the wide rune before it; Rune is 0 */
+
+/* An underline's shape, AttrUnderline with the two bits AttrUnderlineShape masks */
+#define CORE_ATTR_UNDERLINE_DOUBLE 0x808
+#define CORE_ATTR_UNDERLINE_CURLY 0x1008
+#define CORE_ATTR_UNDERLINE_DOTTED 0x1808
+#define CORE_ATTR_UNDERLINE_SHAPE 0x1800
+
+/* AttrStyle masks only the style bits (excludes color mode flags and width) */
+#define CORE_ATTR_STYLE 0x1C3F
+
+/* AttrFgColor and AttrBgColor mask the bits that say how to read Fg and Bg */
+#define CORE_ATTR_FG_COLOR 0x140
+#define CORE_ATTR_BG_COLOR 0x280
+/* END GENERATED */
+
+/* CORE_ABI as the library was built with it. A caller asks this first, and calls nothing
+ * else of a library that answers another. */
+uint32_t core_abi(void);
+
+/* A core: one terminal's parser and screen, with the lines that scrolled off it. Calls on
+ * one come one at a time, from any thread, and calls on two may run at once. A pointer is
+ * to the caller's memory, as long as the call says and good until it returns, NULL only
+ * where that is nothing. The library keeps none of it, calls nothing back and takes no
+ * signal, and a fault in it ends the process. */
+struct core;
+
+/* A core of cols by rows, at least 1 each, that keeps up to history lines, at least 0;
+ * NULL where there is no memory for one */
+struct core *core_new(int32_t cols, int32_t rows, int32_t history);
+
+/* Lets go of a core: no call names it again */
+void core_free(struct core *c);
+
+/* Parses the len bytes at p, what the program wrote, and applies them. A sequence cut at
+ * their end goes on with the next call's. */
+void core_feed(struct core *c, const uint8_t *p, size_t len);
+
+/* Makes the screen cols by rows, at least 1 each */
+void core_resize(struct core *c, int32_t cols, int32_t rows);
+
+/* Copies n rows from row y on, core_state's cols cells each. Row 0 is the screen's first
+ * and row -1 history's newest line; a row past either end is erased cells. */
+void core_rows(struct core *c, struct core_cell *cells, int32_t y, int32_t n);
+
+/* Copies the extras of the same cells */
+void core_extras(struct core *c, struct core_extra *extras, int32_t y, int32_t n);
+
+/* Sets (n + 63) / 64 words whole, bit i % 64 of word i / 64 for row y + i: where its text
+ * goes on in the row below with no line end between, and where it may hold an extra */
+void core_wraps(struct core *c, uint64_t *words, int32_t y, int32_t n);
+void core_planes(struct core *c, uint64_t *words, int32_t y, int32_t n);
+
+/* Sets a bit so for each row of the screen that changed since the last call, and returns
+ * the lines the main screen moved up into history by since then: the bits are the rows as
+ * they lie after that move */
+uint32_t core_damage(struct core *c, uint64_t *words);
+
+/* The screen's size, its cursor and the modes the program set */
+void core_state(struct core *c, struct core_state *state);
+
+/* The CORE_PALETTE_LEN colors the program set: the palette's 256, then the terminal's own
+ * foreground and background, each 1 << 24 | red << 16 | green << 8 | blue, 0 for none */
+void core_palette(struct core *c, uint32_t *words);
+
+/* Each call from here to core_save returns how many bytes it has, and writes them at buf
+ * only where cap is as many: where it is fewer it writes none, to be called with room */
+
+/* The URI of link n, as an extra names it, none where the core holds no such link */
+size_t core_link(struct core *c, uint32_t n, uint8_t *buf, size_t cap);
+
+/* The runes as UTF-8 of cluster n, a cell's rune from CORE_CLUSTER_FIRST on, none where
+ * the core made no such cluster */
+size_t core_cluster(struct core *c, uint32_t n, uint8_t *buf, size_t cap);
+
+/* The bytes that answer the program and were not taken yet: written, they are taken */
+size_t core_replies(struct core *c, uint8_t *buf, size_t cap);
+
+/* The title the program set */
+size_t core_title(struct core *c, uint8_t *buf, size_t cap);
+
+/* What the program last put on selection sel, a CORE_SEL_*, and at set the state's copies
+ * it was put there at: 0 where it put nothing, and for any other sel */
+size_t core_clipboard(struct core *c, int32_t sel, uint8_t *buf, size_t cap, uint32_t *set);
+
+/* Part n, from 0, of the core saved, none past the last: core_load makes of them a core
+ * that goes on as this one does. It changes nothing. */
+size_t core_save(struct core *c, int32_t n, uint8_t *buf, size_t cap);
+
+/* Takes a saved core's parts into one just made, in order, and then one of len 0, which
+ * says that the last came: 1 where it could, else 0, and then core_free alone may follow */
+int32_t core_load(struct core *c, const uint8_t *p, size_t len);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif
