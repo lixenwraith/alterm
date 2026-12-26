@@ -41,12 +41,10 @@ func read(cells []terminal.Cell) string {
 	return fmt.Sprintf("%q of%s", runes.String(), whose.String())
 }
 
-// Whatever stands on the strip and however wide that is, nothing lies over anything else. What
-// is at the left begins it and what is at the right ends it, where the view stands and the
-// prefix's name just before, and between them are the tabs, in the strip's middle where they are
-// to be and have the room, or what alterm says from the left on. As it narrows no cell is left
-// free: the tabs but the one shown lose their names, then the right its first cells, then the
-// tabs go but the one shown, and only then the left its last ones.
+// Whatever stands on the strip, at any width, nothing lies over anything else: the left, the tabs,
+// in the middle where they are to be and have the room, or what alterm says, where the view stands
+// and the prefix's name, and the right. As it narrows the tabs but the one shown lose their names,
+// then the right its first cells, then the tabs go but the one shown, and then the left its last.
 func TestWhatStandsOnTheStripHasItsPlace(t *testing.T) {
 	rng := rand.New(rand.NewPCG(21, 22))
 	counts := map[string]int{}

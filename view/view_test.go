@@ -195,12 +195,11 @@ func TestAListIsShownInTheScreensPlace(t *testing.T) {
 	}
 }
 
-// A frame drawn from the rows damaged since the last is the frame a new view
-// draws whole, its plane too, whatever changes between: rows, scrolls, the session
-// shown, the screen's size, the terminal's, a list over it, the cells selected, the link
-// marked, the colors set, the screen reversed, the view scrolled back, the lines kept
-// above the screen, whether the view holds its own, what the strip shows and whether it has a
-// row of its own; and whether the window has colors of its own and the strip is at the top
+// A frame drawn from the rows damaged since the last is the frame a new view draws whole, its plane
+// too, whatever changes between: rows, scrolls, sizes, the session shown, a list, what is selected
+// or linked, colors, the screen reversed, the lines a view scrolled back keeps or holds, and what
+// the strip shows and whether it has a row of its own; in a window with colors of its own or none,
+// the strip at its foot or at its top
 func TestAFrameDrawnFromDamageIsTheFrameDrawnWhole(t *testing.T) {
 	first := slices.Repeat([]color.RGB{{R: 1, G: 2, B: 3}}, 16)
 	for _, own := range []*Palette{nil, Own(color.RGB{R: 200}, color.RGB{B: 60}, first)} {
@@ -309,8 +308,8 @@ func drawnFromDamage(t *testing.T, own *Palette, top bool) {
 			if rng.IntN(2) == 0 {
 				shown = 1 - shown
 			}
-		case 4: // the terminal resizes
-			v.Resize(rng.IntN(13), rng.IntN(8))
+		case 4: // the terminal resizes, at times to what has room for a text typed on the strip
+			v.Resize(rng.IntN(13)+30*(rng.IntN(4)/3), rng.IntN(8))
 		case 5: // the screen resizes, every row of it sent
 			*s = *screen(1+rng.IntN(12), make([]string, 1+rng.IntN(7))...)
 			for i := range s.Cells {
@@ -340,7 +339,8 @@ func drawnFromDamage(t *testing.T, own *Palette, top bool) {
 		case 10: // the prefix leads or not, a message shows or not, a tab is marked or not
 			prefix, message = []string{"", "ctrl_b"}[rng.IntN(2)], []string{"", "no"}[rng.IntN(2)]
 			bell, copied = []string{"", "!"}[rng.IntN(2)], []string{"", "+"}[rng.IntN(2)]
-			sides[rng.IntN(2)], tabs = []Piece{{Text: "b中"[:rng.IntN(2)*4], Style: Lit, Blank: rng.IntN(2) == 0}, {Text: "a"[:rng.IntN(2)], Style: Bar}}, [2][]Tab{}
+			under := core.Extra{Under: color.RGB{R: 3}, Kind: uint8(rng.IntN(3))}
+			sides[rng.IntN(2)], tabs = []Piece{{Text: "b中"[:rng.IntN(2)*4], Style: Lit, Under: under, Blank: rng.IntN(2) == 0}, {Text: "a"[:rng.IntN(2)], Style: Bar}}, [2][]Tab{}
 		case 11: // a link is marked, or none
 			link = uint32(rng.IntN(4))
 		case 12: // the program sets colors, or resets them

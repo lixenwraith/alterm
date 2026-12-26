@@ -85,8 +85,8 @@ func sound(s *Strip) bool {
 	return text(s.Tab, NameNumber, NameMarks) && text(s.Shown, NameNumber, NameMarks)
 }
 
-// A piece's text, its style and when it shows are refused by their key, in a side by the
-// piece's number too, and so is the strip as it was spelled before, saying where that went
+// What the strip and its pieces cannot have is refused by its key, in a side by the piece's
+// number too, and so is the strip as it was spelled before, saying where that went
 func TestAPieceIsRefusedByItsKey(t *testing.T) {
 	for text, want := range map[string]string{
 		`strip = "tabs"`:                                                `strip: it is a table now, [strip], and in that row = "tabs"`,

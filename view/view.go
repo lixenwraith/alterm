@@ -372,7 +372,7 @@ func (v *View) Draw(f *Frame) terminal.Cursor {
 		moved = held != v.held || s.first() != v.first
 	}
 	lead := 0
-	if v.Top && f.Bare && rows < v.H && !listed && !held && back == 0 { // the strip is over the first, and nothing moves
+	if v.Top && f.Bare && rows < v.H && !held && back == 0 { // the strip is over the first, and nothing moves
 		lead = 1
 	}
 	remarked := (f.Selected != nil || v.selected) && v.reselect(f.Selected) || f.Link != v.link || palette != v.set || turned != v.turned
@@ -433,7 +433,7 @@ func (v *View) kept(dst [][]core.Extra, may []uint64) [][]core.Extra {
 	if s == nil || v.listed {
 		return dst
 	}
-	n, w := min(v.rows-v.lead, v.room), min(v.cols, v.W)
+	n, w := min(v.rows, v.room), min(v.cols, v.W)
 	if !v.held && v.back == 0 && v.lead == 0 {
 		if len(s.Extras) != v.cols*v.rows {
 			return dst

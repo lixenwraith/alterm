@@ -180,11 +180,11 @@ place as lines arrive and as the window or its text changes size, the keys that
 scroll need no prefix, and any key the program reads takes the view back to the
 live screen on its way to it.
 
-With `row = "tabs"` in `[strip]` the strip has its row only while there are two tabs or more. Over one
-the screen has every row, and the strip comes over the last, or at the top the first, for as long
-as it has something to say: the prefix pressed, a message, a text typed, where a view scrolled back or the mode's
-cursor stands, a link's URI. A program is told its new size as a second tab comes and as it
-goes, and of nothing that the strip says.
+With `row = "tabs"` in `[strip]` the strip has its row only while there are two tabs or more.
+Over one the screen has every row, and the strip comes over the last, or at the top the first,
+for as long as it has something to say: the prefix pressed, a message, a text typed, where a
+view scrolled back or the mode's cursor stands, a link's URI. A program is told its new size as
+a second tab comes and as it goes, and of nothing that the strip says.
 
 In the window these chords need no prefix:
 

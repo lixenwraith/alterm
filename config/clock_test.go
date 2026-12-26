@@ -15,7 +15,7 @@ import (
 // world, by half of one, by none, and by quarters of an hour from UTC
 var zones = []string{"UTC", "America/New_York", "Australia/Lord_Howe", "Europe/London", "Asia/Kathmandu", "America/Sao_Paulo"}
 
-// within runs what a clock of the machine's own does in a zone
+// inZone does what does with the machine's clock in a zone
 func inZone(t *testing.T, name string, does func()) {
 	t.Helper()
 	loc, err := time.LoadLocation(name)
