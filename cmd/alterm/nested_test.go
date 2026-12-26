@@ -371,6 +371,40 @@ func TestALateHangUpTakesNoWords(t *testing.T) {
 	}
 }
 
+// The settings alterm was started with are read again by the key they give that, as the file has
+// them by then: a key bound anew counts, and one no longer bound is the program's. The front end
+// a flag asked for is no setting's that waits, and a file refused leaves the last one's keys.
+func TestTheSettingsAreReadAgainByTheirKey(t *testing.T) {
+	cfg := own(t, "echo the shell of the settings\nstty -echo -icanon\nexec cat -v\n", "[bindings]\nreload = \"r\"\nnew = \"x\"\n")
+	o := onTTY(t, cfg, "alterm new")
+	o.shows(t, "the shell of the settings")
+	first, err := os.ReadFile(cfg.File)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reads := func(text, says string) {
+		t.Helper()
+		if err := os.WriteFile(cfg.File, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		o.types("\x02r")
+		o.shows(t, says)
+	}
+	shell, _, _ := strings.Cut(string(first), "\n")
+	reads(shell+"\nnested_chords = true\n[bindings]\nreload = \"r\"\n[chords]\nreload = \"f5\"\n[strip]\nright = [{ text = \"as read again\" }]\n", " settings read      ")
+	o.shows(t, "as read again")
+	o.types("\x02x") // no command's now, which drops the prefix
+	o.types("\x1b[15;5~y")
+	o.shows(t, "^[[15;5~y")
+	reads(shell+"\n[bindings]\nreload = \"c\"\n", " settings refused, line 3: bindings.reload: c is new's key ")
+	o.types("z\x1b[15~") // by the chord of the file before, which stands
+	o.shows(t, "yz")
+	o.shows(t, " settings refused, line 3: ")
+	reads(string(first), " settings read      ")
+	o.types("\x02x")
+	o.shows(t, " 1  2 ")
+}
+
 // programs is settings of the test's own whose keys behind the prefix run a program each: e one
 // that ends at a key, n one that never does, as f9 does alone, x no file, and b one in the
 // background that prints without end; and the pid each of the second and the last had, once it is
