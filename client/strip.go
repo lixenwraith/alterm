@@ -24,8 +24,8 @@ type strip struct {
 	tab, shown part            // a tab's piece, and the shown one's
 	belled     terminal.Cell   // a tab's style where its bell rang
 
-	// Its commands: whether it has a row for them, when one is due next, what their runs come
-	// to, and what runs them
+	// Its commands and clocks: whether it has a row for them, when one is due next, what the
+	// commands' runs come to, and what runs those
 	on      bool
 	due     *time.Timer
 	prints  chan printed
@@ -38,12 +38,12 @@ type part struct {
 	style terminal.Cell
 	shows []view.Piece
 
-	// A command's: the settings' key for it, when it is due and its last run, and whether the
-	// strip said why it did not start
-	key  string
-	due  time.Time
-	run  *run
-	said bool
+	// A command's or a clock's: when it is due next, and was last, by the machine's clock; and a
+	// command's settings' key, its last run, and whether the strip said why it did not start
+	due, was time.Time
+	key      string
+	run      *run
+	said     bool
 }
 
 // tells is what a tab tells of its session, whose texts are put together again as that changes
@@ -72,7 +72,7 @@ func newStrip(cfg *config.Config, v *view.View) (st strip) {
 	for i, side := range [...][]config.Piece{set.Left, set.Right} {
 		for j := range side {
 			p := part{Piece: &side[j], style: view.Over(side[j].Style, own), key: fmt.Sprintf("strip.%s[%d]", [...]string{"left", "right"}[i], j)}
-			if p.Run == nil {
+			if !p.isTimed() {
 				p.shows = []view.Piece{{Text: p.Text.Fill(&values), Style: p.style}}
 			}
 			st.sides[i], st.marked = append(st.sides[i], p), st.marked || p.Waits

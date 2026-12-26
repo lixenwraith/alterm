@@ -37,11 +37,12 @@ var (
 	aligns    = [...]string{"left", "center"}
 )
 
-// Piece is a part of the strip in a style: a text, or the first line of what a command prints
+// Piece is a part of the strip in a style: a text, the first line a command prints, or a clock
 type Piece struct {
 	Text  Text
 	Run   []string      // the command, nil for none, and its arguments
 	Every time.Duration // from one time it is run at to the next
+	Time  Clock
 	Style Style
 	Waits bool // it shows while the prefix waits for a key, and else is blank cells of its width
 }
@@ -196,6 +197,8 @@ type (
 		Text  *string  `toml:"text"`
 		Run   []string `toml:"run,omitempty"`
 		Every *int     `toml:"every"`
+		Time  *string  `toml:"time"`
+		UTC   *bool    `toml:"utc"`
 		Style string   `toml:"style"`
 		When  string   `toml:"when"`
 	}
@@ -245,9 +248,18 @@ func (t *strip) read(refuse func(key, format string, v ...any), pick func(key, v
 				}
 				kinds++
 			}
+			if p.Time != nil {
+				if err := parseClock(*p.Time); err != nil {
+					refuse(key+".time", "%v", err)
+				}
+				read.Time = Clock{*p.Time, p.UTC != nil && *p.UTC}
+				kinds++
+			} else if p.UTC != nil {
+				refuse(key+".utc", "it is a clock's, which time writes")
+			}
 			switch {
 			case kinds != 1:
-				refuse(key, "it has %d of text and run, not one", kinds)
+				refuse(key, "it has %d of text, run and time, not one", kinds)
 			case p.Run == nil && p.Every != nil:
 				refuse(key+".every", "it is a command's, which run names")
 			case p.Run != nil && p.Every == nil:

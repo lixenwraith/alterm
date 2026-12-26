@@ -407,7 +407,7 @@ row = "always"       # its row: always, or tabs, while there are two or more
 align = "left"       # the tabs: left, behind what is there, or center
 style = ""           # its colors: "bold #rrggbb on #rrggbb" or any part of that; empty, the
                      # window's or the terminal's own, swapped
-left = []            # the pieces at its left, each { text = "a text" } or
+left = []            # the pieces at its left, each { text = "a text" }, { time = "%H:%M" } or
                      # { run = ["a program", "its argument"], every = 1 }, a style and when beside
 tab = { text = " {number}{ title}{marks} " } # a tab's piece
 shown = {}           # the shown one's: with no text tab's; with no style the window's or the
@@ -505,8 +505,8 @@ by keys any key may be bound, and over a search's text none that types.
 
 What stands on the strip is pieces, `left`'s from its first cell on, `right`'s up to its last,
 side by side with nothing between, and the tabs between them, each `tab`'s piece and the one
-shown `shown`'s. A piece is a table with one of `text` and `run`, and those of the tabs have
-`text`:
+shown `shown`'s. A piece is a table with one of `text`, `run` and `time`, and those of the tabs
+have `text`:
 
 - `text`, which may hold names in braces: `{host}`, the machine's name up to its first dot,
   `{prefix}`, the key that leads a command, and `{group}`, the tabs' group, which there is none
@@ -516,6 +516,12 @@ shown `shown`'s. A piece is a table with one of `text` and `run`, and those of t
 - `run`, a program and its arguments, and with it `every`, the seconds from one time it is run
   to the next, from 1 to 86400: the piece is the first line it prints, as a terminal shows it, in
   the colors and styles SGR gives it there ([below](#commands-on-the-strip)).
+- `time`, a clock, by the machine's own zone or with `utc = true` UTC. It has these of `strftime`'s
+  letters: `%Y` and `%y` the year, `%m`, `%b` and `%B` the month, `%d`, `%e` and `%j` the day, `%a`,
+  `%A` and `%u` the weekday, `%G` and `%V` ISO 8601's year and week, `%H`, `%I` and `%p` the hour,
+  `%M`, `%S`, `%F` for `%Y-%m-%d`, `%T` for `%H:%M:%S`, `%R` for `%H:%M`, `%s` the seconds since
+  1970, `%z` and `%Z` the zone, and `%%` a percent sign. No program is run for it, and alterm wakes
+  for it as its text changes and no more.
 - `style`, `"bold #rrggbb on #rrggbb"`, the text's color and then its ground's, or any part of
   that alone. A color it leaves out is the strip's own, and one that the strip's `style` leaves
   out the window's or the terminal's.
@@ -538,6 +544,7 @@ left = [
 tab = { text = " {number}{:name}{ marks} ", style = "#87d7d7" }
 shown = { text = "[{number}{:name}]", style = "#000000 on #87d787" }
 bell = { style = "bold #ff8787" }
+right = [{ time = "%F %T ", utc = true, style = "#afd7d7" }]
 ```
 
 - `center` is the middle of the whole strip, from which the tabs move only where what is at a
@@ -555,7 +562,7 @@ bell = { style = "bold #ff8787" }
 [strip]
 right = [
   { run = ["/home/user/bin/status", "-sgr"], every = 1 },
-  { run = ["date", "+ %H:%M "], every = 60 },
+  { run = ["sh", "-c", "uptime | sed 's/.*load/ load/'"], every = 60 },
 ]
 ```
 
@@ -568,7 +575,8 @@ right = [
 - One still running as its time comes again is not started twice. One that runs for more than
   10 s is ended, and with it what it started: its place is then empty until it prints.
 - Where one does not start its place is empty, and the strip says why, once and until a key.
-- Nothing is run while the strip has no row of its own, and each client runs its own.
+- Nothing is run while the strip has no row of its own, nor does a clock go then, and each client
+  runs its own.
 
 ## Building
 

@@ -138,12 +138,12 @@ func (r *run) isEnded() bool {
 	return r.ended
 }
 
-// commands are the strip's pieces that are what a command prints
-func (st *strip) commands() iter.Seq[*part] {
+// timed are the strip's pieces that go by the clock, its commands and its clocks
+func (st *strip) timed() iter.Seq[*part] {
 	return func(yield func(*part) bool) {
 		for _, side := range st.sides {
 			for i := range side {
-				if side[i].Run != nil && !yield(&side[i]) {
+				if side[i].isTimed() && !yield(&side[i]) {
 					return
 				}
 			}
@@ -151,8 +151,8 @@ func (st *strip) commands() iter.Seq[*part] {
 	}
 }
 
-// tend has the strip's commands run while it has a row of its own, from as soon as it has one,
-// and nothing run while it has none
+// tend has the strip's commands run and its clocks go while it has a row of its own, from as soon
+// as it has one, and neither while it has none
 func (c *client) tend() {
 	st, on := &c.strip, len(c.sessions) > 0 && !c.bare(len(c.sessions))
 	switch {
@@ -166,34 +166,48 @@ func (c *client) tend() {
 	}
 }
 
-// rest ends the runs out and lets go of what the strip's commands printed
+// rest ends the runs out, and has no command's piece nor clock's show anything
 func (st *strip) rest() {
 	st.on = false
 	st.due.Stop()
-	for p := range st.commands() {
+	for p := range st.timed() {
 		if p.shows, p.due = nil, (time.Time{}); p.run != nil {
 			p.run.end()
 		}
 	}
 }
 
-// isDue reports whether p's command is, and has it due next at a whole multiple of its time on
-// the clock, which may have been set back
+// isTimed reports whether p goes by the clock
+func (p *part) isTimed() bool { return p.Run != nil || p.Time.Format != "" }
+
+// isDue reports whether p's command is to be run, or its clock's text another, and when that is
+// next: a command at the whole multiples of its time. As the machine's clock is set back both are.
 func (p *part) isDue(now time.Time) bool {
-	due := !now.Before(p.due)
-	if due || p.due.Sub(now) > p.Every {
-		p.due = now.Truncate(p.Every).Add(p.Every)
+	if now.Before(p.due) && !now.Before(p.was) {
+		return false
 	}
-	return due
+	p.was = now.Round(0)
+	if p.Run != nil {
+		p.due = now.Truncate(p.Every).Add(p.Every)
+	} else if p.due = p.Time.Next(now); p.due.IsZero() {
+		p.due = now.AddDate(100, 0, 0) // its text is the same for ever
+	}
+	return true
 }
 
-// tick starts the commands that are due and have no run out, and has itself called as the next
-// is: all that are due at once take one wake-up
+// tick starts the commands that are due and have no run out and reads the clocks that are, and
+// has itself called as the next is: all that are due at once take one wake-up
 func (c *client) tick() {
 	st, now, next := &c.strip, time.Now(), time.Duration(math.MaxInt64)
-	for p := range st.commands() {
-		if p.isDue(now) && (p.run == nil || p.run.over.Load()) {
-			st.start(p)
+	for p := range st.timed() {
+		if p.isDue(now) {
+			switch {
+			case p.Run == nil:
+				p.shows, c.owed = []view.Piece{{Text: p.Time.At(now), Style: p.style}}, true
+				st.lay(c.leading)
+			case p.run == nil || p.run.over.Load():
+				st.start(p)
+			}
 		}
 		next = min(next, p.due.Sub(now))
 	}

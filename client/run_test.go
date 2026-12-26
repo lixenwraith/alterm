@@ -255,22 +255,76 @@ right = [{ run = ["says", "said"], every = 1 }]
 	})
 }
 
-// A command is due at each whole multiple of its time on the clock, from the clock's own time on
-// where that is set back or forth
-func TestACommandIsDueByTheClock(t *testing.T) {
+// A command is due at each whole multiple of its time on the machine's clock and a clock as its
+// text is another, and both at once as that is set back, or forth past it
+func TestWhatIsDueIsDueByTheClock(t *testing.T) {
 	at := func(h, m, s int) time.Time { return time.Date(2026, 3, 1, h, m, s, 5e8, time.UTC) }
-	p := part{Piece: &config.Piece{Every: time.Minute}}
-	for _, c := range []struct {
-		now, next time.Time
-		due       bool
-	}{
-		{at(10, 0, 20), at(10, 1, 0), true}, {at(10, 0, 59), at(10, 1, 0), false}, {at(10, 1, 0), at(10, 2, 0), true}, {at(9, 1, 20), at(9, 2, 0), false},
-		{at(9, 2, 0), at(9, 3, 0), true}, {at(12, 0, 1), at(12, 1, 0), true},
-	} {
-		if due, next := p.isDue(c.now), c.next.Truncate(time.Second); due != c.due || !p.due.Equal(next) {
-			t.Errorf("at %v it is due %v and then at %v; want %v, and %v", c.now, due, p.due, c.due, next)
+	for _, piece := range []config.Piece{{Run: []string{"a"}, Every: time.Minute}, {Time: config.Clock{Format: "%R", UTC: true}}} {
+		p := part{Piece: &piece}
+		for _, c := range []struct {
+			now, next time.Time
+			due       bool
+		}{
+			{at(10, 0, 20), at(10, 1, 0), true}, {at(10, 0, 59), at(10, 1, 0), false}, {at(10, 1, 0), at(10, 2, 0), true}, {at(9, 1, 20), at(9, 2, 0), true},
+			{at(9, 1, 59), at(9, 2, 0), false}, {at(9, 2, 0), at(9, 3, 0), true}, {at(12, 0, 1), at(12, 1, 0), true},
+		} {
+			if due, next := p.isDue(c.now), c.next.Truncate(time.Second); due != c.due || !p.due.Equal(next) {
+				t.Errorf("%+v: at %v it is due %v and then at %v; want %v, and %v", piece, c.now, due, p.due, c.due, next)
+			}
 		}
 	}
+}
+
+// A clock shows the time in its letters, the machine's or UTC, and wakes the client as its text
+// is another and no more, once with all else that is due then; with no row of the strip's own
+// there is none
+func TestAClockGoesAsItsTextChanges(t *testing.T) {
+	defer func(was *time.Location) { time.Local = was }(time.Local)
+	time.Local = time.FixedZone("HERE", -90*60)
+	for _, c := range []struct {
+		does, pieces string
+		long         time.Duration
+		due, told    int
+		from, to     string // what it shows at first, and after that long
+	}{
+		{"seconds", `{ time = "%F %T+00:00 ", utc = true }`, time.Minute, 60, 0, "2000-01-01 00:00:00+00:00", "2000-01-01 00:01:00+00:00"},
+		{"minutes, where it is", `{ time = "%a %H:%M" }`, time.Hour, 60, 0, "Fri 22:30", "Fri 23:30"},
+		{"days, where it is", `{ time = "%F" }`, 48 * time.Hour, 2, 0, "1999-12-31", "2000-01-02"},
+		{"a zone", `{ time = "%Z %z" }`, 1000 * time.Hour, 0, 0, "HERE -0130", "HERE -0130"},
+		{"no letter", `{ time = "50 %%" }`, 1000 * time.Hour, 0, 0, "50 %", "50 %"},
+		{"two, and commands", `{ time = "%R", utc = true }, { run = ["says", " a "], every = 1 }, { time = "%T", utc = true }, { run = ["silent"], every = 1 }`, time.Minute, 60, 2 * 61, "00:0000:00:00", "00:01 a 00:01:00"},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			time.Sleep(time.Second / 3) // the clock's at a whole minute
+			r := runs(t, 80, "[strip]\nright = ["+c.pieces+"]\n")
+			r.played(t)
+			shows := func(want string) {
+				t.Helper()
+				if got := strings.TrimLeft(strings.TrimPrefix(r.shows(), " 1"), " "); got != want {
+					t.Errorf("%s: at %v the strip shows %q, want %q", c.does, time.Now().UTC(), got, want)
+				}
+			}
+			r.tend()
+			r.draw()
+			shows(c.from)
+			_, before := r.term.last()
+			r.passes(c.long)
+			shows(c.to)
+			if _, frames := r.term.last(); r.woke["due"] != c.due || r.woke["told"] != c.told || c.told == 0 && frames-before != c.due {
+				t.Errorf("%s: the client wakes %d times for what is due and %d for what it is told, for %d frames; want %d and %d", c.does, r.woke["due"], r.woke["told"], frames-before, c.due, c.told)
+			}
+			r.strip.rest()
+			time.Sleep(time.Second)
+		})
+	}
+	synctest.Test(t, func(t *testing.T) {
+		r := runs(t, 40, "[strip]\nrow = \"tabs\"\nleft = [{ time = \"%T\" }]\n")
+		r.message, r.owed = "no", true
+		r.passes(time.Hour)
+		if got := r.shows(); got != " no" || len(r.woke) > 0 {
+			t.Errorf("with no row of its own the strip shows %q, and the client wakes %v", got, r.woke)
+		}
+	})
 }
 
 // commanded is a client in the time there is, with a piece at the strip's left for each script,

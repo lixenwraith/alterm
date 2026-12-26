@@ -16,9 +16,12 @@ func spelledStrip(s *Strip) strip {
 	side := func(pieces []Piece) (all []piece) {
 		for _, p := range pieces {
 			spelled := piece{Style: spelledStyle(p.Style), When: when[p.Waits]}
-			if p.Run != nil {
+			switch {
+			case p.Run != nil:
 				spelled.Run, spelled.Every = p.Run, new(int(p.Every/time.Second))
-			} else {
+			case p.Time != Clock{}:
+				spelled.Time, spelled.UTC = new(p.Time.Format), new(p.Time.UTC)
+			default:
 				spelled.Text = new(spelledText(p.Text))
 			}
 			all = append(all, spelled)
@@ -72,7 +75,7 @@ func sound(s *Strip) bool {
 		return true
 	}
 	for _, p := range append(append([]Piece{}, s.Left...), s.Right...) {
-		if !text(p, NameHost, NameGroup) || p.Run != nil && (len(p.Run) == 0 || p.Run[0] == "" || p.Every < time.Second || p.Every > 24*time.Hour) {
+		if !text(p, NameHost, NameGroup) || parseClock(p.Time.Format) != nil || p.Run != nil && (len(p.Run) == 0 || p.Run[0] == "" || p.Every < time.Second || p.Every > 24*time.Hour) {
 			return false
 		}
 	}
@@ -90,8 +93,8 @@ func TestAPieceIsRefusedByItsKey(t *testing.T) {
 		"[strip]\nleft = \"{host}\"":                                    "strip.left: ",
 		"[strip]\nleft = [\"{host}\"]":                                  "strip.left[0]: ",
 		"[strip]\nright = [{ text = 3 }]":                               "strip.right[0].text: ",
-		"[strip]\nright = [{ text = \"a\" }, { style = \"bold\" }]":     "strip.right[1]: it has 0 of text and run, not one",
-		"[strip]\nright = [{ text = \"a\", run = [\"b\"], every = 1 }]": "strip.right[0]: it has 2 of text and run, not one",
+		"[strip]\nright = [{ text = \"a\" }, { style = \"bold\" }]":     "strip.right[1]: it has 0 of text, run and time, not one",
+		"[strip]\nright = [{ text = \"a\", run = [\"b\"], every = 1 }]": "strip.right[0]: it has 2 of text, run and time, not one",
 		"[strip]\nright = [{ run = \"date\", every = 1 }]":              "strip.right[0].run: ",
 		"[strip]\nright = [{ run = [], every = 1 }]":                    "strip.right[0].run: it names no program",
 		"[strip]\nright = [{ run = [\"\", \"a\"], every = 1 }]":         "strip.right[0].run: it names no program",
@@ -100,6 +103,16 @@ func TestAPieceIsRefusedByItsKey(t *testing.T) {
 		"[strip]\nright = [{ run = [\"date\"], every = 0 }]":            "strip.right[0].every: 0 is not from 1 to 86400",
 		"[strip]\nright = [{ run = [\"date\"], every = 86401 }]":        "strip.right[0].every: 86401 is not from 1 to 86400",
 		"[strip]\nright = [{ run = [\"date\"], every = 0.5 }]":          "strip.right[0].every: ",
+		"[strip]\nright = [{ time = \"%T\", text = \"a\" }]":            "strip.right[0]: it has 2 of text, run and time, not one",
+		"[strip]\nright = [{ time = 3 }]":                               "strip.right[0].time: ",
+		"[strip]\nright = [{ time = \"%H:%Q\" }]":                       `strip.right[0].time: "%Q" is no letter of a clock's`,
+		"[strip]\nright = [{ time = \"%é\" }]":                          `strip.right[0].time: "%é" is no letter of a clock's`,
+		"[strip]\nright = [{ time = \"%-d\" }]":                         `strip.right[0].time: "%-" is no letter of a clock's`,
+		"[strip]\nright = [{ time = \"%%%\" }]":                         "strip.right[0].time: a % stands at its end",
+		"[strip]\nright = [{ time = \"%H\\n%M\" }]":                     "strip.right[0].time: it holds a control character",
+		"[strip]\nright = [{ time = \"%T\", utc = 1 }]":                 "strip.right[0].utc: ",
+		"[strip]\nright = [{ text = \"a\", utc = false }]":              "strip.right[0].utc: it is a clock's",
+		"[strip]\ntab = { time = \"%T\" }":                              `"strip.tab.time"`,
 		"[strip]\ntab = { run = [\"date\"], every = 1 }":                `"strip.tab.every", "strip.tab.run"`,
 		"[strip]\nleft = [{ text = \"a\" }, { text = \"{hsot}\" }]":     `strip.left[1].text: "{hsot}" is not host, prefix or group`,
 		"[strip]\nleft = [{ text = \"{title}\" }]":                      `strip.left[0].text: "{title}" is not host, prefix or group`,
