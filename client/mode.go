@@ -367,22 +367,22 @@ func (c *client) drops(s *session) {
 }
 
 // press does what a key asks in the mode, none of which is the program's: over a search's
-// text the keys bound there, in it its own, then with no prefix set the bindings, and in the
-// window its chords; and over a text any other is typed
+// text the keys bound there, in it its own, then with no prefix set the bindings, and the chords
+// where those count; and over a text any other is typed
 func (c *client) press(s *session, ev terminal.Event) {
-	keys := &c.cfg.Bindings
+	keys := c.cfg.Bindings
 	var cmd config.Command
 	bound := false
 	if c.mode.text == nil {
 		cmd, bound = c.cfg.Select.Command(ev, config.InMode)
-	} else if cmd, bound = keys.Command(ev, config.OverText); !bound && c.desktop != nil {
+	} else if cmd, bound = keys.Command(ev, config.OverText); !bound && c.chorded {
 		cmd, bound = c.cfg.Chords.Command(ev, config.OverText)
 	}
 	if !bound && c.cfg.Prefix == (config.Chord{}) {
 		cmd, bound = keys.Command(ev, config.AfterPrefix)
 	}
-	if !bound && c.desktop != nil {
-		cmd, bound = c.cfg.Chords.Command(ev, config.InWindow)
+	if !bound && c.chorded {
+		cmd, bound = c.cfg.Chords.Command(ev, config.Alone)
 	}
 	switch {
 	case bound:

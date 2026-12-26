@@ -119,16 +119,63 @@ lays out its frames and `config` reads its settings.
   Dvorak layout as `ctrl_b`.
 - A key typed before the answer arrives in legacy form, so a chord matches
   both: `KeyCtrlC` is `c` with Ctrl.
-- Where a key is pressed is a place (`config.Place`): after the prefix, alone in the
-  window, over the list, over a search's text, in the mode that selects. Each command
+- Where a key is pressed is a place (`config.Place`): after the prefix, alone,
+  over the list, over a search's text, in the mode that selects. Each command
   says at which its keys count, and a key two commands name is refused for one place
   alone, so vi's letters stand beside a prefix's. No key is written in code: one with no
   binding at its place does nothing, or is the program's.
+- `[chords]` count in a window, and nested with `nested_chords` (`client.chorded`): the same
+  keys at the same places, so that one is another command's in neither.
+- Which chords a terminal that sends bytes tells apart `config.Chord.InBytes` says. A test holds it
+  to terminal's encoder and parser, over each key of a US keyboard with whatever is held. Of 568
+  chords pressed in xterm 390, in tmux 3.4 in that, in kitty 0.32 and in Alacritty 0.13, it is
+  wrong on two kinds that reached them: xterm sends `alt_shift_tab` as `shift_tab`, and kitty F3
+  with a modifier in a form (`CSI 13 ; 2 ~`) that terminal's parser has no key for.
+- A terminal is known to send bytes as it is asked for them, or once it answers an ask for its keys
+  in full from no source. The strip then says once, and again as the settings are read, to which
+  command the file binds chords none of which comes. One with a key that does, and one the file
+  leaves as it is, are not told of.
 - Each key the client takes, however many are down, keeps its repeats and its
   release from the program; a press the program saw is always released to it.
 - A modifier or a lock alone goes to the program, drops no prefix, leaves a
   scrolled view where it is, and types nothing that would make its client the
   session's size.
+
+## Programs that keys run
+
+- One in a tab is a session the client asks of the server as it does a shell's, by an `Attach` with
+  the program for its command, and the server knows no more of it: `alterm ls` lists it while it
+  runs. That it goes with its tab is the client's doing (`session.program`): it sends a `Kill` where
+  it would a `Detach`, and one for each such tab as it ends in order. One whose `Attach` is not
+  answered yet has no number to be killed by, so the client waits for the answer, 5 s at most.
+- Its tab knows the session its key was pressed over last (`session.over`), which is shown again as
+  the tab goes. As that one goes first, what it was opened over itself takes its place.
+- A key held down comes as press after press, but where the program shown asks for releases. So a
+  program has one tab, asked for once, and over it its key does nothing: passed on, the second press
+  would end a `cmatrix -s` as it begins.
+- One with no terminal is run as a link's opener is (`client.spawn`), in a session of its own with
+  nothing to read and nowhere to print, so nothing it does holds the client up. It is not ended with
+  the client, nor kept from running twice: a key that turns the sound up is pressed again at once.
+
+## The settings read again
+
+- All that a client takes of its settings and may take anew it takes in one place, `client.use`: as
+  it starts, and as they are read again. So one that read a file and then another is as one that
+  read the second alone, which a test holds any two files to, in each front end.
+- What waits for a start stays in the client's settings as it started (`config.Config.Keep`), and is
+  named each time they are read while the file has it otherwise. `shell` and `history` are the
+  server's, and are set against what the client read as it started: a server that was there before
+  it may have read others.
+- The file is the one read as alterm started, by its whole path, or where none was named the one
+  there is by now, the defaults where there is none. What has become a pipe is refused, as a read of
+  it might never end, and the client with it.
+- What is wrong is told by its line: of a value its key's, found among the file's tokens, or where a
+  default is refused for it that of what it is refused for; of a file that does not parse the first
+  line with which what comes before fails alike, as the parser names the line after for some.
+- The view stays where it is, scrolled back or in the mode, and so do what is selected and a zoom.
+  A session is told its new size where the strip's row comes or goes. The strip's commands are ended
+  and run again, their places empty until each has printed; and a drag held as the pointer is the
+  terminal's again ends there, as nothing more is told of it.
 
 ## How a client ends
 
@@ -137,7 +184,9 @@ lays out its frames and `config` reads its settings.
   middle of a close changes nothing of it. (With a libX11 before 1.7 Xlib ends the process
   in both.) Each ends the client alone: the server is a process of its own, and its
   sessions are there for the next client, nested or in a window on another display.
-- The client puts its terminal back as it ends, on SIGTERM, SIGHUP and SIGINT too. What
+- SIGTERM, SIGHUP and SIGINT end the client in order, in a window too, whose terminal takes none
+  of them: the programs that keys run in tabs go with it.
+- The client puts its terminal back as it ends, by those three as well. What
   ends it outright, SIGKILL, SIGQUIT or a crash, leaves that to its guard, a second process
   that terminal's `Guard` starts (its doc/guard.md has what it does): alterm's own binary
   run again as `terminal-guard`, asked for as the terminal is opened to nest in, in each
@@ -761,3 +810,28 @@ one that prints without end         60        11      13.3      0.27
 one that prints nothing             60        60      21.9      0.80
 one that is no file                 60        60      18.8      0.61
 ```
+
+The settings read again, programs on keys and chords nested, against the build before them and a
+copy of that. `BenchmarkFrame`'s instructions under callgrind, a long run less a short one, and the
+least of 24 rounds in turn, where medians part by a half on this VM; what the client does of a key
+typed at the program, from the terminal's event to the message for the server, the least of twelve;
+and `bench`'s row for a key, medians of six rounds in turn:
+
+```
+                                      instructions                  ns/op
+                                 before    copy     this   before    copy    this
+one row                           3,102   3,101    3,092      292     293     294
+every row                        52,775  52,842   52,838   12,237  12,205  12,242
+one row, every row composed      28,366  28,297   28,339    4,262   4,268   4,272
+one row, a selection              5,840   5,841    5,832      438     437     438
+one row, scrolled back           30,601  30,626   30,599    4,158   4,166   4,151
+every row, in the mode           30,729  30,733   30,716    8,457   8,435   8,425
+
+                                 before    copy     this     this, chords nested
+a key in the client, ns             297       -       85      195
+a key to the screen, ms            0.88    0.88        -     0.88
+```
+
+- No frame does more than it did, and none allocates.
+- A key is looked up among the commands' only where one may be bound to it: behind the prefix, with
+  none set, or scrolled back, and among the chords where those count.

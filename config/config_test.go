@@ -1,12 +1,17 @@
 package config
 
 import (
+	"bytes"
+	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
+	"time"
+	"unicode"
 
 	"github.com/lixenwraith/color"
 	"github.com/lixenwraith/terminal"
@@ -34,7 +39,7 @@ func TestAKeyNotSetKeepsItsDefault(t *testing.T) {
 	}
 	root := filepath.VolumeName(t.TempDir()) + "/" // which a whole path starts with on Windows
 	empty := settings(t, "")
-	some := settings(t, "history = 5\nprogram_copy = false\nmaximized = true\ntext_size = 20\nzoom_modifier = \"\"\nkey_form = \"legacy\"\n"+
+	some := settings(t, "history = 5\nprogram_copy = false\nmaximized = true\ntext_size = 20\nzoom_modifier = \"\"\nkey_form = \"legacy\"\nnested_chords = true\n"+
 		"fallback_fonts = [\""+root+"a.otf\", \""+root+"b.ttc#2\"]\n\n"+
 		"[bindings]\nnext = \"alt_n\"\nprev = [\"alt_p\", \"b\"]\n\n[chords]\ncopy = \"\"\npaste = []\n\n[select]\nleave = [\"q\", \"i\"]\n\n"+
 		"[links]\nschemes = [\"gemini\"]\n\n[colors]\nforeground = \"#a9B1d6\"\n"+sixteen("#0a0B0c")+
@@ -49,7 +54,7 @@ func TestAKeyNotSetKeepsItsDefault(t *testing.T) {
 			cfg.Bindings[CommandPrev] = []Chord{{char, 'p', alt}, {char, 'b', 0}}
 			cfg.Select[CommandLeave] = []Chord{{char, 'q', 0}, {char, 'i', 0}}
 			cfg.ProgramCopy, cfg.Chords[CommandCopy], cfg.Chords[CommandPaste], cfg.Links.Schemes = false, nil, nil, []string{"gemini"}
-			cfg.Maximized, cfg.TextSize, cfg.ZoomModifier, cfg.KeyForm = true, 20, 0, KeysLegacy
+			cfg.Maximized, cfg.TextSize, cfg.ZoomModifier, cfg.KeyForm, cfg.NestedChords = true, 20, 0, KeysLegacy, true
 			cfg.Strip.Row, cfg.Strip.Top, cfg.Strip.Style = RowTabs, true, Style{Bg: color.RGB{R: 0x26, G: 0x26, B: 0x26}, Attrs: terminal.AttrFgDefault}
 			cfg.Strip.Left = []Piece{{Text: Text{{Name: NameHost}, {Before: ": "}}, Style: Plain}, {Text: Text{{Before: " PREFIX "}}, Style: Plain, Waits: true}}
 			cfg.Strip.Tab.Style.Attrs |= terminal.AttrBold // its text as it was
@@ -102,6 +107,86 @@ func TestANamedFileIsReadOrRefusedByItsWholePath(t *testing.T) {
 	for _, name := range []string{"none.toml", "."} { // a directory cannot be read either
 		if _, err := Load(name); err == nil || !strings.Contains(err.Error(), filepath.Join(dir, name)+":") {
 			t.Errorf("%s is refused with %v, want it named", name, err)
+		}
+	}
+}
+
+// Read again, the settings are those of the file they were read from, or where none was named of
+// the one there is by now, the defaults where it is gone; one named that is gone, or is no file any
+// more, is refused, and what no program writes to is not waited for
+func TestSettingsAreReadAgainWhereTheyWereRead(t *testing.T) {
+	for _, home := range []string{"XDG_CONFIG_HOME", "HOME", "AppData"} {
+		t.Setenv(home, t.TempDir())
+	}
+	write := func(path, text string) {
+		os.MkdirAll(filepath.Dir(path), 0o700)
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	again := func(what string, was Config, file string, history int) Config {
+		t.Helper()
+		cfg, err := was.Again()
+		if err != nil || cfg.File != file || cfg.History != history {
+			t.Errorf("%s: read again from %q with %d lines of history, %v; want %q and %d", what, cfg.File, cfg.History, err, file, history)
+		}
+		return cfg
+	}
+	cfg, err := Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(Path(), "history = 5\n")
+	cfg = again("a file come since", cfg, Path(), 5)
+	os.Remove(Path())
+	again("that gone", cfg, "", 10000)
+
+	named := settings(t, "history = 6\n")
+	if cfg, err = Load(named); err != nil {
+		t.Fatal(err)
+	}
+	write(named, "history = 7\n")
+	again("a file named", cfg, named, 7)
+	for what, how := range map[string]func() error{
+		"gone":        func() error { return nil },
+		"a directory": func() error { return os.Mkdir(named, 0o700) },
+		"a pipe":      func() error { return exec.Command("mkfifo", named).Run() },
+	} {
+		os.Remove(named)
+		if err := how(); err != nil {
+			t.Logf("%s: %v", what, err) // no mkfifo here
+			continue
+		}
+		if cfg, err := cfg.Again(); err == nil || !strings.Contains(err.Error(), named) {
+			t.Errorf("a file named and now %s is read again as %+v, %v", what, cfg, err)
+		}
+	}
+}
+
+// What is wrong in a file is told by its line, the first first: a value by its key's, or where a
+// default is refused for it by that; one of a list by its own; and what does not parse by the line
+// at fault, though the parser names another or none
+func TestARefusalNamesItsLines(t *testing.T) {
+	for text, want := range map[string]Refusal{
+		"[colors]\nforeground = \"red\"\n[bindings]\nlist = \"p\"\nkill = \"c\"\n": {{2, `colors.foreground: "red" is no color as "#rrggbb" is`},
+			{4, "bindings.list: p is prev's key"}, {5, "bindings.kill: c is new's key"}},
+		"history = 5 # so few\n\n[strip]\nleft = [\n  { text = \"[,]\" }, # {one\n\n  { time = \"%Q\" },\n]\n": {{7, `strip.left[1].time: "%Q" is no letter of a clock's`}},
+		"[[strip.right]]\ntext = \"a\"\n[[strip.right]]\nstyle = \"\"\ntxt = 1\n":                              {{5, `unknown key "strip.right.txt"`}},
+		"[strip]\nright = [{ text = \"\" },\n{ run = [\"a\"] }]\n":                                             {{3, "strip.right[1].every: a command has the seconds from one run to the next, from 1 to 86400"}},
+		"history = 5\n\nstrip.tab.txt = 1\nnwe = 1\n":                                                          {{3, `unknown key "strip.tab.txt"`}, {4, `unknown key "nwe"`}},
+		"[bindings]\n\nlist_choose = \"up\"\n":                                                                 {{3, "bindings.line_up: up is list_choose's key"}},
+		"history = 5\nprefix = \"c\"\n":                                                                        {{2, "bindings.new: c is the prefix, which pressed twice is sent to the program"}},
+		"[bindings]\nnew = [\"c\",\n  3]\n":                                                                    {{3, "bindings.new[1]: cannot convert int64 to string"}},
+		"strip = \"tabs\"\n":                                                                                   {{1, `strip: it is a table now, [strip], and in that row = "tabs"`}},
+		"shell = \"\"\n[bindings\nnew = \"c\"\n":                                                               {{2, "expected closing bracket for table"}},
+		"[bindings]\nnew = \"c\"\nnew = \"c\"\nnext = 1\n":                                                     {{3, `duplicate key "new"`}},
+		"\nprefix = ctrl_b\n":                                                                                  {{2, "unquoted value: strings need quotes"}},
+		"history = 1\r\n[history]\r\nx = 1\r\n":                                                                {{2, `key conflict: "history" is not a table`}},
+		"shell = \"\"\n# \xff\n\n":                                                                             {{2, "invalid UTF-8"}},
+	} {
+		_, err := defaults(false).read([]byte(text))
+		if got, ok := err.(Refusal); !ok || !slices.Equal(got, want) {
+			t.Errorf("%q is refused as\n%v\nwant\n%v", text, err, want)
 		}
 	}
 }
@@ -194,13 +279,60 @@ func TestAKeyIsOneCommandsInEachPlace(t *testing.T) {
 	}
 	cfg := Default()
 	enter := event(terminal.KeyEnter, 0, 0, 0, "", 0)
-	for at, want := range map[Place]Command{AfterPrefix: Commands, InWindow: Commands, OverList: CommandListChoose, OverText: CommandSearchTake} {
+	for at, want := range map[Place]Command{AfterPrefix: Commands, Alone: Commands, OverList: CommandListChoose, OverText: CommandSearchTake} {
 		if got, bound := cfg.Bindings.Command(enter, at); bound != (want < Commands) || bound && got != want {
 			t.Errorf("at %v enter runs %v, %v", at, got, bound)
 		}
 	}
 	if got, bound := cfg.Select.Command(enter, InMode); !bound || got != CommandCopy {
 		t.Errorf("in the mode enter runs %v, %v", got, bound)
+	}
+}
+
+// A program of the settings' is bound by its name as a command is, behind the prefix and alone but
+// not in the mode, runs in a tab where nothing is said of that, and has no command's name
+func TestAProgramIsBoundByItsName(t *testing.T) {
+	cfg, err := Load(settings(t, "[programs]\nshot = { run = [\"import\", \"/tmp/a b.png\"], place = \"background\" }\nlock = { run = [\"cmatrix\", \"-s\"] }\n"+
+		"\"a b\" = { run = [\"top\"], place = \"tab\" }\n[bindings]\nlock = \"x\"\n[chords]\nlock = [\"alt_x\", \"f5\"]\nshot = \"alt_s\"\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []Program{{"a b", []string{"top"}, true}, {"lock", []string{"cmatrix", "-s"}, true}, {"shot", []string{"import", "/tmp/a b.png"}, false}}; !reflect.DeepEqual(cfg.Programs, want) {
+		t.Errorf("the programs are %+v, want %+v", cfg.Programs, want)
+	}
+	for spelled, want := range map[string][2]string{"x": {"lock", ""}, "alt_x": {"", "lock"}, "f5": {"", "lock"}, "alt_s": {"", "shot"}, "f6": {}} {
+		k, _ := ParseChord(spelled)
+		ev := event(k.Key, k.Rune, 0, 0, "", k.Mods)
+		for i, keys := range []Keys{cfg.Bindings, cfg.Chords} {
+			got := ""
+			if c, bound := keys.Command(ev, [...]Place{AfterPrefix, Alone}[i]); bound {
+				got = cfg.Programs[c-Commands].Name
+			}
+			if got != want[i] {
+				t.Errorf("%s in %s runs %q, want %q", spelled, tables[i].name, got, want[i])
+			}
+		}
+	}
+	const lock = "[programs]\nlock = { run = [\"cmatrix\"] }\n"
+	for text, want := range map[string]string{
+		"[programs]\nnew = { run = [\"a\"] }\n[bindings]\nnew = \"x\"\n":                      "line 2: programs.new: it is a command's name",
+		"[programs]\nleave = { run = [\"a\"] }\n":                                             "line 2: programs.leave: it is a command's name",
+		"[programs]\nlock = {}\n":                                                             "line 2: programs.lock.run: it names no program",
+		"[programs]\n\"a b\" = { run = [\"\"] }\n":                                            "line 2: programs.\"a b\".run: it names no program",
+		"[programs]\nlock = { run = [\"a\"], place = \"window\" }\n":                          "line 2: programs.lock.place: \"window\" is not tab or background",
+		"[programs]\nlock = { run = [\"a\"], place = \"\" }\n":                                "line 2: programs.lock.place: \"\" is not tab or background",
+		"[programs]\nlock = { run = [\"a\"], key = \"x\" }\n":                                 "line 2: unknown key \"programs.lock.key\"",
+		"[programs.lock]\nrun = \"cmatrix\"\n":                                                "line 2: programs.lock.run: ",
+		"[bindings]\nlock = \"x\"\n":                                                          "line 2: unknown key \"bindings.lock\"",
+		lock + "[select]\nlock = \"x\"\n":                                                     "line 4: unknown key \"select.lock\"",
+		lock + "[bindings]\nlock = \"c\"\n":                                                   "line 4: bindings.lock: c is new's key",
+		lock + "[chords]\nlock = \"ctrl_tab\"\n":                                              "line 4: chords.lock: ctrl_tab is next's key",
+		lock + "[chords]\nlock = \"x\"\n":                                                     "line 4: chords.lock: x types",
+		lock + "top_ = { run = [\"a\"] }\n[bindings]\ntop_ = \"x\"\nlock = [\"f1\", \"x\"]\n": "line 5: bindings.top_: x is lock's key",
+	} {
+		if _, err := Load(settings(t, text)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: %v, want it refused as %q", text, err, want)
+		}
 	}
 }
 
@@ -216,9 +348,9 @@ const alone = "new = \"alt_c\"\nnext = \"alt_n\"\nprev = \"alt_p\"\ndetach = \"a
 // the screen there alone
 func TestAChordFillsTheScreenOnWindowsAlone(t *testing.T) {
 	for windows, want := range map[bool][]Chord{true: {{Key: terminal.KeyF11}, {Key: terminal.KeyEnter, Mods: alt}}, false: nil} {
-		cfg, err := defaults(windows).config()
-		if got := cfg.Chords[CommandFullscreen]; err != nil || !slices.Equal(got, want) {
-			t.Errorf("on Windows %v: %v, and full screen by %q, want %q", windows, err, got, want)
+		cfg, faults := defaults(windows).config()
+		if got := cfg.Chords[CommandFullscreen]; len(faults) > 0 || !slices.Equal(got, want) {
+			t.Errorf("on Windows %v: %v, and full screen by %q, want %q", windows, faults, got, want)
 		}
 	}
 }
@@ -242,7 +374,7 @@ func TestEachKeyOfAListRunsItsCommand(t *testing.T) {
 	} {
 		at := AfterPrefix
 		if c.keys == &cfg.Chords {
-			at = InWindow
+			at = Alone
 		}
 		if got, bound := c.keys.Command(c.ev, at); bound != (c.want < Commands) || bound && got != c.want {
 			t.Errorf("%+v runs %v, %v; want command %d of %d", c.ev, got, bound, c.want, Commands)
@@ -255,9 +387,11 @@ func TestEachKeyOfAListRunsItsCommand(t *testing.T) {
 // alone or over a search's text types, the lists, the colors and the strip written as they are
 // spelled read back the same, and the numbers are within their bounds
 func FuzzAnySettingsAreTakenOrRefused(f *testing.F) {
-	for _, text := range []string{"", "prefix = \"\"\n[bindings]\n" + alone, "text_size = 12\nhistory = 0\nzoom_modifier = \"\"\n",
+	for _, text := range []string{"", "prefix = \"\"\n[bindings]\n" + alone, "text_size = 12\nhistory = 0\nzoom_modifier = \"\"\nnested_chords = true\n",
 		"[bindings]\nnew = [\"c\", \"ctrl_c\", \"\"]\nkill = []\n[chords]\nzoom_in = \"ctrl_+\"\nfullscreen = [\"f11\", \"alt_enter\"]\n", "fallback_fonts = [\"/a.ttc#2\", \"/b\"]\n",
-		"[select]\nleave = [\"q\", \"ctrl_b\"]\npage_up = []\nword_end = \"\"\n[bindings]\nsearch_take = \"enter\"\nlist_choose = [\"enter\", \"x\"]\n", "prefix = \"f12\"\n[links]\nopener = [\"a\", \"b\"]\nschemes = []\n",
+		"[bindings]\nreload = \"r\"\nkill = \"c\"\n[chords]\nreload = [\"f5\", \"ctrl_shift_r\"]\n", "a.b = 1\n[[strip.left]]\n[a\n",
+		"[programs]\nlock = { run = [\"cmatrix\", \"-s\"] }\n\"a b\" = { run = [\"b\"], place = \"background\" }\n[bindings]\nlock = \"x\"\n[chords]\n\"a b\" = [\"alt_x\", \"f5\"]\nlock = \"\"\n",
+		"[programs]\nnew = { run = [] }\n[select]\nnew = \"x\"\n", "[select]\nleave = [\"q\", \"ctrl_b\"]\npage_up = []\nword_end = \"\"\n[bindings]\nsearch_take = \"enter\"\nlist_choose = [\"enter\", \"x\"]\n", "prefix = \"f12\"\n[links]\nopener = [\"a\", \"b\"]\nschemes = []\n",
 		"maximized = true\n[colors]\nforeground = \"#c0CAf5\"\nbackground = \"#1a1b26\"\n" + sixteen("#f7768e"), "[colors]\npalette = [\"#000000\", \"#fff\"]\n",
 		"[strip]\nrow = \"tabs\"\nat = \"top\"\nalign = \"center\"\nstyle = \"on #262626\"\nleft = [{ text = \" {group}\", style = \"bold #87d787\" }, { text = \"{{{ host}: }}\" }, { text = \" PREFIX \", style = \"#000000 on #87d787\", when = \"prefix\" }]\n" +
 			"tab = { text = \" {number}:{name}{ marks} \", style = \"#87d7d7\" }\nshown = { text = \"[{number}{(title)}]\" }\nbell = { style = \"bold\" }\nunseen = { style = \"bold #ff8787\" }\n",
@@ -268,6 +402,10 @@ func FuzzAnySettingsAreTakenOrRefused(f *testing.F) {
 	f.Fuzz(func(t *testing.T, data []byte) {
 		cfg, err := defaults(false).read(data)
 		if err != nil {
+			why, ok := err.(Refusal)
+			if last := 1 + bytes.Count(data, []byte("\n")); !ok || len(why) == 0 || slices.ContainsFunc(why, func(f Fault) bool { return f.Line < 0 || f.Line > last || f.Why == "" }) {
+				t.Fatalf("refused, of %d lines, as %#v", last, err)
+			}
 			return
 		}
 		if cfg.TextSize < 12 || cfg.TextSize > 96 || cfg.History < 0 || cfg.History > MaxHistory || len(cfg.Links.Opener) == 0 {
@@ -278,35 +416,53 @@ func FuzzAnySettingsAreTakenOrRefused(f *testing.F) {
 		}
 		f := defaults(false)
 		f.Prefix = cfg.Prefix.String()
+		if !slices.IsSortedFunc(cfg.Programs, func(a, b Program) int { return strings.Compare(a.Name, b.Name) }) {
+			t.Fatalf("the programs are %+v", cfg.Programs)
+		}
+		for _, p := range cfg.Programs {
+			for c := range Commands {
+				if len(p.Run) == 0 || p.Run[0] == "" || p.Name == c.String() {
+					t.Fatalf("%+v is taken as a program", p)
+				}
+			}
+			spelled := f.Programs[p.Name]
+			spelled.Run, spelled.Place = p.Run, &programPlaces[map[bool]int{true: 0, false: 1}[p.Tab]]
+			f.Programs = maps.Collect(maps.All(f.Programs))
+			f.Programs[p.Name] = spelled
+		}
 		var owner [InMode + 1]map[Chord]Command
 		for i, keys := range cfg.keys() {
-			for c := range Commands {
-				if commands[c].at&tables[i].at == 0 {
-					if len(keys[c]) > 0 {
-						t.Fatalf("%v has the keys %v in %s", c, keys[c], tables[i].name)
+			if len(*keys) != int(Commands)+len(cfg.Programs) {
+				t.Fatalf("%s has the keys of %d commands, of %d and %d programs", tables[i].name, len(*keys), Commands, len(cfg.Programs))
+			}
+			for n, bound := range *keys {
+				c := Command(n)
+				if c.at()&tables[i].at == 0 {
+					if len(bound) > 0 {
+						t.Fatalf("%s has the keys %v in %s", cfg.name(c), bound, tables[i].name)
 					}
 					continue
 				}
 				spelled := []string{}
-				for _, k := range keys[c] {
+				for _, k := range bound {
 					spelled = append(spelled, k.String())
 					for _, p := range places {
-						if commands[c].at&tables[i].at&p == 0 {
+						if c.at()&tables[i].at&p == 0 {
 							continue
 						}
 						if p == AfterPrefix && cfg.Prefix == (Chord{}) {
-							p = InWindow // both are pressed alone
+							p = Alone // both are pressed alone
 						}
 						if owner[p] == nil {
 							owner[p] = make(map[Chord]Command)
 						}
-						if was, taken := owner[p][k]; k == (Chord{}) || k == cfg.Prefix && p != InMode || taken && was != c || p&(InWindow|OverText) != 0 && k.Types() {
-							t.Fatalf("%v is taken as %v's key at %v, the prefix %v", k, c, p, cfg.Prefix)
+						if was, taken := owner[p][k]; k == (Chord{}) || k == cfg.Prefix && p != InMode || taken && was != c || p&(Alone|OverText) != 0 && k.Types() {
+							t.Fatalf("%v is taken as %s's key at %v, the prefix %v", k, cfg.name(c), p, cfg.Prefix)
 						}
 						owner[p][k] = c
 					}
 				}
-				(*f.keys()[i])[c.String()] = spelled
+				(*f.keys()[i])[cfg.name(c)] = spelled
 			}
 		}
 		f.Colors.Foreground, f.Colors.Background = cfg.Colors.Foreground.Hex(), cfg.Colors.Background.Hex()
@@ -321,7 +477,7 @@ func FuzzAnySettingsAreTakenOrRefused(f *testing.F) {
 			t.Fatal(err)
 		}
 		if back, err := defaults(false).read(text); err != nil || back.Prefix != cfg.Prefix || back.Colors != cfg.Colors || !reflect.DeepEqual(back.Strip, cfg.Strip) ||
-			!reflect.DeepEqual(back.Bindings, cfg.Bindings) || !reflect.DeepEqual(back.Chords, cfg.Chords) || !reflect.DeepEqual(back.Select, cfg.Select) {
+			!reflect.DeepEqual(back.Bindings, cfg.Bindings) || !reflect.DeepEqual(back.Chords, cfg.Chords) || !reflect.DeepEqual(back.Select, cfg.Select) || !reflect.DeepEqual(back.Programs, cfg.Programs) {
 			t.Fatalf("written as\n%s\nthe keys read back as %v, %v, %v, the strip as %+v, %v", text, back.Prefix, back.Bindings, back.Chords, back.Strip, err)
 		}
 	})
@@ -388,6 +544,123 @@ func TestAChordIsTheKeyATerminalReports(t *testing.T) {
 			if c.Is(ev) {
 				t.Errorf("%s is pressed by %+v", spelled, ev)
 			}
+		}
+	}
+}
+
+// sent is a terminal that sends its keys as the bytes a test gives it, and has no key protocol
+type sent struct {
+	keys chan []byte
+	wake chan struct{}
+}
+
+func (s *sent) Init() error                     { return nil }
+func (s *sent) Fini()                           {}
+func (s *sent) Size() (int, int)                { return 80, 24 }
+func (s *sent) Write([]byte) error              { return nil }
+func (s *sent) SetResizeHandler(func(int, int)) {}
+func (s *sent) Wake()                           { s.wake <- struct{}{} }
+
+func (s *sent) Read(time.Duration) ([]byte, error) {
+	select {
+	case p := <-s.keys:
+		return p, nil
+	case <-s.wake:
+		return nil, nil
+	}
+}
+
+// Each key of a US keyboard, whatever is held with it, arrives from a terminal that sends bytes as
+// a chord it presses in full, or as another, by terminal's own encoder and parser as InBytes has
+// it: as xterm 390, tmux 3.4 in it, kitty 0.32 and Alacritty 0.13 sent 568 of them in the forms
+// they are read in here. An Escape alone is left out, which is one by the time that passes behind it.
+func TestAChordArrivesInBytesAsItIsSaidTo(t *testing.T) {
+	keys := []terminal.Event{event(char, ' ', 0, 0, "", 0)}
+	for r := 'a'; r <= 'z'; r++ {
+		keys = append(keys, event(char, r, unicode.ToUpper(r), 0, "", 0))
+	}
+	for i := 0; i < len(shifts); i += 2 {
+		keys = append(keys, event(char, rune(shifts[i]), rune(shifts[i+1]), 0, "", 0))
+	}
+	for k := terminal.KeyEscape; k <= terminal.KeyISOLevel5Shift; k++ {
+		if !terminal.LoneKey(k) && k != terminal.KeyBacktab && (k <= terminal.KeyF12 || k > terminal.KeyCtrlUnderscore) {
+			keys = append(keys, event(k, 0, 0, 0, "", 0))
+		}
+	}
+	end := terminal.Event{Type: terminal.EventKey, Key: terminal.KeyF12}
+	for form := range keyForms {
+		s := &sent{make(chan []byte), make(chan struct{}, 8)}
+		term := terminal.NewWithBackend(s, terminal.ColorModeTrueColor)
+		if err := term.Init(); err != nil {
+			t.Fatal(err)
+		}
+		defer term.Fini()
+		if KeyForm(form) == KeysFull {
+			term.SetKeyReport(terminal.KeyReportFull, terminal.KeySourceProtocol)
+			if ev := term.PollEvent(); ev.Type != terminal.EventKeyReport || ev.Source != 0 {
+				t.Fatalf("asked for keys in full, a terminal of bytes answers %+v", ev)
+			}
+		}
+		arrive := 0
+		for _, ev := range keys {
+			for held := range terminal.ModSuper << 1 {
+				if ev.Modifiers = held; ev.Key == terminal.KeyEscape && held&alt == 0 || ev.Key == terminal.KeyF12 && held&^terminal.ModSuper == 0 {
+					continue
+				}
+				full := ev
+				if held&shift == 0 {
+					full.Shifted = 0
+				}
+				s.keys <- terminal.AppendKey(terminal.AppendKey(terminal.AppendKey(nil, full, terminal.KeyModes{}), event(char, 'z', 0, 0, "z", 0), terminal.KeyModes{}), end, terminal.KeyModes{})
+				var came []Chord // but the z, which is lost with a sequence
+				for got := term.PollEvent(); got.Key != terminal.KeyF12 || got.Modifiers != 0; got = term.PollEvent() {
+					p := presses(got)
+					came = append(came, p[:]...)
+				}
+				for _, c := range presses(full) {
+					as, itself := c.InBytes(KeyForm(form)), slices.Contains(came, c)
+					other, isNamed := strings.CutPrefix(as, "comes as ")
+					named, err := ParseChord(other)
+					if c == (Chord{}) || c == (Chord{char, 'z', 0}) {
+						continue
+					}
+					if (as == "") != itself || isNamed && err == nil && !slices.Contains(came, named) {
+						t.Errorf("%s in the %s form is said to be %q, and came as %v", c, keyForms[form], as, came)
+					}
+					if itself {
+						arrive++
+					}
+				}
+			}
+		}
+		if arrive < 250 {
+			t.Errorf("in the %s form %d chords arrive", keyForms[form], arrive)
+		}
+	}
+	for spelled, want := range map[string]string{"alt_left": "", "alt_x": "", "alt_1": "", "alt_!": "", "ctrl_alt_x": "", "alt_shift_n": "", "alt_shift_1": "comes as what Shift types, as alt_!,",
+		"alt_shift_é": "", "alt_shift_و": "comes as what Shift types", "ctrl_tab": "comes as tab", "ctrl_shift_t": "comes as ctrl_t", "ctrl_alt_i": "comes as alt_tab", "ctrl_1": "comes as another key",
+		"ctrl_-": "comes as another key", "ctrl_и": "comes as another key", "alt_[": "does not come", "alt_O": "does not come", "super_a": "does not come", "f13": "does not come"} {
+		if c, err := ParseChord(spelled); err != nil || c.InBytes(KeysFull) != want {
+			t.Errorf("%s is said to be %q, want %q", spelled, c.InBytes(KeysFull), want)
+		}
+	}
+}
+
+// The strip names the first command, or program, that the file binds to keys none of which arrives
+// from a terminal of bytes, and none that it leaves as it is by default
+func TestACommandWhoseChordsDoNotArriveIsNamed(t *testing.T) {
+	for text, want := range map[string]string{
+		"":                                "",
+		"[chords]\nnext = \"ctrl_tab\"\n": "chords.next: ctrl_tab comes as tab in this terminal", // though that is its default
+		"[chords]\nnext = [\"ctrl_tab\", \"alt_right\"]\nnew = \"\"\nkill = \"alt_!\"\n":                                        "",
+		"[chords]\nprev = \"ctrl_shift_n\"\nnext = [\"ctrl_1\", \"ctrl_shift_n\"]\nprev = \"f1\"\n":                             "refused",
+		"[chords]\nprev = \"ctrl_shift_n\"\nnext = [\"ctrl_shift_x\", \"ctrl_1\"]\n":                                            "chords.next: ctrl_shift_x comes as ctrl_x in this terminal",
+		"[programs]\n\"a b\" = { run = [\"a\"] }\n[chords]\n\"a b\" = \"alt_shift_1\"\n":                                        "chords.\"a b\": alt_shift_1 comes as what Shift types, as alt_!, in this terminal",
+		"[bindings]\nnew = \"ctrl_shift_c\"\n[programs]\nlock = { run = [\"a\"] }\n[chords]\nlock = \"super_l\"\ncopy = \"\"\n": "chords.lock: super_l does not come in this terminal",
+	} {
+		cfg, err := Load(settings(t, text))
+		if (err != nil) != (want == "refused") || err == nil && cfg.Unsent != want {
+			t.Errorf("%q: %v, and the strip is to say %q, want %q", text, err, cfg.Unsent, want)
 		}
 	}
 }

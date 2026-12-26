@@ -12,7 +12,10 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/lixenwraith/alterm/config"
 	"github.com/lixenwraith/alterm/view"
+	"github.com/lixenwraith/alterm/wire"
+	"github.com/lixenwraith/toml"
 )
 
 // The bounds of a run of a command of the strip's: how long it may go on, the bytes of its first
@@ -136,6 +139,81 @@ func (r *run) isEnded() bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.ended
+}
+
+// ofProgram leads what the strip says of one of the settings' programs, by its name there
+func ofProgram(name string) string { return toml.Key{"programs", name, "run"}.String() + ": " }
+
+// launch runs one of the settings' programs over s: with no terminal, as often as its key is
+// pressed, or in a tab, of which it has one: that is shown over s where it is there, and waited
+// for where it is on its way
+func (c *client) launch(s *session, p *config.Program) {
+	switch i := slices.IndexFunc(c.sessions, func(s *session) bool { return s.program == p.Name }); {
+	case !p.Tab:
+		c.spawn(p.Run, ofProgram(p.Name))
+	case i >= 0 && i != c.current:
+		c.lift(c.sessions[i])
+		c.sessions[i].over = s.id
+		c.show(i)
+	case i < 0 && !slices.ContainsFunc(c.joins, func(j join) bool { return j.program == p.Name }):
+		c.attach(0, p.Run)
+		j := &c.joins[len(c.joins)-1]
+		j.program, j.over = p.Name, s.id
+	}
+}
+
+// lift has the tabs opened over s be over what that was opened over
+func (c *client) lift(s *session) {
+	for _, t := range c.sessions {
+		if t.over == s.id {
+			t.over = s.over
+		}
+	}
+}
+
+// spawn runs a program in a session of its own with no terminal, and has the strip say why it
+// failed, behind what leads that
+func (c *client) spawn(argv []string, leads string) {
+	cmd := exec.Command(argv[0], argv[1:]...)
+	cmd.SysProcAttr = detached()
+	go func() {
+		if err := cmd.Run(); err != nil {
+			select {
+			case c.failed <- errors.New(leads + err.Error()):
+			default: // one is on its way to the strip
+			}
+		}
+	}()
+}
+
+// endPrograms ends, as the client does, the programs that have a tab, and those whose tab is on
+// its way: only the answer says which session one is, which the server would keep for good
+func (c *client) endPrograms(msgs <-chan wire.Message, handled chan<- struct{}) {
+	for _, s := range c.sessions {
+		if s.program != "" {
+			c.put(&wire.Kill{Session: s.id})
+		}
+	}
+	for late := time.After(answerWait); slices.ContainsFunc(c.joins, func(j join) bool { return j.program != "" }); {
+		select {
+		case m, ok := <-msgs:
+			switch m := m.(type) {
+			case *wire.Attached:
+				if c.joined().program != "" {
+					c.put(&wire.Kill{Session: m.Session})
+				}
+			case *wire.Error:
+				c.joined()
+			}
+			if !ok {
+				return
+			}
+			handled <- struct{}{}
+		case <-late:
+			return
+		}
+	}
+	c.write()
 }
 
 // timed are the strip's pieces that go by the clock, its commands and its clocks

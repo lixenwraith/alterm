@@ -109,11 +109,12 @@ A client draws in one of two places and is the same program in both:
   copy command alone, `paste_primary` pastes the clipboard, and the middle button
   nothing.
 - The commands follow a prefix key in both. A window also binds them to the
-  chords other terminals have, which nested the outer terminal keeps; with
-  `prefix` set empty the commands' keys are pressed alone, in both.
+  chords other terminals have, which count nested with `nested_chords = true` alone, as
+  the outer terminal may keep them; with `prefix` set empty the commands' keys are
+  pressed alone, in both.
 - Nested, the outer terminal is asked for its keys in full for as long as the
   client runs (the kitty keyboard protocol). One without it folds chords into
-  a byte: `ctrl_i` is `tab`, `ctrl_shift_c` is `ctrl_c`.
+  a byte: `ctrl_i` is `tab`, `ctrl_shift_c` is `ctrl_c` ([below](#chords-in-a-terminal)).
 - `key_form = "legacy"` asks it for nothing, for a terminal that has the protocol and
   not a key's place in the US layout: in Alacritty, 0.17 the newest tried, a layout that
   is not Latin has no `ctrl_b` in full, and in the legacy form Ctrl+и is its byte. The
@@ -150,7 +151,8 @@ the sessions it left go on, and `alterm` shows them again from any terminal. A p
 a foreground and a background a program sets (OSC 4, 10 and 11) color its own
 session alone. The commands, after the prefix, `ctrl_b`:
 
-- `c` a new session, `n` the next and `p` the one before
+- `c` a new session, `n` the next and `p` the one before; and `tab_1` to `tab_10` the tab at that
+  place on the strip, by the keys the settings give them, for they have none else
 - `d` detach: the session shown goes on, its tab goes
 - `&` kill: the session shown ends
 - `s` the server's sessions, to show one: over them, with no prefix, `up` and
@@ -164,6 +166,10 @@ session alone. The commands, after the prefix, `ctrl_b`:
   back and forth ([below](#a-selection-by-keys-and-a-search))
 - `=` and `-` the window's text a size larger and smaller, `0` the size it opened
   at, and `f` full screen and back
+- `reload` the settings read again ([below](#settings-read-again)), by the key they give it: it
+  has none else
+- a program of your own, over what is shown or with no terminal, by the key the settings give it
+  ([below](#programs-that-keys-run))
 - the prefix again sends it to the program; any other key drops it
 
 The server goes on as the alterm it was started as, whatever is installed since, until
@@ -187,7 +193,7 @@ for as long as it has something to say: the prefix pressed, a message, a text ty
 view scrolled back or the mode's cursor stands, a link's URI. A program is told its new size as
 a second tab comes and as it goes, and of nothing that the strip says.
 
-In the window these chords need no prefix:
+In the window, and nested with `nested_chords = true`, these chords need no prefix:
 
 - `ctrl_shift_t` a new session, `ctrl_tab` the next, `ctrl_shift_tab` the one
   before, `ctrl_shift_w` detach
@@ -299,8 +305,8 @@ reports it. Alacritty reports none, so there:
 One file, `alterm/alterm.toml` in the user's configuration directory
 (`~/.config` on Linux and FreeBSD, `%AppData%` on Windows); `-config` reads
 another, named from the directory alterm is started in. A key it does not set keeps its
-default, and a key alterm has no setting for is refused by name. Every key, at its
-default:
+default, and one alterm has no setting for, or a value it cannot use, is refused by name
+and by its line. Every key, at its default:
 
 ```toml
 frontend = "auto"    # auto, window or nested
@@ -311,6 +317,7 @@ pointer = "terminal" # nested, the pointer's taker: the terminal, or alterm
 pointer_modifier = "shift" # held, takes the pointer from a program: ctrl, alt or shift
 zoom_modifier = "ctrl" # held in the window, the wheel zooms: ctrl, alt or shift; empty, never
 key_form = "full"    # nested, how the terminal is asked for keys: full, or legacy, as bytes
+nested_chords = false # nested, whether [chords] count too; false, in the window alone
 shell = ""           # the program a new session runs; empty, the user's shell
 history = 10000      # the lines of history a session keeps, up to 1000000
 program_copy = true  # whether a program may set the clipboard and the primary selection
@@ -320,6 +327,7 @@ prefix = "ctrl_b"    # the key that leads a command; empty, the bindings alone
 new = "c"
 next = "n"
 prev = "p"
+tab_1 = ""           # the first tab on the strip, and so tab_2 to tab_10; past the last, nothing
 detach = "d"
 kill = "&"
 list = "s"
@@ -344,11 +352,14 @@ zoom_in = "="
 zoom_out = "-"
 zoom_reset = "0"
 fullscreen = "f"
+reload = ""          # reads this file again
 
-[chords]             # each command's key alone, in the window, or a list; empty, none
+[chords]             # each command's key alone, in the window and with nested_chords nested, or a
+                     # list; empty, none
 new = "ctrl_shift_t"
 next = "ctrl_tab"
 prev = "ctrl_shift_tab"
+tab_1 = ""           # to tab_10
 detach = "ctrl_shift_w"
 kill = ""
 list = ""
@@ -373,6 +384,7 @@ zoom_in = ["ctrl_=", "ctrl_+"]
 zoom_out = "ctrl_-"
 zoom_reset = "ctrl_0"
 fullscreen = ""
+reload = ""
 
 [select]             # each command's key in the mode that selects, or a list; empty, none
 left = ["h", "left"]
@@ -403,6 +415,9 @@ search_back = "?"
 search_forth = "/"
 search_next = ["n", "f3"]
 search_prev = ["N", "shift_f3"]
+
+[programs]           # programs of your own, each by a name that [bindings] and [chords] then bind
+                     # as a command's: name = { run = ["a program", "its argument"], place = "tab" }
 
 [strip]              # the strip of tabs, and pieces of text beside them
 row = "always"       # its row: always, or tabs, while there are two or more
@@ -443,7 +458,8 @@ has by default. A key is one command's in each place it is pressed, and refused 
 name it for the same:
 
 - after the prefix, or alone where none is set: `[bindings]`
-- alone in the window: `[chords]`, and `[bindings]` where no prefix is set
+- alone, in the window and nested: `[chords]` where they count, and `[bindings]` where no
+  prefix is set
 - over the list of sessions: `line_up`, `line_down`, `list`, `list_choose` and `list_leave`
   of either
 - over a search's text: `search_take`, `search_leave` and `search_erase` of either
@@ -503,6 +519,87 @@ A key pressed alone, a chord or any binding with no prefix, must not be a
 character a program would read as text, and is the client's alone: `shift_page_up`
 scrolls and leaves `page_up` to the program. Over the list and in the mode that selects
 by keys any key may be bound, and over a search's text none that types.
+
+### Chords in a terminal
+
+With `nested_chords = true` the keys of `[chords]` count nested too, in any terminal and over
+SSH, those they have by default among them, and the program shown is sent none of them. The outer
+terminal keeps some for itself, and which of the rest it can tell apart goes by how it sends them:
+
+- In full, by the kitty keyboard protocol, which kitty and Alacritty have, asked for with
+  `key_form = "full"`: every one.
+- As bytes, with `key_form = "legacy"` in every terminal, and with `"full"` in one that lacks the
+  protocol, as tmux and xterm do:
+  - the arrows, `home`, `end`, the paging keys, `insert`, `delete` and `f1` to `f12`, with any of
+    Ctrl, Alt and Shift: `alt_left`; but from kitty no `f3` with one of them
+  - Alt with a letter, a digit, a mark or `space`, but `alt_[`, and with Shift and a letter, but
+    `alt_shift_o`: `alt_x`, `alt_1`, `alt_shift_n`
+  - Ctrl, or Ctrl and Alt, with a letter but `h`, `i`, `j` and `m`, or with `space`, `\`, `]`, `^`
+    and `_`: `ctrl_alt_x`
+  - `shift_tab`, and Alt with `tab`, `enter`, `backspace` or `escape`
+
+As bytes any other comes as another key, or not at all. Alt, Shift and a digit come as what they
+type, so the settings write `alt_!` for Alt+Shift+1, which counts in full and in the window as
+well. `ctrl_shift_t` comes as `ctrl_t`, `ctrl_tab` as `tab` and `ctrl_alt_i` as `alt_tab`; `alt_[`
+and `alt_shift_o` are lost, and Super is left out of any chord.
+
+Where the file binds a command in `[chords]` to keys none of which comes, the strip says so, once
+and until a key: `chords.next: ctrl_tab comes as tab in this terminal`. It is not refused, as the
+file is the window's too, and a list has a key for each: `next = ["ctrl_tab", "alt_right"]`. xterm
+sends Alt with a letter as that only where its `metaSendsEscape` is on; and Escape is Alt with a
+letter that comes at once behind it.
+
+### Programs that keys run
+
+```toml
+[programs]
+lock = { run = ["cmatrix", "-s"] }
+shot = { run = ["import", "/tmp/shot.png"], place = "background" }
+
+[bindings]
+lock = "x"
+
+[chords]
+shot = "alt_s"
+```
+
+- A program has a name of yours, by which `[bindings]` and `[chords]` give it a key or a list of
+  them, as they do a command. A name that is a command's is refused.
+- `run` is the program and its arguments, as a list. It has no shell but one it names, and starts
+  in the directory alterm was started in.
+- `place = "tab"`, which it is where nothing is said, shows it in a tab of its own. As the program
+  ends the tab goes, and the one its key was pressed over comes back. The program goes with its
+  tab as well: by `kill`, by `detach`, which leaves any other session running, and as alterm ends.
+  Only an alterm killed outright, or by a crash, leaves it, a session like any other.
+- It has one tab at most: its key shows that where it is there, and does nothing over it.
+- `place = "background"` runs it with no terminal, as a link's opener is run, and what it prints
+  goes nowhere. Each press runs it once more, though the last run goes on, and none ends with
+  alterm.
+- The strip says why one does not start, or in the background ends with an error, until a key:
+  `programs.shot.run: exit status 1`.
+
+So `x` after the prefix has cmatrix over the screen until any key is pressed.
+
+### Settings read again
+
+`reload = "r"` in `[bindings]` has `r` after the prefix read the file again, and the client be as
+that has it by now: that client alone, and at once, but for these:
+
+- `frontend`, `maximized` and `fallback_fonts` wait for alterm's next start, and `shell` and
+  `history` for the server's, which `alterm replace` is too. The strip names those the file has
+  otherwise than what runs.
+- The window's pixels past its last whole cell keep their color until alterm's next start,
+  where the rest of it takes a new `background` at once.
+- A `text_size` that is another is the text's at once; while it is the same a zoom stays.
+
+A file that is refused changes nothing. The strip says what came of it until a key, and of a file
+with more than one thing wrong the first:
+
+```
+settings read
+settings read; at alterm's next start: fallback_fonts; at the server's: history
+settings refused, line 41: bindings.kill: c is new's key
+```
 
 ### The strip
 

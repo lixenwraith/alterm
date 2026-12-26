@@ -296,6 +296,11 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   (`retryAfter`) as the terminal had yet to answer: medians of one binary part by that, so
   builds are compared by the starts that had it at once.
 
+- toml's parser says the line after for what ends with its line (a key set twice, a bracket left
+  open) and none for a key it takes for no key: `config.unparsed` asks it of the file's first lines.
+- That two clients are alike is read from what their terminals and servers were told, key by key
+  (`played`, `like`): each line taken out of `client.use` shows there within a few seeds.
+
 ## Keys by hand
 
 - A real terminal's state is read from inside it: `CSI ? u` for its key flags,
@@ -314,6 +319,13 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   last client leaves, `setxkbmap` itself, unless run with `-noreset`, and Alacritty
   reads no key until a window manager gives it the focus: openbox.
 - `xdotool type` presses no Return for a line's end: `xdotool key Return`.
+- What a terminal makes of a chord is read by pressing it for a program that writes each event down,
+  and behind it `z`, F5 and two letters that number it: a chord that begins a sequence takes the `z`
+  along, and one that the terminal keeps for itself, as Alacritty's vi mode, shifts no other's line.
+  Openbox is given a file with no keys of its own, kitty `clear_all_shortcuts=yes` and xterm
+  `metaSendsEscape: true`; the X server keeps Ctrl+Alt+F1 to F12 whatever runs.
+- Keys pressed in xterm for alterm in tmux are tmux's first, whose prefix is `ctrl_b` as well: `set
+  -g prefix None`. `send-keys` goes past it.
 - What shows for 100 ms, as a `flash` does, is caught by reading one pixel each half
   millisecond (`XGetImage`) and keeping the frame it first changed in.
 - Alacritty keeps Ctrl+Shift+Space for a mode of its own, so nested in it a chord bound to
@@ -390,6 +402,8 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   `alterm new` on a `pty.PTY` whose far end is a `vt` core that answers, late where a
   link is meant: 12 ms a run, and faults of order showed there at 1 run in 100.
 
+- `TestClosingTheTerminalHangsItsProgramUp` of `pty` fails now and then beside other packages'
+  tests: the shell's `read` ends with its terminal ahead of the trap the hang-up is to run.
 - A session with a fake program and no socket (`alone`) runs in a `testing/synctest` bubble: what
   a server does in an hour of rest is seen at once, to the millisecond.
 - What is sent while a lock is held that another client's keys take holds that client up for as

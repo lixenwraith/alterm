@@ -2064,7 +2064,7 @@ func (d *driven) settle(r *rand.Rand) {
 	}
 }
 
-// tabbed is a client of a window with strip = "tabs", and the server's part played for the
+// tabbed is a client of a window, and the server's part played for the
 // sessions it opens: each message is answered as it is taken, late or never where a test says
 type tabbed struct {
 	t     *testing.T
@@ -2078,10 +2078,16 @@ type tabbed struct {
 	last  uint32            // the newest session's number
 }
 
-// size is a session's screen with so many tabs: every row, but one for the strip over two or
-// more, though it be the only one
+// rowed is whether the strip has a row of its own with so many tabs: with two or more, or always
+func (b *tabbed) rowed(tabs int) bool { return tabs > 1 || b.c.cfg.Strip.Row == config.RowAlways }
+
+// size is a session's screen with so many tabs: every row, but the strip's own, though it be the
+// only one
 func (b *tabbed) size(tabs int) [2]int {
-	return [2]int{b.d.w, max(b.d.h-min(max(tabs-1, 0), 1), 1)}
+	if b.rowed(tabs) {
+		return [2]int{b.d.w, max(b.d.h-1, 1)}
+	}
+	return [2]int{b.d.w, b.d.h}
 }
 
 // strips is the frame's row that the strip has, or is over
@@ -2181,10 +2187,11 @@ func (b *tabbed) answer(refused bool) {
 	b.update(b.last)
 }
 
-// With strip = "tabs" a session is told every row while it is the one tab, one row less while
+// With row = "tabs" a session is told every row while it is the one tab, one row less while
 // there are more, as they go from one to two and back or the window resizes, and for nothing
 // that alterm says. That is over the last row, or with the strip at the top the first, for as
-// long as it is said, and every row else is the session's.
+// long as it is said, and every row else is the session's; and so too as the settings read again,
+// whatever is shown, give the strip a row of its own or none, at the other end or the same.
 func TestTheStripHasARowForTwoTabsAndIsOverOnesLastAsItSays(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) { // no time passes, so no frame is drawn without the rows it waits for
 		counts := map[string]int{}
@@ -2194,6 +2201,7 @@ func TestTheStripHasARowForTwoTabsAndIsOverOnesLastAsItSays(t *testing.T) {
 			cfg := config.Default()
 			cfg.Strip.Row, cfg.Strip.Top = config.RowTabs, seed%2 == 1
 			b.c = newClient(b.d, io.Discard, cfg)
+			reads := seed%4 > 1
 			keys := func(spelled string) func() {
 				return func() {
 					if b.c.leading { // it waits already
@@ -2210,6 +2218,9 @@ func TestTheStripHasARowForTwoTabsAndIsOverOnesLastAsItSays(t *testing.T) {
 				c := b.c
 				name := fmt.Sprintf("seed %d, step %d: ", seed, step)
 				switch n := r.IntN(12); {
+				case reads && r.IntN(8) == 0 && c.list == nil:
+					cfg.Strip.Row, cfg.Strip.Top = []config.Row{config.RowAlways, config.RowTabs}[r.IntN(2)], r.IntN(2) == 0
+					b.does(name+"the settings read again", func() { c.use(cfg); c.message, c.owed = "settings read", true })
 				case n == 0 && len(b.tabs)+len(b.joins) < 4 && c.list == nil:
 					b.does(name+"a tab asked for", keys("ctrl_b c"))
 				case n <= 1 && len(b.joins) > 0:
@@ -2262,12 +2273,12 @@ func TestTheStripHasARowForTwoTabsAndIsOverOnesLastAsItSays(t *testing.T) {
 				}
 				counts[says+map[bool]string{false: ", one tab", true: ", more tabs"}[len(b.tabs) > 1]]++
 				first := -s.screen.Back
-				if len(b.tabs) > 1 || want != "" {
+				if b.rowed(len(b.tabs)) || want != "" {
 					strip := rows[b.strips()]
 					if rows = slices.Delete(rows, b.strips(), b.strips()+1); !strings.Contains(strip, want) || c.leading && !strings.HasSuffix(strip, " ctrl_b") {
 						t.Fatalf("%swith %d tabs and %s the strip shows %q, want %q", name, len(b.tabs), says, strip, want)
 					}
-					if cfg.Strip.Top && len(b.tabs) == 1 && c.mode == nil && first == 0 {
+					if cfg.Strip.Top && !b.rowed(len(b.tabs)) && c.mode == nil && first == 0 {
 						first = 1 // the live screen's first row is under it
 					}
 				}
@@ -2741,8 +2752,8 @@ func pointer(x, y int, btn terminal.MouseButton, action terminal.MouseAction, mo
 }
 
 // While the view is scrolled back a scroll's key needs no prefix, and a key the
-// program reads takes the view back to the live screen on its way to it, but a
-// modifier alone
+// program reads, one of another command's behind the prefix too, takes the view back
+// to the live screen on its way to it, but a modifier alone
 func TestAKeyTheProgramReadsTakesTheViewLive(t *testing.T) {
 	n := numbered{cols: 12, rows: 3, lines: 6, held: 6}
 	term := newFake(n.cols, n.rows+1)
@@ -2762,8 +2773,8 @@ func TestAKeyTheProgramReadsTakesTheViewLive(t *testing.T) {
 		s.expect(&wire.Input{Session: 1, Event: keyOf(terminal.KeyLeftShift, 0)})
 		term.events <- keyOf(terminal.KeyKPDown, 0)
 		term.shows(t, "line 5", "line 6", "line 7")
-		term.events <- keyOf(terminal.KeyRune, 'x')
-		s.expect(&wire.Input{Session: 1, Event: keyOf(terminal.KeyRune, 'x')})
+		term.events <- keyOf(terminal.KeyRune, 'c')
+		s.expect(&wire.Input{Session: 1, Event: keyOf(terminal.KeyRune, 'c')})
 		term.shows(t, "line 6", "line 7", "line 8")
 	})
 	running(t, term, played)
@@ -2880,24 +2891,30 @@ func TestTheWindowsChordsRunTheirCommands(t *testing.T) {
 	tab, page := chord('t', terminal.ModCtrl|terminal.ModShift), keyOf(terminal.KeyPageUp, 0)
 	page.Modifiers = terminal.ModShift
 	dir, _ := os.Getwd()
-	t.Run("in the window", func(t *testing.T) {
-		n := numbered{cols: 12, rows: 3, lines: 6, held: 6}
-		d := newDesk(n.cols, n.rows+1)
-		played := listen(t, func(s *script) {
-			s.start(1, n.cols, n.rows, make([]core.Cell, n.cols*n.rows))
-			s.send(n.update(1, 0))
-			s.expect(&wire.Ack{Session: 1, Seq: 1})
-			d.events <- page
-			s.expect(&wire.History{Session: 1, Row: -4, N: 4})
-			s.send(update(1, 2, n.cols, n.rows, make([]core.Cell, n.cols*n.rows), core.ModeAltScreen))
-			s.expect(&wire.Ack{Session: 1, Seq: 2})
-			d.events <- page
-			s.expect(&wire.Input{Session: 1, Event: page})
-			d.events <- tab
-			s.expect(&wire.Attach{Cols: n.cols, Rows: n.rows, Dir: dir})
+	for _, where := range []string{"in the window", "nested, where the settings have it so"} {
+		t.Run(where, func(t *testing.T) {
+			n := numbered{cols: 12, rows: 3, lines: 6, held: 6}
+			d, cfg := newDesk(n.cols, n.rows+1), config.Default()
+			open := d.open
+			if cfg.NestedChords = where != "in the window"; cfg.NestedChords {
+				open = d.fake.open
+			}
+			played := listen(t, func(s *script) {
+				s.start(1, n.cols, n.rows, make([]core.Cell, n.cols*n.rows))
+				s.send(n.update(1, 0))
+				s.expect(&wire.Ack{Session: 1, Seq: 1})
+				d.events <- page
+				s.expect(&wire.History{Session: 1, Row: -4, N: 4})
+				s.send(update(1, 2, n.cols, n.rows, make([]core.Cell, n.cols*n.rows), core.ModeAltScreen))
+				s.expect(&wire.Ack{Session: 1, Seq: 2})
+				d.events <- page
+				s.expect(&wire.Input{Session: 1, Event: page})
+				d.events <- tab
+				s.expect(&wire.Attach{Cols: n.cols, Rows: n.rows, Dir: dir})
+			})
+			runningOn(t, d.fake, open, cfg, played)
 		})
-		runningOn(t, d.fake, d.open, config.Default(), played)
-	})
+	}
 	t.Run("nested", func(t *testing.T) {
 		term := newFake(4, 3)
 		played := listen(t, func(s *script) {
@@ -2942,6 +2959,60 @@ func windowed(cfg config.Config, modes core.Mode) (*client, *desk) {
 	c.handle(arrives(u))
 	said(c)
 	return c, d
+}
+
+// tab_1 to tab_10 show the tab at that place on the strip, whichever session it is by then, and do
+// nothing past the last tab, nor over the one shown, whose mode goes on
+func TestATabIsShownByItsPlace(t *testing.T) {
+	var text strings.Builder
+	text.WriteString("[bindings]\ntab_2 = \"2\"\n[chords]\n")
+	for n := 1; n <= 10; n++ {
+		fmt.Fprintf(&text, "tab_%d = \"alt_%d\"\n", n, n%10)
+	}
+	cfg := set(t, text.String())
+	for tabs := 1; tabs <= 12; tabs++ {
+		synctest.Test(t, func(t *testing.T) {
+			p := play(cfg, true)
+			for id := range uint32(tabs) {
+				p.joins(id + 1)
+			}
+			p.serve()
+			at := uint32(tabs)
+			shows := func(what, keys string, want uint32) {
+				t.Helper()
+				p.told = nil
+				for _, k := range strings.Fields(keys) {
+					p.event(stroke(t, k))
+				}
+				p.serve()
+				if got := p.client.shown().id; got != want || (got == at) != (len(p.told) == 0) { // the focus else, left and gained
+					t.Errorf("of %d tabs, %s: session %d is shown, want %d, and the server is told %q", tabs, what, got, want, p.told)
+				}
+				at = want
+			}
+			for _, n := range []int{1, 10, 3, 9, 2, 2, 8, 4, 7, 5, 6, 1} {
+				want := at
+				if n <= tabs {
+					want = uint32(n)
+				}
+				shows(fmt.Sprintf("the key of place %d", n), fmt.Sprintf("alt_%d", n%10), want)
+			}
+			if shows("the mode over the first", "ctrl_shift_space alt_1", 1); p.mode == nil {
+				t.Error("the mode is left by the key of the tab it is over")
+			}
+			if tabs > 2 {
+				shows("another by its place in the mode", "ctrl_b 2", 2)
+				if p.mode != nil {
+					t.Error("the mode goes on over another tab")
+				}
+				p.show(0)
+				p.handle(&wire.Exited{Session: 2})
+				p.serve()
+				at = 1
+				shows("the second gone, its place's key", "alt_2", 3)
+			}
+		})
+	}
 }
 
 // The commands that zoom, each by its binding and by its chord, step the window's text

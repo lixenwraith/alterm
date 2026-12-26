@@ -3,14 +3,19 @@
 package config
 
 import (
+	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"io/fs"
 	"maps"
+	"math"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
+	"sort"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -56,37 +61,49 @@ const (
 // keyForms are the forms of a key as the settings file names them
 var keyForms = [...]string{KeysFull: "full", KeysLegacy: "legacy"}
 
-// Command is what a client's keys ask of it
-type Command uint8
+// Command is what a client's keys ask of it: one of alterm's, or from Commands on a program of the
+// settings', as Config.Programs has them
+type Command int
 
 const (
-	CommandNew          Command = iota // start a session and show it
-	CommandNext                        // show the next session
-	CommandPrev                        // show the one before
-	CommandDetach                      // leave the session shown, which goes on
-	CommandKill                        // end the session shown
-	CommandList                        // list the server's sessions, to show one
-	CommandListChoose                  // show the one chosen, over the list alone
-	CommandListLeave                   // leave the list, over it alone
-	CommandPageUp                      // scroll history back a page
-	CommandPageDown                    // and forth
-	CommandLineUp                      // back a line
-	CommandLineDown                    // and forth
-	CommandTop                         // to the oldest line held
-	CommandLive                        // back to the live screen
-	CommandCopy                        // the selection to the clipboard
-	CommandPaste                       // the clipboard to the program shown
-	CommandPastePrimary                // the primary selection to it
-	CommandZoomIn                      // the window's text a size larger
-	CommandZoomOut                     // and smaller
-	CommandZoomReset                   // back to the size it opened at
-	CommandFullscreen                  // the window to full screen, or back
-	CommandSelect                      // enter the mode that selects by keys, or leave it
-	CommandSearchBack                  // type a text to search back for, in the mode
-	CommandSearchForth                 // or forth
-	CommandSearchTake                  // search for the text typed, over it alone
-	CommandSearchLeave                 // leave it, over it alone
-	CommandSearchErase                 // erase its last character, over it alone
+	CommandNew  Command = iota // start a session and show it
+	CommandNext                // show the next session
+	CommandPrev                // show the one before
+	CommandTab1                // show the first tab by its place on the strip, and so on
+	CommandTab2
+	CommandTab3
+	CommandTab4
+	CommandTab5
+	CommandTab6
+	CommandTab7
+	CommandTab8
+	CommandTab9
+	CommandTab10
+	CommandDetach       // leave the session shown, which goes on
+	CommandKill         // end the session shown
+	CommandList         // list the server's sessions, to show one
+	CommandListChoose   // show the one chosen, over the list alone
+	CommandListLeave    // leave the list, over it alone
+	CommandPageUp       // scroll history back a page
+	CommandPageDown     // and forth
+	CommandLineUp       // back a line
+	CommandLineDown     // and forth
+	CommandTop          // to the oldest line held
+	CommandLive         // back to the live screen
+	CommandCopy         // the selection to the clipboard
+	CommandPaste        // the clipboard to the program shown
+	CommandPastePrimary // the primary selection to it
+	CommandZoomIn       // the window's text a size larger
+	CommandZoomOut      // and smaller
+	CommandZoomReset    // back to the size it opened at
+	CommandFullscreen   // the window to full screen, or back
+	CommandSelect       // enter the mode that selects by keys, or leave it
+	CommandSearchBack   // type a text to search back for, in the mode
+	CommandSearchForth  // or forth
+	CommandSearchTake   // search for the text typed, over it alone
+	CommandSearchLeave  // leave it, over it alone
+	CommandSearchErase  // erase its last character, over it alone
+	CommandReload       // read the settings again
 
 	CommandLeft         // the mode's cursor back a cell; from here on, the mode's alone
 	CommandRight        // and forth
@@ -107,7 +124,7 @@ const (
 	CommandSearchPrev   // or the other way
 	CommandDrop         // drop the selection, or the match shown; with neither, leave the mode
 	CommandLeave        // leave the mode
-	Commands            // how many there are
+	Commands            // how many alterm has
 )
 
 // Place is where a key is pressed, a bit each: in each a key is one command's
@@ -115,21 +132,21 @@ type Place uint8
 
 const (
 	AfterPrefix Place = 1 << iota // after the prefix, or with none set alone
-	InWindow                      // alone, in the window
+	Alone                         // alone, in the window, and nested where the settings have it so
 	OverList                      // over the list of sessions
 	OverText                      // over a search's text as it is typed
 	InMode                        // in the mode that selects by keys
 
-	pressed = AfterPrefix | InWindow
+	pressed = AfterPrefix | Alone
 )
 
-var places = [...]Place{AfterPrefix, InWindow, OverList, OverText, InMode}
+var places = [...]Place{AfterPrefix, Alone, OverList, OverText, InMode}
 
 // tables are the settings file's tables of keys and where those of each are pressed
 var tables = [...]struct {
 	name string
 	at   Place
-}{{"bindings", AfterPrefix | OverList | OverText}, {"chords", InWindow | OverList | OverText}, {"select", InMode}}
+}{{"bindings", AfterPrefix | OverList | OverText}, {"chords", Alone | OverList | OverText}, {"select", InMode}}
 
 // commands are each command's name in the settings file, where its keys are pressed, and
 // its default ones in each table, a space from one to the next: in the window those other
@@ -142,6 +159,16 @@ var commands = [Commands]struct {
 	CommandNew:          {"new", pressed, "c", "ctrl_shift_t", ""},
 	CommandNext:         {"next", pressed, "n", "ctrl_tab", ""},
 	CommandPrev:         {"prev", pressed, "p", "ctrl_shift_tab", ""},
+	CommandTab1:         {"tab_1", pressed, "", "", ""},
+	CommandTab2:         {"tab_2", pressed, "", "", ""},
+	CommandTab3:         {"tab_3", pressed, "", "", ""},
+	CommandTab4:         {"tab_4", pressed, "", "", ""},
+	CommandTab5:         {"tab_5", pressed, "", "", ""},
+	CommandTab6:         {"tab_6", pressed, "", "", ""},
+	CommandTab7:         {"tab_7", pressed, "", "", ""},
+	CommandTab8:         {"tab_8", pressed, "", "", ""},
+	CommandTab9:         {"tab_9", pressed, "", "", ""},
+	CommandTab10:        {"tab_10", pressed, "", "", ""},
 	CommandDetach:       {"detach", pressed, "d", "ctrl_shift_w", ""},
 	CommandKill:         {"kill", pressed, "&", "", ""},
 	CommandList:         {"list", pressed | OverList, "s", "", ""},
@@ -166,6 +193,7 @@ var commands = [Commands]struct {
 	CommandSearchTake:   {"search_take", OverText, "enter", "", ""},
 	CommandSearchLeave:  {"search_leave", OverText, "escape", "", ""},
 	CommandSearchErase:  {"search_erase", OverText, "backspace", "", ""},
+	CommandReload:       {"reload", pressed, "", "", ""},
 	CommandLeft:         {"left", InMode, "", "", "h left"},
 	CommandRight:        {"right", InMode, "", "", "l right"},
 	CommandWordForth:    {"word_forth", InMode, "", "", "w ctrl_right"},
@@ -188,6 +216,25 @@ var commands = [Commands]struct {
 }
 
 func (c Command) String() string { return commands[c].name }
+
+// at is where c's keys are pressed: a program's as most commands' are
+func (c Command) at() Place {
+	if c < Commands {
+		return commands[c].at
+	}
+	return pressed
+}
+
+// Program is one of the settings' that keys run, by its name there: in a tab of its own, or with
+// no terminal
+type Program struct {
+	Name string
+	Run  []string // the program and its arguments
+	Tab  bool
+}
+
+// programPlaces are where one runs as the settings file names them
+var programPlaces = [...]string{"tab", "background"}
 
 // MaxHistory bounds the lines of history a session keeps
 const MaxHistory = 1_000_000
@@ -219,13 +266,16 @@ type Config struct {
 	PointerModifier terminal.Modifier // held, gives alterm the pointer a program takes
 	ZoomModifier    terminal.Modifier // held, has the wheel zoom the window; 0, it never does
 	KeyForm         KeyForm           // how keys are asked for nested
+	NestedChords    bool              // Chords count nested too
+	Unsent          string            // what the strip says of those of the file's that do not arrive as bytes, "" for nothing
 	Shell           string            // the program a new session runs; empty for the user's shell
 	History         int               // the lines of history a session keeps
 	ProgramCopy     bool              // a program may set the clipboard and the primary selection
 	Prefix          Chord             // the key that leads a command; none, the bindings are pressed alone
 	Bindings        Keys              // each command's keys after the prefix
-	Chords          Keys              // each command's keys pressed alone in the window
+	Chords          Keys              // each command's keys pressed alone, in the window, and nested with NestedChords
 	Select          Keys              // each command's keys in the mode that selects, pressed alone
+	Programs        []Program         // those that keys run, by their names' order
 	Links           Links
 	Colors          Colors
 	File            string // the settings file read, its whole path, "" for none
@@ -277,8 +327,9 @@ func (l *Links) Opens(uri string) bool {
 	})
 }
 
-// Keys are the keys of each command, none where it is unbound
-type Keys [Commands][]Chord
+// Keys are the keys of each command, and behind alterm's of each of the settings' programs, none
+// where it is unbound
+type Keys [][]Chord
 
 // file is the settings file's keys as it spells them
 type file struct {
@@ -290,6 +341,7 @@ type file struct {
 	PointerModifier string   `toml:"pointer_modifier"`
 	ZoomModifier    string   `toml:"zoom_modifier"`
 	KeyForm         string   `toml:"key_form"`
+	NestedChords    bool     `toml:"nested_chords"`
 	Shell           string   `toml:"shell"`
 	History         int      `toml:"history"`
 	ProgramCopy     bool     `toml:"program_copy"`
@@ -297,8 +349,12 @@ type file struct {
 	Bindings        spelled  `toml:"bindings"`
 	Chords          spelled  `toml:"chords"`
 	Select          spelled  `toml:"select"`
-	Strip           strip    `toml:"strip"`
-	Links           struct {
+	Programs        map[string]struct {
+		Run   []string `toml:"run"`
+		Place *string  `toml:"place"`
+	} `toml:"programs"`
+	Strip strip `toml:"strip"`
+	Links struct {
 		Modifier string   `toml:"modifier"`
 		Schemes  []string `toml:"schemes"`
 		Opener   []string `toml:"opener"`
@@ -348,9 +404,9 @@ func defaults(windows bool) file {
 
 // Default is alterm with no settings file
 func Default() Config {
-	cfg, err := defaults(onWindows).config()
-	if err != nil {
-		panic("config: a default is refused: " + err.Error())
+	cfg, faults := defaults(onWindows).config()
+	if len(faults) > 0 {
+		panic("config: a default is refused: " + faults[0].why)
 	}
 	return cfg
 }
@@ -396,14 +452,178 @@ func Load(path string) (Config, error) {
 	return cfg, nil
 }
 
+// Again is the settings as a start would read them now: of the file cfg is of, or where that was
+// not named the one there is by now. What is no file any more, as a pipe, may never end: it is refused.
+func (cfg *Config) Again() (Config, error) {
+	path := cfg.File
+	if path == Path() {
+		path = ""
+	}
+	if info, err := os.Stat(cmp.Or(path, Path())); err == nil && !info.Mode().IsRegular() {
+		return Config{}, fmt.Errorf("settings: %w", &fs.PathError{Op: "read", Path: cmp.Or(path, Path()), Err: errors.New("it is no file")})
+	}
+	return Load(path)
+}
+
+// Keep has cfg, read as a client runs, hold what waits for a start as was, which that runs with,
+// has it, and names what of it is another now: alterm's own settings, and the server's
+func (cfg *Config) Keep(was *Config) (own, servers []string) {
+	for _, s := range [...]struct {
+		name string
+		same bool
+		of   *[]string
+	}{
+		{"frontend", cfg.Frontend == was.Frontend, &own}, {"maximized", cfg.Maximized == was.Maximized, &own},
+		{"fallback_fonts", slices.Equal(cfg.FallbackFonts, was.FallbackFonts), &own},
+		{"shell", cfg.Shell == was.Shell, &servers}, {"history", cfg.History == was.History, &servers},
+	} {
+		if !s.same {
+			*s.of = append(*s.of, s.name)
+		}
+	}
+	cfg.Frontend, cfg.Maximized, cfg.FallbackFonts, cfg.Shell, cfg.History = was.Frontend, was.Maximized, was.FallbackFonts, was.Shell, was.History
+	return own, servers
+}
+
+// Refusal is why a settings file is refused: what is wrong there, from its first line on
+type Refusal []Fault
+
+// Fault is what is wrong on a line of a settings file, 0 for what stands on none
+type Fault struct {
+	Line int
+	Why  string
+}
+
+func (r Refusal) Error() string {
+	var b strings.Builder
+	for i, f := range r {
+		if i > 0 {
+			b.WriteByte('\n')
+		}
+		if f.Line > 0 {
+			fmt.Fprintf(&b, "line %d: ", f.Line)
+		}
+		b.WriteString(f.Why)
+	}
+	return b.String()
+}
+
+// fault is a setting refused: its key, that of the one it is refused for, "" for none, and why
+type fault struct{ key, beside, why string }
+
+// refusal is faults of the settings in data, by the line of each one's key, or where that is not
+// set of the one beside it, or of what holds it
+func refusal(data []byte, faults []fault) (r Refusal) {
+	at := lines(data)
+	for _, f := range faults {
+		line := cmp.Or(at[f.key], at[f.beside])
+		for key, i := f.key, 0; line == 0 && i >= 0; line = at[key] {
+			if i = strings.LastIndexAny(key, ".["); i >= 0 {
+				key = key[:i]
+			}
+		}
+		r = append(r, Fault{line, f.why})
+	}
+	slices.SortStableFunc(r, func(a, b Fault) int {
+		return cmp.Compare(cmp.Or(a.Line, math.MaxInt), cmp.Or(b.Line, math.MaxInt))
+	})
+	return r
+}
+
+// numbers are those of a list's elements in a key's path, which an unknown key is named without
+var numbers = regexp.MustCompile(`\[\d+\]`)
+
+// lines is the line each key stands on first of settings that parse, by its path, as strip.left[0].text
+func lines(data []byte) map[string]int {
+	at, tables, lex, t := map[string]int{}, map[string]int{}, toml.NewLexer(data), toml.Token{}
+	next := func() {
+		for t = lex.NextToken(); t.Type == toml.TokenComment; t = lex.NextToken() {
+		}
+	}
+	note := func(path string) string {
+		for _, p := range [...]string{path, numbers.ReplaceAllString(path, "")} {
+			at[p] = cmp.Or(at[p], t.Line)
+		}
+		return path
+	}
+	key := func(under string) string {
+		for {
+			under = note(strings.TrimPrefix(under+"."+toml.Key{t.Literal}.String(), "."))
+			if next(); t.Type != toml.TokenDot {
+				return under
+			}
+			next()
+		}
+	}
+	var value func(path string)
+	value = func(path string) {
+		if open := t.Type; open == toml.TokenLBracket || open == toml.TokenLBrace {
+			next()
+			for n := 0; t.Type != toml.TokenRBracket && t.Type != toml.TokenRBrace && t.Type != toml.TokenEOF; {
+				switch {
+				case t.Type == toml.TokenComma || t.Type == toml.TokenNewline:
+					next()
+				case open == toml.TokenLBrace:
+					k := key(path)
+					next() // past the =
+					value(k)
+				default:
+					value(note(fmt.Sprintf("%s[%d]", path, n)))
+					n++
+				}
+			}
+		}
+		next()
+	}
+	under := ""
+	for next(); t.Type != toml.TokenEOF; {
+		switch t.Type {
+		case toml.TokenNewline:
+			next()
+		case toml.TokenLBracket:
+			next()
+			listed := t.Type == toml.TokenLBracket
+			if listed {
+				next()
+			}
+			if under = key(""); listed {
+				tables[under]++
+				under = note(fmt.Sprintf("%s[%d]", under, tables[under]-1))
+			}
+			for t.Type == toml.TokenRBracket {
+				next()
+			}
+		default:
+			k := key(under)
+			next()
+			value(k)
+		}
+	}
+	return at
+}
+
+// itsLine is the line in what the parser says of a file, which for some is the one after, and for
+// some is not said
+var itsLine = regexp.MustCompile(` (?:at )?line \d+`)
+
+// unparsed is why settings do not parse, by the first of their lines with which they do not for that
+func unparsed(data []byte, why error) Refusal {
+	lines := bytes.SplitAfter(data, []byte("\n"))
+	n := sort.Search(len(lines)-1, func(n int) bool {
+		_, err := toml.NewParser(bytes.Join(lines[:n+1], nil)).Parse()
+		return err != nil && err.Error() == why.Error()
+	})
+	return Refusal{{n + 1, itsLine.ReplaceAllString(why.Error(), "")}}
+}
+
 // read is f with what data sets over it: each key it names over the default
 func (f file) read(data []byte) (Config, error) {
 	tree, err := toml.NewParser(data).Parse()
 	if err != nil {
-		return Config{}, err
+		return Config{}, unparsed(data, err)
 	}
 	if was, ok := tree["strip"].(string); ok {
-		return Config{}, fmt.Errorf("strip: it is a table now, [strip], and in that row = %q", was)
+		return Config{}, refusal(data, []fault{{key: "strip", why: fmt.Sprintf("strip: it is a table now, [strip], and in that row = %q", was)}})
 	}
 	for _, t := range tables { // one key is a list of one
 		keys, _ := tree[t.name].(map[string]any)
@@ -418,13 +638,15 @@ func (f file) read(data []byte) (Config, error) {
 		*keys = nil
 	}
 	if err := toml.Decode(tree, &f); err != nil {
-		return Config{}, err
+		key, _, _ := strings.Cut(err.Error(), ": ")
+		return Config{}, refusal(data, []fault{{key: key, why: err.Error()}})
 	}
-	unknown := toml.Unmapped(tree, &f)
+	unknown, chords := toml.Unmapped(tree, &f), f.Chords // as the file has them, with no default beside
 	for i, keys := range was.keys() {
 		set := f.keys()[i]
 		for name := range *set {
-			if _, ok := (*keys)[name]; !ok {
+			_, ok := (*keys)[name]
+			if _, program := f.Programs[name]; !ok && (!program || tables[i].at&pressed == 0) {
 				unknown = append(unknown, toml.Key{tables[i].name, name})
 			}
 		}
@@ -433,17 +655,27 @@ func (f file) read(data []byte) (Config, error) {
 	}
 	if len(unknown) > 0 {
 		slices.SortFunc(unknown, slices.Compare)
-		return Config{}, toml.UnknownKeys(unknown)
+		var faults []fault
+		for _, key := range unknown {
+			faults = append(faults, fault{key: key.String(), why: toml.UnknownKeys{key}.Error()})
+		}
+		return Config{}, refusal(data, faults)
 	}
-	return f.config()
+	cfg, faults := f.config()
+	if len(faults) > 0 {
+		return Config{}, refusal(data, faults)
+	}
+	cfg.Unsent = cfg.unsent(chords)
+	return cfg, nil
 }
 
-// config is the Config f spells, each value it cannot be refused by its key
-func (f file) config() (Config, error) {
-	var errs []error
-	refuse := func(key, format string, v ...any) {
-		errs = append(errs, errors.New(key+": "+fmt.Sprintf(format, v...)))
+// config is the Config f spells, and each value it cannot be
+func (f file) config() (Config, []fault) {
+	var faults []fault
+	clash := func(key, beside, format string, v ...any) {
+		faults = append(faults, fault{key, beside, key + ": " + fmt.Sprintf(format, v...)})
 	}
+	refuse := func(key, format string, v ...any) { clash(key, "", format, v...) }
 	pick := func(key, value string, names []string) int {
 		i := slices.Index(names, value)
 		if i < 0 {
@@ -456,7 +688,7 @@ func (f file) config() (Config, error) {
 			refuse(key, "%d is not from %d to %d", v, least, most)
 		}
 	}
-	cfg := Config{Shell: f.Shell, History: f.History, ProgramCopy: f.ProgramCopy, Maximized: f.Maximized, TextSize: f.TextSize, FallbackFonts: f.FallbackFonts,
+	cfg := Config{Shell: f.Shell, History: f.History, ProgramCopy: f.ProgramCopy, Maximized: f.Maximized, TextSize: f.TextSize, FallbackFonts: f.FallbackFonts, NestedChords: f.NestedChords,
 		Frontend: Frontend(pick("frontend", f.Frontend, frontends[:])), Pointer: Pointer(pick("pointer", f.Pointer, pointers[:])),
 		KeyForm: KeyForm(pick("key_form", f.KeyForm, keyForms[:])), Strip: f.Strip.read(refuse, pick, within)}
 	within("history", f.History, 0, MaxHistory)
@@ -494,6 +726,23 @@ func (f file) config() (Config, error) {
 	for i, spelled := range f.Colors.Palette[:min(len(f.Colors.Palette), len(cfg.Colors.Palette))] {
 		cfg.Colors.Palette[i] = colored("colors.palette", spelled)
 	}
+programs:
+	for _, name := range slices.Sorted(maps.Keys(f.Programs)) {
+		p, key, place := f.Programs[name], toml.Key{"programs", name}.String(), 0
+		for c := range Commands {
+			if commands[c].name == name {
+				refuse(key, "it is a command's name")
+				continue programs
+			}
+		}
+		if p.Place != nil {
+			place = pick(key+".place", *p.Place, programPlaces[:])
+		}
+		if len(p.Run) == 0 || p.Run[0] == "" {
+			refuse(key+".run", "it names no program")
+		}
+		cfg.Programs = append(cfg.Programs, Program{name, p.Run, place == 0})
+	}
 	var err error
 	if cfg.Prefix, err = ParseChord(f.Prefix); err != nil {
 		refuse("prefix", "%v", err)
@@ -502,45 +751,51 @@ func (f file) config() (Config, error) {
 		Chord
 		at Place
 	}
-	owner := make(map[key]Command)
+	type owned struct {
+		Command
+		name string
+	}
+	owner := make(map[key]owned)
 	for i, keys := range cfg.keys() {
-		for c := range Commands {
-			name, at := tables[i].name+"."+commands[c].name, commands[c].at&tables[i].at
+		*keys = make(Keys, int(Commands)+len(cfg.Programs))
+		for c := range Command(len(*keys)) {
+			name, at := toml.Key{tables[i].name, cfg.name(c)}.String(), c.at()&tables[i].at
 			if at&AfterPrefix != 0 && f.Prefix == "" { // pressed alone, as the window's chords are
-				at |= InWindow
+				at |= Alone
 			}
-			for _, spelled := range (*f.keys()[i])[commands[c].name] {
+			for _, spelled := range (*f.keys()[i])[cfg.name(c)] {
 				k, err := ParseChord(spelled)
 				if err == nil && k == (Chord{}) {
 					continue
 				}
 				taken := slices.IndexFunc(places[:], func(p Place) bool {
 					o, ok := owner[key{k, p}]
-					return at&p != 0 && ok && o != c
+					return at&p != 0 && ok && o.Command != c
 				})
 				switch {
 				case err != nil:
 					refuse(name, "%v", err)
 				case k == cfg.Prefix && at != InMode: // there, pressed twice it is the mode's
-					refuse(name, "%s is the prefix, which pressed twice is sent to the program", k)
-				case at&InWindow != 0 && k.Types():
-					refuse(name, "%s types, which a key pressed alone must not", k)
+					clash(name, "prefix", "%s is the prefix, which pressed twice is sent to the program", k)
+				case at&Alone != 0 && k.Types():
+					clash(name, "prefix", "%s types, which a key pressed alone must not", k)
 				case at&OverText != 0 && k.Types():
 					refuse(name, "%s types, which over a search's text is that text", k)
 				case taken >= 0:
-					refuse(name, "%s is %s's key", k, owner[key{k, places[taken]}])
+					o := owner[key{k, places[taken]}]
+					clash(name, o.name, "%s is %s's key", k, cfg.name(o.Command))
 				default:
-					keys[c] = append(keys[c], k)
+					(*keys)[c] = append((*keys)[c], k)
 					for _, p := range places {
 						if at&p != 0 {
-							owner[key{k, p}] = c
+							owner[key{k, p}] = owned{c, name}
 						}
 					}
 				}
 			}
 		}
 	}
-	return cfg, errors.Join(errs...)
+	return cfg, faults
 }
 
 // keys are cfg's keys, as tables names those the settings file has
@@ -549,11 +804,14 @@ func (cfg *Config) keys() [len(tables)]*Keys {
 }
 
 // Command is the command of those whose keys are pressed at the place at that ev is a key of
-func (k *Keys) Command(ev terminal.Event, at Place) (Command, bool) {
+func (k Keys) Command(ev terminal.Event, at Place) (Command, bool) {
 	for _, p := range presses(ev) {
-		for c := range Commands {
-			if commands[c].at&at != 0 && slices.Contains(k[c], p) {
-				return c, true
+		if p == (Chord{}) {
+			continue
+		}
+		for c, keys := range k {
+			if slices.Contains(keys, p) && Command(c).at()&at != 0 {
+				return Command(c), true
 			}
 		}
 	}
@@ -643,6 +901,77 @@ func presses(ev terminal.Event) (p [4]Chord) {
 		p[3] = Chord{twin, 0, held}
 	}
 	return p
+}
+
+// shifts is each digit and mark of a US keyboard, and behind it what Shift types there
+const shifts = "1!2@3#4$5%6^7&8*9(0)-_=+[{]}\\|;:'\",<.>/?`~"
+
+// InBytes is how c arrives from a terminal that sends its keys as bytes, asked for them in form:
+// "" for as itself. It names another chord where every such terminal sends that one.
+func (c Chord) InBytes(form KeyForm) string {
+	const lost, another = "does not come", "comes as another key"
+	alt, ctrl, shift := c.Mods&terminal.ModAlt, c.Mods&terminal.ModCtrl, c.Mods&terminal.ModShift
+	if c.Mods != alt|ctrl|shift {
+		return lost
+	}
+	as := c
+	switch key, char := terminal.KeypadTwin(c.Key); {
+	case key != terminal.KeyNone:
+		if as = unfolded(key, char, c.Mods); as.InBytes(form) != "" {
+			return another
+		}
+	case c.Key == terminal.KeyMenu, c.Key == terminal.KeyKPBegin: // which only a key in full has a name for
+		if form == KeysLegacy || c.Mods != 0 {
+			return lost
+		}
+	case c.Key == terminal.KeyEscape, c.Key == terminal.KeyEnter, c.Key == terminal.KeyBackspace:
+		as.Mods = alt
+	case c.Key == terminal.KeyTab:
+		as.Mods = alt | shift
+	case c.Key > terminal.KeyF12:
+		return lost
+	case c.Key != terminal.KeyRune:
+	case c.Rune == ' ':
+		as.Mods = alt | ctrl
+	case ctrl != 0 && c.Rune >= 'a' && c.Rune <= 'z':
+		k, _ := terminal.ControlKey(c.Rune)
+		as = unfolded(k, 0, alt)
+	case ctrl != 0 && (shift != 0 || !strings.ContainsRune(`\]^_`, c.Rune)):
+		return another
+	case alt != 0 && (c.Rune == '[' || c.Rune == 'o' && shift != 0): // which begin a sequence
+		return lost
+	case shift != 0 && unicode.ToUpper(c.Rune) == c.Rune:
+		types := "comes as what Shift types"
+		if i := strings.IndexRune(shifts, c.Rune); i >= 0 && i%2 == 0 {
+			types += ", as " + Chord{c.Key, rune(shifts[i+1]), alt}.String() + ","
+		}
+		return types
+	}
+	if as == c {
+		return ""
+	}
+	return "comes as " + as.String()
+}
+
+// unsent is what the strip says of the first command, or program, that the settings file binds in
+// [chords], as bound has it, and none of whose keys there arrives from a terminal that sends them
+// as bytes. Those a command has by default are a window's, and are not told of.
+func (cfg *Config) unsent(bound spelled) string {
+	for c, keys := range cfg.Chords {
+		name := cfg.name(Command(c))
+		if _, set := bound[name]; set && len(keys) > 0 && !slices.ContainsFunc(keys, func(k Chord) bool { return k.InBytes(cfg.KeyForm) == "" }) {
+			return fmt.Sprintf("%s: %s %s in this terminal", toml.Key{"chords", name}, keys[0], keys[0].InBytes(cfg.KeyForm))
+		}
+	}
+	return ""
+}
+
+// name is c's in the settings file, a program's as that has it
+func (cfg *Config) name(c Command) string {
+	if c < Commands {
+		return commands[c].name
+	}
+	return cfg.Programs[c-Commands].Name
 }
 
 // Is reports whether ev presses c

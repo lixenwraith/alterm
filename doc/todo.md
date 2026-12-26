@@ -17,6 +17,25 @@ the group among the names of the sides' texts, filled in again as it changes, th
 in `strip.told`, and output unseen a bit of `tells`, its mark in `{marks}` and its style under
 the bell's.
 
+## A key's program is not told the session shown
+
+- Priority: P3
+- Affected files: `wire/`, `server/`, `client/run.go`
+
+One of the settings' `[programs]` runs knowing nothing of the tab its key was pressed over: not its
+session's number, by which `alterm kill` takes it, nor its directory, which the client is not told
+either. Closes with a message that carries an environment, an `Attach`'s for a program in a tab,
+and the client giving one in the background the same.
+
+## The window's edge keeps its color as the settings are read again
+
+- Priority: P3, after terminal's window has the call
+- Affected files: `client/`, `cmd/alterm/gui.go`
+
+A window takes the color of its pixels past the last whole cell as it opens (`Backdrop`), so a
+`background` read again is theirs at alterm's next start alone. Closes with a call of terminal's
+window that sets it, its owner's to add, and the client making that as it takes its settings.
+
 ## The sessions end with the machine
 
 - Priority: P2

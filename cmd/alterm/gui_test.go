@@ -560,6 +560,45 @@ func TestTheWindowZoomsFillsTheScreenAndLeavesItsSessions(t *testing.T) {
 	}
 }
 
+// A program in a tab goes with the window, whatever asks alterm to end, a signal or the X server
+// as it goes, and the shell goes on
+func TestAProgramInATabGoesWithItsWindow(t *testing.T) {
+	tools(t, "xdotool")
+	end := xvfb(t)
+	cfg, pid := programs(t)
+	for n, ends := range []struct {
+		how string
+		do  func(p *os.Process)
+	}{
+		{"SIGTERM", func(p *os.Process) { p.Signal(syscall.SIGTERM) }}, {"SIGHUP", func(p *os.Process) { p.Signal(syscall.SIGHUP) }},
+		{"SIGINT", func(p *os.Process) { p.Signal(syscall.SIGINT) }}, {"the X server's end", func(*os.Process) { end() }},
+	} {
+		alterm := exec.Command(os.Args[0], "-window", "-config", cfg.File) // the newest session, or a new one at first
+		if err := alterm.Start(); err != nil {
+			t.Fatal(err)
+		}
+		defer alterm.Process.Kill()
+		pressed := make(chan struct{})
+		go func() { // a window just mapped loses the first keys, and over its tab the program's does nothing
+			for {
+				select {
+				case <-pressed:
+					return
+				case <-time.After(200 * time.Millisecond):
+					exec.Command("xdotool", "key", "F9").Run()
+				}
+			}
+		}()
+		never := pid(n + 1)
+		close(pressed)
+		ends.do(alterm.Process)
+		if err := alterm.Wait(); err != nil {
+			t.Errorf("asked to end by %s, alterm ends with %v", ends.how, err)
+		}
+		ended(t, cfg, "alterm asked to end by "+ends.how, never)
+	}
+}
+
 // An X server that ends as a client closes its window has the client end as at any close, its
 // session going on, and the process it is in go on: a hundred windows, ten to a server that is
 // told to end in the moment they are closed in

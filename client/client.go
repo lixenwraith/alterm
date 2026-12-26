@@ -17,6 +17,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 	"unicode/utf8"
 	"unsafe"
@@ -88,6 +89,7 @@ func Run(open func() (terminal.Terminal, error), cfg config.Config, ask Ask) err
 	if lacks != nil {
 		c.message = lacks.Error()
 	}
+	c.warn()
 	c.attach(id, ask.Argv)
 	defer c.strip.rest()
 	return c.run(r)
@@ -110,6 +112,8 @@ type session struct {
 	since   time.Time // when it went
 	sought  sought    // what its view scrolled back showed, to be found again
 	told    [2]int    // the size this client told it last
+	program string    // the settings' program it was started for by a key, "" for none
+	over    uint32    // and the session shown then, which is again as its tab goes
 	tab     view.Tab  // its tab, as tells has it
 	tells   tells
 
@@ -149,13 +153,16 @@ type client struct {
 
 	sessions []*session // the tabs, in order
 	current  int        // the one shown
-	joins    [][2]int   // the size told by each Attach not answered yet
+	joins    []join     // each Attach not answered yet
 	view     view.View
 	frame    view.Frame
 	strip    strip
 	owed     bool        // something shown changed since the last frame
 	retry    *time.Timer // a frame tried again, while the terminal would hold it
 
+	chorded bool     // the settings' chords count here: in the window, or nested as they ask
+	folded  bool     // the terminal alterm is nested in, asked for its keys in full, sends them as bytes
+	warned  bool     // and the strip said which of the chords do not arrive so
 	leading bool     // the prefix was pressed: a command's key is next
 	prefix  string   // its name, shown while it leads
 	message string   // the server's refusal, shown until a key
@@ -200,7 +207,7 @@ type client struct {
 	pressed  press
 	edge     *time.Timer
 	at       [2]int     // the cell it is at, nowhere from a key or its leave on until it moves
-	failed   chan error // why a link's opener did
+	failed   chan error // why a program run with no terminal did
 
 	// The mode that selects by keys, nil where it is off, the events that wait for what a
 	// key asked in it, and its searches: how many were asked for, and the last text
@@ -210,6 +217,14 @@ type client struct {
 	last     searched
 
 	guards int // those asked for past the first
+}
+
+// join is an Attach not answered yet: the size it told, and of a session for one of the settings'
+// programs that and the session its key was pressed over
+type join struct {
+	size    [2]int
+	program string
+	over    uint32
 }
 
 // heldKey is a key as its press, repeats and release name it
@@ -231,25 +246,97 @@ type listing struct {
 }
 
 func newClient(term terminal.Terminal, w io.Writer, cfg config.Config) *client {
-	c := &client{term: term, w: w, cfg: cfg, prefix: cfg.Prefix.String(), retry: time.NewTimer(time.Hour), focused: true,
+	c := &client{term: term, w: w, retry: time.NewTimer(time.Hour), focused: true, strip: newStrip(),
 		edge: time.NewTimer(time.Hour), at: nowhere, failed: make(chan error, 1)}
 	c.retry.Stop()
 	c.edge.Stop()
 	c.dir, _ = os.Getwd()
 	c.desktop, _ = term.(Desktop)
 	c.windows = runtime.GOOS == "windows"
-	c.pointing = c.desktop != nil || cfg.Pointer == config.PointerAlterm
 	c.view.Resize(term.Size())
-	c.strip = newStrip(&c.cfg, &c.view)
-	c.lay()
 	c.view.Name = func(n rune, runes string) { term.SetCluster(n, runes) }
+	term.SetPasteMode(true)
+	term.SetFocusMode(true)
+	c.use(cfg)
+	return c
+}
+
+// use has the client be as cfg has it, in all that may change while it runs: as it starts, and
+// as its settings are read again, when every cell is drawn anew
+func (c *client) use(cfg config.Config) {
+	c.cfg, c.prefix, c.chorded, c.warned = cfg, cfg.Prefix.String(), c.desktop != nil || cfg.NestedChords, false
+	if c.pointing = c.desktop != nil || cfg.Pointer == config.PointerAlterm; !c.pointing { // it is the terminal's
+		if c.at, c.grab = nowhere, grabNone; c.sel != nil && c.sel.drag {
+			c.made()
+		}
+	}
 	if c.desktop != nil { // nested, the terminal has colors of its own
 		c.view.Own = view.Own(cfg.Colors.Foreground, cfg.Colors.Background, cfg.Colors.Palette[:])
 	}
-	term.SetPasteMode(true)
-	term.SetFocusMode(true)
+	c.strip.set(&c.cfg, &c.view)
+	c.lay()
+	for _, s := range c.sessions {
+		s.tells = 0
+	}
+	c.view.Resize(c.view.W, c.view.H)
 	c.follow()
-	return c
+	c.fit()
+}
+
+// reload reads the settings again and has the client be as they have it by now, but in what waits
+// for a start, which the strip names. A file refused changes nothing.
+func (c *client) reload() {
+	c.owed = true
+	cfg, err := c.cfg.Again()
+	if err != nil {
+		c.message = refusedAs(err)
+		return
+	}
+	size := c.cfg.TextSize
+	c.message = readAs(cfg.Keep(&c.cfg))
+	if c.use(cfg); c.desktop != nil && cfg.TextSize != size { // a zoom stays else
+		c.desktop.SetCell(float64(cfg.TextSize))
+	}
+	c.warn()
+}
+
+// warn has the strip say once, beside what it says, of a command that the settings bind to chords
+// none of which arrives here, where the terminal is known to send its keys as bytes
+func (c *client) warn() {
+	if c.warned || c.desktop != nil || !c.chorded || c.cfg.KeyForm == config.KeysFull && !c.folded {
+		return
+	}
+	if c.warned = true; c.cfg.Unsent != "" {
+		if c.message != "" {
+			c.message += "; "
+		}
+		c.message, c.owed = c.message+c.cfg.Unsent, c.owed || c.shown() != nil
+	}
+}
+
+// refusedAs is what the strip says of settings refused: the first line at fault, and why. Load's
+// own words name the file ahead of that, for which there is no room.
+func refusedAs(err error) string {
+	at, why := "", errors.Unwrap(err).Error()
+	if r, ok := errors.AsType[config.Refusal](err); ok {
+		if why = r[0].Why; r[0].Line > 0 {
+			at = fmt.Sprintf(", line %d", r[0].Line)
+		}
+	}
+	return "settings refused" + at + ": " + why
+}
+
+// readAs is what the strip says of settings read, of which these wait for a start, alterm's own
+// and the server's
+func readAs(own, servers []string) string {
+	says, start := "settings read", "'s next start: "
+	if len(own) > 0 {
+		says, start = says+"; at alterm"+start+strings.Join(own, ", "), "'s: "
+	}
+	if len(servers) > 0 {
+		says += "; at the server" + start + strings.Join(servers, ", ")
+	}
+	return says
 }
 
 // run takes the server's messages and the terminal's events in turn, each
@@ -290,12 +377,15 @@ func (c *client) run(r *reader) error {
 	}()
 	defer c.term.PostEvent(terminal.Event{Type: terminal.EventClosed}) // for the poll, if Fini leaves it waiting
 	defer close(quit)
-	// Terminal ends the client by SIGTERM and SIGHUP alone; dead by an interrupt from
-	// elsewhere it would leave its terminal to the guard, and raw where it has none
+	defer c.endPrograms(msgs, handled)
+	// Terminal ends the client by SIGTERM and SIGHUP alone, and a window by none; dead by a
+	// signal it would leave its terminal to the guard, raw where it has none, and its programs
 	interrupt := make(chan os.Signal, 1)
-	if !signal.Ignored(os.Interrupt) {
-		signal.Notify(interrupt, os.Interrupt)
-		defer signal.Stop(interrupt)
+	defer signal.Stop(interrupt)
+	for _, sig := range []os.Signal{os.Interrupt, syscall.SIGTERM, syscall.SIGHUP} {
+		if (sig == os.Interrupt || c.desktop != nil) && !signal.Ignored(sig) {
+			signal.Notify(interrupt, sig)
+		}
 	}
 	if err := c.write(); err != nil {
 		return err
@@ -319,7 +409,7 @@ func (c *client) run(r *reader) error {
 		case m := <-c.strip.prints:
 			c.takes(m)
 		case err := <-c.failed:
-			c.message, c.owed = notOpened+"links.opener: "+err.Error(), true
+			c.message, c.owed = err.Error(), true
 		case <-interrupt:
 			c.done = true
 		}
@@ -507,16 +597,16 @@ func (c *client) line(s *session, y int) (line int64, on bool) {
 // started where alterm was, at the size it has as a tab beside those there are
 func (c *client) attach(id uint32, argv []string) {
 	cols, rows := c.area(len(c.sessions) + 1)
-	c.joins = append(c.joins, [2]int{cols, rows})
+	c.joins = append(c.joins, join{size: [2]int{cols, rows}})
 	c.put(&wire.Attach{Session: id, Cols: cols, Rows: rows, Dir: c.dir, Argv: argv})
 }
 
-// joined takes the first Attach not answered yet as answered, and is the size it told
-func (c *client) joined() (told [2]int) {
+// joined takes the first Attach not answered yet as answered
+func (c *client) joined() (j join) {
 	if len(c.joins) > 0 {
-		told, c.joins = c.joins[0], c.joins[1:]
+		j, c.joins = c.joins[0], c.joins[1:]
 	}
-	return told
+	return j
 }
 
 // fit tells each session the size its screen has here, where that is not what it was told last
@@ -580,12 +670,15 @@ func (c *client) ring() {
 	}
 }
 
-// drop takes session i's tab away; with the last gone the client is done
+// drop takes session i's tab away, and where it was the one shown shows the one a program's was
+// opened over; with the last gone the client is done
 func (c *client) drop(i int) {
 	if c.mode != nil && i == c.current {
 		c.leaveMode()
 	}
+	gone := c.sessions[i]
 	c.sessions = slices.Delete(c.sessions, i, i+1)
+	c.lift(gone)
 	c.owed = true
 	switch {
 	case len(c.sessions) == 0:
@@ -593,7 +686,9 @@ func (c *client) drop(i int) {
 	case i < c.current:
 		c.current--
 	case i == c.current:
-		c.current = min(i, len(c.sessions)-1)
+		if c.current = c.find(gone.over); c.current < 0 {
+			c.current = min(i, len(c.sessions)-1)
+		}
 		c.reveal()
 	}
 	c.fit()
@@ -655,9 +750,13 @@ func (c *client) follow() {
 	}
 }
 
-// reported takes what the terminal answers it reports of each key; with no
+// reported takes what the terminal answers it reports of each key, and from where; with no
 // releases to come, no key is held
 func (c *client) reported(ev terminal.Event) error {
+	if ev.Report&terminal.KeyReportFull != 0 { // and not asked for bytes
+		c.folded = ev.Source == 0
+		c.warn()
+	}
 	if c.reports = ev.Report; c.reports&terminal.KeyReportReleases == 0 {
 		c.taken = c.taken[:0]
 	}
@@ -683,13 +782,13 @@ func (c *client) handle(m wire.Message) error {
 
 // attached shows the session an Attach joined, a tab of its own unless it has one
 func (c *client) attached(m wire.Message) error {
-	a := m.(*wire.Attached)
+	a, j := m.(*wire.Attached), c.joined()
 	i := c.find(a.Session)
 	if i < 0 {
-		c.sessions = append(c.sessions, &session{id: a.Session})
+		c.sessions = append(c.sessions, &session{id: a.Session, program: j.program, over: j.over})
 		i = len(c.sessions) - 1
 	}
-	c.sessions[i].told = c.joined()
+	c.sessions[i].told = j.size
 	c.show(i)
 	c.fit()
 	return nil
@@ -789,7 +888,7 @@ func (c *client) listed(m wire.Message) error {
 		c.message, c.owed = "no sessions", true
 		return nil
 	}
-	keys := &c.cfg.Bindings
+	keys := c.cfg.Bindings
 	first := func(keys []config.Chord) config.Chord { return append(slices.Clip(keys), config.Chord{})[0] }
 	l := &listing{view: view.List{Title: fmt.Sprintf("sessions: %v shows one, %v leaves", first(keys[config.CommandListChoose]),
 		cmp.Or(first(keys[config.CommandListLeave]), first(keys[config.CommandList])))}}
@@ -829,7 +928,9 @@ func (c *client) refused(m wire.Message) error {
 		return errors.New(text)
 	}
 	if len(c.joins) > 0 {
-		c.joined()
+		if j := c.joined(); j.program != "" {
+			text = ofProgram(j.program) + text
+		}
 		c.message, c.owed = text, true
 	}
 	return nil
@@ -865,11 +966,25 @@ var commands = [config.Commands]struct {
 	list func(*client, *listing)
 	mode func(*client, *session)
 }{
-	config.CommandNew:  {run: func(c *client, _ *session) { c.attach(0, nil) }},
-	config.CommandNext: {run: func(c *client, _ *session) { c.step(1) }},
-	config.CommandPrev: {run: func(c *client, _ *session) { c.step(-1) }},
+	config.CommandNew:   {run: func(c *client, _ *session) { c.attach(0, nil) }},
+	config.CommandNext:  {run: func(c *client, _ *session) { c.step(1) }},
+	config.CommandPrev:  {run: func(c *client, _ *session) { c.step(-1) }},
+	config.CommandTab1:  {run: tab(1)},
+	config.CommandTab2:  {run: tab(2)},
+	config.CommandTab3:  {run: tab(3)},
+	config.CommandTab4:  {run: tab(4)},
+	config.CommandTab5:  {run: tab(5)},
+	config.CommandTab6:  {run: tab(6)},
+	config.CommandTab7:  {run: tab(7)},
+	config.CommandTab8:  {run: tab(8)},
+	config.CommandTab9:  {run: tab(9)},
+	config.CommandTab10: {run: tab(10)},
 	config.CommandDetach: {run: func(c *client, s *session) {
-		c.put(&wire.Detach{Session: s.id})
+		if s.program == "" {
+			c.put(&wire.Detach{Session: s.id})
+		} else { // which goes with its tab
+			c.put(&wire.Kill{Session: s.id})
+		}
 		c.drop(c.current)
 	}},
 	config.CommandKill: {run: func(c *client, s *session) {
@@ -906,6 +1021,7 @@ var commands = [config.Commands]struct {
 	config.CommandSearchTake:   {mode: (*client).takeText},
 	config.CommandSearchLeave:  {mode: (*client).untype},
 	config.CommandSearchErase:  {mode: (*client).erase},
+	config.CommandReload:       {run: func(c *client, _ *session) { c.reload() }},
 	config.CommandLeft:         {mode: goes(view.Left)},
 	config.CommandRight:        {mode: goes(view.Right)},
 	config.CommandWordForth:    {mode: goes(view.WordForth)},
@@ -927,14 +1043,32 @@ var commands = [config.Commands]struct {
 	config.CommandLeave:        {mode: func(c *client, _ *session) { c.leaveMode() }},
 }
 
+// scrolls reports whether cmd scrolls, whose key needs no prefix while the view is scrolled back
+func scrolls(cmd config.Command) bool { return cmd < config.Commands && commands[cmd].back }
+
 // command does what cmd asks of the session shown: in the mode what it does there
 func (c *client) command(s *session, cmd config.Command) {
+	if cmd >= config.Commands {
+		if s != nil {
+			c.launch(s, &c.cfg.Programs[cmd-config.Commands])
+		}
+		return
+	}
 	switch does := &commands[cmd]; {
 	case s == nil:
 	case c.mode != nil && does.mode != nil:
 		does.mode(c, s)
 	case does.run != nil:
 		does.run(c, s)
+	}
+}
+
+// tab is the command that shows the nth tab on the strip, where there is one
+func tab(n int) func(*client, *session) {
+	return func(c *client, _ *session) {
+		if n <= len(c.sessions) && n-1 != c.current {
+			c.show(n - 1)
+		}
 	}
 }
 
@@ -1003,7 +1137,7 @@ func (c *client) key(ev terminal.Event) error {
 
 // claim runs the command a key is bound to: over the list, after the prefix, in the mode, or
 // alone, with no prefix, with the view scrolled back and the command a scroll, or by its
-// chord in the window. It reports whether the key was the client's: every key is over the
+// chord where those count. It reports whether the key was the client's: every key is over the
 // list and in the mode, and else none unbound, nor the prefix pressed twice, nor a chord
 // that scrolls the alternate screen, which has no history. A modifier goes with the next.
 func (c *client) claim(ev terminal.Event) bool {
@@ -1018,9 +1152,12 @@ func (c *client) claim(ev terminal.Event) bool {
 		c.message, c.owed = "", true
 	}
 	c.at = nowhere
-	s, lead := c.shown(), c.leading
+	s, lead, alone := c.shown(), c.leading, c.cfg.Prefix == (config.Chord{})
 	c.leading, c.owed = false, c.owed || lead
-	cmd, bound := c.cfg.Bindings.Command(ev, config.AfterPrefix)
+	cmd, bound := config.Command(0), false
+	if lead || alone || c.scrolled() { // for any other key it is no matter
+		cmd, bound = c.cfg.Bindings.Command(ev, config.AfterPrefix)
+	}
 	switch prefix := c.cfg.Prefix.Is(ev); {
 	case lead && !prefix:
 	case prefix && !lead:
@@ -1031,12 +1168,12 @@ func (c *client) claim(ev terminal.Event) bool {
 		return true
 	case prefix:
 		return false
-	case bound && commands[cmd].back && c.scrolled():
+	case bound && scrolls(cmd) && c.scrolled():
 	default:
-		if bound = bound && c.cfg.Prefix == (config.Chord{}); !bound && c.desktop != nil {
-			cmd, bound = c.cfg.Chords.Command(ev, config.InWindow)
+		if bound = bound && alone; !bound && c.chorded {
+			cmd, bound = c.cfg.Chords.Command(ev, config.Alone)
 		}
-		if !bound || commands[cmd].back && s != nil && s.screen.State.Modes&core.ModeAltScreen != 0 {
+		if !bound || scrolls(cmd) && s != nil && s.screen.State.Modes&core.ModeAltScreen != 0 {
 			return false
 		}
 	}
@@ -1047,10 +1184,10 @@ func (c *client) claim(ev terminal.Event) bool {
 }
 
 // choose moves through the listed sessions, shows the one chosen or leaves, by the
-// keys bound to do so, the window's chords among them
+// keys bound to do so, chords among them where those count
 func (c *client) choose(ev terminal.Event) {
 	cmd, bound := c.cfg.Bindings.Command(ev, config.OverList)
-	if !bound && c.desktop != nil {
+	if !bound && c.chorded {
 		cmd, bound = c.cfg.Chords.Command(ev, config.OverList)
 	}
 	if bound && commands[cmd].list != nil {
