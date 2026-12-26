@@ -150,7 +150,8 @@ the sessions it left go on, and `alterm` shows them again from any terminal. A p
 a foreground and a background a program sets (OSC 4, 10 and 11) color its own
 session alone. The commands, after the prefix, `ctrl_b`:
 
-- `c` a new session, `n` the next and `p` the one before
+- `c` a new session, `n` the next and `p` the one before; and `tab_1` to `tab_10` the tab at that
+  place on the strip, by the keys the settings give them, for they have none else
 - `d` detach: the session shown goes on, its tab goes
 - `&` kill: the session shown ends
 - `s` the server's sessions, to show one: over them, with no prefix, `up` and
@@ -325,6 +326,7 @@ prefix = "ctrl_b"    # the key that leads a command; empty, the bindings alone
 new = "c"
 next = "n"
 prev = "p"
+tab_1 = ""           # the first tab on the strip, and so tab_2 to tab_10; past the last, nothing
 detach = "d"
 kill = "&"
 list = "s"
@@ -356,6 +358,7 @@ reload = ""          # reads this file again
 new = "ctrl_shift_t"
 next = "ctrl_tab"
 prev = "ctrl_shift_tab"
+tab_1 = ""           # to tab_10
 detach = "ctrl_shift_w"
 kill = ""
 list = ""

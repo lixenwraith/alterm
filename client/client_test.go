@@ -2961,6 +2961,60 @@ func windowed(cfg config.Config, modes core.Mode) (*client, *desk) {
 	return c, d
 }
 
+// tab_1 to tab_10 show the tab at that place on the strip, whichever session it is by then, and do
+// nothing past the last tab, nor over the one shown, whose mode goes on
+func TestATabIsShownByItsPlace(t *testing.T) {
+	var text strings.Builder
+	text.WriteString("[bindings]\ntab_2 = \"2\"\n[chords]\n")
+	for n := 1; n <= 10; n++ {
+		fmt.Fprintf(&text, "tab_%d = \"alt_%d\"\n", n, n%10)
+	}
+	cfg := set(t, text.String())
+	for tabs := 1; tabs <= 12; tabs++ {
+		synctest.Test(t, func(t *testing.T) {
+			p := play(cfg, true)
+			for id := range uint32(tabs) {
+				p.joins(id + 1)
+			}
+			p.serve()
+			at := uint32(tabs)
+			shows := func(what, keys string, want uint32) {
+				t.Helper()
+				p.told = nil
+				for _, k := range strings.Fields(keys) {
+					p.event(stroke(t, k))
+				}
+				p.serve()
+				if got := p.client.shown().id; got != want || (got == at) != (len(p.told) == 0) { // the focus else, left and gained
+					t.Errorf("of %d tabs, %s: session %d is shown, want %d, and the server is told %q", tabs, what, got, want, p.told)
+				}
+				at = want
+			}
+			for _, n := range []int{1, 10, 3, 9, 2, 2, 8, 4, 7, 5, 6, 1} {
+				want := at
+				if n <= tabs {
+					want = uint32(n)
+				}
+				shows(fmt.Sprintf("the key of place %d", n), fmt.Sprintf("alt_%d", n%10), want)
+			}
+			if shows("the mode over the first", "ctrl_shift_space alt_1", 1); p.mode == nil {
+				t.Error("the mode is left by the key of the tab it is over")
+			}
+			if tabs > 2 {
+				shows("another by its place in the mode", "ctrl_b 2", 2)
+				if p.mode != nil {
+					t.Error("the mode goes on over another tab")
+				}
+				p.show(0)
+				p.handle(&wire.Exited{Session: 2})
+				p.serve()
+				at = 1
+				shows("the second gone, its place's key", "alt_2", 3)
+			}
+		})
+	}
+}
+
 // The commands that zoom, each by its binding and by its chord, step the window's text
 // through the sizes its font draws whole in the display's own pixels and no further, from
 // one between two to the next of them, and back to the size it opened at; their keys are

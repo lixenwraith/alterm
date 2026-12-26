@@ -84,7 +84,7 @@ func anySettings(r *rand.Rand) string {
 	for _, name := range programs {
 		fmt.Fprintf(&b, "%s = %s\n", name, keys("alt_x", "alt_y", "f4"))
 	}
-	for _, name := range strings.Fields("new next prev list page_up line_up copy paste zoom_in select search_back") {
+	for _, name := range strings.Fields("new next prev tab_1 tab_3 list page_up line_up copy paste zoom_in select search_back") {
 		if r.IntN(3) == 0 {
 			fmt.Fprintf(&b, "%s = %s\n", name, keys(chordsBound...))
 		}
@@ -298,6 +298,7 @@ func TestSettingsReadAgainAreAsTheLastFileHasThem(t *testing.T) {
 			}
 			p.event(stroke(t, "f12"))
 			says := p.message
+			p.serve() // what the terminal answers, asked for its keys otherwise, comes ahead of the next key
 			switch {
 			case err != nil:
 				refused++

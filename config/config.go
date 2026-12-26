@@ -66,34 +66,44 @@ var keyForms = [...]string{KeysFull: "full", KeysLegacy: "legacy"}
 type Command int
 
 const (
-	CommandNew          Command = iota // start a session and show it
-	CommandNext                        // show the next session
-	CommandPrev                        // show the one before
-	CommandDetach                      // leave the session shown, which goes on
-	CommandKill                        // end the session shown
-	CommandList                        // list the server's sessions, to show one
-	CommandListChoose                  // show the one chosen, over the list alone
-	CommandListLeave                   // leave the list, over it alone
-	CommandPageUp                      // scroll history back a page
-	CommandPageDown                    // and forth
-	CommandLineUp                      // back a line
-	CommandLineDown                    // and forth
-	CommandTop                         // to the oldest line held
-	CommandLive                        // back to the live screen
-	CommandCopy                        // the selection to the clipboard
-	CommandPaste                       // the clipboard to the program shown
-	CommandPastePrimary                // the primary selection to it
-	CommandZoomIn                      // the window's text a size larger
-	CommandZoomOut                     // and smaller
-	CommandZoomReset                   // back to the size it opened at
-	CommandFullscreen                  // the window to full screen, or back
-	CommandSelect                      // enter the mode that selects by keys, or leave it
-	CommandSearchBack                  // type a text to search back for, in the mode
-	CommandSearchForth                 // or forth
-	CommandSearchTake                  // search for the text typed, over it alone
-	CommandSearchLeave                 // leave it, over it alone
-	CommandSearchErase                 // erase its last character, over it alone
-	CommandReload                      // read the settings again
+	CommandNew  Command = iota // start a session and show it
+	CommandNext                // show the next session
+	CommandPrev                // show the one before
+	CommandTab1                // show the first tab by its place on the strip, and so on
+	CommandTab2
+	CommandTab3
+	CommandTab4
+	CommandTab5
+	CommandTab6
+	CommandTab7
+	CommandTab8
+	CommandTab9
+	CommandTab10
+	CommandDetach       // leave the session shown, which goes on
+	CommandKill         // end the session shown
+	CommandList         // list the server's sessions, to show one
+	CommandListChoose   // show the one chosen, over the list alone
+	CommandListLeave    // leave the list, over it alone
+	CommandPageUp       // scroll history back a page
+	CommandPageDown     // and forth
+	CommandLineUp       // back a line
+	CommandLineDown     // and forth
+	CommandTop          // to the oldest line held
+	CommandLive         // back to the live screen
+	CommandCopy         // the selection to the clipboard
+	CommandPaste        // the clipboard to the program shown
+	CommandPastePrimary // the primary selection to it
+	CommandZoomIn       // the window's text a size larger
+	CommandZoomOut      // and smaller
+	CommandZoomReset    // back to the size it opened at
+	CommandFullscreen   // the window to full screen, or back
+	CommandSelect       // enter the mode that selects by keys, or leave it
+	CommandSearchBack   // type a text to search back for, in the mode
+	CommandSearchForth  // or forth
+	CommandSearchTake   // search for the text typed, over it alone
+	CommandSearchLeave  // leave it, over it alone
+	CommandSearchErase  // erase its last character, over it alone
+	CommandReload       // read the settings again
 
 	CommandLeft         // the mode's cursor back a cell; from here on, the mode's alone
 	CommandRight        // and forth
@@ -149,6 +159,16 @@ var commands = [Commands]struct {
 	CommandNew:          {"new", pressed, "c", "ctrl_shift_t", ""},
 	CommandNext:         {"next", pressed, "n", "ctrl_tab", ""},
 	CommandPrev:         {"prev", pressed, "p", "ctrl_shift_tab", ""},
+	CommandTab1:         {"tab_1", pressed, "", "", ""},
+	CommandTab2:         {"tab_2", pressed, "", "", ""},
+	CommandTab3:         {"tab_3", pressed, "", "", ""},
+	CommandTab4:         {"tab_4", pressed, "", "", ""},
+	CommandTab5:         {"tab_5", pressed, "", "", ""},
+	CommandTab6:         {"tab_6", pressed, "", "", ""},
+	CommandTab7:         {"tab_7", pressed, "", "", ""},
+	CommandTab8:         {"tab_8", pressed, "", "", ""},
+	CommandTab9:         {"tab_9", pressed, "", "", ""},
+	CommandTab10:        {"tab_10", pressed, "", "", ""},
 	CommandDetach:       {"detach", pressed, "d", "ctrl_shift_w", ""},
 	CommandKill:         {"kill", pressed, "&", "", ""},
 	CommandList:         {"list", pressed | OverList, "s", "", ""},

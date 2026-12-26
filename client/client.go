@@ -963,9 +963,19 @@ var commands = [config.Commands]struct {
 	list func(*client, *listing)
 	mode func(*client, *session)
 }{
-	config.CommandNew:  {run: func(c *client, _ *session) { c.attach(0, nil) }},
-	config.CommandNext: {run: func(c *client, _ *session) { c.step(1) }},
-	config.CommandPrev: {run: func(c *client, _ *session) { c.step(-1) }},
+	config.CommandNew:   {run: func(c *client, _ *session) { c.attach(0, nil) }},
+	config.CommandNext:  {run: func(c *client, _ *session) { c.step(1) }},
+	config.CommandPrev:  {run: func(c *client, _ *session) { c.step(-1) }},
+	config.CommandTab1:  {run: tab(1)},
+	config.CommandTab2:  {run: tab(2)},
+	config.CommandTab3:  {run: tab(3)},
+	config.CommandTab4:  {run: tab(4)},
+	config.CommandTab5:  {run: tab(5)},
+	config.CommandTab6:  {run: tab(6)},
+	config.CommandTab7:  {run: tab(7)},
+	config.CommandTab8:  {run: tab(8)},
+	config.CommandTab9:  {run: tab(9)},
+	config.CommandTab10: {run: tab(10)},
 	config.CommandDetach: {run: func(c *client, s *session) {
 		if s.program == "" {
 			c.put(&wire.Detach{Session: s.id})
@@ -1047,6 +1057,15 @@ func (c *client) command(s *session, cmd config.Command) {
 		does.mode(c, s)
 	case does.run != nil:
 		does.run(c, s)
+	}
+}
+
+// tab is the command that shows the nth tab on the strip, where there is one
+func tab(n int) func(*client, *session) {
+	return func(c *client, _ *session) {
+		if n <= len(c.sessions) && n-1 != c.current {
+			c.show(n - 1)
+		}
 	}
 }
 
