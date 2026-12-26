@@ -310,9 +310,9 @@ beside the session's own; FreeBSD is 15.1 in qemu, which emulates its processors
 
 ```
                                                           us    Linux   FreeBSD, emulated
-a shell, or a job whose first program runs                          5                 130
-a pipeline whose first program ended, searched for                 15               2,400
-the same where the 1,000 processes are the session's own       11,000               1,500
+a shell, or a job whose first program runs                          5                 150
+a pipeline whose first program ended, searched for                 15               1,150
+the same where the 1,000 processes are the session's own       11,000               1,170
 ```
 
 - A search on Linux goes by the session's processes and on FreeBSD by the machine's. It is had
