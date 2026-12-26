@@ -42,9 +42,47 @@ lays out its frames and `config` reads its settings.
 - The terminal reports the pointer only while the shown program's modes ask,
   so its own selection and wheel work otherwise. Pastes arrive whole.
 
-## The strip's row
+## The strip
 
-- With `strip = "tabs"` the strip has a row of its own over two tabs or more. As they go
+- What stands on the strip is pieces, each a text in a style (`view.Piece`). The client makes
+  the settings' (`config.Piece`) into them, their names filled in, and `view` lays them with no
+  word of what they were: those at the left, a tab each, or what alterm says in the tabs' place,
+  and those at the right.
+- The keys of `[strip]` and the shapes of their values are those a script will set: each is a
+  value a table can hold, and a side a list of pieces.
+- A session's tab is put together again as what it tells changes, and the strip drawn again as a
+  piece does: a frame compares them and no more. A title is cut to its cells first, with no rune
+  at its ends that would join what the settings have beside it.
+- A style lies over the strip's own as it is drawn (`view.Over`). The strip's own with none set is
+  the terminal's two colors swapped, which is a cell reversed with neither named: a color set
+  over that is the other one of the cell's.
+- The cells are the prefix's name's first and where the view stands, then the tab's shown, then
+  the left's, the other tabs' numbers and marks, the right's, and the names of the tabs. What
+  alterm says has the tabs' place, and half the strip before the left gives way.
+
+### Its commands and clocks
+
+- A command's first line is fed to a core of one row (`view.Read`), and the cells that lays are
+  the piece's, a run for each style in them, with what those leave to the terminal's own colors
+  in the piece's and the strip's. So any bytes may come: what they do past those cells they do to
+  that core, which is let go of. 1,024 cells of a line are read, and 64 KB of its bytes.
+- One timer goes off as the next of them is due, so that all due at once take one wake-up: a
+  command at a whole multiple of its time on the machine's clock, and a clock as its text is
+  another. Each line, or that there was none, is another wake-up, and one that is the last one
+  again draws no frame.
+- When a clock's text is next another is looked for from the start of one unit to the next, that
+  of the finest of its letters, and at its zone's end (`config.Clock.Next`): `%p` wakes the client
+  twice a day, and `%Y` once a year.
+- A run is a session of its own (`setsid`) and is ended as one, by SIGKILL to its group, 10 s
+  after it began (`runMost`), as the strip loses its row and as the client ends: on Windows its
+  program alone. A client killed outright leaves its runs to end by themselves.
+- A program is waited for once its line is in, or after a second without it: a wait holds a
+  thread, and to have Go take the processor back from that costs 40 wake-ups. Its end ends its
+  line too, though what it started holds its output open.
+
+### Its row
+
+- With `row = "tabs"` the strip has a row of its own over two tabs or more. As they go
   from one to two and back each session is told its new size, once, and for nothing that the
   strip says. A new session is asked for at the size it has beside the tabs there are, so a
   second one's program starts at that and is told no other.
@@ -55,7 +93,11 @@ lays out its frames and `config` reads its settings.
   shorter than the screen (`client.room`), and a page is by that. The mode begins on the last
   row shown where the program's cursor is beneath the strip; `j` or `G` bring up the line
   there, and a search back begins at it.
-- The last row is the pointer's while the strip is not over it, and beneath a link's URI too:
+- With `at = "top"` the strip is the frame's first row, and what it is over the live screen's
+  first: no line moves as it comes, nor as the mode begins, whose view is then a row down its
+  screen. A view scrolled back begins under it. Where the frame's rows and the session's part
+  is known to `client.line` alone, for the pointer, and to `view.View.body`.
+- The row it comes over is the pointer's while it is not there, and beneath a link's URI too:
   the link may be in that row, and else would come and go from frame to frame.
 
 ## Keys
@@ -680,3 +722,42 @@ FreeBSD, make nested               57      58      77         5.3          -
 
 `bench`'s rows with the guard, without it and with a copy of that are in
 [bench.md](bench.md#the-client-under-its-guard): none is slower for it.
+
+The strip's pieces, with nothing set, against the build before them and a copy of that: a
+frame's instructions under callgrind, a long run less a short one, and the least of forty rounds
+in turn on one core. The strip alone is `BenchmarkStrip`'s:
+
+```
+                                      instructions                  ns/op
+                                 before    copy     this   before    copy    this
+one row                           3,137   3,079    3,108      283     284     285
+every row                        52,856  52,912   52,818   11,545  11,572  11,726
+one row, every row composed      28,416  28,382   28,296    3,972   3,957   4,070
+one row, a selection              5,861   5,822    5,822      412     414     422
+one row, scrolled back           30,603  30,635   30,572    3,933   3,994   3,970
+every row, in the mode           30,526  30,555   30,666    8,020   8,004   7,998
+the strip alone, a title set      7,898   7,934   11,995      490     499     766
+the strip alone, a command's line     -       -   46,323        -       -   3,037
+```
+
+- The rank test of Mann and Whitney finds no change in any row of `BenchmarkFrame` (p ≥ 0.2), and
+  no frame of its allocates. A title's texts are put together as it is set, in 5 allocations.
+- A command's line is one of four on the strip beside a clock. To read it takes a goroutine of its
+  own 8 us and 28 KB, for the core it is fed to.
+
+A nested client at 240x66 with an idle session, over a minute: the times its loop wakes for what
+is due and for what runs print, and a second the times its threads sleep and its CPU in ms:
+
+```
+                                   due   printed    sleeps       CPU
+nothing set, the build before        0         0         0         0
+nothing set                          0         0         0         0
+a clock by the minute                1         0       0.1      0.01
+a clock by the second               60         0      11.7      0.36
+a command each second               60        60      26.0      0.90
+four commands each second           60       240      54.9      2.12
+one that never ends                 60         5       8.6      0.22
+one that prints without end         60        11      13.3      0.27
+one that prints nothing             60        60      21.9      0.80
+one that is no file                 60        60      18.8      0.61
+```

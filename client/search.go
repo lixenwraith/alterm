@@ -11,12 +11,13 @@ import (
 )
 
 // typing is a search's text as it is typed on the strip: back or forth, whether the search
-// entered the mode, which leaving the text then leaves, and the rows the strip came over then
+// entered the mode, which leaving the text then leaves, and the rows the strip came over then,
+// above the view and under it
 type typing struct {
-	back    bool
-	text    string
-	entered bool
-	under   int
+	back         bool
+	text         string
+	entered      bool
+	above, under int
 }
 
 // searched is the text searched for last, by whom and in whatever session, and which way
@@ -44,9 +45,11 @@ func searches(back bool) func(*client, *session) {
 			if c.enter(s); c.mode == nil {
 				return
 			}
-			t.under = shown - c.height(s)
+			if t.under = shown - c.height(s); c.cfg.Strip.Top {
+				t.above, t.under = t.under, 0
+			}
 		} else if was := c.mode.text; was != nil {
-			t.entered, t.under = was.entered, was.under
+			t.entered, t.above, t.under = was.entered, was.above, was.under
 		}
 		c.mode.text, c.owed = t, true
 	}
@@ -108,9 +111,9 @@ func (c *client) takeText(s *session) {
 	c.last.back = t.back
 	from := c.cursor(s)
 	if t.entered {
-		from = view.Spot{Line: c.first(s), X: -1}
+		from = view.Spot{Line: c.first(s) - int64(t.above), X: -1}
 		if t.back {
-			from = view.Spot{Line: from.Line + int64(c.height(s)+t.under) - 1, X: int(s.screen.State.Cols)}
+			from = view.Spot{Line: c.first(s) + int64(c.height(s)+t.under) - 1, X: int(s.screen.State.Cols)}
 		}
 	}
 	c.search(s, from, t.back)

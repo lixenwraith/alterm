@@ -89,6 +89,7 @@ func Run(open func() (terminal.Terminal, error), cfg config.Config, ask Ask) err
 		c.message = lacks.Error()
 	}
 	c.attach(id, ask.Argv)
+	defer c.strip.rest()
 	return c.run(r)
 }
 
@@ -109,6 +110,8 @@ type session struct {
 	since   time.Time // when it went
 	sought  sought    // what its view scrolled back showed, to be found again
 	told    [2]int    // the size this client told it last
+	tab     view.Tab  // its tab, as tells has it
+	tells   tells
 
 	// The selections its program sets: the State's Copies as they were last asked
 	// for, those not answered yet, and the count each was put at as it was taken
@@ -149,6 +152,7 @@ type client struct {
 	joins    [][2]int   // the size told by each Attach not answered yet
 	view     view.View
 	frame    view.Frame
+	strip    strip
 	owed     bool        // something shown changed since the last frame
 	retry    *time.Timer // a frame tried again, while the terminal would hold it
 
@@ -236,6 +240,8 @@ func newClient(term terminal.Terminal, w io.Writer, cfg config.Config) *client {
 	c.windows = runtime.GOOS == "windows"
 	c.pointing = c.desktop != nil || cfg.Pointer == config.PointerAlterm
 	c.view.Resize(term.Size())
+	c.strip = newStrip(&c.cfg, &c.view)
+	c.lay()
 	c.view.Name = func(n rune, runes string) { term.SetCluster(n, runes) }
 	if c.desktop != nil { // nested, the terminal has colors of its own
 		c.view.Own = view.Own(cfg.Colors.Foreground, cfg.Colors.Background, cfg.Colors.Palette[:])
@@ -308,6 +314,10 @@ func (c *client) run(r *reader) error {
 		case <-c.retry.C:
 		case <-c.edge.C:
 			c.creep()
+		case <-c.strip.due.C:
+			c.tick()
+		case m := <-c.strip.prints:
+			c.takes(m)
 		case err := <-c.failed:
 			c.message, c.owed = notOpened+"links.opener: "+err.Error(), true
 		case <-interrupt:
@@ -317,6 +327,7 @@ func (c *client) run(r *reader) error {
 			return err
 		}
 		if !c.done {
+			c.tend()
 			c.draw()
 		}
 		if err := c.write(); err != nil || c.done {
@@ -358,10 +369,10 @@ func (c *client) draw() {
 		again = len(c.queue) > 0 && c.catchUp()
 	}
 	f := &c.frame
-	f.Tabs, f.Current, f.Screen, f.Prefix, f.Message, f.List = f.Tabs[:0], c.current, nil, "", c.message, nil
+	f.Tabs, f.Current, f.Screen, f.Prefix, f.Message, f.List = c.tabs(), c.current, nil, "", c.message, nil
 	f.Selected, f.Mode, f.Bare = nil, nil, c.bare(len(c.sessions))
-	for _, s := range c.sessions {
-		f.Tabs = append(f.Tabs, view.Tab{ID: s.id, Title: s.title, Bell: s.bell, Copied: s.id == c.setBy[0] || s.id == c.setBy[1]})
+	if c.leading != c.strip.leading {
+		c.lay()
 	}
 	if s != nil {
 		f.Screen = &s.screen
@@ -375,7 +386,7 @@ func (c *client) draw() {
 			f.Mode = c.mode.shown(c, s)
 		}
 	}
-	if c.leading {
+	if f.Leads = c.leading; c.leading && !c.strip.marked {
 		f.Prefix = c.prefix
 	}
 	if c.list != nil {
@@ -393,7 +404,7 @@ func (c *client) draw() {
 	if s != c.clustered || s != nil && len(s.screen.Names) != len(c.clusters) {
 		c.rename(s)
 	}
-	if s != nil && s.linked {
+	if s != nil && (s.linked || c.view.Inked()) {
 		c.extras = c.view.Extras(c.extras, s.planes)
 		c.term.FlushExtras(c.view.Cells, c.extras, c.view.W, c.view.H)
 	} else {
@@ -454,7 +465,7 @@ func (c *client) find(id uint32) int {
 
 // bare reports whether the strip has no row of its own over so many tabs: the settings give it
 // one for two or more alone
-func (c *client) bare(tabs int) bool { return c.cfg.Strip == config.StripTabs && tabs < 2 }
+func (c *client) bare(tabs int) bool { return c.cfg.Strip.Row == config.RowTabs && tabs < 2 }
 
 // area is a session's screen in the frame with so many tabs: all of it but a row of the strip's
 func (c *client) area(tabs int) (cols, rows int) {
@@ -465,13 +476,31 @@ func (c *client) area(tabs int) (cols, rows int) {
 }
 
 // room is how many rows of the frame show s's lines: all but the strip's, which with no row of
-// its own is over the last scrolled back, in the mode, and while it says anything else. But the
+// its own is over one of them scrolled back, in the mode, and while it says anything else. But the
 // URI of the link the pointer is over takes none, or one in that row would be shown no more.
 func (c *client) room(s *session) int {
-	if c.bare(len(c.sessions)) && c.mode == nil && s.screen.Back <= 0 && !c.leading && c.message == "" {
+	if c.bare(len(c.sessions)) && c.mode == nil && s.screen.Back <= 0 && !c.says() {
 		return c.view.H
 	}
 	return c.view.H - 1
+}
+
+// says reports whether the strip says anything over a live screen, for which alone it is there
+// with no row of its own
+func (c *client) says() bool { return c.leading || c.message != "" }
+
+// above is how many of the frame's rows lie above those: the strip's at the top
+func (c *client) above(s *session) int {
+	if c.cfg.Strip.Top && c.room(s) < c.view.H {
+		return 1
+	}
+	return 0
+}
+
+// line is the line of s's in the frame's row y, and whether one is: none is in the strip's
+func (c *client) line(s *session, y int) (line int64, on bool) {
+	y -= c.above(s)
+	return c.first(s) + int64(y), y >= 0 && y < c.room(s)
 }
 
 // attach asks for session id, or with 0 a new one running argv, the server's shell with none,
@@ -748,7 +777,7 @@ func (c *client) titled(m wire.Message) error {
 			}
 			text = strings.Clone(text[:n])
 		}
-		c.sessions[i].title, c.owed = text, true
+		c.sessions[i].title, c.sessions[i].tells, c.owed = text, 0, true
 	}
 	return nil
 }
@@ -1104,10 +1133,13 @@ func (c *client) pointed(ev terminal.Event) error {
 	case ev.MouseAction == terminal.MouseActionPress && held:
 		c.grab = grabProgram
 	}
+	line, on := c.line(s, ev.MouseY)
+	y := int(line-s.screen.Top()) + s.screen.Back // on the live screen, which a program has it on
 	switch {
 	case alterms:
 		c.point(s, ev)
-	case ev.MouseX < int(s.screen.State.Cols) && ev.MouseY < min(int(s.screen.State.Rows), c.room(s)):
+	case on && ev.MouseX < int(s.screen.State.Cols) && y < int(s.screen.State.Rows):
+		ev.MouseY = y
 		return c.input(ev)
 	}
 	return nil

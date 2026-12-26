@@ -879,7 +879,7 @@ func FuzzAnyBytesFromAServer(f *testing.F) {
 		term := newDesk(12, 5)
 		term.keep, term.refuses[terminal.SelectionPrimary] = false, true
 		cfg := cfg
-		cfg.Strip = config.Strip(from % 2)
+		cfg.Strip.Row, cfg.Strip.Top = config.Row(from%2), from/2%2 == 1
 		c := newClient(term, io.Discard, cfg)
 		r := &reader{src: bytes.NewReader(data), buf: make([]byte, 0, 1<<16)}
 		for i := 0; !c.done; i++ {
@@ -1900,10 +1900,11 @@ type driven struct {
 	strip  int                 // the rows the strip has of its own, 1 or none
 }
 
-// eitherStrip is the defaults, by turns with a row of the strip's own and with none
+// eitherStrip is the defaults, by turns with a row of the strip's own and with none, and that
+// two and two at the foot and at the top
 func eitherStrip(seed uint64) config.Config {
 	cfg := config.Default()
-	cfg.Strip = [...]config.Strip{config.StripAlways, config.StripTabs}[seed%2]
+	cfg.Strip.Row, cfg.Strip.Top = [...]config.Row{config.RowAlways, config.RowTabs}[seed%2], seed/2%2 == 1
 	return cfg
 }
 
@@ -1911,7 +1912,7 @@ func eitherStrip(seed uint64) config.Config {
 func drive(t *testing.T, cfg config.Config, k *vt.VT, back int) *driven {
 	st := k.State()
 	d := &driven{t: t, core: k, owed: true, took: func() {}, seeks: func(*wire.Search) {}, check: func([]string) {}}
-	if cfg.Strip == config.StripAlways {
+	if cfg.Strip.Row == config.RowAlways {
 		d.strip = 1
 	}
 	d.term = newFake(int(st.Cols), int(st.Rows)+d.strip)
@@ -1931,15 +1932,26 @@ func (d *driven) rows(y, n int) []core.Cell {
 	return cells
 }
 
-// shown is the rows the last frame shows, all but the strip, which has the last though it is
-// none of its own scrolled back, in the mode, and while it says anything else
+// shown is the rows the last frame shows, all but the strip, which has the last, or at the top
+// the first, though it is none of its own scrolled back, in the mode, and while it says anything
+// else
 func (d *driven) shown() []string {
 	frame, _ := d.term.last()
 	rows, c := texts(frame, d.term.w), d.client
-	if d.strip > 0 || c.mode != nil || c.shown().screen.Back > 0 || c.leading || c.message != "" {
+	switch said := d.strip > 0 || c.mode != nil || c.shown().screen.Back > 0 || c.leading || c.message != ""; {
+	case said && c.cfg.Strip.Top:
+		rows = rows[1:]
+	case said:
 		rows = rows[:len(rows)-1]
 	}
 	return rows
+}
+
+// placed is the terminal's cursor as the last frame was flushed, its row one of those shown
+func (d *driven) placed() terminal.Cursor {
+	at := d.term.placed
+	at.Y -= d.client.above(d.client.shown())
+	return at
 }
 
 // draw has the client draw what it can, and say what it has to
@@ -2072,6 +2084,14 @@ func (b *tabbed) size(tabs int) [2]int {
 	return [2]int{b.d.w, max(b.d.h-min(max(tabs-1, 0), 1), 1)}
 }
 
+// strips is the frame's row that the strip has, or is over
+func (b *tabbed) strips() int {
+	if b.c.cfg.Strip.Top {
+		return 0
+	}
+	return b.d.h - 1
+}
+
 // does has one thing happen to the client, and sees that its sessions are told their size as
 // that has changed, once, and nothing else has them told any
 func (b *tabbed) does(what string, thing func()) {
@@ -2163,8 +2183,8 @@ func (b *tabbed) answer(refused bool) {
 
 // With strip = "tabs" a session is told every row while it is the one tab, one row less while
 // there are more, as they go from one to two and back or the window resizes, and for nothing
-// that alterm says. That is over the last row, for as long as it is said, and every row else
-// is the session's.
+// that alterm says. That is over the last row, or with the strip at the top the first, for as
+// long as it is said, and every row else is the session's.
 func TestTheStripHasARowForTwoTabsAndIsOverOnesLastAsItSays(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) { // no time passes, so no frame is drawn without the rows it waits for
 		counts := map[string]int{}
@@ -2172,7 +2192,7 @@ func TestTheStripHasARowForTwoTabsAndIsOverOnesLastAsItSays(t *testing.T) {
 			r := rand.New(rand.NewPCG(seed, 12))
 			b := &tabbed{t: t, d: newDesk(40+r.IntN(20), 1+r.IntN(10)), cores: map[uint32]*vt.VT{}, seqs: map[uint32]uint32{}, told: map[uint32][2]int{}}
 			cfg := config.Default()
-			cfg.Strip = config.StripTabs
+			cfg.Strip.Row, cfg.Strip.Top = config.RowTabs, seed%2 == 1
 			b.c = newClient(b.d, io.Discard, cfg)
 			keys := func(spelled string) func() {
 				return func() {
@@ -2207,7 +2227,7 @@ func TestTheStripHasARowForTwoTabsAndIsOverOnesLastAsItSays(t *testing.T) {
 					b.does(name+"a size", func() { c.event(terminal.Event{Type: terminal.EventResize, Width: b.d.w, Height: b.d.h}) })
 				case n == 5:
 					b.does(name+"the pointer moved", func() {
-						c.event(pointer(r.IntN([]int{8, b.d.w}[r.IntN(2)]), []int{b.d.h - 1, r.IntN(b.d.h)}[r.IntN(2)], terminal.MouseBtnNone, terminal.MouseActionMove, 0))
+						c.event(pointer(r.IntN([]int{8, b.d.w}[r.IntN(2)]), []int{b.strips(), r.IntN(b.d.h)}[r.IntN(2)], terminal.MouseBtnNone, terminal.MouseActionMove, 0))
 					})
 				default:
 					said := []string{"ctrl_b", "ctrl_b [", "ctrl_b ? a b", "escape", "q", "x", "ctrl_b page_up", "shift_page_up", "ctrl_b end", "ctrl_b s", "ctrl_b n", "k", "ctrl_shift_f", "ctrl_b z"}
@@ -2237,18 +2257,22 @@ func TestTheStripHasARowForTwoTabsAndIsOverOnesLastAsItSays(t *testing.T) {
 				case c.leading:
 					says, want = "the prefix", " ctrl_b"
 				}
-				if link && c.mode == nil && s.screen.Back == 0 && c.at[1] == b.d.h-1 {
+				if link && c.mode == nil && s.screen.Back == 0 && c.at[1] == b.strips() {
 					says = "a link beneath that"
 				}
 				counts[says+map[bool]string{false: ", one tab", true: ", more tabs"}[len(b.tabs) > 1]]++
+				first := -s.screen.Back
 				if len(b.tabs) > 1 || want != "" {
-					strip := rows[len(rows)-1]
-					if rows = rows[:len(rows)-1]; !strings.Contains(strip, want) || c.leading && !strings.HasSuffix(strip, " ctrl_b") {
+					strip := rows[b.strips()]
+					if rows = slices.Delete(rows, b.strips(), b.strips()+1); !strings.Contains(strip, want) || c.leading && !strings.HasSuffix(strip, " ctrl_b") {
 						t.Fatalf("%swith %d tabs and %s the strip shows %q, want %q", name, len(b.tabs), says, strip, want)
+					}
+					if cfg.Strip.Top && len(b.tabs) == 1 && c.mode == nil && first == 0 {
+						first = 1 // the live screen's first row is under it
 					}
 				}
 				cells := make([]core.Cell, len(rows)*b.d.w)
-				k.Rows(cells, -s.screen.Back, len(rows))
+				k.Rows(cells, first, len(rows))
 				if lines := texts(cells, b.d.w); c.list == nil && !slices.Equal(rows, lines) || c.list != nil && len(rows) > 0 && !strings.HasPrefix(rows[0], " sessions: ") {
 					t.Fatalf("%swith %d tabs and %s, %d lines back, the rows shown are %q, want %q", name, len(b.tabs), says, s.screen.Back, rows, lines)
 				}
@@ -2267,72 +2291,120 @@ func TestTheStripHasARowForTwoTabsAndIsOverOnesLastAsItSays(t *testing.T) {
 	})
 }
 
-// With no row of the strip's own the last is the session's to the pointer: a press there is the
-// program's, or selects, or opens the link in it, though the strip shows that link's URI over
-// it. While the strip is there for anything else a press is no program's, no link is shown, and
-// a drag held on it scrolls forth. A page scrolled back keeps the screen's first line shown.
-func TestTheLastRowIsThePointersButBeneathWhatIsSaid(t *testing.T) {
-	const asks, last = core.ModeMouseClick, 23
-	press := func(y int, mods terminal.Modifier) terminal.Event {
+// With no row of the strip's own that at its place, the last or at the top the first, is the
+// session's to the pointer: a press there is the program's, or selects, or opens the link in it,
+// though the strip shows that link's URI over it. While the strip is there for anything else a
+// press is no program's, no link is shown, and a drag held on it scrolls the view its way, as one
+// held at the other end does the other. A page scrolled back keeps the screen's first line shown.
+func TestTheRowTheStripComesOverIsThePointersButBeneathWhatIsSaid(t *testing.T) {
+	const asks = core.ModeMouseClick
+	down := func(y int, mods terminal.Modifier) terminal.Event {
 		return pointer(3, y, terminal.MouseBtnLeft, terminal.MouseActionPress, mods)
-	}
-	over := func(c *client, d *desk, what, want string) {
-		t.Helper()
-		for range 3 { // which stays, however many frames are drawn
-			c.owed = true
-			c.draw()
-			if strip, _ := stripOf(d.fake); strip != want {
-				t.Fatalf("%s, the last row shows %q, want %q", what, strip, want)
-			}
-		}
 	}
 	linked := func(s *session) {
 		s.linked, s.screen.Extras, s.uris = true, slices.Repeat([]core.Extra{{Link: 1}}, len(s.screen.Cells)), map[uint32]string{1: "x://1"}
 	}
-	for _, modes := range []core.Mode{0, asks} {
-		c, d := windowed(eitherStrip(1), modes)
-		theirs := func(what string, y int, want bool) {
+	for _, place := range []struct {
+		seed        uint64 // of eitherStrip's
+		row, beside int    // the strip's and the one by it
+		there       string // what that row shows else
+	}{{1, 23, 22, "line 123"}, {3, 0, 1, "line 100"}} {
+		over := func(c *client, d *desk, what, want string) {
 			t.Helper()
-			c.event(press(y, 0))
-			c.event(pointer(3, y, terminal.MouseBtnLeft, terminal.MouseActionRelease, 0))
-			ms := slices.DeleteFunc(said(c), func(m wire.Message) bool { return m.Type() != wire.TypeInput })
-			if len(ms) != map[bool]int{true: 2}[want && modes != 0] {
-				t.Errorf("modes %#x, %s: the program is told %v, want its press and release %v", modes, what, ms, want && modes != 0)
+			for range 3 { // which stays, however many frames are drawn
+				c.owed = true
+				c.draw()
+				frame, _ := d.last()
+				if row := texts(frame, 80)[place.row]; row != want {
+					t.Fatalf("%s, row %d shows %q, want %q", what, place.row, row, want)
+				}
 			}
 		}
-		over(c, d, "with nothing said", "line 123")
-		theirs("a press on the last row", last, true)
+		for _, modes := range []core.Mode{0, asks} {
+			c, d := windowed(eitherStrip(place.seed), modes)
+			theirs := func(what string, y int, want bool) {
+				t.Helper()
+				c.event(down(y, 0))
+				c.event(pointer(3, y, terminal.MouseBtnLeft, terminal.MouseActionRelease, 0))
+				ms := slices.DeleteFunc(said(c), func(m wire.Message) bool { return m.Type() != wire.TypeInput })
+				if len(ms) != map[bool]int{true: 2}[want && modes != 0] || len(ms) > 0 && ms[0].(*wire.Input).Event.MouseY != y {
+					t.Errorf("modes %#x, %s: the program is told %v, want its press and release on row %d: %v", modes, what, ms, y, want && modes != 0)
+				}
+			}
+			over(c, d, "with nothing said", place.there)
+			theirs("a press on the row", place.row, true)
+			linked(c.shown())
+			c.event(pointer(3, place.row, terminal.MouseBtnNone, terminal.MouseActionMove, 0))
+			over(c, d, "the pointer over a link there", " x://1")
+			theirs("a press on the link", place.row, true)
+			c.event(down(place.row, terminal.ModCtrl|terminal.ModShift))
+			over(c, d, "it clicked", " "+notOpened+"links.schemes has no x")
+			theirs("a press on the message", place.row, false)
+			theirs("a press beside it", place.beside, true)
+			c.event(pointer(4, place.row, terminal.MouseBtnNone, terminal.MouseActionMove, 0))
+			over(c, d, "the pointer moved beneath it", " "+notOpened+"links.schemes has no x")
+			c.event(pointer(3, 5, terminal.MouseBtnNone, terminal.MouseActionMove, 0))
+			over(c, d, "the pointer over a link shown", " x://1")
+		}
+
+		c, d := windowed(eitherStrip(place.seed), 0)
+		c.shown().screen.State.CursorY = int32(place.row)
+		pressed(t, c, "shift_page_up")
+		frame, _ := d.last()
+		if rows := slices.Delete(texts(frame, 80), place.row, place.row+1); rows[0] != "line 78" || rows[22] != "line 100" || c.shown().screen.Back != 22 {
+			t.Errorf("a page back from the live screen shows %q to %q; want its first line, 100, to stay", rows[0], rows[22])
+		}
 		linked(c.shown())
-		c.event(pointer(3, last, terminal.MouseBtnNone, terminal.MouseActionMove, 0))
-		over(c, d, "the pointer over a link there", " x://1")
-		theirs("a press on the link", last, true)
-		c.event(press(last, terminal.ModCtrl|terminal.ModShift))
-		over(c, d, "it clicked", " "+notOpened+"links.schemes has no x")
-		theirs("a press on the message", last, false)
-		theirs("a press above it", last-1, true)
-		c.event(pointer(4, last, terminal.MouseBtnNone, terminal.MouseActionMove, 0))
-		over(c, d, "the pointer moved beneath it", " "+notOpened+"links.schemes has no x")
-		c.event(pointer(3, 5, terminal.MouseBtnNone, terminal.MouseActionMove, 0))
-		over(c, d, "the pointer over a link shown", " x://1")
+		c.event(pointer(3, place.row, terminal.MouseBtnNone, terminal.MouseActionMove, 0))
+		over(c, d, "scrolled back, the pointer on the strip", " 1"+strings.Repeat(" ", 71)+"22/100")
+		drag := func(what string, y, back int, cells func(sel view.Selection) view.Spot, want view.Spot) {
+			t.Helper()
+			c.event(down(6, 0))
+			c.event(pointer(3, y, terminal.MouseBtnLeft, terminal.MouseActionDrag, 0))
+			if c.creep(); c.shown().screen.Back != back {
+				t.Errorf("a drag held on %s leaves the view %d lines back, want %d", what, c.shown().screen.Back, back)
+			}
+			if at := cells(c.sel.cells); at != want {
+				t.Errorf("a drag held on %s selects to %+v, want %+v", what, at, want)
+			}
+			c.event(pointer(3, y, terminal.MouseBtnLeft, terminal.MouseActionRelease, 0))
+			c.pressed = press{} // so that the next is none's double
+		}
+		start, end := func(sel view.Selection) view.Spot { return sel.Start }, func(sel view.Selection) view.Spot { return sel.End }
+		if place.row > 0 {
+			drag("the strip", 23, 21, end, view.Spot{Line: 100 - 21 + 22, X: 79})
+			drag("the first row", 0, 22, start, view.Spot{Line: 100 - 22, X: 3})
+		} else {
+			drag("the strip", 0, 23, start, view.Spot{Line: 100 - 23, X: 0})
+			drag("the last row", 23, 22, end, view.Spot{Line: 100 - 22 + 22, X: 3})
+		}
 	}
 
-	c, d := windowed(eitherStrip(1), 0)
-	c.shown().screen.State.CursorY = last
-	pressed(t, c, "shift_page_up")
-	frame, _ := d.last()
-	if rows := texts(frame, 80); rows[0] != "line 78" || rows[last-1] != "line 100" || c.shown().screen.Back != last-1 {
-		t.Errorf("a page back from the live screen shows %q to %q; want its first line, 100, to stay", rows[0], rows[last-1])
+	// With a row of its own at the top it is no program's, and the rows under it are the screen's
+	cfg := config.Default()
+	cfg.Strip.Top = true
+	c, d := windowed(cfg, asks)
+	c.draw()
+	if frame, _ := d.last(); !slices.Equal(texts(frame, 80)[:3], []string{" 1", "line 100", "line 101"}) {
+		t.Errorf("the frame begins with %q", texts(frame, 80)[:3])
 	}
-	linked(c.shown())
-	c.event(pointer(3, last, terminal.MouseBtnNone, terminal.MouseActionMove, 0))
-	over(c, d, "scrolled back, the pointer on the strip", " 1"+strings.Repeat(" ", 71)+"22/100")
-	c.event(press(5, 0))
-	c.event(pointer(3, last, terminal.MouseBtnLeft, terminal.MouseActionDrag, 0))
-	if c.creep(); c.shown().screen.Back != last-2 {
-		t.Errorf("a drag held on the strip leaves the view %d lines back, want it a line forth of %d", c.shown().screen.Back, last-1)
+	for y, want := range map[int][]int{0: nil, 1: {0}, 24: {23}} {
+		c.event(down(y, 0))
+		var at []int
+		for _, m := range said(c) {
+			if in, ok := m.(*wire.Input); ok {
+				at = append(at, in.Event.MouseY)
+			}
+		}
+		if c.event(pointer(3, y, terminal.MouseBtnLeft, terminal.MouseActionRelease, 0)); !slices.Equal(at, want) {
+			t.Errorf("a press on row %d is told as on %v, want %v", y, at, want)
+		}
+		said(c)
 	}
-	if at, want := c.sel.cells.End, (view.Spot{Line: 100 - (last - 2) + last - 1, X: 79}); at != want {
-		t.Errorf("a drag held on the strip selects to %+v, want the last cell shown, %+v", at, want)
+	c.shown().screen.Back, c.pointing = 5, false // nested, where the terminal's pointer is the program's still
+	c.event(down(1, 0))
+	if ms := said(c); len(ms) != 1 || ms[0].(*wire.Input).Event.MouseY != 0 {
+		t.Errorf("scrolled back, a press on the first row under the strip is told as %v", ms)
 	}
 }
 
@@ -2451,8 +2523,9 @@ func TestAViewKeepsItsTextOnANewWidth(t *testing.T) {
 			held := func() int { return int(k.State().History) }
 			near := func() int { return 1 + r.IntN(min([]int{high, 5000}[r.IntN(2)], held())) } // as often few lines back as many
 			d := drive(t, cfg, k, near())
-			d.draw(d.client.event(pointer(0, 0, terminal.MouseBtnLeft, terminal.MouseActionPress, 0)))
-			d.draw(d.client.event(pointer(3, 1, terminal.MouseBtnLeft, terminal.MouseActionDrag, 0)))
+			above := d.client.above(d.client.shown())
+			d.draw(d.client.event(pointer(0, above, terminal.MouseBtnLeft, terminal.MouseActionPress, 0)))
+			d.draw(d.client.event(pointer(3, above+1, terminal.MouseBtnLeft, terminal.MouseActionDrag, 0)))
 			if d.client.sel == nil {
 				t.Fatal("no selection is being made")
 			}
@@ -2859,7 +2932,7 @@ func arrives(m wire.Message) wire.Message {
 // windowed is a client of a window, its text cfg's size, that shows a session of 24 rows whose
 // program set modes, 100 lines of history held
 func windowed(cfg config.Config, modes core.Mode) (*client, *desk) {
-	d := newDesk(80, 25-int(cfg.Strip)) // the strip's row, or none
+	d := newDesk(80, 25-int(cfg.Strip.Row)) // the strip's row, or none
 	d.cell = float64(cfg.TextSize)
 	c := newClient(d, io.Discard, cfg)
 	c.handle(&wire.Attached{Session: 1, Cols: 80, Rows: 24})

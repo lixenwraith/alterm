@@ -56,18 +56,6 @@ const (
 // keyForms are the forms of a key as the settings file names them
 var keyForms = [...]string{KeysFull: "full", KeysLegacy: "legacy"}
 
-// Strip is when the strip of tabs has a row of its own: always, or while there are two tabs
-// or more
-type Strip uint8
-
-const (
-	StripAlways Strip = iota
-	StripTabs
-)
-
-// strips are when the strip is there as the settings file names it
-var strips = [...]string{StripAlways: "always", StripTabs: "tabs"}
-
 // Command is what a client's keys ask of it
 type Command uint8
 
@@ -226,7 +214,7 @@ type Config struct {
 	Maximized       bool              // the window opens filling its screen
 	TextSize        int               // the pixels a line is tall as the window opens, on Windows times its display's scale
 	FallbackFonts   []string          // the window's fonts for what Hack lacks: whole paths, some with a # and a face's number
-	Strip           Strip             // when the strip has a row of its own
+	Strip           Strip             // when the strip of tabs has a row of its own, and what stands on it
 	Pointer         Pointer           // who takes the pointer nested
 	PointerModifier terminal.Modifier // held, gives alterm the pointer a program takes
 	ZoomModifier    terminal.Modifier // held, has the wheel zoom the window; 0, it never does
@@ -298,7 +286,6 @@ type file struct {
 	Maximized       bool     `toml:"maximized"`
 	TextSize        int      `toml:"text_size"`
 	FallbackFonts   []string `toml:"fallback_fonts"`
-	Strip           string   `toml:"strip"`
 	Pointer         string   `toml:"pointer"`
 	PointerModifier string   `toml:"pointer_modifier"`
 	ZoomModifier    string   `toml:"zoom_modifier"`
@@ -310,6 +297,7 @@ type file struct {
 	Bindings        spelled  `toml:"bindings"`
 	Chords          spelled  `toml:"chords"`
 	Select          spelled  `toml:"select"`
+	Strip           strip    `toml:"strip"`
 	Links           struct {
 		Modifier string   `toml:"modifier"`
 		Schemes  []string `toml:"schemes"`
@@ -334,7 +322,7 @@ const onWindows = runtime.GOOS == "windows"
 // defaults is every key as a file setting none reads, on Windows or elsewhere. Only
 // there has full screen chords: an X window's manager has its own, and programs read F11.
 func defaults(windows bool) file {
-	f := file{Frontend: frontends[FrontendAuto], TextSize: 24, Strip: strips[StripAlways], Pointer: pointers[PointerTerminal], PointerModifier: "shift",
+	f := file{Frontend: frontends[FrontendAuto], TextSize: 24, Pointer: pointers[PointerTerminal], PointerModifier: "shift",
 		ZoomModifier: "ctrl", KeyForm: keyForms[KeysFull], History: 10000, ProgramCopy: true, Prefix: "ctrl_b"}
 	for i, keys := range f.keys() {
 		*keys = make(spelled)
@@ -344,6 +332,7 @@ func defaults(windows bool) file {
 			}
 		}
 	}
+	f.Strip.Row, f.Strip.At, f.Strip.Align, f.Strip.Tab.Text = stripRows[RowAlways], stripAts[0], aligns[0], " {number}{ title}{marks} "
 	f.Links.Modifier, f.Links.Schemes, f.Links.Opener = "ctrl", []string{"http", "https"}, []string{"xdg-open"}
 	own := drawn()
 	f.Colors.Foreground, f.Colors.Background = own.Foreground.Hex(), own.Background.Hex()
@@ -413,6 +402,9 @@ func (f file) read(data []byte) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	if was, ok := tree["strip"].(string); ok {
+		return Config{}, fmt.Errorf("strip: it is a table now, [strip], and in that row = %q", was)
+	}
 	for _, t := range tables { // one key is a list of one
 		keys, _ := tree[t.name].(map[string]any)
 		for command, key := range keys {
@@ -466,7 +458,7 @@ func (f file) config() (Config, error) {
 	}
 	cfg := Config{Shell: f.Shell, History: f.History, ProgramCopy: f.ProgramCopy, Maximized: f.Maximized, TextSize: f.TextSize, FallbackFonts: f.FallbackFonts,
 		Frontend: Frontend(pick("frontend", f.Frontend, frontends[:])), Pointer: Pointer(pick("pointer", f.Pointer, pointers[:])),
-		KeyForm: KeyForm(pick("key_form", f.KeyForm, keyForms[:])), Strip: Strip(pick("strip", f.Strip, strips[:]))}
+		KeyForm: KeyForm(pick("key_form", f.KeyForm, keyForms[:])), Strip: f.Strip.read(refuse, pick, within)}
 	within("history", f.History, 0, MaxHistory)
 	within("text_size", f.TextSize, textLeast, textMost)
 	held := func(key, name string) terminal.Modifier { return mods[pick(key, name, modifiers[:])].mod }
@@ -489,8 +481,8 @@ func (f file) config() (Config, error) {
 		}
 	}
 	colored := func(key, spelled string) color.RGB {
-		c, err := color.ParseHex(spelled)
-		if err != nil || len(spelled) != len("#rrggbb") {
+		c, ok := parseColor(spelled)
+		if !ok {
 			refuse(key, "%q is no color as \"#rrggbb\" is", spelled)
 		}
 		return c

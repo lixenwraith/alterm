@@ -218,7 +218,18 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   one, what the runtime does beside it: set it against a copy's, as a time is.
 - Where a frame's cost went is read by function: `callgrind_annotate` of a long run
   less that of a short one. A loop put in a longer function lost a register, 10 % of
-  a selection's row, and had it back in a function of its own.
+  a selection's row, and had it back in a function of its own. With
+  `--toggle-collect='*client).draw'` it counts what `draw` does alone, the same to 5
+  instructions from run to run.
+- A field of `view.View` moved past its first 128 bytes takes a longer instruction wherever it is
+  read, and the padding that then fell in `reverse`'s loop cost an instruction a cell: what
+  each row reads stands first.
+- That the strip looks as it did is read from the build before: its `view` copied into a module
+  outside the tree, and random tabs, messages and widths drawn by both. Where the shown tab has no
+  room and a wide rune is cut, the two may differ.
+- Of the strip's commands, starting all that are due from one goroutine has the client's threads
+  sleep more often, 73 times a second for 57, and one frame for all their lines, 53 for 56, is
+  within what one run and the next differ by.
 - A bound of time is tested in a `testing/synctest` bubble over a client the test
   drives itself, `handle` then `draw`; one over a socket never idles there.
 - An answer to a `History` may lack its first rows while the client's state still counts
@@ -251,6 +262,7 @@ techniques, a bullet each. Delete a note the code has since made impossible.
 - Every second seed of those properties has no row for the strip (`eitherStrip`), so that the
   mode's view is a row shorter than its screen: what goes wrong with a view gone down its
   screen, `Back` below 0, shows there at one seed in 100, and with the strip's row at none.
+  Of each four two have the strip at the top, where a frame's row and its view's differ.
 - The client's fuzz target stops counting at some 80 runs while the fuzzer
   minimizes: `-fuzzminimizetime=20x` runs it 570,000 times in its minute.
 - A mark is typed into tmux as its bytes, `send-keys -l $'cafe\xcc\x81'`: bash leaves a

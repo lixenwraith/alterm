@@ -1,6 +1,7 @@
 package client
 
 import (
+	"os"
 	"syscall"
 
 	"golang.org/x/sys/windows"
@@ -11,3 +12,6 @@ import (
 func detached() *syscall.SysProcAttr {
 	return &syscall.SysProcAttr{CreationFlags: windows.DETACHED_PROCESS | windows.CREATE_NEW_PROCESS_GROUP}
 }
+
+// kill ends a program that detached started, and nothing that started
+func kill(program *os.Process) { program.Kill() }
