@@ -21,7 +21,7 @@ import (
 
 // The keys a test's settings bind, and those pressed at a client of them: what a key is bound to
 // in one table may be pressed for another
-var chordsBound = strings.Fields("alt_a alt_b alt_c alt_left alt_right alt_1 alt_! alt_shift_1 alt_shift_n ctrl_alt_x ctrl_shift_t ctrl_tab ctrl_t f1 f2 shift_page_up shift_up ctrl_= super_a")
+var chordsBound = strings.Fields("alt_a alt_b alt_c alt_left alt_right alt_1 alt_! alt_shift_1 alt_shift_n alt_x alt_y f3 f4 ctrl_alt_x ctrl_shift_t ctrl_tab ctrl_t f1 f2 shift_page_up shift_up ctrl_= super_a")
 
 // anySettings is a settings file of r's own, which may be refused: each key left out or any of its
 // values, a few commands bound anew in each table, and reload by f12 behind the prefix
@@ -60,7 +60,18 @@ func anySettings(r *rand.Rand) string {
 	} else {
 		set("prefix", `"ctrl_b"`, `"ctrl_a"`, `"f9"`, `"alt_z"`)
 	}
+	b.WriteString("[programs]\n")
+	programs := []string{}
+	for _, name := range []string{"lock", "a b", "shot"} {
+		if r.IntN(2) == 0 {
+			programs = append(programs, fmt.Sprintf("%q", name))
+			fmt.Fprintf(&b, "%q = { run = [%q, \"-s\"]%s }\n", name, "/none/"+one("a", "b"), one("", ", place = \"tab\"", ", place = \"background\""))
+		}
+	}
 	b.WriteString("[bindings]\nreload = \"f12\"\n")
+	for _, name := range programs {
+		fmt.Fprintf(&b, "%s = %s\n", name, keys("alt_x", "alt_y", "f3"))
+	}
 	for _, name := range strings.Fields("new next prev detach kill list page_up page_down line_up top copy paste paste_primary zoom_in zoom_out zoom_reset fullscreen select search_back search_forth") {
 		if alone {
 			fmt.Fprintf(&b, "%s = %s\n", name, keys(chordsBound...))
@@ -69,6 +80,9 @@ func anySettings(r *rand.Rand) string {
 		}
 	}
 	b.WriteString("[chords]\n")
+	for _, name := range programs {
+		fmt.Fprintf(&b, "%s = %s\n", name, keys("alt_x", "alt_y", "f4"))
+	}
 	for _, name := range strings.Fields("new next prev list page_up line_up copy paste zoom_in select search_back") {
 		if r.IntN(3) == 0 {
 			fmt.Fprintf(&b, "%s = %s\n", name, keys(chordsBound...))
@@ -159,12 +173,14 @@ func (p *played) serve() {
 	for more := true; more; {
 		synctest.Wait() // what was run has printed
 		more = false
-		for len(p.term.events)+len(p.strip.prints) > 0 {
+		for len(p.term.events)+len(p.strip.prints)+len(p.failed) > 0 {
 			select {
 			case ev := <-p.term.events:
 				p.event(ev)
 			case m := <-p.strip.prints:
 				p.takes(m)
+			case err := <-p.failed:
+				p.message, p.owed = err.Error(), true
 			}
 			more = true
 		}

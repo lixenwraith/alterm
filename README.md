@@ -165,6 +165,8 @@ session alone. The commands, after the prefix, `ctrl_b`:
   at, and `f` full screen and back
 - `reload` the settings read again ([below](#settings-read-again)), by the key they give it: it
   has none else
+- a program of your own, over what is shown or with no terminal, by the key the settings give it
+  ([below](#programs-that-keys-run))
 - the prefix again sends it to the program; any other key drops it
 
 The server goes on as the alterm it was started as, whatever is installed since, until
@@ -407,6 +409,9 @@ search_forth = "/"
 search_next = ["n", "f3"]
 search_prev = ["N", "shift_f3"]
 
+[programs]           # programs of your own, each by a name that [bindings] and [chords] then bind
+                     # as a command's: name = { run = ["a program", "its argument"], place = "tab" }
+
 [strip]              # the strip of tabs, and pieces of text beside them
 row = "always"       # its row: always, or tabs, while there are two or more
 at = "foot"          # where that is: foot, or top
@@ -506,6 +511,36 @@ A key pressed alone, a chord or any binding with no prefix, must not be a
 character a program would read as text, and is the client's alone: `shift_page_up`
 scrolls and leaves `page_up` to the program. Over the list and in the mode that selects
 by keys any key may be bound, and over a search's text none that types.
+
+### Programs that keys run
+
+```toml
+[programs]
+lock = { run = ["cmatrix", "-s"] }
+shot = { run = ["import", "/tmp/shot.png"], place = "background" }
+
+[bindings]
+lock = "x"
+
+[chords]
+shot = "alt_s"
+```
+
+- A program has a name of yours, by which `[bindings]` and `[chords]` give it a key or a list of
+  them, as they do a command. A name that is a command's is refused.
+- `run` is the program and its arguments, as a list. It has no shell but one it names, and starts
+  in the directory alterm was started in.
+- `place = "tab"`, which it is where nothing is said, shows it in a tab of its own. As the program
+  ends the tab goes, and the one its key was pressed over comes back. The program goes with its
+  tab as well: by `kill`, by `detach`, which leaves any other session running, and as alterm ends.
+  Only an alterm killed outright leaves it, a session like any other.
+- It has one tab at most: its key shows that where it is there, and does nothing over it.
+- `place = "background"` runs it with no terminal, as a link's opener is run, and what it prints
+  goes nowhere. Each press runs it once more, though the last run goes on, and none ends with alterm.
+- The strip says why one does not start, or in the background ends with an error, until a key:
+  `programs.shot.run: exit status 1`.
+
+So `x` after the prefix has cmatrix over the screen until any key is pressed.
 
 ### Settings read again
 

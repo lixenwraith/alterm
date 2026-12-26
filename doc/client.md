@@ -130,6 +130,22 @@ lays out its frames and `config` reads its settings.
   scrolled view where it is, and types nothing that would make its client the
   session's size.
 
+## Programs that keys run
+
+- One in a tab is a session the client asks of the server as it does a shell's, by an `Attach` with
+  the program for its command, and the server knows no more of it: `alterm ls` lists it while it
+  runs. That it goes with its tab is the client's doing (`session.program`): it sends a `Kill` where
+  it would a `Detach`, and one for each such tab as it ends, whatever ends it. One whose `Attach` is
+  not answered yet has no number to be killed by, so the client waits for the answer, 5 s at most.
+- Its tab knows the session its key was pressed over last (`session.over`), which is shown again as
+  the tab goes. As that one goes first, what it was opened over itself takes its place.
+- A key held down comes as press after press, but where the program shown asks for releases. So a
+  program has one tab, asked for once, and over it its key does nothing: passed on, the second press
+  would end a `cmatrix -s` as it begins.
+- One with no terminal is run as a link's opener is (`client.spawn`), in a session of its own with
+  nothing to read and nowhere to print, so nothing it does holds the client up. It is not ended with
+  the client, nor kept from running twice: a key that turns the sound up is pressed again at once.
+
 ## The settings read again
 
 - All that a client takes of its settings and may take anew it takes in one place, `client.use`: as

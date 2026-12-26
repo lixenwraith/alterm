@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -366,5 +368,125 @@ func TestALateHangUpTakesNoWords(t *testing.T) {
 	text, _ := bufio.NewReader(pipe).ReadString('\n')
 	if status, said := <-ended, strings.TrimLeft(text, "\x00"); status != 1 || !strings.HasPrefix(said, "alterm: the terminal is gone") {
 		t.Errorf("the client ended with status %d, saying %q", status, said)
+	}
+}
+
+// programs is settings of the test's own whose keys behind the prefix run a program each: e one
+// that ends at a key, n one that never does, x no file, and b one in the background that prints
+// without end; and the pid each of the second and the last had, once it is there
+func programs(t *testing.T) (cfg config.Config, pid func(n int) int) {
+	t.Helper()
+	pids := filepath.Join(t.TempDir(), "pids")
+	cfg = own(t, "echo the shell of the settings\nexec cat\n", fmt.Sprintf(`[programs]
+ends = { run = ["sh", "-c", "echo it ends at a key; read x"] }
+never = { run = ["sh", "-c", "echo $$ >> '%[1]s'; echo it never ends; exec sleep 1000"], place = "tab" }
+none = { run = ["/none/there"] }
+floods = { run = ["sh", "-c", "echo $$ >> '%[1]s'; while :; do echo a line; done"], place = "background" }
+[bindings]
+ends = "e"
+never = "n"
+none = "x"
+floods = "b"
+next = "o"
+`, pids))
+	return cfg, func(n int) int {
+		t.Helper()
+		for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+			data, _ := os.ReadFile(pids)
+			if all := strings.Fields(string(data)); len(all) >= n {
+				pid, _ := strconv.Atoi(all[n-1])
+				return pid
+			}
+		}
+		t.Fatalf("no program %d started", n)
+		return 0
+	}
+}
+
+// ended waits for a program to be gone, and for the server to have the shell's session alone
+func ended(t *testing.T, cfg config.Config, what string, pid int) {
+	t.Helper()
+	var lines []string
+	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		if lines, _ = client.List(cfg); unix.Kill(pid, 0) == unix.ESRCH && len(lines) == 1 {
+			return
+		}
+	}
+	t.Errorf("%s: a program is there still, or its session: %q", what, lines)
+}
+
+// A key's program is shown in a tab over the shell's, which is back as the program ends, or the
+// tab goes, by whichever command, and the program with it; one that is no file is said so, and one
+// in the background holds the client up in nothing, whatever it prints
+func TestAKeysProgramRunsOverTheShell(t *testing.T) {
+	cfg, pid := programs(t)
+	o, _ := nest(cfg, client.Ask{New: true})
+	const shell, key = "the shell of the settings", "\x02"
+	alone := func(text string) {
+		t.Helper()
+		o.shows(t, text)
+		o.await(t, text+" alone", func(c *vt.VT) bool {
+			cells := make([]core.Cell, 80)
+			c.Rows(cells, 0, 1)
+			var b strings.Builder
+			for _, c := range cells {
+				b.WriteRune(max(c.Rune, ' '))
+			}
+			return strings.TrimSpace(b.String()) == text
+		})
+	}
+	alone(shell)
+	o.keys <- []byte(key + "e")
+	alone("it ends at a key")
+	o.keys <- []byte("\r")
+	alone(shell)
+	for n, leaves := range []string{"d", "&"} {
+		o.keys <- []byte(key + "n")
+		alone("it never ends")
+		never := pid(n + 1)
+		o.keys <- []byte(key + "o" + key + "n") // and shown again
+		alone("it never ends")
+		o.keys <- []byte(key + leaves)
+		alone(shell)
+		ended(t, cfg, "its tab left by "+leaves, never)
+	}
+	o.keys <- []byte(key + "x")
+	o.shows(t, "programs.none.run: exec: \"/none/there\": ")
+	alone(shell)
+	o.keys <- []byte(key + "b")
+	floods := pid(3)
+	defer unix.Kill(-floods, unix.SIGKILL)
+	for n := range 20 {
+		o.keys <- fmt.Appendf(nil, "%d and on\r", n)
+		o.shows(t, fmt.Sprintf("%d and on", n))
+	}
+	if err := unix.Kill(floods, 0); err != nil {
+		t.Errorf("the program in the background is gone: %v", err)
+	}
+	if tty, err := exec.Command("ps", "-o", "tty=", "-p", strconv.Itoa(floods)).Output(); err != nil || strings.Trim(string(tty), "?- \n") != "" {
+		t.Errorf("the program in the background has the terminal %q, %v", tty, err)
+	}
+	o.keys <- []byte(key + "d")
+}
+
+// A program in a tab goes with the client, whether that is asked to end or its terminal is gone,
+// and the shell goes on
+func TestAProgramInATabGoesWithItsClient(t *testing.T) {
+	cfg, pid := programs(t)
+	for n, end := range []struct {
+		how string
+		ask string
+		do  func(o *tty)
+	}{
+		{"asked to end", "new", func(o *tty) { client, _ := o.guarded(0); unix.Kill(client, unix.SIGTERM); o.pty.Wait() }},
+		{"its terminal gone", "", func(o *tty) { o.goes() }},
+	} {
+		o := onTTY(t, cfg, "alterm "+end.ask)
+		o.shows(t, "the shell of the settings")
+		o.types("\x02n")
+		o.shows(t, "it never ends")
+		never := pid(n + 1)
+		end.do(o)
+		ended(t, cfg, "the client "+end.how, never)
 	}
 }

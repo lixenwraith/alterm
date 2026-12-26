@@ -2,7 +2,6 @@ package client
 
 import (
 	"encoding/binary"
-	"os/exec"
 	"slices"
 	"strings"
 	"time"
@@ -175,17 +174,7 @@ func (c *client) open(uri string) {
 		c.message, c.owed = notOpened+why, true
 		return
 	}
-	links := &c.cfg.Links
-	cmd := exec.Command(links.Opener[0], append(slices.Clone(links.Opener[1:]), uri)...)
-	cmd.SysProcAttr = detached()
-	go func() {
-		if err := cmd.Run(); err != nil {
-			select {
-			case c.failed <- err:
-			default: // one is on its way to the strip
-			}
-		}
-	}()
+	c.spawn(append(slices.Clone(c.cfg.Links.Opener), uri), notOpened+"links.opener: ")
 }
 
 // recolor asks for the colors s's program set since its screen's were read, and

@@ -2,6 +2,7 @@ package config
 
 import (
 	"bytes"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -286,6 +287,53 @@ func TestAKeyIsOneCommandsInEachPlace(t *testing.T) {
 	}
 }
 
+// A program of the settings' is bound by its name as a command is, behind the prefix and alone but
+// not in the mode, runs in a tab where nothing is said of that, and has no command's name
+func TestAProgramIsBoundByItsName(t *testing.T) {
+	cfg, err := Load(settings(t, "[programs]\nshot = { run = [\"import\", \"/tmp/a b.png\"], place = \"background\" }\nlock = { run = [\"cmatrix\", \"-s\"] }\n"+
+		"\"a b\" = { run = [\"top\"], place = \"tab\" }\n[bindings]\nlock = \"x\"\n[chords]\nlock = [\"alt_x\", \"f5\"]\nshot = \"alt_s\"\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []Program{{"a b", []string{"top"}, true}, {"lock", []string{"cmatrix", "-s"}, true}, {"shot", []string{"import", "/tmp/a b.png"}, false}}; !reflect.DeepEqual(cfg.Programs, want) {
+		t.Errorf("the programs are %+v, want %+v", cfg.Programs, want)
+	}
+	for spelled, want := range map[string][2]string{"x": {"lock", ""}, "alt_x": {"", "lock"}, "f5": {"", "lock"}, "alt_s": {"", "shot"}, "f6": {}} {
+		k, _ := ParseChord(spelled)
+		ev := event(k.Key, k.Rune, 0, 0, "", k.Mods)
+		for i, keys := range []Keys{cfg.Bindings, cfg.Chords} {
+			got := ""
+			if c, bound := keys.Command(ev, [...]Place{AfterPrefix, InWindow}[i]); bound {
+				got = cfg.Programs[c-Commands].Name
+			}
+			if got != want[i] {
+				t.Errorf("%s in %s runs %q, want %q", spelled, tables[i].name, got, want[i])
+			}
+		}
+	}
+	const lock = "[programs]\nlock = { run = [\"cmatrix\"] }\n"
+	for text, want := range map[string]string{
+		"[programs]\nnew = { run = [\"a\"] }\n[bindings]\nnew = \"x\"\n":                      "line 2: programs.new: it is a command's name",
+		"[programs]\nleave = { run = [\"a\"] }\n":                                             "line 2: programs.leave: it is a command's name",
+		"[programs]\nlock = {}\n":                                                             "line 2: programs.lock.run: it names no program",
+		"[programs]\n\"a b\" = { run = [\"\"] }\n":                                            "line 2: programs.\"a b\".run: it names no program",
+		"[programs]\nlock = { run = [\"a\"], place = \"window\" }\n":                          "line 2: programs.lock.place: \"window\" is not tab or background",
+		"[programs]\nlock = { run = [\"a\"], place = \"\" }\n":                                "line 2: programs.lock.place: \"\" is not tab or background",
+		"[programs]\nlock = { run = [\"a\"], key = \"x\" }\n":                                 "line 2: unknown key \"programs.lock.key\"",
+		"[programs.lock]\nrun = \"cmatrix\"\n":                                                "line 2: programs.lock.run: ",
+		"[bindings]\nlock = \"x\"\n":                                                          "line 2: unknown key \"bindings.lock\"",
+		lock + "[select]\nlock = \"x\"\n":                                                     "line 4: unknown key \"select.lock\"",
+		lock + "[bindings]\nlock = \"c\"\n":                                                   "line 4: bindings.lock: c is new's key",
+		lock + "[chords]\nlock = \"ctrl_tab\"\n":                                              "line 4: chords.lock: ctrl_tab is next's key",
+		lock + "[chords]\nlock = \"x\"\n":                                                     "line 4: chords.lock: x types",
+		lock + "top_ = { run = [\"a\"] }\n[bindings]\ntop_ = \"x\"\nlock = [\"f1\", \"x\"]\n": "line 5: bindings.top_: x is lock's key",
+	} {
+		if _, err := Load(settings(t, text)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: %v, want it refused as %q", text, err, want)
+		}
+	}
+}
+
 // alone binds every command to a chord, as a window may with no prefix, but one
 // of the list's, which no program reads, to a character
 const alone = "new = \"alt_c\"\nnext = \"alt_n\"\nprev = \"alt_p\"\ndetach = \"alt_d\"\nkill = \"\"\nlist = \"f2\"\nlist_leave = \"q\"\n" +
@@ -339,7 +387,9 @@ func TestEachKeyOfAListRunsItsCommand(t *testing.T) {
 func FuzzAnySettingsAreTakenOrRefused(f *testing.F) {
 	for _, text := range []string{"", "prefix = \"\"\n[bindings]\n" + alone, "text_size = 12\nhistory = 0\nzoom_modifier = \"\"\n",
 		"[bindings]\nnew = [\"c\", \"ctrl_c\", \"\"]\nkill = []\n[chords]\nzoom_in = \"ctrl_+\"\nfullscreen = [\"f11\", \"alt_enter\"]\n", "fallback_fonts = [\"/a.ttc#2\", \"/b\"]\n",
-		"[bindings]\nreload = \"r\"\nkill = \"c\"\n[chords]\nreload = [\"f5\", \"ctrl_shift_r\"]\n", "a.b = 1\n[[strip.left]]\n[a\n", "[select]\nleave = [\"q\", \"ctrl_b\"]\npage_up = []\nword_end = \"\"\n[bindings]\nsearch_take = \"enter\"\nlist_choose = [\"enter\", \"x\"]\n", "prefix = \"f12\"\n[links]\nopener = [\"a\", \"b\"]\nschemes = []\n",
+		"[bindings]\nreload = \"r\"\nkill = \"c\"\n[chords]\nreload = [\"f5\", \"ctrl_shift_r\"]\n", "a.b = 1\n[[strip.left]]\n[a\n",
+		"[programs]\nlock = { run = [\"cmatrix\", \"-s\"] }\n\"a b\" = { run = [\"b\"], place = \"background\" }\n[bindings]\nlock = \"x\"\n[chords]\n\"a b\" = [\"alt_x\", \"f5\"]\nlock = \"\"\n",
+		"[programs]\nnew = { run = [] }\n[select]\nnew = \"x\"\n", "[select]\nleave = [\"q\", \"ctrl_b\"]\npage_up = []\nword_end = \"\"\n[bindings]\nsearch_take = \"enter\"\nlist_choose = [\"enter\", \"x\"]\n", "prefix = \"f12\"\n[links]\nopener = [\"a\", \"b\"]\nschemes = []\n",
 		"maximized = true\n[colors]\nforeground = \"#c0CAf5\"\nbackground = \"#1a1b26\"\n" + sixteen("#f7768e"), "[colors]\npalette = [\"#000000\", \"#fff\"]\n",
 		"[strip]\nrow = \"tabs\"\nat = \"top\"\nalign = \"center\"\nstyle = \"on #262626\"\nleft = [{ text = \" {group}\", style = \"bold #87d787\" }, { text = \"{{{ host}: }}\" }, { text = \" PREFIX \", style = \"#000000 on #87d787\", when = \"prefix\" }]\n" +
 			"tab = { text = \" {number}:{name}{ marks} \", style = \"#87d7d7\" }\nshown = { text = \"[{number}{(title)}]\" }\nbell = { style = \"bold\" }\nunseen = { style = \"bold #ff8787\" }\n",
@@ -364,20 +414,44 @@ func FuzzAnySettingsAreTakenOrRefused(f *testing.F) {
 		}
 		f := defaults(false)
 		f.Prefix = cfg.Prefix.String()
+		if !slices.IsSortedFunc(cfg.Programs, func(a, b Program) int { return strings.Compare(a.Name, b.Name) }) {
+			t.Fatalf("the programs are %+v", cfg.Programs)
+		}
+		for _, p := range cfg.Programs {
+			for c := range Commands {
+				if len(p.Run) == 0 || p.Run[0] == "" || p.Name == c.String() {
+					t.Fatalf("%+v is taken as a program", p)
+				}
+			}
+			spelled := f.Programs[p.Name]
+			spelled.Run, spelled.Place = p.Run, &programPlaces[map[bool]int{true: 0, false: 1}[p.Tab]]
+			f.Programs = maps.Collect(maps.All(f.Programs))
+			f.Programs[p.Name] = spelled
+		}
+		named := func(c Command) string {
+			if c < Commands {
+				return c.String()
+			}
+			return cfg.Programs[c-Commands].Name
+		}
 		var owner [InMode + 1]map[Chord]Command
 		for i, keys := range cfg.keys() {
-			for c := range Commands {
-				if commands[c].at&tables[i].at == 0 {
-					if len(keys[c]) > 0 {
-						t.Fatalf("%v has the keys %v in %s", c, keys[c], tables[i].name)
+			if len(*keys) != int(Commands)+len(cfg.Programs) {
+				t.Fatalf("%s has the keys of %d commands, of %d and %d programs", tables[i].name, len(*keys), Commands, len(cfg.Programs))
+			}
+			for n, bound := range *keys {
+				c := Command(n)
+				if c.at()&tables[i].at == 0 {
+					if len(bound) > 0 {
+						t.Fatalf("%s has the keys %v in %s", named(c), bound, tables[i].name)
 					}
 					continue
 				}
 				spelled := []string{}
-				for _, k := range keys[c] {
+				for _, k := range bound {
 					spelled = append(spelled, k.String())
 					for _, p := range places {
-						if commands[c].at&tables[i].at&p == 0 {
+						if c.at()&tables[i].at&p == 0 {
 							continue
 						}
 						if p == AfterPrefix && cfg.Prefix == (Chord{}) {
@@ -387,12 +461,12 @@ func FuzzAnySettingsAreTakenOrRefused(f *testing.F) {
 							owner[p] = make(map[Chord]Command)
 						}
 						if was, taken := owner[p][k]; k == (Chord{}) || k == cfg.Prefix && p != InMode || taken && was != c || p&(InWindow|OverText) != 0 && k.Types() {
-							t.Fatalf("%v is taken as %v's key at %v, the prefix %v", k, c, p, cfg.Prefix)
+							t.Fatalf("%v is taken as %s's key at %v, the prefix %v", k, named(c), p, cfg.Prefix)
 						}
 						owner[p][k] = c
 					}
 				}
-				(*f.keys()[i])[c.String()] = spelled
+				(*f.keys()[i])[named(c)] = spelled
 			}
 		}
 		f.Colors.Foreground, f.Colors.Background = cfg.Colors.Foreground.Hex(), cfg.Colors.Background.Hex()
@@ -407,7 +481,7 @@ func FuzzAnySettingsAreTakenOrRefused(f *testing.F) {
 			t.Fatal(err)
 		}
 		if back, err := defaults(false).read(text); err != nil || back.Prefix != cfg.Prefix || back.Colors != cfg.Colors || !reflect.DeepEqual(back.Strip, cfg.Strip) ||
-			!reflect.DeepEqual(back.Bindings, cfg.Bindings) || !reflect.DeepEqual(back.Chords, cfg.Chords) || !reflect.DeepEqual(back.Select, cfg.Select) {
+			!reflect.DeepEqual(back.Bindings, cfg.Bindings) || !reflect.DeepEqual(back.Chords, cfg.Chords) || !reflect.DeepEqual(back.Select, cfg.Select) || !reflect.DeepEqual(back.Programs, cfg.Programs) {
 			t.Fatalf("written as\n%s\nthe keys read back as %v, %v, %v, the strip as %+v, %v", text, back.Prefix, back.Bindings, back.Chords, back.Strip, err)
 		}
 	})

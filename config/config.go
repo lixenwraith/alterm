@@ -61,8 +61,9 @@ const (
 // keyForms are the forms of a key as the settings file names them
 var keyForms = [...]string{KeysFull: "full", KeysLegacy: "legacy"}
 
-// Command is what a client's keys ask of it
-type Command uint8
+// Command is what a client's keys ask of it: one of alterm's, or from Commands on a program of the
+// settings', as Config.Programs has them
+type Command int
 
 const (
 	CommandNew          Command = iota // start a session and show it
@@ -113,7 +114,7 @@ const (
 	CommandSearchPrev   // or the other way
 	CommandDrop         // drop the selection, or the match shown; with neither, leave the mode
 	CommandLeave        // leave the mode
-	Commands            // how many there are
+	Commands            // how many alterm has
 )
 
 // Place is where a key is pressed, a bit each: in each a key is one command's
@@ -196,6 +197,25 @@ var commands = [Commands]struct {
 
 func (c Command) String() string { return commands[c].name }
 
+// at is where c's keys are pressed: a program's as most commands' are
+func (c Command) at() Place {
+	if c < Commands {
+		return commands[c].at
+	}
+	return pressed
+}
+
+// Program is one of the settings' that keys run, by its name there: in a tab of its own, or with
+// no terminal
+type Program struct {
+	Name string
+	Run  []string // the program and its arguments
+	Tab  bool
+}
+
+// programPlaces are where one runs as the settings file names them
+var programPlaces = [...]string{"tab", "background"}
+
 // MaxHistory bounds the lines of history a session keeps
 const MaxHistory = 1_000_000
 
@@ -233,6 +253,7 @@ type Config struct {
 	Bindings        Keys              // each command's keys after the prefix
 	Chords          Keys              // each command's keys pressed alone in the window
 	Select          Keys              // each command's keys in the mode that selects, pressed alone
+	Programs        []Program         // those that keys run, by their names' order
 	Links           Links
 	Colors          Colors
 	File            string // the settings file read, its whole path, "" for none
@@ -284,8 +305,9 @@ func (l *Links) Opens(uri string) bool {
 	})
 }
 
-// Keys are the keys of each command, none where it is unbound
-type Keys [Commands][]Chord
+// Keys are the keys of each command, and behind alterm's of each of the settings' programs, none
+// where it is unbound
+type Keys [][]Chord
 
 // file is the settings file's keys as it spells them
 type file struct {
@@ -304,8 +326,12 @@ type file struct {
 	Bindings        spelled  `toml:"bindings"`
 	Chords          spelled  `toml:"chords"`
 	Select          spelled  `toml:"select"`
-	Strip           strip    `toml:"strip"`
-	Links           struct {
+	Programs        map[string]struct {
+		Run   []string `toml:"run"`
+		Place *string  `toml:"place"`
+	} `toml:"programs"`
+	Strip strip `toml:"strip"`
+	Links struct {
 		Modifier string   `toml:"modifier"`
 		Schemes  []string `toml:"schemes"`
 		Opener   []string `toml:"opener"`
@@ -596,7 +622,8 @@ func (f file) read(data []byte) (Config, error) {
 	for i, keys := range was.keys() {
 		set := f.keys()[i]
 		for name := range *set {
-			if _, ok := (*keys)[name]; !ok {
+			_, ok := (*keys)[name]
+			if _, program := f.Programs[name]; !ok && (!program || tables[i].at&pressed == 0) {
 				unknown = append(unknown, toml.Key{tables[i].name, name})
 			}
 		}
@@ -675,6 +702,29 @@ func (f file) config() (Config, []fault) {
 	for i, spelled := range f.Colors.Palette[:min(len(f.Colors.Palette), len(cfg.Colors.Palette))] {
 		cfg.Colors.Palette[i] = colored("colors.palette", spelled)
 	}
+programs:
+	for _, name := range slices.Sorted(maps.Keys(f.Programs)) {
+		p, key, place := f.Programs[name], toml.Key{"programs", name}.String(), 0
+		for c := range Commands {
+			if commands[c].name == name {
+				refuse(key, "it is a command's name")
+				continue programs
+			}
+		}
+		if p.Place != nil {
+			place = pick(key+".place", *p.Place, programPlaces[:])
+		}
+		if len(p.Run) == 0 || p.Run[0] == "" {
+			refuse(key+".run", "it names no program")
+		}
+		cfg.Programs = append(cfg.Programs, Program{name, p.Run, place == 0})
+	}
+	named := func(c Command) string {
+		if c < Commands {
+			return commands[c].name
+		}
+		return cfg.Programs[c-Commands].Name
+	}
 	var err error
 	if cfg.Prefix, err = ParseChord(f.Prefix); err != nil {
 		refuse("prefix", "%v", err)
@@ -689,12 +739,13 @@ func (f file) config() (Config, []fault) {
 	}
 	owner := make(map[key]owned)
 	for i, keys := range cfg.keys() {
-		for c := range Commands {
-			name, at := tables[i].name+"."+commands[c].name, commands[c].at&tables[i].at
+		*keys = make(Keys, int(Commands)+len(cfg.Programs))
+		for c := range Command(len(*keys)) {
+			name, at := toml.Key{tables[i].name, named(c)}.String(), c.at()&tables[i].at
 			if at&AfterPrefix != 0 && f.Prefix == "" { // pressed alone, as the window's chords are
 				at |= InWindow
 			}
-			for _, spelled := range (*f.keys()[i])[commands[c].name] {
+			for _, spelled := range (*f.keys()[i])[named(c)] {
 				k, err := ParseChord(spelled)
 				if err == nil && k == (Chord{}) {
 					continue
@@ -714,9 +765,9 @@ func (f file) config() (Config, []fault) {
 					refuse(name, "%s types, which over a search's text is that text", k)
 				case taken >= 0:
 					o := owner[key{k, places[taken]}]
-					clash(name, o.name, "%s is %s's key", k, o)
+					clash(name, o.name, "%s is %s's key", k, named(o.Command))
 				default:
-					keys[c] = append(keys[c], k)
+					(*keys)[c] = append((*keys)[c], k)
 					for _, p := range places {
 						if at&p != 0 {
 							owner[key{k, p}] = owned{c, name}
@@ -735,10 +786,10 @@ func (cfg *Config) keys() [len(tables)]*Keys {
 }
 
 // Command is the command of those whose keys are pressed at the place at that ev is a key of
-func (k *Keys) Command(ev terminal.Event, at Place) (Command, bool) {
+func (k Keys) Command(ev terminal.Event, at Place) (Command, bool) {
 	for _, p := range presses(ev) {
-		for c := range Commands {
-			if commands[c].at&at != 0 && slices.Contains(k[c], p) {
+		for c := range Command(len(k)) {
+			if p != (Chord{}) && c.at()&at != 0 && slices.Contains(k[c], p) {
 				return c, true
 			}
 		}

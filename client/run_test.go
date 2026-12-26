@@ -403,6 +403,158 @@ func TestAProgramThatNeverEndsIsEnded(t *testing.T) {
 	}
 }
 
+// A program's key opens a tab for it, or shows the one it has or has asked for, and does nothing
+// over that. As the program ends, or its tab is left, which ends it, the tab its key was pressed
+// over last comes back, or where that is gone what that was opened over; one that does not start
+// is said why. So it is behind the prefix nested and by a chord in the window.
+func TestAProgramHasOneTabOverTheOneItsKeyWasPressedIn(t *testing.T) {
+	cfg := set(t, "[programs]\nlock = { run = [\"cmatrix\", \"-s\"] }\nnotes = { run = [\"vi\"], place = \"tab\" }\n[bindings]\nlock = \"x\"\nnotes = \"e\"\n[chords]\nlock = \"alt_x\"\nnotes = \"alt_e\"\n")
+	for window, keys := range map[bool]map[string]string{false: {"lock": "ctrl_b x", "notes": "ctrl_b e", "detach": "ctrl_b d", "kill": "ctrl_b &"},
+		true: {"lock": "alt_x", "notes": "alt_e", "detach": "ctrl_shift_w", "kill": "ctrl_b &"}} {
+		synctest.Test(t, func(t *testing.T) {
+			p := play(cfg, window)
+			for id := range uint32(3) {
+				p.joins(id + 1)
+			}
+			p.show(0)
+			p.serve()
+			does := func(what string, shown uint32, told []string, act func()) {
+				t.Helper()
+				p.told = nil
+				act()
+				p.serve()
+				p.told = slices.DeleteFunc(p.told, func(m string) bool { return strings.Contains(m, "wire.Input") }) // the focus
+				if got := p.client.shown().id; got != shown || !slices.Equal(p.told, told) {
+					t.Errorf("in a window %v, %s: session %d is shown and the server was asked %q; want %d and %q", window, what, got, p.told, shown, told)
+				}
+			}
+			press := func(names ...string) func() {
+				return func() {
+					for _, name := range names {
+						for _, k := range strings.Fields(keys[name]) {
+							p.event(stroke(t, k))
+						}
+					}
+				}
+			}
+			ends := func(id uint32) func() { return func() { p.handle(&wire.Exited{Session: id}) } }
+			lock, notes := `a session 0, ["cmatrix" "-s"]`, `a session 0, ["vi"]`
+			does("the key twice at once", 4, []string{lock}, press("lock", "lock"))
+			does("the key over its tab", 4, nil, press("lock"))
+			does("the program's end", 1, nil, ends(4))
+			does("the key again", 5, []string{lock}, press("lock"))
+			does("another tab", 2, nil, func() { p.show(1) })
+			does("the key there", 5, nil, press("lock"))
+			does("the tab left", 2, []string{"*wire.Kill &{Session:5}"}, press("detach"))
+			does("its end told", 2, nil, ends(5))
+			does("one over another", 7, []string{lock, notes}, func() { press("lock")(); p.serve(); press("notes")() })
+			does("the first shown from the second", 6, nil, press("lock"))
+			does("the first's end", 7, nil, ends(6))
+			does("the second's end", 2, nil, ends(7))
+			does("two again", 9, []string{lock, notes}, func() { press("lock")(); p.serve(); press("notes")() })
+			does("the first's end beneath the second", 9, nil, ends(8))
+			does("the second killed", 2, []string{"*wire.Kill &{Session:9}"}, press("kill"))
+			does("the tab beneath gone too", 3, []string{lock}, func() { press("lock")(); p.serve(); ends(2)(); ends(10)() })
+			does("a tab of no program's left", 1, []string{"*wire.Detach &{Session:3}"}, press("detach"))
+			press("lock")()
+			said(p.client)
+			if p.handle(&wire.Error{Text: "exec: \"cmatrix\": executable file not found in $PATH"}); p.message != "programs.lock.run: exec: \"cmatrix\": executable file not found in $PATH" || p.client.shown().id != 1 {
+				t.Errorf("one that does not start is said to be %q, session %d shown", p.message, p.client.shown().id)
+			}
+			does("the key once more", 11, []string{lock}, press("lock"))
+		})
+	}
+}
+
+// The programs that have tabs are ended as the client is, however that ends, and so is one whose
+// tab the server has yet to tell of; no other session is
+func TestTheProgramsInTabsEndWithTheClient(t *testing.T) {
+	const cols, rows = 30, 3
+	cfg := set(t, "[programs]\nlock = { run = [\"cmatrix\"] }\n[bindings]\nlock = \"x\"\n")
+	dir, _ := os.Getwd()
+	for _, end := range []struct {
+		ev   terminal.Event
+		want error
+	}{{terminal.Event{Type: terminal.EventClosed}, nil}, {terminal.Event{Type: terminal.EventError, Err: io.EOF}, ErrGone}} {
+		for _, late := range []bool{false, true} {
+			term := newFake(cols, rows+1)
+			cells := make([]core.Cell, cols*rows)
+			played := listen(t, func(s *script) {
+				s.start(1, cols, rows, cells)
+				for _, k := range []string{"ctrl_b", "x"} {
+					term.events <- stroke(t, k)
+				}
+				s.expect(&wire.Attach{Cols: cols, Rows: rows, Dir: dir, Argv: []string{"cmatrix"}})
+				if late {
+					term.events <- end.ev
+					s.conn.SetReadDeadline(time.Now().Add(50 * time.Millisecond))
+					if m, err := s.r.next(); !errors.Is(err, os.ErrDeadlineExceeded) {
+						t.Errorf("ended ahead of the answer, the client goes on with %+v, %v", m, err)
+					}
+					s.send(&wire.Title{Session: 1, Text: "meanwhile"}, &wire.Attached{Session: 2, Cols: cols, Rows: rows})
+				} else {
+					s.send(&wire.Attached{Session: 2, Cols: cols, Rows: rows}, update(2, 0, cols, rows, cells, 0))
+					for range 3 { // the focus left and gained, and the ack
+						s.r.next()
+					}
+					term.events <- end.ev
+				}
+				s.expect(&wire.Kill{Session: 2})
+				if m, err := s.r.next(); err != io.EOF {
+					t.Errorf("the client's last words are followed by %+v, %v", m, err)
+				}
+			})
+			select {
+			case err := <-runningOn(t, term, term.open, cfg, played):
+				if !errors.Is(err, end.want) || end.want == nil && err != nil {
+					t.Errorf("the client ended with %v, want %v", err, end.want)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatal("the client did not end")
+			}
+		}
+	}
+}
+
+// A program that runs in the background is run by each press of its key, its arguments as they
+// are, and one that fails or is no file is said why, once, by its name in the settings
+func TestAProgramInTheBackgroundIsRunByEachPress(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "runs")
+	t.Setenv(opensTo, file)
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, _ := windowed(set(t, fmt.Sprintf("[programs]\nshot = { run = [%[1]q, \"-opens\", \"$HOME\", \"a b\"], place = \"background\" }\n"+
+		"fails = { run = [%[1]q, \"-opens\", \"it fails\"], place = \"background\" }\n\"a b\" = { run = [\"/none/there\"], place = \"background\" }\n"+
+		"[chords]\nshot = \"alt_s\"\nfails = \"alt_f\"\n\"a b\" = \"alt_n\"\n", self)), 0)
+	if ms := pressed(t, c, "alt_s alt_s alt_s"); slices.ContainsFunc(ms, func(m wire.Message) bool { return m.Type() == wire.TypeAttach }) {
+		t.Error("the server is asked for a session")
+	}
+	var ran string
+	for range 1000 {
+		data, _ := os.ReadFile(file)
+		if ran = string(data); strings.Count(ran, "\n") >= 3 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if want := strings.Repeat("[\"$HOME\" \"a b\"]\n", 3); ran != want {
+		t.Errorf("three presses ran\n%swant\n%s", ran, want)
+	}
+	for key, want := range map[string]string{"alt_f": "programs.fails.run: exit status 3", "alt_n": `programs."a b".run: fork/exec /none/there: no such file or directory`} {
+		pressed(t, c, key)
+		select {
+		case err := <-c.failed:
+			if err.Error() != want {
+				t.Errorf("the strip is to say %q, want %q", err, want)
+			}
+		case <-time.After(10 * time.Second):
+			t.Errorf("nothing is said of %s", want)
+		}
+	}
+}
+
 // What a command prints is drawn in the colors and styles it has there, over its piece's own,
 // and those over the strip's
 func TestACommandsColorsAreKept(t *testing.T) {

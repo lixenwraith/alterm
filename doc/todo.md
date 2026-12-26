@@ -16,6 +16,16 @@ the group among the names of the sides' texts, filled in again as it changes, th
 in `strip.told`, and output unseen a bit of `tells`, its mark in `{marks}` and its style under
 the bell's.
 
+## A key's program is not told the session shown
+
+- Priority: P3
+- Affected files: `wire/`, `server/`, `client/run.go`
+
+One of the settings' `[programs]` runs knowing nothing of the tab its key was pressed over: not its
+session's number, by which `alterm kill` takes it, nor its directory, which the client is not told
+either. Closes with a message that carries an environment, an `Attach`'s for a program in a tab,
+and the client giving one in the background the same.
+
 ## The window's edge keeps its color as the settings are read again
 
 - Priority: P3, after terminal's window has the call

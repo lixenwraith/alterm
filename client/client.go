@@ -110,6 +110,8 @@ type session struct {
 	since   time.Time // when it went
 	sought  sought    // what its view scrolled back showed, to be found again
 	told    [2]int    // the size this client told it last
+	program string    // the settings' program it was started for by a key, "" for none
+	over    uint32    // and the session shown then, which is again as its tab goes
 	tab     view.Tab  // its tab, as tells has it
 	tells   tells
 
@@ -149,7 +151,7 @@ type client struct {
 
 	sessions []*session // the tabs, in order
 	current  int        // the one shown
-	joins    [][2]int   // the size told by each Attach not answered yet
+	joins    []join     // each Attach not answered yet
 	view     view.View
 	frame    view.Frame
 	strip    strip
@@ -200,7 +202,7 @@ type client struct {
 	pressed  press
 	edge     *time.Timer
 	at       [2]int     // the cell it is at, nowhere from a key or its leave on until it moves
-	failed   chan error // why a link's opener did
+	failed   chan error // why a program run with no terminal did
 
 	// The mode that selects by keys, nil where it is off, the events that wait for what a
 	// key asked in it, and its searches: how many were asked for, and the last text
@@ -210,6 +212,14 @@ type client struct {
 	last     searched
 
 	guards int // those asked for past the first
+}
+
+// join is an Attach not answered yet: the size it told, and of a session for one of the settings'
+// programs that and the session its key was pressed over
+type join struct {
+	size    [2]int
+	program string
+	over    uint32
 }
 
 // heldKey is a key as its press, repeats and release name it
@@ -347,6 +357,7 @@ func (c *client) run(r *reader) error {
 	}()
 	defer c.term.PostEvent(terminal.Event{Type: terminal.EventClosed}) // for the poll, if Fini leaves it waiting
 	defer close(quit)
+	defer c.endPrograms(msgs, handled)
 	// Terminal ends the client by SIGTERM and SIGHUP alone; dead by an interrupt from
 	// elsewhere it would leave its terminal to the guard, and raw where it has none
 	interrupt := make(chan os.Signal, 1)
@@ -376,7 +387,7 @@ func (c *client) run(r *reader) error {
 		case m := <-c.strip.prints:
 			c.takes(m)
 		case err := <-c.failed:
-			c.message, c.owed = notOpened+"links.opener: "+err.Error(), true
+			c.message, c.owed = err.Error(), true
 		case <-interrupt:
 			c.done = true
 		}
@@ -564,16 +575,16 @@ func (c *client) line(s *session, y int) (line int64, on bool) {
 // started where alterm was, at the size it has as a tab beside those there are
 func (c *client) attach(id uint32, argv []string) {
 	cols, rows := c.area(len(c.sessions) + 1)
-	c.joins = append(c.joins, [2]int{cols, rows})
+	c.joins = append(c.joins, join{size: [2]int{cols, rows}})
 	c.put(&wire.Attach{Session: id, Cols: cols, Rows: rows, Dir: c.dir, Argv: argv})
 }
 
-// joined takes the first Attach not answered yet as answered, and is the size it told
-func (c *client) joined() (told [2]int) {
+// joined takes the first Attach not answered yet as answered
+func (c *client) joined() (j join) {
 	if len(c.joins) > 0 {
-		told, c.joins = c.joins[0], c.joins[1:]
+		j, c.joins = c.joins[0], c.joins[1:]
 	}
-	return told
+	return j
 }
 
 // fit tells each session the size its screen has here, where that is not what it was told last
@@ -637,12 +648,15 @@ func (c *client) ring() {
 	}
 }
 
-// drop takes session i's tab away; with the last gone the client is done
+// drop takes session i's tab away, and where it was the one shown shows the one a program's was
+// opened over; with the last gone the client is done
 func (c *client) drop(i int) {
 	if c.mode != nil && i == c.current {
 		c.leaveMode()
 	}
+	gone := c.sessions[i]
 	c.sessions = slices.Delete(c.sessions, i, i+1)
+	c.lift(gone)
 	c.owed = true
 	switch {
 	case len(c.sessions) == 0:
@@ -650,7 +664,9 @@ func (c *client) drop(i int) {
 	case i < c.current:
 		c.current--
 	case i == c.current:
-		c.current = min(i, len(c.sessions)-1)
+		if c.current = c.find(gone.over); c.current < 0 {
+			c.current = min(i, len(c.sessions)-1)
+		}
 		c.reveal()
 	}
 	c.fit()
@@ -740,13 +756,13 @@ func (c *client) handle(m wire.Message) error {
 
 // attached shows the session an Attach joined, a tab of its own unless it has one
 func (c *client) attached(m wire.Message) error {
-	a := m.(*wire.Attached)
+	a, j := m.(*wire.Attached), c.joined()
 	i := c.find(a.Session)
 	if i < 0 {
-		c.sessions = append(c.sessions, &session{id: a.Session})
+		c.sessions = append(c.sessions, &session{id: a.Session, program: j.program, over: j.over})
 		i = len(c.sessions) - 1
 	}
-	c.sessions[i].told = c.joined()
+	c.sessions[i].told = j.size
 	c.show(i)
 	c.fit()
 	return nil
@@ -846,7 +862,7 @@ func (c *client) listed(m wire.Message) error {
 		c.message, c.owed = "no sessions", true
 		return nil
 	}
-	keys := &c.cfg.Bindings
+	keys := c.cfg.Bindings
 	first := func(keys []config.Chord) config.Chord { return append(slices.Clip(keys), config.Chord{})[0] }
 	l := &listing{view: view.List{Title: fmt.Sprintf("sessions: %v shows one, %v leaves", first(keys[config.CommandListChoose]),
 		cmp.Or(first(keys[config.CommandListLeave]), first(keys[config.CommandList])))}}
@@ -886,7 +902,9 @@ func (c *client) refused(m wire.Message) error {
 		return errors.New(text)
 	}
 	if len(c.joins) > 0 {
-		c.joined()
+		if j := c.joined(); j.program != "" {
+			text = ofProgram(j.program) + text
+		}
 		c.message, c.owed = text, true
 	}
 	return nil
@@ -926,7 +944,11 @@ var commands = [config.Commands]struct {
 	config.CommandNext: {run: func(c *client, _ *session) { c.step(1) }},
 	config.CommandPrev: {run: func(c *client, _ *session) { c.step(-1) }},
 	config.CommandDetach: {run: func(c *client, s *session) {
-		c.put(&wire.Detach{Session: s.id})
+		if s.program == "" {
+			c.put(&wire.Detach{Session: s.id})
+		} else { // which goes with its tab
+			c.put(&wire.Kill{Session: s.id})
+		}
 		c.drop(c.current)
 	}},
 	config.CommandKill: {run: func(c *client, s *session) {
@@ -985,8 +1007,17 @@ var commands = [config.Commands]struct {
 	config.CommandLeave:        {mode: func(c *client, _ *session) { c.leaveMode() }},
 }
 
+// scrolls reports whether cmd scrolls, whose key needs no prefix while the view is scrolled back
+func scrolls(cmd config.Command) bool { return cmd < config.Commands && commands[cmd].back }
+
 // command does what cmd asks of the session shown: in the mode what it does there
 func (c *client) command(s *session, cmd config.Command) {
+	if cmd >= config.Commands {
+		if s != nil {
+			c.launch(s, &c.cfg.Programs[cmd-config.Commands])
+		}
+		return
+	}
 	switch does := &commands[cmd]; {
 	case s == nil:
 	case c.mode != nil && does.mode != nil:
@@ -1089,12 +1120,12 @@ func (c *client) claim(ev terminal.Event) bool {
 		return true
 	case prefix:
 		return false
-	case bound && commands[cmd].back && c.scrolled():
+	case bound && scrolls(cmd) && c.scrolled():
 	default:
 		if bound = bound && c.cfg.Prefix == (config.Chord{}); !bound && c.desktop != nil {
 			cmd, bound = c.cfg.Chords.Command(ev, config.InWindow)
 		}
-		if !bound || commands[cmd].back && s != nil && s.screen.State.Modes&core.ModeAltScreen != 0 {
+		if !bound || scrolls(cmd) && s != nil && s.screen.State.Modes&core.ModeAltScreen != 0 {
 			return false
 		}
 	}

@@ -370,7 +370,7 @@ func (c *client) drops(s *session) {
 // text the keys bound there, in it its own, then with no prefix set the bindings, and in the
 // window its chords; and over a text any other is typed
 func (c *client) press(s *session, ev terminal.Event) {
-	keys := &c.cfg.Bindings
+	keys := c.cfg.Bindings
 	var cmd config.Command
 	bound := false
 	if c.mode.text == nil {
