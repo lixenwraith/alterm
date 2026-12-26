@@ -861,8 +861,9 @@ func (t *Tab) sound() bool {
 }
 
 // Apply brings t, a receiver's copy of the tree, up to date: what m has takes the place of
-// what t had of its number, and what is not named any more goes. A copy has its groups in
-// their order, the tabs of each in theirs and the panes as those have them.
+// what t had of its number, and what is not named any more goes: so does a pane whose program
+// ended with a selection just set, which m alone tells of. A copy has its groups in their
+// order, the tabs of each in theirs and the panes as those have them.
 func (m *Tree) Apply(t *Tree) {
 	t.N, t.Last, t.Order = m.N, m.Last, m.Order
 	t.Groups = renewed(t.Order, t.Groups, m.Groups, func(g *Group) uint32 { return g.ID })
