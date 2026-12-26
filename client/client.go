@@ -88,6 +88,7 @@ func Run(open func() (terminal.Terminal, error), cfg config.Config, ask Ask) err
 	if lacks != nil {
 		c.message = lacks.Error()
 	}
+	c.warn()
 	c.attach(id, ask.Argv)
 	defer c.strip.rest()
 	return c.run(r)
@@ -158,6 +159,9 @@ type client struct {
 	owed     bool        // something shown changed since the last frame
 	retry    *time.Timer // a frame tried again, while the terminal would hold it
 
+	chorded bool     // the settings' chords count here: in the window, or nested as they ask
+	folded  bool     // the terminal alterm is nested in, asked for its keys in full, sends them as bytes
+	warned  bool     // and the strip said which of the chords do not arrive so
 	leading bool     // the prefix was pressed: a command's key is next
 	prefix  string   // its name, shown while it leads
 	message string   // the server's refusal, shown until a key
@@ -259,7 +263,7 @@ func newClient(term terminal.Terminal, w io.Writer, cfg config.Config) *client {
 // use has the client be as cfg has it, in all that may change while it runs: as it starts, and
 // as its settings are read again, when every cell is drawn anew
 func (c *client) use(cfg config.Config) {
-	c.cfg, c.prefix = cfg, cfg.Prefix.String()
+	c.cfg, c.prefix, c.chorded, c.warned = cfg, cfg.Prefix.String(), c.desktop != nil || cfg.NestedChords, false
 	if c.pointing = c.desktop != nil || cfg.Pointer == config.PointerAlterm; !c.pointing { // it is the terminal's
 		if c.at, c.grab = nowhere, grabNone; c.sel != nil && c.sel.drag {
 			c.made()
@@ -291,6 +295,21 @@ func (c *client) reload() {
 	c.message = readAs(cfg.Keep(&c.cfg))
 	if c.use(cfg); c.desktop != nil && cfg.TextSize != size { // a zoom stays else
 		c.desktop.SetCell(float64(cfg.TextSize))
+	}
+	c.warn()
+}
+
+// warn has the strip say once, beside what it says, of a command that the settings bind to chords
+// none of which arrives here, where the terminal is known to send its keys as bytes
+func (c *client) warn() {
+	if c.warned || c.desktop != nil || !c.chorded || c.cfg.KeyForm == config.KeysFull && !c.folded {
+		return
+	}
+	if c.warned = true; c.cfg.Unsent != "" {
+		if c.message != "" {
+			c.message += "; "
+		}
+		c.message, c.owed = c.message+c.cfg.Unsent, c.owed || c.shown() != nil
 	}
 }
 
@@ -728,9 +747,13 @@ func (c *client) follow() {
 	}
 }
 
-// reported takes what the terminal answers it reports of each key; with no
+// reported takes what the terminal answers it reports of each key, and from where; with no
 // releases to come, no key is held
 func (c *client) reported(ev terminal.Event) error {
+	if ev.Report&terminal.KeyReportFull != 0 { // and not asked for bytes
+		c.folded = ev.Source == 0
+		c.warn()
+	}
 	if c.reports = ev.Report; c.reports&terminal.KeyReportReleases == 0 {
 		c.taken = c.taken[:0]
 	}
@@ -1092,7 +1115,7 @@ func (c *client) key(ev terminal.Event) error {
 
 // claim runs the command a key is bound to: over the list, after the prefix, in the mode, or
 // alone, with no prefix, with the view scrolled back and the command a scroll, or by its
-// chord in the window. It reports whether the key was the client's: every key is over the
+// chord where those count. It reports whether the key was the client's: every key is over the
 // list and in the mode, and else none unbound, nor the prefix pressed twice, nor a chord
 // that scrolls the alternate screen, which has no history. A modifier goes with the next.
 func (c *client) claim(ev terminal.Event) bool {
@@ -1122,8 +1145,8 @@ func (c *client) claim(ev terminal.Event) bool {
 		return false
 	case bound && scrolls(cmd) && c.scrolled():
 	default:
-		if bound = bound && c.cfg.Prefix == (config.Chord{}); !bound && c.desktop != nil {
-			cmd, bound = c.cfg.Chords.Command(ev, config.InWindow)
+		if bound = bound && c.cfg.Prefix == (config.Chord{}); !bound && c.chorded {
+			cmd, bound = c.cfg.Chords.Command(ev, config.Alone)
 		}
 		if !bound || scrolls(cmd) && s != nil && s.screen.State.Modes&core.ModeAltScreen != 0 {
 			return false
@@ -1136,10 +1159,10 @@ func (c *client) claim(ev terminal.Event) bool {
 }
 
 // choose moves through the listed sessions, shows the one chosen or leaves, by the
-// keys bound to do so, the window's chords among them
+// keys bound to do so, chords among them where those count
 func (c *client) choose(ev terminal.Event) {
 	cmd, bound := c.cfg.Bindings.Command(ev, config.OverList)
-	if !bound && c.desktop != nil {
+	if !bound && c.chorded {
 		cmd, bound = c.cfg.Chords.Command(ev, config.OverList)
 	}
 	if bound && commands[cmd].list != nil {

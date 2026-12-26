@@ -122,21 +122,21 @@ type Place uint8
 
 const (
 	AfterPrefix Place = 1 << iota // after the prefix, or with none set alone
-	InWindow                      // alone, in the window
+	Alone                         // alone, in the window, and nested where the settings have it so
 	OverList                      // over the list of sessions
 	OverText                      // over a search's text as it is typed
 	InMode                        // in the mode that selects by keys
 
-	pressed = AfterPrefix | InWindow
+	pressed = AfterPrefix | Alone
 )
 
-var places = [...]Place{AfterPrefix, InWindow, OverList, OverText, InMode}
+var places = [...]Place{AfterPrefix, Alone, OverList, OverText, InMode}
 
 // tables are the settings file's tables of keys and where those of each are pressed
 var tables = [...]struct {
 	name string
 	at   Place
-}{{"bindings", AfterPrefix | OverList | OverText}, {"chords", InWindow | OverList | OverText}, {"select", InMode}}
+}{{"bindings", AfterPrefix | OverList | OverText}, {"chords", Alone | OverList | OverText}, {"select", InMode}}
 
 // commands are each command's name in the settings file, where its keys are pressed, and
 // its default ones in each table, a space from one to the next: in the window those other
@@ -246,12 +246,14 @@ type Config struct {
 	PointerModifier terminal.Modifier // held, gives alterm the pointer a program takes
 	ZoomModifier    terminal.Modifier // held, has the wheel zoom the window; 0, it never does
 	KeyForm         KeyForm           // how keys are asked for nested
+	NestedChords    bool              // Chords count nested too
+	Unsent          string            // what the strip says of those of the file's that do not arrive as bytes, "" for nothing
 	Shell           string            // the program a new session runs; empty for the user's shell
 	History         int               // the lines of history a session keeps
 	ProgramCopy     bool              // a program may set the clipboard and the primary selection
 	Prefix          Chord             // the key that leads a command; none, the bindings are pressed alone
 	Bindings        Keys              // each command's keys after the prefix
-	Chords          Keys              // each command's keys pressed alone in the window
+	Chords          Keys              // each command's keys pressed alone, in the window, and nested with NestedChords
 	Select          Keys              // each command's keys in the mode that selects, pressed alone
 	Programs        []Program         // those that keys run, by their names' order
 	Links           Links
@@ -319,6 +321,7 @@ type file struct {
 	PointerModifier string   `toml:"pointer_modifier"`
 	ZoomModifier    string   `toml:"zoom_modifier"`
 	KeyForm         string   `toml:"key_form"`
+	NestedChords    bool     `toml:"nested_chords"`
 	Shell           string   `toml:"shell"`
 	History         int      `toml:"history"`
 	ProgramCopy     bool     `toml:"program_copy"`
@@ -618,7 +621,7 @@ func (f file) read(data []byte) (Config, error) {
 		key, _, _ := strings.Cut(err.Error(), ": ")
 		return Config{}, refusal(data, []fault{{key: key, why: err.Error()}})
 	}
-	unknown := toml.Unmapped(tree, &f)
+	unknown, chords := toml.Unmapped(tree, &f), f.Chords // as the file has them, with no default beside
 	for i, keys := range was.keys() {
 		set := f.keys()[i]
 		for name := range *set {
@@ -642,6 +645,7 @@ func (f file) read(data []byte) (Config, error) {
 	if len(faults) > 0 {
 		return Config{}, refusal(data, faults)
 	}
+	cfg.Unsent = cfg.unsent(chords)
 	return cfg, nil
 }
 
@@ -664,7 +668,7 @@ func (f file) config() (Config, []fault) {
 			refuse(key, "%d is not from %d to %d", v, least, most)
 		}
 	}
-	cfg := Config{Shell: f.Shell, History: f.History, ProgramCopy: f.ProgramCopy, Maximized: f.Maximized, TextSize: f.TextSize, FallbackFonts: f.FallbackFonts,
+	cfg := Config{Shell: f.Shell, History: f.History, ProgramCopy: f.ProgramCopy, Maximized: f.Maximized, TextSize: f.TextSize, FallbackFonts: f.FallbackFonts, NestedChords: f.NestedChords,
 		Frontend: Frontend(pick("frontend", f.Frontend, frontends[:])), Pointer: Pointer(pick("pointer", f.Pointer, pointers[:])),
 		KeyForm: KeyForm(pick("key_form", f.KeyForm, keyForms[:])), Strip: f.Strip.read(refuse, pick, within)}
 	within("history", f.History, 0, MaxHistory)
@@ -719,12 +723,6 @@ programs:
 		}
 		cfg.Programs = append(cfg.Programs, Program{name, p.Run, place == 0})
 	}
-	named := func(c Command) string {
-		if c < Commands {
-			return commands[c].name
-		}
-		return cfg.Programs[c-Commands].Name
-	}
 	var err error
 	if cfg.Prefix, err = ParseChord(f.Prefix); err != nil {
 		refuse("prefix", "%v", err)
@@ -741,11 +739,11 @@ programs:
 	for i, keys := range cfg.keys() {
 		*keys = make(Keys, int(Commands)+len(cfg.Programs))
 		for c := range Command(len(*keys)) {
-			name, at := toml.Key{tables[i].name, named(c)}.String(), c.at()&tables[i].at
+			name, at := toml.Key{tables[i].name, cfg.name(c)}.String(), c.at()&tables[i].at
 			if at&AfterPrefix != 0 && f.Prefix == "" { // pressed alone, as the window's chords are
-				at |= InWindow
+				at |= Alone
 			}
-			for _, spelled := range (*f.keys()[i])[named(c)] {
+			for _, spelled := range (*f.keys()[i])[cfg.name(c)] {
 				k, err := ParseChord(spelled)
 				if err == nil && k == (Chord{}) {
 					continue
@@ -759,13 +757,13 @@ programs:
 					refuse(name, "%v", err)
 				case k == cfg.Prefix && at != InMode: // there, pressed twice it is the mode's
 					clash(name, "prefix", "%s is the prefix, which pressed twice is sent to the program", k)
-				case at&InWindow != 0 && k.Types():
+				case at&Alone != 0 && k.Types():
 					clash(name, "prefix", "%s types, which a key pressed alone must not", k)
 				case at&OverText != 0 && k.Types():
 					refuse(name, "%s types, which over a search's text is that text", k)
 				case taken >= 0:
 					o := owner[key{k, places[taken]}]
-					clash(name, o.name, "%s is %s's key", k, named(o.Command))
+					clash(name, o.name, "%s is %s's key", k, cfg.name(o.Command))
 				default:
 					(*keys)[c] = append((*keys)[c], k)
 					for _, p := range places {
@@ -880,6 +878,77 @@ func presses(ev terminal.Event) (p [4]Chord) {
 		p[3] = Chord{twin, 0, held}
 	}
 	return p
+}
+
+// shifts is each digit and mark of a US keyboard, and behind it what Shift types there
+const shifts = "1!2@3#4$5%6^7&8*9(0)-_=+[{]}\\|;:'\",<.>/?`~"
+
+// InBytes is how c arrives from a terminal that sends its keys as bytes, asked for them in form:
+// "" for as itself. It names another chord where every such terminal sends that one.
+func (c Chord) InBytes(form KeyForm) string {
+	const lost, another = "does not come", "comes as another key"
+	alt, ctrl, shift := c.Mods&terminal.ModAlt, c.Mods&terminal.ModCtrl, c.Mods&terminal.ModShift
+	if c.Mods != alt|ctrl|shift {
+		return lost
+	}
+	as := c
+	switch key, char := terminal.KeypadTwin(c.Key); {
+	case key != terminal.KeyNone:
+		if as = unfolded(key, char, c.Mods); as.InBytes(form) != "" {
+			return another
+		}
+	case c.Key == terminal.KeyMenu, c.Key == terminal.KeyKPBegin: // which only a key in full has a name for
+		if form == KeysLegacy || c.Mods != 0 {
+			return lost
+		}
+	case c.Key == terminal.KeyEscape, c.Key == terminal.KeyEnter, c.Key == terminal.KeyBackspace:
+		as.Mods = alt
+	case c.Key == terminal.KeyTab:
+		as.Mods = alt | shift
+	case c.Key > terminal.KeyF12:
+		return lost
+	case c.Key != terminal.KeyRune:
+	case c.Rune == ' ':
+		as.Mods = alt | ctrl
+	case ctrl != 0 && c.Rune >= 'a' && c.Rune <= 'z':
+		k, _ := terminal.ControlKey(c.Rune)
+		as = unfolded(k, 0, alt)
+	case ctrl != 0 && (shift != 0 || !strings.ContainsRune(`\]^_`, c.Rune)):
+		return another
+	case alt != 0 && (c.Rune == '[' || c.Rune == 'o' && shift != 0): // which begin a sequence
+		return lost
+	case shift != 0 && unicode.ToUpper(c.Rune) == c.Rune:
+		types := "comes as what Shift types"
+		if i := strings.IndexRune(shifts, c.Rune); i >= 0 && i%2 == 0 {
+			types += ", as " + Chord{c.Key, rune(shifts[i+1]), alt}.String() + ","
+		}
+		return types
+	}
+	if as == c {
+		return ""
+	}
+	return "comes as " + as.String()
+}
+
+// unsent is what the strip says of the first command, or program, that the settings file binds in
+// [chords], as bound has it, and none of whose keys there arrives from a terminal that sends them
+// as bytes. Those a command has by default are a window's, and are not told of.
+func (cfg *Config) unsent(bound spelled) string {
+	for c, keys := range cfg.Chords {
+		name := cfg.name(Command(c))
+		if _, set := bound[name]; set && len(keys) > 0 && !slices.ContainsFunc(keys, func(k Chord) bool { return k.InBytes(cfg.KeyForm) == "" }) {
+			return fmt.Sprintf("%s: %s %s in this terminal", toml.Key{"chords", name}, keys[0], keys[0].InBytes(cfg.KeyForm))
+		}
+	}
+	return ""
+}
+
+// name is c's in the settings file, a program's as that has it
+func (cfg *Config) name(c Command) string {
+	if c < Commands {
+		return commands[c].name
+	}
+	return cfg.Programs[c-Commands].Name
 }
 
 // Is reports whether ev presses c

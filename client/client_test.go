@@ -2891,24 +2891,30 @@ func TestTheWindowsChordsRunTheirCommands(t *testing.T) {
 	tab, page := chord('t', terminal.ModCtrl|terminal.ModShift), keyOf(terminal.KeyPageUp, 0)
 	page.Modifiers = terminal.ModShift
 	dir, _ := os.Getwd()
-	t.Run("in the window", func(t *testing.T) {
-		n := numbered{cols: 12, rows: 3, lines: 6, held: 6}
-		d := newDesk(n.cols, n.rows+1)
-		played := listen(t, func(s *script) {
-			s.start(1, n.cols, n.rows, make([]core.Cell, n.cols*n.rows))
-			s.send(n.update(1, 0))
-			s.expect(&wire.Ack{Session: 1, Seq: 1})
-			d.events <- page
-			s.expect(&wire.History{Session: 1, Row: -4, N: 4})
-			s.send(update(1, 2, n.cols, n.rows, make([]core.Cell, n.cols*n.rows), core.ModeAltScreen))
-			s.expect(&wire.Ack{Session: 1, Seq: 2})
-			d.events <- page
-			s.expect(&wire.Input{Session: 1, Event: page})
-			d.events <- tab
-			s.expect(&wire.Attach{Cols: n.cols, Rows: n.rows, Dir: dir})
+	for _, where := range []string{"in the window", "nested, where the settings have it so"} {
+		t.Run(where, func(t *testing.T) {
+			n := numbered{cols: 12, rows: 3, lines: 6, held: 6}
+			d, cfg := newDesk(n.cols, n.rows+1), config.Default()
+			open := d.open
+			if cfg.NestedChords = where != "in the window"; cfg.NestedChords {
+				open = d.fake.open
+			}
+			played := listen(t, func(s *script) {
+				s.start(1, n.cols, n.rows, make([]core.Cell, n.cols*n.rows))
+				s.send(n.update(1, 0))
+				s.expect(&wire.Ack{Session: 1, Seq: 1})
+				d.events <- page
+				s.expect(&wire.History{Session: 1, Row: -4, N: 4})
+				s.send(update(1, 2, n.cols, n.rows, make([]core.Cell, n.cols*n.rows), core.ModeAltScreen))
+				s.expect(&wire.Ack{Session: 1, Seq: 2})
+				d.events <- page
+				s.expect(&wire.Input{Session: 1, Event: page})
+				d.events <- tab
+				s.expect(&wire.Attach{Cols: n.cols, Rows: n.rows, Dir: dir})
+			})
+			runningOn(t, d.fake, open, cfg, played)
 		})
-		runningOn(t, d.fake, d.open, config.Default(), played)
-	})
+	}
 	t.Run("nested", func(t *testing.T) {
 		term := newFake(4, 3)
 		played := listen(t, func(s *script) {

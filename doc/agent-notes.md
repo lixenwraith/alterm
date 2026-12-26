@@ -319,6 +319,11 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   last client leaves, `setxkbmap` itself, unless run with `-noreset`, and Alacritty
   reads no key until a window manager gives it the focus: openbox.
 - `xdotool type` presses no Return for a line's end: `xdotool key Return`.
+- What a terminal makes of a chord is read by pressing it for a program that writes each event down,
+  and behind it `z`, F5 and two letters that number it: a chord that begins a sequence takes the `z`
+  along, and one that the terminal keeps for itself, as Alacritty's vi mode, shifts no other's line.
+  Openbox is given a file with no keys of its own, kitty `clear_all_shortcuts=yes` and xterm
+  `metaSendsEscape: true`; the X server keeps Ctrl+Alt+F1 to F12 whatever runs.
 - What shows for 100 ms, as a `flash` does, is caught by reading one pixel each half
   millisecond (`XGetImage`) and keeping the frame it first changed in.
 - Alacritty keeps Ctrl+Shift+Space for a mode of its own, so nested in it a chord bound to

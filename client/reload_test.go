@@ -51,6 +51,7 @@ func anySettings(r *rand.Rand) string {
 	set("pointer_modifier", `"shift"`, `"alt"`)
 	set("zoom_modifier", `"ctrl"`, `""`, `"alt"`)
 	set("key_form", `"full"`, `"legacy"`)
+	set("nested_chords", "true", "false")
 	set("shell", `""`, `"/bin/sh"`)
 	set("history", "5", "10000")
 	set("program_copy", "true", "false")
@@ -303,7 +304,7 @@ func TestSettingsReadAgainAreAsTheLastFileHasThem(t *testing.T) {
 				if !strings.HasPrefix(says, "settings refused, line ") || !strings.HasSuffix(says, refusedAs(err)) {
 					fails("the strip says", says)
 				}
-			case says != readAs(own, servers):
+			case !strings.HasPrefix(says, readAs(own, servers)):
 				fails("the strip says", says)
 			default:
 				read++
@@ -399,6 +400,147 @@ func TestTheStripSaysWhatWaitsAndWhatIsRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	reads("a file that is gone", "settings refused: open "+path+": no such file or directory")
+}
+
+// Nested with nested_chords, each chord does what it does in a window, wherever that is: over a
+// session, live and scrolled back, in the mode, over a search's text and over the list
+func TestChordsNestedDoAsInAWindow(t *testing.T) {
+	const text = "[chords]\nlist = \"alt_s\"\nline_down = \"alt_down\"\nlist_choose = \"alt_c\"\nlist_leave = \"alt_q\"\nsearch_take = \"alt_c\"\nsearch_leave = \"alt_q\"\nsearch_erase = \"alt_h\"\n"
+	cfg, nested := set(t, text), set(t, "nested_chords = true\n"+text)
+	over := map[string]int{}
+	for seed := range uint64(60) {
+		synctest.Test(t, func(t *testing.T) {
+			r, p, q := rand.New(rand.NewPCG(seed, 27)), play(cfg, true), play(nested, false)
+			for _, c := range []*played{p, q} {
+				c.joins(1)
+				c.joins(2)
+				c.serve()
+				c.told = nil
+			}
+			keys := strings.Fields("alt_s alt_down alt_c alt_q alt_h a b x shift_page_up shift_page_down shift_home shift_end ctrl_shift_up ctrl_tab ctrl_shift_tab ctrl_shift_space ctrl_shift_f k y ctrl_shift_c escape")
+			for range 60 {
+				key := keys[r.IntN(len(keys))]
+				switch {
+				case p.list != nil:
+					over["the list"]++
+				case p.mode != nil && p.mode.text != nil:
+					over["a text"]++
+				case p.mode != nil:
+					over["the mode"]++
+				case p.scrolled():
+					over["history"]++
+				default:
+					over["a live screen"]++
+				}
+				for _, c := range []*played{p, q} {
+					c.event(stroke(t, key))
+					c.serve()
+				}
+				a, _ := p.term.last()
+				b, _ := q.term.last()
+				if !slices.Equal(a, b) || !slices.Equal(p.told, q.told) {
+					t.Fatalf("seed %d: %s pressed, the window shows\n%s\nits server asked %q; nested it is\n%s\nand %q", seed, key, strings.Join(texts(a, 80), "\n"), p.told, strings.Join(texts(b, 80), "\n"), q.told)
+				}
+			}
+		})
+	}
+	for _, what := range []string{"the list", "a text", "the mode", "history", "a live screen"} {
+		if over[what] < 100 {
+			t.Errorf("%d keys were pressed over %s, too few to tell", over[what], what)
+		}
+	}
+}
+
+// Nested with the settings' chords, the strip says once of a command none of whose chords arrives,
+// where the terminal is asked for bytes as alterm starts, where it answers an ask for its keys in
+// full by them as it does, and as the settings are read again beside what is said of those; and
+// nothing in a terminal with the key protocol, nor in a window
+func TestAChordThatDoesNotArriveIsSaidOnce(t *testing.T) {
+	const why, bound = "chords.next: ctrl_shift_n comes as ctrl_n in this terminal", "nested_chords = true\n[bindings]\nreload = \"r\"\n[chords]\nnext = \"ctrl_shift_n\"\n"
+	answer := func(from terminal.KeySource) terminal.Event {
+		return terminal.Event{Type: terminal.EventKeyReport, Report: terminal.KeyReportFull, Source: from}
+	}
+	for _, of := range []struct {
+		what, text string
+		window     bool
+		from       terminal.KeySource // that its keys come from, asked in full
+		says       string
+	}{
+		{"asked for bytes", "key_form = \"legacy\"\n" + bound, false, 0, why},
+		{"without the protocol", bound, false, 0, why},
+		{"with it", bound, false, terminal.KeySourceProtocol, ""},
+		{"in a window", bound, true, terminal.KeySourceHost, ""},
+		{"in a window, with the form of a terminal", "key_form = \"legacy\"\n" + bound, true, terminal.KeySourceHost, ""},
+		{"with its chords the window's alone", strings.Replace(bound, "true", "false", 1), false, 0, ""},
+	} {
+		cfg := set(t, of.text)
+		c := newClient(newFake(80, 4), io.Discard, cfg)
+		if of.window {
+			c = newClient(newDesk(80, 4), io.Discard, cfg)
+		}
+		c.warn() // as it starts
+		starts := c.message
+		says := func(when, want string) {
+			t.Helper()
+			if c.message != want {
+				t.Errorf("%s, %s: the strip says %q, want %q", of.what, when, c.message, want)
+			}
+		}
+		if cfg.KeyForm == config.KeysFull {
+			if says("before the terminal answered", ""); of.says != "" {
+				starts = of.says
+			}
+			c.event(answer(of.from))
+		}
+		says("as it starts", of.says)
+		if starts != of.says {
+			t.Errorf("%s, it says %q first", of.what, starts)
+		}
+		c.handle(&wire.Attached{Session: 1, Cols: 80, Rows: 3})
+		c.handle(arrives(update(1, 0, 80, 3, make([]core.Cell, 240), 0)))
+		c.event(keyOf(terminal.KeyRune, 'x'))
+		if cfg.KeyForm == config.KeysFull {
+			c.event(answer(of.from)) // as a program asks for releases
+		}
+		says("a key later", "")
+		c.event(prefix)
+		c.event(keyOf(terminal.KeyRune, 'r'))
+		want := "settings read"
+		if of.says != "" {
+			want += "; " + of.says
+		}
+		says("read again", want)
+	}
+
+	// The form asked for changes, in a terminal with the protocol: of its bytes it is said, and in
+	// full nothing, though it answered of bytes before
+	path := filepath.Join(t.TempDir(), "alterm.toml")
+	write := func(form string) {
+		if err := os.WriteFile(path, []byte("key_form = \""+form+"\"\n"+bound), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("full")
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := newClient(newFake(80, 4), io.Discard, cfg)
+	c.event(answer(terminal.KeySourceProtocol))
+	for _, form := range []string{"legacy", "full", "legacy"} {
+		write(form)
+		c.reload()
+		from, want := terminal.KeySourceProtocol, "settings read"
+		if form == "legacy" {
+			c.event(terminal.Event{Type: terminal.EventKeyReport})
+			want += "; " + why
+		} else {
+			c.event(answer(from))
+		}
+		if c.message != want {
+			t.Errorf("asked for its keys in the %s form, the strip says %q, want %q", form, c.message, want)
+		}
+	}
 }
 
 // A drag held as the settings give the pointer back to the terminal, which tells of no more of

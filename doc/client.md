@@ -119,11 +119,20 @@ lays out its frames and `config` reads its settings.
   Dvorak layout as `ctrl_b`.
 - A key typed before the answer arrives in legacy form, so a chord matches
   both: `KeyCtrlC` is `c` with Ctrl.
-- Where a key is pressed is a place (`config.Place`): after the prefix, alone in the
-  window, over the list, over a search's text, in the mode that selects. Each command
+- Where a key is pressed is a place (`config.Place`): after the prefix, alone,
+  over the list, over a search's text, in the mode that selects. Each command
   says at which its keys count, and a key two commands name is refused for one place
   alone, so vi's letters stand beside a prefix's. No key is written in code: one with no
   binding at its place does nothing, or is the program's.
+- `[chords]` count in a window, and nested with `nested_chords` (`client.chorded`): the same
+  keys at the same places, so that one is another command's in neither.
+- Which chords a terminal that sends bytes tells apart `config.Chord.InBytes` says. A test holds it
+  to terminal's encoder and parser, over each key of a US keyboard with whatever is held; and of
+  568 chords pressed in xterm 390, in tmux 3.4 in that, in kitty 0.32 and in Alacritty 0.13, it is
+  wrong on none that reached them. A terminal is known for one as it is asked for bytes, or once it
+  answers an ask for its keys in full from no source; the strip then says once, and again as the
+  settings are read, to which command the file binds chords none of which comes. One with a key
+  that does, and one the file leaves as it is, are not told of.
 - Each key the client takes, however many are down, keeps its repeats and its
   release from the program; a press the program saw is always released to it.
 - A modifier or a lock alone goes to the program, drops no prefix, leaves a
