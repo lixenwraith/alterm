@@ -210,6 +210,10 @@ func (p *played) serve() {
 			case *wire.Search:
 				p.told = append(p.told, fmt.Sprintf("a search for %q", m.Text))
 				p.handle(&wire.Found{Session: m.Session, N: m.N, Lines: m.Lines})
+			case *wire.Kill:
+				p.told = append(p.told, fmt.Sprintf("session %d ended", m.Session))
+			case *wire.Detach:
+				p.told = append(p.told, fmt.Sprintf("session %d left", m.Session))
 			case *wire.Ack:
 			default:
 				p.told = append(p.told, fmt.Sprintf("%T %+v", m, m))
