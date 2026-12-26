@@ -8,16 +8,19 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 	"unicode/utf8"
 	"weak"
@@ -91,6 +94,7 @@ func serve(t testing.TB, cfg config.Config, start func([]string, string, int, in
 // fake stands in for a program: it writes what a test has it write, keeps what
 // it is sent, and ends with status once closed
 type fake struct {
+	dir    string // it was started in
 	out    chan []byte
 	ended  chan struct{}
 	end    sync.Once
@@ -99,14 +103,16 @@ type fake struct {
 	mu    sync.Mutex
 	in    []byte
 	sizes [][2]int
+	state pty.State
+	job   func() (name, dir string, again time.Duration) // where set, what the kernel says of its foreground
 }
 
 // fakes is a start that hands each session's fake program out on the channel,
 // refusing past max
 func fakes(max int) (func([]string, string, int, int) (program, error), chan *fake) {
 	ch := make(chan *fake, max)
-	return func([]string, string, int, int) (program, error) {
-		f := &fake{out: make(chan []byte), ended: make(chan struct{})}
+	return func(_ []string, dir string, _, _ int) (program, error) {
+		f := &fake{dir: dir, state: pty.State{Terminal: -1}, out: make(chan []byte), ended: make(chan struct{})}
 		select {
 		case ch <- f:
 			return f, nil
@@ -152,7 +158,17 @@ func (f *fake) Close() error {
 // No test holds a fake, nor hands one on
 func (f *fake) Hold()            {}
 func (f *fake) Release()         {}
-func (f *fake) State() pty.State { return pty.State{Terminal: -1} }
+func (f *fake) State() pty.State { return f.state }
+
+func (f *fake) Foreground() (name, dir string, again time.Duration) {
+	f.mu.Lock()
+	job := f.job
+	f.mu.Unlock()
+	if job != nil {
+		name, dir, again = job()
+	}
+	return name, dir, again
+}
 
 // write has the program write b, and returns once its core has read it
 func (f *fake) write(b string) {
@@ -190,6 +206,7 @@ type client struct {
 	screens map[uint32][]core.Cell
 	planes  map[uint32][]core.Extra
 	states  map[uint32]core.State
+	tree    wire.Tree // what it was told of that, by Tree.Apply
 }
 
 func dial(t testing.TB, path string, acks bool) *client {
@@ -245,6 +262,8 @@ func (c *client) next(wait time.Duration) wire.Message {
 				m.Cells, m.Extras = make([]core.Cell, m.N()*m.Cols), make([]core.Extra, m.N()*m.Cols)
 				m.Copy(m.Cells)
 				m.CopyExtras(m.Extras)
+			case *wire.Tree:
+				m.Apply(&c.tree)
 			}
 			c.buf = append(c.buf[:0], rest...)
 			return m
@@ -722,7 +741,8 @@ func TestAnEndWaitsWhileItsClientMayAsk(t *testing.T) {
 
 // A session is kept past its program's end for the server's grace at most, whether a
 // client draws nothing or reads nothing, who is then told of the end, and for none
-// that left or was told; no goroutine and no descriptor of the session's is left
+// that left or was told, though it set a selection, which no client reads the tree to fetch;
+// no goroutine and no descriptor of the session's is left
 func TestNoClientKeepsAnEndedSessionPastItsGrace(t *testing.T) {
 	held := func() (goroutines, descriptors int) {
 		for fd := range 1024 {
@@ -770,7 +790,7 @@ func TestNoClientKeepsAnEndedSessionPastItsGrace(t *testing.T) {
 			var s *server
 			path := serve(t, config.Default(), nil, func(made *server) { s, made.grace = made, c.grace })
 			a := dial(t, path, false)
-			a.send(&wire.Attach{Cols: c.cols, Rows: c.rows, Argv: []string{"sh", "-c", "sleep 0.1; echo x; exit 3"}})
+			a.send(&wire.Attach{Cols: c.cols, Rows: c.rows, Argv: []string{"sh", "-c", "sleep 0.1; printf 'x\\033]52;c;eA==\\a'; exit 3"}})
 			var kept weak.Pointer[session]
 			within(t, "no session is made", func() bool {
 				kept = weak.Make(s.session(1))
@@ -791,6 +811,179 @@ func TestNoClientKeepsAnEndedSessionPastItsGrace(t *testing.T) {
 			g, d := held()
 			return g <= goroutines && d <= descriptors
 		})
+	}
+}
+
+// alone is a session with no client, on a server with no socket, and the fake it runs
+func alone(t *testing.T) (*session, *fake) {
+	t.Helper()
+	start, programs := fakes(1)
+	s := newServer(config.Config{History: 10}, nil, nil)
+	s.start = start
+	ss, err := s.open(&wire.Attach{Cols: 20, Rows: 5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ss.run()
+	return ss, <-programs
+}
+
+// The kernel is asked of a session soon after it writes, once a second while it writes on and
+// once behind its last byte, and never while it rests; and again where it is told to wait
+func TestASessionIsLookedAtOnlyAsItWrites(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		_, f := alone(t)
+		var began time.Time
+		var asked []time.Duration
+		wait := time.Duration(0)
+		f.job = func() (string, string, time.Duration) {
+			again := wait
+			asked, wait = append(asked, time.Since(began)), 0
+			return "", "", again
+		}
+		for _, c := range []struct {
+			writes int // 10 ms apart
+			wait   time.Duration
+			want   []time.Duration
+		}{
+			{0, 0, nil},
+			{1, 0, []time.Duration{lookSoon}},
+			{250, 0, []time.Duration{lookSoon, lookSoon + lookNext, lookSoon + 2*lookNext, lookSoon + 3*lookNext}},
+			{1, 4 * time.Second, []time.Duration{lookSoon, lookSoon + 4*time.Second}},
+		} {
+			began, asked, wait = time.Now(), nil, c.wait
+			for range c.writes {
+				f.write("x")
+				time.Sleep(10 * time.Millisecond)
+			}
+			time.Sleep(time.Hour)
+			if synctest.Wait(); !slices.Equal(asked, c.want) {
+				t.Errorf("a session that writes %d times in an hour is asked of after %v, want %v", c.writes, asked, c.want)
+			}
+		}
+		f.Close()
+	})
+}
+
+// The tree tells of a session what the kernel, its program and its output say: a name and a
+// title as a line holds them, what is not told as it was, and that it wrote or rang with no
+// client attached, until one is
+func TestWhatTheTreeTellsOfASession(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ss, f := alone(t)
+		c, name, dir := ss.srv.newConn(nil), "", ""
+		var v *view
+		attach := func() { v, _, _ = ss.join(c, &wire.Attach{Cols: 20, Rows: 5}, false) }
+		f.job = func() (string, string, time.Duration) { return name, dir, 0 }
+		want := ss.pane
+		for _, s := range []struct {
+			what string
+			does func()
+			tell func(p *wire.Pane)
+		}{
+			{"it rests", func() {}, func(*wire.Pane) {}},
+			{"it writes", func() { f.write("x") }, func(p *wire.Pane) { p.Wrote = true }},
+			{"a program", func() { name, dir = "v\x1bi\xffm", "/a\nb"; f.write("\r") }, func(p *wire.Pane) { p.Program, p.Dir = "vim", "/a\nb" }},
+			{"it is not told", func() { name, dir = "", ""; f.write("\r") }, func(p *wire.Pane) {}},
+			{"a directory too long to tell", func() { dir = strings.Repeat("/d", wire.MaxDir/2+1); f.write("\r") }, func(p *wire.Pane) {}},
+			{"a title", func() { f.write("\x1b]2;" + strings.Repeat("a", wire.MaxName-1) + "éb\a") }, func(p *wire.Pane) { p.Title = strings.Repeat("a", wire.MaxName-1) }},
+			{"a client attaches", attach, func(p *wire.Pane) { p.Wrote = false }},
+			{"it writes and rings then", func() { f.write("y\a") }, func(p *wire.Pane) {}},
+			{"it changes no row with none attached", func() { ss.drop(v); f.write("\x1b[5 q\x1b[2;2H") }, func(p *wire.Pane) {}},
+			{"it rings", func() { f.write("\a") }, func(p *wire.Pane) { p.Rang = true }},
+			{"it sets a selection", func() { f.write("\x1b]52;c;aGVsbG8=\a") }, func(p *wire.Pane) { p.Copies = 1 }},
+			{"a client attaches as the kernel is asked", func() {
+				f.job = func() (string, string, time.Duration) { attach(); return "", "", 0 }
+				f.write("z")
+			}, func(p *wire.Pane) { p.Rang = false }},
+			{"it was killed, and goes on", func() {
+				f.job = func() (string, string, time.Duration) { return "other", "/", 0 }
+				delete(ss.srv.sessions, ss.id)
+				f.write("a")
+			}, func(p *wire.Pane) {}},
+		} {
+			before := ss.rev
+			s.does()
+			time.Sleep(2 * lookNext)
+			synctest.Wait()
+			was := want
+			if s.tell(&want); ss.pane != want {
+				t.Fatalf("%s: the tree tells\n%+v, want\n%+v", s.what, ss.pane, want)
+			}
+			if told := ss.rev != before; told != (want != was) {
+				t.Errorf("%s: told of anew: %v", s.what, told)
+			}
+		}
+		f.Close()
+	})
+	start, _ := fakes(1)
+	s := newServer(config.Config{History: 10}, nil, nil)
+	s.start = start
+	if ss, err := s.open(&wire.Attach{Dir: strings.Repeat("/d", wire.MaxDir/2+1), Argv: []string{"/bin/a\x1bb"}}); err != nil || ss.pane != (wire.Pane{ID: 1, Program: "ab"}) {
+		t.Errorf("one started in a directory too long to tell is told of as %+v, %v", ss.pane, err)
+	}
+}
+
+// A selection that is set in a pane no client is attached to reaches one that reads the tree,
+// by its count there: fetched with no Attach it sends the client nothing more and leaves the
+// marks, and one set by a program as it ends is there for the grace
+func TestACopyOfAPaneNobodyShowsIsFetched(t *testing.T) {
+	start, programs := fakes(3)
+	path := serve(t, config.Default(), start, func(s *server) { s.grace = 300 * time.Millisecond })
+	a, b := dial(t, path, true), dial(t, path, true)
+	b.send(&wire.Watch{})
+	var ran [3]*fake
+	for i := range ran {
+		id := a.attach(0, 20, 5)
+		a.send(&wire.Detach{Session: id})
+		ran[i] = <-programs
+	}
+	a.list()
+	tells := func(p wire.Pane) *wire.Tree {
+		t.Helper()
+		return b.until(fmt.Sprintf("a tree that tells %+v", p), func(m wire.Message) bool {
+			if _, ok := m.(*wire.Update); ok {
+				t.Error("a client that is attached to nothing is sent an update")
+			}
+			tr, ok := m.(*wire.Tree)
+			return ok && slices.ContainsFunc(tr.Panes, func(q wire.Pane) bool { return q.ID == p.ID && q.Copies == p.Copies && q.Wrote == p.Wrote })
+		}).(*wire.Tree)
+	}
+	fetched := func(id uint32, sel uint32) *wire.Fetched {
+		t.Helper()
+		b.send(&wire.Fetch{Session: id, Kind: wire.FetchSelection, N: sel})
+		return b.until("what it fetched", func(m wire.Message) bool { _, ok := m.(*wire.Fetched); return ok }).(*wire.Fetched)
+	}
+	ran[0].write("x\x1b]52;c;aGVsbG8=\a")
+	tells(wire.Pane{ID: 1, Copies: 1, Wrote: true})
+	if f, p := fetched(1, core.SelClipboard), fetched(1, core.SelPrimary); f.Data != "hello" || f.Set != 1 || p.Data != "" || p.Set != 0 {
+		t.Errorf("the selections are fetched as %+v and %+v", f, p)
+	}
+	if m := b.next(50 * time.Millisecond); m != nil {
+		t.Errorf("then it is sent %+v", m)
+	}
+	ran[1].write("\x1b]52;p;d29ybGQ=\a")
+	ran[1].Close()
+	if m := tells(wire.Pane{ID: 2, Copies: 1}); len(b.tree.Panes) != 2 || len(m.Order) != 1 {
+		t.Errorf("a session that ended is told of in %+v, which leaves %+v", m, b.tree)
+	}
+	if f := fetched(2, core.SelPrimary); f.Data != "world" || f.Set != 1 {
+		t.Errorf("a selection set as its program ended is fetched as %+v", f)
+	}
+	held := func(id uint32) bool {
+		b.send(&wire.Fetch{Session: id, Kind: wire.FetchSelection})
+		m := b.until("an answer", func(m wire.Message) bool { _, ok := m.(*wire.Tree); return !ok })
+		return !reflect.DeepEqual(m, &wire.Error{Text: fmt.Sprint("no session ", id)})
+	}
+	ran[2].write("no selection")
+	ran[2].Close()
+	if b.until("its end", func(wire.Message) bool { return len(b.tree.Panes) == 1 }); held(3) {
+		t.Error("a session that ended with no selection set is kept")
+	}
+	for end := time.Now().Add(10 * time.Second); held(2); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("a session is kept for good for the selection it set")
+		}
 	}
 }
 
@@ -995,7 +1188,7 @@ func TestASessionStartsThoughTheServersFileIsReplaced(t *testing.T) {
 }
 
 // Whatever bytes a client sends, the server neither panics nor holds more than a
-// frame of them at once
+// frame of them at once, and its tree is a sound one of its sessions
 func FuzzAnyBytesFromAClient(f *testing.F) {
 	frames := func(ms ...wire.Message) []byte {
 		var b []byte
@@ -1018,6 +1211,16 @@ func FuzzAnyBytesFromAClient(f *testing.F) {
 	f.Add(frames(&wire.Hello{}, &wire.Attach{Cols: 1 << 15, Rows: 1 << 15, Argv: []string{"x"}}, &wire.History{Session: 1, Row: -1 << 30, N: 1 << 15}))
 	f.Add(frames(&wire.Hello{}, &wire.Attach{Cols: 9, Rows: 3}, in(terminal.Event{Type: terminal.EventPaste, Text: strings.Repeat("y", 3*readSize/2)}), &wire.List{}))
 	f.Add(frames(&wire.Hello{}, &wire.Attached{}, &wire.Hello{}))
+	beside := func(side uint8, pane, n uint32) *wire.Attach {
+		return &wire.Attach{Cols: 9, Rows: 3, N: n, Place: wire.Place{Side: side, To: pane}}
+	}
+	f.Add(frames(&wire.Hello{}, &wire.Watch{}, &wire.Attach{Cols: 20, Rows: 5, N: 1, Place: wire.Place{Name: "a"}}, beside(wire.SideRight, 1, 2), beside(wire.SideBelow, 2, 3),
+		&wire.Change{N: 4, Do: wire.SplitShare, ID: 1, Shares: []uint16{1, 65535}}, &wire.Change{N: 5, Do: wire.TabRotate, ID: 1}, &wire.Change{N: 6, Do: wire.PaneFill, ID: 2, Place: wire.Place{At: 1}},
+		in(terminal.Event{Type: terminal.EventPaste, Text: "x"}), &wire.Change{N: 7, Do: wire.PaneSend, ID: 3, Place: wire.Place{Name: "b"}}, &wire.Change{N: 8, Do: wire.PaneSwap, ID: 1, Place: wire.Place{To: 3}},
+		&wire.Detach{Session: 1}, &wire.Fetch{Session: 1, Kind: wire.FetchSelection}, &wire.Kill{Session: 1, N: 9}, &wire.Watch{}))
+	f.Add(frames(&wire.Hello{}, &wire.Attach{Cols: 9, Rows: 3}, &wire.Attach{Cols: 9, Rows: 3, Place: wire.Place{To: 1, At: 1}}, &wire.Change{Do: wire.GroupName, ID: 1, Place: wire.Place{Name: "c"}},
+		&wire.Change{Do: wire.TabName, ID: 2, Place: wire.Place{Name: "é"}}, &wire.Change{Do: wire.TabMove, ID: 2, Place: wire.Place{Name: "d"}}, &wire.Change{Do: wire.GroupMove, ID: 2, Place: wire.Place{At: 1}},
+		&wire.Change{Do: wire.TabShow, ID: 1}, &wire.Change{Do: wire.PaneFocus, ID: 1}, &wire.Change{Do: wire.TabClose, ID: 1}, &wire.Change{Do: wire.GroupEnd, ID: 2}, &wire.Change{Do: 200, ID: 1}))
 	f.Add(append(frames(&wire.Hello{}), 0xff, 0xff, 0xff, 0x00, 1))
 	f.Add(append(binary.LittleEndian.AppendUint32(nil, 1), make([]byte, readSize)...)) // a whole frame of type 0, and a full read
 	dir := shortDir(f)
@@ -1056,6 +1259,9 @@ func FuzzAnyBytesFromAClient(f *testing.F) {
 		}
 		s.mu.Lock()
 		var ended []chan struct{}
+		if err := s.tree.sound(slices.Collect(maps.Keys(s.sessions))); err != nil {
+			t.Error(err)
+		}
 		for _, ss := range s.sessions {
 			ss.prog.Close()
 			ended = append(ended, ss.done)

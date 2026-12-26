@@ -3,6 +3,7 @@
 package pty
 
 import (
+	"bufio"
 	"io"
 	"os"
 	"os/exec"
@@ -365,5 +366,116 @@ func TestAProgramHasItsTerminalAlone(t *testing.T) {
 	p, o := start(t, 80, 24, "sh", "-c", "for n in 3 4 5 6 7 8 9; do (: <&$n) 2>/dev/null && echo open $n; done; echo checked")
 	if got, _ := o.end(t, p); !strings.Contains(got, "checked") || strings.Contains(got, "open") {
 		t.Errorf("the program wrote %q", got)
+	}
+}
+
+// tells waits until p's foreground is told as name in dir
+func (p *PTY) tells(t testing.TB, what, name, dir string) {
+	t.Helper()
+	var got, in string
+	for range 1000 {
+		if got, in, _ = p.Foreground(); got == name && in == dir {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("%s: the foreground is told as %q in %q, want %q in %q", what, got, in, name, dir)
+}
+
+// The program in the foreground and its directory are told as a shell's jobs come and go: a
+// pipeline's is its first, then the last of those that run on; a directory removed is not told,
+// nor what a look through processes too soon after a long one would
+func TestTheForegroundIsToldAsItChanges(t *testing.T) {
+	p, _ := start(t, 80, 24, "sh", "-i")
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const stop = "\x03"
+	for _, s := range []struct{ typed, name, dir string }{
+		{"cd " + dir + "\n", "sh", dir},
+		{"sleep 60\n", "sleep", dir},
+		{stop, "sh", dir},
+		{"(cd /usr; exec tail -f /dev/null)\n", "tail", "/usr"},
+		{stop, "sh", dir},
+		{"sleep 0.3 | sleep 60 | tail -f /dev/null\n", "sleep", dir},
+		{"", "tail", dir},
+	} {
+		p.Write([]byte(s.typed))
+		p.tells(t, s.typed, s.name, s.dir)
+	}
+	p.job.next = time.Now().Add(lookRest)
+	p.tells(t, "the one found, not looked for again", "tail", dir)
+	p.job.pid = 0
+	if name, in, again := p.Foreground(); name != "" || in != "" || again <= 0 || again > lookRest {
+		t.Errorf("looked for too soon it is told as %q in %q, and to ask again in %v", name, in, again)
+	}
+	p.job.next = time.Time{}
+	p.tells(t, "looked for anew", "tail", dir)
+	p.Write([]byte(stop + "mkdir gone; cd gone; rmdir ../gone\n"))
+	p.tells(t, "a directory removed", "sh", "")
+
+	alone, _ := start(t, 80, 24, "cat") // with no shell, which on FreeBSD alterm's own process leads
+	if _, dir, _ = alone.Foreground(); dir == "" {
+		t.Error("a program run alone has no directory")
+	}
+	alone.tells(t, "a program run alone", "cat", dir)
+	alone.Close()
+	alone.Wait()
+	if name, dir, _ := alone.Foreground(); name != "" || dir != "" {
+		t.Errorf("a program that ended is told as %q in %q", name, dir)
+	}
+}
+
+// A program's name is its path's last part, with nothing a login or the program put around it
+func TestAProgramsNameIsItsPathsLastPart(t *testing.T) {
+	for arg, want := range map[string]string{"vim": "vim", "/usr/bin/python3": "python3", "-bash": "bash",
+		"tmux: client (/tmp/tmux-0/default)": "tmux", "nginx: worker": "nginx", "a b/c d": "c d", "/": "", "": ""} {
+		if got := named(arg); got != want {
+			t.Errorf("%q names %q, want %q", arg, got, want)
+		}
+	}
+}
+
+// What the foreground costs to ask for on a machine of 1,000 processes beside its own: of a
+// shell, of a job, and of a pipeline whose first program ended, looked for each time, where
+// those processes are no job of its session's and where all are
+func BenchmarkForeground(b *testing.B) {
+	run := func(b *testing.B, jobs int) *PTY { // each job stops as it reads the terminal, and so ends with its shell
+		p, err := Start([]string{"sh", "-i"}, "/", 80, 24)
+		if err != nil {
+			b.Fatal(err)
+		}
+		b.Cleanup(func() { p.Close(); p.Wait() })
+		io.WriteString(p, "i=0; while [ $i -lt "+strconv.Itoa(jobs)+" ]; do cat & i=$((i+1)); done 2>/dev/null; echo begun $i\n")
+		for s := bufio.NewScanner(p); s.Scan() && !strings.Contains(s.Text(), "begun "+strconv.Itoa(jobs)); {
+		}
+		go io.Copy(io.Discard, p)
+		return p
+	}
+	for _, c := range []struct {
+		name, typed, tells string
+		own                int // those of the 1,000 that are its session's
+		look               bool
+	}{
+		{"a shell", "", "sh", 0, false},
+		{"a job", "tail -f /dev/null\n", "tail", 0, false},
+		{"looked for", "true | tail -f /dev/null\n", "tail", 0, true},
+		{"looked for among them", "true | tail -f /dev/null\n", "tail", 1000, true},
+	} {
+		b.Run(c.name, func(b *testing.B) {
+			run(b, 1000-c.own)
+			p := run(b, c.own)
+			io.WriteString(p, c.typed)
+			p.tells(b, c.name, c.tells, "/")
+			for b.Loop() {
+				if c.look {
+					p.job.pid, p.job.next = 0, time.Time{}
+				}
+				if name, _, _ := p.Foreground(); name != c.tells {
+					b.Fatalf("told as %q", name)
+				}
+			}
+		})
 	}
 }

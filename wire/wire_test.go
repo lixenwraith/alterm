@@ -29,13 +29,21 @@ func parsed(t *testing.T, frame []byte) Message {
 	return m
 }
 
+// tree is one of every field: a tab split in three, the last of those in two
+var tree = &Tree{N: 1 << 31, Last: 2, Order: []uint32{2, 1},
+	Groups: []Group{{ID: 2, Shown: 3, Before: 1, Name: "dév", Tabs: []uint32{1, 3}}, {ID: 1, Shown: 2, Name: "main", Tabs: []uint32{2}}},
+	Tabs: []Tab{{ID: 1, Focus: 8, Fill: true, Name: "logs", Parts: []Part{{ID: 1, Of: 3}, {ID: 7, Share: 1}, {ID: 8, Share: Whole / 2},
+		{ID: 2, Share: Whole/2 - 1, Of: 2, Down: true}, {ID: 5, Share: 9}, {ID: 6, Share: Whole - 9}}}, {ID: 3, Focus: 9, Parts: []Part{{ID: 9}}}, {ID: 2, Focus: 4, Parts: []Part{{ID: 4}}}},
+	Panes: []Pane{{ID: 7, Copies: 3, Wrote: true, Program: "vim", Title: "é", Dir: "/a\n\xff"}, {ID: 8, Rang: true}, {ID: 5}, {ID: 6}, {ID: 9}, {ID: 4}}}
+
 // A message parses back as it was sent, and no part of its frame is a frame
 func TestAMessageParsesBackAsItWasSent(t *testing.T) {
 	for _, m := range []Message{
 		&Hello{},
 		&Attach{Session: 7, Cols: 120, Rows: 40, Dir: "/tmp/é", Argv: []string{"sh", "-c", "echo 'a b'"}},
 		&Attach{Cols: 1, Rows: 1},
-		&Detach{Session: 3}, &Kill{Session: 4},
+		&Attach{Cols: 1, Rows: 1, N: 1 << 31, Place: Place{Side: SideBelow, To: 9, At: 3, Name: "dév"}},
+		&Detach{Session: 3}, &Kill{Session: 4, N: 5},
 		&Resize{Session: 3, Cols: 80, Rows: 24},
 		&Input{Session: 1, Event: terminal.Event{Type: terminal.EventKey, Key: terminal.KeyRune, Rune: '€', Modifiers: terminal.ModAlt, Action: terminal.KeyRepeat}},
 		&Input{Session: 1, Event: terminal.Event{Type: terminal.EventKey, Key: terminal.KeyRune, Rune: 'с', Shifted: 'С', Base: 'c', Text: "С",
@@ -51,12 +59,16 @@ func TestAMessageParsesBackAsItWasSent(t *testing.T) {
 		&Title{Session: 9, Text: "vim é"},
 		&Sessions{List: []Session{{ID: 1, Cols: 80, Rows: 24, Clients: 2, Title: "a"}, {ID: 2, Cols: 1, Rows: 1}}},
 		&Exited{Session: 9, Status: -1},
-		&Error{Text: "no such session"},
+		&Error{Text: "no such session", N: 7},
 		&Fetch{Session: 9, Kind: FetchLink, N: 1 << 31},
 		&Fetched{Session: 9, Kind: FetchSelection, N: 1, Set: 7, Data: "héllo\x00"},
 		&Search{Session: 9, N: 1 << 31, Back: true, Lines: 1<<32 + 5, From: Spot{-7, -1}, Text: strings.Repeat("ё ", MaxText/3) + "x"},
 		&Search{Session: 9},
 		&Found{Session: 9, N: 3, Found: true, Lines: 1<<40 + 5, First: Spot{-1 << 31, 0}, Last: Spot{23, 1<<31 - 1}},
+		&Watch{},
+		&Change{N: 1, Do: SplitShare, ID: 1 << 31, Shares: []uint16{Whole - 9, 9}},
+		&Change{N: 2, Do: PaneSend, ID: 4, Place: Place{Name: "new"}},
+		&Tree{}, tree,
 	} {
 		frame := Append(nil, m)
 		if got := parsed(t, frame); !reflect.DeepEqual(got, m) {
@@ -113,13 +125,81 @@ func TestTheWordsOfAHandOverHoldStill(t *testing.T) {
 	}
 }
 
-// A text a Search may not look for is refused: one longer than its bound, one that is no
-// UTF-8, and one no line holds, for its control characters
-func TestATextNoSearchLooksForIsRefused(t *testing.T) {
-	for _, text := range []string{strings.Repeat("a", MaxText+1), "a\xff", "a\nb", "a\x00", "\x1b[m", "\u009b"} {
-		if _, err := Parse(TypeSearch, Append(nil, &Search{Text: text})[5:]); err != ErrPayload {
-			t.Errorf("%.20q: %v, want %v", text, err, ErrPayload)
+// A text to search for, a name a client gives and those a Tree has are refused where one is
+// longer than its bound, no UTF-8, or no text of a line, for its control characters
+func TestATextNoLineHoldsIsRefused(t *testing.T) {
+	for most, with := range map[int][]func(string) Message{
+		MaxText: {func(s string) Message { return &Search{Text: s} }},
+		MaxName: {
+			func(s string) Message { return &Attach{Place: Place{Name: s}} },
+			func(s string) Message { return &Change{Do: TabName, Place: Place{Name: s}} },
+			func(s string) Message { return &Tree{Groups: []Group{{Name: s}}} },
+			func(s string) Message { return &Tree{Tabs: []Tab{{Name: s, Focus: 1, Parts: []Part{{ID: 1}}}}} },
+			func(s string) Message { return &Tree{Panes: []Pane{{Program: s}}} },
+			func(s string) Message { return &Tree{Panes: []Pane{{Title: s}}} },
+		},
+	} {
+		for _, message := range with {
+			for _, text := range []string{strings.Repeat("a", most+1), "a\xff", "a\nb", "a\x00", "\x1b[m", "\u009b", strings.Repeat("a", most), "é"} {
+				m, want := message(text), error(ErrPayload)
+				if text[0] != '\x1b' && len(text) <= most && strings.Trim(text, "aé") == "" {
+					want = nil
+				}
+				if _, err := Parse(m.Type(), Append(nil, m)[5:]); err != want {
+					t.Errorf("%T of %.20q, %d bytes: %v, want %v", m, text, len(text), err, want)
+				}
+			}
 		}
+	}
+}
+
+// A Tree is refused whose tab is not one whole: parts too few or too many, a split of one,
+// shares that do not come to all of it, a pane twice or too many, or a focus on none of them
+func TestATabThatIsNoWholeIsRefused(t *testing.T) {
+	const half = Whole / 2
+	many := []Part{{ID: 1, Of: MaxPanes + 1}}
+	for i := range uint32(MaxPanes) {
+		many = append(many, Part{ID: 1 + i, Share: 1})
+	}
+	many = append(many, Part{ID: MaxPanes + 1, Share: Whole - MaxPanes})
+	for name, parts := range map[string][]Part{
+		"no part":                 nil,
+		"a part past the whole":   {{ID: 1}, {ID: 2, Share: half}},
+		"a split cut short":       {{ID: 1, Of: 2}, {ID: 1, Share: half}},
+		"a split of one":          {{ID: 1, Of: 1}, {ID: 1, Share: half}},
+		"a split of one below":    {{ID: 1, Of: 2}, {ID: 1, Share: half}, {ID: 2, Share: half, Of: 1}, {ID: 2, Share: half}},
+		"shares short of a whole": {{ID: 1, Of: 2}, {ID: 1, Share: half}, {ID: 2, Share: half - 1}},
+		"shares past it below":    {{ID: 1, Of: 2}, {ID: 1, Share: half}, {ID: 2, Share: half, Of: 2}, {ID: 2, Share: half}, {ID: 3, Share: half + 1}},
+		"a part of no share":      {{ID: 1, Of: 3}, {ID: 1, Share: half}, {ID: 2, Share: half}, {ID: 3}},
+		"a share of the whole's":  {{ID: 1, Share: half}},
+		"a pane twice":            {{ID: 1, Of: 2}, {ID: 1, Share: half}, {ID: 1, Share: half}},
+		"a focus on none":         {{ID: 2, Of: 2}, {ID: 2, Share: half}, {ID: 3, Share: half}},
+		"too many panes":          many,
+	} {
+		if _, err := Parse(TypeTree, Append(nil, &Tree{Tabs: []Tab{{Focus: 1, Parts: parts}}})[5:]); err != ErrPayload {
+			t.Errorf("%s: %v, want %v", name, err, ErrPayload)
+		}
+	}
+	if _, err := Parse(TypeTree, Append(nil, &Tree{Panes: []Pane{{Dir: strings.Repeat("d", MaxDir+1)}}})[5:]); err != ErrPayload {
+		t.Errorf("a directory past its bound: %v, want %v", err, ErrPayload)
+	}
+}
+
+// The longest Tree there can be is as long as treeMost says, which a frame holds
+func TestTheLongestTreeIsAFrame(t *testing.T) {
+	name, all := strings.Repeat("n", MaxName), &Tree{}
+	for id := range uint32(MaxSessions) {
+		all.Order = append(all.Order, id)
+		all.Groups = append(all.Groups, Group{ID: id, Name: name, Tabs: []uint32{id}})
+		all.Tabs = append(all.Tabs, Tab{ID: id, Focus: id, Name: name, Parts: []Part{{ID: id}}})
+		all.Panes = append(all.Panes, Pane{ID: id, Program: name, Title: name, Dir: strings.Repeat("d", MaxDir)})
+	}
+	frame := Append(nil, all)
+	if len(frame)-4 != treeMost {
+		t.Errorf("a Tree of all there can be is %d bytes, and treeMost says %d", len(frame)-4, treeMost)
+	}
+	if got := parsed(t, frame); !reflect.DeepEqual(got, all) {
+		t.Error("it parses back as another")
 	}
 }
 
@@ -280,10 +360,14 @@ func FuzzAnyBytesAreMessagesOrRefused(f *testing.F) {
 		&Fetch{Kind: FetchClusters, N: 3}, &Fetched{Kind: FetchLink, Data: "u"},
 		&Search{N: 1, Back: true, Lines: 1 << 33, From: Spot{-9, -1}, Text: "ё x"}, &Found{N: 1, Found: true, First: Spot{-9, 2}, Last: Spot{-8, 0}},
 		&Update{State: core.State{Cols: 3, Rows: 2}, Dirty: []uint64{3}, Planes: []uint64{1}, Row: func(int) []core.Cell { return cells },
-			Extra: func(int) []core.Extra { return extras }}} {
+			Extra: func(int) []core.Extra { return extras }},
+		&Attach{N: 3, Place: Place{Side: SideRight, To: 1}}, &Kill{Session: 1, N: 4}, &Error{Text: "no pane 1", N: 4}, &Watch{},
+		&Change{N: 5, Do: SplitShare, ID: 1, Shares: []uint16{1, 2}}, &Change{Do: GroupName, Place: Place{At: 2, Name: "é"}}, tree} {
 		f.Add(Append(nil, m))
 	}
+	f.Add(Append(Append(nil, tree), &Tree{N: 2, Order: []uint32{1}, Groups: []Group{{ID: 1, Tabs: []uint32{2, 2, 5}}}}))
 	f.Fuzz(func(t *testing.T, buf []byte) {
+		var kept Tree
 		for {
 			kind, payload, rest, err := Next(buf)
 			if err != nil || kind == 0 {
@@ -297,6 +381,13 @@ func FuzzAnyBytesAreMessagesOrRefused(f *testing.F) {
 			case *Rows:
 				m.Copy(make([]core.Cell, m.N()*m.Cols))
 				m.CopyExtras(make([]core.Extra, m.N()*m.Cols))
+			case *Tree:
+				m.Apply(&kept)
+				for _, tab := range kept.Tabs {
+					if !tab.sound() {
+						t.Fatalf("tab %d is kept as %+v", tab.ID, tab)
+					}
+				}
 			case *Search:
 				if len(m.Text) > MaxText || !utf8.ValidString(m.Text) || strings.ContainsAny(m.Text, "\x00\n\x1b\u0085") {
 					t.Fatalf("a search for %q is taken", m.Text)
