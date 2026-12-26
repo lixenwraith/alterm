@@ -127,12 +127,14 @@ lays out its frames and `config` reads its settings.
 - `[chords]` count in a window, and nested with `nested_chords` (`client.chorded`): the same
   keys at the same places, so that one is another command's in neither.
 - Which chords a terminal that sends bytes tells apart `config.Chord.InBytes` says. A test holds it
-  to terminal's encoder and parser, over each key of a US keyboard with whatever is held; and of
-  568 chords pressed in xterm 390, in tmux 3.4 in that, in kitty 0.32 and in Alacritty 0.13, it is
-  wrong on none that reached them. A terminal is known for one as it is asked for bytes, or once it
-  answers an ask for its keys in full from no source; the strip then says once, and again as the
-  settings are read, to which command the file binds chords none of which comes. One with a key
-  that does, and one the file leaves as it is, are not told of.
+  to terminal's encoder and parser, over each key of a US keyboard with whatever is held. Of 568
+  chords pressed in xterm 390, in tmux 3.4 in that, in kitty 0.32 and in Alacritty 0.13, it is
+  wrong on two kinds that reached them: xterm sends `alt_shift_tab` as `shift_tab`, and kitty F3
+  with a modifier in a form (`CSI 13 ; 2 ~`) that terminal's parser has no key for.
+- A terminal is known to send bytes as it is asked for them, or once it answers an ask for its keys
+  in full from no source. The strip then says once, and again as the settings are read, to which
+  command the file binds chords none of which comes. One with a key that does, and one the file
+  leaves as it is, are not told of.
 - Each key the client takes, however many are down, keeps its repeats and its
   release from the program; a press the program saw is always released to it.
 - A modifier or a lock alone goes to the program, drops no prefix, leaves a

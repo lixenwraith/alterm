@@ -530,7 +530,7 @@ terminal keeps some for itself, and which of the rest it can tell apart goes by 
 - As bytes, with `key_form = "legacy"` in every terminal, and with `"full"` in one that lacks the
   protocol, as tmux and xterm do:
   - the arrows, `home`, `end`, the paging keys, `insert`, `delete` and `f1` to `f12`, with any of
-    Ctrl, Alt and Shift: `alt_left`
+    Ctrl, Alt and Shift: `alt_left`; but from kitty no `f3` with one of them
   - Alt with a letter, a digit, a mark or `space`, but `alt_[`, and with Shift and a letter, but
     `alt_shift_o`: `alt_x`, `alt_1`, `alt_shift_n`
   - Ctrl, or Ctrl and Alt, with a letter but `h`, `i`, `j` and `m`, or with `space`, `\`, `]`, `^`
@@ -539,8 +539,8 @@ terminal keeps some for itself, and which of the rest it can tell apart goes by 
 
 As bytes any other comes as another key, or not at all. Alt, Shift and a digit come as what they
 type, so the settings write `alt_!` for Alt+Shift+1, which counts in full and in the window as
-well. `ctrl_shift_t` comes as `ctrl_t`, `ctrl_tab` as `tab` and `ctrl_alt_i` as `alt_tab`; `alt_[`,
-`alt_shift_o` and what Super is held with do not come.
+well. `ctrl_shift_t` comes as `ctrl_t`, `ctrl_tab` as `tab` and `ctrl_alt_i` as `alt_tab`; `alt_[`
+and `alt_shift_o` are lost, and Super is left out of any chord.
 
 Where the file binds a command in `[chords]` to keys none of which comes, the strip says so, once
 and until a key: `chords.next: ctrl_tab comes as tab in this terminal`. It is not refused, as the

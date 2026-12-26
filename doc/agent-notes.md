@@ -324,6 +324,8 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   along, and one that the terminal keeps for itself, as Alacritty's vi mode, shifts no other's line.
   Openbox is given a file with no keys of its own, kitty `clear_all_shortcuts=yes` and xterm
   `metaSendsEscape: true`; the X server keeps Ctrl+Alt+F1 to F12 whatever runs.
+- Keys pressed in xterm for alterm in tmux are tmux's first, whose prefix is `ctrl_b` as well: `set
+  -g prefix None`. `send-keys` goes past it.
 - What shows for 100 ms, as a `flash` does, is caught by reading one pixel each half
   millisecond (`XGetImage`) and keeping the frame it first changed in.
 - Alacritty keeps Ctrl+Shift+Space for a mode of its own, so nested in it a chord bound to
@@ -399,6 +401,9 @@ techniques, a bullet each. Delete a note the code has since made impossible.
 - The client and the server are tried whole, a copy counted at the outer terminal, by
   `alterm new` on a `pty.PTY` whose far end is a `vt` core that answers, late where a
   link is meant: 12 ms a run, and faults of order showed there at 1 run in 100.
+
+- `TestClosingTheTerminalHangsItsProgramUp` of `pty` fails now and then beside other packages'
+  tests: the shell's `read` ends with its terminal ahead of the trap the hang-up is to run.
 
 ## bench
 
