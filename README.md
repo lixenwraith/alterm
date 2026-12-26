@@ -177,6 +177,12 @@ place as lines arrive and as the window or its text changes size, the keys that
 scroll need no prefix, and any key the program reads takes the view back to the
 live screen on its way to it.
 
+With `strip = "tabs"` the strip has its row only while there are two tabs or more. Over one
+the screen has every row, and the strip comes over the last for as long as it has something
+to say: the prefix pressed, a message, a text typed, where a view scrolled back or the mode's
+cursor stands, a link's URI. A program is told its new size as a second tab comes and as it
+goes, and of nothing that the strip says.
+
 In the window these chords need no prefix:
 
 - `ctrl_shift_t` a new session, `ctrl_tab` the next, `ctrl_shift_tab` the one
@@ -295,6 +301,7 @@ default:
 ```toml
 frontend = "auto"    # auto, window or nested
 maximized = false    # whether the window opens filling its screen
+strip = "always"     # the row of the strip of tabs: always, or tabs, while there are two or more
 text_size = 24       # the pixels a line is tall as the window opens, from 12 to 96
 fallback_fonts = []  # font files for what Hack and DejaVu lack, in the window
 pointer = "terminal" # nested, the pointer's taker: the terminal, or alterm

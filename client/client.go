@@ -359,7 +359,7 @@ func (c *client) draw() {
 	}
 	f := &c.frame
 	f.Tabs, f.Current, f.Screen, f.Prefix, f.Message, f.List = f.Tabs[:0], c.current, nil, "", c.message, nil
-	f.Selected, f.Mode = nil, nil
+	f.Selected, f.Mode, f.Bare = nil, nil, c.bare(len(c.sessions))
 	for _, s := range c.sessions {
 		f.Tabs = append(f.Tabs, view.Tab{ID: s.id, Title: s.title, Bell: s.bell, Copied: s.id == c.setBy[0] || s.id == c.setBy[1]})
 	}
@@ -452,13 +452,32 @@ func (c *client) find(id uint32) int {
 	return slices.IndexFunc(c.sessions, func(s *session) bool { return s.id == id })
 }
 
-// area is a session's screen in the frame, all of it but the strip's row
-func (c *client) area() (cols, rows int) { return max(c.view.W, 1), max(c.view.H-1, 1) }
+// bare reports whether the strip has no row of its own over so many tabs: the settings give it
+// one for two or more alone
+func (c *client) bare(tabs int) bool { return c.cfg.Strip == config.StripTabs && tabs < 2 }
 
-// attach asks for session id, or with 0 a new one running argv, the server's
-// shell with none, started where alterm was
+// area is a session's screen in the frame with so many tabs: all of it but a row of the strip's
+func (c *client) area(tabs int) (cols, rows int) {
+	if rows = c.view.H; !c.bare(tabs) {
+		rows--
+	}
+	return max(c.view.W, 1), max(rows, 1)
+}
+
+// room is how many rows of the frame show s's lines: all but the strip's, which with no row of
+// its own is over the last scrolled back, in the mode, and while it says anything else. But the
+// URI of the link the pointer is over takes none, or one in that row would be shown no more.
+func (c *client) room(s *session) int {
+	if c.bare(len(c.sessions)) && c.mode == nil && s.screen.Back <= 0 && !c.leading && c.message == "" {
+		return c.view.H
+	}
+	return c.view.H - 1
+}
+
+// attach asks for session id, or with 0 a new one running argv, the server's shell with none,
+// started where alterm was, at the size it has as a tab beside those there are
 func (c *client) attach(id uint32, argv []string) {
-	cols, rows := c.area()
+	cols, rows := c.area(len(c.sessions) + 1)
 	c.joins = append(c.joins, [2]int{cols, rows})
 	c.put(&wire.Attach{Session: id, Cols: cols, Rows: rows, Dir: c.dir, Argv: argv})
 }
@@ -473,7 +492,7 @@ func (c *client) joined() (told [2]int) {
 
 // fit tells each session the size its screen has here, where that is not what it was told last
 func (c *client) fit() {
-	cols, rows := c.area()
+	cols, rows := c.area(len(c.sessions))
 	for _, s := range c.sessions {
 		if size := [2]int{cols, rows}; s.told != size {
 			s.told, s.asked = size, false // its view shows other lines
@@ -548,6 +567,7 @@ func (c *client) drop(i int) {
 		c.current = min(i, len(c.sessions)-1)
 		c.reveal()
 	}
+	c.fit()
 }
 
 // pointerModes are the pointer reports each mode a program set asks of the
@@ -1087,7 +1107,7 @@ func (c *client) pointed(ev terminal.Event) error {
 	switch {
 	case alterms:
 		c.point(s, ev)
-	case ev.MouseX < int(s.screen.State.Cols) && ev.MouseY < min(int(s.screen.State.Rows), c.view.H-1):
+	case ev.MouseX < int(s.screen.State.Cols) && ev.MouseY < min(int(s.screen.State.Rows), c.room(s)):
 		return c.input(ev)
 	}
 	return nil

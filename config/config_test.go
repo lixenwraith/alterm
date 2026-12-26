@@ -34,7 +34,7 @@ func TestAKeyNotSetKeepsItsDefault(t *testing.T) {
 	}
 	root := filepath.VolumeName(t.TempDir()) + "/" // which a whole path starts with on Windows
 	empty := settings(t, "")
-	some := settings(t, "history = 5\nprogram_copy = false\nmaximized = true\ntext_size = 20\nzoom_modifier = \"\"\nkey_form = \"legacy\"\n"+
+	some := settings(t, "history = 5\nprogram_copy = false\nmaximized = true\nstrip = \"tabs\"\ntext_size = 20\nzoom_modifier = \"\"\nkey_form = \"legacy\"\n"+
 		"fallback_fonts = [\""+root+"a.otf\", \""+root+"b.ttc#2\"]\n\n"+
 		"[bindings]\nnext = \"alt_n\"\nprev = [\"alt_p\", \"b\"]\n\n[chords]\ncopy = \"\"\npaste = []\n\n[select]\nleave = [\"q\", \"i\"]\n\n"+
 		"[links]\nschemes = [\"gemini\"]\n\n[colors]\nforeground = \"#a9B1d6\"\n"+sixteen("#0a0B0c"))
@@ -48,7 +48,7 @@ func TestAKeyNotSetKeepsItsDefault(t *testing.T) {
 			cfg.Bindings[CommandPrev] = []Chord{{char, 'p', alt}, {char, 'b', 0}}
 			cfg.Select[CommandLeave] = []Chord{{char, 'q', 0}, {char, 'i', 0}}
 			cfg.ProgramCopy, cfg.Chords[CommandCopy], cfg.Chords[CommandPaste], cfg.Links.Schemes = false, nil, nil, []string{"gemini"}
-			cfg.Maximized, cfg.TextSize, cfg.ZoomModifier, cfg.KeyForm = true, 20, 0, KeysLegacy
+			cfg.Maximized, cfg.Strip, cfg.TextSize, cfg.ZoomModifier, cfg.KeyForm = true, StripTabs, 20, 0, KeysLegacy
 			cfg.FallbackFonts = []string{root + "a.otf", root + "b.ttc#2"}
 			cfg.Colors.Foreground = color.RGB{R: 0xa9, G: 0xb1, B: 0xd6} // the background as it was
 			for i := range cfg.Colors.Palette {
@@ -109,6 +109,8 @@ func TestAValueAltermCannotUseIsRefusedByItsKey(t *testing.T) {
 		`pointer = "window"`:                "pointer: \"window\" is not terminal or alterm",
 		`history = -1`:                      "history: ",
 		`history = "many"`:                  "history: ",
+		`strip = "never"`:                   "strip: \"never\" is not always or tabs",
+		`strip = true`:                      "strip: ",
 		`maximized = "yes"`:                 "maximized: ",
 		`text_size = 11`:                    "text_size: 11 is not from 12 to 96",
 		`text_size = 97`:                    "text_size: 97 is not from 12 to 96",
@@ -252,7 +254,7 @@ func FuzzAnySettingsAreTakenOrRefused(f *testing.F) {
 	for _, text := range []string{"", "prefix = \"\"\n[bindings]\n" + alone, "text_size = 12\nhistory = 0\nzoom_modifier = \"\"\n",
 		"[bindings]\nnew = [\"c\", \"ctrl_c\", \"\"]\nkill = []\n[chords]\nzoom_in = \"ctrl_+\"\nfullscreen = [\"f11\", \"alt_enter\"]\n", "fallback_fonts = [\"/a.ttc#2\", \"/b\"]\n",
 		"[select]\nleave = [\"q\", \"ctrl_b\"]\npage_up = []\nword_end = \"\"\n[bindings]\nsearch_take = \"enter\"\nlist_choose = [\"enter\", \"x\"]\n", "prefix = \"f12\"\n[links]\nopener = [\"a\", \"b\"]\nschemes = []\n",
-		"maximized = true\n[colors]\nforeground = \"#c0CAf5\"\nbackground = \"#1a1b26\"\n" + sixteen("#f7768e"), "[colors]\npalette = [\"#000000\", \"#fff\"]\n"} {
+		"maximized = true\nstrip = \"tabs\"\n[colors]\nforeground = \"#c0CAf5\"\nbackground = \"#1a1b26\"\n" + sixteen("#f7768e"), "[colors]\npalette = [\"#000000\", \"#fff\"]\n"} {
 		f.Add([]byte(text))
 	}
 	f.Fuzz(func(t *testing.T, data []byte) {

@@ -67,8 +67,10 @@ func (s *session) coming() bool { return s.asking || s.past || s.screen.Held && 
 // scrolled reports whether the session shown is scrolled back from its live screen
 func (c *client) scrolled() bool { s := c.shown(); return s != nil && s.screen.Back > 0 }
 
-// page is the lines a page scrolls by: the screen's rows shown, less one kept
-func (c *client) page(s *session) int { return max(c.height(s)-1, 1) }
+// page is the lines a page scrolls by: the screen's rows shown scrolled back, less one kept
+func (c *client) page(s *session) int {
+	return max(min(int(s.screen.State.Rows), c.view.H-1)-1, 1)
+}
 
 // held is the lines of history s's view may be scrolled back through: none on
 // the alternate screen, whose program draws every row
@@ -304,7 +306,7 @@ func (c *client) fetch(s *session, lo, hi int64) {
 	top, page := s.screen.Top(), int64(c.page(s))
 	more := min(max(page, 2*s.ahead), max(askRows-page-(hi-lo), page))
 	lo, hi = lo-more, min(hi+page, top)
-	_, rows := c.area()
+	_, rows := c.area(len(c.sessions))
 	ahead := int64(rows) - int64(s.screen.State.Rows)
 	lo, hi = lo+min(ahead, 0), hi+max(ahead, 0)
 	s.asking, s.asked, s.since = true, true, time.Now()

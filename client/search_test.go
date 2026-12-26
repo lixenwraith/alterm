@@ -197,9 +197,10 @@ func TestASearchShowsWhatAPlainScanFinds(t *testing.T) {
 		found, none, again := 0, 0, 0
 		for seed := range uint64(120) {
 			r := rand.New(rand.NewPCG(seed, 8))
-			cols, high := 3+r.IntN(20), 1+r.IntN(9)
+			cfg := eitherStrip(seed)
+			cols, high := 3+r.IntN(20), 1+r.IntN(9)+int(cfg.Strip)
 			k := lettered(r, cols, high)
-			d := drive(t, config.Default(), k, r.IntN(int(k.State().History)+1))
+			d := drive(t, cfg, k, r.IntN(int(k.State().History)+1))
 			c, s := d.client, d.client.shown()
 			var want view.Selection
 			var is bool
@@ -226,6 +227,7 @@ func TestASearchShowsWhatAPlainScanFinds(t *testing.T) {
 				if c.mode != nil {
 					starts = c.cursor(s)
 				}
+				rows = min(rows, int64(d.term.h-1)) // in the mode the last is the strip's
 				sized := r.IntN(6) == 0
 				if sized {
 					d.sizes = append(d.sizes, [2]int{3 + r.IntN(20), high})

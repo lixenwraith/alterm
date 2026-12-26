@@ -72,6 +72,57 @@ func TestAFrameIsTheScreenWithTheStripBelow(t *testing.T) {
 	}
 }
 
+// With no row of its own the strip is over the frame's last while it has more to say than its
+// tabs. Else that is a list's, or the screen's, with the program's cursor in it, its extras,
+// and what was written there while the strip was over it.
+func TestABareStripIsOverTheLastRowWhileItSaysSomething(t *testing.T) {
+	s := lines(20, 3, []string{"above"}, "one", "two", "0")
+	s.State.CursorX, s.State.CursorY, s.State.Modes = 4, 2, core.ModeCursorVisible
+	s.Extras = slices.Repeat([]core.Extra{{Link: 1}}, len(s.Cells))
+	list := &List{Title: "sessions", Lines: []string{"a", "b", "c"}, Selected: 2}
+	var v View
+	v.Resize(20, 3)
+	for i, c := range []struct {
+		says string
+		back int
+		f    Frame
+		want string // the frame's rows
+		over bool   // the last is the strip's
+	}{
+		{"nothing", 0, Frame{}, "one|two|0", false},
+		{"the prefix waits", 0, Frame{Prefix: "ctrl_b"}, "one|two| 1 sh        ctrl_b", true},
+		{"nothing again", 0, Frame{}, "one|two|1", false},
+		{"a message, or a link's URI", 0, Frame{Message: "no"}, "one|two| no", true},
+		{"the lines scrolled back", 1, Frame{}, "above|one| 1 sh           1/1", true},
+		{"the mode's line", 0, Frame{Mode: &Mode{Line: 2, Lines: 4}}, "one|two| 1 sh  select 2/4 1", true},
+		{"a text typed", 0, Frame{Mode: &Mode{Line: 2, Lines: 4, Asks: "a", Text: "b"}}, "one|two| a: b  select 2/4 1", true},
+		{"nothing, over a list", 1, Frame{List: list}, " sessions| b| c", false},
+		{"a message, over a list", 1, Frame{List: list, Message: "no"}, " sessions| c| no", true},
+		{"nothing at last", 0, Frame{}, "one|two|8", false},
+	} {
+		if c.over {
+			s.Cells[40].Rune = rune('0' + i)
+			v.Damage([]uint64{1 << 2}, 0)
+		}
+		s.Back, c.f.Screen, c.f.Tabs, c.f.Bare = c.back, s, []Tab{{ID: 1, Title: "sh"}}, true
+		cursor := v.Draw(&c.f)
+		var rows []string
+		for cells := range slices.Chunk(v.Cells, 20) {
+			row := ""
+			for _, cell := range cells {
+				row += string(max(cell.Rune, ' '))
+			}
+			rows = append(rows, strings.TrimRight(row, " "))
+		}
+		if got := strings.Join(rows, "|"); got != c.want {
+			t.Errorf("%s: the frame shows %q, want %q", c.says, got, c.want)
+		}
+		if shown, extras := !c.over && c.f.List == nil, v.Extras(nil, []uint64{1<<3 - 1})[2]; shown != (extras != nil) || c.f.Mode == nil && shown != cursor.Visible {
+			t.Errorf("%s: the program's cursor in the last row is %+v, the extras there %v", c.says, cursor, extras)
+		}
+	}
+}
+
 // Where the tabs do not fit, only the shown one keeps its title, and the tabs
 // start from one that keeps it in view
 func TestTheShownTabIsKeptInView(t *testing.T) {
@@ -133,8 +184,8 @@ func TestAListIsShownInTheScreensPlace(t *testing.T) {
 // draws whole, its plane too, whatever changes between: rows, scrolls, the session
 // shown, the screen's size, the terminal's, a list over it, the cells selected, the link
 // marked, the colors set, the screen reversed, the view scrolled back, the lines kept
-// above the screen, whether the view holds its own, what the strip shows; and whether the
-// window has colors of its own
+// above the screen, whether the view holds its own, what the strip shows and whether it has a
+// row of its own; and whether the window has colors of its own
 func TestAFrameDrawnFromDamageIsTheFrameDrawnWhole(t *testing.T) {
 	first := slices.Repeat([]color.RGB{{R: 1, G: 2, B: 3}}, 16)
 	for _, own := range []*Palette{nil, Own(color.RGB{R: 200}, color.RGB{B: 60}, first)} {
@@ -169,7 +220,7 @@ func drawnFromDamage(t *testing.T, own *Palette) {
 	held(screens[1])
 	v := View{Own: own}
 	v.Resize(9, 5)
-	shown, list, back, sel, prefix, message, bell, copied := 0, (*List)(nil), 0, (*Selection)(nil), "", "", false, false
+	shown, list, back, sel, prefix, message, bell, copied, bare := 0, (*List)(nil), 0, (*Selection)(nil), "", "", false, false, false
 	link, mode := uint32(0), (*Mode)(nil)
 	for step := range 6000 {
 		s := screens[shown]
@@ -179,7 +230,7 @@ func drawnFromDamage(t *testing.T, own *Palette) {
 		if s.Held { // whose rows an update changes none of
 			damage = func([]uint64, int) {}
 		}
-		switch rng.IntN(16) {
+		switch rng.IntN(17) {
 		case 0, 1: // rows change, their extras too where the screen holds any
 			for range 1 + rng.IntN(3) {
 				y := rng.IntN(rows)
@@ -254,6 +305,8 @@ func drawnFromDamage(t *testing.T, own *Palette) {
 			if mode = nil; rng.IntN(4) > 0 {
 				mode = &Mode{Row: rng.IntN(8), X: rng.IntN(12), Line: rng.IntN(3), Lines: 3 + rng.IntN(100), Asks: []string{"", "a"}[rng.IntN(2)], Text: "b中c"[:[]int{0, 1, 4, 5}[rng.IntN(4)]]}
 			}
+		case 16: // the strip has a row of its own, or none
+			bare = !bare
 		}
 		screens[shown].Back = back
 		if s := screens[shown]; s.Held {
@@ -262,7 +315,7 @@ func drawnFromDamage(t *testing.T, own *Palette) {
 		s.State.CursorX, s.State.CursorY = int32(rng.IntN(12)), int32(rng.IntN(8))
 		s.State.Modes = s.State.Modes&core.ModeReverseScreen | core.Mode(rng.IntN(2))
 		f := &Frame{Screen: screens[shown], Selected: sel, Link: link,
-			Tabs: []Tab{{ID: 1, Title: "one", Copied: copied}, {ID: 2, Bell: bell}}, Current: shown, List: list, Prefix: prefix, Message: message, Mode: mode}
+			Tabs: []Tab{{ID: 1, Title: "one", Copied: copied}, {ID: 2, Bell: bell}}, Current: shown, List: list, Prefix: prefix, Message: message, Mode: mode, Bare: bare}
 		cursor := v.Draw(f)
 		whole := View{Own: own}
 		whole.Resize(v.W, v.H)
@@ -379,7 +432,7 @@ func TestAClusterHasANumberWhileItIsShown(t *testing.T) {
 	}
 	f, full := &Frame{Tabs: []Tab{{ID: 1}, {ID: 2}}}, 0
 	for step := range 20000 {
-		switch rng.IntN(6) {
+		switch rng.IntN(7) {
 		case 0, 1:
 			f.Tabs[rng.IntN(2)].Title = text(3, 3)
 		case 2:
@@ -394,6 +447,8 @@ func TestAClusterHasANumberWhileItIsShown(t *testing.T) {
 			}
 		case 5:
 			v.Resize(rng.IntN(70), 1+rng.IntN(8))
+		case 6:
+			f.Bare = !f.Bare
 		}
 		if step%1000 == 999 { // more than there are numbers for
 			v.Resize(200, 60)

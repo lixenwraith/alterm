@@ -198,6 +198,9 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   under the client area and move in small steps. `xdotool search --class alterm`
   finds it, as the root's `_NET_CLIENT_LIST` names it, and `compare -metric AE`
   counts the pixels two `import` pictures differ by.
+- What the window draws is read by `import -window root -depth 8 rgb:-`, three bytes a pixel
+  (`seen`). A test waits for a pixel that nothing else gives its color: the cursor's block
+  on a screen still blank is the foreground's. A font for a test is made in it (`halfFaces`).
 - Under Xvfb a test drives a client by `PostEvent` on the window's terminal,
   and a second `window.Window` pastes what it copied back through the server.
 - A client slower than a drag is sent a shorter screen and its undoing in one update,
@@ -245,6 +248,9 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   `XSendEvent` needs no focus, and one pixel read each 0.4 ms tells a frame from the one
   before where each line of a log starts in a color of its own (scratch's
   `alterm-eval/window.py`). Its refs may be a tree not committed: `git stash create`.
+- Every second seed of those properties has no row for the strip (`eitherStrip`), so that the
+  mode's view is a row shorter than its screen: what goes wrong with a view gone down its
+  screen, `Back` below 0, shows there at one seed in 100, and with the strip's row at none.
 - The client's fuzz target stops counting at some 80 runs while the fuzzer
   minimizes: `-fuzzminimizetime=20x` runs it 570,000 times in its minute.
 - A mark is typed into tmux as its bytes, `send-keys -l $'cafe\xcc\x81'`: bash leaves a

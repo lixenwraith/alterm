@@ -14,8 +14,8 @@ lays out its frames and `config` reads its settings.
   serves them all. One whose own left the socket to another asks again, twice at most, as
   that has its lock a moment before it listens.
 - `Hello` each way, then for `alterm` alone a `List`, whose newest session it
-  shows or else starts one, then the `Attach`: the screen's size less the
-  strip's row, and the directory alterm was started in.
+  shows or else starts one, then the `Attach`: the screen's size less a row of the
+  strip's, and the directory alterm was started in.
 
 ## A frame
 
@@ -41,6 +41,22 @@ lays out its frames and `config` reads its settings.
   so a terminal that reads nothing is owed no more.
 - The terminal reports the pointer only while the shown program's modes ask,
   so its own selection and wheel work otherwise. Pastes arrive whole.
+
+## The strip's row
+
+- With `strip = "tabs"` the strip has a row of its own over two tabs or more. As they go
+  from one to two and back each session is told its new size, once, and for nothing that the
+  strip says. A new session is asked for at the size it has beside the tabs there are, so a
+  second one's program starts at that and is told no other.
+- Over one tab no row is the strip's (`view.Frame.Bare`): it is drawn over the last while it
+  has more to say than its tab, the program's cursor hidden beneath it. The frame is drawn
+  whole as it comes and as it goes.
+- So a view scrolled back and the mode's, which always say where they stand, are a row
+  shorter than the screen (`client.room`), and a page is by that. The mode begins on the last
+  row shown where the program's cursor is beneath the strip; `j` or `G` bring up the line
+  there, and a search back begins at it.
+- The last row is the pointer's while the strip is not over it, and beneath a link's URI too:
+  the link may be in that row, and else would come and go from frame to frame.
 
 ## Keys
 
@@ -174,6 +190,8 @@ lays out its frames and `config` reads its settings.
   changes the strip alone. A view that went on with its program would move the text under a
   cursor on its way to it. A line out of view is let go of and read again as it is then,
   but one that a selection of 4,096 lines or fewer spans, which is copied as it was shown.
+  A view shorter than its screen goes down it to the last line, and the screen's lines above
+  it are then kept too, taken anew with each update, as history's are kept joined to them.
 - A motion (`view.Motion`) is a function over the rows kept that says which row it lacks
   where a line or a run of blanks goes on past them. The client asks for that row and more,
   the more the further off, and the motion is done as they come: 16,384 rows off at most,

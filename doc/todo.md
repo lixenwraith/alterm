@@ -120,8 +120,9 @@ the server its colors and the core answering by those of the client that typed l
 - Affected files: `cmd/alterm/gui.go`
 
 A window maximized or in full screen is seldom a whole number of cells, and the pixels left
-over are a black border around its grid, whatever `background` is. Closes with terminal's
-window told the color of them, as it opens and as a program sets its own (OSC 11).
+over are a black border around its grid, whatever `background` is; and so is all of it for the
+0.1 s from its map to its first frame. Closes with terminal's window told that color, as it
+opens and as a program sets its own (OSC 11).
 
 ## What esctest and vttest find the core lacks
 

@@ -185,16 +185,36 @@ func (s *Screen) extras(line int64) []core.Extra {
 // Hold has History keep the screen's own lines from lo up to hi as they are now, but those
 // it keeps already
 func (s *Screen) Hold(lo, hi int64) {
-	top, cols := s.Top(), int(s.State.Cols)
-	lo, hi = max(lo, top), min(hi, top+int64(s.State.Rows))
-	if lo >= hi || s.History.Lacks(lo, hi) == 0 || len(s.Cells) != cols*int(s.State.Rows) {
-		return
+	if lo, hi = s.own(lo, hi); s.History.Lacks(lo, hi) > 0 {
+		s.History.Keep(lo, s.lines(lo, hi))
 	}
-	lines, at := make([]Line, hi-lo), int(lo-top)
-	cells := slices.Clone(s.Cells[at*cols : int(hi-top)*cols])
+}
+
+// Renew has History keep them as they are now though it keeps some already: what it keeps
+// holds them, or meets them
+func (s *Screen) Renew(lo, hi int64) {
+	if lo, hi = s.own(lo, hi); lo < hi {
+		lines := s.lines(lo, hi)
+		s.History.Keep(lo, lines)
+		copy(s.History.Lines[lo-s.History.First:], lines)
+	}
+}
+
+// own is the lines from lo up to hi that are the screen's own, none where it has no cells
+func (s *Screen) own(lo, hi int64) (int64, int64) {
+	if top := s.Top(); len(s.Cells) == int(s.State.Cols)*int(s.State.Rows) {
+		return max(lo, top), min(hi, top+int64(s.State.Rows))
+	}
+	return 0, 0
+}
+
+// lines is copies of the screen's own from lo up to hi
+func (s *Screen) lines(lo, hi int64) []Line {
+	lines, at, cols := make([]Line, hi-lo), int(lo-s.Top()), int(s.State.Cols)
+	cells := slices.Clone(s.Cells[at*cols : (at+len(lines))*cols])
 	var extras []core.Extra
 	if len(s.Extras) == len(s.Cells) {
-		extras = slices.Clone(s.Extras[at*cols : int(hi-top)*cols])
+		extras = slices.Clone(s.Extras[at*cols : (at+len(lines))*cols])
 	}
 	for i := range lines {
 		y, from, to := at+i, i*cols, (i+1)*cols
@@ -203,7 +223,7 @@ func (s *Screen) Hold(lo, hi int64) {
 			lines[i].Extras = extras[from:to:to]
 		}
 	}
-	s.History.Keep(lo, lines)
+	return lines
 }
 
 // Link is the number of the link the cell at p is part of, 0 for none
@@ -223,7 +243,8 @@ type List struct {
 
 // Frame is what a frame shows: a session's screen, nil for none, the cells
 // Selected and those of Link, and its tab, Current, among Tabs; on the strip the
-// prefix's name while it leads a command, and a message in the tabs' place
+// prefix's name while it leads a command, and a message in the tabs' place. Bare, the
+// strip has no row of its own, and is over the last while it has more to say than the tabs.
 type Frame struct {
 	Screen   *Screen
 	Selected *Selection
@@ -234,6 +255,15 @@ type Frame struct {
 	Message  string
 	List     *List
 	Mode     *Mode // the mode that selects by keys, nil where it is off
+	Bare     bool
+}
+
+// room is how many of a frame's h rows are its screen's or its list's: all but the strip's
+func (f *Frame) room(h int) int {
+	if f.Bare && f.Prefix == "" && f.Message == "" && (f.List != nil || f.Mode == nil && (f.Screen == nil || f.Screen.Back <= 0)) {
+		return h
+	}
+	return max(h-1, 0)
 }
 
 // Mode is what a frame shows of the mode that selects by keys: its cursor, the terminal's
@@ -258,7 +288,8 @@ type View struct {
 
 	damaged    []uint64 // screen rows changed since the last Draw, a bit each
 	whole      bool     // every cell is drawn at the next Draw
-	shown      *Screen  // the screen the last Draw showed, and its size
+	room       int      // the rows the last Draw had but for the strip's
+	shown      *Screen  // the screen it showed, and its size
 	cols, rows int
 	listed     bool
 	held       bool      // it held its lines, from line first on
@@ -319,7 +350,7 @@ func (v *View) Resize(w, h int) {
 	} else {
 		v.Cells = make([]terminal.Cell, n)
 	}
-	v.damaged = make([]uint64, (max(v.H-1, 0)+63)>>6)
+	v.damaged = make([]uint64, (v.H+63)>>6)
 	v.whole, v.restrip = true, true
 }
 
@@ -336,13 +367,13 @@ func (v *View) Damage(rows []uint64, scrolled int) {
 	}
 }
 
-// Draw makes Cells the frame f shows and returns its cursor. A screen is drawn
-// whole when it is not the one drawn last, or its size, its palette or what is marked
-// changed, a selection or a link, or its program reversed it or put it back, and
-// else only its rows damaged since; scrolled back, every row is drawn, each line from
-// the screen or the history kept, but where those are held and none was damaged.
+// Draw makes Cells the frame f shows and returns its cursor. A screen is drawn whole when it
+// is not the one drawn last, or its size, the rows it has, its palette or what is marked
+// changed, a selection or a link, or its program reversed it or put it back, and else only
+// its rows damaged since; scrolled back, every row is drawn, each line from the screen or
+// the history kept, but where those are held and none was damaged.
 func (v *View) Draw(f *Frame) terminal.Cursor {
-	rows := max(v.H-1, 0)
+	rows := f.room(v.H)
 	s, listed := f.Screen, f.List != nil
 	cols, srows, back, palette, turned := 0, 0, 0, (*Palette)(nil), false
 	if s != nil {
@@ -355,8 +386,8 @@ func (v *View) Draw(f *Frame) terminal.Cursor {
 		moved = held != v.held || s.first() != v.first
 	}
 	remarked := (f.Selected != nil || v.selected) && v.reselect(f.Selected) || f.Link != v.link || palette != v.set || turned != v.turned
-	if v.whole || listed || listed != v.listed || s != v.shown || cols != v.cols || srows != v.rows || moved || remarked {
-		v.anew(f)
+	if v.whole || listed || listed != v.listed || rows != v.room || s != v.shown || cols != v.cols || srows != v.rows || moved || remarked {
+		v.anew(f, rows)
 	}
 	w, h := min(cols, v.W), min(srows, rows)
 	switch {
@@ -409,7 +440,7 @@ func (v *View) kept(dst [][]core.Extra, may []uint64) [][]core.Extra {
 	if s == nil || v.listed {
 		return dst
 	}
-	n, w := min(v.rows, v.H-1), min(v.cols, v.W)
+	n, w := min(v.rows, v.room), min(v.cols, v.W)
 	if !v.held && v.back == 0 {
 		if len(s.Extras) != v.cols*v.rows {
 			return dst
@@ -433,18 +464,18 @@ func (v *View) kept(dst [][]core.Extra, may []uint64) [][]core.Extra {
 	return dst
 }
 
-// anew blanks the frame, has every row drawn and takes how f shows its screen, which a
-// later frame is drawn whole for a change of
-func (v *View) anew(f *Frame) {
+// anew blanks the frame's rows but the strip's, has every one drawn and takes how f shows
+// its screen, which a later frame is drawn whole for a change of
+func (v *View) anew(f *Frame, rows int) {
 	blank := []terminal.Cell{{Attrs: plain}}
 	v.Own.paint(blank)
-	fill(v.Cells[:max(v.H-1, 0)*v.W], blank[0])
+	fill(v.Cells[:rows*v.W], blank[0])
 	for i := range v.damaged {
 		v.damaged[i] = ^uint64(0)
 	}
 	s := f.Screen
-	v.restrip = v.restrip || f.List != nil || v.listed // with a list, which holds numbers too
-	v.whole, v.listed, v.shown, v.link = false, f.List != nil, s, f.Link
+	v.restrip = v.restrip || f.List != nil || v.listed || rows != v.room // with a list, which holds numbers too
+	v.whole, v.listed, v.room, v.shown, v.link = false, f.List != nil, rows, s, f.Link
 	v.cols, v.rows, v.back, v.set, v.palette, v.turned, v.held, v.first = 0, 0, 0, nil, nil, false, false, 0
 	if s != nil {
 		v.cols, v.rows, v.back, v.set = int(s.State.Cols), int(s.State.Rows), max(s.Back, 0), s.Palette
@@ -466,10 +497,12 @@ func marked(m []uint64) bool { return slices.ContainsFunc(m, func(w uint64) bool
 // drawn last, and returns its cursor: apart from Draw, so no more than the view
 // and the frame are held across the copies of its rows
 func (v *View) finish(f *Frame) terminal.Cursor {
-	rows := max(v.H-1, 0)
+	rows := v.room
 	if v.H > 0 && v.restripped(f) {
-		v.strip(f, v.Cells[rows*v.W:])
-		v.Own.paint(v.Cells[rows*v.W:])
+		if rows < v.H {
+			v.strip(f, v.Cells[rows*v.W:])
+			v.Own.paint(v.Cells[rows*v.W:])
+		}
 		v.takeBack()
 	}
 	s, m := f.Screen, f.Mode
