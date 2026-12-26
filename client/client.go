@@ -386,7 +386,7 @@ func (c *client) draw() {
 			f.Mode = c.mode.shown(c, s)
 		}
 	}
-	if c.leading && !c.strip.marked {
+	if f.Leads = c.leading; c.leading && !c.strip.marked {
 		f.Prefix = c.prefix
 	}
 	if c.list != nil {
@@ -483,6 +483,20 @@ func (c *client) room(s *session) int {
 		return c.view.H
 	}
 	return c.view.H - 1
+}
+
+// above is how many of the frame's rows lie above those: the strip's at the top
+func (c *client) above(s *session) int {
+	if c.cfg.Strip.Top && c.room(s) < c.view.H {
+		return 1
+	}
+	return 0
+}
+
+// line is the line of s's in the frame's row y, and whether one is: none is in the strip's
+func (c *client) line(s *session, y int) (line int64, on bool) {
+	y -= c.above(s)
+	return c.first(s) + int64(y), y >= 0 && y < c.room(s)
 }
 
 // attach asks for session id, or with 0 a new one running argv, the server's shell with none,
@@ -759,7 +773,7 @@ func (c *client) titled(m wire.Message) error {
 			}
 			text = strings.Clone(text[:n])
 		}
-		c.sessions[i].title, c.owed = text, true
+		c.sessions[i].title, c.sessions[i].tells, c.owed = text, tells{}, true
 	}
 	return nil
 }
@@ -1115,10 +1129,13 @@ func (c *client) pointed(ev terminal.Event) error {
 	case ev.MouseAction == terminal.MouseActionPress && held:
 		c.grab = grabProgram
 	}
+	line, on := c.line(s, ev.MouseY)
+	y := int(line-s.screen.Top()) + s.screen.Back // on the live screen, which a program has it on
 	switch {
 	case alterms:
 		c.point(s, ev)
-	case ev.MouseX < int(s.screen.State.Cols) && ev.MouseY < min(int(s.screen.State.Rows), c.room(s)):
+	case on && ev.MouseX < int(s.screen.State.Cols) && y < int(s.screen.State.Rows):
+		ev.MouseY = y
 		return c.input(ev)
 	}
 	return nil

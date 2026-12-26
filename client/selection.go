@@ -128,14 +128,17 @@ func (c *client) point(s *session, ev terminal.Event) {
 	}
 }
 
-// spot is the cell of s's lines under the pointer at x, y; from the strip
-// down, the last row's last cell
+// spot is the cell of s's lines under the pointer at x, y; from a strip beneath them
+// down, the last row's last cell, and from one above them up, the first row's first
 func (c *client) spot(s *session, x, y int) view.Spot {
 	cols, rows := max(int(s.screen.State.Cols), 1), c.height(s)
-	if y >= rows {
+	switch y -= c.above(s); {
+	case y >= rows:
 		x, y = cols-1, rows-1
+	case y < 0:
+		x, y = 0, 0
 	}
-	return view.Spot{Line: c.first(s) + int64(max(y, 0)), X: min(max(x, 0), cols-1)}
+	return view.Spot{Line: c.first(s) + int64(y), X: min(max(x, 0), cols-1)}
 }
 
 // begin starts a selection at the pointer's cell, by the unit its presses ask
@@ -153,8 +156,8 @@ func (c *client) begin(s *session, x, y int) {
 	c.reselect(s)
 }
 
-// extend selects to the pointer's cell; held at the view's top with lines above,
-// or below it scrolled back, the view scrolls on under it
+// extend selects to the pointer's cell; held at the view's top with lines above, or scrolled
+// back at the strip below it, or at its last row where that is above, the view scrolls on under it
 func (c *client) extend(s *session) {
 	sel := c.sel
 	sel.extent = c.spot(s, sel.at[0], sel.at[1])

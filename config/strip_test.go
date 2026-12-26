@@ -29,10 +29,13 @@ func spelledStrip(s *Strip) strip {
 		return all
 	}
 	tab := func(p Piece) texted { return texted{spelledText(p.Text), spelledStyle(p.Style), when[p.Waits]} }
-	t := strip{Row: stripRows[s.Row], Align: aligns[0], Style: spelledStyle(s.Style), Left: side(s.Left), Right: side(s.Right),
+	t := strip{Row: stripRows[s.Row], At: stripAts[0], Align: aligns[0], Style: spelledStyle(s.Style), Left: side(s.Left), Right: side(s.Right),
 		Tab: tab(s.Tab), Shown: tab(s.Shown), Bell: styled{spelledStyle(s.Bell)}, Unseen: styled{spelledStyle(s.Unseen)}}
 	if s.Center {
 		t.Align = aligns[1]
+	}
+	if s.Top {
+		t.At = stripAts[1]
 	}
 	return t
 }
@@ -89,6 +92,7 @@ func TestAPieceIsRefusedByItsKey(t *testing.T) {
 		`strip = "tabs"`:                                                `strip: it is a table now, [strip], and in that row = "tabs"`,
 		`strip = true`:                                                  "strip: ",
 		"[strip]\nrow = \"never\"":                                      `strip.row: "never" is not always or tabs`,
+		"[strip]\nat = \"bottom\"":                                      `strip.at: "bottom" is not foot or top`,
 		"[strip]\nalign = \"right\"":                                    `strip.align: "right" is not left or center`,
 		"[strip]\nleft = \"{host}\"":                                    "strip.left: ",
 		"[strip]\nleft = [\"{host}\"]":                                  "strip.left[0]: ",

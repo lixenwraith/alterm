@@ -33,8 +33,21 @@ type mode struct {
 	frame view.Mode // as the last frame had it
 }
 
-// first is the line on the first row of s's view
-func (c *client) first(s *session) int64 { return s.screen.Top() - int64(s.screen.Back) }
+// first is the line on the first row of s's view: of a live screen the strip is over the first
+// row of, the next
+func (c *client) first(s *session) int64 {
+	first := s.screen.Top() - int64(s.screen.Back)
+	if c.over(s) && c.room(s) < c.view.H {
+		first++
+	}
+	return first
+}
+
+// over reports whether the strip, where it is there, is over the first row of s's live screen, at
+// the top with no row of its own
+func (c *client) over(s *session) bool {
+	return c.cfg.Strip.Top && c.bare(len(c.sessions)) && c.mode == nil && s.screen.Back <= 0
+}
 
 // height is the rows of s its view shows
 func (c *client) height(s *session) int {
@@ -48,21 +61,24 @@ func (c *client) cursor(s *session) view.Spot {
 }
 
 // enter begins the mode over s, its cursor the program's where the view shows that, else on
-// the last line it shows. A selection made before is none of the mode's.
+// the line it shows that is the nearest. A selection made before is none of the mode's.
 func (c *client) enter(s *session) {
 	if !s.applied {
 		return // there is no line to be on yet
 	}
-	st := &s.screen.State
+	st, over := &s.screen.State, c.over(s)
 	c.mode, c.sel, c.owed, s.screen.Held = &mode{}, nil, true, true
-	c.mode.over = [2]int{c.height(s), int(st.Rows)} // in the mode the strip has the last row
+	c.mode.over = [2]int{c.height(s), int(st.Rows)} // in the mode the strip has one of the rows
+	if over {                                       // the first, for which no other moves
+		s.screen.Back = c.mode.over[0] - c.mode.over[1]
+	}
 	c.hold(s)
 	c.follow()
-	if y := int(st.CursorY) + s.screen.Back; y < c.height(s) {
+	if y := int(st.CursorY) + s.screen.Back; y >= 0 && y < c.height(s) {
 		c.mode.row, c.mode.x = y, int(st.CursorX)
 		c.move(s, view.On, (*client).keepColumn)
 	} else {
-		c.toRow(s, c.height(s)-1)
+		c.toRow(s, min(max(y, 0), c.height(s)-1))
 	}
 }
 

@@ -46,11 +46,9 @@ type part struct {
 	said     bool
 }
 
-// tells is what a tab tells of its session, whose texts are put together again as that changes
-type tells struct {
-	made, shown, blank, bell, copied bool
-	title                            string
-}
+// tells is what a tab tells of its session beside its title, whose texts are put together again
+// as this changes or that is set
+type tells struct{ made, shown, blank, bell, copied bool }
 
 // newStrip is the strip as cfg has it, whose styles it gives v
 func newStrip(cfg *config.Config, v *view.View) (st strip) {
@@ -61,7 +59,7 @@ func newStrip(cfg *config.Config, v *view.View) (st strip) {
 	if set.Shown.Style != config.Plain {
 		lit = view.Over(set.Shown.Style, own)
 	}
-	v.Bar, v.Lit, v.Center = &own, &lit, set.Center
+	v.Bar, v.Lit, v.Center, v.Top = &own, &lit, set.Center, set.Top
 	st.tab, st.shown = part{Piece: &set.Tab, style: view.Over(set.Tab.Style, own)}, part{Piece: &set.Shown, style: lit}
 	if st.belled = view.Over(set.Bell, st.tab.style); len(set.Shown.Text) == 0 {
 		set.Shown.Text = set.Tab.Text
@@ -103,16 +101,13 @@ func (st *strip) lay(leading bool) {
 func (c *client) tabs() []view.Tab {
 	tabs, same := c.frame.Tabs, len(c.frame.Tabs) == len(c.sessions)
 	for i, s := range c.sessions {
-		p, t, shown, copied := &c.strip.tab, &s.tells, i == c.current, s.id == c.setBy[0] || s.id == c.setBy[1]
-		if shown {
-			p = &c.strip.shown
+		p, now := &c.strip.tab, tells{made: true, bell: s.bell, copied: s.id == c.setBy[0] || s.id == c.setBy[1]}
+		if i == c.current {
+			p, now.shown = &c.strip.shown, true
 		}
-		blank := p.Waits && !c.leading
-		if t.made && t.shown == shown && t.blank == blank && t.bell == s.bell && t.copied == copied && t.title == s.title {
-			continue
+		if now.blank = p.Waits && !c.leading; now != s.tells {
+			s.tells, s.tab, same = now, c.strip.told(s, p, now), false
 		}
-		*t, same = tells{true, shown, blank, s.bell, copied, s.title}, false
-		s.tab = c.strip.told(s.id, p, t)
 	}
 	if same {
 		return tabs
@@ -124,8 +119,8 @@ func (c *client) tabs() []view.Tab {
 	return tabs
 }
 
-// told is the tab of session id that tells t, by the piece p
-func (st *strip) told(id uint32, p *part, t *tells) view.Tab {
+// told is s's tab by the piece p, as it tells t
+func (st *strip) told(s *session, p *part, t tells) view.Tab {
 	style, marks := p.style, ""
 	if t.bell {
 		style, marks = st.belled, "!"
@@ -133,9 +128,9 @@ func (st *strip) told(id uint32, p *part, t *tells) view.Tab {
 	if t.copied {
 		marks += "+"
 	}
-	values := config.Values{config.NameNumber: strconv.FormatUint(uint64(id), 10), config.NameMarks: marks}
+	values := config.Values{config.NameNumber: strconv.FormatUint(uint64(s.id), 10), config.NameMarks: marks}
 	short := p.Text.Fill(&values)
-	values[config.NameTitle] = view.Cut(t.title, titleCells)
+	values[config.NameTitle] = view.Cut(s.title, titleCells)
 	values[config.NameProgram] = values[config.NameTitle] // until the server tells of that
 	return view.Tab{Piece: view.Piece{Text: p.Text.Fill(&values), Style: style, Blank: t.blank}, Short: short}
 }

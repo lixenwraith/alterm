@@ -78,7 +78,7 @@ func TestAFrameIsTheScreenWithTheStripBelow(t *testing.T) {
 	if !slices.Equal(v.Cells, want) {
 		t.Errorf("frame:\n%v\nwant\n%v", v.Cells, want)
 	}
-	f.Prefix, f.Message = "ctrl_b", "no such id"
+	f.Leads, f.Prefix, f.Message = true, "ctrl_b", "no such id"
 	v.Draw(f)
 	if strip := row(20, onBar, seg{" no such id ", bar}, seg{" ctrl_b ", lit}); !slices.Equal(v.Cells[40:], strip) {
 		t.Errorf("strip with a message and the prefix:\n%v\nwant\n%v", v.Cells[40:], strip)
@@ -103,7 +103,8 @@ func TestABareStripIsOverTheLastRowWhileItSaysSomething(t *testing.T) {
 		over bool   // the last is the strip's
 	}{
 		{"nothing", 0, Frame{}, "one|two|0", false},
-		{"the prefix waits", 0, Frame{Prefix: "ctrl_b"}, "one|two| 1 sh        ctrl_b", true},
+		{"the prefix waits", 0, Frame{Leads: true, Prefix: "ctrl_b"}, "one|two| 1 sh        ctrl_b", true},
+
 		{"nothing again", 0, Frame{}, "one|two|1", false},
 		{"a message, or a link's URI", 0, Frame{Message: "no"}, "one|two| no", true},
 		{"the lines scrolled back", 1, Frame{}, "above|one| 1 sh           1/1", true},
@@ -111,7 +112,8 @@ func TestABareStripIsOverTheLastRowWhileItSaysSomething(t *testing.T) {
 		{"a text typed", 0, Frame{Mode: &Mode{Line: 2, Lines: 4, Asks: "a", Text: "b"}}, "one|two| a: b  select 2/4 1", true},
 		{"nothing, over a list", 1, Frame{List: list}, " sessions| b| c", false},
 		{"a message, over a list", 1, Frame{List: list, Message: "no"}, " sessions| c| no", true},
-		{"nothing at last", 0, Frame{}, "one|two|8", false},
+		{"the prefix waits, and a piece says so", 0, Frame{Leads: true, Left: []Piece{{Text: "!", Style: Lit}}}, "one|two|! 1 sh", true},
+		{"nothing at last", 0, Frame{}, "one|two|9", false},
 	} {
 		if c.over {
 			s.Cells[40].Rune = rune('0' + i)
@@ -198,15 +200,50 @@ func TestAListIsShownInTheScreensPlace(t *testing.T) {
 // shown, the screen's size, the terminal's, a list over it, the cells selected, the link
 // marked, the colors set, the screen reversed, the view scrolled back, the lines kept
 // above the screen, whether the view holds its own, what the strip shows and whether it has a
-// row of its own; and whether the window has colors of its own
+// row of its own; and whether the window has colors of its own and the strip is at the top
 func TestAFrameDrawnFromDamageIsTheFrameDrawnWhole(t *testing.T) {
 	first := slices.Repeat([]color.RGB{{R: 1, G: 2, B: 3}}, 16)
 	for _, own := range []*Palette{nil, Own(color.RGB{R: 200}, color.RGB{B: 60}, first)} {
-		drawnFromDamage(t, own)
+		for _, top := range []bool{false, true} {
+			drawnFromDamage(t, own, top)
+		}
 	}
 }
 
-func drawnFromDamage(t *testing.T, own *Palette) {
+// raised is what a frame with the strip at its foot is with that at its top: the same rows below
+// the strip's; but over a live screen with no row of its own, where that is all it draws over
+func raised(t *testing.T, own *Palette, f *Frame, w, h int) (cells []terminal.Cell, plane [][]core.Extra, at terminal.Cursor) {
+	foot, bare := View{Own: own}, View{Own: own}
+	foot.Resize(w, h)
+	bare.Resize(w, h)
+	at, every := foot.Draw(f), []uint64{^uint64(0)}
+	cells, plane = foot.Cells, foot.Extras(nil, every)
+	live := f.Screen == nil || f.Screen.Back <= 0 && !f.Screen.Held
+	if said := foot.room < h; !said {
+		return cells, plane, at
+	} else if n := w * (h - 1); !f.Bare || f.List != nil || !live {
+		if at.Y++; f.Mode != nil && f.Mode.Asks != "" && f.List == nil {
+			at.Y = 0
+		} else if at == (terminal.Cursor{Y: 1}) {
+			at.Y = 0
+		}
+		return slices.Concat(cells[n:], cells[:n]), slices.Concat(plane[h-1:], plane[:h-1]), at
+	}
+	without := *f
+	without.Leads, without.Prefix, without.Message, without.Mode = false, "", "", nil
+	under, y := bare.Draw(&without), h-1
+	if cells, plane = slices.Concat(cells[y*w:], bare.Cells[w:]), slices.Concat(plane[y:], bare.Extras(nil, every)[1:]); f.Mode == nil {
+		at = under
+		at.Visible = at.Visible && at.Y > 0
+	} else if f.Mode.Asks != "" {
+		at.Y = 0
+	} else if at.Y++; at == (terminal.Cursor{Y: 1}) {
+		at.Y = 0
+	}
+	return cells, plane, at
+}
+
+func drawnFromDamage(t *testing.T, own *Palette, top bool) {
 	rng := rand.New(rand.NewPCG(5, 6))
 	cell := func() core.Cell {
 		return core.Cell{Rune: rune('a' + rng.IntN(26)), Bg: color.RGB{B: uint8(rng.IntN(256))}, Attrs: terminal.Attr(rng.IntN(1 << 10))}
@@ -231,7 +268,7 @@ func drawnFromDamage(t *testing.T, own *Palette) {
 	}
 	held(screens[0])
 	held(screens[1])
-	v := View{Own: own}
+	v := View{Own: own, Top: top}
 	v.Resize(9, 5)
 	shown, list, back, sel, prefix, message, bell, copied, bare := 0, (*List)(nil), 0, (*Selection)(nil), "", "", "", "", false
 	link, mode := uint32(0), (*Mode)(nil)
@@ -334,9 +371,9 @@ func drawnFromDamage(t *testing.T, own *Palette) {
 			tabs[shown] = []Tab{tab(1, "one", copied, shown == 0), tab(2, "", bell, shown == 1)}
 		}
 		f := &Frame{Screen: screens[shown], Selected: sel, Link: link, Left: sides[0], Right: sides[1],
-			Tabs: tabs[shown], Current: shown, List: list, Prefix: prefix, Message: message, Mode: mode, Bare: bare}
+			Tabs: tabs[shown], Current: shown, List: list, Leads: prefix != "", Prefix: prefix, Message: message, Mode: mode, Bare: bare}
 		cursor := v.Draw(f)
-		whole := View{Own: own}
+		whole := View{Own: own, Top: top}
 		whole.Resize(v.W, v.H)
 		if want := whole.Draw(f); !slices.Equal(v.Cells, whole.Cells) || cursor != want {
 			t.Fatalf("step %d, %dx%d: the frame drawn from damage is not the frame drawn whole", step, v.W, v.H)
@@ -345,6 +382,16 @@ func drawnFromDamage(t *testing.T, own *Palette) {
 		past := func(row []core.Extra) bool { return len(row) > v.W }
 		if got, want := v.Extras(nil, every), whole.Extras(nil, every); !slices.EqualFunc(got, want, slices.Equal) || slices.ContainsFunc(got, past) {
 			t.Fatalf("step %d, %dx%d: the plane of the frame drawn from damage is\n%v\nand of the frame drawn whole\n%v", step, v.W, v.H, got, want)
+		}
+		if !top || v.H == 0 {
+			continue
+		}
+		cells, plane, at := raised(t, own, f, v.W, v.H)
+		if !slices.Equal(v.Cells, cells) || !slices.EqualFunc(v.Extras(nil, every), plane, slices.Equal) {
+			t.Fatalf("step %d, %dx%d: the strip at the top, the frame is\n%v\nwant\n%v", step, v.W, v.H, v.Cells, cells)
+		}
+		if at.Visible != cursor.Visible || at.Visible && at != cursor {
+			t.Fatalf("step %d, %dx%d: the strip at the top, the cursor is %+v, want %+v", step, v.W, v.H, cursor, at)
 		}
 	}
 }

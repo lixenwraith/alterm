@@ -93,7 +93,11 @@ lays out its frames and `config` reads its settings.
   shorter than the screen (`client.room`), and a page is by that. The mode begins on the last
   row shown where the program's cursor is beneath the strip; `j` or `G` bring up the line
   there, and a search back begins at it.
-- The last row is the pointer's while the strip is not over it, and beneath a link's URI too:
+- With `at = "top"` the strip is the frame's first row, and what it is over the live screen's
+  first: no line moves as it comes, nor as the mode begins, whose view is then a row down its
+  screen. A view scrolled back begins under it. Where the frame's rows and the session's part
+  is known to `client.line` alone, for the pointer, and to `view.View.body`.
+- The row it comes over is the pointer's while it is not there, and beneath a link's URI too:
   the link may be in that row, and else would come and go from frame to frame.
 
 ## Keys

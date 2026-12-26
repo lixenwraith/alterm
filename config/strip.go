@@ -15,6 +15,7 @@ import (
 // Strip is the strip of tabs, and what stands on it beside them
 type Strip struct {
 	Row          Row
+	Top          bool  // it is above a session's screen, else beneath
 	Center       bool  // the tabs stand in its middle, else behind what is at its left
 	Style        Style // its own; Plain, the terminal's own colors swapped
 	Left, Right  []Piece
@@ -31,9 +32,10 @@ const (
 	RowTabs
 )
 
-// The strip's row and where its tabs stand, as the settings file names them
+// The strip's row, where that is and where its tabs stand, as the settings file names them
 var (
 	stripRows = [...]string{RowAlways: "always", RowTabs: "tabs"}
+	stripAts  = [...]string{"foot", "top"}
 	aligns    = [...]string{"left", "center"}
 )
 
@@ -180,6 +182,7 @@ func listed(names []string) string {
 // strip is the strip's table as the settings file spells it
 type strip struct {
 	Row    string  `toml:"row"`
+	At     string  `toml:"at"`
 	Align  string  `toml:"align"`
 	Style  string  `toml:"style"`
 	Left   []piece `toml:"left"`
@@ -275,7 +278,7 @@ func (t *strip) read(refuse func(key, format string, v ...any), pick func(key, v
 	tab := func(key string, p texted) Piece {
 		return Piece{Text: text(key, p.Text, NameNumber, NameMarks), Style: style(key, p.Style), Waits: waits(key, p.When)}
 	}
-	return Strip{Row: Row(pick("strip.row", t.Row, stripRows[:])), Center: pick("strip.align", t.Align, aligns[:]) == 1, Style: style("strip", t.Style),
+	return Strip{Row: Row(pick("strip.row", t.Row, stripRows[:])), Top: pick("strip.at", t.At, stripAts[:]) == 1, Center: pick("strip.align", t.Align, aligns[:]) == 1, Style: style("strip", t.Style),
 		Left: side("strip.left", t.Left), Right: side("strip.right", t.Right), Tab: tab("strip.tab", t.Tab), Shown: tab("strip.shown", t.Shown),
 		Bell: style("strip.bell", t.Bell.Style), Unseen: style("strip.unseen", t.Unseen.Style)}
 }

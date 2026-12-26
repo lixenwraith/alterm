@@ -173,7 +173,7 @@ func TestTheCursorGoesWhereEachKeyTakesIt(t *testing.T) {
 				if by := key == "k up" || key == "j down" || strings.HasPrefix(key, "ctrl_u") || strings.HasPrefix(key, "ctrl_d") || strings.Contains(key, "page_"); !by {
 					col = want.X
 				}
-				at := d.term.placed
+				at := d.placed()
 				if line := c.first(s) + int64(at.Y); !at.Visible || at.X != want.X || line != want.Line {
 					t.Fatalf("seed %d, step %d: after %s the terminal's cursor is %+v, over line %d; want %+v", seed, step, name, at, line, want)
 				}
@@ -236,10 +236,10 @@ func TestTheViewHoldsItsLinesInTheMode(t *testing.T) {
 			st := k.State()
 			d := drive(t, eitherStrip(seed), k, r.IntN(int(st.History)+1))
 			d.keys(r, "ctrl_b [")
-			before, cursor := d.shown(), d.term.placed
+			before, cursor := d.shown(), d.placed()
 			d.check = func(rows []string) {
-				if !slices.Equal(rows, before) || d.term.placed != cursor {
-					t.Fatalf("seed %d: the view shows %q, the cursor %+v; as it was entered %q, %+v", seed, rows, d.term.placed, before, cursor)
+				if !slices.Equal(rows, before) || d.placed() != cursor {
+					t.Fatalf("seed %d: the view shows %q, the cursor %+v; as it was entered %q, %+v", seed, rows, d.placed(), before, cursor)
 				}
 			}
 			for range 1 + r.IntN(10) {
@@ -379,6 +379,9 @@ func TestASelectionByKeysIsThePointers(t *testing.T) {
 				continue // of which a press alone selects nothing
 			}
 			at := func(x, y int, a terminal.MouseAction) {
+				if cfg.Strip.Top { // the mode's rows are those under the strip, which is over the first else
+					y++
+				}
 				byPointer.draw(byPointer.client.event(pointer(x, y, terminal.MouseBtnLeft, a, 0)))
 			}
 			for i := range presses {
@@ -924,9 +927,9 @@ func TestTheModeKeepsItsPlaceOnANewWidth(t *testing.T) {
 			}
 			d.keys(r, []string{"v l", "V $"}[r.IntN(2)])
 			c, s := d.client, d.client.shown()
-			row, before, cursor := c.mode.row, d.shown(), d.term.placed
+			row, before, cursor := c.mode.row, d.shown(), d.placed()
 			d.check = func([]string) {
-				if at := d.term.placed; int(s.screen.State.Cols) == d.term.w && (!at.Visible || at.Y != min(row+s.sought.above, c.height(s)-1)) {
+				if at := d.placed(); int(s.screen.State.Cols) == d.term.w && (!at.Visible || at.Y != min(row+s.sought.above, c.height(s)-1)) {
 					t.Fatalf("seed %d: at %d columns the cursor is %+v, want it on row %d and %d more", seed, d.term.w, at, row, s.sought.above)
 				}
 			}
@@ -935,7 +938,7 @@ func TestTheModeKeepsItsPlaceOnANewWidth(t *testing.T) {
 			if c.mode == nil || c.sel != nil || !s.screen.Held {
 				t.Fatalf("seed %d: the mode is on %v, %+v selected", seed, c.mode != nil, c.sel)
 			}
-			if at := d.term.placed; slices.Equal(d.shown(), before) && at.X == cursor.X && at.Y == cursor.Y {
+			if at := d.placed(); slices.Equal(d.shown(), before) && at.X == cursor.X && at.Y == cursor.Y {
 				same++
 			}
 		}
@@ -1091,6 +1094,50 @@ func TestAMotionWaitsForItsLinesNoLongerThanAFrame(t *testing.T) {
 	}
 }
 
+// No line moves as the mode begins over a live screen, though with no row of the strip's own that
+// is over one from then on, at the foot the last and at the top the first. The cursor begins on
+// the program's, or beside that row where it was in it, and the line there comes into view as
+// the cursor goes on to it
+func TestNoLineMovesAsTheModeBegins(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		for _, c := range []struct {
+			seed        uint64 // of eitherStrip's
+			strip, over int    // the frame's row it has, and the screen's it is over, -1 for none
+			beside      int    // the screen's row beside that
+			on, line    string // the key towards it, and what is written there
+		}{{0, 4, -1, 0, "", ""}, {1, 3, 3, 2, "j", "12"}, {2, 0, -1, 0, "", ""}, {3, 0, 0, 1, "k", "9"}} {
+			for y := range 4 {
+				r, k := rand.New(rand.NewPCG(1, 1)), vt.New(8, 4, 100)
+				k.Feed(fmt.Appendf(nil, "1\r\n2\r\n3\r\n4\r\n5\r\n6\r\n7\r\n8\r\n9\r\n10\r\n11\r\n12\x1b[%dH", y+1))
+				cfg := eitherStrip(c.seed)
+				d := drive(t, cfg, k, 0)
+				rows := func() []string {
+					frame, _ := d.term.last()
+					return slices.Delete(texts(frame, 8), c.strip, c.strip+1)
+				}
+				before, at := rows(), d.term.placed
+				if d.keys(r, "ctrl_b ["); !slices.Equal(rows(), before) {
+					t.Errorf("seed %d: as the mode begins the rows %q are %q", c.seed, before, rows())
+				}
+				if y == c.over {
+					at.Y = c.beside
+				}
+				if got := d.term.placed; got.X != at.X || got.Y != at.Y || !got.Visible {
+					t.Errorf("seed %d: with the program's cursor on row %d the mode's is %+v, want row %d", c.seed, y, got, at.Y)
+				}
+				if y == c.over {
+					if d.keys(r, c.on); !slices.Contains(d.shown(), c.line) {
+						t.Errorf("seed %d: the cursor gone on to it, the line under the strip is not shown: %q", c.seed, d.shown())
+					}
+				}
+				if d.keys(r, "q"); !slices.Equal(rows(), before) {
+					t.Errorf("seed %d: the mode left, the rows are %q, want %q", c.seed, rows(), before)
+				}
+			}
+		}
+	})
+}
+
 // Over lines its history let go of the view shows them as long as it is there, and the
 // cursor goes over them; past those it goes to the oldest there are, and never back
 func TestTheCursorGoesOverLinesHistoryLetGoOf(t *testing.T) {
@@ -1216,7 +1263,7 @@ func TestTheModesViewIsAsItWasOnceAHeightIsUndone(t *testing.T) {
 			d := drive(t, eitherStrip(seed), k, r.IntN(int(k.State().History)+1))
 			d.keys(r, "ctrl_b [ v k")
 			c, s := d.client, d.client.shown()
-			before, cursor, sel, numbered := d.shown(), d.term.placed, c.sel.cells, k.State().Lines>>32
+			before, cursor, sel, numbered := d.shown(), d.placed(), c.sel.cells, k.State().Lines>>32
 			// The core loses blank rows for good, and lines a full history has no room for
 			history, lines := int(k.State().History), uint32(k.State().Lines)
 			lost := func() int { return history + int(int32(uint32(k.State().Lines)-lines)) - int(k.State().History) }
@@ -1231,7 +1278,7 @@ func TestTheModesViewIsAsItWasOnceAHeightIsUndone(t *testing.T) {
 					break
 				}
 				_, end := s.screen.Lines()
-				first, high, got, at := c.first(s), c.height(s), d.shown(), d.term.placed
+				first, high, got, at := c.first(s), c.height(s), d.shown(), d.placed()
 				if got[0] != before[0] && first+int64(high) != end || first+int64(high) > end {
 					t.Fatalf("seed %d, %d rows, the size %d: the view shows %q, was %q, of lines up to %d from %d on", seed, high, i, got, before, end, first)
 				}
@@ -1250,7 +1297,7 @@ func TestTheModesViewIsAsItWasOnceAHeightIsUndone(t *testing.T) {
 				continue
 			}
 			views++
-			if got, at := d.shown(), d.term.placed; !slices.Equal(got, before) || at.X != cursor.X || at.Y != cursor.Y {
+			if got, at := d.shown(), d.placed(); !slices.Equal(got, before) || at.X != cursor.X || at.Y != cursor.Y {
 				t.Fatalf("seed %d: the view shows %q, the cursor %+v; want %q, %+v", seed, got, at, before, cursor)
 			}
 		}
@@ -1271,8 +1318,8 @@ func TestLinesUnderATallerViewDoNotMoveIt(t *testing.T) {
 		d.keys(r, "ctrl_b [ k")
 		is := func(what string, row int, want ...string) {
 			t.Helper()
-			if got := d.shown(); !slices.Equal(got, want) || d.term.placed.Y != row {
-				t.Errorf("%s the view shows %q, the cursor on row %d; want %q, row %d", what, got, d.term.placed.Y, want, row)
+			if got := d.shown(); !slices.Equal(got, want) || d.placed().Y != row {
+				t.Errorf("%s the view shows %q, the cursor on row %d; want %q, row %d", what, got, d.placed().Y, want, row)
 			}
 		}
 		d.sizes = [][2]int{{8, 5}}

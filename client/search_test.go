@@ -227,7 +227,9 @@ func TestASearchShowsWhatAPlainScanFinds(t *testing.T) {
 				if c.mode != nil {
 					starts = c.cursor(s)
 				}
-				rows = min(rows, int64(d.term.h-1)) // in the mode the last is the strip's
+				if rows = min(rows, int64(d.term.h-1)); c.over(s) { // in the mode the last is the strip's, or the first
+					first++
+				}
 				sized := r.IntN(6) == 0
 				if sized {
 					d.sizes = append(d.sizes, [2]int{3 + r.IntN(20), high})
@@ -250,6 +252,8 @@ func TestASearchShowsWhatAPlainScanFinds(t *testing.T) {
 					}
 					if c.mode != nil {
 						keys = keys[1:]
+					} else if r.IntN(3) == 0 { // having begun to type one the other way
+						keys = append([]string{"ctrl_b", map[bool]string{true: "/", false: "?"}[back]}, keys...)
 					}
 					for _, key := range keys {
 						d.draw(c.event(stroke(t, key)))
@@ -287,6 +291,9 @@ func TestASearchShowsWhatAPlainScanFinds(t *testing.T) {
 						t.Fatalf("%s: found at %+v, which %d rows from line %d do not show", name, want, rows, at)
 					}
 					frame, _ := d.term.last()
+					if cfg.Strip.Top {
+						frame = append(frame[d.term.w:len(frame):len(frame)], frame[:d.term.w]...)
+					}
 					for i, cell := range frame[:len(frame)-d.term.w] {
 						p := view.Spot{Line: c.first(s) + int64(i/d.term.w), X: i % d.term.w}
 						if lit := !before(p, want.Start) && !before(want.End, p); lit != (cell.Attrs&terminal.AttrReverse != 0) {

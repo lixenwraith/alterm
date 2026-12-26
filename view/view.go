@@ -1,8 +1,7 @@
-// Package view lays sessions out as a client shows them: a session's screen from
-// the top left and a strip of tabs on the last row, drawn in cells, with lines
-// such as the server's sessions shown in the screen's place. Tabs, windows and
-// sessions differ in how they look here and in nothing they do. doc/todo.md has
-// what is owed.
+// Package view lays sessions out as a client shows them: a session's screen and, below or above
+// it, a strip of tabs and what stands beside those, drawn in cells, with lines such as the
+// server's sessions shown in the screen's place. Tabs, windows and sessions differ in how they
+// look here and in nothing they do. doc/todo.md has what is owed.
 package view
 
 import (
@@ -233,8 +232,8 @@ type List struct {
 
 // Frame is what a frame shows: a session's screen, nil for none, the cells
 // Selected and those of Link, and its tab, Current, among Tabs; on the strip the pieces at its
-// sides, the prefix's name while it leads a command, and a message in the tabs' place. Bare,
-// the strip has no row of its own, and is over the last while it has more to say than those.
+// sides, the prefix's name, and a message in the tabs' place. Bare, the strip has no row of its
+// own, and is over one of the screen's while it has more to say, as that the prefix Leads.
 type Frame struct {
 	Screen      *Screen
 	Selected    *Selection
@@ -242,7 +241,8 @@ type Frame struct {
 	Left, Right []Piece // neither these nor Tabs change once a frame had them: a change is another list
 	Tabs        []Tab
 	Current     int
-	Prefix      string // "" too where a piece shows that it leads
+	Leads       bool
+	Prefix      string // "" too where a piece shows that it leads a command
 	Message     string
 	List        *List
 	Mode        *Mode // the mode that selects by keys, nil where it is off
@@ -251,7 +251,7 @@ type Frame struct {
 
 // room is how many of a frame's h rows are its screen's or its list's: all but the strip's
 func (f *Frame) room(h int) int {
-	if f.Bare && f.Prefix == "" && f.Message == "" && (f.List != nil || f.Mode == nil && (f.Screen == nil || f.Screen.Back <= 0)) {
+	if f.Bare && !f.Leads && f.Message == "" && (f.List != nil || f.Mode == nil && (f.Screen == nil || f.Screen.Back <= 0)) {
 		return h
 	}
 	return max(h-1, 0)
@@ -277,14 +277,18 @@ type View struct {
 	// where no program draws, on the strip, in a list and past a screen
 	Own *Palette
 	// Bar is the strip's own style and Lit that of what is lit on it, nil for this package's;
-	// with Center the tabs stand in its middle, and else behind what is at its left
-	Bar, Lit *terminal.Cell
-	Center   bool
+	// with Center the tabs stand in its middle, and else behind what is at its left; Top has it
+	// be the frame's first row, and else its last
+	Bar, Lit    *terminal.Cell
+	Center, Top bool
 
-	damaged    []uint64 // screen rows changed since the last Draw, a bit each
-	whole      bool     // every cell is drawn at the next Draw
-	room       int      // the rows the last Draw had but for the strip's
-	shown      *Screen  // the screen it showed, and its size
+	damaged    []uint64        // screen rows changed since the last Draw, a bit each
+	whole      bool            // every cell is drawn at the next Draw
+	room       int             // the rows the last Draw had but for the strip's,
+	body       []terminal.Cell // their cells,
+	above      int             // how many lie above them, the strip's at the top,
+	lead       int             // and how many of the live screen's first the strip is over
+	shown      *Screen         // the screen it showed, and its size
 	cols, rows int
 	listed     bool
 	held       bool      // it held its lines, from line first on
@@ -367,24 +371,28 @@ func (v *View) Draw(f *Frame) terminal.Cursor {
 	if held || v.held {
 		moved = held != v.held || s.first() != v.first
 	}
-	remarked := (f.Selected != nil || v.selected) && v.reselect(f.Selected) || f.Link != v.link || palette != v.set || turned != v.turned
-	if v.whole || listed || listed != v.listed || rows != v.room || s != v.shown || cols != v.cols || srows != v.rows || moved || remarked {
-		v.anew(f, rows)
+	lead := 0
+	if v.Top && f.Bare && rows < v.H && !listed && !held && back == 0 { // the strip is over the first, and nothing moves
+		lead = 1
 	}
-	w, h := min(cols, v.W), min(srows, rows)
+	remarked := (f.Selected != nil || v.selected) && v.reselect(f.Selected) || f.Link != v.link || palette != v.set || turned != v.turned
+	if v.whole || listed || listed != v.listed || rows != v.room || s != v.shown || cols != v.cols || srows != v.rows || lead != v.lead || moved || remarked {
+		v.anew(f, rows, lead)
+	}
+	w, h := min(cols, v.W), min(srows-lead, rows)
 	switch {
 	case listed:
 		v.list(f.List, rows)
-		v.inOwn(v.Cells[:rows*v.W])
+		v.inOwn(v.body)
 	case held:
 		if len(s.Cells) == cols*srows && marked(v.damaged) {
 			v.scrolled(s, s.first(), w, h)
 		}
-	case s != nil && len(s.Cells) == cols*srows && back == 0:
+	case s != nil && len(s.Cells) == cols*srows && back == 0 && lead == 0:
 		for i, word := range v.damaged {
 			for ; word != 0; word &= word - 1 {
 				if y := i<<6 | bits.TrailingZeros64(word); y < h {
-					copy(v.Cells[y*v.W:y*v.W+w], s.Cells[y*cols:y*cols+w])
+					copy(v.body[y*v.W:y*v.W+w], s.Cells[y*cols:y*cols+w])
 				}
 			}
 		}
@@ -392,7 +400,7 @@ func (v *View) Draw(f *Frame) terminal.Cursor {
 			v.dress(s, s.Top(), w, h)
 		}
 	case s != nil && len(s.Cells) == cols*srows:
-		v.scrolled(s, s.Top()-int64(back), w, h)
+		v.scrolled(s, s.Top()-int64(back-lead), w, h)
 	}
 	clear(v.damaged)
 	return v.finish(f)
@@ -405,14 +413,14 @@ func (v *View) Draw(f *Frame) terminal.Cursor {
 func (v *View) Extras(dst [][]core.Extra, may []uint64) [][]core.Extra {
 	dst = v.kept(dst, may)
 	if v.palette != nil || v.turned {
-		for y, e := range dst {
+		for y, e := range dst[min(v.above, v.H):] {
 			if e != nil && y < len(v.under) && len(v.under[y]) > 0 {
-				dst[y] = v.under[y]
+				dst[v.above+y] = v.under[y]
 			}
 		}
 	}
 	if v.Inked() {
-		dst[v.room] = v.inks
+		dst[v.barred()] = v.inks
 	}
 	return dst
 }
@@ -425,25 +433,25 @@ func (v *View) kept(dst [][]core.Extra, may []uint64) [][]core.Extra {
 	if s == nil || v.listed {
 		return dst
 	}
-	n, w := min(v.rows, v.room), min(v.cols, v.W)
-	if !v.held && v.back == 0 {
+	n, w := min(v.rows-v.lead, v.room), min(v.cols, v.W)
+	if !v.held && v.back == 0 && v.lead == 0 {
 		if len(s.Extras) != v.cols*v.rows {
 			return dst
 		}
 		for y := range n {
 			if y>>6 < len(may) && may[y>>6]>>(y&63)&1 != 0 {
-				dst[y] = s.Extras[y*v.cols:][:w]
+				dst[v.above+y] = s.Extras[y*v.cols:][:w]
 			}
 		}
 		return dst
 	}
-	top := s.Top() - int64(v.back)
+	top := s.Top() - int64(v.back-v.lead)
 	if v.held {
 		top = v.first
 	}
 	for y := range n {
 		if e := s.extras(top + int64(y)); e != nil {
-			dst[y] = e[:min(len(e), w)]
+			dst[v.above+y] = e[:min(len(e), w)]
 		}
 	}
 	return dst
@@ -451,10 +459,14 @@ func (v *View) kept(dst [][]core.Extra, may []uint64) [][]core.Extra {
 
 // anew blanks the frame's rows but the strip's, has every one drawn and takes how f shows
 // its screen, which a later frame is drawn whole for a change of
-func (v *View) anew(f *Frame, rows int) {
+func (v *View) anew(f *Frame, rows, lead int) {
+	if v.above, v.lead = 0, lead; v.Top && rows < v.H {
+		v.above = 1
+	}
+	v.body = v.Cells[v.above*v.W:][:rows*v.W]
 	blank := []terminal.Cell{{Attrs: plain}}
 	v.inOwn(blank)
-	fill(v.Cells[:rows*v.W], blank[0])
+	fill(v.body, blank[0])
 	for i := range v.damaged {
 		v.damaged[i] = ^uint64(0)
 	}
@@ -478,6 +490,14 @@ func (s *Screen) first() int64 { return s.Top() - int64(s.Back) }
 // marked reports whether m marks a row
 func marked(m []uint64) bool { return slices.ContainsFunc(m, func(w uint64) bool { return w != 0 }) }
 
+// barred is the frame's row that is the strip's, where it has one
+func (v *View) barred() int {
+	if v.above > 0 {
+		return 0
+	}
+	return v.room
+}
+
 // finish draws the strip of the frame f shows where it differs from the one
 // drawn last, and returns its cursor: apart from Draw, so no more than the view
 // and the frame are held across the copies of its rows
@@ -485,8 +505,9 @@ func (v *View) finish(f *Frame) terminal.Cursor {
 	rows := v.room
 	if v.H > 0 && v.restripped(f) {
 		if rows < v.H {
-			v.strip(v.Cells[rows*v.W:])
-			v.inOwn(v.Cells[rows*v.W:])
+			row := v.Cells[v.barred()*v.W:][:v.W]
+			v.strip(row)
+			v.inOwn(row)
 		}
 		v.takeBack()
 	}
@@ -494,18 +515,18 @@ func (v *View) finish(f *Frame) terminal.Cursor {
 	if s == nil || f.List != nil || v.H == 0 || m == nil && s.State.Modes&core.ModeCursorVisible == 0 {
 		return terminal.Cursor{}
 	}
-	x, y, shape := int(s.State.CursorX), int(s.State.CursorY)+v.back, terminal.CursorShape(s.State.Cursor)
+	x, y, shape := int(s.State.CursorX), int(s.State.CursorY)+v.back-v.lead, terminal.CursorShape(s.State.Cursor)
 	switch {
 	case m != nil && m.Asks != "":
-		return terminal.Cursor{X: v.typed, Y: rows, Shape: terminal.CursorBlock, Visible: v.typed < v.W}
+		return terminal.Cursor{X: v.typed, Y: v.barred(), Shape: terminal.CursorBlock, Visible: v.typed < v.W}
 	case m != nil:
 		x, y, shape = m.X, m.Row, terminal.CursorBlock
 		if at := (Spot{v.first + int64(y), x}); v.selected && !at.before(v.sel.Start) && !v.sel.End.before(at) {
 			shape = terminal.CursorUnderline // a block would show a reversed cell as any other
 		}
 	}
-	return terminal.Cursor{X: x, Y: y, Shape: shape,
-		Visible: x >= 0 && y >= 0 && x < min(v.cols, v.W) && y < min(v.rows, rows)}
+	return terminal.Cursor{X: x, Y: v.above + y, Shape: shape,
+		Visible: x >= 0 && y >= 0 && x < min(v.cols, v.W) && y < min(v.rows-v.lead, rows)}
 }
 
 // reselect takes sel as the cells selected, nil for none, and reports whether
@@ -522,7 +543,7 @@ func (v *View) reselect(sel *Selection) bool {
 // lines kept above it, then its own, the cells selected and a link's marked
 func (v *View) scrolled(s *Screen, top int64, w, h int) {
 	for y := range h {
-		out := v.Cells[y*v.W : y*v.W+w]
+		out := v.body[y*v.W : y*v.W+w]
 		if cells, _, ok := s.Row(top + int64(y)); ok && len(cells) >= w {
 			copy(out, cells)
 		} else {
@@ -551,7 +572,7 @@ func (v *View) dress(s *Screen, top int64, w, h int) {
 		for ; word != 0; word &= word - 1 {
 			if y := i<<6 | bits.TrailingZeros64(word); y < h {
 				if v.turned {
-					turn(v.Cells[y*v.W : y*v.W+w])
+					turn(v.body[y*v.W : y*v.W+w])
 				}
 				v.mark(s, y, top+int64(y), w)
 				if reads {
@@ -662,12 +683,12 @@ func rgb(set uint32) color.RGB {
 // window set, the link's underlined, but where its program does, and those selected
 func (v *View) mark(s *Screen, y int, line int64, w int) {
 	if v.palette != nil {
-		v.palette.paint(v.Cells[y*v.W : y*v.W+w])
+		v.palette.paint(v.body[y*v.W : y*v.W+w])
 	}
 	if v.link != 0 {
 		for x, e := range s.extras(line) {
 			if e.Link == v.link && x < w {
-				v.Cells[y*v.W+x].Attrs ^= terminal.AttrUnderline
+				v.body[y*v.W+x].Attrs ^= terminal.AttrUnderline
 			}
 		}
 	}
@@ -693,7 +714,7 @@ func (v *View) reverse(y int, line int64, w int) {
 	if x0 > x1 {
 		return
 	}
-	row := v.Cells[y*v.W+x0 : y*v.W+x1+1]
+	row := v.body[y*v.W+x0 : y*v.W+x1+1]
 	for i := range row {
 		row[i].Attrs ^= terminal.AttrReverse
 	}
@@ -707,7 +728,7 @@ func (v *View) list(l *List, rows int) {
 	}
 	first := max(l.Selected-(rows-1)+1, 0)
 	for y := range min(rows, len(l.Lines)-first+1) {
-		row, text, attrs := v.Cells[y*v.W:(y+1)*v.W], l.Title, terminal.Attr(lit)
+		row, text, attrs := v.body[y*v.W:(y+1)*v.W], l.Title, terminal.Attr(lit)
 		if y > 0 {
 			text, attrs = l.Lines[first+y-1], plain
 		}

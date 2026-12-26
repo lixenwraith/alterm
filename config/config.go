@@ -332,7 +332,7 @@ func defaults(windows bool) file {
 			}
 		}
 	}
-	f.Strip.Row, f.Strip.Align, f.Strip.Tab.Text = stripRows[RowAlways], aligns[0], " {number}{ title}{marks} "
+	f.Strip.Row, f.Strip.At, f.Strip.Align, f.Strip.Tab.Text = stripRows[RowAlways], stripAts[0], aligns[0], " {number}{ title}{marks} "
 	f.Links.Modifier, f.Links.Schemes, f.Links.Opener = "ctrl", []string{"http", "https"}, []string{"xdg-open"}
 	own := drawn()
 	f.Colors.Foreground, f.Colors.Background = own.Foreground.Hex(), own.Background.Hex()

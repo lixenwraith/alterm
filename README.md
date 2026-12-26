@@ -135,10 +135,11 @@ alterm kill <id>       end session id
 alterm replace         put this alterm in the running server's place, its sessions kept
 ```
 
-Each session shown is a tab on the strip at the foot: its number and the title
+Each session shown is a tab on the strip, at the foot: its number and the title
 its program set, the one shown lit, `!` where a bell rang in another, and `+` where
 its program, and not you, made the last copy to the clipboard or the primary
-selection. The settings' [`[strip]`](#the-strip) has other texts and colors stand there.
+selection. The settings' [`[strip]`](#the-strip) has it at the top, and other texts and colors
+stand there.
 The window, or the terminal alterm is nested in, takes the shown one's
 title and its cursor's shape and rings with its bell, five times a second at most;
 a terminal has its own title and shape back as the client ends. A visual bell,
@@ -180,8 +181,8 @@ scroll need no prefix, and any key the program reads takes the view back to the
 live screen on its way to it.
 
 With `row = "tabs"` in `[strip]` the strip has its row only while there are two tabs or more. Over one
-the screen has every row, and the strip comes over the last for as long as it has something
-to say: the prefix pressed, a message, a text typed, where a view scrolled back or the mode's
+the screen has every row, and the strip comes over the last, or at the top the first, for as long
+as it has something to say: the prefix pressed, a message, a text typed, where a view scrolled back or the mode's
 cursor stands, a link's URI. A program is told its new size as a second tab comes and as it
 goes, and of nothing that the strip says.
 
@@ -404,6 +405,7 @@ search_prev = ["N", "shift_f3"]
 
 [strip]              # the strip of tabs, and pieces of text beside them
 row = "always"       # its row: always, or tabs, while there are two or more
+at = "foot"          # where that is: foot, or top
 align = "left"       # the tabs: left, behind what is there, or center
 style = ""           # its colors: "bold #rrggbb on #rrggbb" or any part of that; empty, the
                      # window's or the terminal's own, swapped
