@@ -4,6 +4,7 @@ import (
 	"math"
 	"os"
 	"strconv"
+	"strings"
 
 	"golang.org/x/sys/unix"
 )
@@ -40,3 +41,58 @@ func (p *PTY) start(path string, argv []string, attr *os.ProcAttr) error {
 
 // Close hangs the terminal up, which sends its program SIGHUP
 func (p *PTY) Close() error { return p.master.Close() }
+
+// leader is a process of alterm's own that leads the session: none here
+func (p *PTY) leader() int { return 0 }
+
+func proc(pid int) string { return "/proc/" + strconv.Itoa(pid) }
+
+// argument is process pid's first, "" of one that has ended
+func argument(pid int) string {
+	fd, err := unix.Open(proc(pid)+"/cmdline", unix.O_RDONLY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return ""
+	}
+	defer unix.Close(fd)
+	var b [1024]byte
+	n, _ := unix.Read(fd, b[:])
+	return unix.ByteSliceToString(b[:max(n, 0)])
+}
+
+// directory is process pid's, "" where the kernel tells it to none but root, as a setuid
+// program's, and where it was removed or lies outside of what this process sees
+func directory(pid int) string {
+	var b [unix.PathMax]byte
+	n, err := unix.Readlink(proc(pid)+"/cwd", b[:])
+	if err != nil || n == 0 || b[0] != '/' {
+		return ""
+	}
+	dir := string(b[:n])
+	if strings.HasSuffix(dir, " (deleted)") {
+		if _, err := os.Stat(dir); err != nil {
+			return ""
+		}
+	}
+	return dir
+}
+
+// members are the processes of group that one of another group began, the last of them last:
+// looked for from the session's first process down, as a scan of all there are takes 30 us each
+func (p *PTY) members(group int) (pids []int) {
+	for look := []int{p.pid}; len(look) > 0; look = look[1:] {
+		if of, err := unix.Getpgid(look[0]); err == nil && of == group {
+			pids = append(pids, look[0])
+			continue
+		}
+		tasks, _ := os.ReadDir(proc(look[0]) + "/task")
+		for _, t := range tasks { // a process is the child of the thread that began it
+			b, _ := os.ReadFile(proc(look[0]) + "/task/" + t.Name() + "/children")
+			for pid := range strings.FieldsSeq(string(b)) {
+				if n, err := strconv.Atoi(pid); err == nil {
+					look = append(look, n)
+				}
+			}
+		}
+	}
+	return pids
+}

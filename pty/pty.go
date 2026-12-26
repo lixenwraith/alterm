@@ -30,6 +30,7 @@ type PTY struct {
 	ended   chan struct{} // closed once the program has ended
 	status  int
 	left    int // what may still be read once the program ended
+	job     job
 }
 
 // ErrHeld is what a read or a write returns that Hold kept from waiting

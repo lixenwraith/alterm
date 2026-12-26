@@ -1,0 +1,72 @@
+//go:build linux || freebsd
+
+package pty
+
+import (
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"golang.org/x/sys/unix"
+)
+
+// A look through the session's processes that took longer than lookLong is not had again
+// for lookRest
+const (
+	lookLong = time.Millisecond
+	lookRest = 5 * time.Second
+)
+
+// job is the terminal's foreground job as Foreground found it last: its process group, the
+// process of that it tells of, and when the processes may be looked through again
+type job struct {
+	sync.Mutex
+	group, pid int
+	next       time.Time
+}
+
+// Foreground is the name of the program in the terminal's foreground and its directory, each
+// "" where the kernel does not tell. Of a pipeline that is its first program, and once that has
+// ended the last of the others, which takes a look through the session's processes: while the
+// last look forbids another nothing is told, and again is how long that is yet.
+func (p *PTY) Foreground() (name, dir string, again time.Duration) {
+	j := &p.job
+	j.Lock()
+	defer j.Unlock()
+	group, err := 0, error(nil)
+	if cerr := p.control(func(fd uintptr) { group, err = unix.IoctlGetInt(int(fd), unix.TIOCGPGRP) }); cerr != nil || err != nil {
+		return "", "", 0
+	}
+	pid, arg := group, ""
+	if group == j.group {
+		pid = j.pid
+	}
+	if of, err := unix.Getpgid(pid); err == nil && of == group && pid != p.leader() {
+		arg = argument(pid)
+	}
+	if arg == "" {
+		at := time.Now()
+		if wait := j.next.Sub(at); wait > 0 {
+			return "", "", wait
+		}
+		for _, m := range slices.Backward(p.members(group)) {
+			if arg = argument(m); arg != "" {
+				pid = m
+				break
+			}
+		}
+		if time.Since(at) > lookLong {
+			j.next = at.Add(lookRest)
+		}
+	}
+	j.group, j.pid = group, pid
+	return named(arg), directory(pid), 0
+}
+
+// named is the name of a program by its first argument: the last part of its path, less the
+// dash a login shell has before it and what a program writes of itself behind a colon
+func named(arg string) string {
+	arg, _, _ = strings.Cut(arg, ": ")
+	return strings.TrimPrefix(arg[strings.LastIndexByte(arg, '/')+1:], "-")
+}
