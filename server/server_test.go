@@ -102,6 +102,7 @@ type fake struct {
 	mu    sync.Mutex
 	in    []byte
 	sizes [][2]int
+	state pty.State
 	job   func() (name, dir string, again time.Duration) // where set, what the kernel says of its foreground
 }
 
@@ -110,7 +111,7 @@ type fake struct {
 func fakes(max int) (func([]string, string, int, int) (program, error), chan *fake) {
 	ch := make(chan *fake, max)
 	return func(_ []string, dir string, _, _ int) (program, error) {
-		f := &fake{dir: dir, out: make(chan []byte), ended: make(chan struct{})}
+		f := &fake{dir: dir, state: pty.State{Terminal: -1}, out: make(chan []byte), ended: make(chan struct{})}
 		select {
 		case ch <- f:
 			return f, nil
@@ -156,7 +157,7 @@ func (f *fake) Close() error {
 // No test holds a fake, nor hands one on
 func (f *fake) Hold()            {}
 func (f *fake) Release()         {}
-func (f *fake) State() pty.State { return pty.State{Terminal: -1} }
+func (f *fake) State() pty.State { return f.state }
 
 func (f *fake) Foreground() (name, dir string, again time.Duration) {
 	f.mu.Lock()

@@ -123,15 +123,16 @@ bound of history it was made with. In order:
   waits in their terminals, and one that ends is reaped by whoever goes on.
 - Each core is saved ([core.md](core.md#a-saved-core)) in a file of memory that has no name
   (`memfd_create`, on FreeBSD `shm_open2` of `SHM_ANON`) and so no reader but who is handed
-  its descriptor, and beside them a list of the sessions and the clients.
+  its descriptor, and beside them a list of the sessions, the clients and the tree.
 - The stand-in makes the whole server of what was saved, but for the descriptors, and says
   that it could, or why not.
 - A client stays where the new binary speaks its version of the messages, as the stand-in
   said when it started. Its connection is listed as the hold left it: the bytes read and not
   acted on; those still to go, a frame's rest first; a search, which begins again; and at
   each session its size, the rows, the state, the title and the end it is owed, and the
-  update it is to acknowledge. A session killed or ended crosses too while a client is to be
-  told of its end. The client is told nothing of all this, and is not drawn anew.
+  update it is to acknowledge; and what it was told of the tree. A session killed or ended
+  crosses too while a client is to be told of its end, or may fetch a selection it set. The
+  client is told nothing of all this, and is not drawn anew.
 - Where the versions differ each client is told so and takes its leave, what it had typed
   until then its program's. One whose connection the new server cannot have is told why.
 - The stand-in is sent every descriptor, and the server becomes the binary, where the file is
@@ -141,7 +142,16 @@ bound of history it was made with. In order:
   terminal read again, and whoever asked is answered.
 
 Between versions hold the words, a saved core's form, the list, of which `testdata` keeps one
-of each version, and the leader's end. What a failure leaves:
+of each version, and the leader's end. The list is of version 2:
+
+- It has the tree, whose walk (`tree.walk`) hangs on nothing else of it, what that tells of each
+  session, and beside those each one's program as it was started, its arguments and all, and
+  the directory it was started in, which nothing here reads yet.
+- Version 1, of an alterm as far as v0.25.0, had none of this. It is read, each session then in
+  a tab of its own in the group `main`, and written for an alterm whose messages are of version
+  6: that one keeps the sessions, and the tree is gone.
+
+What a failure leaves:
 
 - Up to the exec, whether the new binary ends, is silent, for 5 s as it starts and for 10 s
   and ten times what saving took as it loads, or refuses: the server, going on as it was.

@@ -421,7 +421,7 @@ func (s *server) whole() (kept wire.Tree) {
 func grown(m *wire.Tree) *tree {
 	t := &tree{}
 	for _, g := range m.Groups {
-		of := &group{ID: g.ID, Name: g.Name}
+		of := &group{ID: g.ID, Shown: g.Shown, Before: g.Before, Name: g.Name}
 		for _, id := range g.Tabs {
 			i := slices.IndexFunc(m.Tabs, func(tb wire.Tab) bool { return tb.ID == id })
 			of.Tabs = append(of.Tabs, &tab{Tab: m.Tabs[i]})
@@ -559,7 +559,7 @@ func TestASessionStartedIsToldInOrder(t *testing.T) {
 		}
 		got = append(got, fmt.Sprintf("%T", m))
 	}
-	want := &wire.Tree{N: 7, Last: 1, Order: []uint32{1}, Groups: []wire.Group{{ID: 1, Shown: 1, Name: "main", Tabs: []uint32{1}}},
+	want := &wire.Tree{N: 7, Last: 1, Order: []uint32{1},
 		Tabs:  []wire.Tab{{ID: 1, Focus: 2, Parts: []wire.Part{{ID: 1, Of: 2}, {ID: 1, Share: wire.Whole / 2}, {ID: 2, Share: wire.Whole / 2}}}},
 		Panes: []wire.Pane{{ID: 2, Program: "prog", Dir: "/usr"}}}
 	if !slices.Equal(got, []string{"*wire.Attached", "*wire.Tree", "*wire.Update"}) || !reflect.DeepEqual(told, want) {

@@ -579,8 +579,8 @@ func (ss *session) lookIn(d time.Duration) {
 	}
 }
 
-// tally has the tree tell of the session anew: the kernel is asked of its program with nothing
-// held. What that does not tell stays as it was told.
+// tally has the tree tell of the session anew, the kernel asked of its program with nothing
+// held
 func (ss *session) tally() {
 	ss.srv.gate.enter()
 	defer ss.srv.gate.leave()
@@ -593,6 +593,12 @@ func (ss *session) tally() {
 	if again > 0 && !ss.looks {
 		ss.lookIn(again)
 	}
+	ss.tells(name, dir)
+}
+
+// tells has the tree tell of the session as it is, name and dir its program's, or as they
+// were told last where they are not known; under the lock
+func (ss *session) tells(name, dir string) {
 	p := wire.Pane{ID: ss.id, Copies: ss.state.Copies, Wrote: ss.wrote, Rang: ss.rang,
 		Program: clean(name, wire.MaxName), Title: clean(string(ss.title), wire.MaxName), Dir: dir}
 	s := ss.srv
@@ -706,7 +712,7 @@ func (ss *session) end(status int) {
 func (s *server) part(ss *session) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.sessions[ss.id] == ss {
+	if delete(s.past, ss.id); s.sessions[ss.id] == ss {
 		delete(s.sessions, ss.id)
 		s.tree.close(ss.id)
 		s.changed()

@@ -80,10 +80,12 @@ func faulty(more ...[2]string) [][2]string {
 }
 
 // The binaries of the hand-over's tests, each alterm's own but for lines of its files: one
-// whose saved form is of the next version, one whose messages are, one that fails where it
-// is told to, and that with short bounds
+// whose saved form is of the next version, one whose messages are, one of before there was a
+// tree in either, one that fails where it is told to, and that with short bounds
 var variants = map[string]map[string][][2]string{
 	"alterm": nil,
+	"before": {"wire/wire.go": {{"const Version = 7\n", "const Version = 6\n"}},
+		"server/handover.go": {{"const listVersion, listLeast = 2, 1\n", "const listVersion, listLeast = 1, 1\n"}}},
 	"form":   {"core/core.go": {{"	Form      = 1\n	FormLeast = 1\n", "	Form      = 2\n	FormLeast = 2\n"}}},
 	"wire":   {"wire/wire.go": {{"const Version = 7\n", "const Version = 8\n"}}},
 	"faulty": {"server/handover.go": faulty()},
@@ -186,7 +188,7 @@ func onStage(t testing.TB, name, fault string) *stage {
 		t.Fatalf("the server %s: %v: %s", name, err, out)
 	}
 	t.Cleanup(func() { // the server ends with its last session
-		for _, id := range s.sessions("alterm", "wire") {
+		for _, id := range s.sessions("alterm", "wire", "before") {
 			s.run(id[1], "kill", id[0])
 		}
 	})
@@ -958,6 +960,25 @@ func TestWhatAClientWaitsForComesAcrossAHandOver(t *testing.T) {
 				t.Errorf("session %d ends %d, want session %d and 4", m.Session, m.Status, id)
 			}
 		}},
+		{"a selection of a session that ended", "alterm", func(t *testing.T, s *stage, a, b *client) {
+			b.attach(0, 20, 5, "sh", "-c", "read x")
+			b.send(&wire.Watch{})
+			id := a.attach(0, 20, 5, "sh", "-c", `read x; printf '\033]52;c;aGVsbG8=\a'`)
+			a.send(typed(id, "\n"))
+			b.until("a tree that tells of it", func(m wire.Message) bool {
+				tr, ok := m.(*wire.Tree)
+				return ok && slices.ContainsFunc(tr.Panes, func(p wire.Pane) bool { return p.ID == id && p.Copies == 1 })
+			})
+			s.replaced("alterm")
+			b.send(&wire.Fetch{Session: id, Kind: wire.FetchSelection, N: core.SelClipboard})
+			b.until("the selection", func(m wire.Message) bool {
+				if e, ok := m.(*wire.Error); ok {
+					t.Fatal(e.Text)
+				}
+				f, ok := m.(*wire.Fetched)
+				return ok && f.Data == "hello"
+			})
+		}},
 		{"an end alone", "hasty", func(t *testing.T, s *stage, a, b *client) {
 			id := a.attach(0, 20, 5, "sh", "-c", `echo here; while [ ! -e "$0" ]; do sleep 0.01; done; echo unseen; exit 6`, filepath.Join(s.dir, "stop"))
 			a.shows(id, "here")
@@ -984,6 +1005,170 @@ func TestWhatAClientWaitsForComesAcrossAHandOver(t *testing.T) {
 			s := onStage(t, c.binary, "")
 			c.run(t, s, dial(t, s.socket(), true), dial(t, s.socket(), true))
 		})
+	}
+}
+
+// The tree is handed on with the sessions, numbers and names, focus and fill, and what it
+// tells of each: clients that stay are told nothing of that, and of the next change alone, and
+// a tab's sizes are its last typist's still. An alterm of other messages has it too; one of
+// before there was a tree has the sessions, each in a tab of its own once this one is back.
+func TestTheTreeIsHandedOn(t *testing.T) {
+	t.Parallel()
+	s := onStage(t, "alterm", "")
+	a, b := dial(t, s.socket(), true), dial(t, s.socket(), true)
+	for _, c := range []*client{a, b} {
+		c.send(&wire.Watch{})
+	}
+	at := func(c *client, n uint32, p wire.Place) uint32 {
+		c.send(&wire.Attach{Cols: 40, Rows: 5, N: n, Dir: "/usr", Argv: []string{"sh", "-c", "echo here; read x; echo again; read x"}, Place: p})
+		id := c.until("an Attached", func(m wire.Message) bool { _, ok := m.(*wire.Attached); return ok }).(*wire.Attached).Session
+		c.shows(id, "here")
+		return id
+	}
+	at(a, 1, wire.Place{Name: "a"})
+	at(a, 2, wire.Place{Side: wire.SideRight, To: 1})
+	at(a, 3, wire.Place{Side: wire.SideAbove, To: 2})
+	at(b, 1, wire.Place{Name: "b"})
+	at(a, 4, wire.Place{Name: "a"})
+	a.send(&wire.Change{Do: wire.TabName, ID: 1, N: 5, Place: wire.Place{Name: "tab"}})
+	a.send(&wire.Change{Do: wire.SplitShare, ID: 1, N: 6, Shares: []uint16{1 << 14, 3 << 14}})
+	a.send(&wire.Change{Do: wire.PaneFill, ID: 2, N: 7, Place: wire.Place{At: 1}})
+	b.attach(1, 30, 6)
+	b.attach(2, 29, 6)
+	b.send(&wire.Input{Session: 1, Event: terminal.Event{Type: terminal.EventPaste, Text: "x\n"}})
+	b.shows(1, "again")
+	held := func(c *client) string {
+		for c.next(300*time.Millisecond) != nil {
+		}
+		return fmt.Sprintf("%v; %d last\n%+v", grown(&c.tree), c.tree.Last, c.tree.Panes)
+	}
+	const tabs = "a: 1'=(16:1|48:(3/<<2>>)) 3*=<5>; b: 2*=<4>; 1 last\n"
+	want := held(a)
+	if !strings.HasPrefix(want, tabs) || strings.Count(want, "Program:sh Title: Dir:/usr") != 5 || held(b) != want {
+		t.Fatalf("one client holds\n%s\nand the other\n%s", want, held(b))
+	}
+	for hop, name := range []string{"x", "tab"} {
+		s.replaced("alterm")
+		if m, n := a.next(300*time.Millisecond), b.next(300*time.Millisecond); m != nil || n != nil {
+			t.Errorf("hand-over %d: a client is sent %#v, and another %#v", hop, m, n)
+		}
+		b.send(&wire.Change{Do: wire.TabName, ID: 1, N: uint32(8 + hop), Place: wire.Place{Name: name}})
+		for i, c := range []*client{a, b} {
+			m, ok := c.next(10 * time.Second).(*wire.Tree)
+			if !ok || len(m.Tabs) != 1 || m.Tabs[0].Name != name || len(m.Groups)+len(m.Panes) > 0 || m.N != []uint32{7, uint32(8 + hop)}[i] {
+				t.Errorf("hand-over %d: client %d is told of a change by %+v", hop, i, m)
+			}
+		}
+	}
+	a.send(&wire.Resize{Session: 2, Cols: 50, Rows: 9})
+	a.list()
+	b.send(&wire.Detach{Session: 2})
+	b.attach(2, 28, 6)
+	if l := b.list(); l[0].Cols != 30 || l[1].Cols != 28 {
+		t.Errorf("the sessions are %+v, where the other client typed last", l)
+	}
+	for _, name := range []string{"wire", "alterm"} {
+		s.replaced(name) // which lets go of the clients
+	}
+	c := dial(t, s.socket(), true)
+	c.send(&wire.Watch{})
+	c.until("the tree", func(m wire.Message) bool { _, ok := m.(*wire.Tree); return ok })
+	if held(c) != want {
+		t.Errorf("handed to another version and back the tree is\n%s\nand was\n%s", held(c), want)
+	}
+	if id := at(c, 1, wire.Place{Side: wire.SideLeft, To: 4}); id != 6 || !strings.Contains(held(c), "b: 2*=(<6>|4)") {
+		t.Errorf("session %d comes next, in\n%s", id, held(c))
+	}
+	s.replaced("before")
+	if got := s.sessions("before"); len(got) != 6 {
+		t.Errorf("an alterm that has no tree has the sessions %v", got)
+	}
+	s.replaced("alterm")
+	d := dial(t, s.socket(), true)
+	d.send(&wire.Watch{})
+	d.until("what is told of all", func(wire.Message) bool {
+		return strings.Count(held(d), "Program:sh Title: Dir:/usr") == 6
+	})
+	if got := held(d); !strings.HasPrefix(got, "main: 1=<1> 2=<2> 3=<3> 4=<4> 5'=<5> 6*=<6>; 0 last\n") {
+		t.Errorf("handed on by one that has no tree the sessions are\n%s", got)
+	}
+}
+
+// What no message tells of a session is handed on too: its program as it was started, and
+// where; and of a client what it is owed of the tree, and the tabs that take its sizes. A list
+// whose panes are not its sessions is refused.
+func TestASessionIsHandedOnAsItWasStarted(t *testing.T) {
+	start, programs := fakes(2)
+	s := newServer(config.Config{History: 10}, nil, nil)
+	s.start = start
+	for _, a := range []*wire.Attach{{Cols: 9, Rows: 3, Dir: "/usr", Argv: []string{"/bin/vim", "a b", ""}}, {Cols: 9, Rows: 3}} {
+		ss, err := s.open(a)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f := <-programs
+		f.state = pty.State{Terminal: 9, Pid: 9}
+		ss.wrote = true // since it was looked at
+	}
+	k, err := newChest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer k.Close()
+	l := &list{Version: listVersion, Clients: []joined{{Watches: true, Told: 1, Did: 5, Said: 4, Group: 1, Typed: []uint32{2}}, {Whole: true}}}
+	if err := s.save(l, k); err != nil {
+		t.Fatal(err)
+	}
+	read := func() *list {
+		l, err := parseList(l.bytes())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return l
+	}
+	from := read()
+	made, err := rebuild(config.Default(), from, k)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, other := from.Clients[0].c, from.Clients[1].c
+	kind, payload, _, _ := wire.Next(c.tree(nil))
+	m, _ := wire.Parse(kind, payload)
+	if told, ok := m.(*wire.Tree); !ok || !c.moved.Load() || told.N != 5 || len(told.Tabs) != 1 || len(told.Panes) != 2 || c.group != 1 || made.tree.Groups[0].Tabs[1].typist != c ||
+		made.tree.Groups[0].Tabs[0].typist != nil || !other.whole || other.moved.Load() {
+		t.Errorf("a client is told %+v, and shows group %d of %v", m, c.group, &made.tree)
+	}
+	home, _ := os.UserHomeDir()
+	shell := os.Getenv("SHELL")
+	if shell == "" {
+		shell = "/bin/sh"
+	}
+	one, two := made.sessions[1], made.sessions[2]
+	if !slices.Equal(one.argv, []string{"/bin/vim", "a b", ""}) || one.dir != "/usr" || !slices.Equal(two.argv, []string{shell}) || two.dir != home {
+		t.Errorf("handed on they are %q in %q, and %q in %q", one.argv, one.dir, two.argv, two.dir)
+	}
+	if one.pane != (wire.Pane{ID: 1, Wrote: true, Program: "vim", Dir: "/usr"}) || !one.wrote || made.tree.String() != s.tree.String() || made.tree.Rev != s.tree.Rev {
+		t.Errorf("the tree has them as %+v in %v", one.pane, &made.tree)
+	}
+	l.Sessions[1].Program = pty.State{Terminal: -1, Ended: true}
+	l.Tree.Groups[0].Tabs = l.Tree.Groups[0].Tabs[:1]
+	l.Tree.Groups[0].Shown, l.Tree.Groups[0].Before = 1, 0
+	if made, err = rebuild(config.Default(), read(), k); err != nil || made.past[2] == nil {
+		t.Fatalf("with one ended there are the sessions %v and %v, %v", made.sessions, made.past, err)
+	}
+	if made.part(made.past[2]); len(made.past) > 0 {
+		t.Error("one that ended and set no selection is kept")
+	}
+	for what, does := range map[string]func(l *list){
+		"a pane of no session": func(l *list) { l.Tree.Groups[0].Tabs[0].Parts[0].ID, l.Tree.Groups[0].Tabs[0].Focus = 7, 7 },
+		"a session of no pane": func(l *list) { l.Tree.Groups = nil },
+		"a focus on none":      func(l *list) { l.Tree.Groups[0].Tabs[0].Focus = 2 },
+	} {
+		l := read()
+		does(l)
+		if _, err := rebuild(config.Default(), l, k); err == nil {
+			t.Errorf("a list with %s is taken", what)
+		}
 	}
 }
 
@@ -1131,6 +1316,9 @@ func TestAChestHoldsWhatManyPutThere(t *testing.T) {
 // every sets each field below v to a value of its own
 func every(v reflect.Value, n *int) {
 	switch *n++; {
+	case v.Kind() == reflect.Pointer:
+		v.Set(reflect.New(v.Type().Elem()))
+		every(v.Elem(), n)
 	case v.Kind() == reflect.Struct:
 		for f, field := range v.Fields() {
 			if f.IsExported() {

@@ -205,7 +205,7 @@ func (t *tree) moveTab(g *group, i int, m *wire.Change) ([]uint32, error) {
 		return nil, nil
 	}
 	t.unlist(g, i)
-	to.Tabs = put(to.Tabs, tb, m.At)
+	to.Tabs, to.Rev = put(to.Tabs, tb, m.At), t.Rev
 	t.show(to, tb)
 	return nil, nil
 }
@@ -404,7 +404,7 @@ func (t *tree) home(p wire.Place) (*group, error) {
 func (t *tree) open(to *group, id uint32, at int) {
 	t.Tab++
 	tb := &tab{Tab: wire.Tab{ID: t.Tab, Focus: id, Parts: []wire.Part{{ID: id}}}, Rev: t.Rev}
-	to.Tabs = put(to.Tabs, tb, at)
+	to.Tabs, to.Rev = put(to.Tabs, tb, at), t.Rev
 	t.show(to, tb)
 }
 
@@ -425,9 +425,8 @@ func (t *tree) focus(tb *tab, id uint32) {
 
 func (t *tree) show(g *group, tb *tab) {
 	if g.Shown != tb.ID {
-		g.Shown, g.Before = tb.ID, g.Shown
+		g.Shown, g.Before, g.Rev = tb.ID, g.Shown, t.Rev
 	}
-	g.Rev = t.Rev
 }
 
 // unlist takes the tab at i out of g, which ends with its last. Where that was the one

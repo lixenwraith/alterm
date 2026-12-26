@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
@@ -174,8 +175,18 @@ func (s *server) cut(short bool) {
 }
 
 // listVersion is the version of list, which another version of the server reads, and
-// listLeast the oldest this one does
-const listVersion, listLeast = 1, 1
+// listLeast the oldest this one does. Version 1 had no tree, nor what a session and a client
+// have for it.
+const listVersion, listLeast = 2, 1
+
+// listFor is the version of list an alterm reads that speaks a version of the messages: up to
+// 6 those had no tree, and so has the list
+func listFor(messages string) int {
+	if n, err := strconv.Atoi(messages); err == nil && n <= 6 {
+		return 1
+	}
+	return listVersion
+}
 
 // list is what a server hands on beside its cores: every descriptor by its number in the
 // server that wrote it, -1 for none
@@ -191,28 +202,39 @@ type list struct {
 	Rest     []int // programs hung up that go on yet, to be reaped
 	Sessions []listed
 	Clients  []joined
+	Tree     tree
 }
 
 // listed is a session of a list: one the server has, or, its terminal closed, one killed or
-// ended whose clients are still to be told of its end
+// ended whose clients are still to be told of its end, or may fetch a selection it set
 type listed struct {
 	ID      uint32
 	Program pty.State
-	Input   []byte   // what the program has not taken yet
-	Core    []int64  // where each part of its core lies in the chest
+	Input   []byte    // what the program has not taken yet
+	Core    []int64   // where each part of its core lies in the chest
+	Argv    []string  // the program as it was started,
+	Dir     string    // and where
+	Pane    wire.Pane // what the tree told of it, and the last change that it was part of
+	Rev     uint64
 	ss      *session // in the server that saved it, or was made of the list
 }
 
 // joined is a client of a list that stays, its connection as it was left: what it sent
 // that was not acted on yet, what is still to go to it, a frame's rest first, and the
-// search it asked for, of no text where it did not, which begins again
+// search it asked for, of no text where it did not, which begins again; and what it was
+// told of the tree, as conn has it, with the tabs whose sessions take its sizes
 type joined struct {
-	Socket     int
-	Hello      bool
-	Read, Kept []byte
-	Search     wire.Search
-	Views      []seen
-	c          *conn // in the server made of the list
+	Socket         int
+	Hello          bool
+	Read, Kept     []byte
+	Search         wire.Search
+	Views          []seen
+	Watches, Whole bool
+	Told           uint64
+	Did, Said      uint32
+	Group          uint32
+	Typed          []uint32
+	c              *conn // in the server made of the list
 }
 
 // seen is a client's place in a session, as view has it, or, Over, the end alone it is
@@ -241,7 +263,7 @@ type pack struct {
 	bad  bool // what is read ends early, or holds a number its field does not
 }
 
-func num[T ~int | ~int32 | ~int64 | ~uint8 | ~uint32 | ~uint64](p *pack, fields ...*T) {
+func num[T ~int | ~int32 | ~int64 | ~uint8 | ~uint16 | ~uint32 | ~uint64](p *pack, fields ...*T) {
 	for _, f := range fields {
 		if !p.read {
 			p.b = binary.LittleEndian.AppendUint64(p.b, uint64(*f))
@@ -273,6 +295,14 @@ func (p *pack) bytes(f *[]byte) {
 	}
 }
 
+func (p *pack) text(fields ...*string) {
+	for _, f := range fields {
+		b := []byte(*f)
+		p.bytes(&b)
+		*f = string(b)
+	}
+}
+
 func several[T any](p *pack, fields *[]T, walk func(*T)) {
 	n := len(*fields)
 	if num(p, &n); p.read {
@@ -298,19 +328,25 @@ func (l *list) walk(p *pack) {
 		p.flag(&is.Program.Ended, &is.Program.Foreign)
 		p.bytes(&is.Input)
 		several(p, &is.Core, func(at *int64) { num(p, at) })
+		if l.Version > 1 {
+			several(p, &is.Argv, func(arg *string) { p.text(arg) })
+			p.text(&is.Dir, &is.Pane.Program, &is.Pane.Title, &is.Pane.Dir)
+			num(p, &is.Pane.ID, &is.Pane.Copies)
+			p.flag(&is.Pane.Wrote, &is.Pane.Rang)
+			num(p, &is.Rev)
+		}
 	})
 	several(p, &l.Clients, func(j *joined) {
 		num(p, &j.Socket)
 		p.flag(&j.Hello)
 		p.bytes(&j.Read)
 		p.bytes(&j.Kept)
-		q, text := &j.Search, []byte(j.Search.Text)
+		q := &j.Search
 		num(p, &q.Session, &q.N)
 		p.flag(&q.Back)
 		num(p, &q.Lines)
 		num(p, &q.From.Row, &q.From.X)
-		p.bytes(&text)
-		q.Text = string(text)
+		p.text(&q.Text)
 		several(p, &j.Views, func(v *seen) {
 			num(p, &v.Session, &v.Seq, &v.Titles)
 			num(p, &v.Status, &v.Cols, &v.Rows, &v.Scrolled, &v.Asks)
@@ -323,6 +359,45 @@ func (l *list) walk(p *pack) {
 			num(p, &st.Lines)
 			num(p, &st.Titles, &st.Bells, &st.Colors, &st.Copies, &st.Clusters)
 			num(p, &st.Keys, &st.Cursor)
+		})
+		if l.Version > 1 {
+			p.flag(&j.Watches, &j.Whole)
+			num(p, &j.Told)
+			num(p, &j.Did, &j.Said, &j.Group)
+			several(p, &j.Typed, func(tab *uint32) { num(p, tab) })
+		}
+	})
+	if l.Version > 1 {
+		l.Tree.walk(p)
+	}
+}
+
+// walk writes or reads all of t, which hangs on nothing else of a list
+func (t *tree) walk(p *pack) {
+	num(p, &t.Rev, &t.Order)
+	num(p, &t.Last, &t.Group, &t.Tab, &t.Split)
+	several(p, &t.Groups, func(at **group) {
+		if p.read {
+			*at = &group{}
+		}
+		g := *at
+		num(p, &g.ID, &g.Shown, &g.Before)
+		p.text(&g.Name)
+		num(p, &g.Rev)
+		several(p, &g.Tabs, func(at **tab) {
+			if p.read {
+				*at = &tab{}
+			}
+			tb := *at
+			num(p, &tb.ID, &tb.Focus)
+			p.flag(&tb.Fill)
+			p.text(&tb.Name)
+			num(p, &tb.Rev)
+			several(p, &tb.Parts, func(part *wire.Part) {
+				num(p, &part.ID)
+				num(p, &part.Share, &part.Of)
+				p.flag(&part.Down)
+			})
 		})
 	})
 }
@@ -654,7 +729,7 @@ func (s *server) become(asker *conn, path string) error {
 	s.gate.leave() // the asker's goroutine is this one
 	defer s.gate.enter()
 	defer s.release()
-	l := &list{Version: listVersion, Held: clock(), Pid: st.pid}
+	l := &list{Version: listFor(st.wire), Held: clock(), Pid: st.pid}
 	if !s.hold() {
 		return errors.New("the server is in the middle of what does not end")
 	}
@@ -724,8 +799,10 @@ func (s *server) exec(path string, l *list, chest int) error {
 func (s *server) save(l *list, k *chest) error {
 	var all []*session
 	s.mu.Lock()
-	for _, ss := range s.sessions {
-		all = append(all, ss)
+	for _, some := range [...]map[uint32]*session{s.sessions, s.past} {
+		for _, ss := range some {
+			all = append(all, ss)
+		}
 	}
 	for c := range s.conns {
 		for _, v := range c.views {
@@ -739,10 +816,14 @@ func (s *server) save(l *list, k *chest) error {
 	slices.SortFunc(all, func(a, b *session) int { return int(a.id) - int(b.id) })
 	l.Rest = pty.Running()
 	for _, ss := range all {
+		ss.mu.Lock()
+		ss.tells("", "") // what it did since it was looked at last
+		ss.mu.Unlock()
 		st := ss.prog.State()
-		l.Sessions = append(l.Sessions, listed{ID: ss.id, Program: st, ss: ss})
+		l.Sessions = append(l.Sessions, listed{ID: ss.id, Program: st, Argv: ss.argv, Dir: ss.dir, Pane: ss.pane, Rev: ss.rev, ss: ss})
 		l.Rest = slices.DeleteFunc(l.Rest, func(pid int) bool { return pid == st.Pid && !st.Ended })
 	}
+	l.Tree = s.tree
 	err := l.each(func(is *listed) (err error) {
 		is.ss.mu.Lock()
 		defer is.ss.mu.Unlock()
@@ -761,7 +842,14 @@ func (s *server) staying(asker *conn) (all []joined) {
 		if c == asker {
 			continue
 		}
-		j := joined{Socket: descriptor(c.nc), Hello: c.hello, Read: c.buf[c.at:], Kept: c.kept}
+		j := joined{Socket: descriptor(c.nc), Hello: c.hello, Read: c.buf[c.at:], Kept: c.kept,
+			Watches: c.watches, Whole: c.whole, Told: c.told, Did: c.did, Said: c.said, Group: c.group}
+		s.tree.tab(func(tb *tab) bool {
+			if tb.typist == c {
+				j.Typed = append(j.Typed, tb.ID)
+			}
+			return false
+		})
 		if q := c.asked.Load(); q != nil {
 			j.Search = *q
 		}
@@ -940,22 +1028,45 @@ func rebuild(cfg config.Config, l *list, k *chest) (*server, error) {
 			return err
 		}
 		is.ss = s.newSession(nil, c)
-		is.ss.id, is.ss.in = is.ID, is.Input
+		is.ss.id, is.ss.in, is.ss.argv, is.ss.dir = is.ID, is.Input, is.Argv, is.Dir
+		is.ss.pane, is.ss.rev, is.ss.wrote, is.ss.rang = is.Pane, is.Rev, is.Pane.Wrote, is.Pane.Rang
 		return nil
 	}); err != nil {
 		return nil, err
 	}
+	s.tree = l.Tree
 	byID := map[uint32]*session{}
 	for _, is := range l.Sessions {
-		if byID[is.ID] = is.ss; is.Program.Terminal >= 0 {
-			s.sessions[is.ID] = is.ss
-			s.tree.plant(is.ID, wire.Place{})
+		switch byID[is.ID] = is.ss; {
+		case is.Program.Terminal >= 0:
+			if s.sessions[is.ID] = is.ss; l.Version == 1 { // which had no tree
+				s.tree.plant(is.ID, wire.Place{})
+				is.ss.pane.ID, is.ss.rev = is.ID, s.tree.Rev
+			}
+		case is.Program.Ended:
+			s.past[is.ID] = is.ss
 		}
+	}
+	var panes []uint32
+	s.tree.tab(func(tb *tab) bool {
+		panes = append(panes, tb.panes()...)
+		return false
+	})
+	if _, err := wire.Parse(wire.TypeTree, wire.Append(nil, s.tree.since(0))[5:]); err != nil || !slices.Equal(slices.Sorted(slices.Values(panes)), slices.Sorted(maps.Keys(s.sessions))) {
+		return nil, errors.New("the panes of the list are not its sessions")
 	}
 	for i := range l.Clients {
 		j := &l.Clients[i]
 		c := s.newConn(nil)
 		j.c, c.hello, c.buf, c.kept = c, j.Hello, j.Read, j.Kept
+		c.watches, c.whole, c.told, c.did, c.said, c.group = j.Watches, j.Whole, j.Told, j.Did, j.Said, j.Group
+		c.moved.Store(c.watches)
+		s.tree.tab(func(tb *tab) bool {
+			if slices.Contains(j.Typed, tb.ID) {
+				tb.typist = c
+			}
+			return false
+		})
 		if j.Search.Text != "" {
 			c.asked.Store(&j.Search)
 		}
@@ -1024,6 +1135,11 @@ func (s *server) goOn(path string, l *list, what string) error {
 		said = what + ": 1 session kept"
 	}
 	held := time.Duration(clock() - l.Held).Round(time.Millisecond)
+	for _, is := range l.Sessions { // as one was to be, or its server knew of none
+		is.ss.mu.Lock()
+		is.ss.lookIn(lookSoon)
+		is.ss.mu.Unlock()
+	}
 	s.mu.Lock() // what runs from here on may end at once
 	for _, is := range l.Sessions {
 		is.ss.run()
