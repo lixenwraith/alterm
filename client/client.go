@@ -17,6 +17,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 	"unicode/utf8"
 	"unsafe"
@@ -377,12 +378,14 @@ func (c *client) run(r *reader) error {
 	defer c.term.PostEvent(terminal.Event{Type: terminal.EventClosed}) // for the poll, if Fini leaves it waiting
 	defer close(quit)
 	defer c.endPrograms(msgs, handled)
-	// Terminal ends the client by SIGTERM and SIGHUP alone; dead by an interrupt from
-	// elsewhere it would leave its terminal to the guard, and raw where it has none
+	// Terminal ends the client by SIGTERM and SIGHUP alone, and a window by none; dead by a
+	// signal it would leave its terminal to the guard, raw where it has none, and its programs
 	interrupt := make(chan os.Signal, 1)
-	if !signal.Ignored(os.Interrupt) {
-		signal.Notify(interrupt, os.Interrupt)
-		defer signal.Stop(interrupt)
+	defer signal.Stop(interrupt)
+	for _, sig := range []os.Signal{os.Interrupt, syscall.SIGTERM, syscall.SIGHUP} {
+		if (sig == os.Interrupt || c.desktop != nil) && !signal.Ignored(sig) {
+			signal.Notify(interrupt, sig)
+		}
 	}
 	if err := c.write(); err != nil {
 		return err

@@ -372,8 +372,9 @@ func TestALateHangUpTakesNoWords(t *testing.T) {
 }
 
 // programs is settings of the test's own whose keys behind the prefix run a program each: e one
-// that ends at a key, n one that never does, x no file, and b one in the background that prints
-// without end; and the pid each of the second and the last had, once it is there
+// that ends at a key, n one that never does, as f9 does alone, x no file, and b one in the
+// background that prints without end; and the pid each of the second and the last had, once it is
+// there
 func programs(t *testing.T) (cfg config.Config, pid func(n int) int) {
 	t.Helper()
 	pids := filepath.Join(t.TempDir(), "pids")
@@ -388,6 +389,8 @@ never = "n"
 none = "x"
 floods = "b"
 next = "o"
+[chords]
+never = "f9"
 `, pids))
 	return cfg, func(n int) int {
 		t.Helper()

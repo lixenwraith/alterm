@@ -304,8 +304,8 @@ reports it. Alacritty reports none, so there:
 One file, `alterm/alterm.toml` in the user's configuration directory
 (`~/.config` on Linux and FreeBSD, `%AppData%` on Windows); `-config` reads
 another, named from the directory alterm is started in. A key it does not set keeps its
-default, and a key alterm has no setting for is refused by name. Every key, at its
-default:
+default, and one alterm has no setting for, or a value it cannot use, is refused by name
+and by its line. Every key, at its default:
 
 ```toml
 frontend = "auto"    # auto, window or nested
@@ -569,7 +569,7 @@ shot = "alt_s"
 - `place = "tab"`, which it is where nothing is said, shows it in a tab of its own. As the program
   ends the tab goes, and the one its key was pressed over comes back. The program goes with its
   tab as well: by `kill`, by `detach`, which leaves any other session running, and as alterm ends.
-  Only an alterm killed outright leaves it, a session like any other.
+  Only an alterm killed outright, or by a crash, leaves it, a session like any other.
 - It has one tab at most: its key shows that where it is there, and does nothing over it.
 - `place = "background"` runs it with no terminal, as a link's opener is run, and what it prints
   goes nowhere. Each press runs it once more, though the last run goes on, and none ends with

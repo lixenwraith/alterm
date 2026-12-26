@@ -144,8 +144,8 @@ lays out its frames and `config` reads its settings.
 - One in a tab is a session the client asks of the server as it does a shell's, by an `Attach` with
   the program for its command, and the server knows no more of it: `alterm ls` lists it while it
   runs. That it goes with its tab is the client's doing (`session.program`): it sends a `Kill` where
-  it would a `Detach`, and one for each such tab as it ends, whatever ends it. One whose `Attach` is
-  not answered yet has no number to be killed by, so the client waits for the answer, 5 s at most.
+  it would a `Detach`, and one for each such tab as it ends in order. One whose `Attach` is not
+  answered yet has no number to be killed by, so the client waits for the answer, 5 s at most.
 - Its tab knows the session its key was pressed over last (`session.over`), which is shown again as
   the tab goes. As that one goes first, what it was opened over itself takes its place.
 - A key held down comes as press after press, but where the program shown asks for releases. So a
@@ -182,7 +182,9 @@ lays out its frames and `config` reads its settings.
   middle of a close changes nothing of it. (With a libX11 before 1.7 Xlib ends the process
   in both.) Each ends the client alone: the server is a process of its own, and its
   sessions are there for the next client, nested or in a window on another display.
-- The client puts its terminal back as it ends, on SIGTERM, SIGHUP and SIGINT too. What
+- SIGTERM, SIGHUP and SIGINT end the client in order, in a window too, whose terminal takes none
+  of them: the programs that keys run in tabs go with it.
+- The client puts its terminal back as it ends, by those three as well. What
   ends it outright, SIGKILL, SIGQUIT or a crash, leaves that to its guard, a second process
   that terminal's `Guard` starts (its doc/guard.md has what it does): alterm's own binary
   run again as `terminal-guard`, asked for as the terminal is opened to nest in, in each
