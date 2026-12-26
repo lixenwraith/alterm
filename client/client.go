@@ -109,6 +109,8 @@ type session struct {
 	since   time.Time // when it went
 	sought  sought    // what its view scrolled back showed, to be found again
 	told    [2]int    // the size this client told it last
+	tab     view.Tab  // its tab, as tells has it
+	tells   tells
 
 	// The selections its program sets: the State's Copies as they were last asked
 	// for, those not answered yet, and the count each was put at as it was taken
@@ -149,6 +151,7 @@ type client struct {
 	joins    [][2]int   // the size told by each Attach not answered yet
 	view     view.View
 	frame    view.Frame
+	strip    strip
 	owed     bool        // something shown changed since the last frame
 	retry    *time.Timer // a frame tried again, while the terminal would hold it
 
@@ -236,6 +239,7 @@ func newClient(term terminal.Terminal, w io.Writer, cfg config.Config) *client {
 	c.windows = runtime.GOOS == "windows"
 	c.pointing = c.desktop != nil || cfg.Pointer == config.PointerAlterm
 	c.view.Resize(term.Size())
+	c.strip = newStrip(&c.cfg, &c.view)
 	c.view.Name = func(n rune, runes string) { term.SetCluster(n, runes) }
 	if c.desktop != nil { // nested, the terminal has colors of its own
 		c.view.Own = view.Own(cfg.Colors.Foreground, cfg.Colors.Background, cfg.Colors.Palette[:])
@@ -358,11 +362,12 @@ func (c *client) draw() {
 		again = len(c.queue) > 0 && c.catchUp()
 	}
 	f := &c.frame
-	f.Tabs, f.Current, f.Screen, f.Prefix, f.Message, f.List = f.Tabs[:0], c.current, nil, "", c.message, nil
+	f.Tabs, f.Current, f.Screen, f.Prefix, f.Message, f.List = c.tabs(), c.current, nil, "", c.message, nil
 	f.Selected, f.Mode, f.Bare = nil, nil, c.bare(len(c.sessions))
-	for _, s := range c.sessions {
-		f.Tabs = append(f.Tabs, view.Tab{ID: s.id, Title: s.title, Bell: s.bell, Copied: s.id == c.setBy[0] || s.id == c.setBy[1]})
+	if c.leading != c.strip.leading {
+		c.strip.lay(c.leading)
 	}
+	f.Left, f.Right = c.strip.shows[0], c.strip.shows[1]
 	if s != nil {
 		f.Screen = &s.screen
 		if c.sel != nil && c.sel.some {
@@ -375,7 +380,7 @@ func (c *client) draw() {
 			f.Mode = c.mode.shown(c, s)
 		}
 	}
-	if c.leading {
+	if c.leading && !c.strip.marked {
 		f.Prefix = c.prefix
 	}
 	if c.list != nil {
@@ -454,7 +459,7 @@ func (c *client) find(id uint32) int {
 
 // bare reports whether the strip has no row of its own over so many tabs: the settings give it
 // one for two or more alone
-func (c *client) bare(tabs int) bool { return c.cfg.Strip == config.StripTabs && tabs < 2 }
+func (c *client) bare(tabs int) bool { return c.cfg.Strip.Row == config.RowTabs && tabs < 2 }
 
 // area is a session's screen in the frame with so many tabs: all of it but a row of the strip's
 func (c *client) area(tabs int) (cols, rows int) {

@@ -138,7 +138,8 @@ alterm replace         put this alterm in the running server's place, its sessio
 Each session shown is a tab on the strip at the foot: its number and the title
 its program set, the one shown lit, `!` where a bell rang in another, and `+` where
 its program, and not you, made the last copy to the clipboard or the primary
-selection. The window, or the terminal alterm is nested in, takes the shown one's
+selection. The settings' [`[strip]`](#the-strip) has other texts and colors stand there.
+The window, or the terminal alterm is nested in, takes the shown one's
 title and its cursor's shape and rings with its bell, five times a second at most;
 a terminal has its own title and shape back as the client ends. A visual bell,
 terminfo's `flash`, reverses the screen of the session shown. A client ends as
@@ -171,13 +172,14 @@ sessions again. A server of before v0.21.0 hands nothing on. A client that finds
 server speaks an older version than its own says so and does no more, as the clients of
 that one would end with it.
 
-The prefix's name shows at the strip's end while it waits for a command's key.
+The prefix's name shows at the strip's end while it waits for a command's key, or a piece
+of the settings' does (`when`).
 Scrolled back, the strip shows the lines back of those held, the view holds its
 place as lines arrive and as the window or its text changes size, the keys that
 scroll need no prefix, and any key the program reads takes the view back to the
 live screen on its way to it.
 
-With `strip = "tabs"` the strip has its row only while there are two tabs or more. Over one
+With `row = "tabs"` in `[strip]` the strip has its row only while there are two tabs or more. Over one
 the screen has every row, and the strip comes over the last for as long as it has something
 to say: the prefix pressed, a message, a text typed, where a view scrolled back or the mode's
 cursor stands, a link's URI. A program is told its new size as a second tab comes and as it
@@ -301,7 +303,6 @@ default:
 ```toml
 frontend = "auto"    # auto, window or nested
 maximized = false    # whether the window opens filling its screen
-strip = "always"     # the row of the strip of tabs: always, or tabs, while there are two or more
 text_size = 24       # the pixels a line is tall as the window opens, from 12 to 96
 fallback_fonts = []  # font files for what Hack and DejaVu lack, in the window
 pointer = "terminal" # nested, the pointer's taker: the terminal, or alterm
@@ -401,6 +402,19 @@ search_forth = "/"
 search_next = ["n", "f3"]
 search_prev = ["N", "shift_f3"]
 
+[strip]              # the strip of tabs, and pieces of text beside them
+row = "always"       # its row: always, or tabs, while there are two or more
+align = "left"       # the tabs: left, behind what is there, or center
+style = ""           # its colors: "bold #rrggbb on #rrggbb" or any part of that; empty, the
+                     # window's or the terminal's own, swapped
+left = []            # the pieces at its left, each { text = "a text" }, a style and when beside it
+tab = { text = " {number}{ title}{marks} " } # a tab's piece
+shown = {}           # the shown one's: with no text tab's; with no style the window's or the
+                     # terminal's own colors, bold
+bell = { style = "" } # over a tab's, where a bell rang
+unseen = { style = "" } # over a tab's with output unseen, once the server tells of that
+right = []           # the pieces at its right
+
 [links]              # a program's links, opened by a click
 modifier = "ctrl"    # the key held with the click: ctrl, alt or shift
 schemes = ["http", "https"] # the links opened; empty, none
@@ -463,7 +477,8 @@ A font that does not open is left out, and a number its file has no face for nev
 the first: the strip names it and says why, of the first such font alone and until a key.
 
 `[colors]` are the window's own: those of text whose program names no color, or one of the
-palette's first sixteen by its number, and of the strip, a list and a selection. A color a
+palette's first sixteen by its number, and of a list, a selection and, where `[strip]` names
+none, the strip. A color a
 program sets lies over them in its own session, and gives way to them once it is reset
 (OSC 104, 110 and 111). A program that asks for one it did not set is told xterm's, and not
 these. The window is all `background` until its first frame, and past its whole cells after
@@ -484,6 +499,49 @@ A key pressed alone, a chord or any binding with no prefix, must not be a
 character a program would read as text, and is the client's alone: `shift_page_up`
 scrolls and leaves `page_up` to the program. Over the list and in the mode that selects
 by keys any key may be bound, and over a search's text none that types.
+
+### The strip
+
+What stands on the strip is pieces, `left`'s from its first cell on, `right`'s up to its last,
+side by side with nothing between, and the tabs between them, each `tab`'s piece and the one
+shown `shown`'s. A piece is a table:
+
+- `text`, which may hold names in braces: `{host}`, the machine's name up to its first dot,
+  `{prefix}`, the key that leads a command, and `{group}`, the tabs' group, which there is none
+  of yet. In `tab` and `shown` they are `{number}`, `{title}`, the title its program set, 24
+  cells of it at most, `{name}`, its program's name, for which the title stands until the
+  server tells it, and `{marks}`, the `!` and `+` above.
+- `style`, `"bold #rrggbb on #rrggbb"`, the text's color and then its ground's, or any part of
+  that alone. A color it leaves out is the strip's own, and one that the strip's `style` leaves
+  out the window's or the terminal's.
+- `when = "prefix"`: the piece shows while the prefix waits for a command's key, and is blank
+  cells of its width otherwise, so that nothing beside it moves. With no such piece the
+  prefix's name shows then, before what is at the right.
+
+A blank or a sign beside a name in its braces shows only as the name has something to show:
+`{ title}` leaves no blank where a tab has no title, and `{ marks}` parts them from the text
+before. A brace that is text is typed twice.
+
+```toml
+[strip]
+align = "center"
+style = "on #262626"
+left = [
+  { text = " {host} ", style = "bold #87d787" },
+  { text = " PREFIX ", style = "#000000 on #87d787", when = "prefix" },
+]
+tab = { text = " {number}{:name}{ marks} ", style = "#87d7d7" }
+shown = { text = "[{number}{:name}]", style = "#000000 on #87d787" }
+bell = { style = "bold #ff8787" }
+```
+
+- `center` is the middle of the whole strip, from which the tabs move only where what is at a
+  side needs their cells.
+- As it narrows, the tabs but the one shown lose their title and name, then what is at the right
+  gives way from its first cell on, then tabs do, and what is at the left last.
+- A message or a text typed takes the tabs' place, and what it needs of the right's. Where the
+  view stands, scrolled back or in the mode, is said before what is at the right, in the shown
+  tab's style.
 
 ## Building
 

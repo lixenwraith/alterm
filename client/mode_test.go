@@ -147,7 +147,7 @@ func TestTheCursorGoesWhereEachKeyTakesIt(t *testing.T) {
 		for seed := range uint64(150) {
 			r := rand.New(rand.NewPCG(seed, 3))
 			cfg, cols, h := eitherStrip(seed), 3+r.IntN(20), 1+r.IntN(9) // of which the mode shows h rows
-			high := h + int(cfg.Strip)
+			high := h + int(cfg.Strip.Row)
 			k := lettered(r, cols, high)
 			d := drive(t, cfg, k, r.IntN(int(k.State().History)+1))
 			d.keys(r, "ctrl_b [")

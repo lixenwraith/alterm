@@ -198,7 +198,7 @@ func TestASearchShowsWhatAPlainScanFinds(t *testing.T) {
 		for seed := range uint64(120) {
 			r := rand.New(rand.NewPCG(seed, 8))
 			cfg := eitherStrip(seed)
-			cols, high := 3+r.IntN(20), 1+r.IntN(9)+int(cfg.Strip)
+			cols, high := 3+r.IntN(20), 1+r.IntN(9)+int(cfg.Strip.Row)
 			k := lettered(r, cols, high)
 			d := drive(t, cfg, k, r.IntN(int(k.State().History)+1))
 			c, s := d.client, d.client.shown()

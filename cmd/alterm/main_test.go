@@ -291,7 +291,7 @@ func TestAProgramIsToldItsSizeAsTabsComeAndGo(t *testing.T) {
 	if runtime.GOOS != "linux" && runtime.GOOS != "freebsd" {
 		t.Skip("the server runs on Linux and FreeBSD")
 	}
-	cfg := own(t, "stty -echo\ntrap 'stty size' WINCH\nstty size\nwhile :; do sleep 9 & wait; kill $!; done\n", "strip = \"tabs\"\n")
+	cfg := own(t, "stty -echo\ntrap 'stty size' WINCH\nstty size\nwhile :; do sleep 9 & wait; kill $!; done\n", "[strip]\nrow = \"tabs\"\n")
 	o, ended := nest(cfg, client.Ask{New: true})
 	has := func(what, strip string, sizes ...string) { // each size the program shown was told, and the last row
 		t.Helper()

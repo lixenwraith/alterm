@@ -879,7 +879,7 @@ func FuzzAnyBytesFromAServer(f *testing.F) {
 		term := newDesk(12, 5)
 		term.keep, term.refuses[terminal.SelectionPrimary] = false, true
 		cfg := cfg
-		cfg.Strip = config.Strip(from % 2)
+		cfg.Strip.Row = config.Row(from % 2)
 		c := newClient(term, io.Discard, cfg)
 		r := &reader{src: bytes.NewReader(data), buf: make([]byte, 0, 1<<16)}
 		for i := 0; !c.done; i++ {
@@ -1903,7 +1903,7 @@ type driven struct {
 // eitherStrip is the defaults, by turns with a row of the strip's own and with none
 func eitherStrip(seed uint64) config.Config {
 	cfg := config.Default()
-	cfg.Strip = [...]config.Strip{config.StripAlways, config.StripTabs}[seed%2]
+	cfg.Strip.Row = [...]config.Row{config.RowAlways, config.RowTabs}[seed%2]
 	return cfg
 }
 
@@ -1911,7 +1911,7 @@ func eitherStrip(seed uint64) config.Config {
 func drive(t *testing.T, cfg config.Config, k *vt.VT, back int) *driven {
 	st := k.State()
 	d := &driven{t: t, core: k, owed: true, took: func() {}, seeks: func(*wire.Search) {}, check: func([]string) {}}
-	if cfg.Strip == config.StripAlways {
+	if cfg.Strip.Row == config.RowAlways {
 		d.strip = 1
 	}
 	d.term = newFake(int(st.Cols), int(st.Rows)+d.strip)
@@ -2172,7 +2172,7 @@ func TestTheStripHasARowForTwoTabsAndIsOverOnesLastAsItSays(t *testing.T) {
 			r := rand.New(rand.NewPCG(seed, 12))
 			b := &tabbed{t: t, d: newDesk(40+r.IntN(20), 1+r.IntN(10)), cores: map[uint32]*vt.VT{}, seqs: map[uint32]uint32{}, told: map[uint32][2]int{}}
 			cfg := config.Default()
-			cfg.Strip = config.StripTabs
+			cfg.Strip.Row = config.RowTabs
 			b.c = newClient(b.d, io.Discard, cfg)
 			keys := func(spelled string) func() {
 				return func() {
@@ -2859,7 +2859,7 @@ func arrives(m wire.Message) wire.Message {
 // windowed is a client of a window, its text cfg's size, that shows a session of 24 rows whose
 // program set modes, 100 lines of history held
 func windowed(cfg config.Config, modes core.Mode) (*client, *desk) {
-	d := newDesk(80, 25-int(cfg.Strip)) // the strip's row, or none
+	d := newDesk(80, 25-int(cfg.Strip.Row)) // the strip's row, or none
 	d.cell = float64(cfg.TextSize)
 	c := newClient(d, io.Discard, cfg)
 	c.handle(&wire.Attached{Session: 1, Cols: 80, Rows: 24})

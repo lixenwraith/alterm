@@ -3,6 +3,7 @@ package view
 import (
 	"math/rand/v2"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -51,14 +52,26 @@ func screen(cols int, rows ...string) *Screen {
 	return s
 }
 
+// tab is a session's as nothing set has it: its number, its title and its marks, the one shown lit
+func tab(id int, title, marks string, shown bool) Tab {
+	number, style := strconv.Itoa(id), Bar
+	if shown {
+		style = Lit
+	}
+	if title != "" {
+		title = " " + title
+	}
+	return Tab{Piece{Text: " " + number + title + marks + " ", Style: style}, " " + number + marks + " "}
+}
+
 // The frame is the screen from the top left, blank past it, and the strip of
-// tabs on the last row: the shown tab lit, a bell and a program's copy marked, the
-// prefix's name at its end while it leads, and a message in the tabs' place
+// tabs on the last row: the shown tab lit, the prefix's name at its end while it leads, and a
+// message in the tabs' place
 func TestAFrameIsTheScreenWithTheStripBelow(t *testing.T) {
 	s := screen(6, "hello!", "abc")
 	var v View
 	v.Resize(20, 3)
-	f := &Frame{Screen: s, Tabs: []Tab{{ID: 1, Title: "sh", Copied: true}, {ID: 12, Title: "vim", Bell: true, Copied: true}}}
+	f := &Frame{Screen: s, Tabs: []Tab{tab(1, "sh", "+", true), tab(12, "vim", "!+", false)}}
 	v.Draw(f)
 	want := slices.Concat(s.Cells[:6], row(14, none), s.Cells[6:], row(14, none),
 		row(20, onBar, seg{" 1 sh+ ", lit}, seg{" 12 vim!+ ", bar}))
@@ -104,7 +117,7 @@ func TestABareStripIsOverTheLastRowWhileItSaysSomething(t *testing.T) {
 			s.Cells[40].Rune = rune('0' + i)
 			v.Damage([]uint64{1 << 2}, 0)
 		}
-		s.Back, c.f.Screen, c.f.Tabs, c.f.Bare = c.back, s, []Tab{{ID: 1, Title: "sh"}}, true
+		s.Back, c.f.Screen, c.f.Tabs, c.f.Bare = c.back, s, []Tab{tab(1, "sh", "", true)}, true
 		cursor := v.Draw(&c.f)
 		var rows []string
 		for cells := range slices.Chunk(v.Cells, 20) {
@@ -127,8 +140,8 @@ func TestABareStripIsOverTheLastRowWhileItSaysSomething(t *testing.T) {
 // start from one that keeps it in view
 func TestTheShownTabIsKeptInView(t *testing.T) {
 	var tabs []Tab
-	for id := range uint32(9) {
-		tabs = append(tabs, Tab{ID: id + 1, Title: "a long title"})
+	for i := range 9 {
+		tabs = append(tabs, tab(i+1, "a long title", "", i == 7))
 	}
 	var v View
 	v.Resize(26, 1)
@@ -220,8 +233,10 @@ func drawnFromDamage(t *testing.T, own *Palette) {
 	held(screens[1])
 	v := View{Own: own}
 	v.Resize(9, 5)
-	shown, list, back, sel, prefix, message, bell, copied, bare := 0, (*List)(nil), 0, (*Selection)(nil), "", "", false, false, false
+	shown, list, back, sel, prefix, message, bell, copied, bare := 0, (*List)(nil), 0, (*Selection)(nil), "", "", "", "", false
 	link, mode := uint32(0), (*Mode)(nil)
+	var sides [2][]Piece
+	var tabs [2][]Tab // with either session shown, others where one of them tells anything else
 	for step := range 6000 {
 		s := screens[shown]
 		cols, rows := int(s.State.Cols), int(s.State.Rows)
@@ -287,7 +302,8 @@ func drawnFromDamage(t *testing.T, own *Palette) {
 			v.Damage(nil, 1) // as those of a view held are drawn for that alone
 		case 10: // the prefix leads or not, a message shows or not, a tab is marked or not
 			prefix, message = []string{"", "ctrl_b"}[rng.IntN(2)], []string{"", "no"}[rng.IntN(2)]
-			bell, copied = rng.IntN(2) == 0, rng.IntN(2) == 0
+			bell, copied = []string{"", "!"}[rng.IntN(2)], []string{"", "+"}[rng.IntN(2)]
+			sides[rng.IntN(2)], tabs = []Piece{{Text: "b中"[:rng.IntN(2)*4], Style: Lit, Blank: rng.IntN(2) == 0}, {Text: "a"[:rng.IntN(2)], Style: Bar}}, [2][]Tab{}
 		case 11: // a link is marked, or none
 			link = uint32(rng.IntN(4))
 		case 12: // the program sets colors, or resets them
@@ -314,8 +330,11 @@ func drawnFromDamage(t *testing.T, own *Palette) {
 		}
 		s.State.CursorX, s.State.CursorY = int32(rng.IntN(12)), int32(rng.IntN(8))
 		s.State.Modes = s.State.Modes&core.ModeReverseScreen | core.Mode(rng.IntN(2))
-		f := &Frame{Screen: screens[shown], Selected: sel, Link: link,
-			Tabs: []Tab{{ID: 1, Title: "one", Copied: copied}, {ID: 2, Bell: bell}}, Current: shown, List: list, Prefix: prefix, Message: message, Mode: mode, Bare: bare}
+		if tabs[shown] == nil {
+			tabs[shown] = []Tab{tab(1, "one", copied, shown == 0), tab(2, "", bell, shown == 1)}
+		}
+		f := &Frame{Screen: screens[shown], Selected: sel, Link: link, Left: sides[0], Right: sides[1],
+			Tabs: tabs[shown], Current: shown, List: list, Prefix: prefix, Message: message, Mode: mode, Bare: bare}
 		cursor := v.Draw(f)
 		whole := View{Own: own}
 		whole.Resize(v.W, v.H)
@@ -353,7 +372,7 @@ func lay(cells []core.Cell, name func(n rune) string) (all []laid) {
 	return all
 }
 
-// A title, and a text typed as far back from its end as there is room, is laid in cells as
+// A piece's text, and a text typed as far back from its end as there is room, is laid in cells as
 // a core lays it, whatever runes join in it: a cluster by a number the terminal is told the
 // runes of, or where there is none to tell by its first
 func TestATextIsLaidInCellsAsACoreLaysIt(t *testing.T) {
@@ -385,11 +404,11 @@ func TestATextIsLaidInCellsAsACoreLaysIt(t *testing.T) {
 				}
 			}
 		}
-		n := min(len(want), titleCells)
+		n := min(len(want), 24)
 		if n < len(want) && want[n].attrs&terminal.AttrSpacer != 0 {
 			n-- // no room is left for the pair
 		}
-		shows("the title", 40, &Frame{Tabs: []Tab{{ID: 1, Title: text}}}, len(" 1 "), want[:n])
+		shows("a piece", 24, &Frame{Left: []Piece{{Text: text}}}, 0, want[:n])
 		room := rng.IntN(20)
 		if from := len(want) - room; from > 0 {
 			if from < len(want) && want[from].attrs&terminal.AttrSpacer != 0 {
@@ -430,11 +449,14 @@ func TestAClusterHasANumberWhileItIsShown(t *testing.T) {
 		}
 		return string(b)
 	}
-	f, full := &Frame{Tabs: []Tab{{ID: 1}, {ID: 2}}}, 0
+	f, full := &Frame{Tabs: []Tab{tab(1, "", "", true), tab(2, "", "", false)}}, 0
 	for step := range 20000 {
-		switch rng.IntN(7) {
+		switch rng.IntN(8) {
+		case 7:
+			f.Left, f.Right = []Piece{{Text: text(3, 3), Blank: rng.IntN(3) == 0}}, []Piece{{Text: text(3, 3)}}
 		case 0, 1:
-			f.Tabs[rng.IntN(2)].Title = text(3, 3)
+			f.Tabs = slices.Clone(f.Tabs)
+			f.Tabs[rng.IntN(2)].Text = text(3, 3)
 		case 2:
 			f.Message = []string{"", text(3, 3)}[rng.IntN(2)]
 		case 3:
@@ -650,7 +672,7 @@ func TestAViewShowsTheCellsSelectedAndTheLinesAbove(t *testing.T) {
 		s.Back = c.back
 		var v View
 		v.Resize(12, 3)
-		cursor := v.Draw(&Frame{Screen: s, Selected: &sel, Tabs: []Tab{{ID: 1}}})
+		cursor := v.Draw(&Frame{Screen: s, Selected: &sel, Tabs: []Tab{tab(1, "", "", true)}})
 		if want := append(c.want, c.strip...); !slices.Equal(v.Cells, want) {
 			t.Errorf("%s: frame\n%v\nwant\n%v", c.name, v.Cells, want)
 		}
@@ -722,7 +744,7 @@ func TestCellsAreDrawnInTheColorsTheirProgramSet(t *testing.T) {
 		for s.Back = range 2 {
 			var v View
 			v.Resize(6, 3)
-			v.Draw(&Frame{Screen: s, Tabs: []Tab{{ID: 1}}})
+			v.Draw(&Frame{Screen: s, Tabs: []Tab{tab(1, "", "", true)}})
 			if got, want := v.Cells[:12], slices.Concat(c.want, row(8, none)); !slices.Equal(got, want) {
 				t.Errorf("%s, scrolled back %d:\n%+v\nwant\n%+v", c.name, s.Back, got, want)
 			}
@@ -778,14 +800,14 @@ func TestAWindowsOwnColorsLieUnderAPrograms(t *testing.T) {
 		{"each reset", nil, alone},
 	} {
 		s.Palette = c.set
-		v.Draw(&Frame{Screen: s, Tabs: []Tab{{ID: 1}}})
+		v.Draw(&Frame{Screen: s, Tabs: []Tab{tab(1, "", "", true)}})
 		if got := pairs(v.Cells[:5]); !slices.Equal(got, c.want) {
 			t.Errorf("of the program's %s: the cells are drawn in %v, want %v", c.name, got, c.want)
 		}
 		if got, want := pairs(append(v.Cells[5:12:12], v.Cells[12], v.Cells[17])), append(slices.Repeat([]pair{{ink, paper}}, 8), pair{paper, ink}); !slices.Equal(got, want) {
 			t.Errorf("of the program's %s: past the screen, on the tab shown and beside it cells are drawn in %v, want %v", c.name, got, want)
 		}
-		v.Draw(&Frame{Screen: s, Tabs: []Tab{{ID: 1}}, List: &List{Title: "t", Lines: []string{"a"}}})
+		v.Draw(&Frame{Screen: s, Tabs: []Tab{tab(1, "", "", true)}, List: &List{Title: "t", Lines: []string{"a"}}})
 		if got, want := pairs([]terminal.Cell{v.Cells[1], v.Cells[7]}), []pair{{ink, paper}, {paper, ink}}; !slices.Equal(got, want) {
 			t.Errorf("of the program's %s: a list's title and its line chosen are drawn in %v, want %v", c.name, got, want)
 		}
@@ -869,7 +891,7 @@ func TestAReversedScreenIsDrawnAsXtermDrawsIt(t *testing.T) {
 	v.Resize(n+1, 3)
 	draw := func(modes core.Mode, back int, sel *Selection) []terminal.Cell {
 		s.State.Modes, s.Back = modes, back
-		v.Draw(&Frame{Screen: s, Tabs: []Tab{{ID: 1}}, Selected: sel})
+		v.Draw(&Frame{Screen: s, Tabs: []Tab{tab(1, "", "", true)}, Selected: sel})
 		if beside, strip := v.Cells[n], v.Cells[2*(n+1)]; beside != none || strip != (terminal.Cell{Rune: ' ', Attrs: lit}) {
 			t.Errorf("modes %#x: past the screen a cell is drawn in %+v, the strip in %+v", modes, beside, strip)
 		}

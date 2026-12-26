@@ -42,9 +42,27 @@ lays out its frames and `config` reads its settings.
 - The terminal reports the pointer only while the shown program's modes ask,
   so its own selection and wheel work otherwise. Pastes arrive whole.
 
-## The strip's row
+## The strip
 
-- With `strip = "tabs"` the strip has a row of its own over two tabs or more. As they go
+- What stands on the strip is pieces, each a text in a style (`view.Piece`). The client makes
+  the settings' (`config.Piece`) into them, their names filled in, and `view` lays them with no
+  word of what they were: those at the left, a tab each, or what alterm says in the tabs' place,
+  and those at the right.
+- The keys of `[strip]` and the shapes of their values are those a script will set: each is a
+  value a table can hold, and a side a list of pieces.
+- A session's tab is put together again as what it tells changes, and the strip drawn again as a
+  piece does: a frame compares them and no more. A title is cut to its cells first, with no rune
+  at its ends that would join what the settings have beside it.
+- A style lies over the strip's own as it is drawn (`view.Over`). The strip's own with none set is
+  the terminal's two colors swapped, which is a cell reversed with neither named: a color set
+  over that is the other one of the cell's.
+- The cells are the prefix's name's first and where the view stands, then the tab's shown, then
+  the left's, the other tabs' numbers and marks, the right's, and the names of the tabs. What
+  alterm says has the tabs' place, and half the strip before the left gives way.
+
+### Its row
+
+- With `row = "tabs"` the strip has a row of its own over two tabs or more. As they go
   from one to two and back each session is told its new size, once, and for nothing that the
   strip says. A new session is asked for at the size it has beside the tabs there are, so a
   second one's program starts at that and is told no other.

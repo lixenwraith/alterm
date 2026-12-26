@@ -6,8 +6,6 @@
 package view
 
 import (
-	"fmt"
-	"math"
 	"math/bits"
 	"slices"
 	"unicode"
@@ -17,14 +15,6 @@ import (
 	"github.com/lixenwraith/color"
 	"github.com/lixenwraith/terminal"
 )
-
-// Tab is a session as its tab shows it
-type Tab struct {
-	ID     uint32
-	Title  string
-	Bell   bool // its program rang while another session was shown
-	Copied bool // its program set what a selection of the system's holds
-}
 
 // Screen is a session's screen as a client keeps it: State.Cols by State.Rows
 // cells, a bit for each row that wraps and the state beside them, its view
@@ -242,20 +232,21 @@ type List struct {
 }
 
 // Frame is what a frame shows: a session's screen, nil for none, the cells
-// Selected and those of Link, and its tab, Current, among Tabs; on the strip the
-// prefix's name while it leads a command, and a message in the tabs' place. Bare, the
-// strip has no row of its own, and is over the last while it has more to say than the tabs.
+// Selected and those of Link, and its tab, Current, among Tabs; on the strip the pieces at its
+// sides, the prefix's name while it leads a command, and a message in the tabs' place. Bare,
+// the strip has no row of its own, and is over the last while it has more to say than those.
 type Frame struct {
-	Screen   *Screen
-	Selected *Selection
-	Link     uint32 // the link whose cells are marked, 0 for none
-	Tabs     []Tab
-	Current  int
-	Prefix   string
-	Message  string
-	List     *List
-	Mode     *Mode // the mode that selects by keys, nil where it is off
-	Bare     bool
+	Screen      *Screen
+	Selected    *Selection
+	Link        uint32  // the link whose cells are marked, 0 for none
+	Left, Right []Piece // neither these nor Tabs change once a frame had them: a change is another list
+	Tabs        []Tab
+	Current     int
+	Prefix      string // "" too where a piece shows that it leads
+	Message     string
+	List        *List
+	Mode        *Mode // the mode that selects by keys, nil where it is off
+	Bare        bool
 }
 
 // room is how many of a frame's h rows are its screen's or its list's: all but the strip's
@@ -285,6 +276,10 @@ type View struct {
 	// Own is the colors of a window's own, nil for none: under those a program sets, and alone
 	// where no program draws, on the strip, in a list and past a screen
 	Own *Palette
+	// Bar is the strip's own style and Lit that of what is lit on it, nil for this package's;
+	// with Center the tabs stand in its middle, and else behind what is at its left
+	Bar, Lit *terminal.Cell
+	Center   bool
 
 	damaged    []uint64 // screen rows changed since the last Draw, a bit each
 	whole      bool     // every cell is drawn at the next Draw
@@ -320,27 +315,13 @@ type owned struct {
 // ownFirst and ownMost are the numbers a view gives, past those of any core's clusters
 const ownFirst, ownMost = core.ClusterFirst + core.ClusterMost, terminal.ClusterMost - core.ClusterMost
 
-// stripped is what a strip shows: the tabs, the prefix's name, a message and,
-// scrolled back, the lines back of those held, or in the mode that selects its own
-type stripped struct {
-	tabs            []Tab
-	current         int
-	prefix, message string
-	back, held      int
-	moded           bool
-	mode            Mode
-}
-
-// The cells a view draws: the terminal's own colors, the strip in reverse
-// video, and the tab shown and the prefix's name lit on it
+// The cells a view draws: the terminal's own colors, a list's line chosen in reverse
+// video, and its title bold
 const (
 	plain = terminal.AttrFgDefault | terminal.AttrBgDefault
 	bar   = plain | terminal.AttrReverse
 	lit   = plain | terminal.AttrBold
 )
-
-// titleCells is the most of its title a tab shows
-const titleCells = 24
 
 // Resize makes the frame w by h cells, every one drawn at the next Draw
 func (v *View) Resize(w, h int) {
@@ -500,7 +481,7 @@ func (v *View) finish(f *Frame) terminal.Cursor {
 	rows := v.room
 	if v.H > 0 && v.restripped(f) {
 		if rows < v.H {
-			v.strip(f, v.Cells[rows*v.W:])
+			v.strip(v.Cells[rows*v.W:])
 			v.inOwn(v.Cells[rows*v.W:])
 		}
 		v.takeBack()
@@ -711,144 +692,6 @@ func (v *View) reverse(y int, line int64, w int) {
 	}
 }
 
-// restripped reports whether what f's strip shows differs from what the strip
-// drawn last showed, or every cell is to be drawn, and takes it as drawn
-func (v *View) restripped(f *Frame) bool {
-	now, last := stripped{current: f.Current, prefix: f.Prefix, message: f.Message}, &v.stripped
-	if m := f.Mode; m != nil && f.List == nil {
-		now.moded, now.mode = true, *m
-	} else if s := f.Screen; s != nil && s.Back > 0 && f.List == nil {
-		now.back, now.held = s.Back, int(s.State.History)
-	}
-	if !v.restrip && now.current == last.current && now.prefix == last.prefix && now.message == last.message &&
-		now.back == last.back && now.held == last.held && now.moded == last.moded && (!now.moded || now.mode == last.mode) &&
-		slices.Equal(f.Tabs, last.tabs) {
-		return false
-	}
-	now.tabs = append(last.tabs[:0], f.Tabs...)
-	*last, v.restrip = now, false
-	return true
-}
-
-// strip draws the last row: the tabs from one that keeps the shown tab in view, a
-// bell and a copy marked, or a message or a text typed in their place, and at its end
-// where the view stands scrolled back, the lines back of those held, or where the cursor of
-// the mode that selects does, and the prefix's name
-func (v *View) strip(f *Frame, row []terminal.Cell) {
-	fill(row, terminal.Cell{Rune: ' ', Attrs: bar})
-	end := len(row)
-	if f.Prefix != "" {
-		end = max(end-columns(f.Prefix, end)-2, 0)
-		fill(row[end:], terminal.Cell{Rune: ' ', Attrs: lit})
-		v.put(row[min(end+1, len(row)):], f.Prefix, lit)
-	}
-	if m := f.Mode; m != nil && f.List == nil {
-		at := fmt.Sprintf(" %s %d/%d %d ", ModeName, m.Line, m.Lines, m.X+1)
-		n := min(len(at), end)
-		v.put(row[end-n:end], at[:n], lit)
-		end -= n
-		if m.Asks != "" {
-			if v.typed = v.ask(row[:end], m); v.typed >= end {
-				v.typed = v.W // there is no room for it
-			}
-			return
-		}
-	} else if s := f.Screen; s != nil && s.Back > 0 && f.List == nil {
-		held := int(max(s.State.History, 0))
-		at := max(end-digits(uint32(min(s.Back, 1<<31)))-digits(uint32(held))-3, 0)
-		fill(row[at:end], terminal.Cell{Rune: ' ', Attrs: lit})
-		n := number(row[min(at+1, end):end], s.Back)
-		if at+1+n < end {
-			row[at+1+n].Rune = '/'
-			number(row[at+2+n:end], held)
-		}
-		end = at
-	}
-	row = row[:end]
-	if f.Message != "" {
-		v.put(row[min(1, len(row)):], f.Message, bar)
-		return
-	}
-	titled, first := true, 0
-	if width(f.Tabs, f.Current, true) > len(row) {
-		titled = false
-		for n := width(f.Tabs, f.Current, false); first < min(f.Current, len(f.Tabs)-1) && n > len(row); first++ {
-			n -= tabCells(f.Tabs[first], false)
-		}
-	}
-	at := 0
-	for i := first; i < len(f.Tabs) && at < len(row); i++ {
-		attrs := bar
-		if i == f.Current {
-			attrs = lit
-		}
-		at += v.tab(row[at:], f.Tabs[i], titled || i == f.Current, attrs)
-	}
-}
-
-// ModeName is what the strip calls the mode that selects by keys
-const ModeName = "select"
-
-// ask draws what is typed on the strip after what it is, as much of its end as there is
-// room for, and returns the cell it goes on at
-func (v *View) ask(row []terminal.Cell, m *Mode) int {
-	at := 1 + v.put(row[min(1, len(row)):], m.Asks+": ", bar)
-	room, text := max(len(row)-at-1, 0), m.Text
-	for over := columns(text, math.MaxInt) - room; over > 0 && text != ""; {
-		runes, cols := cell(text)
-		over, text = over-cols, text[len(runes):]
-	}
-	return at + v.put(row[min(at, len(row)):], text, bar)
-}
-
-// width is the cells tabs take, each titled where titled is set, the current one always
-func width(tabs []Tab, current int, titled bool) (n int) {
-	for i, t := range tabs {
-		n += tabCells(t, titled || i == current)
-	}
-	return n
-}
-
-// tabCells is the cells t takes: its number, its title where titled, its marks
-func tabCells(t Tab, titled bool) int {
-	n := 2 + digits(t.ID)
-	if titled && t.Title != "" {
-		n += 1 + columns(t.Title, titleCells)
-	}
-	if t.Bell {
-		n++
-	}
-	if t.Copied {
-		n++
-	}
-	return n
-}
-
-// tab draws t at the start of row in attrs and returns the cells it took
-func (v *View) tab(row []terminal.Cell, t Tab, titled bool, attrs terminal.Attr) int {
-	n := min(tabCells(t, titled), len(row))
-	cells := row[:n]
-	fill(cells, terminal.Cell{Rune: ' ', Attrs: attrs})
-	at := 1 + digits(t.ID)
-	for i, id := at-1, t.ID; i > 0; i, id = i-1, id/10 {
-		if i < n {
-			cells[i].Rune = rune('0' + id%10)
-		}
-	}
-	if titled && t.Title != "" {
-		at++
-		at += v.put(cells[min(at, n):min(at+titleCells, n)], t.Title, attrs)
-	}
-	if t.Bell && at < n {
-		cells[at].Rune = '!'
-		at++
-	}
-	if t.Copied && at < n {
-		cells[at].Rune = '+'
-	}
-	return n
-}
-
 // list draws l in the screen's rows: its title, then its lines from one that
 // keeps Selected in view, Selected marked
 func (v *View) list(l *List, rows int) {
@@ -865,39 +708,40 @@ func (v *View) list(l *List, rows int) {
 			attrs = bar
 		}
 		fill(row, terminal.Cell{Rune: ' ', Attrs: attrs &^ terminal.AttrBold})
-		v.put(row[1:], text, attrs)
+		v.put(row, 1, text, terminal.Cell{Attrs: attrs})
 	}
 }
 
-// put writes s into cells from the first, as far as they go, and returns the
-// cells written: a wide rune or cluster as a pair, a rune of no column in none
-func (v *View) put(cells []terminal.Cell, s string, attrs terminal.Attr) int {
-	n := 0
-	for s != "" {
+// put writes s in style into cells from the one at on, which may lie before the first, as far as
+// they go, and returns the cell after it: a wide rune or cluster as a pair, a blank where an end
+// of cells cuts one, and a rune of no column in none
+func (v *View) put(cells []terminal.Cell, at int, s string, style terminal.Cell) int {
+	for s != "" && at < len(cells) {
 		runes, cols := cell(s)
 		s = s[len(runes):]
-		if n+cols > len(cells) {
-			break
+		switch {
+		case at+cols <= max(at, 0): // it is in no cell, or in none of these
+		case at < 0 || at+cols > len(cells):
+			cells[max(at, 0)] = style
+			cells[max(at, 0)].Rune = ' '
+		case cols == 1:
+			cells[at] = style
+			cells[at].Rune = v.runeOf(runes)
+		default:
+			cells[at], cells[at+1] = style, style
+			cells[at].Rune = v.runeOf(runes)
+			cells[at].Attrs |= terminal.AttrWide
+			cells[at+1].Attrs |= terminal.AttrSpacer
 		}
-		switch cols {
-		case 1:
-			cells[n] = terminal.Cell{Rune: v.runeOf(runes), Attrs: attrs}
-		case 2:
-			cells[n], cells[n+1] = terminal.Cell{Rune: v.runeOf(runes), Attrs: attrs | terminal.AttrWide}, terminal.Cell{Attrs: attrs | terminal.AttrSpacer}
-		}
-		n += cols
+		at += cols
 	}
-	return n
+	return min(at, len(cells))
 }
 
-// columns is the cells put writes s in, given most
-func columns(s string, most int) int {
-	n := 0
+// columns is the cells put writes s in, given as many
+func columns(s string) (n int) {
 	for s != "" {
 		runes, cols := cell(s)
-		if n+cols > most {
-			break
-		}
 		n, s = n+cols, s[len(runes):]
 	}
 	return n
@@ -914,7 +758,7 @@ func cell(s string) (runes string, cols int) {
 	cols = terminal.RuneWidth(first)
 	for last := first; cols > 0; {
 		r, size := utf8.DecodeRuneInString(s[n:])
-		tone := r >= 0x1f3fb && r <= 0x1f3ff
+		tone := toned(r)
 		switch {
 		case size < 2 || unicode.IsControl(r), // s ends, or goes on with ASCII or bytes of no rune
 			tone && first < utf8.RuneSelf, !tone && terminal.RuneWidth(r) > 0 && last != '\u200d':
@@ -926,6 +770,9 @@ func cell(s string) (runes string, cols int) {
 	}
 	return s[:n], cols
 }
+
+// toned reports whether r is a skin tone, which joins the rune before
+func toned(r rune) bool { return r >= 0x1f3fb && r <= 0x1f3ff }
 
 // runeOf is what a cell of runes holds: the one there is, or the number of a cluster of more,
 // the first of them where there is no number left or none to tell of it
@@ -974,25 +821,4 @@ func fill(cells []terminal.Cell, c terminal.Cell) {
 	for n := 1; n < len(cells); n *= 2 {
 		copy(cells[n:], cells[:n])
 	}
-}
-
-// digits is the digits id is written in
-func digits(id uint32) int {
-	n := 1
-	for ; id >= 10; id /= 10 {
-		n++
-	}
-	return n
-}
-
-// number writes n in decimal into cells from the first, as far as they go, and
-// returns the cells it takes
-func number(cells []terminal.Cell, n int) int {
-	d := digits(uint32(min(n, 1<<31)))
-	for i, m := d-1, n; i >= 0; i, m = i-1, m/10 {
-		if i < len(cells) {
-			cells[i].Rune = rune('0' + m%10)
-		}
-	}
-	return d
 }
