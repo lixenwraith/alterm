@@ -41,14 +41,40 @@ says.
   waits in a read, and feeds the core 64 KiB at most under the session's lock.
   The core's answers and the clients' input queue for the program, past 1 MiB
   waiting dropped, and a writer sends them as the program takes them.
-- A session takes the size of the client that typed last, whose key, paste or
-  pointer reached the program: one that joins keeps it until it types.
+- The sessions of a tab take the sizes of the client that typed last in any of them, whose
+  key, paste or pointer reached the program, or that changed the tab since. One that joins
+  keeps them until it does either; one that did takes them again as it joins a pane later.
 - Its program's end, by its exit or a `Kill`'s hang-up, is sent each client once
   what it is owed is, as an `Exited` with the status a shell reports. The session
   leaves the server's list at the end, and its core is kept by the clients attached
   alone, which it answers: until each is sent its `Exited`, detaches or leaves, ten
   seconds at most. A client's writer holds no session while it waits on the socket,
   so one that reads nothing keeps none longer, and one with no client goes at once.
+
+## Groups, tabs and panes
+
+The server holds [the tree](wire.md#the-tree) (`server/tree.go`), which knows of its panes no
+more than their sessions' numbers.
+
+- One lock orders its changes, whoever asks. Each is done whole, or refused with nothing
+  done. Each is counted, and a group, a tab and a pane keep the count of the last that they
+  were part of: a client is owed those with a later one than it was told as far as. Nothing
+  queues for a client that reads nothing, which costs the server that one number.
+- A pane put beside another takes half its share: as one more part of the split that one is
+  in, where it runs that way, and else in a split of the two.
+- One that leaves gives its share to the part before it, or the first to the part after, so no
+  other border moves, and its focus to the pane beside it there. A split left with one part is
+  that part; one that then runs the way of the split it is in gives that its parts, but where
+  one would have no share left.
+- A tab closed that was shown gives way to the one shown before it, and where that is gone to
+  the one that comes to its place. A pane sent, and a tab moved to another group, is shown
+  there. The one pane of a tab goes with that, its number and its name.
+- Two panes swapped in a tab keep the focus where it is, on the one that had it; swapped
+  between two tabs, each tab has its focus at the place it had it, as one rotated does.
+- A place is looked at before the program for it is started, and once more after: one that
+  went meanwhile has the program hung up, and the client told.
+- The group shown last is that of the session a client attached to last, and as a client's
+  connection ends the one of its own last: so who closes a terminal finds the group it showed.
 
 ## A server replaced
 

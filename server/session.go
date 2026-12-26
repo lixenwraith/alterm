@@ -4,7 +4,9 @@ package server
 
 import (
 	"encoding/binary"
+	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -44,6 +46,7 @@ type program interface {
 	Hold()
 	Release()
 	State() pty.State
+	Foreground() (name, dir string, again time.Duration)
 }
 
 func startProgram(argv []string, dir string, cols, rows int) (program, error) {
@@ -59,7 +62,12 @@ type session struct {
 	id   uint32
 	srv  *server
 	prog program
+	argv []string      // the program as it was started,
+	dir  string        // and where
 	done chan struct{} // the program ended
+
+	pane wire.Pane // what the tree tells of it, under the server's mu,
+	rev  uint64    // and the last change that it was part of
 
 	mu      sync.Mutex
 	core    core.Core
@@ -116,9 +124,16 @@ func clamp(cols, rows int) (int, int) {
 	return cols, min(rows, frameCells/cols)
 }
 
-// open starts a session: a's program, the user's shell where it names none, in
-// a's directory or the user's home, at a's size. run reads it.
+// open starts a session, its pane at a's place: a's program, the user's shell where it
+// names none, in a's directory, else that of the program it goes beside or the user's
+// home, at a's size. run reads it.
 func (s *server) open(a *wire.Attach) (*session, error) {
+	s.mu.Lock()
+	err, beside := s.takes(a.Place), s.sessions[a.To]
+	s.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
 	argv, dir := a.Argv, a.Dir
 	if len(argv) == 0 {
 		argv = []string{s.cfg.Shell}
@@ -128,6 +143,9 @@ func (s *server) open(a *wire.Attach) (*session, error) {
 		if argv[0] == "" {
 			argv[0] = "/bin/sh"
 		}
+	}
+	if dir == "" && a.Side != 0 {
+		dir = beside.where()
 	}
 	if dir == "" {
 		if dir, _ = os.UserHomeDir(); dir == "" {
@@ -140,12 +158,43 @@ func (s *server) open(a *wire.Attach) (*session, error) {
 		return nil, err
 	}
 	ss := s.newSession(prog, vt.New(cols, rows, s.cfg.History))
+	ss.argv, ss.dir = argv, dir
+	ss.pane = wire.Pane{Program: filepath.Base(argv[0]), Dir: dir}
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err = s.takes(a.Place); err != nil { // no more, since it was asked first
+		prog.Close()
+		return nil, err
+	}
 	s.last++
-	ss.id = s.last
+	s.tree.plant(s.last, a.Place)
+	ss.id, ss.pane.ID, ss.rev = s.last, s.last, s.tree.Rev
 	s.sessions[ss.id] = ss
-	s.mu.Unlock()
+	s.changed()
 	return ss, nil
+}
+
+// takes is why no session can be started at p, nil where one can; under mu
+func (s *server) takes(p wire.Place) error {
+	if len(s.sessions) >= wire.MaxSessions {
+		return fmt.Errorf("a server has %d sessions at most", wire.MaxSessions)
+	}
+	return s.tree.takes(p)
+}
+
+// where is the directory the session's program is in, as the kernel has it now or else as
+// it was told last, "" where there is none
+func (ss *session) where() string {
+	_, dir, _ := ss.prog.Foreground()
+	if dir == "" {
+		ss.srv.mu.Lock()
+		dir = ss.pane.Dir
+		ss.srv.mu.Unlock()
+	}
+	if st, err := os.Stat(dir); err != nil || !st.IsDir() {
+		return ""
+	}
+	return dir
 }
 
 // newSession is prog and the core that reads it, of no number yet
@@ -162,25 +211,44 @@ func (ss *session) run() {
 	go ss.write()
 }
 
-// join attaches c, at its size, and returns the session's, or no view of one that
+// join attaches c as a asks, and returns the session's size, or no view of one that
 // ended. What c is sent first is every row and the state as they are now; the client
 // that made the session is its typist, and its program is read from here on, so all
 // it does is news to that client.
-func (ss *session) join(c *conn, cols, rows int, made bool) (*view, int, int) {
+func (ss *session) join(c *conn, a *wire.Attach, made bool) (*view, int, int) {
 	ss.mu.Lock()
 	defer ss.mu.Unlock()
 	if ss.ended {
 		return nil, 0, 0
 	}
-	v := &view{c: c, ss: ss, dirty: all(nil, int(ss.state.Rows))}
-	v.cols, v.rows = clamp(cols, rows)
+	v := &view{c: c, ss: ss}
+	v.cols, v.rows = clamp(a.Cols, a.Rows)
+	if typed := ss.shown(c, a.N); typed || made {
+		ss.typist.Store(v)
+		ss.fit(v)
+	}
+	v.dirty = all(nil, int(ss.state.Rows))
 	ss.views = append(ss.views, v)
 	v.first, _ = ss.due(v, nil)
 	if made {
-		ss.typist.Store(v)
 		ss.run()
 	}
 	return v, int(ss.state.Cols), int(ss.state.Rows)
+}
+
+// shown notes that c, asking so by its number n, is attached, and so shows the session: its
+// group is the last shown. It reports whether c is the client that typed last in the tab.
+func (ss *session) shown(c *conn, n uint32) (typed bool) {
+	s := ss.srv
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	g, tb := s.tree.pane(ss.id)
+	if tb == nil { // killed meanwhile
+		return false
+	}
+	c.group, s.tree.Last = g.ID, g.ID
+	c.owed(n)
+	return tb.typist == c
 }
 
 // drop takes v off the session, which goes on at its size
@@ -199,18 +267,6 @@ func (ss *session) leave(v *view) {
 		v.late.Stop()
 		v.late = nil // it holds the session
 	}
-}
-
-// kill takes the session off the server's list and hangs its program up; its
-// clients are sent its end once the program ends
-func (ss *session) kill() {
-	srv := ss.srv
-	srv.mu.Lock()
-	if srv.sessions[ss.id] == ss {
-		delete(srv.sessions, ss.id)
-	}
-	srv.mu.Unlock()
-	ss.prog.Close()
 }
 
 // resize is v's client at a new size, which the session takes where that
@@ -269,10 +325,7 @@ func (ss *session) input(v *view, ev *terminal.Event, enc []byte) []byte {
 	}
 	if len(enc) > 0 {
 		if ev.Type != terminal.EventFocus && ss.typist.Load() != v && !ss.srv.gate.shut.Load() { // a core saved keeps its size
-			ss.mu.Lock()
-			ss.typist.Store(v)
-			ss.fit(v)
-			ss.mu.Unlock()
+			v.c.types(ss.id)
 		}
 		ss.queue(enc)
 	}
@@ -544,6 +597,8 @@ func (ss *session) end(status int) {
 	srv.mu.Lock()
 	if srv.sessions[ss.id] == ss {
 		delete(srv.sessions, ss.id)
+		srv.tree.close(ss.id)
+		srv.changed()
 	}
 	srv.mu.Unlock()
 	ss.mu.Lock()

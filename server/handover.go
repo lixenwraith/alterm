@@ -949,6 +949,7 @@ func rebuild(cfg config.Config, l *list, k *chest) (*server, error) {
 	for _, is := range l.Sessions {
 		if byID[is.ID] = is.ss; is.Program.Terminal >= 0 {
 			s.sessions[is.ID] = is.ss
+			s.tree.plant(is.ID, wire.Place{})
 		}
 	}
 	for i := range l.Clients {

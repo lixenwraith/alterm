@@ -91,6 +91,7 @@ func serve(t testing.TB, cfg config.Config, start func([]string, string, int, in
 // fake stands in for a program: it writes what a test has it write, keeps what
 // it is sent, and ends with status once closed
 type fake struct {
+	dir    string // it was started in
 	out    chan []byte
 	ended  chan struct{}
 	end    sync.Once
@@ -105,8 +106,8 @@ type fake struct {
 // refusing past max
 func fakes(max int) (func([]string, string, int, int) (program, error), chan *fake) {
 	ch := make(chan *fake, max)
-	return func([]string, string, int, int) (program, error) {
-		f := &fake{out: make(chan []byte), ended: make(chan struct{})}
+	return func(_ []string, dir string, _, _ int) (program, error) {
+		f := &fake{dir: dir, out: make(chan []byte), ended: make(chan struct{})}
 		select {
 		case ch <- f:
 			return f, nil
@@ -154,6 +155,8 @@ func (f *fake) Hold()            {}
 func (f *fake) Release()         {}
 func (f *fake) State() pty.State { return pty.State{Terminal: -1} }
 
+func (f *fake) Foreground() (name, dir string, again time.Duration) { return "", "", 0 }
+
 // write has the program write b, and returns once its core has read it
 func (f *fake) write(b string) {
 	f.out <- []byte(b)
@@ -190,6 +193,7 @@ type client struct {
 	screens map[uint32][]core.Cell
 	planes  map[uint32][]core.Extra
 	states  map[uint32]core.State
+	tree    wire.Tree // what it was told of that, by Tree.Apply
 }
 
 func dial(t testing.TB, path string, acks bool) *client {
@@ -245,6 +249,8 @@ func (c *client) next(wait time.Duration) wire.Message {
 				m.Cells, m.Extras = make([]core.Cell, m.N()*m.Cols), make([]core.Extra, m.N()*m.Cols)
 				m.Copy(m.Cells)
 				m.CopyExtras(m.Extras)
+			case *wire.Tree:
+				m.Apply(&c.tree)
 			}
 			c.buf = append(c.buf[:0], rest...)
 			return m
