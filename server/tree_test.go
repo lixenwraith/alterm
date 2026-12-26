@@ -607,6 +607,64 @@ func TestASessionStartedIsToldInOrder(t *testing.T) {
 	}
 }
 
+// A session's end comes behind the tree that has its pane no more, whatever the writer is at
+// as the program ends: another session of the client's keeps it busy, or the tree waits for an
+// Attached to go, and so does the end
+func TestAnEndIsToldBehindTheTree(t *testing.T) {
+	const ends = 150
+	start, programs := fakes(ends + 3)
+	starting, may := make(chan bool), make(chan bool)
+	c := dial(t, serve(t, config.Config{History: 100}, func(argv []string, dir string, cols, rows int) (program, error) {
+		if argv[0] == "slow" {
+			starting <- true
+			<-may
+		}
+		return start(argv, dir, cols, rows)
+	}), true)
+	begun := func() (uint32, *fake) {
+		id := c.attach(0, 20, 5, "prog")
+		c.until("its first update", func(m wire.Message) bool { u, ok := m.(*wire.Update); return ok && u.Session == id })
+		return id, <-programs
+	}
+	ended := func(id uint32) {
+		c.until("its end", func(m wire.Message) bool { e, ok := m.(*wire.Exited); return ok && e.Session == id })
+		if slices.ContainsFunc(c.tree.Panes, func(p wire.Pane) bool { return p.ID == id }) {
+			t.Fatalf("session %d is told to have ended while the tree has its pane", id)
+		}
+	}
+	c.send(&wire.Watch{})
+	other, busy := begun()
+	go func() {
+		for {
+			select {
+			case busy.out <- []byte("a line\r\n"):
+			case <-busy.ended:
+				return
+			}
+		}
+	}()
+	for range ends {
+		id, f := begun()
+		f.Close()
+		ended(id)
+	}
+	busy.Close()
+	ended(other)
+
+	id, f := begun()
+	c.send(&wire.Attach{Cols: 20, Rows: 5, N: 1, Argv: []string{"slow"}})
+	<-starting
+	f.Close()
+	if m := c.next(50 * time.Millisecond); m != nil {
+		t.Errorf("sent %T %+v while the tree waits", m, m)
+	}
+	may <- true
+	if m, ok := c.next(10 * time.Second).(*wire.Attached); !ok {
+		t.Errorf("sent %+v, want an Attached first", m)
+	}
+	ended(id)
+}
+
 // A place that goes as a program for it starts, and a session past the most a server has, are
 // refused, and neither leaves a program
 func TestASessionWithNoPlaceRunsNoProgram(t *testing.T) {

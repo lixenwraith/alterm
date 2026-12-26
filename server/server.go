@@ -696,13 +696,14 @@ func (c *conn) owed(n uint32) {
 }
 
 // tree appends to dst what the client is owed of the tree: what changed since it was told
-// last, whole where it asked for that, and the last of its numbers done
-func (c *conn) tree(dst []byte) []byte {
+// last, whole where it asked for that, and the last of its numbers done. It is not told where
+// it is to hear of an Attached first, whose going wakes its writer.
+func (c *conn) tree(dst []byte) (_ []byte, told bool) {
 	s := c.s
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if c.hears { // told of once that went
-		return dst
+	if !c.watches || c.hears {
+		return dst, !c.watches
 	}
 	m := s.tree.since(c.told)
 	for _, all := range [...]map[uint32]*session{s.sessions, s.past} {
@@ -715,10 +716,10 @@ func (c *conn) tree(dst []byte) []byte {
 	slices.SortFunc(m.Panes, func(a, b wire.Pane) int { return cmp.Compare(a.ID, b.ID) })
 	due := c.whole || c.did != c.said || s.tree.Order > c.told || len(m.Groups)+len(m.Tabs)+len(m.Panes) > 0
 	c.whole, c.told, c.said, m.N = false, s.tree.Rev, c.did, c.did
-	if !due {
-		return dst
+	if due {
+		dst = wire.Append(dst, m)
 	}
-	return wire.Append(dst, m)
+	return dst, true
 }
 
 // list is every session, by number
@@ -759,7 +760,7 @@ func (c *conn) write() {
 		err := c.put(nil) // what a hold kept
 		c.wmu.Unlock()
 		if err == nil && c.moved.Swap(false) {
-			c.out = c.tree(c.out[:0])
+			c.out, _ = c.tree(c.out[:0])
 			c.wmu.Lock()
 			err = c.put(c.out)
 			c.wmu.Unlock()
@@ -777,27 +778,31 @@ func (c *conn) write() {
 	}
 }
 
-// due makes c.out what session id owes the client now, and with its end takes the
-// client off it
+// due makes c.out what session id owes the client now, and with its end takes the client
+// off it. The end goes behind the tree that has its pane no more, and waits where that does.
 func (c *conn) due(id uint32) {
 	ss, v := c.view(id)
-	gone := true
-	switch c.out = c.out[:0]; {
-	case v == nil:
+	if c.out = c.out[:0]; v == nil {
 		return
-	case ss == nil:
-		c.out = wire.Append(c.out, &v.exited)
-	default:
+	}
+	if ss != nil {
 		if v.first != nil {
 			c.out, v.first = v.first, nil
 		}
-		c.out, gone = ss.owed(v, c.out)
-	}
-	if gone {
-		c.mu.Lock()
-		if c.views[id] == v {
-			delete(c.views, id)
+		done := false
+		if c.out, done = ss.owed(v, c.out); !done {
+			return
 		}
-		c.mu.Unlock()
+		ss.over(v)
+	}
+	tree, told := c.tree(nil)
+	if !told {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.out = wire.Append(append(tree, c.out...), &v.exited)
+	if c.views[id] == v {
+		delete(c.views, id)
 	}
 }

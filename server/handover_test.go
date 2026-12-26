@@ -1134,7 +1134,8 @@ func TestASessionIsHandedOnAsItWasStarted(t *testing.T) {
 		t.Fatal(err)
 	}
 	c, other := from.Clients[0].c, from.Clients[1].c
-	kind, payload, _, _ := wire.Next(c.tree(nil))
+	told, _ := c.tree(nil)
+	kind, payload, _, _ := wire.Next(told)
 	m, _ := wire.Parse(kind, payload)
 	if told, ok := m.(*wire.Tree); !ok || !c.moved.Load() || told.N != 5 || len(told.Tabs) != 1 || len(told.Panes) != 2 || c.group != 1 || made.tree.Groups[0].Tabs[1].typist != c ||
 		made.tree.Groups[0].Tabs[0].typist != nil || !other.whole || other.moved.Load() {

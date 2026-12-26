@@ -156,7 +156,8 @@ tab its group.
   before it. So a client knows what became of each, and may hold until then the keys typed
   behind one that moves the focus.
 - For a session started the `Attached` comes first, then the `Tree` that has its pane, then
-  its first `Update`.
+  its first `Update`. For one that ended or was killed the `Tree` that has its pane no more
+  comes ahead of its `Exited`, and rows of it may come between the two.
 
 ### A pane
 

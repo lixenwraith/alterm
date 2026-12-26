@@ -449,10 +449,10 @@ func (ss *session) entry() wire.Session {
 	return wire.Session{ID: ss.id, Cols: int(ss.state.Cols), Rows: int(ss.state.Rows), Clients: len(ss.views), Title: clean(string(ss.title), wire.MaxName)}
 }
 
-// owed appends to dst what v may be sent now: a title that moved; the rows
+// owed appends to dst what v may be sent now: a title that moved, and the rows
 // changed, unless its last update waits for an Ack or a synchronized update
-// holds them; and once the program ended and v is behind no more, its status,
-// after which v is done
+// holds them. v is done, and off the session, once the program ended and v is
+// behind no more: its client is owed the end alone.
 func (ss *session) owed(v *view, dst []byte) (_ []byte, done bool) {
 	ss.mu.Lock()
 	defer ss.mu.Unlock()
@@ -475,7 +475,7 @@ func (ss *session) due(v *view, dst []byte) (_ []byte, done bool) {
 		return dst, false
 	}
 	ss.leave(v)
-	return wire.Append(dst, &wire.Exited{Session: ss.id, Status: ss.status}), true
+	return dst, true
 }
 
 // owes is whether v may be sent an update now; under the lock
@@ -735,16 +735,21 @@ func (s *server) part(ss *session) {
 	s.tell(ss, p)
 }
 
-// expire lets the ended session go for v, whose client is owed the end alone from
-// here on: whatever holds v holds the session no more
+// expire lets the ended session go for v
 func (ss *session) expire(v *view) {
 	ss.srv.gate.enter()
 	defer ss.srv.gate.leave()
 	ss.drop(v)
-	v.c.mu.Lock()
-	v.ss, v.exited = nil, wire.Exited{Session: ss.id, Status: ss.status}
-	v.c.mu.Unlock()
+	ss.over(v)
 	v.c.wake()
+}
+
+// over has the client of v, which is off the ended session, owed the end alone from here on:
+// whatever holds v holds the session no more
+func (ss *session) over(v *view) {
+	v.c.mu.Lock()
+	defer v.c.mu.Unlock()
+	v.ss, v.exited = nil, wire.Exited{Session: ss.id, Status: ss.status}
 }
 
 // queue sends p to the program after what it has not taken: with inputMax
