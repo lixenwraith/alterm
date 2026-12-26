@@ -210,6 +210,7 @@ func TextSizes(density float64) []int {
 // Config is every setting
 type Config struct {
 	Frontend        Frontend
+	Maximized       bool              // the window opens filling its screen
 	TextSize        int               // the pixels a line is tall as the window opens, on Windows times its display's scale
 	FallbackFonts   []string          // the window's fonts for what Hack lacks: whole paths, some with a # and a face's number
 	Pointer         Pointer           // who takes the pointer nested
@@ -263,6 +264,7 @@ type Keys [Commands][]Chord
 // file is the settings file's keys as it spells them
 type file struct {
 	Frontend        string   `toml:"frontend"`
+	Maximized       bool     `toml:"maximized"`
 	TextSize        int      `toml:"text_size"`
 	FallbackFonts   []string `toml:"fallback_fonts"`
 	Pointer         string   `toml:"pointer"`
@@ -420,7 +422,7 @@ func (f file) config() (Config, error) {
 			refuse(key, "%d is not from %d to %d", v, least, most)
 		}
 	}
-	cfg := Config{Shell: f.Shell, History: f.History, ProgramCopy: f.ProgramCopy, TextSize: f.TextSize, FallbackFonts: f.FallbackFonts,
+	cfg := Config{Shell: f.Shell, History: f.History, ProgramCopy: f.ProgramCopy, Maximized: f.Maximized, TextSize: f.TextSize, FallbackFonts: f.FallbackFonts,
 		Frontend: Frontend(pick("frontend", f.Frontend, frontends[:])), Pointer: Pointer(pick("pointer", f.Pointer, pointers[:])),
 		KeyForm: KeyForm(pick("key_form", f.KeyForm, keyForms[:]))}
 	within("history", f.History, 0, MaxHistory)

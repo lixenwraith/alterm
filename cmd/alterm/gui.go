@@ -20,16 +20,16 @@ import (
 	"github.com/lixenwraith/terminal/window"
 )
 
-// The window is in every Linux, FreeBSD and Windows build but an alterm_nogui
-// one, which links neither it nor purego; it opens 80 by 24 cells. No key is its
-// own: it pastes, zooms and fills the screen as the client has it do alone.
+// The window is in every Linux, FreeBSD and Windows build but an alterm_nogui one, which
+// links neither it nor purego; it opens 80 by 24 cells, or as large as its screen. No key
+// is its own: it pastes, zooms and fills the screen as the client has it do alone.
 func init() {
 	openWindow = func(cfg config.Config) (terminal.Terminal, error) {
 		hack := atlas.HackFamily()
 		faces, lacks := fallback(cfg.FallbackFonts)
 		hack.Fallback = faces
 		win, err := window.Open(window.Config{Title: "alterm", Class: "alterm", Font: hack, Cols: 80, Rows: 24,
-			Cell: float64(cfg.TextSize), NoPasteChords: true, NoFullscreenChords: true})
+			Cell: float64(cfg.TextSize), Maximized: cfg.Maximized, NoPasteChords: true, NoFullscreenChords: true})
 		if err != nil {
 			return nil, err
 		}

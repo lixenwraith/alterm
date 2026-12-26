@@ -108,6 +108,7 @@ type session struct {
 	ahead   int64     // the lines sent to history that one counted past the update before it
 	since   time.Time // when it went
 	sought  sought    // what its view scrolled back showed, to be found again
+	told    [2]int    // the size this client told it last
 
 	// The selections its program sets: the State's Copies as they were last asked
 	// for, those not answered yet, and the count each was put at as it was taken
@@ -145,7 +146,7 @@ type client struct {
 
 	sessions []*session // the tabs, in order
 	current  int        // the one shown
-	joins    int        // the Attaches not answered yet
+	joins    [][2]int   // the size told by each Attach not answered yet
 	view     view.View
 	frame    view.Frame
 	owed     bool        // something shown changed since the last frame
@@ -455,8 +456,27 @@ func (c *client) area() (cols, rows int) { return max(c.view.W, 1), max(c.view.H
 // shell with none, started where alterm was
 func (c *client) attach(id uint32, argv []string) {
 	cols, rows := c.area()
-	c.joins++
+	c.joins = append(c.joins, [2]int{cols, rows})
 	c.put(&wire.Attach{Session: id, Cols: cols, Rows: rows, Dir: c.dir, Argv: argv})
+}
+
+// joined takes the first Attach not answered yet as answered, and is the size it told
+func (c *client) joined() (told [2]int) {
+	if len(c.joins) > 0 {
+		told, c.joins = c.joins[0], c.joins[1:]
+	}
+	return told
+}
+
+// fit tells each session the size its screen has here, where that is not what it was told last
+func (c *client) fit() {
+	cols, rows := c.area()
+	for _, s := range c.sessions {
+		if size := [2]int{cols, rows}; s.told != size {
+			s.told, s.asked = size, false // its view shows other lines
+			c.put(&wire.Resize{Session: s.id, Cols: cols, Rows: rows})
+		}
+	}
 }
 
 // show makes session i the one shown: as a terminal tells its program, the one
@@ -612,13 +632,14 @@ func (c *client) handle(m wire.Message) error {
 // attached shows the session an Attach joined, a tab of its own unless it has one
 func (c *client) attached(m wire.Message) error {
 	a := m.(*wire.Attached)
-	c.joins = max(c.joins-1, 0)
 	i := c.find(a.Session)
 	if i < 0 {
 		c.sessions = append(c.sessions, &session{id: a.Session})
 		i = len(c.sessions) - 1
 	}
+	c.sessions[i].told = c.joined()
 	c.show(i)
+	c.fit()
 	return nil
 }
 
@@ -755,8 +776,9 @@ func (c *client) refused(m wire.Message) error {
 	if len(c.sessions) == 0 {
 		return errors.New(text)
 	}
-	if c.joins > 0 {
-		c.joins, c.message, c.owed = c.joins-1, text, true
+	if len(c.joins) > 0 {
+		c.joined()
+		c.message, c.owed = text, true
 	}
 	return nil
 }
@@ -1086,11 +1108,7 @@ func (c *client) focus(ev terminal.Event) error {
 func (c *client) resized(ev terminal.Event) error {
 	c.view.Resize(ev.Width, ev.Height)
 	c.at, c.owed = nowhere, true
-	cols, rows := c.area()
-	for _, s := range c.sessions {
-		s.asked = false // its view shows other lines
-		c.put(&wire.Resize{Session: s.id, Cols: cols, Rows: rows})
-	}
+	c.fit()
 	return nil
 }
 

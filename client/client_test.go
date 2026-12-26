@@ -1389,7 +1389,6 @@ func TestTheLinkUnderThePointerIsShownAndOpened(t *testing.T) {
 		d.events <- at(1, 1, terminal.MouseActionMove, 0)
 		strip(" " + uris[1])
 		d.resize(cols, rows+1) // as a zoom does: over what the pointer is, its next move tells
-		s.expect(&wire.Resize{Session: 1, Cols: cols, Rows: rows})
 		strip(" 1")
 		ctrl := keyOf(terminal.KeyLeftCtrl, 0)
 		for _, ev := range []terminal.Event{at(8, 0, terminal.MouseActionPress, 0), at(1, 1, terminal.MouseActionDrag, 0), ctrl} {
@@ -2982,4 +2981,33 @@ func TestACopyNoTerminalIsSentSaysSo(t *testing.T) {
 	if sent := out.out.String(); strings.Count(sent, "]52;") != 1 || !strings.Contains(sent, "]52;c;"+base64.StdEncoding.EncodeToString([]byte(most))) {
 		t.Errorf("the terminal was sent %d copies, not the one of %d bytes alone", strings.Count(sent, "]52;"), len(most))
 	}
+}
+
+// A session is told the size that the screen came to have while the server was asked for it, as
+// a window has whose manager is slow to maximize it, and none that it has been told
+func TestASizeThatComesAheadOfItsSessionIsToldIt(t *testing.T) {
+	c := newClient(newFake(4, 3), io.Discard, config.Default())
+	resizes := func(what string, want ...wire.Message) {
+		t.Helper()
+		ms := slices.DeleteFunc(said(c), func(m wire.Message) bool { return m.Type() != wire.TypeResize })
+		if !reflect.DeepEqual(ms, want) && len(ms)+len(want) > 0 {
+			t.Errorf("%s: the server is told %+v, want %+v", what, ms, want)
+		}
+	}
+	sized := func(w, h int) { c.event(terminal.Event{Type: terminal.EventResize, Width: w, Height: h}) }
+	c.attach(0, nil)
+	sized(6, 5)
+	resizes("no session yet")
+	c.handle(&wire.Attached{Session: 1, Cols: 4, Rows: 2})
+	resizes("the first joined", &wire.Resize{Session: 1, Cols: 6, Rows: 4})
+	c.attach(0, nil)
+	c.handle(&wire.Attached{Session: 2, Cols: 6, Rows: 4})
+	resizes("one joined at the size there is")
+	c.attach(9, nil)
+	c.attach(0, nil)
+	c.handle(&wire.Error{Text: "no session 9"})
+	sized(8, 3)
+	resizes("both", &wire.Resize{Session: 1, Cols: 8, Rows: 2}, &wire.Resize{Session: 2, Cols: 8, Rows: 2})
+	c.handle(&wire.Attached{Session: 3, Cols: 6, Rows: 4})
+	resizes("one joined behind one refused", &wire.Resize{Session: 3, Cols: 8, Rows: 2})
 }

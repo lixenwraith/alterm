@@ -197,11 +197,15 @@ lays out its frames and `config` reads its settings.
   for again as the update that says so comes. The view reads its lines anew for a match,
   which is of the lines as they are.
 
-## The size of the window's text, and full screen
+## The window's size, and its text's
 
 - No key is the window's own: it opens with its paste's and full screen's chords
   off and no range to zoom in, and `SetCell`, `SetFullscreen` and `Paste` are called
   by commands bound as any other is.
+- `maximized` asks the window's manager for that ahead of its map, and `Open` returns once
+  the size it gives has held for 100 ms, or after a second: a session's program starts at
+  that size. Under a slower manager it is told the size as it comes, though that be while
+  the server is asked for the session.
 - Hack is a bitmap at three sizes, its strikes: 12, 16 and 24 pixels a line. A line
   of any other is drawn from the tallest strike no taller, stretched, each pixel in
   the shade of how much of it the strike's cover: a stem keeps its weight, and its

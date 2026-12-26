@@ -87,9 +87,9 @@ A client draws in one of two places and is the same program in both:
 - Nested, a paste is the terminal's own, and the paste commands say so. A copy is
   sent to the terminal (OSC 52), which may be set to refuse it and never says:
   tmux takes one with `set-clipboard on`, xterm with `allowWindowOps`.
-- Nested, the size of the text and full screen are the terminal's own, and the
-  commands for them do nothing. On X11 the window manager is asked for full screen,
-  and one that has none leaves the window as it is.
+- Nested, the size of the text, full screen and a maximized window are the terminal's own,
+  and what asks for them does nothing. On X11 the window manager is asked for full screen
+  and for a maximized window, and one that has neither leaves the window as it is.
 - On X11 the window's class is `alterm`, both parts of its `WM_CLASS`, whatever name its
   binary has. A window manager's rules match it, and a desktop finds the window's entry by
   it: the file `alterm.desktop`, or one of another name that says `StartupWMClass=alterm`.
@@ -190,11 +190,12 @@ In the window these chords need no prefix:
   text's size, `ctrl_0` takes it back to the one it opened at, and on Windows `f11` or
   `alt_enter` fills the screen
 
-A line of the window's text is 24 pixels tall as it opens (`text_size`), and the zoom
-steps through 12, 16, 24, 48, 72 and 96: those Hack is drawn at in whole pixels, a
-size between two being the smaller stretched, its edges gray. On a scaled Windows display
-the steps are its own pixels and go on by 24, to 144 at 150 %: a line that opens there at
-36 steps to 48 or 24. A zoom lasts as long as its window.
+The window opens 80 columns by 24 rows, or filling its screen (`maximized`). A line of its
+text is 24 pixels tall as it opens (`text_size`), and the zoom steps through 12, 16, 24,
+48, 72 and 96: those Hack is drawn at in whole pixels, a size between two being the
+smaller stretched, its edges gray. On a scaled Windows display the steps are its own
+pixels and go on by 24, to 144 at 150 %: a line that opens there at 36 steps to 48 or 24.
+A zoom lasts as long as its window.
 
 In the window, where the program shown does not take the pointer, or with Shift
 held where it does (`pointer_modifier`): the wheel scrolls history, or with Ctrl
@@ -292,6 +293,7 @@ default:
 
 ```toml
 frontend = "auto"    # auto, window or nested
+maximized = false    # whether the window opens filling its screen
 text_size = 24       # the pixels a line is tall as the window opens, from 12 to 96
 fallback_fonts = []  # font files for what Hack and DejaVu lack, in the window
 pointer = "terminal" # nested, the pointer's taker: the terminal, or alterm

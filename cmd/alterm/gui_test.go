@@ -427,6 +427,35 @@ func TestTheWindowsClassIsAltermWhateverTheFileIsNamed(t *testing.T) {
 	}
 }
 
+// Asked for so the window opens maximized, as its manager has it, and the program in it starts
+// on a screen of that size and is told no other; else it opens 80 by 24
+func TestTheWindowOpensMaximized(t *testing.T) {
+	tools(t, "openbox", "xprop")
+	for _, maximized := range []bool{false, true} {
+		end := xvfb(t)
+		manager(t)
+		told := filepath.Join(t.TempDir(), "told")
+		cfg := own(t, "trap 'stty size >>\""+told+"\"' WINCH\nstty size >>\""+told+"\"\nprintf '\\033]2;ready\\007'\nwhile :; do sleep 9 & wait; kill $!; done\n",
+			fmt.Sprintf("maximized = %v\n", maximized))
+		term, ended := windowOf(t, cfg)
+		id := managed(t)
+		says(t, `"ready"`, "xprop", "-id", id, "_NET_WM_NAME")
+		cols, rows := term.Size()
+		if state := says(t, "_NET_WM_STATE", "xprop", "-id", id, "_NET_WM_STATE"); maximized != strings.Contains(state, "MAXIMIZED_VERT") || maximized != strings.Contains(state, "MAXIMIZED_HORZ") {
+			t.Errorf("maximized %v: the window's state is %s", maximized, state)
+		}
+		if fills := cols == 1280/12 && rows > 800/24-3; fills != maximized || !fills && (cols != 80 || rows != 24) {
+			t.Errorf("maximized %v: the window opens %d by %d", maximized, cols, rows)
+		}
+		time.Sleep(100 * time.Millisecond) // for one more to come
+		if text, _ := os.ReadFile(told); string(text) != fmt.Sprintf("%d %d\n", rows-1, cols) {
+			t.Errorf("maximized %v: the program is told %q, on a grid of %d by %d", maximized, text, cols, rows)
+		}
+		end()
+		<-ended
+	}
+}
+
 // Under a window manager each zoom step gives the grid its cell leaves of the window, of
 // which a program inside is told once, and full screen the screen's, the window saying so
 // until it is back. The X server going away ends the client alone: its session is the
