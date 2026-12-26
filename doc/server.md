@@ -47,9 +47,10 @@ says.
 - Its program's end, by its exit or a `Kill`'s hang-up, is sent each client once
   what it is owed is, as an `Exited` with the status a shell reports. The session
   leaves the server's list at the end, and its core is kept by the clients attached
-  alone, which it answers: until each is sent its `Exited`, detaches or leaves, ten
-  seconds at most. A client's writer holds no session while it waits on the socket,
-  so one that reads nothing keeps none longer, and one with no client goes at once.
+  alone, and by a selection it set ([below](#what-it-tells-of-a-session)). Those it
+  answers until each is sent its `Exited`, detaches or leaves, ten seconds at most. A
+  client's writer holds no session while it waits on the socket, so one that reads
+  nothing keeps none longer, and one with no client goes at once.
 
 ## Groups, tabs and panes
 
@@ -69,8 +70,8 @@ more than their sessions' numbers.
 - A tab closed that was shown gives way to the one shown before it, and where that is gone to
   the one that comes to its place. A pane sent, and a tab moved to another group, is shown
   there. The one pane of a tab goes with that, its number and its name.
-- Two panes swapped in a tab keep the focus where it is, on the one that had it; swapped
-  between two tabs, each tab has its focus at the place it had it, as one rotated does.
+- Of two panes swapped in a tab the focus goes with the one that had it. Swapped between two
+  tabs, each tab has its focus at the place it had it, as a tab rotated has.
 - A place is looked at before the program for it is started, and once more after: one that
   went meanwhile has the program hung up, and the client told.
 - A program beside a pane, asked for with no directory, starts where that one's is, asked of the
@@ -92,10 +93,11 @@ selections it did, and whether a row changed or its bell rang with no client att
   `kern.proc.cwd`. A program's name is that argument's last part, so a script has its
   interpreter's.
 - Where a pipeline's first program ended no process has the group's number. The last begun of
-  those that go on is told of then, until it ends: looked for on Linux from the session's first
-  process down, by each one's `children`, and on FreeBSD among all there are
-  (`kern.proc.pgrp`). A look that took more than a millisecond is not had again for 5 s.
-  FreeBSD's takes in a program started with no shell, whose group alterm's leader leads.
+  those that go on is told of then, until it ends. It is searched for: on Linux from the
+  session's first process down, by each one's `children`, and on FreeBSD among all there are
+  (`kern.proc.pgrp`). After a search that took more than a millisecond there is none for 5 s,
+  and the session is told of as it was until then. On FreeBSD a program started with no shell
+  is searched for once, as alterm's leader leads its group.
 - What the kernel does not tell stays as it was told last: the directory of a program of
   another user's, as under `sudo`, or one that was removed. Where FreeBSD is set to
   `security.bsd.unprivileged_proc_debug=0` it tells of no directory at all, and each session
@@ -274,6 +276,48 @@ one acknowledging each     43.79     48.38   51.79
 
 This one read faster than both, p ≤ 0.007, as it did in a first run; nothing
 in it makes a session faster, so it is read as no slowdown and no gain.
+
+With the tree, against the build before it (v0.25.0) and a copy of that, on 4 vCPUs of a Xeon
+at 2.1 GHz, in turn: `BenchmarkUpdate` in sixteen rounds on one core, `BenchmarkThroughput` in
+twelve on three, and `bench`'s rows in eight of 64 MiB, each process on a core of its own,
+`plain` in fourteen of 128 MiB; benchstat's medians:
+
+```
+                                        before      copy      this
+an update of one row, ns                   332       297       266
+             every row, ns               7,711     7,684     7,694
+             a line scrolled, ns           283       334       271
+throughput, no client, MiB/s              53.3      52.6      52.6
+            one acknowledging each        44.6      43.8      44.9
+plain, MiB/s                              96.8      99.9      97.0
+styled                                    80.1      79.5      82.4
+scroll                                    16.2      16.0      16.3
+frames                                     109       101       107
+a key to the screen, ms                   0.97      0.95      0.97
+idle, wakeups/s                              0         0         0
+```
+
+- benchstat finds no change in any row (p ≥ 0.16), and a read of 3 KB takes as many instructions
+  to be fed, 161,000, within callgrind's 0.2 %. `plain` had read 8 % under the build before in
+  the eight rounds of 64 MiB, and 3 under the copy: hence its fourteen.
+- Ten sessions at rest wake the server twice in a minute, whether a client reads the tree or
+  none does, as they did before. Where one of them writes ten lines a second it wakes 41 times
+  a second for 31, and takes 1.35 ms of CPU a second for 1.0: that is the one look a second, a
+  timer that wakes Go's runtime, and not what the kernel is asked.
+
+What the kernel is asked at a look, `BenchmarkForeground` in `pty`, on a machine of 1,000 processes
+beside the session's own; FreeBSD is 15.1 in qemu, which emulates its processors:
+
+```
+                                                          us    Linux   FreeBSD, emulated
+a shell, or a job whose first program runs                          5                 130
+a pipeline whose first program ended, searched for                 15               2,400
+the same where the 1,000 processes are the session's own       11,000               1,500
+```
+
+- A search on Linux goes by the session's processes and on FreeBSD by the machine's. It is had
+  once for a pipeline, as the program it finds is told of until that ends; one of more than a
+  millisecond so costs at most 11 ms in five seconds, on a goroutine that holds nothing.
 
 A search of a million lines of 80 columns, `BenchmarkSearch`: its steps alone, on one
 core of a Xeon at 2.3 GHz, go1.27.5 with `GOEXPERIMENT=simd`, medians of six runs; and how

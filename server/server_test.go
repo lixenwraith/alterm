@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"os"
 	"os/exec"
@@ -1187,7 +1188,7 @@ func TestASessionStartsThoughTheServersFileIsReplaced(t *testing.T) {
 }
 
 // Whatever bytes a client sends, the server neither panics nor holds more than a
-// frame of them at once
+// frame of them at once, and its tree is a sound one of its sessions
 func FuzzAnyBytesFromAClient(f *testing.F) {
 	frames := func(ms ...wire.Message) []byte {
 		var b []byte
@@ -1210,6 +1211,16 @@ func FuzzAnyBytesFromAClient(f *testing.F) {
 	f.Add(frames(&wire.Hello{}, &wire.Attach{Cols: 1 << 15, Rows: 1 << 15, Argv: []string{"x"}}, &wire.History{Session: 1, Row: -1 << 30, N: 1 << 15}))
 	f.Add(frames(&wire.Hello{}, &wire.Attach{Cols: 9, Rows: 3}, in(terminal.Event{Type: terminal.EventPaste, Text: strings.Repeat("y", 3*readSize/2)}), &wire.List{}))
 	f.Add(frames(&wire.Hello{}, &wire.Attached{}, &wire.Hello{}))
+	beside := func(side uint8, pane, n uint32) *wire.Attach {
+		return &wire.Attach{Cols: 9, Rows: 3, N: n, Place: wire.Place{Side: side, To: pane}}
+	}
+	f.Add(frames(&wire.Hello{}, &wire.Watch{}, &wire.Attach{Cols: 20, Rows: 5, N: 1, Place: wire.Place{Name: "a"}}, beside(wire.SideRight, 1, 2), beside(wire.SideBelow, 2, 3),
+		&wire.Change{N: 4, Do: wire.SplitShare, ID: 1, Shares: []uint16{1, 65535}}, &wire.Change{N: 5, Do: wire.TabRotate, ID: 1}, &wire.Change{N: 6, Do: wire.PaneFill, ID: 2, Place: wire.Place{At: 1}},
+		in(terminal.Event{Type: terminal.EventPaste, Text: "x"}), &wire.Change{N: 7, Do: wire.PaneSend, ID: 3, Place: wire.Place{Name: "b"}}, &wire.Change{N: 8, Do: wire.PaneSwap, ID: 1, Place: wire.Place{To: 3}},
+		&wire.Detach{Session: 1}, &wire.Fetch{Session: 1, Kind: wire.FetchSelection}, &wire.Kill{Session: 1, N: 9}, &wire.Watch{}))
+	f.Add(frames(&wire.Hello{}, &wire.Attach{Cols: 9, Rows: 3}, &wire.Attach{Cols: 9, Rows: 3, Place: wire.Place{To: 1, At: 1}}, &wire.Change{Do: wire.GroupName, ID: 1, Place: wire.Place{Name: "c"}},
+		&wire.Change{Do: wire.TabName, ID: 2, Place: wire.Place{Name: "é"}}, &wire.Change{Do: wire.TabMove, ID: 2, Place: wire.Place{Name: "d"}}, &wire.Change{Do: wire.GroupMove, ID: 2, Place: wire.Place{At: 1}},
+		&wire.Change{Do: wire.TabShow, ID: 1}, &wire.Change{Do: wire.PaneFocus, ID: 1}, &wire.Change{Do: wire.TabClose, ID: 1}, &wire.Change{Do: wire.GroupEnd, ID: 2}, &wire.Change{Do: 200, ID: 1}))
 	f.Add(append(frames(&wire.Hello{}), 0xff, 0xff, 0xff, 0x00, 1))
 	f.Add(append(binary.LittleEndian.AppendUint32(nil, 1), make([]byte, readSize)...)) // a whole frame of type 0, and a full read
 	dir := shortDir(f)
@@ -1248,6 +1259,9 @@ func FuzzAnyBytesFromAClient(f *testing.F) {
 		}
 		s.mu.Lock()
 		var ended []chan struct{}
+		if err := s.tree.sound(slices.Collect(maps.Keys(s.sessions))); err != nil {
+			t.Error(err)
+		}
 		for _, ss := range s.sessions {
 			ss.prog.Close()
 			ended = append(ended, ss.done)
