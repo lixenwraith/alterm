@@ -82,20 +82,18 @@ reading both in one form, by Unicode's decompositions, which the standard librar
 lays a program's, and says again which runes join: a test holds one to the other. Closes
 with one function that both call, terminal's own beside its `RuneWidth` for one.
 
-## The window draws no wide rune
+## A wide rune takes a font file named by its path
 
-- Priority: P2, after lixenwraith/font has an engine
-- Affected files: `cmd/alterm/gui.go`, `config/`, `README.md`, `AGENTS.md`
+- Priority: P2
+- Affected files: `cmd/alterm/gui.go`, `config/`, `README.md`
 
-Its font holds none, so CJK and emoji show as ▯ across their two cells, and a letter with
-a mark as the letter alone. `fallback_fonts` names files to draw them from, and
-lixenwraith/font opens none yet, which the strip says. Closes with font's engine and:
+Hack and DejaVu hold no wide rune, so CJK and emoji are ▯ but where `fallback_fonts` names a
+file that has them, by a path an update of the font may move, read whole into each window's
+memory. Closes with:
 
-- a test that the window draws with the faces that open, and one that a number its file
-  has no face for is refused on the strip by name, the first never taken for it;
-- a family's name taken in a path's place, which an update of the font leaves as it is;
-- the system's fonts found where the setting names none;
-- terminal's GPU drawing their glyphs as its raster does, an item of its own.
+- a file mapped and not read: Noto Sans CJK's 19 MB are open in 1 ms so, and in 8 as they are;
+- a family's name taken in a path's place, found by font's `Names`;
+- the system's fonts found where the setting names none.
 
 ## A program reads no selection
 

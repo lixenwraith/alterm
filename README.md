@@ -12,7 +12,7 @@ window. The CPU draws; a GPU is used only where one is there already.
 
 ## Status
 
-v0.23.1 is a terminal emulator end to end, its shells behind the server and its
+v0.24.0 is a terminal emulator end to end, its shells behind the server and its
 client nested in a terminal or in the window:
 
 - `core`: the boundary an emulator core is driven through, flat enough for a
@@ -93,10 +93,12 @@ A client draws in one of two places and is the same program in both:
 - A cursor a program asks to blink is the terminal's to blink nested; in the
   window it blinks for 15 s after it last moved, then rests shown.
 - The window draws every style in Hack, blinking text steady, and signs and letters that
-  Hack lacks, such as ❤ ☀ ✔ ➜, in DejaVu Sans Mono. A rune neither has is ▯, a wide one,
-  as CJK and emoji are, across its two cells; of a rune with marks or of joined runes the
-  first is drawn. Nested, the terminal draws each its own way, and `fallback_fonts` is
-  nothing to it. A terminal that joins fewer runes than alterm shows the first of them.
+  Hack lacks, such as ❤ ☀ ✔ ➜, in DejaVu Sans Mono. What neither has, as CJK, a Nerd Font's
+  icons and a letter with its marks, the files of [`fallback_fonts`](#settings) draw. Where
+  none has it a rune is ▯, a wide one across its two cells, and of a rune with marks or of
+  joined runes the first is drawn. Nested, the terminal draws each its own way, and
+  `fallback_fonts` is nothing to it. A terminal that joins fewer runes than alterm shows the
+  first of them.
 - Windows has no primary selection: a selection reaches the clipboard by the
   copy command alone, `paste_primary` pastes the clipboard, and the middle button
   nothing.
@@ -287,7 +289,7 @@ default:
 ```toml
 frontend = "auto"    # auto, window or nested
 text_size = 24       # the pixels a line is tall as the window opens, from 12 to 96
-fallback_fonts = []  # font files for what Hack and DejaVu lack, in the window; none opens yet
+fallback_fonts = []  # font files for what Hack and DejaVu lack, in the window
 pointer = "terminal" # nested, the pointer's taker: the terminal, or alterm
 pointer_modifier = "shift" # held, takes the pointer from a program: ctrl, alt or shift
 zoom_modifier = "ctrl" # held in the window, the wheel zooms: ctrl, alt or shift; empty, never
@@ -412,13 +414,23 @@ the list, takes a search's text and copies; `next = "c"` beside `new = "c"` is r
 key that counts in two places at once goes to the first of these: the prefix, the mode's
 own, `[bindings]` where no prefix is set, `[chords]`.
 
-`fallback_fonts` names each file by its whole path, on Windows with `/` or `\\`, and a
-character shown as ▯ is drawn by the first that has it. A collection holds several faces:
-`#` and a number after the path take one, counted from 0, and without them the first is
-taken. A path may hold a `#` of its own, as the whole of it is tried as a file first. Noto
-Sans CJK's first face draws Japanese forms, and its Simplified Chinese is
-`"/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc#2"`. The number is the file's own
-order, which an update of the font can change. Fontconfig's `fc-scan` lists a file's
+`fallback_fonts` names each file by its whole path, on Windows with `/` or `\\`: a TrueType
+or an OpenType font, `.ttf` or `.otf`, or a collection of them. A character that Hack and
+DejaVu lack is drawn by the first that has it, in the one style of its file. For a Nerd
+Font's icons, each in its one column and as large as fits it, and after them CJK:
+
+```toml
+fallback_fonts = ["/usr/share/fonts/TTF/HackNerdFont-Regular.ttf", "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc"]
+```
+
+An emoji is drawn in the text's color, by a font that has an outline for it, as Symbola.
+Noto Color Emoji, whose glyphs are all pictures, does not open, nor does a font of bitmaps.
+
+A collection holds several faces: `#` and a number after the path take one, counted from 0,
+and without them the first is taken. A path may hold a `#` of its own, as the whole of it is
+tried as a file first. Noto Sans CJK's first face draws Japanese forms, and its Simplified
+Chinese is `"/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc#2"`. The number is the file's
+own order, which an update of the font can change. Fontconfig's `fc-scan` lists a file's
 faces by it; one from 65536 up is a style of a variable font, and no face:
 
 ```
@@ -427,7 +439,6 @@ fc-scan --format '%{index} %{fullname[0]}\n' /usr/share/fonts/noto-cjk/NotoSansC
 
 A font that does not open is left out, and a number its file has no face for never takes
 the first: the strip names it and says why, of the first such font alone and until a key.
-Today that is every one, as the engine that reads them is not built yet.
 
 A key is terminal's name for it (`ctrl_b`, `f1`, `page_up`, `escape`), `space`
 or one character, after `ctrl_`, `alt_`, `shift_`, `super_`, `hyper_` or `meta_`

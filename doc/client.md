@@ -222,11 +222,12 @@ ink in gray, %     0   65    0   48    0   52   28   21    0   13    0    9    0
   Windows display's scale is in that, and the window takes 96 times it: at 150 % one that
   opens at 24 is 36 pixels a line, and the steps go on from 96 to 120 and 144.
 - The strikes hold no wide rune. Signs and letters of one column that Hack lacks are in
-  them from DejaVu Sans Mono, and a rune in neither is ▯. The faces `fallback_fonts` names
-  go to the window with them, each file read as the window opens: the one a name spells
-  whole, else the one before its last `#`. The first that does not open is said on the
-  strip, why and then its name, number and all, and the window opens all the same, since a
-  setting is mended in a terminal: what is no file, a pipe or a device, is not read at all.
+  them from DejaVu Sans Mono, and a rune in neither is drawn by the first face of
+  `fallback_fonts` that has it, at the strike's size and stretched with it, or is ▯. Each
+  file is read whole as the window opens: the one a name spells whole, else the one before
+  its last `#`. The first that does not open is said on the strip, why and then its name,
+  number and all, and the window opens all the same, since a setting is mended in a
+  terminal: what is no file, a pipe or a device, is not read at all.
 - The window's grid follows as one `EventResize`, for a zoom as for a drag's step: the
   client gives each session one `Resize`, and a program that fills the screen is told
   its new size once. The pointer is over another cell then, which its next move tells.

@@ -5,6 +5,7 @@ package main
 import (
 	"bufio"
 	"cmp"
+	"encoding/binary"
 	"fmt"
 	"math/rand/v2"
 	"os"
@@ -20,6 +21,7 @@ import (
 
 	"github.com/lixenwraith/alterm/client"
 	"github.com/lixenwraith/alterm/config"
+	"github.com/lixenwraith/color"
 	"github.com/lixenwraith/terminal"
 	"github.com/lixenwraith/terminal/atlas"
 	"github.com/lixenwraith/terminal/window"
@@ -189,14 +191,16 @@ func TestAFontIsAFileFirstAndThenAFacesNumber(t *testing.T) {
 // size is not read
 func TestAFontThatDoesNotOpenIsToldOf(t *testing.T) {
 	dir := t.TempDir()
-	there, huge, pipe := filepath.Join(dir, "there.ttf"), filepath.Join(dir, "huge.ttf"), filepath.Join(dir, "pipe.ttf")
-	if err := cmp.Or(os.WriteFile(there, []byte("no font"), 0o600), os.WriteFile(huge, nil, 0o600), os.Truncate(huge, fontMost+1), syscall.Mkfifo(pipe, 0o600)); err != nil {
+	there, huge, pipe, halves := filepath.Join(dir, "there.ttf"), filepath.Join(dir, "huge.ttf"), filepath.Join(dir, "pipe.ttf"), filepath.Join(dir, "halves.ttc")
+	if err := cmp.Or(os.WriteFile(there, []byte("no font"), 0o600), os.WriteFile(huge, nil, 0o600), os.Truncate(huge, fontMost+1), syscall.Mkfifo(pipe, 0o600),
+		os.WriteFile(halves, halfFaces('中'), 0o600)); err != nil {
 		t.Fatal(err)
 	}
 	for _, c := range []struct{ font, why, name string }{
 		{there + "x", "no such file or directory", "there.ttfx"},
 		{there, "font: ", "there.ttf"},
 		{there + "#7", "font: ", "there.ttf#7"},
+		{halves + "#2", "font: no face 2 in a file of 2", "halves.ttc#2"},
 		{huge, "no font file", "huge.ttf"},
 		{pipe, "no font file", "pipe.ttf"},
 		{"/dev/zero", "no font file", "zero"},
@@ -208,6 +212,101 @@ func TestAFontThatDoesNotOpenIsToldOf(t *testing.T) {
 	}
 	if faces, err := fallback(nil); faces != nil || err != nil {
 		t.Errorf("no font named: %v, %v", faces, err)
+	}
+}
+
+// halfFaces is a collection of two TrueType faces that draw r alone: a block over the left half
+// of its em, and one over the right
+func halfFaces(r rune) []byte {
+	numbers := func(n any) []byte { b, _ := binary.Append(nil, binary.BigEndian, n); return b }
+	words, longs := func(n ...uint16) []byte { return numbers(n) }, func(n ...uint32) []byte { return numbers(n) }
+	const faces, em = 2, 1000
+	file := append(append([]byte("ttcf"), longs(0x10000, faces)...), make([]byte, 4*faces)...)
+	for i := range faces {
+		block := slices.Concat(words(1, 0, 0, 0, 0, 3, 0), []byte{1, 1, 1, 1}, words(uint16(i)*em/2, 0, em/2, 0, 0, em, 0, 0x10000-em))
+		tables := []struct {
+			tag   string
+			bytes []byte
+		}{
+			{"cmap", slices.Concat(words(0, 1, 3, 10), longs(12), words(12, 0), longs(28, 0, 1, uint32(r), uint32(r), 1))},
+			{"glyf", block},
+			{"head", slices.Concat(make([]byte, 18), words(em), make([]byte, 30), words(1, 0))},
+			{"hhea", append(make([]byte, 34), words(2)...)},
+			{"hmtx", words(em, 0, em, 0)},
+			{"loca", longs(0, 0, uint32(len(block)))},
+			{"maxp", append(words(1, 0, 2), make([]byte, 26)...)},
+		}
+		binary.BigEndian.PutUint32(file[12+4*i:], uint32(len(file)))
+		at := len(file) + 12
+		file = append(append(file, longs(0x10000)...), words(uint16(len(tables)), 0, 0, 0)...)
+		file = append(file, make([]byte, 16*len(tables))...)
+		for j, table := range tables {
+			file = append(file, make([]byte, -len(file)&3)...)
+			copy(file[at+16*j:], slices.Concat([]byte(table.tag), longs(0, uint32(len(file)), uint32(len(table.bytes)))))
+			file = append(file, table.bytes...)
+		}
+	}
+	return file
+}
+
+// seen waits until the test's X server shows the color want at a pixel of its screen, and
+// returns the color it then shows at any other. Its test has asked for import.
+func seen(t *testing.T, x, y int, want color.RGB) func(x, y int) color.RGB {
+	t.Helper()
+	const width, height = 1280, 800
+	var got color.RGB
+	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+		out, _ := exec.Command("import", "-window", "root", "-depth", "8", "rgb:-").Output()
+		if len(out) != 3*width*height {
+			continue
+		}
+		at := func(x, y int) color.RGB { p := out[3*(y*width+x):]; return color.RGB{R: p[0], G: p[1], B: p[2]} }
+		if got = at(x, y); got == want {
+			return at
+		}
+	}
+	t.Fatalf("the pixel at %d, %d is %v, never %v", x, y, got, want)
+	return nil
+}
+
+// The window draws a rune that Hack lacks by the first face the settings name that opens and
+// has it, a collection's first with no number and else the one of that number, and as ▯, whose
+// middle is clear, where none does
+func TestTheWindowDrawsWhatHackLacksWithTheFacesThatOpen(t *testing.T) {
+	tools(t, "import")
+	xvfb(t)
+	dir := t.TempDir()
+	halves, other := filepath.Join(dir, "halves.ttc"), filepath.Join(dir, "other.ttc")
+	if err := cmp.Or(os.WriteFile(halves, halfFaces('中'), 0o600), os.WriteFile(other, halfFaces('文'), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	ink, none := color.RGB{R: 0xc0, G: 0xc0, B: 0xc0}, color.RGB{}
+	for _, c := range []struct {
+		fonts       []string
+		left, right color.RGB
+	}{
+		{nil, none, none}, {[]string{other}, none, none}, {[]string{halves + "#2"}, none, none},
+		{[]string{halves}, ink, none}, {[]string{halves + "#1", halves}, none, ink},
+		{[]string{filepath.Join(dir, "gone.ttf"), other, halves + "#1"}, none, ink},
+	} {
+		cfg := config.Default()
+		cfg.FallbackFonts = c.fonts
+		term, _ := openWindow(cfg)
+		if term == nil {
+			t.Skip("no window opens")
+		}
+		if err := term.Init(); err != nil {
+			t.Fatal(err)
+		}
+		const own = terminal.AttrFgDefault | terminal.AttrBgDefault
+		cells := make([]terminal.Cell, 80*24)
+		cells[0], cells[1], cells[2] = terminal.Cell{Rune: '中', Attrs: own | terminal.AttrWide}, terminal.Cell{Attrs: own | terminal.AttrSpacer}, terminal.Cell{Rune: '█', Attrs: own}
+		term.Flush(cells, 80, 24)
+		at := seen(t, 2*12+6, 12, ink) // the block behind it, drawn with it
+		if left, right := at(9, 12), at(15, 12); left != c.left || right != c.right {
+			t.Errorf("with %q the halves of a wide rune are drawn %v and %v, want %v and %v", c.fonts, left, right, c.left, c.right)
+		}
+		term.Fini()
 	}
 }
 
