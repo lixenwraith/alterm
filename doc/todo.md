@@ -5,6 +5,17 @@ an item when it lands; this file is not a changelog.
 
 Priorities: P1 is wanted next, P2 is convenient follow-up, P3 is an idea.
 
+## The strip has no group, no program's name and no mark for output unseen
+
+- Priority: P1
+- Affected files: `client/strip.go`
+
+No message tells a client any of the three: `{group}` stands for nothing, `{name}` for the title,
+and `unseen` styles no tab. Closes with what the server then tells put in the place each has:
+the group among the names of the sides' texts, filled in again as it changes, the program's name
+in `strip.told`, and output unseen a bit of `tells`, its mark in `{marks}` and its style under
+the bell's.
+
 ## FreeBSD is run in qemu alone
 
 - Priority: P2

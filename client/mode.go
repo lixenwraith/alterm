@@ -37,7 +37,7 @@ type mode struct {
 // row of, the next
 func (c *client) first(s *session) int64 {
 	first := s.screen.Top() - int64(s.screen.Back)
-	if c.over(s) && c.room(s) < c.view.H {
+	if c.over(s) && c.says() {
 		first++
 	}
 	return first

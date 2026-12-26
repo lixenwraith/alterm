@@ -262,7 +262,9 @@ func (v *View) ink(pieces []Piece, at, from, to int) {
 				clear(v.inks)
 			}
 			under := p.Under
-			v.Own.under(&under)
+			if under.Kind == core.UnderIndex {
+				v.Own.under(&under)
+			}
 			for x := lo; x < hi; x++ {
 				v.inks[x] = under
 			}

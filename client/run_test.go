@@ -425,3 +425,51 @@ right = [{ run = ["says", "\u001b[38;5;252;48;5;238m RAM \u001b[0m \u001b[4:3;58
 	}
 	r.strip.rest()
 }
+
+// A frame in which the strip alone changed, at 240x66: a title set, or the line another run of a
+// command printed, three blocks each in colors of its own, beside three commands' and a clock's;
+// and that line read, as its run does beside the client
+func BenchmarkStrip(b *testing.B) {
+	const w, h = 240, 66
+	drawn := func(name string, cfg config.Config, change func(c *client, i int)) {
+		b.Run(name, func(b *testing.B) {
+			term := newFake(w, h)
+			term.keep = false
+			c := newClient(term, io.Discard, cfg)
+			c.handle(&wire.Attached{Session: 1, Cols: w, Rows: h - 1})
+			c.handle(arrives(update(1, 0, w, h-1, make([]core.Cell, w*(h-1)), core.ModeCursorVisible)))
+			c.draw()
+			b.ReportAllocs()
+			for i := 0; b.Loop(); i++ {
+				change(c, i)
+				c.draw()
+				c.out = c.out[:0]
+			}
+		})
+	}
+	titles := [...]string{"a title of thirty letters or so", "another title of as many letters"}
+	drawn("a title", config.Default(), func(c *client, i int) { c.handle(&wire.Title{Session: 1, Text: titles[i&1]}) })
+
+	var lines [2][]byte
+	for i, text := range [...]string{"41", "42"} {
+		lines[i] = []byte("\x1b[38;5;252;48;5;238m RAM  7% \x1b[0m \x1b[1;38;5;255;48;5;160m CPU " + text + "% \x1b[0m \x1b[38;5;232;48;5;114m BAT 62% \x1b[0m ")
+	}
+	cfg := config.Default()
+	cfg.Strip.Right = append(slices.Repeat([]config.Piece{{Run: []string{"none"}, Every: time.Hour, Style: config.Plain}}, 4),
+		config.Piece{Time: config.Clock{Format: "%F %T"}, Style: config.Plain})
+	read := [...][]view.Piece{view.Read(lines[0], view.Bar), view.Read(lines[1], view.Bar)}
+	drawn("a command's line", cfg, func(c *client, i int) {
+		if parts := c.strip.sides[1]; i == 0 {
+			for j := range parts[1:] {
+				parts[1+j].shows = read[0]
+			}
+		}
+		c.takes(printed{by: &c.strip.sides[1][0], run: new(run), line: read[i&1]})
+	})
+	b.Run("that line read", func(b *testing.B) {
+		b.ReportAllocs()
+		for i := 0; b.Loop(); i++ {
+			view.Read(lines[i&1], view.Bar)
+		}
+	})
+}

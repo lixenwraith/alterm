@@ -241,6 +241,7 @@ func newClient(term terminal.Terminal, w io.Writer, cfg config.Config) *client {
 	c.pointing = c.desktop != nil || cfg.Pointer == config.PointerAlterm
 	c.view.Resize(term.Size())
 	c.strip = newStrip(&c.cfg, &c.view)
+	c.lay()
 	c.view.Name = func(n rune, runes string) { term.SetCluster(n, runes) }
 	if c.desktop != nil { // nested, the terminal has colors of its own
 		c.view.Own = view.Own(cfg.Colors.Foreground, cfg.Colors.Background, cfg.Colors.Palette[:])
@@ -371,9 +372,8 @@ func (c *client) draw() {
 	f.Tabs, f.Current, f.Screen, f.Prefix, f.Message, f.List = c.tabs(), c.current, nil, "", c.message, nil
 	f.Selected, f.Mode, f.Bare = nil, nil, c.bare(len(c.sessions))
 	if c.leading != c.strip.leading {
-		c.strip.lay(c.leading)
+		c.lay()
 	}
-	f.Left, f.Right = c.strip.shows[0], c.strip.shows[1]
 	if s != nil {
 		f.Screen = &s.screen
 		if c.sel != nil && c.sel.some {
@@ -476,14 +476,18 @@ func (c *client) area(tabs int) (cols, rows int) {
 }
 
 // room is how many rows of the frame show s's lines: all but the strip's, which with no row of
-// its own is over the last scrolled back, in the mode, and while it says anything else. But the
+// its own is over one of them scrolled back, in the mode, and while it says anything else. But the
 // URI of the link the pointer is over takes none, or one in that row would be shown no more.
 func (c *client) room(s *session) int {
-	if c.bare(len(c.sessions)) && c.mode == nil && s.screen.Back <= 0 && !c.leading && c.message == "" {
+	if c.bare(len(c.sessions)) && c.mode == nil && s.screen.Back <= 0 && !c.says() {
 		return c.view.H
 	}
 	return c.view.H - 1
 }
+
+// says reports whether the strip says anything over a live screen, for which alone it is there
+// with no row of its own
+func (c *client) says() bool { return c.leading || c.message != "" }
 
 // above is how many of the frame's rows lie above those: the strip's at the top
 func (c *client) above(s *session) int {
@@ -773,7 +777,7 @@ func (c *client) titled(m wire.Message) error {
 			}
 			text = strings.Clone(text[:n])
 		}
-		c.sessions[i].title, c.sessions[i].tells, c.owed = text, tells{}, true
+		c.sessions[i].title, c.sessions[i].tells, c.owed = text, 0, true
 	}
 	return nil
 }

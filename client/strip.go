@@ -17,12 +17,11 @@ const titleCells = 24
 
 // strip is what stands on the strip, as the settings have it
 type strip struct {
-	sides      [2][]part       // the pieces at its left, and at its right
-	shows      [2][]view.Piece // what those show, one beside another
-	leading    bool            // whether the prefix led as that was put together
-	marked     bool            // a piece shows while it does, for which the strip's end shows it else
-	tab, shown part            // a tab's piece, and the shown one's
-	belled     terminal.Cell   // a tab's style where its bell rang
+	sides      [2][]part     // the pieces at its left, and at its right
+	leading    bool          // whether the prefix led as the frame was given what those show
+	marked     bool          // a piece shows while it does, for which the strip's end shows it else
+	tab, shown part          // a tab's piece, and the shown one's
+	belled     terminal.Cell // a tab's style where its bell rang
 
 	// Its commands and clocks: whether it has a row for them, when one is due next, what the
 	// commands' runs come to, and what runs those
@@ -48,7 +47,15 @@ type part struct {
 
 // tells is what a tab tells of its session beside its title, whose texts are put together again
 // as this changes or that is set
-type tells struct{ made, shown, blank, bell, copied bool }
+type tells uint8
+
+const (
+	tellsMade tells = 1 << iota // its texts are those
+	tellsShown
+	tellsBlank
+	tellsBell
+	tellsCopied
+)
 
 // newStrip is the strip as cfg has it, whose styles it gives v
 func newStrip(cfg *config.Config, v *view.View) (st strip) {
@@ -76,22 +83,21 @@ func newStrip(cfg *config.Config, v *view.View) (st strip) {
 			st.sides[i], st.marked = append(st.sides[i], p), st.marked || p.Waits
 		}
 	}
-	st.lay(false)
 	st.due, st.prints, st.execute = time.NewTimer(time.Hour), make(chan printed, len(set.Left)+len(set.Right)), execute
 	st.due.Stop()
 	return st
 }
 
-// lay puts what each side shows together, a piece that waits for the prefix blank but while
+// lay gives the frame what each side shows, a piece that waits for the prefix blank but while
 // that leads a command
-func (st *strip) lay(leading bool) {
-	st.leading = leading
-	for i, side := range st.sides {
-		st.shows[i] = nil // the frame before has the last
-		for _, p := range side {
+func (c *client) lay() {
+	c.strip.leading = c.leading
+	for i, shows := range [...]*[]view.Piece{&c.frame.Left, &c.frame.Right} {
+		*shows = nil // the view has the last to compare
+		for _, p := range c.strip.sides[i] {
 			for _, piece := range p.shows {
-				piece.Blank = p.Waits && !leading
-				st.shows[i] = append(st.shows[i], piece)
+				piece.Blank = p.Waits && !c.leading
+				*shows = append(*shows, piece)
 			}
 		}
 	}
@@ -101,11 +107,20 @@ func (st *strip) lay(leading bool) {
 func (c *client) tabs() []view.Tab {
 	tabs, same := c.frame.Tabs, len(c.frame.Tabs) == len(c.sessions)
 	for i, s := range c.sessions {
-		p, now := &c.strip.tab, tells{made: true, bell: s.bell, copied: s.id == c.setBy[0] || s.id == c.setBy[1]}
+		p, now := &c.strip.tab, tellsMade
 		if i == c.current {
-			p, now.shown = &c.strip.shown, true
+			p, now = &c.strip.shown, now|tellsShown
 		}
-		if now.blank = p.Waits && !c.leading; now != s.tells {
+		if p.Waits && !c.leading {
+			now |= tellsBlank
+		}
+		if s.bell {
+			now |= tellsBell
+		}
+		if s.id == c.setBy[0] || s.id == c.setBy[1] {
+			now |= tellsCopied
+		}
+		if now != s.tells {
 			s.tells, s.tab, same = now, c.strip.told(s, p, now), false
 		}
 	}
@@ -122,15 +137,15 @@ func (c *client) tabs() []view.Tab {
 // told is s's tab by the piece p, as it tells t
 func (st *strip) told(s *session, p *part, t tells) view.Tab {
 	style, marks := p.style, ""
-	if t.bell {
+	if t&tellsBell != 0 {
 		style, marks = st.belled, "!"
 	}
-	if t.copied {
+	if t&tellsCopied != 0 {
 		marks += "+"
 	}
 	values := config.Values{config.NameNumber: strconv.FormatUint(uint64(s.id), 10), config.NameMarks: marks}
 	short := p.Text.Fill(&values)
 	values[config.NameTitle] = view.Cut(s.title, titleCells)
 	values[config.NameProgram] = values[config.NameTitle] // until the server tells of that
-	return view.Tab{Piece: view.Piece{Text: p.Text.Fill(&values), Style: style, Blank: t.blank}, Short: short}
+	return view.Tab{Piece: view.Piece{Text: p.Text.Fill(&values), Style: style, Blank: t&tellsBlank != 0}, Short: short}
 }

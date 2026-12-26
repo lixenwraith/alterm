@@ -162,7 +162,7 @@ func (c *client) tend() {
 		c.tick()
 	default:
 		st.rest()
-		st.lay(c.leading)
+		c.lay()
 	}
 }
 
@@ -204,7 +204,7 @@ func (c *client) tick() {
 			switch {
 			case p.Run == nil:
 				p.shows, c.owed = []view.Piece{{Text: p.Time.At(now), Style: p.style}}, true
-				st.lay(c.leading)
+				c.lay()
 			case p.run == nil || p.run.over.Load():
 				st.start(p)
 			}
@@ -228,6 +228,6 @@ func (c *client) takes(m printed) {
 	}
 	if !slices.Equal(p.shows, m.line) {
 		p.shows, c.owed = m.line, true
-		c.strip.lay(c.leading)
+		c.lay()
 	}
 }

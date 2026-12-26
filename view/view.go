@@ -270,6 +270,7 @@ type Mode struct {
 type View struct {
 	W, H  int
 	Cells []terminal.Cell
+	body  []terminal.Cell // of those the rows of the screen or the list, all but the strip's
 	// Name tells the terminal what runes a number in a cell stands for, "" for none, for the
 	// clusters in the texts a view writes itself; nil, each of those is drawn as its first rune
 	Name func(n rune, runes string)
@@ -282,13 +283,12 @@ type View struct {
 	Bar, Lit    *terminal.Cell
 	Center, Top bool
 
-	damaged    []uint64        // screen rows changed since the last Draw, a bit each
-	whole      bool            // every cell is drawn at the next Draw
-	room       int             // the rows the last Draw had but for the strip's,
-	body       []terminal.Cell // their cells,
-	above      int             // how many lie above them, the strip's at the top,
-	lead       int             // and how many of the live screen's first the strip is over
-	shown      *Screen         // the screen it showed, and its size
+	damaged    []uint64 // screen rows changed since the last Draw, a bit each
+	whole      bool     // every cell is drawn at the next Draw
+	room       int      // the rows the last Draw had but for the strip's,
+	above      int      // how many lie above them, the strip's at the top,
+	lead       int      // and how many of the live screen's first the strip is over
+	shown      *Screen  // the screen it showed, and its size
 	cols, rows int
 	listed     bool
 	held       bool      // it held its lines, from line first on
@@ -604,10 +604,12 @@ func (v *View) indexed(dst, extras []core.Extra) []core.Extra {
 	return dst
 }
 
-// under has e be the color p sets where it is by an index that p does set
+// under has e, whose color is an index, be the color p sets for that where it does
 func (p *Palette) under(e *core.Extra) {
-	if p != nil && e.Kind == core.UnderIndex && p[e.Under.R] != 0 {
-		e.Under, e.Kind = rgb(p[e.Under.R]), core.UnderRGB
+	if p != nil {
+		if set := p[e.Under.R]; set != 0 {
+			e.Under, e.Kind = rgb(set), core.UnderRGB
+		}
 	}
 }
 

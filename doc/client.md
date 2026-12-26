@@ -722,3 +722,42 @@ FreeBSD, make nested               57      58      77         5.3          -
 
 `bench`'s rows with the guard, without it and with a copy of that are in
 [bench.md](bench.md#the-client-under-its-guard): none is slower for it.
+
+The strip's pieces, with nothing set, against the build before them and a copy of that: a
+frame's instructions under callgrind, a long run less a short one, and the least of forty rounds
+in turn on one core. The strip alone is `BenchmarkStrip`'s:
+
+```
+                                      instructions                  ns/op
+                                 before    copy     this   before    copy    this
+one row                           3,137   3,079    3,108      283     284     285
+every row                        52,856  52,912   52,818   11,545  11,572  11,726
+one row, every row composed      28,416  28,382   28,296    3,972   3,957   4,070
+one row, a selection              5,861   5,822    5,822      412     414     422
+one row, scrolled back           30,603  30,635   30,572    3,933   3,994   3,970
+every row, in the mode           30,526  30,555   30,666    8,020   8,004   7,998
+the strip alone, a title set      7,898   7,934   11,995      490     499     766
+the strip alone, a command's line     -       -   46,323        -       -   3,037
+```
+
+- The rank test of Mann and Whitney finds no change in any row of `BenchmarkFrame` (p ≥ 0.2), and
+  no frame of its allocates. A title's texts are put together as it is set, in 5 allocations.
+- A command's line is one of four on the strip beside a clock. To read it takes a goroutine of its
+  own 8 us and 28 KB, for the core it is fed to.
+
+A nested client at 240x66 with an idle session, over a minute: the times its loop wakes for what
+is due and for what runs print, and a second the times its threads sleep and its CPU in ms:
+
+```
+                                   due   printed    sleeps       CPU
+nothing set, the build before        0         0         0         0
+nothing set                          0         0         0         0
+a clock by the minute                1         0       0.1      0.01
+a clock by the second               60         0      11.7      0.36
+a command each second               60        60      26.0      0.90
+four commands each second           60       240      54.9      2.12
+one that never ends                 60         5       8.6      0.22
+one that prints without end         60        11      13.3      0.27
+one that prints nothing             60        60      21.9      0.80
+one that is no file                 60        60      18.8      0.61
+```
