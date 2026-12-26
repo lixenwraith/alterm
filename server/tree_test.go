@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"math/rand/v2"
-	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -642,7 +641,8 @@ func TestASessionWithNoPlaceRunsNoProgram(t *testing.T) {
 		t.Error("the program started for it runs on")
 	}
 	s.mu.Lock()
-	for id := range uint32(wire.MaxSessions) {
+	s.past[1] = &session{} // one that ended counts, as the tree may tell of it yet
+	for id := range uint32(wire.MaxSessions - 1) {
 		s.sessions[1000+id] = &session{}
 	}
 	s.mu.Unlock()
@@ -650,6 +650,7 @@ func TestASessionWithNoPlaceRunsNoProgram(t *testing.T) {
 	refused("a server has 4096 sessions at most")
 	s.mu.Lock()
 	clear(s.sessions)
+	clear(s.past)
 	s.mu.Unlock()
 	if len(starting) > 0 {
 		t.Error("a program is started for one past the most")
@@ -706,6 +707,25 @@ func TestTheTreeWaitsForTheAttached(t *testing.T) {
 		}
 		a.nc.Close()
 	}
+}
+
+// A client that reads nothing, refused what it asks for, holds up no change of another's
+func TestAClientThatReadsNothingHoldsNoOtherUp(t *testing.T) {
+	start, _ := fakes(2)
+	path := serve(t, config.Default(), start)
+	a, b := dial(t, path, true), dial(t, path, true)
+	b.attach(0, 20, 5)
+	a.send(&wire.Attach{Cols: 500, Rows: 200})
+	if _, err := io.ReadFull(a.nc, make([]byte, 100)); err != nil { // its update is larger than a socket holds
+		t.Fatal(err)
+	}
+	a.send(&wire.Change{Do: wire.TabShow, ID: 9, N: 1})
+	time.Sleep(20 * time.Millisecond) // until that is refused, which waits behind the update
+	b.send(&wire.Watch{})
+	b.send(&wire.Change{Do: wire.TabName, ID: 1, N: 1, Place: wire.Place{Name: "x"}})
+	b.send(key(1, terminal.KeyRune, 'x'))
+	b.until("the change it asked for", func(wire.Message) bool { return b.tree.N == 1 })
+	b.list()
 }
 
 // groupOf is the group session id is in
@@ -842,18 +862,24 @@ func TestTheGroupShownLastIsTheOneAClientLeft(t *testing.T) {
 }
 
 // A session started beside a pane with no directory starts where the program there is at that
-// moment, and at home where that directory is gone; one in a tab of its own starts at home
+// moment, or where the kernel does not tell, where the tree tells it was, and at home where
+// that is gone; one in a tab of its own starts at home
 func TestASplitStartsWhereTheProgramBesideItIs(t *testing.T) {
 	home, dir := shortDir(t), shortDir(t)
 	home, _ = filepath.EvalSymlinks(home)
 	dir, _ = filepath.EvalSymlinks(dir)
 	t.Setenv("HOME", home)
 	a := dial(t, serve(t, config.Default(), nil), true)
-	sh := a.attach(0, 100, 5, "sh", "-c", `cd "$0"; echo there; read x; cd "$0/gone"; rmdir ../gone; echo gone; read x`, dir)
+	sh := a.attach(0, 100, 5, "sh", "-c", `mkdir "$0/gone"; cd "$0"; echo there; read x; cd gone; echo in it; read x; rmdir ../gone; echo gone; read x`, dir)
 	a.shows(sh, "there")
-	if err := os.Mkdir(filepath.Join(dir, "gone"), 0o700); err != nil {
-		t.Fatal(err)
+	a.send(&wire.Watch{})
+	told := func(in string) {
+		t.Helper()
+		a.until("a tree that tells the program is in "+in, func(wire.Message) bool {
+			return slices.ContainsFunc(a.tree.Panes, func(p wire.Pane) bool { return p.ID == sh && p.Program == "sh" && p.Dir == in })
+		})
 	}
+	told(dir)
 	starts := func(what string, p wire.Place, want string) {
 		t.Helper()
 		a.send(&wire.Attach{Cols: 100, Rows: 5, Argv: []string{"sh", "-c", `pwd -P; read x`}, Place: p})
@@ -865,7 +891,9 @@ func TestASplitStartsWhereTheProgramBesideItIs(t *testing.T) {
 	starts("one beside a pane", wire.Place{Side: wire.SideBelow, To: sh}, dir)
 	starts("one in a tab of its own", wire.Place{}, home)
 	a.send(key(sh, terminal.KeyEnter, 0))
-	a.shows(sh, "gone")
+	told(filepath.Join(dir, "gone"))
+	a.send(key(sh, terminal.KeyEnter, 0))
+	a.shows(sh, "\ngone")
 	starts("one beside a pane whose directory is gone", wire.Place{Side: wire.SideBelow, To: sh}, home)
 
 	// Where the kernel does not tell, as of a program of root's, it is the one told last

@@ -131,7 +131,8 @@ Where an `Attach` that starts a session puts its pane, or a `Change` sends one:
   that is `main`, where the sessions of an `Attach` that says nothing of a place go.
 
 The group shows the tab it comes to, and that has it in focus. A session started beside a
-pane with no directory starts where that pane's program is, and any other in the user's home.
+pane with no directory starts where that pane's program is, one in a tab of its own in the
+user's home.
 
 ### A change
 
@@ -206,7 +207,8 @@ directory, `Copies`, and two marks, is told once a second at most:
 - While the program holds a synchronized update open, the server holds the
   session's updates until it closes or a bound passes.
 - A session whose program ended answers the clients attached to it until each is
-  sent its `Exited`, and is kept for no other. That goes once the client was sent the
+  sent its `Exited`, and is kept for no other but one that may yet
+  [fetch a selection](#a-pane) it set. The `Exited` goes once the client was sent the
   last rows and state and can have no selection left to ask for: an update that counts
   one is followed by two more to acknowledge, of no rows where none changed, and so is
   a selection `Fetched`. A client asks behind the `Ack` of the first, or, with a

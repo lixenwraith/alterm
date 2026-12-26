@@ -680,7 +680,7 @@ func (s *server) become(asker *conn, path string) error {
 		return errors.New("another file took its place meanwhile")
 	}
 	if !stay {
-		s.tell(asker, "another version of alterm serves now, its sessions kept: that one shows them")
+		s.dismiss(asker, "another version of alterm serves now, its sessions kept: that one shows them")
 	}
 	for i := range l.Sessions { // with what a client let go of had typed yet
 		l.Sessions[i].Input = l.Sessions[i].ss.in
@@ -778,9 +778,9 @@ func (s *server) staying(asker *conn) (all []joined) {
 	return all
 }
 
-// tell tells every client but asker why it is let go of, and takes what each had sent
+// dismiss tells every client but asker why it is let go of, and takes what each had sent
 // until it ends: a key typed is its program's still
-func (s *server) tell(asker *conn, why string) {
+func (s *server) dismiss(asker *conn, why string) {
 	s.mu.Lock()
 	var all sync.WaitGroup
 	for c := range s.conns {

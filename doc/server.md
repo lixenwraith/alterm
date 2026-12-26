@@ -73,8 +73,35 @@ more than their sessions' numbers.
   between two tabs, each tab has its focus at the place it had it, as one rotated does.
 - A place is looked at before the program for it is started, and once more after: one that
   went meanwhile has the program hung up, and the client told.
+- A program beside a pane, asked for with no directory, starts where that one's is, asked of the
+  kernel then, or where it was told to be last; and at home where that is gone.
 - The group shown last is that of the session a client attached to last, and as a client's
   connection ends the one of its own last: so who closes a terminal finds the group it showed.
+
+### What it tells of a session
+
+The program in its terminal's foreground, that one's directory, the title it set, how many
+selections it did, and whether a row changed or its bell rang with no client attached.
+
+- A session is looked at 100 ms after it writes, by when a command typed is the foreground's,
+  then a second after the last look for as long as it writes, and once behind its last byte. One
+  at rest has no timer, so with all at rest the server sleeps.
+- The kernel is asked with nothing held: for the terminal's foreground process group
+  (`TIOCGPGRP`, of the master), and for the first argument and the directory of its first
+  process, on Linux by `/proc/<pid>/cmdline` and `cwd`, on FreeBSD by `kern.proc.args` and
+  `kern.proc.cwd`. A program's name is that argument's last part, so a script has its
+  interpreter's.
+- Where a pipeline's first program ended no process has the group's number. The last begun of
+  those that go on is told of then, until it ends: looked for on Linux from the session's first
+  process down, by each one's `children`, and on FreeBSD among all there are
+  (`kern.proc.pgrp`). A look that took more than a millisecond is not had again for 5 s.
+  FreeBSD's takes in a program started with no shell, whose group alterm's leader leads.
+- What the kernel does not tell stays as it was told last: the directory of a program of
+  another user's, as under `sudo`, or one that was removed. Where FreeBSD is set to
+  `security.bsd.unprivileged_proc_debug=0` it tells of no directory at all, and each session
+  is told of in the one it started in.
+- A session whose program set a selection and ended is kept 10 s where a client reads the tree,
+  which may fetch that yet, and is told of once more where it had not told of the selection.
 
 ## A server replaced
 

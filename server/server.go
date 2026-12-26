@@ -170,6 +170,7 @@ type server struct {
 	mu       sync.Mutex
 	tree     tree
 	sessions map[uint32]*session // that of each of its panes
+	past     map[uint32]*session // ended, with a selection set, while a client may yet fetch that
 	conns    map[*conn]bool
 	last     uint32 // the last session's number
 	closing  bool
@@ -177,7 +178,7 @@ type server struct {
 
 func newServer(cfg config.Config, ln *net.UnixListener, lock *os.File) *server {
 	return &server{cfg: cfg, uid: os.Getuid(), grace: endGrace, ln: ln, lock: lock, start: startProgram,
-		sessions: make(map[uint32]*session), conns: make(map[*conn]bool)}
+		sessions: make(map[uint32]*session), past: make(map[uint32]*session), conns: make(map[*conn]bool)}
 }
 
 // serve accepts clients until no session and no client is left
@@ -212,10 +213,14 @@ func (s *server) idle() {
 	}
 }
 
+// session is session id, or while that may be asked of one that ended
 func (s *server) session(id uint32) *session {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.sessions[id]
+	if ss := s.sessions[id]; ss != nil {
+		return ss
+	}
+	return s.past[id]
 }
 
 // peerUID is the user of the process at the other end of nc, as the kernel had
@@ -613,14 +618,15 @@ func (c *conn) hear(first bool) {
 func (c *conn) alter(n uint32, do func(t *tree) (ends []uint32, used []*tab, err error)) {
 	s := c.s
 	s.sizing.Lock()
-	defer s.sizing.Unlock()
 	s.mu.Lock()
 	ends, used, err := do(&s.tree)
 	if err != nil {
 		s.mu.Unlock()
-		c.send(&wire.Error{Text: err.Error(), N: n})
+		s.sizing.Unlock()
+		c.send(&wire.Error{Text: err.Error(), N: n}) // which waits where the client reads nothing
 		return
 	}
+	defer s.sizing.Unlock()
 	var ended []*session
 	for _, id := range ends {
 		ended = append(ended, s.sessions[id])
@@ -699,9 +705,11 @@ func (c *conn) tree(dst []byte) []byte {
 		return dst
 	}
 	m := s.tree.since(c.told)
-	for _, ss := range s.sessions {
-		if ss.rev > c.told {
-			m.Panes = append(m.Panes, ss.pane)
+	for _, all := range [...]map[uint32]*session{s.sessions, s.past} {
+		for _, ss := range all {
+			if ss.rev > c.told {
+				m.Panes = append(m.Panes, ss.pane)
+			}
 		}
 	}
 	slices.SortFunc(m.Panes, func(a, b wire.Pane) int { return cmp.Compare(a.ID, b.ID) })
