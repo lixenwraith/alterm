@@ -23,7 +23,7 @@ offset  size  field
 
 Every number in a payload is little-endian. Cells cross as they lie in memory,
 twelve bytes each, and their extras eight, which a `Hello` checks: it carries a
-known cell and a known extra beside the version, 6, and a peer that lays either
+known cell and a known extra beside the version, 7, and a peer that lays either
 out otherwise, or speaks another version, is refused. The version is told of one refused, so
 a client knows an older server from a newer.
 
@@ -41,8 +41,9 @@ To the server:
 
 - `Hello`: first, each way.
 - `Attach`: join a session, or with session 0 start one: a command in a
-  directory, the user's shell with none. It carries the client's size.
-- `Detach`, `Kill`: leave a session, which goes on; end it.
+  directory, the user's shell with none, at a place in [the tree](#the-tree). It
+  carries the client's size.
+- `Detach`, `Kill`: leave a session, which goes on; end it, and close its pane.
 - `Resize`: the client's size, which the session takes once that client types.
 - `Input`: a key, a pointer event, a paste or a focus change, as an event. The
   server sends the program its bytes as the modes that program set ask. A key
@@ -56,6 +57,8 @@ To the server:
 - `Search`: the match of a text nearest a cell, back or forth, by the client's own
   number: the text 1,024 bytes at most, the cell a `Spot`, its row numbered as with
   `Lines` sent to history.
+- `Watch`: the tree asked for whole, and each change of it from then on.
+- `Change`: a change of the tree, one of [those there are](#a-change-of-the-tree).
 
 To the client:
 
@@ -76,6 +79,8 @@ To the client:
   client asks on from where an answer ends.
 - `Found`: the answer to a `Search`, by its number: whether there is a match, and the
   `Spot`s of its first cell and its last, their rows numbered as with `Lines`.
+- `Tree`: the groups, tabs and panes, to a client that sent a `Watch`: all there are, and
+  after that those that changed. `Tree.Apply` brings a client's copy up to date.
 - `Title`, `Sessions`, `Exited`, `Error`.
 
 A client places history's rows by `State.Lines`, row `y` line `Lines + y`. A
@@ -84,6 +89,88 @@ numbers every row anew by adding 2^32, so rows a client holds are behind the
 oldest line held after it: it drops them and asks again. That aside, `Lines`
 moves with the screen's top, so a client knows how far that went however many
 resizes an update gathers, and places an answer numbered after the state it has.
+
+## The tree
+
+- The server's groups, in an order, have each a name and its tabs, in an order. A tab is a
+  pane, or a split, whose parts lie side by side or one above another, each a pane or a split
+  again. A pane is one session's, and every session has one.
+- Numbers name them, from 1 on and none twice for as long as a server goes on, replaced or
+  not: a group, a tab and a split one of its kind's, and a pane its session's. No two groups
+  have one name; a tab has a name only where it was given one.
+- A `Tree` holds what is and not what was done: each group, tab and pane that changed, as it
+  is now, and every group's number in order. What no order, group or tab names any more is
+  gone. So a client needs no rule of what a change does, and one slow to read is sent
+  what there is by then: two changes as one, and never half of one.
+- One for every client are the tab a group shows and the one it showed before that, a tab's
+  focus, and whether that has all the tab's room (`Fill`), which ends as the focus moves. The
+  next client then finds them as they were left, keys go to a pane that is seen, and a pane
+  is as large in one client's tab as in another's. The group a client shows is its own.
+- `Last` is the group a client showed last, which one that starts may show. No message says
+  what a client shows: it attaches to that. So the group is that of the session a client
+  attached to last, and once a client leaves, the one that client had shown.
+
+### A tab's parts
+
+- `Parts` has each split ahead of its own, `Of` of them; a pane has none. A pane beside two
+  that lie one above the other is a split of two, the pane, a split `Down` of two, a pane and
+  a pane.
+- `Share` is a part's of its split, and those of a split come to 65,536. They are no
+  cells, as clients of two sizes show one tree. A client gives a split's parts the cells that
+  what it draws between them leaves: with the shares of the first k parts added up, those
+  end at that sum times the cells over 65,536, rounded, a half up. Two clients of a size so
+  lay a tab alike, and up to 2,048 cells a border told in shares is at the same cell again.
+
+### A place
+
+Where an `Attach` that starts a session puts its pane, or a `Change` sends one:
+
+- On a `Side` of pane `To`, left, right, above or below, with half of its room.
+- With no `Side`, in a tab of its own, the `At`-th of its group, or with 0 the last. The group
+  is `To`, or with 0 the one that `Name` names, made where there is none. With no name either
+  that is `main`, where the sessions of an `Attach` that says nothing of a place go.
+
+The group shows the tab it comes to, and that has it in focus. A session started beside a
+pane with no directory starts where that pane's program is, and any other in the user's home.
+
+### A change
+
+What a `Change` does (`Do`) to the group, tab, pane or split of its `ID`:
+
+- A group: name it (`Name`), move it (`At`, its place from 1, or 0 for the last), end it.
+- A tab: name it (`Name`, or none), move it (`To` and `At`, as a place's), show it, close it,
+  rotate it, each pane to the place of the next or of the one before (`At`).
+- A pane: focus it, have it fill its tab or no more (`At`), swap it with another (`To`), send
+  it to a place.
+- A split: set its shares (`Shares`).
+
+An `Attach` makes a group, a tab or a split with the session it starts there. A `Kill`
+closes a pane, and so does the end of its program; the last pane closes its tab, and the last
+tab its group.
+
+- `N` is the client's own number for an `Attach`, a `Kill` or a `Change`, from 1 up, or 0 for
+  none. The server does them one after another, whoever asks. One that names what is gone, or
+  a group by a name another has, is refused by an `Error` with its number.
+- `Tree.N` is the last of the client's own that was done, and comes behind the `Error` of any
+  before it. So a client knows what became of each, and may hold until then the keys typed
+  behind one that moves the focus.
+- For a session started the `Attached` comes first, then the `Tree` that has its pane, then
+  its first `Update`.
+
+### A pane
+
+What the server knows of a session, attached to or not, a program's name, its title and its
+directory, `Copies`, and two marks, is told once a second at most:
+
+- `Wrote` and `Rang` say that it changed a row, and that its bell rang, with no client
+  attached. They go as one attaches.
+- `Copies` counts the selections its program set. As it moves a client fetches both, attached
+  or not, and one put at a count past the last it took is new. What the first `Tree` counts
+  was set before, and a pane that comes later began at 0.
+- A program that set one as it ended has its pane in one `Tree` more, though no tab names it,
+  and what it set can be fetched for ten seconds.
+- A name and a title hold no control character. A directory is a path's bytes, whatever they
+  are.
 
 ## A search
 
@@ -133,5 +220,9 @@ A frame of no length, of no type or past 16 MiB; a payload cut short or with
 bytes left over; an `Update` whose marks lie off its screen, whose extras are of
 rows it does not mark, or whose cells and extras are not its marked rows'; a
 `Rows` whose extras are of rows it does not hold; a `Search` whose text is past 1,024
-bytes, is not UTF-8 or holds a control character. A peer that sends one is
-disconnected.
+bytes, is not UTF-8 or holds a control character; a name of a group or a tab past 256
+bytes, or else such a one; a `Tree` with a tab whose parts are not one whole, of 256 panes at
+most, with its focus among them. A peer that sends one is disconnected.
+
+No `Tree` is past 16 MiB: a server has 4,096 sessions at most, a tab 256 panes, a program's
+name and its title are cut at 256 bytes, and a directory of more than 1,024 is not told.

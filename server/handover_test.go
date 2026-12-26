@@ -85,7 +85,7 @@ func faulty(more ...[2]string) [][2]string {
 var variants = map[string]map[string][][2]string{
 	"alterm": nil,
 	"form":   {"core/core.go": {{"	Form      = 1\n	FormLeast = 1\n", "	Form      = 2\n	FormLeast = 2\n"}}},
-	"wire":   {"wire/wire.go": {{"const Version = 6\n", "const Version = 7\n"}}},
+	"wire":   {"wire/wire.go": {{"const Version = 7\n", "const Version = 8\n"}}},
 	"faulty": {"server/handover.go": faulty()},
 	"hasty": {"server/handover.go": faulty([2]string{"	hereWait  = 5 * time.Second\n", "	hereWait  = 2 * time.Second\n"},
 		[2]string{"	loadWait  = 10 * time.Second\n", "	loadWait  = time.Second\n"}),

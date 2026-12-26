@@ -21,14 +21,24 @@ import (
 )
 
 // Version is the protocol's, which a Hello carries: the two ends must agree
-const Version = 6
+const Version = 7
 
 // MaxFrame bounds a frame's type and payload, so no peer can ask for more memory, and
-// MaxText the bytes of the text a Search looks for
+// MaxText the bytes of the text a Search looks for. A Tree is held to a frame by the rest: the
+// bytes of a name, a program's and a title, those of a directory, and the sessions of a server.
 const (
-	MaxFrame = 16 << 20
-	MaxText  = 1 << 10
+	MaxFrame    = 16 << 20
+	MaxText     = 1 << 10
+	MaxName     = 256
+	MaxDir      = 1 << 10
+	MaxSessions = 1 << 12
+	MaxPanes    = 256 // a tab's
 )
+
+// treeMost is the longest Tree there can be, each session in a tab and a group of its own and
+// every text at its most, which a frame holds: this does not compile where one would not
+const treeMost = 17 + MaxSessions*(4+22+MaxName+24+MaxName+21+2*MaxName+MaxDir)
+const _ = uint(MaxFrame - treeMost)
 
 // Type is a message's kind, the byte after a frame's length
 type Type uint8
@@ -54,6 +64,9 @@ const (
 	TypeFetched // to the client, only in answer to a Fetch
 	TypeSearch  // to the server
 	TypeFound   // to the client, only in answer to a Search
+	TypeWatch   // to the server, as is the next
+	TypeChange
+	TypeTree // to the client, once it sent a Watch
 )
 
 // Errors a frame or a payload is refused with
@@ -118,19 +131,45 @@ type Message interface {
 // in memory beside the version: a peer that lays cells out otherwise is refused.
 type Hello struct{}
 
-// Attach joins this connection to a session, or with Session 0 starts one: Argv
-// in Dir, the user's shell with no Argv. Cols and Rows are the client's screen.
+// Attach joins this connection to a session, or with Session 0 starts one at its
+// Place: Argv in Dir, the user's shell with no Argv. Cols and Rows are the client's
+// screen, and N its number for what it asks, 0 for none.
 type Attach struct {
 	Session    uint32
 	Cols, Rows int
 	Dir        string
 	Argv       []string
+	N          uint32
+	Place
 }
 
-// Detach takes this connection off a session, which goes on; Kill ends it
+// Place is where a session's pane goes. With a Side it is there of pane To, and takes
+// half its room. With none it has a tab of its own, the At-th from 1 of its group's, or
+// with 0 the last: group To, or with 0 the one Name names, MainGroup with none, which is
+// made where there is none.
+type Place struct {
+	Side uint8
+	To   uint32
+	At   int
+	Name string
+}
+
+// The sides of a pane
+const (
+	SideLeft uint8 = iota + 1
+	SideRight
+	SideAbove
+	SideBelow
+)
+
+// MainGroup names the group of a session started at no Place
+const MainGroup = "main"
+
+// Detach takes this connection off a session, which goes on; Kill ends it, and its pane,
+// N the client's number for that
 type (
 	Detach struct{ Session uint32 }
-	Kill   struct{ Session uint32 }
+	Kill   struct{ Session, N uint32 }
 )
 
 // Resize is the client's screen for a session, which the session takes once that
@@ -218,8 +257,12 @@ type Exited struct {
 	Status  int
 }
 
-// Error is why the server refused what a client asked
-type Error struct{ Text string }
+// Error is why the server refused what a client asked, N the client's number for that, 0
+// where it had none
+type Error struct {
+	Text string
+	N    uint32
+}
 
 // What a Fetch asks for, and its Fetched holds, by kind
 const (
@@ -276,6 +319,86 @@ type Found struct {
 	First, Last Spot
 }
 
+// Watch asks for the tree whole, and for each change of it from then on
+type Watch struct{}
+
+// Change asks for a change of the tree: what Do says, done to the group, the tab, the pane
+// or the split that ID numbers, with what of the rest that takes. N is the client's number
+// for it.
+type Change struct {
+	N, ID uint32
+	Do    uint8
+	Place
+	Shares []uint16
+}
+
+// What a Change does, and what it takes beside its ID
+const (
+	GroupName uint8 = iota + 1 // Name
+	GroupMove                  // At, its place among them from 1, or with 0 the last
+	GroupEnd
+	TabName // Name, "" for none
+	TabMove // To and At, as a Place has them
+	TabShow
+	TabClose
+	TabRotate // At, 0 for each pane to the next one's place, or 1 back
+	PaneFocus
+	PaneFill   // At, 1 for the focus and all its tab's room, or 0 for that no more
+	PaneSwap   // To, the pane whose place it takes, and which has its
+	PaneSend   // a Place
+	SplitShare // Shares, one for each of its parts, which come to Whole
+)
+
+// Whole is what the shares of a split's parts come to
+const Whole = 1 << 16
+
+// Tree is the groups, the tabs and the panes, as they are: in answer to a Watch all there
+// are, and after it those that changed since the last. One that nothing names any more is
+// gone. Apply brings a receiver's copy up to date.
+type Tree struct {
+	N      uint32   // the last of the client's own numbers that is done
+	Last   uint32   // the group a client showed last, 0 for none
+	Order  []uint32 // every group, in order
+	Groups []Group
+	Tabs   []Tab
+	Panes  []Pane
+}
+
+// Group is a group: its tabs in order, of them the one it shows and the one it showed
+// before that, 0 for none
+type Group struct {
+	ID, Shown, Before uint32
+	Name              string
+	Tabs              []uint32
+}
+
+// Tab is a tab: its name where it was given one, its parts, and of its panes the one with
+// the focus, which with Fill has all its room
+type Tab struct {
+	ID, Focus uint32
+	Fill      bool
+	Name      string
+	Parts     []Part
+}
+
+// Part is a part of a tab: a pane by its session's number, or a split by its own with Of
+// parts, which follow it, side by side or, Down, one above another. Share is what it has of
+// the split it is in, 0 for a tab's first, which is all of it.
+type Part struct {
+	ID        uint32
+	Share, Of uint16
+	Down      bool
+}
+
+// Pane is what the server knows of a session: the program in its foreground, the title that
+// set, the directory it is in, how many selections were set, and whether it changed a row or
+// rang with no client attached
+type Pane struct {
+	ID, Copies          uint32
+	Wrote, Rang         bool
+	Program, Title, Dir string
+}
+
 func (*Hello) Type() Type    { return TypeHello }
 func (*Attach) Type() Type   { return TypeAttach }
 func (*Detach) Type() Type   { return TypeDetach }
@@ -306,6 +429,9 @@ func (*Fetch) Type() Type    { return TypeFetch }
 func (*Fetched) Type() Type  { return TypeFetched }
 func (*Search) Type() Type   { return TypeSearch }
 func (*Found) Type() Type    { return TypeFound }
+func (*Watch) Type() Type    { return TypeWatch }
+func (*Change) Type() Type   { return TypeChange }
+func (*Tree) Type() Type     { return TypeTree }
 
 // news makes an empty message of each type
 var news = [...]func() Message{
@@ -319,6 +445,8 @@ var news = [...]func() Message{
 	TypeExited: func() Message { return new(Exited) }, TypeError: func() Message { return new(Error) },
 	TypeFetch: func() Message { return new(Fetch) }, TypeFetched: func() Message { return new(Fetched) },
 	TypeSearch: func() Message { return new(Search) }, TypeFound: func() Message { return new(Found) },
+	TypeWatch: func() Message { return new(Watch) }, TypeChange: func() Message { return new(Change) },
+	TypeTree: func() Message { return new(Tree) },
 }
 
 // Append appends m's frame to dst
@@ -469,6 +597,37 @@ func (d *dec) words(dst []uint64) []uint64 {
 	return w
 }
 
+// ids puts numbers behind their count
+func ids(b []byte, v []uint32) []byte {
+	b = u16(b, len(v))
+	for _, n := range v {
+		b = u32(b, n)
+	}
+	return b
+}
+
+func (d *dec) ids() (v []uint32) {
+	for n := d.u16(); n > 0 && d.err == nil; n-- {
+		v = append(v, d.u32())
+	}
+	return v
+}
+
+func place(b []byte, p Place) []byte { return str(u16(u32(append(b, p.Side), p.To), p.At), p.Name) }
+
+func (d *dec) place() Place {
+	return Place{Side: d.u8(), To: d.u32(), At: d.u16(), Name: d.line(MaxName)}
+}
+
+// line is a text that a line can hold, most bytes at most: any other is refused
+func (d *dec) line(most int) string {
+	s := d.str()
+	if len(s) > most || !utf8.ValidString(s) || strings.ContainsFunc(s, unicode.IsControl) {
+		d.err = ErrPayload
+	}
+	return s
+}
+
 func (*Hello) put(b []byte) []byte {
 	return append(append(u16(append(b, mark...), Version), cellBytes(probe[:])...), extraBytes(probeExtra[:])...)
 }
@@ -488,7 +647,7 @@ func (m *Attach) put(b []byte) []byte {
 	for _, a := range m.Argv {
 		b = str(b, a)
 	}
-	return b
+	return place(u32(b, m.N), m.Place)
 }
 
 func (m *Attach) get(d *dec) {
@@ -496,12 +655,13 @@ func (m *Attach) get(d *dec) {
 	for n := d.u16(); n > 0 && d.err == nil; n-- {
 		m.Argv = append(m.Argv, d.str())
 	}
+	m.N, m.Place = d.u32(), d.place()
 }
 
 func (m *Detach) put(b []byte) []byte { return u32(b, m.Session) }
 func (m *Detach) get(d *dec)          { m.Session = d.u32() }
-func (m *Kill) put(b []byte) []byte   { return u32(b, m.Session) }
-func (m *Kill) get(d *dec)            { m.Session = d.u32() }
+func (m *Kill) put(b []byte) []byte   { return u32(u32(b, m.Session), m.N) }
+func (m *Kill) get(d *dec)            { m.Session, m.N = d.u32(), d.u32() }
 
 func (m *Resize) put(b []byte) []byte { return u16(u16(u32(b, m.Session), m.Cols), m.Rows) }
 func (m *Resize) get(d *dec)          { m.Session, m.Cols, m.Rows = d.u32(), d.u16(), d.u16() }
@@ -562,8 +722,8 @@ func (m *Title) get(d *dec)          { m.Session, m.Text = d.u32(), d.str() }
 func (m *Exited) put(b []byte) []byte { return i32(u32(b, m.Session), m.Status) }
 func (m *Exited) get(d *dec)          { m.Session, m.Status = d.u32(), d.i32() }
 
-func (m *Error) put(b []byte) []byte { return str(b, m.Text) }
-func (m *Error) get(d *dec)          { m.Text = d.str() }
+func (m *Error) put(b []byte) []byte { return u32(str(b, m.Text), m.N) }
+func (m *Error) get(d *dec)          { m.Text, m.N = d.str(), d.u32() }
 
 func (m *Fetch) put(b []byte) []byte { return u32(append(u32(b, m.Session), m.Kind), m.N) }
 func (m *Fetch) get(d *dec)          { m.Session, m.Kind, m.N = d.u32(), d.u8(), d.u32() }
@@ -580,12 +740,8 @@ func (m *Search) put(b []byte) []byte {
 	return str(spot(u64(flag(u32(u32(b, m.Session), m.N), m.Back), m.Lines), m.From), m.Text)
 }
 
-// A Search is refused whose text is longer than MaxText, or no text a line could hold
 func (m *Search) get(d *dec) {
-	m.Session, m.N, m.Back, m.Lines, m.From, m.Text = d.u32(), d.u32(), d.flag(), d.u64(), d.spot(), d.str()
-	if len(m.Text) > MaxText || !utf8.ValidString(m.Text) || strings.ContainsFunc(m.Text, unicode.IsControl) {
-		d.err = ErrPayload
-	}
+	m.Session, m.N, m.Back, m.Lines, m.From, m.Text = d.u32(), d.u32(), d.flag(), d.u64(), d.spot(), d.line(MaxText)
 }
 
 func (m *Found) put(b []byte) []byte {
@@ -594,6 +750,153 @@ func (m *Found) put(b []byte) []byte {
 
 func (m *Found) get(d *dec) {
 	m.Session, m.N, m.Found, m.Lines, m.First, m.Last = d.u32(), d.u32(), d.flag(), d.u64(), d.spot(), d.spot()
+}
+
+func (*Watch) put(b []byte) []byte { return b }
+func (*Watch) get(*dec)            {}
+
+func (m *Change) put(b []byte) []byte {
+	b = u16(place(u32(append(u32(b, m.N), m.Do), m.ID), m.Place), len(m.Shares))
+	for _, s := range m.Shares {
+		b = u16(b, int(s))
+	}
+	return b
+}
+
+func (m *Change) get(d *dec) {
+	m.N, m.Do, m.ID, m.Place = d.u32(), d.u8(), d.u32(), d.place()
+	for n := d.u16(); n > 0 && d.err == nil; n-- {
+		m.Shares = append(m.Shares, uint16(d.u16()))
+	}
+}
+
+// The marks of a Pane, as a Tree has them in a byte
+const (
+	markWrote = 1 << iota
+	markRang
+)
+
+func (m *Tree) put(b []byte) []byte {
+	b = u16(ids(u32(u32(b, m.N), m.Last), m.Order), len(m.Groups))
+	for _, g := range m.Groups {
+		b = ids(str(u32(u32(u32(b, g.ID), g.Shown), g.Before), g.Name), g.Tabs)
+	}
+	b = u16(b, len(m.Tabs))
+	for _, t := range m.Tabs {
+		b = u16(str(flag(u32(u32(b, t.ID), t.Focus), t.Fill), t.Name), len(t.Parts))
+		for _, p := range t.Parts {
+			b = flag(u16(u16(u32(b, p.ID), int(p.Share)), int(p.Of)), p.Down)
+		}
+	}
+	b = u16(b, len(m.Panes))
+	for _, p := range m.Panes {
+		var marks uint8
+		if p.Wrote {
+			marks |= markWrote
+		}
+		if p.Rang {
+			marks |= markRang
+		}
+		b = str(str(str(append(u32(u32(b, p.ID), p.Copies), marks), p.Program), p.Title), p.Dir)
+	}
+	return b
+}
+
+// A Tree is refused where a tab's parts are not one whole or its focus is no pane of it
+func (m *Tree) get(d *dec) {
+	m.N, m.Last, m.Order = d.u32(), d.u32(), d.ids()
+	for n := d.u16(); n > 0 && d.err == nil; n-- {
+		m.Groups = append(m.Groups, Group{ID: d.u32(), Shown: d.u32(), Before: d.u32(), Name: d.line(MaxName), Tabs: d.ids()})
+	}
+	for n := d.u16(); n > 0 && d.err == nil; n-- {
+		t := Tab{ID: d.u32(), Focus: d.u32(), Fill: d.flag(), Name: d.line(MaxName)}
+		for n := d.u16(); n > 0 && d.err == nil; n-- {
+			t.Parts = append(t.Parts, Part{ID: d.u32(), Share: uint16(d.u16()), Of: uint16(d.u16()), Down: d.flag()})
+		}
+		if m.Tabs = append(m.Tabs, t); !t.sound() {
+			d.err = ErrPayload
+		}
+	}
+	for n := d.u16(); n > 0 && d.err == nil; n-- {
+		p := Pane{ID: d.u32(), Copies: d.u32()}
+		marks := d.u8()
+		p.Wrote, p.Rang = marks&markWrote != 0, marks&markRang != 0
+		if p.Program, p.Title, p.Dir = d.line(MaxName), d.line(MaxName), d.str(); len(p.Dir) > MaxDir {
+			d.err = ErrPayload
+		}
+		m.Panes = append(m.Panes, p)
+	}
+}
+
+// sound is whether t's parts are one whole, no split of fewer than two and the shares of each
+// come to Whole, with each pane once among them, MaxPanes at most, and the focus one of those
+func (t *Tab) sound() bool {
+	type split struct{ left, sum int }
+	var in []split // those not at their end yet, the innermost last
+	var panes []uint32
+	for i, p := range t.Parts {
+		if first := i == 0; first != (p.Share == 0) || first != (len(in) == 0) || p.Of == 1 {
+			return false
+		} else if !first {
+			in[len(in)-1].left--
+			in[len(in)-1].sum += int(p.Share)
+		}
+		if p.Of > 0 {
+			in = append(in, split{left: int(p.Of)})
+		} else {
+			panes = append(panes, p.ID)
+		}
+		for n := len(in); n > 0 && in[n-1].left == 0; n = len(in) {
+			if in[n-1].sum != Whole {
+				return false
+			}
+			in = in[:n-1]
+		}
+	}
+	if len(in) > 0 || len(panes) > MaxPanes || !slices.Contains(panes, t.Focus) {
+		return false
+	}
+	slices.Sort(panes)
+	return len(slices.Compact(panes)) == len(panes)
+}
+
+// Apply brings t, a receiver's copy of the tree, up to date: what m has takes the place of
+// what t had of its number, and what is not named any more goes. A copy has its groups in
+// their order, the tabs of each in theirs and the panes as those have them.
+func (m *Tree) Apply(t *Tree) {
+	t.N, t.Last, t.Order = m.N, m.Last, m.Order
+	t.Groups = renewed(t.Order, t.Groups, m.Groups, func(g *Group) uint32 { return g.ID })
+	var named []uint32
+	for _, g := range t.Groups {
+		named = append(named, g.Tabs...)
+	}
+	t.Tabs, named = renewed(named, t.Tabs, m.Tabs, func(t *Tab) uint32 { return t.ID }), nil
+	for _, tab := range t.Tabs {
+		for _, p := range tab.Parts {
+			if p.Of == 0 {
+				named = append(named, p.ID)
+			}
+		}
+	}
+	t.Panes = renewed(named, t.Panes, m.Panes, func(p *Pane) uint32 { return p.ID })
+}
+
+// renewed is the entry of each number named, as now has it, or else was
+func renewed[T any](named []uint32, was, now []T, id func(*T) uint32) []T {
+	by := make(map[uint32]*T, len(named))
+	for _, all := range [][]T{was, now} {
+		for i := range all {
+			by[id(&all[i])] = &all[i]
+		}
+	}
+	out := make([]T, 0, len(named))
+	for _, n := range named {
+		if e := by[n]; e != nil {
+			out = append(out, *e)
+			delete(by, n)
+		}
+	}
+	return out
 }
 
 func (m *Sessions) put(b []byte) []byte {
