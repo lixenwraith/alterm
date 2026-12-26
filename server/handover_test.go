@@ -211,9 +211,11 @@ func (s *stage) sessions(names ...string) (all [][2]string) {
 		if err != nil {
 			continue
 		}
-		for line := range strings.Lines(out) {
-			id, _, _ := strings.Cut(line, ":")
-			all = append(all, [2]string{id, name})
+		for line := range strings.Lines(out) { // beside a group's and a tab's
+			if line, in := strings.CutPrefix(line, "    "); in {
+				id, _, _ := strings.Cut(line, ":")
+				all = append(all, [2]string{id, name})
+			}
 		}
 		return all
 	}
