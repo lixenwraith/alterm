@@ -5,6 +5,7 @@ package main
 import (
 	"bufio"
 	"cmp"
+	"encoding/binary"
 	"fmt"
 	"math/rand/v2"
 	"os"
@@ -20,6 +21,7 @@ import (
 
 	"github.com/lixenwraith/alterm/client"
 	"github.com/lixenwraith/alterm/config"
+	"github.com/lixenwraith/color"
 	"github.com/lixenwraith/terminal"
 	"github.com/lixenwraith/terminal/atlas"
 	"github.com/lixenwraith/terminal/window"
@@ -71,10 +73,10 @@ func tools(t *testing.T, names ...string) {
 	}
 }
 
-// managed has openbox manage the window open on the test's X server, whose id it returns: as
-// it starts it takes a window that is there, and may miss one that opens. Its test has asked
+// manager has openbox manage the windows of the test's X server: as it starts it takes one that
+// is there, and may miss one that opens, so it has started once this returns. Its test has asked
 // for openbox, and for xprop to ask it by.
-func managed(t *testing.T) string {
+func manager(t *testing.T) {
 	t.Helper()
 	manager := exec.Command("openbox", "--sm-disable")
 	if err := manager.Start(); err != nil {
@@ -84,6 +86,12 @@ func managed(t *testing.T) string {
 		manager.Process.Kill()
 		manager.Wait()
 	})
+	says(t, "(WINDOW)", "xprop", "-root", "_NET_CLIENT_LIST")
+}
+
+// managed is the id of the one window that openbox manages
+func managed(t *testing.T) string {
+	t.Helper()
 	return "0x" + strings.TrimSpace(says(t, "# 0x", "xprop", "-root", "_NET_CLIENT_LIST"))
 }
 
@@ -189,14 +197,16 @@ func TestAFontIsAFileFirstAndThenAFacesNumber(t *testing.T) {
 // size is not read
 func TestAFontThatDoesNotOpenIsToldOf(t *testing.T) {
 	dir := t.TempDir()
-	there, huge, pipe := filepath.Join(dir, "there.ttf"), filepath.Join(dir, "huge.ttf"), filepath.Join(dir, "pipe.ttf")
-	if err := cmp.Or(os.WriteFile(there, []byte("no font"), 0o600), os.WriteFile(huge, nil, 0o600), os.Truncate(huge, fontMost+1), syscall.Mkfifo(pipe, 0o600)); err != nil {
+	there, huge, pipe, halves := filepath.Join(dir, "there.ttf"), filepath.Join(dir, "huge.ttf"), filepath.Join(dir, "pipe.ttf"), filepath.Join(dir, "halves.ttc")
+	if err := cmp.Or(os.WriteFile(there, []byte("no font"), 0o600), os.WriteFile(huge, nil, 0o600), os.Truncate(huge, fontMost+1), syscall.Mkfifo(pipe, 0o600),
+		os.WriteFile(halves, halfFaces('中'), 0o600)); err != nil {
 		t.Fatal(err)
 	}
 	for _, c := range []struct{ font, why, name string }{
 		{there + "x", "no such file or directory", "there.ttfx"},
 		{there, "font: ", "there.ttf"},
 		{there + "#7", "font: ", "there.ttf#7"},
+		{halves + "#2", "font: no face 2 in a file of 2", "halves.ttc#2"},
 		{huge, "no font file", "huge.ttf"},
 		{pipe, "no font file", "pipe.ttf"},
 		{"/dev/zero", "no font file", "zero"},
@@ -208,6 +218,101 @@ func TestAFontThatDoesNotOpenIsToldOf(t *testing.T) {
 	}
 	if faces, err := fallback(nil); faces != nil || err != nil {
 		t.Errorf("no font named: %v, %v", faces, err)
+	}
+}
+
+// halfFaces is a collection of two TrueType faces that draw r alone: a block over the left half
+// of its em, and one over the right
+func halfFaces(r rune) []byte {
+	numbers := func(n any) []byte { b, _ := binary.Append(nil, binary.BigEndian, n); return b }
+	words, longs := func(n ...uint16) []byte { return numbers(n) }, func(n ...uint32) []byte { return numbers(n) }
+	const faces, em = 2, 1000
+	file := append(append([]byte("ttcf"), longs(0x10000, faces)...), make([]byte, 4*faces)...)
+	for i := range faces {
+		block := slices.Concat(words(1, 0, 0, 0, 0, 3, 0), []byte{1, 1, 1, 1}, words(uint16(i)*em/2, 0, em/2, 0, 0, em, 0, 0x10000-em))
+		tables := []struct {
+			tag   string
+			bytes []byte
+		}{
+			{"cmap", slices.Concat(words(0, 1, 3, 10), longs(12), words(12, 0), longs(28, 0, 1, uint32(r), uint32(r), 1))},
+			{"glyf", block},
+			{"head", slices.Concat(make([]byte, 18), words(em), make([]byte, 30), words(1, 0))},
+			{"hhea", append(make([]byte, 34), words(2)...)},
+			{"hmtx", words(em, 0, em, 0)},
+			{"loca", longs(0, 0, uint32(len(block)))},
+			{"maxp", append(words(1, 0, 2), make([]byte, 26)...)},
+		}
+		binary.BigEndian.PutUint32(file[12+4*i:], uint32(len(file)))
+		at := len(file) + 12
+		file = append(append(file, longs(0x10000)...), words(uint16(len(tables)), 0, 0, 0)...)
+		file = append(file, make([]byte, 16*len(tables))...)
+		for j, table := range tables {
+			file = append(file, make([]byte, -len(file)&3)...)
+			copy(file[at+16*j:], slices.Concat([]byte(table.tag), longs(0, uint32(len(file)), uint32(len(table.bytes)))))
+			file = append(file, table.bytes...)
+		}
+	}
+	return file
+}
+
+// seen waits until the test's X server shows the color want at a pixel of its screen, and
+// returns the color it then shows at any other. Its test has asked for import.
+func seen(t *testing.T, x, y int, want color.RGB) func(x, y int) color.RGB {
+	t.Helper()
+	const width, height = 1280, 800
+	var got color.RGB
+	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+		out, _ := exec.Command("import", "-window", "root", "-depth", "8", "rgb:-").Output()
+		if len(out) != 3*width*height {
+			continue
+		}
+		at := func(x, y int) color.RGB { p := out[3*(y*width+x):]; return color.RGB{R: p[0], G: p[1], B: p[2]} }
+		if got = at(x, y); got == want {
+			return at
+		}
+	}
+	t.Fatalf("the pixel at %d, %d is %v, never %v", x, y, got, want)
+	return nil
+}
+
+// The window draws a rune that Hack lacks by the first face the settings name that opens and
+// has it, a collection's first with no number and else the one of that number, and as ▯, whose
+// middle is clear, where none does
+func TestTheWindowDrawsWhatHackLacksWithTheFacesThatOpen(t *testing.T) {
+	tools(t, "import")
+	xvfb(t)
+	dir := t.TempDir()
+	halves, other := filepath.Join(dir, "halves.ttc"), filepath.Join(dir, "other.ttc")
+	if err := cmp.Or(os.WriteFile(halves, halfFaces('中'), 0o600), os.WriteFile(other, halfFaces('文'), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	ink, none := color.RGB{R: 0xc0, G: 0xc0, B: 0xc0}, color.RGB{}
+	for _, c := range []struct {
+		fonts       []string
+		left, right color.RGB
+	}{
+		{nil, none, none}, {[]string{other}, none, none}, {[]string{halves + "#2"}, none, none},
+		{[]string{halves}, ink, none}, {[]string{halves + "#1", halves}, none, ink},
+		{[]string{filepath.Join(dir, "gone.ttf"), other, halves + "#1"}, none, ink},
+	} {
+		cfg := config.Default()
+		cfg.FallbackFonts = c.fonts
+		term, _ := openWindow(cfg)
+		if term == nil {
+			t.Skip("no window opens")
+		}
+		if err := term.Init(); err != nil {
+			t.Fatal(err)
+		}
+		const own = terminal.AttrFgDefault | terminal.AttrBgDefault
+		cells := make([]terminal.Cell, 80*24)
+		cells[0], cells[1], cells[2] = terminal.Cell{Rune: '中', Attrs: own | terminal.AttrWide}, terminal.Cell{Attrs: own | terminal.AttrSpacer}, terminal.Cell{Rune: '█', Attrs: own}
+		term.Flush(cells, 80, 24)
+		at := seen(t, 2*12+6, 12, ink) // the block behind it, drawn with it
+		if left, right := at(9, 12), at(15, 12); left != c.left || right != c.right {
+			t.Errorf("with %q the halves of a wide rune are drawn %v and %v, want %v and %v", c.fonts, left, right, c.left, c.right)
+		}
+		term.Fini()
 	}
 }
 
@@ -292,6 +397,101 @@ func TestAWindowHasNoGuard(t *testing.T) {
 	}
 }
 
+// The window is drawn in the settings' colors: a program's text and an index of it, the cells
+// around them and the strip; in the program's once it sets its own, but for the strip, and in the
+// settings' again as it resets those
+func TestTheWindowIsDrawnInTheSettingsColors(t *testing.T) {
+	tools(t, "import")
+	end := xvfb(t)
+	fg, bg, red := color.RGB{R: 0xc0, G: 0xca, B: 0xf5}, color.RGB{R: 0x1a, G: 0x1b, B: 0x26}, color.RGB{R: 0xf7, G: 0x76, B: 0x8e}
+	palette := slices.Repeat([]string{"#808080"}, 16)
+	palette[1] = red.Hex()
+	cfg := own(t, "printf '█\\033[31m█\\033[m'\nread -r _\nprintf '\\033]4;1;#010101\\007\\033]10;#020202\\007\\033]11;#030303\\007'\nread -r _\nprintf '\\033]104\\007\\033]110\\007\\033]111\\007'\nread -r _\n",
+		fmt.Sprintf("[colors]\nforeground = %q\nbackground = %q\npalette = %s\n", fg.Hex(), bg.Hex(), strings.ReplaceAll(fmt.Sprintf("%q", palette), " ", ", ")))
+	term, ended := windowOf(t, cfg)
+	shows := func(what string, fg, red, bg color.RGB) {
+		t.Helper()
+		at := seen(t, 12+6, 12, red)
+		if text, beside := at(6, 12), at(5*12, 12); text != fg || beside != bg {
+			t.Errorf("%s: text is drawn %v and a cell of nothing %v, want %v and %v", what, text, beside, fg, bg)
+		}
+		if strip := at(40*12, 23*24+12); strip != cfg.Colors.Foreground {
+			t.Errorf("%s: the strip is %v, want the settings' foreground, %v", what, strip, cfg.Colors.Foreground)
+		}
+	}
+	shows("the program set none", fg, red, bg)
+	press(term, terminal.Event{Key: terminal.KeyEnter})
+	shows("it set its own", color.RGB{R: 2, G: 2, B: 2}, color.RGB{R: 1, G: 1, B: 1}, color.RGB{R: 3, G: 3, B: 3})
+	press(term, terminal.Event{Key: terminal.KeyEnter})
+	shows("it reset them", fg, red, bg)
+	end()
+	<-ended
+}
+
+// Alterm run from a file of another name opens a window of its own class all the same, by which
+// a desktop finds its entry and a window manager its rules
+func TestTheWindowsClassIsAltermWhateverTheFileIsNamed(t *testing.T) {
+	tools(t, "openbox", "xprop")
+	xvfb(t)
+	manager(t)
+	cfg := own(t, "exec cat\n", "")
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	binary, err := os.ReadFile(self)
+	if err != nil {
+		t.Fatal(err)
+	}
+	another := filepath.Join(t.TempDir(), "another")
+	if err := os.WriteFile(another, binary, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(another, "-window", "-config", cfg.File)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer cmd.Wait()
+	defer cmd.Process.Signal(syscall.SIGTERM)
+	if class := says(t, "= ", "xprop", "-id", managed(t), "WM_CLASS"); class != "\"alterm\", \"alterm\"\n" {
+		t.Errorf("the window's class is %s", class)
+	}
+}
+
+// Asked for so the window opens maximized, as its manager has it, and the program in it starts
+// on a screen of that size and is told no other; else it opens 80 by 24. The pixels it then has
+// past its whole cells are the settings' background.
+func TestTheWindowOpensMaximized(t *testing.T) {
+	tools(t, "openbox", "xprop", "import")
+	bg := color.RGB{R: 0x1a, G: 0x1b, B: 0x26}
+	for _, maximized := range []bool{false, true} {
+		end := xvfb(t)
+		manager(t)
+		told := filepath.Join(t.TempDir(), "told")
+		cfg := own(t, "trap 'stty size >>\""+told+"\"' WINCH\nstty size >>\""+told+"\"\nprintf '\\033]2;ready\\007'\nwhile :; do sleep 9 & wait; kill $!; done\n",
+			fmt.Sprintf("maximized = %v\n[colors]\nbackground = %q\n", maximized, bg.Hex()))
+		term, ended := windowOf(t, cfg)
+		id := managed(t)
+		says(t, `"ready"`, "xprop", "-id", id, "_NET_WM_NAME")
+		cols, rows := term.Size()
+		if state := says(t, "_NET_WM_STATE", "xprop", "-id", id, "_NET_WM_STATE"); maximized != strings.Contains(state, "MAXIMIZED_VERT") || maximized != strings.Contains(state, "MAXIMIZED_HORZ") {
+			t.Errorf("maximized %v: the window's state is %s", maximized, state)
+		}
+		if fills := cols == 1280/12 && rows > 800/24-3; fills != maximized || !fills && (cols != 80 || rows != 24) {
+			t.Errorf("maximized %v: the window opens %d by %d", maximized, cols, rows)
+		}
+		time.Sleep(100 * time.Millisecond) // for one more to come
+		if text, _ := os.ReadFile(told); string(text) != fmt.Sprintf("%d %d\n", rows-1, cols) {
+			t.Errorf("maximized %v: the program is told %q, on a grid of %d by %d", maximized, text, cols, rows)
+		}
+		if maximized { // 106 columns of 12 pixels, centered in 1280
+			seen(t, 1280-2, 400, bg)
+		}
+		end()
+		<-ended
+	}
+}
+
 // Under a window manager each zoom step gives the grid its cell leaves of the window, of
 // which a program inside is told once, and full screen the screen's, the window saying so
 // until it is back. The X server going away ends the client alone: its session is the
@@ -303,6 +503,7 @@ func TestTheWindowZoomsFillsTheScreenAndLeavesItsSessions(t *testing.T) {
 	cfg := own(t, "echo the session goes on\ntrap 'stty size >>\""+told+"\"' WINCH\nstty size >>\""+told+"\"\nwhile :; do sleep 9 & wait; kill $!; done\n",
 		"[chords]\nfullscreen = \"f11\"\n")
 	term, ended := windowOf(t, cfg)
+	manager(t)
 	managed(t)
 	var want []string
 	sized := func(what string, cols, rows int) {
@@ -397,6 +598,7 @@ func TestAnEdgeDraggedAfterAZoomStopsAtWholeCells(t *testing.T) {
 	tools(t, "xdotool", "xwininfo", "openbox", "xprop")
 	xvfb(t)
 	term, _ := windowOf(t, own(t, "exec sleep 60\n", ""))
+	manager(t)
 	id := managed(t)
 	place := func(name string) (n int) {
 		fmt.Sscan(says(t, name+":", "xwininfo", "-id", id), &n)

@@ -146,9 +146,10 @@ func TestTheCursorGoesWhereEachKeyTakesIt(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		for seed := range uint64(150) {
 			r := rand.New(rand.NewPCG(seed, 3))
-			cols, high := 3+r.IntN(20), 1+r.IntN(9)
+			cfg, cols, h := eitherStrip(seed), 3+r.IntN(20), 1+r.IntN(9) // of which the mode shows h rows
+			high := h + int(cfg.Strip)
 			k := lettered(r, cols, high)
-			d := drive(t, config.Default(), k, r.IntN(int(k.State().History)+1))
+			d := drive(t, cfg, k, r.IntN(int(k.State().History)+1))
 			d.keys(r, "ctrl_b [")
 			c, s := d.client, d.client.shown()
 			if c.mode == nil {
@@ -162,7 +163,7 @@ func TestTheCursorGoesWhereEachKeyTakesIt(t *testing.T) {
 				for range r.IntN(3) * r.IntN(2) {
 					d.writes = append(d.writes, "\r\n"+strings.Repeat(string(rune('a'+r.IntN(26))), r.IntN(cols)))
 				}
-				h, first, whole := c.height(s), c.first(s), d.whole(s.screen.State)
+				first, whole := c.first(s), d.whole(s.screen.State)
 				want := moves[key](whole, was, col, first, h)
 				d.keys(r, name)
 				if got := c.cursor(s); got != want {
@@ -233,7 +234,7 @@ func TestTheViewHoldsItsLinesInTheMode(t *testing.T) {
 			r := rand.New(rand.NewPCG(seed, 4))
 			k := scrolling(r, 2+r.IntN(9))
 			st := k.State()
-			d := drive(t, config.Default(), k, r.IntN(int(st.History)+1))
+			d := drive(t, eitherStrip(seed), k, r.IntN(int(st.History)+1))
 			d.keys(r, "ctrl_b [")
 			before, cursor := d.shown(), d.term.placed
 			d.check = func(rows []string) {
@@ -288,6 +289,46 @@ func TestALineComeBackToIsShownAsItIs(t *testing.T) {
 	}
 }
 
+// So is one above a view that has gone down its screen, as with no row of the strip's own it
+// does to show the last line: whatever is written there, though no frame is drawn after
+func TestALineAboveAViewGoneDownIsShownAsItIs(t *testing.T) {
+	for _, waits := range []bool{false, true} {
+		synctest.Test(t, func(t *testing.T) {
+			r, k := rand.New(rand.NewPCG(1, 1)), vt.New(8, 3, 100)
+			k.Feed([]byte("1\r\n2\r\n3\r\n4\r\n5\r\n6\r\n7\r\n8\r\n9"))
+			d := drive(t, eitherStrip(1), k, 0)
+			shows := func(what string, want ...string) {
+				t.Helper()
+				if got := d.shown(); !slices.Equal(got, want) {
+					t.Errorf("the terminal waits %v, %s: the view shows %q, want %q", waits, what, got, want)
+				}
+			}
+			d.keys(r, "ctrl_b [")
+			shows("the mode begun", "7", "8")
+			d.keys(r, "G")
+			shows("at the newest line", "8", "9")
+			d.writes, d.term.waits = []string{"\x1b[HX"}, waits
+			d.settle(r)
+			d.keys(r, "k k")
+			d.term.waits = false
+			d.draw(nil)
+			shows("back at the first", "X", "8")
+			d.keys(r, "k k k k")
+			shows("and in history", "3", "4")
+		})
+	}
+	synctest.Test(t, func(t *testing.T) { // and all from far above it down to a line longer than the screen is copied
+		r, k, long := rand.New(rand.NewPCG(1, 1)), vt.New(8, 3, 1000), strings.Repeat("abcd", 40)
+		want := long + strings.Repeat("\nx", 300) + "\n" + long
+		k.Feed([]byte(strings.ReplaceAll(want, "\n", "\r\n")))
+		d := drive(t, eitherStrip(1), k, 0)
+		d.keys(r, "ctrl_b [ g")
+		if d.keys(r, "V G G y"); !slices.Equal(d.term.copies(), []string{"1 " + want, "0 " + want}) || d.client.mode != nil {
+			t.Errorf("a selection down to the newest line is not copied, or the mode goes on: %v", d.client.mode != nil)
+		}
+	})
+}
+
 // goTo takes the mode's cursor to a cell of the view by its keys for a cell and a line, or to
 // the wide rune's cell where that is its spacer
 func (d *driven) goTo(r *rand.Rand, row, x int) {
@@ -313,16 +354,17 @@ func (f *fake) copies() (all []string) {
 // A selection by keys, by cells and by lines, is the pointer's from the same cell to the
 // same: the cells shown, and the text, which copy hands to both selections as it leaves
 func TestASelectionByKeysIsThePointers(t *testing.T) {
-	cfg := config.Default()
-	cfg.Pointer = config.PointerAlterm
 	synctest.Test(t, func(t *testing.T) {
 		for seed := range uint64(1500) {
+			cfg := eitherStrip(seed)
+			cfg.Pointer = config.PointerAlterm
 			r := rand.New(rand.NewPCG(seed, 5))
 			cols, high := 4+int(seed%9), 3+int(seed%7)
 			k := lettered(r, cols, high)
 			back := r.IntN(min(int(k.State().History), 300) + 1)
 			byKeys, byPointer := drive(t, cfg, k, back), drive(t, cfg, k, back)
 			byKeys.keys(r, "ctrl_b [")
+			high = len(byKeys.shown()) // but for a row that the strip is over
 			y0, x0, y1, x1 := r.IntN(high), r.IntN(cols), r.IntN(high), r.IntN(cols)
 			byKeys.goTo(r, y0, x0)
 			x0 = byKeys.client.mode.x // a wide rune's cell where that is its spacer
@@ -829,7 +871,7 @@ func TestKeysPressedAtOnceDoWhatEachWould(t *testing.T) {
 			cols, high := 3+r.IntN(20), 2+r.IntN(9)
 			k := lettered(r, cols, high)
 			at := r.IntN(int(k.State().History) + 1)
-			once, each := drive(t, config.Default(), k, at), drive(t, config.Default(), k, at)
+			once, each := drive(t, eitherStrip(seed), k, at), drive(t, eitherStrip(seed), k, at)
 			for range 5 {
 				// A key that drops or leaves ends a search at once, so there is one or there are such keys
 				keys, others := "ctrl_b [ ? a enter", []string{"n", "N"}
@@ -875,9 +917,9 @@ func TestTheModeKeepsItsPlaceOnANewWidth(t *testing.T) {
 			r := rand.New(rand.NewPCG(seed, 7))
 			cols, high := 4+int(seed%9), 4+int(seed%7)
 			k := flowing(r, cols, high)
-			d := drive(t, config.Default(), k, r.IntN(int(k.State().History))*r.IntN(2))
+			d := drive(t, eitherStrip(seed), k, r.IntN(int(k.State().History))*r.IntN(2))
 			d.keys(r, "ctrl_b [ H")
-			for range r.IntN(high) {
+			for range r.IntN(len(d.shown())) {
 				d.keys(r, "j")
 			}
 			d.keys(r, []string{"v l", "V $"}[r.IntN(2)])
@@ -975,7 +1017,7 @@ func TestTheModesViewHasNoRowOfALineGone(t *testing.T) {
 			for i := range 60 {
 				k.Feed(fmt.Appendf(nil, "\r\n  line %d", i))
 			}
-			d := drive(t, config.Default(), k, 0)
+			d := drive(t, eitherStrip(seed), k, 0)
 			d.check = func(rows []string) {
 				if slices.Contains(rows, "") {
 					t.Fatalf("seed %d: a frame on the way shows %q", seed, rows)
@@ -1171,7 +1213,7 @@ func TestTheModesViewIsAsItWasOnceAHeightIsUndone(t *testing.T) {
 			r := rand.New(rand.NewPCG(seed, 10))
 			high := 2 + r.IntN(9)
 			k := scrolling(r, high)
-			d := drive(t, config.Default(), k, r.IntN(int(k.State().History)+1))
+			d := drive(t, eitherStrip(seed), k, r.IntN(int(k.State().History)+1))
 			d.keys(r, "ctrl_b [ v k")
 			c, s := d.client, d.client.shown()
 			before, cursor, sel, numbered := d.shown(), d.term.placed, c.sel.cells, k.State().Lines>>32
@@ -1183,7 +1225,7 @@ func TestTheModesViewIsAsItWasOnceAHeightIsUndone(t *testing.T) {
 			on := before[cursor.Y]
 			for i := range 1 + r.IntN(4) {
 				for range 1 + r.IntN(2) {
-					d.sizes = append(d.sizes, [2]int{8, 1 + r.IntN(20)})
+					d.sizes = append(d.sizes, [2]int{8, 2 - d.strip + r.IntN(20)}) // of a row but the strip's
 				}
 				if d.settle(r); most > 0 || slices.Contains(before, "") {
 					break

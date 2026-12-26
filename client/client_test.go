@@ -869,14 +869,17 @@ func FuzzAnyBytesFromAServer(f *testing.F) {
 			acts = append(acts, ev, left(4, 1, terminal.MouseActionPress), left(2, 0, terminal.MouseActionDrag))
 		}
 	}
-	for from := range 8 {
+	for from := range 8 { // and with a row for the strip or none
 		f.Add(stream, uint8(from*len(acts)/8))
+		f.Add(stream, uint8(from*len(acts)/8+1))
 	}
 	cfg := config.Default()
 	cfg.Links.Schemes = nil // no opener runs
 	f.Fuzz(func(t *testing.T, data []byte, from uint8) {
 		term := newDesk(12, 5)
 		term.keep, term.refuses[terminal.SelectionPrimary] = false, true
+		cfg := cfg
+		cfg.Strip = config.Strip(from % 2)
 		c := newClient(term, io.Discard, cfg)
 		r := &reader{src: bytes.NewReader(data), buf: make([]byte, 0, 1<<16)}
 		for i := 0; !c.done; i++ {
@@ -911,8 +914,8 @@ func FuzzAnyBytesFromAServer(f *testing.F) {
 // A frame's making at 240x66, as a client makes one for each update of the session shown: the
 // update parsed and applied and the frame composed, one row changed or every row, one row with
 // every row composed, with a selection over it being made or the view scrolled back half a
-// page, half of what it shows history kept; and either with a link marked, with colors set,
-// with those and underlines colored by index, and with the screen reversed
+// page, half of what it shows history kept; and either with a link marked, with colors set, by
+// the program or in the settings, underlines colored by index, and the screen reversed
 func BenchmarkFrame(b *testing.B) {
 	const w, h, lines = 240, 66, 1000
 	linked := func(cl *client, s *session) { // the pointer over a link on the first row
@@ -942,6 +945,8 @@ func BenchmarkFrame(b *testing.B) {
 		{"every row, a link", h - 1, false, linked},
 		{"one row, colors set", 1, false, colored},
 		{"every row, colors set", h - 1, false, colored},
+		{"one row, the settings' colors set", 1, false, nil},
+		{"every row, the settings' colors set", h - 1, false, nil},
 		{"one row, underlines by index", 1, false, colored},
 		{"every row, underlines by index", h - 1, false, colored},
 		{"one row, reversed", 1, false, nil},
@@ -949,9 +954,13 @@ func BenchmarkFrame(b *testing.B) {
 		{"every row, in the mode", h - 1, false, (*client).enter},
 	} {
 		b.Run(c.name, func(b *testing.B) {
-			term := newFake(w, h)
+			term, cfg := newDesk(w, h), config.Default()
 			term.keep = false
-			cl := newClient(term, io.Discard, config.Default())
+			var on terminal.Terminal = term.fake
+			if strings.Contains(c.name, "the settings'") { // in the window, a theme's
+				on, cfg.Colors = term, config.Colors{Foreground: color.RGB{R: 1}, Background: color.RGB{G: 1}, Palette: [16]color.RGB{1: {B: 1}}}
+			}
+			cl := newClient(on, io.Discard, cfg)
 			cl.handle(&wire.Attached{Session: 1, Cols: w, Rows: h - 1})
 			cells := make([]core.Cell, w*(h-1))
 			for i := range cells {
@@ -1389,7 +1398,6 @@ func TestTheLinkUnderThePointerIsShownAndOpened(t *testing.T) {
 		d.events <- at(1, 1, terminal.MouseActionMove, 0)
 		strip(" " + uris[1])
 		d.resize(cols, rows+1) // as a zoom does: over what the pointer is, its next move tells
-		s.expect(&wire.Resize{Session: 1, Cols: cols, Rows: rows})
 		strip(" 1")
 		ctrl := keyOf(terminal.KeyLeftCtrl, 0)
 		for _, ev := range []terminal.Event{at(8, 0, terminal.MouseActionPress, 0), at(1, 1, terminal.MouseActionDrag, 0), ctrl} {
@@ -1634,6 +1642,60 @@ func TestAProgramsColorsAreDrawnWithTheUpdateThatSetThem(t *testing.T) {
 	running(t, term, played)
 }
 
+// The settings' colors are the window's: a cell is drawn in them, in its program's over them,
+// and in them again as it resets those, all or one, in each session; nested, where the
+// terminal has its own, a cell of none goes as it is
+func TestTheSettingsColorsAreTheWindowsOwn(t *testing.T) {
+	const cols, rows = 4, 2
+	cfg := config.Default()
+	cfg.Colors.Foreground, cfg.Colors.Background, cfg.Colors.Palette[4] = color.RGB{R: 1, G: 1, B: 1}, color.RGB{R: 2, G: 2, B: 2}, color.RGB{R: 3, G: 3, B: 3}
+	own, four, nine := terminal.Cell{Rune: 'x', Attrs: terminal.AttrFgDefault | terminal.AttrBgDefault}, terminal.Cell{Rune: 'x', Fg: color.RGB{R: 4}, Attrs: terminal.AttrFg256}, color.RGB{R: 9, G: 9, B: 9}
+	cells := slices.Repeat([]core.Cell{own, four}, cols*rows/2)
+	rgb := func(fg, bg color.RGB) terminal.Cell { return terminal.Cell{Rune: 'x', Fg: fg, Bg: bg} }
+	inOwn := []terminal.Cell{rgb(cfg.Colors.Foreground, cfg.Colors.Background), rgb(cfg.Colors.Palette[4], color.RGB{})}
+	run := func(what string, c *client, term *fake, want map[string][]terminal.Cell) {
+		sets := func(id, count uint32, at ...int) { // sets the colors at to nine's and resets every other
+			u := update(id, count, cols, rows, cells, 0)
+			u.State.Colors = count
+			c.handle(arrives(u))
+			c.draw() // which asks for them
+			data := make([]byte, 4*258)
+			for _, i := range at {
+				copy(data[4*i:], []byte{9, 9, 9, 1})
+			}
+			c.handle(&wire.Fetched{Session: id, Kind: wire.FetchColors, Set: count, Data: string(data)})
+		}
+		shows := func(name string) {
+			t.Helper()
+			c.draw()
+			if frame, _ := term.last(); !slices.Equal(frame[:2], want[name]) {
+				t.Errorf("%s, %s: the cells are drawn as %+v, want %+v", what, name, frame[:2], want[name])
+			}
+		}
+		for id := range uint32(2) {
+			c.handle(&wire.Attached{Session: id + 1, Cols: cols, Rows: rows})
+			c.handle(arrives(update(id+1, 0, cols, rows, cells, 0)))
+			shows("none set")
+		}
+		sets(2, 1, 4, 256)
+		shows("two set")
+		sets(2, 2, 256)
+		shows("one reset")
+		sets(2, 3)
+		shows("none set")
+		sets(2, 4, 4, 256)
+		c.show(0)
+		shows("none set") // in the other session
+	}
+	d := newDesk(cols, rows+1)
+	run("in the window", newClient(d, io.Discard, cfg), d.fake, map[string][]terminal.Cell{"none set": inOwn,
+		"two set": {rgb(nine, cfg.Colors.Background), rgb(nine, color.RGB{})}, "one reset": {rgb(nine, cfg.Colors.Background), inOwn[1]}})
+	term, set := newFake(cols, rows+1), own
+	set.Fg, set.Attrs = nine, terminal.AttrBgDefault
+	run("nested", newClient(term, io.Discard, cfg), term, map[string][]terminal.Cell{"none set": {own, four},
+		"two set": {set, rgb(nine, color.RGB{})}, "one reset": {set, four}})
+}
+
 // An underline colored by an index goes to the terminal in the color its session's program
 // set that index to, a new one though no row of its changed, and by the index where that is
 // not set or reset, as another session shows it
@@ -1835,12 +1897,24 @@ type driven struct {
 	waits  bool                // for the last one's Ack
 	seq    uint32              // the last one's
 	check  func(rows []string) // is given each frame's rows, all but the strip
+	strip  int                 // the rows the strip has of its own, 1 or none
+}
+
+// eitherStrip is the defaults, by turns with a row of the strip's own and with none
+func eitherStrip(seed uint64) config.Config {
+	cfg := config.Default()
+	cfg.Strip = [...]config.Strip{config.StripAlways, config.StripTabs}[seed%2]
+	return cfg
 }
 
 // drive is a client of k's session, its view scrolled back back lines
 func drive(t *testing.T, cfg config.Config, k *vt.VT, back int) *driven {
 	st := k.State()
-	d := &driven{t: t, term: newFake(int(st.Cols), int(st.Rows)+1), core: k, owed: true, took: func() {}, seeks: func(*wire.Search) {}, check: func([]string) {}}
+	d := &driven{t: t, core: k, owed: true, took: func() {}, seeks: func(*wire.Search) {}, check: func([]string) {}}
+	if cfg.Strip == config.StripAlways {
+		d.strip = 1
+	}
+	d.term = newFake(int(st.Cols), int(st.Rows)+d.strip)
 	d.client = newClient(d.term, io.Discard, cfg)
 	d.draw(d.client.handle(&wire.Attached{Session: 1, Cols: int(st.Cols), Rows: int(st.Rows)}))
 	d.settle(rand.New(rand.NewPCG(0, 0)))
@@ -1857,10 +1931,15 @@ func (d *driven) rows(y, n int) []core.Cell {
 	return cells
 }
 
-// shown is the rows the last frame shows, all but the strip
+// shown is the rows the last frame shows, all but the strip, which has the last though it is
+// none of its own scrolled back, in the mode, and while it says anything else
 func (d *driven) shown() []string {
 	frame, _ := d.term.last()
-	return texts(frame[:len(frame)-d.term.w], d.term.w)
+	rows, c := texts(frame, d.term.w), d.client
+	if d.strip > 0 || c.mode != nil || c.shown().screen.Back > 0 || c.leading || c.message != "" {
+		rows = rows[:len(rows)-1]
+	}
+	return rows
 }
 
 // draw has the client draw what it can, and say what it has to
@@ -1909,7 +1988,7 @@ func (d *driven) settle(r *rand.Rand) {
 			if len(d.sizes) == 0 {
 				return false
 			}
-			d.term.w, d.term.h = d.sizes[0][0], d.sizes[0][1]+1
+			d.term.w, d.term.h = d.sizes[0][0], d.sizes[0][1]+d.strip
 			d.sizes = d.sizes[1:]
 			d.draw(d.client.event(terminal.Event{Type: terminal.EventResize, Width: d.term.w, Height: d.term.h}))
 			return true
@@ -1973,6 +2052,290 @@ func (d *driven) settle(r *rand.Rand) {
 	}
 }
 
+// tabbed is a client of a window with strip = "tabs", and the server's part played for the
+// sessions it opens: each message is answered as it is taken, late or never where a test says
+type tabbed struct {
+	t     *testing.T
+	c     *client
+	d     *desk
+	cores map[uint32]*vt.VT
+	seqs  map[uint32]uint32
+	tabs  []uint32          // the sessions the client has been told it joined, and not left
+	told  map[uint32][2]int // the size each was told last
+	joins [][2]int          // the size of each Attach not answered yet
+	last  uint32            // the newest session's number
+}
+
+// size is a session's screen with so many tabs: every row, but one for the strip over two or
+// more, though it be the only one
+func (b *tabbed) size(tabs int) [2]int {
+	return [2]int{b.d.w, max(b.d.h-min(max(tabs-1, 0), 1), 1)}
+}
+
+// does has one thing happen to the client, and sees that its sessions are told their size as
+// that has changed, once, and nothing else has them told any
+func (b *tabbed) does(what string, thing func()) {
+	b.t.Helper()
+	thing()
+	b.c.draw()
+	resized := map[uint32]int{}
+	for _, m := range said(b.c) {
+		switch m := m.(type) {
+		case *wire.Attach:
+			b.joins = append(b.joins, [2]int{m.Cols, m.Rows})
+			if got, want := b.joins[len(b.joins)-1], b.size(len(b.tabs)+1); got != want {
+				b.t.Fatalf("%s: with %d tabs a session is asked for at %v, want %v", what, len(b.tabs), got, want)
+			}
+		case *wire.Resize:
+			resized[m.Session]++
+			if got, want := [2]int{m.Cols, m.Rows}, b.size(len(b.tabs)); got != want || b.told[m.Session] == want {
+				b.t.Fatalf("%s: with %d tabs session %d is told %v, and was %v; want %v", what, len(b.tabs), m.Session, got, b.told[m.Session], want)
+			}
+			b.told[m.Session] = [2]int{m.Cols, m.Rows}
+			b.cores[m.Session].Resize(m.Cols, m.Rows)
+			b.update(m.Session)
+		case *wire.Detach:
+			b.left(m.Session)
+		case *wire.Kill:
+			b.left(m.Session)
+		case *wire.List:
+			b.c.handle(&wire.Sessions{List: []wire.Session{{ID: 90, Title: "one"}, {ID: 91, Title: "other"}}})
+		case *wire.History:
+			k := b.cores[m.Session]
+			first := max(m.Row, -int(k.State().History))
+			n := max(min(m.Row+m.N, int(k.State().Rows))-first, 0)
+			cells := make([]core.Cell, n*int(k.State().Cols))
+			k.Rows(cells, first, n)
+			b.c.handle(arrives(&wire.Rows{Session: m.Session, Row: first, Cols: int(k.State().Cols), Lines: k.State().Lines, Wraps: k.Wraps(nil, first, n), Cells: cells}))
+		case *wire.Fetch:
+			b.c.handle(&wire.Fetched{Session: m.Session, Kind: m.Kind, N: m.N, Data: "http://a.link"})
+		}
+	}
+	for id, n := range resized {
+		if n != 1 || !slices.Contains(b.tabs, id) {
+			b.t.Fatalf("%s: session %d is told a size %d times, of the tabs %v", what, id, n, b.tabs)
+		}
+	}
+	for _, id := range b.tabs {
+		if b.told[id] != b.size(len(b.tabs)) {
+			b.t.Fatalf("%s: with %d tabs session %d has been told %v, want %v", what, len(b.tabs), id, b.told[id], b.size(len(b.tabs)))
+		}
+	}
+}
+
+// left takes a session's tab off, as the client does
+func (b *tabbed) left(id uint32) {
+	b.tabs = slices.DeleteFunc(b.tabs, func(tab uint32) bool { return tab == id })
+}
+
+// update has the client take every row of a session's as they are
+func (b *tabbed) update(id uint32) {
+	k := b.cores[id]
+	st := k.State()
+	cols, rows := int(st.Cols), int(st.Rows)
+	cells, extras := make([]core.Cell, cols*rows), make([]core.Extra, cols*rows)
+	k.Rows(cells, 0, rows)
+	k.Extras(extras, 0, rows)
+	b.seqs[id]++
+	u := update(id, b.seqs[id], cols, rows, cells, 0)
+	u.State, u.Wraps, u.Planes, u.Extra = st, k.Wraps(nil, 0, rows), u.Dirty, func(y int) []core.Extra { return extras[y*cols : (y+1)*cols] }
+	b.c.handle(arrives(u))
+}
+
+// answer has the first Attach not answered yet join a new session, or refused
+func (b *tabbed) answer(refused bool) {
+	size := b.joins[0]
+	b.joins = b.joins[1:]
+	if refused {
+		b.c.handle(&wire.Error{Text: "it is refused"})
+		return
+	}
+	b.last++
+	k := vt.New(size[0], size[1], 50)
+	for i := range 40 { // lines, the last a link's
+		k.Feed(fmt.Appendf(nil, "\x1b]8;;http://a.link\x1b\\%d of %d\x1b]8;;\x1b\\\r\n", i, b.last))
+	}
+	k.Feed([]byte("\x1b]8;;http://a.link\x1b\\the last\x1b]8;;\x1b\\"))
+	b.cores[b.last], b.told[b.last], b.tabs = k, size, append(b.tabs, b.last)
+	b.c.handle(&wire.Attached{Session: b.last, Cols: size[0], Rows: size[1]})
+	b.update(b.last)
+}
+
+// With strip = "tabs" a session is told every row while it is the one tab, one row less while
+// there are more, as they go from one to two and back or the window resizes, and for nothing
+// that alterm says. That is over the last row, for as long as it is said, and every row else
+// is the session's.
+func TestTheStripHasARowForTwoTabsAndIsOverOnesLastAsItSays(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) { // no time passes, so no frame is drawn without the rows it waits for
+		counts := map[string]int{}
+		for seed := range uint64(400) {
+			r := rand.New(rand.NewPCG(seed, 12))
+			b := &tabbed{t: t, d: newDesk(40+r.IntN(20), 1+r.IntN(10)), cores: map[uint32]*vt.VT{}, seqs: map[uint32]uint32{}, told: map[uint32][2]int{}}
+			cfg := config.Default()
+			cfg.Strip = config.StripTabs
+			b.c = newClient(b.d, io.Discard, cfg)
+			keys := func(spelled string) func() {
+				return func() {
+					if b.c.leading { // it waits already
+						spelled = strings.TrimPrefix(spelled, "ctrl_b ")
+					}
+					for _, k := range strings.Fields(spelled) {
+						b.c.event(stroke(t, k))
+					}
+				}
+			}
+			b.does("the start", func() { b.c.attach(0, nil) })
+			b.does("the first joined", func() { b.answer(false) })
+			for step := range 80 {
+				c := b.c
+				name := fmt.Sprintf("seed %d, step %d: ", seed, step)
+				switch n := r.IntN(12); {
+				case n == 0 && len(b.tabs)+len(b.joins) < 4 && c.list == nil:
+					b.does(name+"a tab asked for", keys("ctrl_b c"))
+				case n <= 1 && len(b.joins) > 0:
+					b.does(name+"an answer", func() { b.answer(r.IntN(3) == 0) })
+				case n == 2 && len(b.tabs) > 1:
+					id := b.tabs[r.IntN(len(b.tabs))]
+					b.does(name+"a session's end", func() { b.left(id); c.handle(&wire.Exited{Session: id}) })
+				case n == 3 && len(b.tabs) > 1 && c.list == nil:
+					b.does(name+"a tab left", func() { // by the client, which says so once it is gone
+						b.left(c.shown().id)
+						keys([]string{"ctrl_b d", "ctrl_b &"}[r.IntN(2)])()
+					})
+				case n == 4:
+					b.d.w, b.d.h = 40+r.IntN(20), 1+r.IntN(10)
+					b.does(name+"a size", func() { c.event(terminal.Event{Type: terminal.EventResize, Width: b.d.w, Height: b.d.h}) })
+				case n == 5:
+					b.does(name+"the pointer moved", func() {
+						c.event(pointer(r.IntN([]int{8, b.d.w}[r.IntN(2)]), []int{b.d.h - 1, r.IntN(b.d.h)}[r.IntN(2)], terminal.MouseBtnNone, terminal.MouseActionMove, 0))
+					})
+				default:
+					said := []string{"ctrl_b", "ctrl_b [", "ctrl_b ? a b", "escape", "q", "x", "ctrl_b page_up", "shift_page_up", "ctrl_b end", "ctrl_b s", "ctrl_b n", "k", "ctrl_shift_f", "ctrl_b z"}
+					key := said[r.IntN(len(said))]
+					b.does(name+key, keys(key))
+				}
+				for range 6 { // what the server is asked is answered as the client takes it
+					b.does(name+"drawn", func() {})
+				}
+
+				s, link := c.shown(), c.frame.Link != 0
+				k, rows := b.cores[s.id], texts(b.d.frames[len(b.d.frames)-1], b.d.w)
+				says, want := "nothing", "" // what is over the tabs, and what the strip then holds
+				switch {
+				case c.list == nil && c.mode != nil && c.mode.text != nil:
+					says, want = "a text typed", " "+asks[c.mode.text.back]+": "
+				case c.message != "":
+					says, want = "a message", " "+c.message
+				case c.list != nil:
+					says = "a list"
+				case link:
+					says, want = "a link", " http://a.link"
+				case c.mode != nil:
+					says, want = "the mode", " select "
+				case s.screen.Back > 0:
+					says, want = "the lines back", fmt.Sprintf(" %d/%d", s.screen.Back, k.State().History)
+				case c.leading:
+					says, want = "the prefix", " ctrl_b"
+				}
+				if link && c.mode == nil && s.screen.Back == 0 && c.at[1] == b.d.h-1 {
+					says = "a link beneath that"
+				}
+				counts[says+map[bool]string{false: ", one tab", true: ", more tabs"}[len(b.tabs) > 1]]++
+				if len(b.tabs) > 1 || want != "" {
+					strip := rows[len(rows)-1]
+					if rows = rows[:len(rows)-1]; !strings.Contains(strip, want) || c.leading && !strings.HasSuffix(strip, " ctrl_b") {
+						t.Fatalf("%swith %d tabs and %s the strip shows %q, want %q", name, len(b.tabs), says, strip, want)
+					}
+				}
+				cells := make([]core.Cell, len(rows)*b.d.w)
+				k.Rows(cells, -s.screen.Back, len(rows))
+				if lines := texts(cells, b.d.w); c.list == nil && !slices.Equal(rows, lines) || c.list != nil && len(rows) > 0 && !strings.HasPrefix(rows[0], " sessions: ") {
+					t.Fatalf("%swith %d tabs and %s, %d lines back, the rows shown are %q, want %q", name, len(b.tabs), says, s.screen.Back, rows, lines)
+				}
+			}
+			if len(b.d.wrong) > 0 {
+				t.Fatalf("seed %d: the terminal was given %q", seed, b.d.wrong)
+			}
+		}
+		for _, says := range []string{"nothing", "a text typed", "a message", "a list", "a link", "the mode", "the lines back", "the prefix", "a link beneath that"} {
+			for _, tabs := range []string{", one tab", ", more tabs"} {
+				if n := counts[says+tabs]; n < 20 && says+tabs != "a link beneath that, more tabs" {
+					t.Errorf("%s%s: %d frames, too few to tell", says, tabs, n)
+				}
+			}
+		}
+	})
+}
+
+// With no row of the strip's own the last is the session's to the pointer: a press there is the
+// program's, or selects, or opens the link in it, though the strip shows that link's URI over
+// it. While the strip is there for anything else a press is no program's, no link is shown, and
+// a drag held on it scrolls forth. A page scrolled back keeps the screen's first line shown.
+func TestTheLastRowIsThePointersButBeneathWhatIsSaid(t *testing.T) {
+	const asks, last = core.ModeMouseClick, 23
+	press := func(y int, mods terminal.Modifier) terminal.Event {
+		return pointer(3, y, terminal.MouseBtnLeft, terminal.MouseActionPress, mods)
+	}
+	over := func(c *client, d *desk, what, want string) {
+		t.Helper()
+		for range 3 { // which stays, however many frames are drawn
+			c.owed = true
+			c.draw()
+			if strip, _ := stripOf(d.fake); strip != want {
+				t.Fatalf("%s, the last row shows %q, want %q", what, strip, want)
+			}
+		}
+	}
+	linked := func(s *session) {
+		s.linked, s.screen.Extras, s.uris = true, slices.Repeat([]core.Extra{{Link: 1}}, len(s.screen.Cells)), map[uint32]string{1: "x://1"}
+	}
+	for _, modes := range []core.Mode{0, asks} {
+		c, d := windowed(eitherStrip(1), modes)
+		theirs := func(what string, y int, want bool) {
+			t.Helper()
+			c.event(press(y, 0))
+			c.event(pointer(3, y, terminal.MouseBtnLeft, terminal.MouseActionRelease, 0))
+			ms := slices.DeleteFunc(said(c), func(m wire.Message) bool { return m.Type() != wire.TypeInput })
+			if len(ms) != map[bool]int{true: 2}[want && modes != 0] {
+				t.Errorf("modes %#x, %s: the program is told %v, want its press and release %v", modes, what, ms, want && modes != 0)
+			}
+		}
+		over(c, d, "with nothing said", "line 123")
+		theirs("a press on the last row", last, true)
+		linked(c.shown())
+		c.event(pointer(3, last, terminal.MouseBtnNone, terminal.MouseActionMove, 0))
+		over(c, d, "the pointer over a link there", " x://1")
+		theirs("a press on the link", last, true)
+		c.event(press(last, terminal.ModCtrl|terminal.ModShift))
+		over(c, d, "it clicked", " "+notOpened+"links.schemes has no x")
+		theirs("a press on the message", last, false)
+		theirs("a press above it", last-1, true)
+		c.event(pointer(4, last, terminal.MouseBtnNone, terminal.MouseActionMove, 0))
+		over(c, d, "the pointer moved beneath it", " "+notOpened+"links.schemes has no x")
+		c.event(pointer(3, 5, terminal.MouseBtnNone, terminal.MouseActionMove, 0))
+		over(c, d, "the pointer over a link shown", " x://1")
+	}
+
+	c, d := windowed(eitherStrip(1), 0)
+	c.shown().screen.State.CursorY = last
+	pressed(t, c, "shift_page_up")
+	frame, _ := d.last()
+	if rows := texts(frame, 80); rows[0] != "line 78" || rows[last-1] != "line 100" || c.shown().screen.Back != last-1 {
+		t.Errorf("a page back from the live screen shows %q to %q; want its first line, 100, to stay", rows[0], rows[last-1])
+	}
+	linked(c.shown())
+	c.event(pointer(3, last, terminal.MouseBtnNone, terminal.MouseActionMove, 0))
+	over(c, d, "scrolled back, the pointer on the strip", " 1"+strings.Repeat(" ", 71)+"22/100")
+	c.event(press(5, 0))
+	c.event(pointer(3, last, terminal.MouseBtnLeft, terminal.MouseActionDrag, 0))
+	if c.creep(); c.shown().screen.Back != last-2 {
+		t.Errorf("a drag held on the strip leaves the view %d lines back, want it a line forth of %d", c.shown().screen.Back, last-1)
+	}
+	if at, want := c.sel.cells.End, (view.Spot{Line: 100 - (last - 2) + last - 1, X: 79}); at != want {
+		t.Errorf("a drag held on the strip selects to %+v, want the last cell shown, %+v", at, want)
+	}
+}
+
 // scrolling is a core of 8 columns by high rows whose every line reads a number of its
 // own, as a shell leaves it, or a program that erased the rows below its cursor, or the
 // screen whole. Its history holds a screen's lines or more, and may be full.
@@ -2010,7 +2373,7 @@ func TestAViewShowsTheLinesItDidOnceAShorterScreenIsUndone(t *testing.T) {
 			k := scrolling(r, high)
 			held, lines := int(k.State().History), uint32(k.State().Lines)
 			back := 1 + r.IntN(held)
-			d := drive(t, config.Default(), k, back)
+			d := drive(t, eitherStrip(seed), k, back)
 			// Every line by its place, blank rows past the last, and how many of them history has lost
 			all, before := append(texts(d.rows(-held, held+high), 8), make([]string, high)...), d.shown()
 			lost := func() int { return held + int(int32(uint32(k.State().Lines)-lines)) - int(k.State().History) }
@@ -2035,7 +2398,7 @@ func TestAViewShowsTheLinesItDidOnceAShorterScreenIsUndone(t *testing.T) {
 			}
 			d.sizes = append(d.sizes, [2]int{8, high})
 			d.settle(r)
-			if got, want := d.shown(), all[max(held-back, lost()):][:high]; !slices.Equal(got, want) {
+			if got, want := d.shown(), all[max(held-back, lost()):][:high-1+d.strip]; !slices.Equal(got, want) {
 				t.Fatalf("seed %d: %d of %d lines back, the view shows %q, want %q, before %q", seed, back, held, got, want, before)
 			}
 		}
@@ -2077,11 +2440,11 @@ func every(k *vt.VT) []string {
 // lines it did, or what it was scrolled to since. Text on the live screen or out of history
 // is kept no more, and a selection being made goes.
 func TestAViewKeepsItsTextOnANewWidth(t *testing.T) {
-	cfg := config.Default()
-	cfg.Pointer = config.PointerAlterm
 	synctest.Test(t, func(t *testing.T) {
 		kept, legs := 0, 0
 		for seed := range uint64(3000) {
+			cfg := eitherStrip(seed)
+			cfg.Pointer = config.PointerAlterm
 			cols, high := 4+int(seed%9), 4+int(seed%7)
 			r := rand.New(rand.NewPCG(seed, 0))
 			k := flowing(r, cols, high)
@@ -2144,7 +2507,7 @@ func TestAViewKeepsItsTextOnANewWidth(t *testing.T) {
 				}
 				kept++
 				st, want := k.State(), held()-begins(every(k))+lead
-				if got := d.shown(); s.screen.Back != want || !slices.Equal(got, texts(d.rows(-want, int(st.Rows)), int(st.Cols))) || d.client.sel != nil {
+				if got := d.shown(); s.screen.Back != want || !slices.Equal(got, texts(d.rows(-want, int(st.Rows)-1+d.strip), int(st.Cols))) || d.client.sel != nil {
 					t.Fatalf("seed %d: %d lines back, by %v, the view is %d back, want %d and no selection, not %+v: %q", seed, back,
 						sizes, s.screen.Back, want, d.client.sel, got)
 				}
@@ -2493,10 +2856,10 @@ func arrives(m wire.Message) wire.Message {
 	return m
 }
 
-// windowed is a client of a window, its text cfg's size, that shows a session whose program
-// set modes, 100 lines of history held
+// windowed is a client of a window, its text cfg's size, that shows a session of 24 rows whose
+// program set modes, 100 lines of history held
 func windowed(cfg config.Config, modes core.Mode) (*client, *desk) {
-	d := newDesk(80, 25)
+	d := newDesk(80, 25-int(cfg.Strip)) // the strip's row, or none
 	d.cell = float64(cfg.TextSize)
 	c := newClient(d, io.Discard, cfg)
 	c.handle(&wire.Attached{Session: 1, Cols: 80, Rows: 24})
@@ -2982,4 +3345,33 @@ func TestACopyNoTerminalIsSentSaysSo(t *testing.T) {
 	if sent := out.out.String(); strings.Count(sent, "]52;") != 1 || !strings.Contains(sent, "]52;c;"+base64.StdEncoding.EncodeToString([]byte(most))) {
 		t.Errorf("the terminal was sent %d copies, not the one of %d bytes alone", strings.Count(sent, "]52;"), len(most))
 	}
+}
+
+// A session is told the size that the screen came to have while the server was asked for it, as
+// a window has whose manager is slow to maximize it, and none that it has been told
+func TestASizeThatComesAheadOfItsSessionIsToldIt(t *testing.T) {
+	c := newClient(newFake(4, 3), io.Discard, config.Default())
+	resizes := func(what string, want ...wire.Message) {
+		t.Helper()
+		ms := slices.DeleteFunc(said(c), func(m wire.Message) bool { return m.Type() != wire.TypeResize })
+		if !reflect.DeepEqual(ms, want) && len(ms)+len(want) > 0 {
+			t.Errorf("%s: the server is told %+v, want %+v", what, ms, want)
+		}
+	}
+	sized := func(w, h int) { c.event(terminal.Event{Type: terminal.EventResize, Width: w, Height: h}) }
+	c.attach(0, nil)
+	sized(6, 5)
+	resizes("no session yet")
+	c.handle(&wire.Attached{Session: 1, Cols: 4, Rows: 2})
+	resizes("the first joined", &wire.Resize{Session: 1, Cols: 6, Rows: 4})
+	c.attach(0, nil)
+	c.handle(&wire.Attached{Session: 2, Cols: 6, Rows: 4})
+	resizes("one joined at the size there is")
+	c.attach(9, nil)
+	c.attach(0, nil)
+	c.handle(&wire.Error{Text: "no session 9"})
+	sized(8, 3)
+	resizes("both", &wire.Resize{Session: 1, Cols: 8, Rows: 2}, &wire.Resize{Session: 2, Cols: 8, Rows: 2})
+	c.handle(&wire.Attached{Session: 3, Cols: 6, Rows: 4})
+	resizes("one joined behind one refused", &wire.Resize{Session: 3, Cols: 8, Rows: 2})
 }

@@ -10,12 +10,13 @@ import (
 	"github.com/lixenwraith/terminal"
 )
 
-// typing is a search's text as it is typed on the strip: back or forth, and whether the
-// search entered the mode, which leaving the text then leaves
+// typing is a search's text as it is typed on the strip: back or forth, whether the search
+// entered the mode, which leaving the text then leaves, and the rows the strip came over then
 type typing struct {
 	back    bool
 	text    string
 	entered bool
+	under   int
 }
 
 // searched is the text searched for last, by whom and in whatever session, and which way
@@ -38,15 +39,16 @@ const noSearch = "nothing was searched for yet"
 // where it is off
 func searches(back bool) func(*client, *session) {
 	return func(c *client, s *session) {
-		entered := c.mode == nil
-		if entered {
+		t, shown := &typing{back: back, entered: c.mode == nil}, c.height(s)
+		if t.entered {
 			if c.enter(s); c.mode == nil {
 				return
 			}
-		} else if t := c.mode.text; t != nil {
-			entered = t.entered
+			t.under = shown - c.height(s)
+		} else if was := c.mode.text; was != nil {
+			t.entered, t.under = was.entered, was.under
 		}
-		c.mode.text, c.owed = &typing{back: back, entered: entered}, true
+		c.mode.text, c.owed = t, true
 	}
 }
 
@@ -93,8 +95,8 @@ func (c *client) untype(*session) {
 }
 
 // takeText searches for the text typed, or with none for the last again: from the cursor, or
-// where the search entered the mode from the end of what the view shows, so that all of it is
-// searched first
+// where the search entered the mode from the end of what the view showed, so that all of it
+// is searched first
 func (c *client) takeText(s *session) {
 	t := c.mode.text
 	if t == nil {
@@ -108,7 +110,7 @@ func (c *client) takeText(s *session) {
 	if t.entered {
 		from = view.Spot{Line: c.first(s), X: -1}
 		if t.back {
-			from = view.Spot{Line: from.Line + int64(c.height(s)) - 1, X: int(s.screen.State.Cols)}
+			from = view.Spot{Line: from.Line + int64(c.height(s)+t.under) - 1, X: int(s.screen.State.Cols)}
 		}
 	}
 	c.search(s, from, t.back)

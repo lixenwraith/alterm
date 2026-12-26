@@ -73,6 +73,16 @@ Most keyboards type é as one rune, and where its program wrote e and a mark, as
 names files, a search finds none; nor the other way about. Closes with `view.Search`
 reading both in one form, by Unicode's decompositions, which the standard library has not.
 
+## A selection turned to lines takes one row of its first line
+
+- Priority: P3
+- Affected files: `client/selection.go`
+
+`V` pressed a page or more from where `v` began a selection takes the row that was, and not
+the rest of a line that wraps over others: they are kept no more by then, and rows are asked
+for only beside those that are. Closes with the line it began on asked for by itself, and
+kept apart from the view's.
+
 ## Which runes join in a cell is written twice
 
 - Priority: P3
@@ -82,20 +92,18 @@ reading both in one form, by Unicode's decompositions, which the standard librar
 lays a program's, and says again which runes join: a test holds one to the other. Closes
 with one function that both call, terminal's own beside its `RuneWidth` for one.
 
-## The window draws no wide rune
+## A wide rune takes a font file named by its path
 
-- Priority: P2, after lixenwraith/font has an engine
-- Affected files: `cmd/alterm/gui.go`, `config/`, `README.md`, `AGENTS.md`
+- Priority: P2
+- Affected files: `cmd/alterm/gui.go`, `config/`, `README.md`
 
-Its font holds none, so CJK and emoji show as ▯ across their two cells, and a letter with
-a mark as the letter alone. `fallback_fonts` names files to draw them from, and
-lixenwraith/font opens none yet, which the strip says. Closes with font's engine and:
+Hack and DejaVu hold no wide rune, so CJK and emoji are ▯ but where `fallback_fonts` names a
+file that has them, by a path an update of the font may move, read whole into each window's
+memory. Closes with:
 
-- a test that the window draws with the faces that open, and one that a number its file
-  has no face for is refused on the strip by name, the first never taken for it;
-- a family's name taken in a path's place, which an update of the font leaves as it is;
-- the system's fonts found where the setting names none;
-- terminal's GPU drawing their glyphs as its raster does, an item of its own.
+- a file mapped and not read: Noto Sans CJK's 19 MB are open in 1 ms so, and in 8 as they are;
+- a family's name taken in a path's place, found by font's `Names`;
+- the system's fonts found where the setting names none.
 
 ## A program reads no selection
 
@@ -111,10 +119,10 @@ it, and the answer sent the program.
 - Priority: P3
 - Affected files: `core/`, `server/`, `client/`
 
-A color a program set none of is answered as xterm's palette and terminal's own
-foreground and background have it, not as the client draws it. Closes with a
-client telling the server its colors and the core answering by those of the
-client that typed last.
+A program that asks for a color it did not set (OSC 4, 10 and 11) is told xterm's palette
+and terminal's own foreground and background, and not the settings' (`[colors]`) that the
+window draws in: on a light background it is told a dark one. Closes with a client telling
+the server its colors and the core answering by those of the client that typed last.
 
 ## What esctest and vttest find the core lacks
 

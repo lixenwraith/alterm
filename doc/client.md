@@ -14,8 +14,8 @@ lays out its frames and `config` reads its settings.
   serves them all. One whose own left the socket to another asks again, twice at most, as
   that has its lock a moment before it listens.
 - `Hello` each way, then for `alterm` alone a `List`, whose newest session it
-  shows or else starts one, then the `Attach`: the screen's size less the
-  strip's row, and the directory alterm was started in.
+  shows or else starts one, then the `Attach`: the screen's size less a row of the
+  strip's, and the directory alterm was started in.
 
 ## A frame
 
@@ -41,6 +41,22 @@ lays out its frames and `config` reads its settings.
   so a terminal that reads nothing is owed no more.
 - The terminal reports the pointer only while the shown program's modes ask,
   so its own selection and wheel work otherwise. Pastes arrive whole.
+
+## The strip's row
+
+- With `strip = "tabs"` the strip has a row of its own over two tabs or more. As they go
+  from one to two and back each session is told its new size, once, and for nothing that the
+  strip says. A new session is asked for at the size it has beside the tabs there are, so a
+  second one's program starts at that and is told no other.
+- Over one tab no row is the strip's (`view.Frame.Bare`): it is drawn over the last while it
+  has more to say than its tab, the program's cursor hidden beneath it. The frame is drawn
+  whole as it comes and as it goes.
+- So a view scrolled back and the mode's, which always say where they stand, are a row
+  shorter than the screen (`client.room`), and a page is by that. The mode begins on the last
+  row shown where the program's cursor is beneath the strip; `j` or `G` bring up the line
+  there, and a search back begins at it.
+- The last row is the pointer's while the strip is not over it, and beneath a link's URI too:
+  the link may be in that row, and else would come and go from frame to frame.
 
 ## Keys
 
@@ -174,6 +190,8 @@ lays out its frames and `config` reads its settings.
   changes the strip alone. A view that went on with its program would move the text under a
   cursor on its way to it. A line out of view is let go of and read again as it is then,
   but one that a selection of 4,096 lines or fewer spans, which is copied as it was shown.
+  A view shorter than its screen goes down it to the last line, and the screen's lines above
+  it are then kept too, taken anew with each update, as history's are kept joined to them.
 - A motion (`view.Motion`) is a function over the rows kept that says which row it lacks
   where a line or a run of blanks goes on past them. The client asks for that row and more,
   the more the further off, and the motion is done as they come: 16,384 rows off at most,
@@ -197,11 +215,15 @@ lays out its frames and `config` reads its settings.
   for again as the update that says so comes. The view reads its lines anew for a match,
   which is of the lines as they are.
 
-## The size of the window's text, and full screen
+## The window's size, and its text's
 
 - No key is the window's own: it opens with its paste's and full screen's chords
   off and no range to zoom in, and `SetCell`, `SetFullscreen` and `Paste` are called
   by commands bound as any other is.
+- `maximized` asks the window's manager for that ahead of its map, and `Open` returns once
+  the size it gives has held for 100 ms, or after a second: a session's program starts at
+  that size. Under a slower manager it is told the size as it comes, though that be while
+  the server is asked for the session.
 - Hack is a bitmap at three sizes, its strikes: 12, 16 and 24 pixels a line. A line
   of any other is drawn from the tallest strike no taller, stretched, each pixel in
   the shade of how much of it the strike's cover: a stem keeps its weight, and its
@@ -222,16 +244,17 @@ ink in gray, %     0   65    0   48    0   52   28   21    0   13    0    9    0
   Windows display's scale is in that, and the window takes 96 times it: at 150 % one that
   opens at 24 is 36 pixels a line, and the steps go on from 96 to 120 and 144.
 - The strikes hold no wide rune. Signs and letters of one column that Hack lacks are in
-  them from DejaVu Sans Mono, and a rune in neither is ▯. The faces `fallback_fonts` names
-  go to the window with them, each file read as the window opens: the one a name spells
-  whole, else the one before its last `#`. The first that does not open is said on the
-  strip, why and then its name, number and all, and the window opens all the same, since a
-  setting is mended in a terminal: what is no file, a pipe or a device, is not read at all.
+  them from DejaVu Sans Mono, and a rune in neither is drawn by the first face of
+  `fallback_fonts` that has it, at the strike's size and stretched with it, or is ▯. Each
+  file is read whole as the window opens: the one a name spells whole, else the one before
+  its last `#`. The first that does not open is said on the strip, why and then its name,
+  number and all, and the window opens all the same, since a setting is mended in a
+  terminal: what is no file, a pipe or a device, is not read at all.
 - The window's grid follows as one `EventResize`, for a zoom as for a drag's step: the
   client gives each session one `Resize`, and a program that fills the screen is told
   its new size once. The pointer is over another cell then, which its next move tells.
 - The window's manager resizes it by the cell a zoom left, so an edge dragged stops at
-  whole cells at any size, with nothing black around the grid.
+  whole cells at any size, with nothing around the grid.
 - `fullscreen` asks for the state the window does not say it is in, on X11 its
   manager's word: pressed again before the manager answered it asks for the same.
 
@@ -272,6 +295,11 @@ A state counts it and a `Fetch` brings it.
   read once it is shown. A cell of an index set, or of the terminal's own foreground
   or background where one is, is drawn in that color as it is copied into the frame,
   which a session whose program set none pays nothing for.
+- The window's own colors, the settings' `[colors]`, are such colors too (`view.View.Own`):
+  under the session's for its cells, and alone for the strip, a list and what is blank past
+  the screen, as none of these is any program's. Only those that differ from what the window
+  draws by itself are, so with none set there is nothing to pay for either. The background
+  is the window's `Backdrop` as well, where it has no cell, and a program's leaves that be.
 - A screen its program reversed (DECSCNM), as terminfo's `flash` does for 100 ms where
   bash, vim or less is set to a visual bell, is drawn in the colors xterm draws one in:
   the terminal's own foreground and background change places, as the palette's 0 and 7
@@ -607,6 +635,24 @@ frames, MB/s in                   120       117       119
 a key to the screen, ms          0.95     0.965     0.925
 idle, wakeups/s                     0         0         0
 ```
+
+The window's own colors and a strip with no row of its own, on terminal v0.39.1, against
+the build before them on v0.38.4 and a copy of that: instructions a frame of
+`BenchmarkFrame` under callgrind, and medians of 24 rounds in turn on one core:
+
+```
+                                      instructions                  ns/op
+                                 before    copy     this   before    copy    this
+one row                           3,066   3,092    3,101      304     319     300
+every row                        52,647  52,787   52,837   12,710  12,680  12,280
+every row, in the mode           29,508  29,480   30,547    8,569   9,096   8,592
+one row, the settings' colors         -       -   14,085        -       -     775
+every row, the settings' colors       -       -  760,436        -       -  43,760
+```
+
+- With no color set benchstat finds no change in any row both builds have (p ≥ 0.13), and no
+  frame allocates. Set, they cost what a program's do, 2 ns a cell of each row drawn.
+- In the mode the lines its view holds are looked over at each update: 1,000 instructions.
 
 The guard: a nested client from its exec to its first whole frame, its server and session
 there already, without the guard, a copy of that build and with it, medians in ms by

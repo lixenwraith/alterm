@@ -72,6 +72,57 @@ func TestAFrameIsTheScreenWithTheStripBelow(t *testing.T) {
 	}
 }
 
+// With no row of its own the strip is over the frame's last while it has more to say than its
+// tabs. Else that is a list's, or the screen's, with the program's cursor in it, its extras,
+// and what was written there while the strip was over it.
+func TestABareStripIsOverTheLastRowWhileItSaysSomething(t *testing.T) {
+	s := lines(20, 3, []string{"above"}, "one", "two", "0")
+	s.State.CursorX, s.State.CursorY, s.State.Modes = 4, 2, core.ModeCursorVisible
+	s.Extras = slices.Repeat([]core.Extra{{Link: 1}}, len(s.Cells))
+	list := &List{Title: "sessions", Lines: []string{"a", "b", "c"}, Selected: 2}
+	var v View
+	v.Resize(20, 3)
+	for i, c := range []struct {
+		says string
+		back int
+		f    Frame
+		want string // the frame's rows
+		over bool   // the last is the strip's
+	}{
+		{"nothing", 0, Frame{}, "one|two|0", false},
+		{"the prefix waits", 0, Frame{Prefix: "ctrl_b"}, "one|two| 1 sh        ctrl_b", true},
+		{"nothing again", 0, Frame{}, "one|two|1", false},
+		{"a message, or a link's URI", 0, Frame{Message: "no"}, "one|two| no", true},
+		{"the lines scrolled back", 1, Frame{}, "above|one| 1 sh           1/1", true},
+		{"the mode's line", 0, Frame{Mode: &Mode{Line: 2, Lines: 4}}, "one|two| 1 sh  select 2/4 1", true},
+		{"a text typed", 0, Frame{Mode: &Mode{Line: 2, Lines: 4, Asks: "a", Text: "b"}}, "one|two| a: b  select 2/4 1", true},
+		{"nothing, over a list", 1, Frame{List: list}, " sessions| b| c", false},
+		{"a message, over a list", 1, Frame{List: list, Message: "no"}, " sessions| c| no", true},
+		{"nothing at last", 0, Frame{}, "one|two|8", false},
+	} {
+		if c.over {
+			s.Cells[40].Rune = rune('0' + i)
+			v.Damage([]uint64{1 << 2}, 0)
+		}
+		s.Back, c.f.Screen, c.f.Tabs, c.f.Bare = c.back, s, []Tab{{ID: 1, Title: "sh"}}, true
+		cursor := v.Draw(&c.f)
+		var rows []string
+		for cells := range slices.Chunk(v.Cells, 20) {
+			row := ""
+			for _, cell := range cells {
+				row += string(max(cell.Rune, ' '))
+			}
+			rows = append(rows, strings.TrimRight(row, " "))
+		}
+		if got := strings.Join(rows, "|"); got != c.want {
+			t.Errorf("%s: the frame shows %q, want %q", c.says, got, c.want)
+		}
+		if shown, extras := !c.over && c.f.List == nil, v.Extras(nil, []uint64{1<<3 - 1})[2]; shown != (extras != nil) || c.f.Mode == nil && shown != cursor.Visible {
+			t.Errorf("%s: the program's cursor in the last row is %+v, the extras there %v", c.says, cursor, extras)
+		}
+	}
+}
+
 // Where the tabs do not fit, only the shown one keeps its title, and the tabs
 // start from one that keeps it in view
 func TestTheShownTabIsKeptInView(t *testing.T) {
@@ -133,8 +184,16 @@ func TestAListIsShownInTheScreensPlace(t *testing.T) {
 // draws whole, its plane too, whatever changes between: rows, scrolls, the session
 // shown, the screen's size, the terminal's, a list over it, the cells selected, the link
 // marked, the colors set, the screen reversed, the view scrolled back, the lines kept
-// above the screen, whether the view holds its own, what the strip shows
+// above the screen, whether the view holds its own, what the strip shows and whether it has a
+// row of its own; and whether the window has colors of its own
 func TestAFrameDrawnFromDamageIsTheFrameDrawnWhole(t *testing.T) {
+	first := slices.Repeat([]color.RGB{{R: 1, G: 2, B: 3}}, 16)
+	for _, own := range []*Palette{nil, Own(color.RGB{R: 200}, color.RGB{B: 60}, first)} {
+		drawnFromDamage(t, own)
+	}
+}
+
+func drawnFromDamage(t *testing.T, own *Palette) {
 	rng := rand.New(rand.NewPCG(5, 6))
 	cell := func() core.Cell {
 		return core.Cell{Rune: rune('a' + rng.IntN(26)), Bg: color.RGB{B: uint8(rng.IntN(256))}, Attrs: terminal.Attr(rng.IntN(1 << 10))}
@@ -159,9 +218,9 @@ func TestAFrameDrawnFromDamageIsTheFrameDrawnWhole(t *testing.T) {
 	}
 	held(screens[0])
 	held(screens[1])
-	var v View
+	v := View{Own: own}
 	v.Resize(9, 5)
-	shown, list, back, sel, prefix, message, bell, copied := 0, (*List)(nil), 0, (*Selection)(nil), "", "", false, false
+	shown, list, back, sel, prefix, message, bell, copied, bare := 0, (*List)(nil), 0, (*Selection)(nil), "", "", false, false, false
 	link, mode := uint32(0), (*Mode)(nil)
 	for step := range 6000 {
 		s := screens[shown]
@@ -171,7 +230,7 @@ func TestAFrameDrawnFromDamageIsTheFrameDrawnWhole(t *testing.T) {
 		if s.Held { // whose rows an update changes none of
 			damage = func([]uint64, int) {}
 		}
-		switch rng.IntN(16) {
+		switch rng.IntN(17) {
 		case 0, 1: // rows change, their extras too where the screen holds any
 			for range 1 + rng.IntN(3) {
 				y := rng.IntN(rows)
@@ -246,6 +305,8 @@ func TestAFrameDrawnFromDamageIsTheFrameDrawnWhole(t *testing.T) {
 			if mode = nil; rng.IntN(4) > 0 {
 				mode = &Mode{Row: rng.IntN(8), X: rng.IntN(12), Line: rng.IntN(3), Lines: 3 + rng.IntN(100), Asks: []string{"", "a"}[rng.IntN(2)], Text: "b中c"[:[]int{0, 1, 4, 5}[rng.IntN(4)]]}
 			}
+		case 16: // the strip has a row of its own, or none
+			bare = !bare
 		}
 		screens[shown].Back = back
 		if s := screens[shown]; s.Held {
@@ -254,9 +315,9 @@ func TestAFrameDrawnFromDamageIsTheFrameDrawnWhole(t *testing.T) {
 		s.State.CursorX, s.State.CursorY = int32(rng.IntN(12)), int32(rng.IntN(8))
 		s.State.Modes = s.State.Modes&core.ModeReverseScreen | core.Mode(rng.IntN(2))
 		f := &Frame{Screen: screens[shown], Selected: sel, Link: link,
-			Tabs: []Tab{{ID: 1, Title: "one", Copied: copied}, {ID: 2, Bell: bell}}, Current: shown, List: list, Prefix: prefix, Message: message, Mode: mode}
+			Tabs: []Tab{{ID: 1, Title: "one", Copied: copied}, {ID: 2, Bell: bell}}, Current: shown, List: list, Prefix: prefix, Message: message, Mode: mode, Bare: bare}
 		cursor := v.Draw(f)
-		var whole View
+		whole := View{Own: own}
 		whole.Resize(v.W, v.H)
 		if want := whole.Draw(f); !slices.Equal(v.Cells, whole.Cells) || cursor != want {
 			t.Fatalf("step %d, %dx%d: the frame drawn from damage is not the frame drawn whole", step, v.W, v.H)
@@ -371,7 +432,7 @@ func TestAClusterHasANumberWhileItIsShown(t *testing.T) {
 	}
 	f, full := &Frame{Tabs: []Tab{{ID: 1}, {ID: 2}}}, 0
 	for step := range 20000 {
-		switch rng.IntN(6) {
+		switch rng.IntN(7) {
 		case 0, 1:
 			f.Tabs[rng.IntN(2)].Title = text(3, 3)
 		case 2:
@@ -386,6 +447,8 @@ func TestAClusterHasANumberWhileItIsShown(t *testing.T) {
 			}
 		case 5:
 			v.Resize(rng.IntN(70), 1+rng.IntN(8))
+		case 6:
+			f.Bare = !f.Bare
 		}
 		if step%1000 == 999 { // more than there are numbers for
 			v.Resize(200, 60)
@@ -670,6 +733,69 @@ func TestCellsAreDrawnInTheColorsTheirProgramSet(t *testing.T) {
 	}
 }
 
+// pair is the colors a cell is drawn in
+type pair struct{ fg, bg color.RGB }
+
+// pairs are those of each of cells
+func pairs(cells []terminal.Cell) (ps []pair) {
+	for _, c := range cells {
+		var p pair
+		p.fg, p.bg = terminal.CellColors(c)
+		ps = append(ps, p)
+	}
+	return ps
+}
+
+// A window's own colors are its foreground, its background and the palette's first sixteen
+// under those a program sets, which go over them and, reset, give way to them; and alone
+// where no program draws, on the strip, in a list and past the screen. One the terminal draws
+// so by itself is none.
+func TestAWindowsOwnColorsLieUnderAPrograms(t *testing.T) {
+	const own, fg, bg = plain, terminal.AttrFg256, terminal.AttrBg256
+	index := func(i uint8) color.RGB { return color.RGB{R: i} }
+	ink, paper, five := color.RGB{R: 0xc0, G: 0xca, B: 0xf5}, color.RGB{R: 0x1a, G: 0x1b, B: 0x26}, color.RGB{R: 1, G: 2, B: 3}
+	var first []color.RGB
+	for i := range uint8(16) {
+		first = append(first, color.Xterm256(i))
+	}
+	first[5] = five
+	cells := []core.Cell{{Rune: 'a', Attrs: own}, {Rune: 'b', Attrs: own | terminal.AttrReverse}, {Rune: 'c', Fg: index(5), Bg: index(6), Attrs: fg | bg},
+		{Rune: 'd', Fg: index(200), Bg: index(5), Attrs: fg | bg}, {Rune: 'e', Fg: index(5), Bg: index(5)}}
+	s := &Screen{State: core.State{Cols: 5, Rows: 1}, Cells: cells}
+	v := View{Own: Own(ink, paper, first)}
+	v.Resize(6, 3)
+	six, last := color.Xterm256(6), color.Xterm256(200)
+	alone := []pair{{ink, paper}, {paper, ink}, {five, six}, {last, five}, {index(5), index(5)}}
+	red, blue := color.RGB{R: 0xf0}, color.RGB{B: 0xf0}
+	for _, c := range []struct {
+		name string
+		set  *Palette
+		want []pair
+	}{
+		{"none", nil, alone},
+		{"its background and an index", &Palette{5: 1<<24 | 0xf00000, 257: 1<<24 | 0x0000f0}, []pair{{ink, blue}, {blue, ink}, {red, six}, {last, red}, alone[4]}},
+		{"that index reset", &Palette{257: 1<<24 | 0x0000f0}, []pair{{ink, blue}, {blue, ink}, alone[2], alone[3], alone[4]}},
+		{"each reset", nil, alone},
+	} {
+		s.Palette = c.set
+		v.Draw(&Frame{Screen: s, Tabs: []Tab{{ID: 1}}})
+		if got := pairs(v.Cells[:5]); !slices.Equal(got, c.want) {
+			t.Errorf("of the program's %s: the cells are drawn in %v, want %v", c.name, got, c.want)
+		}
+		if got, want := pairs(append(v.Cells[5:12:12], v.Cells[12], v.Cells[17])), append(slices.Repeat([]pair{{ink, paper}}, 8), pair{paper, ink}); !slices.Equal(got, want) {
+			t.Errorf("of the program's %s: past the screen, on the tab shown and beside it cells are drawn in %v, want %v", c.name, got, want)
+		}
+		v.Draw(&Frame{Screen: s, Tabs: []Tab{{ID: 1}}, List: &List{Title: "t", Lines: []string{"a"}}})
+		if got, want := pairs([]terminal.Cell{v.Cells[1], v.Cells[7]}), []pair{{ink, paper}, {paper, ink}}; !slices.Equal(got, want) {
+			t.Errorf("of the program's %s: a list's title and its line chosen are drawn in %v, want %v", c.name, got, want)
+		}
+	}
+	first[5] = color.Xterm256(5)
+	if drawn := pairs([]terminal.Cell{{Attrs: own}})[0]; Own(drawn.fg, drawn.bg, first) != nil {
+		t.Error("the terminal's own colors make a palette")
+	}
+}
+
 // An underline's color by index is the color a cell of that index is drawn in, whatever
 // colors its program set and its screen reversed or not, on the screen and in the lines
 // kept above it; no other color of one changes, no link, nor the extras the session keeps
@@ -685,11 +811,12 @@ func TestAnUnderlinesIndexIsReadAsACells(t *testing.T) {
 	kept := slices.Clone(extras)
 	s := &Screen{State: core.State{Cols: n + 2, Rows: 1, Lines: 1, History: 1}, Cells: cells, Extras: extras,
 		History: History{Lines: []Line{{Cells: cells, Extras: extras}}}}
-	for _, palette := range []*Palette{nil, {0: 1<<24 | 0x010203, 5: 1 << 24, 200: 1<<24 | 0xa0b0c0}} {
+	set, own := &Palette{0: 1<<24 | 0x010203, 5: 1 << 24, 200: 1<<24 | 0xa0b0c0}, &Palette{5: 1<<24 | 0x0a0b0c, 7: 1<<24 | 0x0d0e0f}
+	for _, colors := range [][2]*Palette{{}, {set}, {nil, own}, {set, own}} { // the program's, and the window's own
 		for _, modes := range []core.Mode{0, core.ModeReverseScreen} {
 			for s.Back = range 2 {
-				s.Palette, s.State.Modes = palette, modes
-				var v View
+				s.Palette, s.State.Modes = colors[0], modes
+				v := View{Own: colors[1]}
 				v.Resize(n+2, 2)
 				v.Draw(&Frame{Screen: s})
 				plane := v.Extras(nil, []uint64{1})[0]
@@ -701,7 +828,7 @@ func TestAnUnderlinesIndexIsReadAsACells(t *testing.T) {
 						want.Under = c.Fg
 					}
 					if e != want {
-						t.Fatalf("colors set %v, reversed %v, scrolled back %d: the extra of cell %d is %+v, want %+v", palette != nil, modes != 0, s.Back, i, e, want)
+						t.Fatalf("colors set %v, reversed %v, scrolled back %d: the extra of cell %d is %+v, want %+v", colors, modes != 0, s.Back, i, e, want)
 					}
 				}
 				if len(plane) != n+2 || !slices.Equal(extras, kept) {
@@ -721,7 +848,6 @@ func TestAReversedScreenIsDrawnAsXtermDrawsIt(t *testing.T) {
 	const own, fg, bg = plain, terminal.AttrFg256, terminal.AttrBg256
 	index := func(i uint8) color.RGB { return color.RGB{R: i} }
 	ink, paper := terminal.CellColors(terminal.Cell{Attrs: own})
-	type pair struct{ fg, bg color.RGB }
 	cells := []core.Cell{
 		{Rune: 'a', Attrs: own | terminal.AttrBold}, {Rune: 'b', Attrs: own | terminal.AttrReverse},
 		{Rune: 'c', Fg: index(1), Attrs: fg | terminal.AttrBgDefault}, {Rune: 'd', Bg: index(1), Attrs: bg | terminal.AttrFgDefault},
@@ -737,14 +863,6 @@ func TestAReversedScreenIsDrawnAsXtermDrawsIt(t *testing.T) {
 		cells = append(cells, core.Cell{Rune: 'f', Fg: index(i), Bg: index(i), Attrs: fg}, core.Cell{Rune: 'g', Fg: index(i), Bg: index(i), Attrs: bg})
 		want = append(want, pair{color.Xterm256(to), index(i)}, pair{index(i), color.Xterm256(to)})
 	}
-	drawn := func(cells []terminal.Cell) (ps []pair) {
-		for _, c := range cells {
-			var p pair
-			p.fg, p.bg = terminal.CellColors(c)
-			ps = append(ps, p)
-		}
-		return ps
-	}
 	n := len(cells)
 	s := &Screen{State: core.State{Cols: int32(n), Rows: 1, Lines: 1, History: 1}, Cells: cells, History: History{Lines: []Line{{Cells: cells}}}}
 	var v View
@@ -758,8 +876,8 @@ func TestAReversedScreenIsDrawnAsXtermDrawsIt(t *testing.T) {
 		return v.Cells[:n]
 	}
 	for back := range 2 {
-		if got := draw(core.ModeReverseScreen, back, nil); !slices.Equal(drawn(got), want) {
-			t.Errorf("scrolled back %d, a reversed screen is drawn\n%v\nwant\n%v", back, drawn(got), want)
+		if got := draw(core.ModeReverseScreen, back, nil); !slices.Equal(pairs(got), want) {
+			t.Errorf("scrolled back %d, a reversed screen is drawn\n%v\nwant\n%v", back, pairs(got), want)
 		} else if got[0].Rune != 'a' || got[0].Attrs&terminal.AttrBold == 0 {
 			t.Errorf("a bold a is drawn as %+v", got[0])
 		}
@@ -767,11 +885,11 @@ func TestAReversedScreenIsDrawnAsXtermDrawsIt(t *testing.T) {
 			t.Errorf("put back, the screen is drawn\n%+v\nwant\n%+v", got, cells)
 		}
 	}
-	if got := drawn(draw(core.ModeReverseScreen, 0, &Selection{End: Spot{Line: 1}, Start: Spot{Line: 1}})); got[0] != (pair{ink, paper}) || got[1] != want[1] {
+	if got := pairs(draw(core.ModeReverseScreen, 0, &Selection{End: Spot{Line: 1}, Start: Spot{Line: 1}})); got[0] != (pair{ink, paper}) || got[1] != want[1] {
 		t.Errorf("the first cell selected, the first two are drawn in %v", got[:2])
 	}
 	s.Palette = &Palette{0: 1<<24 | 0x010000, 7: 1<<24 | 0x020000, 256: 1<<24 | 0x030000, 257: 1<<24 | 0x040000}
-	got := drawn(draw(core.ModeReverseScreen, 0, nil))
+	got := pairs(draw(core.ModeReverseScreen, 0, nil))
 	for i, want := range map[int]pair{0: {index(4), index(3)}, 4: {index(3), index(1)}} {
 		if got[i] != want {
 			t.Errorf("in the colors its program set, cell %d is drawn in %v, want %v", i, got[i], want)

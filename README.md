@@ -12,7 +12,7 @@ window. The CPU draws; a GPU is used only where one is there already.
 
 ## Status
 
-v0.23.1 is a terminal emulator end to end, its shells behind the server and its
+v0.24.0 is a terminal emulator end to end, its shells behind the server and its
 client nested in a terminal or in the window:
 
 - `core`: the boundary an emulator core is driven through, flat enough for a
@@ -87,16 +87,23 @@ A client draws in one of two places and is the same program in both:
 - Nested, a paste is the terminal's own, and the paste commands say so. A copy is
   sent to the terminal (OSC 52), which may be set to refuse it and never says:
   tmux takes one with `set-clipboard on`, xterm with `allowWindowOps`.
-- Nested, the size of the text and full screen are the terminal's own, and the
-  commands for them do nothing. On X11 the window manager is asked for full screen,
-  and one that has none leaves the window as it is.
+- Nested, the size of the text, full screen and a maximized window are the terminal's own,
+  and what asks for them does nothing. On X11 the window manager is asked for full screen
+  and for a maximized window, and one that has neither leaves the window as it is.
+- On X11 the window's class is `alterm`, both parts of its `WM_CLASS`, whatever name its
+  binary has. A window manager's rules match it, and a desktop finds the window's entry by
+  it: the file `alterm.desktop`, or one of another name that says `StartupWMClass=alterm`.
+  The entry's `Exec` is `alterm -window`.
+- Nested, colors are the terminal's own, and the window's (`[colors]`) are nothing to it.
 - A cursor a program asks to blink is the terminal's to blink nested; in the
   window it blinks for 15 s after it last moved, then rests shown.
 - The window draws every style in Hack, blinking text steady, and signs and letters that
-  Hack lacks, such as ❤ ☀ ✔ ➜, in DejaVu Sans Mono. A rune neither has is ▯, a wide one,
-  as CJK and emoji are, across its two cells; of a rune with marks or of joined runes the
-  first is drawn. Nested, the terminal draws each its own way, and `fallback_fonts` is
-  nothing to it. A terminal that joins fewer runes than alterm shows the first of them.
+  Hack lacks, such as ❤ ☀ ✔ ➜, in DejaVu Sans Mono. What neither has, as CJK, a Nerd Font's
+  icons and a letter with its marks, the files of [`fallback_fonts`](#settings) draw. Where
+  none has it a rune is ▯, a wide one across its two cells, and of a rune with marks or of
+  joined runes the first is drawn. Nested, the terminal draws each its own way, and
+  `fallback_fonts` is nothing to it. A terminal that joins fewer runes than alterm shows the
+  first of them.
 - Windows has no primary selection: a selection reaches the clipboard by the
   copy command alone, `paste_primary` pastes the clipboard, and the middle button
   nothing.
@@ -170,6 +177,12 @@ place as lines arrive and as the window or its text changes size, the keys that
 scroll need no prefix, and any key the program reads takes the view back to the
 live screen on its way to it.
 
+With `strip = "tabs"` the strip has its row only while there are two tabs or more. Over one
+the screen has every row, and the strip comes over the last for as long as it has something
+to say: the prefix pressed, a message, a text typed, where a view scrolled back or the mode's
+cursor stands, a link's URI. A program is told its new size as a second tab comes and as it
+goes, and of nothing that the strip says.
+
 In the window these chords need no prefix:
 
 - `ctrl_shift_t` a new session, `ctrl_tab` the next, `ctrl_shift_tab` the one
@@ -184,11 +197,12 @@ In the window these chords need no prefix:
   text's size, `ctrl_0` takes it back to the one it opened at, and on Windows `f11` or
   `alt_enter` fills the screen
 
-A line of the window's text is 24 pixels tall as it opens (`text_size`), and the zoom
-steps through 12, 16, 24, 48, 72 and 96: those Hack is drawn at in whole pixels, a
-size between two being the smaller stretched, its edges gray. On a scaled Windows display
-the steps are its own pixels and go on by 24, to 144 at 150 %: a line that opens there at
-36 steps to 48 or 24. A zoom lasts as long as its window.
+The window opens 80 columns by 24 rows, or filling its screen (`maximized`). A line of its
+text is 24 pixels tall as it opens (`text_size`), and the zoom steps through 12, 16, 24,
+48, 72 and 96: those Hack is drawn at in whole pixels, a size between two being the
+smaller stretched, its edges gray. On a scaled Windows display the steps are its own
+pixels and go on by 24, to 144 at 150 %: a line that opens there at 36 steps to 48 or 24.
+A zoom lasts as long as its window.
 
 In the window, where the program shown does not take the pointer, or with Shift
 held where it does (`pointer_modifier`): the wheel scrolls history, or with Ctrl
@@ -286,8 +300,10 @@ default:
 
 ```toml
 frontend = "auto"    # auto, window or nested
+maximized = false    # whether the window opens filling its screen
+strip = "always"     # the row of the strip of tabs: always, or tabs, while there are two or more
 text_size = 24       # the pixels a line is tall as the window opens, from 12 to 96
-fallback_fonts = []  # font files for what Hack and DejaVu lack, in the window; none opens yet
+fallback_fonts = []  # font files for what Hack and DejaVu lack, in the window
 pointer = "terminal" # nested, the pointer's taker: the terminal, or alterm
 pointer_modifier = "shift" # held, takes the pointer from a program: ctrl, alt or shift
 zoom_modifier = "ctrl" # held in the window, the wheel zooms: ctrl, alt or shift; empty, never
@@ -389,6 +405,14 @@ search_prev = ["N", "shift_f3"]
 modifier = "ctrl"    # the key held with the click: ctrl, alt or shift
 schemes = ["http", "https"] # the links opened; empty, none
 opener = ["xdg-open"] # the program run, its arguments, and last the link's URI
+
+[colors]             # the window's own, "#rrggbb" each
+foreground = "#c0c0c0"
+background = "#000000"
+palette = [          # the first sixteen: black to white, then each of them bright
+  "#000000", "#cd0000", "#00cd00", "#cdcd00", "#0000ee", "#cd00cd", "#00cdcd", "#e5e5e5",
+  "#7f7f7f", "#ff0000", "#00ff00", "#ffff00", "#5c5cff", "#ff00ff", "#00ffff", "#ffffff",
+]
 ```
 
 On Windows `opener` is `["rundll32", "url.dll,FileProtocolHandler"]`, the chords of
@@ -412,13 +436,23 @@ the list, takes a search's text and copies; `next = "c"` beside `new = "c"` is r
 key that counts in two places at once goes to the first of these: the prefix, the mode's
 own, `[bindings]` where no prefix is set, `[chords]`.
 
-`fallback_fonts` names each file by its whole path, on Windows with `/` or `\\`, and a
-character shown as ▯ is drawn by the first that has it. A collection holds several faces:
-`#` and a number after the path take one, counted from 0, and without them the first is
-taken. A path may hold a `#` of its own, as the whole of it is tried as a file first. Noto
-Sans CJK's first face draws Japanese forms, and its Simplified Chinese is
-`"/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc#2"`. The number is the file's own
-order, which an update of the font can change. Fontconfig's `fc-scan` lists a file's
+`fallback_fonts` names each file by its whole path, on Windows with `/` or `\\`: a TrueType
+or an OpenType font, `.ttf` or `.otf`, or a collection of them. A character that Hack and
+DejaVu lack is drawn by the first that has it, in the one style of its file. For a Nerd
+Font's icons, each in its one column and as large as fits it, and after them CJK:
+
+```toml
+fallback_fonts = ["/usr/share/fonts/TTF/HackNerdFont-Regular.ttf", "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc"]
+```
+
+An emoji is drawn in the text's color, by a font that has an outline for it, as Symbola.
+Noto Color Emoji, whose glyphs are all pictures, does not open, nor does a font of bitmaps.
+
+A collection holds several faces: `#` and a number after the path take one, counted from 0,
+and without them the first is taken. A path may hold a `#` of its own, as the whole of it is
+tried as a file first. Noto Sans CJK's first face draws Japanese forms, and its Simplified
+Chinese is `"/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc#2"`. The number is the file's
+own order, which an update of the font can change. Fontconfig's `fc-scan` lists a file's
 faces by it; one from 65536 up is a style of a variable font, and no face:
 
 ```
@@ -427,7 +461,13 @@ fc-scan --format '%{index} %{fullname[0]}\n' /usr/share/fonts/noto-cjk/NotoSansC
 
 A font that does not open is left out, and a number its file has no face for never takes
 the first: the strip names it and says why, of the first such font alone and until a key.
-Today that is every one, as the engine that reads them is not built yet.
+
+`[colors]` are the window's own: those of text whose program names no color, or one of the
+palette's first sixteen by its number, and of the strip, a list and a selection. A color a
+program sets lies over them in its own session, and gives way to them once it is reset
+(OSC 104, 110 and 111). A program that asks for one it did not set is told xterm's, and not
+these. The window is all `background` until its first frame, and past its whole cells after
+that, whatever a program sets.
 
 A key is terminal's name for it (`ctrl_b`, `f1`, `page_up`, `escape`), `space`
 or one character, after `ctrl_`, `alt_`, `shift_`, `super_`, `hyper_` or `meta_`

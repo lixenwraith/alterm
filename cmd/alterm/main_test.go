@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -281,6 +282,63 @@ func TestAShellRunsEndToEnd(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Error("the server went on past its last session")
+}
+
+// With strip = "tabs" a program has every row of the terminal while its session is the one tab,
+// and is told one row less as another comes and that row again as it goes, and nothing as
+// alterm has something to say
+func TestAProgramIsToldItsSizeAsTabsComeAndGo(t *testing.T) {
+	if runtime.GOOS != "linux" && runtime.GOOS != "freebsd" {
+		t.Skip("the server runs on Linux and FreeBSD")
+	}
+	cfg := own(t, "stty -echo\ntrap 'stty size' WINCH\nstty size\nwhile :; do sleep 9 & wait; kill $!; done\n", "strip = \"tabs\"\n")
+	o, ended := nest(cfg, client.Ask{New: true})
+	has := func(what, strip string, sizes ...string) { // each size the program shown was told, and the last row
+		t.Helper()
+		rows := make([]string, 24)
+		copy(rows, sizes)
+		rows[23] = strip
+		cells, got := make([]core.Cell, 80*24), []string(nil)
+		for end := time.Now().Add(10 * time.Second); time.Now().Before(end) && !slices.Equal(got, rows); time.Sleep(5 * time.Millisecond) {
+			o.mu.Lock()
+			o.core.Rows(cells, 0, 24)
+			o.mu.Unlock()
+			got = got[:0]
+			for row := range slices.Chunk(cells, 80) {
+				var b strings.Builder
+				for _, c := range row {
+					b.WriteRune(max(c.Rune, ' '))
+				}
+				got = append(got, strings.TrimRight(b.String(), " "))
+			}
+		}
+		if !slices.Equal(got, rows) {
+			t.Fatalf("%s: the terminal shows %q, want %q", what, got, rows)
+		}
+	}
+	keys := func(keys string) { o.keys <- []byte(keys) }
+	lit := func(left, right string) string { return left + strings.Repeat(" ", 80-len(left)-1-len(right)) + right }
+	has("one tab", "", "24 80")
+	keys("\x02")
+	has("the prefix pressed", lit(" 1", "ctrl_b"), "24 80")
+	keys("[")
+	has("the mode", lit(" 1", "select 2/24 1"), "24 80")
+	keys("?abc")
+	has("a text typed", lit(" search back: abc", "select 2/24 1"), "24 80")
+	keys("\x1b")
+	has("that left", lit(" 1", "select 2/24 1"), "24 80")
+	keys("q")
+	has("nothing said", "", "24 80")
+	keys("\x02c")
+	has("another tab", " 1  2", "23 80")
+	keys("\x02p")
+	has("the first beside it", " 1  2", "24 80", "23 80")
+	keys("\x02n\x02&")
+	has("the first alone", "", "24 80", "23 80", "24 80")
+	keys("\x02d")
+	if err := <-ended; err != nil {
+		t.Errorf("the client ended with %v", err)
+	}
 }
 
 // shown is what a terminal shows and was given

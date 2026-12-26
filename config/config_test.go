@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lixenwraith/color"
 	"github.com/lixenwraith/terminal"
 	"github.com/lixenwraith/toml"
 )
@@ -33,10 +34,10 @@ func TestAKeyNotSetKeepsItsDefault(t *testing.T) {
 	}
 	root := filepath.VolumeName(t.TempDir()) + "/" // which a whole path starts with on Windows
 	empty := settings(t, "")
-	some := settings(t, "history = 5\nprogram_copy = false\ntext_size = 20\nzoom_modifier = \"\"\nkey_form = \"legacy\"\n"+
+	some := settings(t, "history = 5\nprogram_copy = false\nmaximized = true\nstrip = \"tabs\"\ntext_size = 20\nzoom_modifier = \"\"\nkey_form = \"legacy\"\n"+
 		"fallback_fonts = [\""+root+"a.otf\", \""+root+"b.ttc#2\"]\n\n"+
 		"[bindings]\nnext = \"alt_n\"\nprev = [\"alt_p\", \"b\"]\n\n[chords]\ncopy = \"\"\npaste = []\n\n[select]\nleave = [\"q\", \"i\"]\n\n"+
-		"[links]\nschemes = [\"gemini\"]\n")
+		"[links]\nschemes = [\"gemini\"]\n\n[colors]\nforeground = \"#a9B1d6\"\n"+sixteen("#0a0B0c"))
 	for _, c := range []struct {
 		path string
 		set  func(*Config)
@@ -47,8 +48,12 @@ func TestAKeyNotSetKeepsItsDefault(t *testing.T) {
 			cfg.Bindings[CommandPrev] = []Chord{{char, 'p', alt}, {char, 'b', 0}}
 			cfg.Select[CommandLeave] = []Chord{{char, 'q', 0}, {char, 'i', 0}}
 			cfg.ProgramCopy, cfg.Chords[CommandCopy], cfg.Chords[CommandPaste], cfg.Links.Schemes = false, nil, nil, []string{"gemini"}
-			cfg.TextSize, cfg.ZoomModifier, cfg.KeyForm = 20, 0, KeysLegacy
+			cfg.Maximized, cfg.Strip, cfg.TextSize, cfg.ZoomModifier, cfg.KeyForm = true, StripTabs, 20, 0, KeysLegacy
 			cfg.FallbackFonts = []string{root + "a.otf", root + "b.ttc#2"}
+			cfg.Colors.Foreground = color.RGB{R: 0xa9, G: 0xb1, B: 0xd6} // the background as it was
+			for i := range cfg.Colors.Palette {
+				cfg.Colors.Palette[i] = color.RGB{R: 10, G: 11, B: 12}
+			}
 		}},
 	} {
 		want := Default()
@@ -60,12 +65,17 @@ func TestAKeyNotSetKeepsItsDefault(t *testing.T) {
 	}
 }
 
+// sixteen is a palette of the one color c
+func sixteen(c string) string {
+	return "palette = [" + strings.TrimSuffix(strings.Repeat("\""+c+"\", ", 16), ", ") + "]\n"
+}
+
 // A key alterm has no setting for is refused by its name, under a table too, where a
 // command of another table's is one
 func TestAKeyWithNoSettingIsNamed(t *testing.T) {
 	_, err := Load(settings(t, "histroy = 5\n\n[bindings]\nnew = \"c\"\nnwe = \"x\"\nword_end = \"e\"\n\n[chords]\nzoom = \"f2\"\n\n"+
-		"[select]\nleave = \"q\"\nnew = \"c\"\n\n[links]\nscheme = \"http\"\n\n[window]\ncols = 80\n"))
-	for _, key := range []string{`"bindings.nwe"`, `"bindings.word_end"`, `"chords.zoom"`, `"select.new"`, `"histroy"`, `"links.scheme"`, `"window"`} {
+		"[select]\nleave = \"q\"\nnew = \"c\"\n\n[links]\nscheme = \"http\"\n\n[window]\ncols = 80\n\n[colors]\ncursor = \"#ffffff\"\n"))
+	for _, key := range []string{`"bindings.nwe"`, `"bindings.word_end"`, `"chords.zoom"`, `"select.new"`, `"histroy"`, `"links.scheme"`, `"window"`, `"colors.cursor"`} {
 		if err == nil || !strings.Contains(err.Error(), key) {
 			t.Errorf("unknown key %s: refused with %v", key, err)
 		}
@@ -94,38 +104,50 @@ func TestANamedFileIsReadOrRefusedByItsWholePath(t *testing.T) {
 // window's or with no prefix any, is a chord
 func TestAValueAltermCannotUseIsRefusedByItsKey(t *testing.T) {
 	for text, key := range map[string]string{
-		`frontend = "tab"`:                      "frontend: ",
-		`key_form = "kitty"`:                    "key_form: \"kitty\" is not full or legacy",
-		`pointer = "window"`:                    "pointer: \"window\" is not terminal or alterm",
-		`history = -1`:                          "history: ",
-		`history = "many"`:                      "history: ",
-		`text_size = 11`:                        "text_size: 11 is not from 12 to 96",
-		`text_size = 97`:                        "text_size: 97 is not from 12 to 96",
-		`zoom_modifier = "super"`:               "zoom_modifier: \"super\" is not ctrl, alt or shift",
-		`fallback_fonts = "/a.ttf"`:             "fallback_fonts: ",
-		`fallback_fonts = ["b.ttf"]`:            "fallback_fonts: \"b.ttf\" is not a file's whole path",
-		`prefix = "alt_alt_b"`:                  "prefix: ",
-		`prefix = "fn_b"`:                       "prefix: ",
-		`prefix = "left_super"`:                 "prefix: \"left_super\" is a modifier",
-		"[bindings]\nkill = \"c\"":              "bindings.kill: c is new's key",
-		"[bindings]\nkill = [\"&\", \"p\"]":     "bindings.kill: p is prev's key",
-		"[bindings]\nnew = [\"c\", 3]":          "bindings.new[1]: ",
-		"[bindings]\nnew = \"ctrl_b\"":          "bindings.new: ctrl_b is the prefix",
-		`prefix = ""`:                           "bindings.new: c types",
-		"[bindings]\nlist = 3":                  "bindings.list: ",
-		"[links]\nmodifier = \"super\"":         "links.modifier: \"super\" is not ctrl, alt or shift",
-		"[links]\nschemes = [\"http://\"]":      "links.schemes: \"http://\" is no scheme",
-		"[links]\nschemes = [\"-x\"]":           "links.schemes: \"-x\" is no scheme",
-		"[links]\nopener = []":                  "links.opener: it names no program",
-		"[chords]\nlist = \"L\"":                "chords.list: shift_l types",
-		"[chords]\nlist = \"ctrl_tab\"":         "chords.list: ctrl_tab is next's key",
-		"[chords]\nlist = [\"f2\", \"ctrl_+\"]": "chords.zoom_in: ctrl_+ is list's key",
-		`prefix = "ctrl_tab"`:                   "chords.next: ctrl_tab is the prefix",
-		"[bindings]\nsearch_take = \"ctrl_b\"":  "bindings.search_take: ctrl_b is the prefix",
-		"[bindings]\nsearch_erase = \"x\"":      "bindings.search_erase: x types, which over a search's text is that text",
-		"[chords]\nsearch_leave = \"space\"":    "chords.search_leave: space types",
-		"prefix = ":                             "",
-		"prefix = \"\"\n[bindings]\n" + alone:   "-",
+		`frontend = "tab"`:                  "frontend: ",
+		`key_form = "kitty"`:                "key_form: \"kitty\" is not full or legacy",
+		`pointer = "window"`:                "pointer: \"window\" is not terminal or alterm",
+		`history = -1`:                      "history: ",
+		`history = "many"`:                  "history: ",
+		`strip = "never"`:                   "strip: \"never\" is not always or tabs",
+		`strip = true`:                      "strip: ",
+		`maximized = "yes"`:                 "maximized: ",
+		`text_size = 11`:                    "text_size: 11 is not from 12 to 96",
+		`text_size = 97`:                    "text_size: 97 is not from 12 to 96",
+		`zoom_modifier = "super"`:           "zoom_modifier: \"super\" is not ctrl, alt or shift",
+		`fallback_fonts = "/a.ttf"`:         "fallback_fonts: ",
+		`fallback_fonts = ["b.ttf"]`:        "fallback_fonts: \"b.ttf\" is not a file's whole path",
+		`prefix = "alt_alt_b"`:              "prefix: ",
+		`prefix = "fn_b"`:                   "prefix: ",
+		`prefix = "left_super"`:             "prefix: \"left_super\" is a modifier",
+		"[bindings]\nkill = \"c\"":          "bindings.kill: c is new's key",
+		"[bindings]\nkill = [\"&\", \"p\"]": "bindings.kill: p is prev's key",
+		"[bindings]\nnew = [\"c\", 3]":      "bindings.new[1]: ",
+		"[bindings]\nnew = \"ctrl_b\"":      "bindings.new: ctrl_b is the prefix",
+		`prefix = ""`:                       "bindings.new: c types",
+		"[bindings]\nlist = 3":              "bindings.list: ",
+		"[links]\nmodifier = \"super\"":     "links.modifier: \"super\" is not ctrl, alt or shift",
+		"[links]\nschemes = [\"http://\"]":  "links.schemes: \"http://\" is no scheme",
+		"[links]\nschemes = [\"-x\"]":       "links.schemes: \"-x\" is no scheme",
+		"[links]\nopener = []":              "links.opener: it names no program",
+		"[colors]\nforeground = \"red\"":    "colors.foreground: \"red\" is no color",
+		"[colors]\nforeground = \"#fff\"":   "colors.foreground: \"#fff\" is no color",
+		"[colors]\nbackground = \"\"":       "colors.background: \"\" is no color",
+		"[colors]\nbackground = \"00ff00\"": "colors.background: \"00ff00\" is no color",
+		"[colors]\nbackground = 0":          "colors.background: ",
+		"[colors]\npalette = []":            "colors.palette: it has 0 colors, not 16",
+		"[colors]\npalette = \"#000000\"":   "colors.palette: ",
+		"[colors]\n" + sixteen("#00000g"):   "colors.palette: \"#00000g\" is no color",
+		"[colors]\n" + strings.Replace(sixteen("#000000"), "]", ", \"#000000\"]", 1): "colors.palette: it has 17 colors, not 16",
+		"[chords]\nlist = \"L\"":                                                "chords.list: shift_l types",
+		"[chords]\nlist = \"ctrl_tab\"":                                         "chords.list: ctrl_tab is next's key",
+		"[chords]\nlist = [\"f2\", \"ctrl_+\"]":                                 "chords.zoom_in: ctrl_+ is list's key",
+		`prefix = "ctrl_tab"`:                                                   "chords.next: ctrl_tab is the prefix",
+		"[bindings]\nsearch_take = \"ctrl_b\"":                                  "bindings.search_take: ctrl_b is the prefix",
+		"[bindings]\nsearch_erase = \"x\"":                                      "bindings.search_erase: x types, which over a search's text is that text",
+		"[chords]\nsearch_leave = \"space\"":                                    "chords.search_leave: space types",
+		"prefix = ":                                                             "",
+		"prefix = \"\"\n[bindings]\n" + alone:                                   "-",
 		"prefix = \"\"\n[bindings]\n" + alone + "[chords]\nlist = \"alt_c\"":    "chords.list: alt_c is new's key",
 		"prefix = \"\"\n[bindings]\n" + alone + "[chords]\nlist = \"ctrl_tab\"": "chords.list: ctrl_tab is next's key",
 	} {
@@ -226,12 +248,13 @@ func TestEachKeyOfAListRunsItsCommand(t *testing.T) {
 
 // Whatever a settings file holds, it is taken or refused, and one taken holds what the
 // client rests on: a key is one command's in each place it is pressed in, none pressed
-// alone or over a search's text types, the lists written as they are spelled read back the
-// same, and the numbers are within their bounds
+// alone or over a search's text types, the lists and the colors written as they are spelled
+// read back the same, and the numbers are within their bounds
 func FuzzAnySettingsAreTakenOrRefused(f *testing.F) {
 	for _, text := range []string{"", "prefix = \"\"\n[bindings]\n" + alone, "text_size = 12\nhistory = 0\nzoom_modifier = \"\"\n",
 		"[bindings]\nnew = [\"c\", \"ctrl_c\", \"\"]\nkill = []\n[chords]\nzoom_in = \"ctrl_+\"\nfullscreen = [\"f11\", \"alt_enter\"]\n", "fallback_fonts = [\"/a.ttc#2\", \"/b\"]\n",
-		"[select]\nleave = [\"q\", \"ctrl_b\"]\npage_up = []\nword_end = \"\"\n[bindings]\nsearch_take = \"enter\"\nlist_choose = [\"enter\", \"x\"]\n", "prefix = \"f12\"\n[links]\nopener = [\"a\", \"b\"]\nschemes = []\n"} {
+		"[select]\nleave = [\"q\", \"ctrl_b\"]\npage_up = []\nword_end = \"\"\n[bindings]\nsearch_take = \"enter\"\nlist_choose = [\"enter\", \"x\"]\n", "prefix = \"f12\"\n[links]\nopener = [\"a\", \"b\"]\nschemes = []\n",
+		"maximized = true\nstrip = \"tabs\"\n[colors]\nforeground = \"#c0CAf5\"\nbackground = \"#1a1b26\"\n" + sixteen("#f7768e"), "[colors]\npalette = [\"#000000\", \"#fff\"]\n"} {
 		f.Add([]byte(text))
 	}
 	f.Fuzz(func(t *testing.T, data []byte) {
@@ -278,11 +301,15 @@ func FuzzAnySettingsAreTakenOrRefused(f *testing.F) {
 				(*f.keys()[i])[c.String()] = spelled
 			}
 		}
+		f.Colors.Foreground, f.Colors.Background = cfg.Colors.Foreground.Hex(), cfg.Colors.Background.Hex()
+		for i, c := range cfg.Colors.Palette {
+			f.Colors.Palette[i] = c.Hex()
+		}
 		text, err := toml.Marshal(f)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if back, err := defaults(false).read(text); err != nil || back.Prefix != cfg.Prefix ||
+		if back, err := defaults(false).read(text); err != nil || back.Prefix != cfg.Prefix || back.Colors != cfg.Colors ||
 			!reflect.DeepEqual(back.Bindings, cfg.Bindings) || !reflect.DeepEqual(back.Chords, cfg.Chords) || !reflect.DeepEqual(back.Select, cfg.Select) {
 			t.Fatalf("written as\n%s\nthe keys read back as %v, %v, %v, %v", text, back.Prefix, back.Bindings, back.Chords, err)
 		}

@@ -38,7 +38,7 @@ func (c *client) first(s *session) int64 { return s.screen.Top() - int64(s.scree
 
 // height is the rows of s its view shows
 func (c *client) height(s *session) int {
-	return max(min(int(s.screen.State.Rows), c.view.H-1), 1)
+	return max(min(int(s.screen.State.Rows), c.room(s)), 1)
 }
 
 // cursor is the cell of s's lines the mode's cursor is on: of a view smaller than it was, one
@@ -54,7 +54,8 @@ func (c *client) enter(s *session) {
 		return // there is no line to be on yet
 	}
 	st := &s.screen.State
-	c.mode, c.sel, c.owed, s.screen.Held = &mode{over: [2]int{c.height(s), int(s.screen.State.Rows)}}, nil, true, true
+	c.mode, c.sel, c.owed, s.screen.Held = &mode{}, nil, true, true
+	c.mode.over = [2]int{c.height(s), int(st.Rows)} // in the mode the strip has the last row
 	c.hold(s)
 	c.follow()
 	if y := int(st.CursorY) + s.screen.Back; y < c.height(s) {
@@ -117,12 +118,18 @@ func (c *client) catchUp() bool {
 }
 
 // hold has the mode's view keep the lines it shows of the screen as they are, and let go of
-// those it kept so and shows no more: come back to, they are shown as they are then
+// those it kept so and shows no more: come back to, they are shown as they are then. Those of
+// the screen above a view that has gone down it are kept too, for history's lines to go on in
+// them, and as they are at each call but for what is selected.
 func (c *client) hold(s *session) {
-	h, lo := &s.screen.History, c.first(s)
+	h, lo, top := &s.screen.History, c.first(s), s.screen.Top()
 	hi := lo + int64(c.height(s))
-	s.screen.Hold(lo, hi)
+	s.screen.Hold(min(lo, top), hi)
 	from, to := c.spans(s, lo, hi)
+	if from > top {
+		s.screen.Renew(top, from)
+		from = top
+	}
 	cut, end := h.First, h.First+int64(len(h.Lines))
 	for i, l := range h.Lines {
 		if line := h.First + int64(i); l.Live && line < from {
@@ -146,10 +153,10 @@ func (c *client) renewed(s *session, others bool) {
 		m.goes, m.then, m.reach, m.late, m.anew = nil, nil, span{}, nil, m.out != 0
 		s.screen.History = view.History{}
 		c.view.Damage(nil, 1)
-		c.hold(s)
 	case m.late != nil:
 		c.found(m.late)
 	}
+	c.hold(s)
 	if oldest, _ := s.screen.Lines(); c.first(s) < oldest {
 		c.wind(s, 0)
 	}
