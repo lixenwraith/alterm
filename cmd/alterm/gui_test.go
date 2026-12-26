@@ -397,6 +397,37 @@ func TestAWindowHasNoGuard(t *testing.T) {
 	}
 }
 
+// The window is drawn in the settings' colors: a program's text and an index of it, the cells
+// around them and the strip; in the program's once it sets its own, but for the strip, and in the
+// settings' again as it resets those
+func TestTheWindowIsDrawnInTheSettingsColors(t *testing.T) {
+	tools(t, "import")
+	end := xvfb(t)
+	fg, bg, red := color.RGB{R: 0xc0, G: 0xca, B: 0xf5}, color.RGB{R: 0x1a, G: 0x1b, B: 0x26}, color.RGB{R: 0xf7, G: 0x76, B: 0x8e}
+	palette := slices.Repeat([]string{"#808080"}, 16)
+	palette[1] = red.Hex()
+	cfg := own(t, "printf '█\\033[31m█\\033[m'\nread -r _\nprintf '\\033]4;1;#010101\\007\\033]10;#020202\\007\\033]11;#030303\\007'\nread -r _\nprintf '\\033]104\\007\\033]110\\007\\033]111\\007'\nread -r _\n",
+		fmt.Sprintf("[colors]\nforeground = %q\nbackground = %q\npalette = %s\n", fg.Hex(), bg.Hex(), strings.ReplaceAll(fmt.Sprintf("%q", palette), " ", ", ")))
+	term, ended := windowOf(t, cfg)
+	shows := func(what string, fg, red, bg color.RGB) {
+		t.Helper()
+		at := seen(t, 12+6, 12, red)
+		if text, beside := at(6, 12), at(5*12, 12); text != fg || beside != bg {
+			t.Errorf("%s: text is drawn %v and a cell of nothing %v, want %v and %v", what, text, beside, fg, bg)
+		}
+		if strip := at(40*12, 23*24+12); strip != cfg.Colors.Foreground {
+			t.Errorf("%s: the strip is %v, want the settings' foreground, %v", what, strip, cfg.Colors.Foreground)
+		}
+	}
+	shows("the program set none", fg, red, bg)
+	press(term, terminal.Event{Key: terminal.KeyEnter})
+	shows("it set its own", color.RGB{R: 2, G: 2, B: 2}, color.RGB{R: 1, G: 1, B: 1}, color.RGB{R: 3, G: 3, B: 3})
+	press(term, terminal.Event{Key: terminal.KeyEnter})
+	shows("it reset them", fg, red, bg)
+	end()
+	<-ended
+}
+
 // Alterm run from a file of another name opens a window of its own class all the same, by which
 // a desktop finds its entry and a window manager its rules
 func TestTheWindowsClassIsAltermWhateverTheFileIsNamed(t *testing.T) {

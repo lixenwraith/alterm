@@ -237,6 +237,9 @@ func newClient(term terminal.Terminal, w io.Writer, cfg config.Config) *client {
 	c.pointing = c.desktop != nil || cfg.Pointer == config.PointerAlterm
 	c.view.Resize(term.Size())
 	c.view.Name = func(n rune, runes string) { term.SetCluster(n, runes) }
+	if c.desktop != nil { // nested, the terminal has colors of its own
+		c.view.Own = view.Own(cfg.Colors.Foreground, cfg.Colors.Background, cfg.Colors.Palette[:])
+	}
 	term.SetPasteMode(true)
 	term.SetFocusMode(true)
 	c.follow()

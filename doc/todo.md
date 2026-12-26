@@ -109,10 +109,19 @@ it, and the answer sent the program.
 - Priority: P3
 - Affected files: `core/`, `server/`, `client/`
 
-A color a program set none of is answered as xterm's palette and terminal's own
-foreground and background have it, not as the client draws it. Closes with a
-client telling the server its colors and the core answering by those of the
-client that typed last.
+A program that asks for a color it did not set (OSC 4, 10 and 11) is told xterm's palette
+and terminal's own foreground and background, and not the settings' (`[colors]`) that the
+window draws in: on a light background it is told a dark one. Closes with a client telling
+the server its colors and the core answering by those of the client that typed last.
+
+## The window is black around its grid
+
+- Priority: P2, after terminal's window takes a color for it
+- Affected files: `cmd/alterm/gui.go`
+
+A window maximized or in full screen is seldom a whole number of cells, and the pixels left
+over are a black border around its grid, whatever `background` is. Closes with terminal's
+window told the color of them, as it opens and as a program sets its own (OSC 11).
 
 ## What esctest and vttest find the core lacks
 

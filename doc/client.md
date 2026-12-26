@@ -277,6 +277,10 @@ A state counts it and a `Fetch` brings it.
   read once it is shown. A cell of an index set, or of the terminal's own foreground
   or background where one is, is drawn in that color as it is copied into the frame,
   which a session whose program set none pays nothing for.
+- The window's own colors, the settings' `[colors]`, are such colors too (`view.View.Own`):
+  under the session's for its cells, and alone for the strip, a list and what is blank past
+  the screen, as none of these is any program's. Only those that differ from what the window
+  draws by itself are, so with none set there is nothing to pay for either.
 - A screen its program reversed (DECSCNM), as terminfo's `flash` does for 100 ms where
   bash, vim or less is set to a visual bell, is drawn in the colors xterm draws one in:
   the terminal's own foreground and background change places, as the palette's 0 and 7

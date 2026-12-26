@@ -911,8 +911,8 @@ func FuzzAnyBytesFromAServer(f *testing.F) {
 // A frame's making at 240x66, as a client makes one for each update of the session shown: the
 // update parsed and applied and the frame composed, one row changed or every row, one row with
 // every row composed, with a selection over it being made or the view scrolled back half a
-// page, half of what it shows history kept; and either with a link marked, with colors set,
-// with those and underlines colored by index, and with the screen reversed
+// page, half of what it shows history kept; and either with a link marked, with colors set, by
+// the program or in the settings, underlines colored by index, and the screen reversed
 func BenchmarkFrame(b *testing.B) {
 	const w, h, lines = 240, 66, 1000
 	linked := func(cl *client, s *session) { // the pointer over a link on the first row
@@ -942,6 +942,8 @@ func BenchmarkFrame(b *testing.B) {
 		{"every row, a link", h - 1, false, linked},
 		{"one row, colors set", 1, false, colored},
 		{"every row, colors set", h - 1, false, colored},
+		{"one row, the settings' colors set", 1, false, nil},
+		{"every row, the settings' colors set", h - 1, false, nil},
 		{"one row, underlines by index", 1, false, colored},
 		{"every row, underlines by index", h - 1, false, colored},
 		{"one row, reversed", 1, false, nil},
@@ -949,9 +951,13 @@ func BenchmarkFrame(b *testing.B) {
 		{"every row, in the mode", h - 1, false, (*client).enter},
 	} {
 		b.Run(c.name, func(b *testing.B) {
-			term := newFake(w, h)
+			term, cfg := newDesk(w, h), config.Default()
 			term.keep = false
-			cl := newClient(term, io.Discard, config.Default())
+			var on terminal.Terminal = term.fake
+			if strings.Contains(c.name, "the settings'") { // in the window, a theme's
+				on, cfg.Colors = term, config.Colors{Foreground: color.RGB{R: 1}, Background: color.RGB{G: 1}, Palette: [16]color.RGB{1: {B: 1}}}
+			}
+			cl := newClient(on, io.Discard, cfg)
 			cl.handle(&wire.Attached{Session: 1, Cols: w, Rows: h - 1})
 			cells := make([]core.Cell, w*(h-1))
 			for i := range cells {
@@ -1631,6 +1637,60 @@ func TestAProgramsColorsAreDrawnWithTheUpdateThatSetThem(t *testing.T) {
 		s.expect(ask)
 	})
 	running(t, term, played)
+}
+
+// The settings' colors are the window's: a cell is drawn in them, in its program's over them,
+// and in them again as it resets those, all or one, in each session; nested, where the
+// terminal has its own, a cell of none goes as it is
+func TestTheSettingsColorsAreTheWindowsOwn(t *testing.T) {
+	const cols, rows = 4, 2
+	cfg := config.Default()
+	cfg.Colors.Foreground, cfg.Colors.Background, cfg.Colors.Palette[4] = color.RGB{R: 1, G: 1, B: 1}, color.RGB{R: 2, G: 2, B: 2}, color.RGB{R: 3, G: 3, B: 3}
+	own, four, nine := terminal.Cell{Rune: 'x', Attrs: terminal.AttrFgDefault | terminal.AttrBgDefault}, terminal.Cell{Rune: 'x', Fg: color.RGB{R: 4}, Attrs: terminal.AttrFg256}, color.RGB{R: 9, G: 9, B: 9}
+	cells := slices.Repeat([]core.Cell{own, four}, cols*rows/2)
+	rgb := func(fg, bg color.RGB) terminal.Cell { return terminal.Cell{Rune: 'x', Fg: fg, Bg: bg} }
+	inOwn := []terminal.Cell{rgb(cfg.Colors.Foreground, cfg.Colors.Background), rgb(cfg.Colors.Palette[4], color.RGB{})}
+	run := func(what string, c *client, term *fake, want map[string][]terminal.Cell) {
+		sets := func(id, count uint32, at ...int) { // sets the colors at to nine's and resets every other
+			u := update(id, count, cols, rows, cells, 0)
+			u.State.Colors = count
+			c.handle(arrives(u))
+			c.draw() // which asks for them
+			data := make([]byte, 4*258)
+			for _, i := range at {
+				copy(data[4*i:], []byte{9, 9, 9, 1})
+			}
+			c.handle(&wire.Fetched{Session: id, Kind: wire.FetchColors, Set: count, Data: string(data)})
+		}
+		shows := func(name string) {
+			t.Helper()
+			c.draw()
+			if frame, _ := term.last(); !slices.Equal(frame[:2], want[name]) {
+				t.Errorf("%s, %s: the cells are drawn as %+v, want %+v", what, name, frame[:2], want[name])
+			}
+		}
+		for id := range uint32(2) {
+			c.handle(&wire.Attached{Session: id + 1, Cols: cols, Rows: rows})
+			c.handle(arrives(update(id+1, 0, cols, rows, cells, 0)))
+			shows("none set")
+		}
+		sets(2, 1, 4, 256)
+		shows("two set")
+		sets(2, 2, 256)
+		shows("one reset")
+		sets(2, 3)
+		shows("none set")
+		sets(2, 4, 4, 256)
+		c.show(0)
+		shows("none set") // in the other session
+	}
+	d := newDesk(cols, rows+1)
+	run("in the window", newClient(d, io.Discard, cfg), d.fake, map[string][]terminal.Cell{"none set": inOwn,
+		"two set": {rgb(nine, cfg.Colors.Background), rgb(nine, color.RGB{})}, "one reset": {rgb(nine, cfg.Colors.Background), inOwn[1]}})
+	term, set := newFake(cols, rows+1), own
+	set.Fg, set.Attrs = nine, terminal.AttrBgDefault
+	run("nested", newClient(term, io.Discard, cfg), term, map[string][]terminal.Cell{"none set": {own, four},
+		"two set": {set, rgb(nine, color.RGB{})}, "one reset": {set, four}})
 }
 
 // An underline colored by an index goes to the terminal in the color its session's program

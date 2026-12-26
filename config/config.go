@@ -15,6 +15,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/lixenwraith/color"
 	"github.com/lixenwraith/terminal"
 	"github.com/lixenwraith/toml"
 )
@@ -225,7 +226,24 @@ type Config struct {
 	Chords          Keys              // each command's keys pressed alone in the window
 	Select          Keys              // each command's keys in the mode that selects, pressed alone
 	Links           Links
+	Colors          Colors
 	File            string // the settings file read, its whole path, "" for none
+}
+
+// Colors are the window's own, under those a program sets: its foreground and background, and
+// the first sixteen of its palette
+type Colors struct {
+	Foreground, Background color.RGB
+	Palette                [16]color.RGB
+}
+
+// drawn are the colors a window draws in by itself
+func drawn() (c Colors) {
+	c.Foreground, c.Background = terminal.CellColors(terminal.Cell{Attrs: terminal.AttrFgDefault | terminal.AttrBgDefault})
+	for i := range c.Palette {
+		c.Palette[i], _ = terminal.CellColors(terminal.Cell{Fg: color.RGB{R: uint8(i)}, Attrs: terminal.AttrFg256})
+	}
+	return c
 }
 
 // Links is how the links a program prints are opened
@@ -283,6 +301,11 @@ type file struct {
 		Schemes  []string `toml:"schemes"`
 		Opener   []string `toml:"opener"`
 	} `toml:"links"`
+	Colors struct {
+		Foreground string   `toml:"foreground"`
+		Background string   `toml:"background"`
+		Palette    []string `toml:"palette"`
+	} `toml:"colors"`
 }
 
 // spelled is a table of keys as the settings file has it: each command's by its name
@@ -308,6 +331,11 @@ func defaults(windows bool) file {
 		}
 	}
 	f.Links.Modifier, f.Links.Schemes, f.Links.Opener = "ctrl", []string{"http", "https"}, []string{"xdg-open"}
+	own := drawn()
+	f.Colors.Foreground, f.Colors.Background = own.Foreground.Hex(), own.Background.Hex()
+	for _, c := range own.Palette {
+		f.Colors.Palette = append(f.Colors.Palette, c.Hex())
+	}
 	if windows {
 		f.Links.Opener = []string{"rundll32", "url.dll,FileProtocolHandler"}
 		f.Chords[commands[CommandFullscreen].name] = []string{"f11", "alt_enter"}
@@ -445,6 +473,20 @@ func (f file) config() (Config, error) {
 		if !filepath.IsAbs(font) {
 			refuse("fallback_fonts", "%q is not a file's whole path", font)
 		}
+	}
+	colored := func(key, spelled string) color.RGB {
+		c, err := color.ParseHex(spelled)
+		if err != nil || len(spelled) != len("#rrggbb") {
+			refuse(key, "%q is no color as \"#rrggbb\" is", spelled)
+		}
+		return c
+	}
+	cfg.Colors.Foreground, cfg.Colors.Background = colored("colors.foreground", f.Colors.Foreground), colored("colors.background", f.Colors.Background)
+	if n := len(f.Colors.Palette); n != len(cfg.Colors.Palette) {
+		refuse("colors.palette", "it has %d colors, not %d", n, len(cfg.Colors.Palette))
+	}
+	for i, spelled := range f.Colors.Palette[:min(len(f.Colors.Palette), len(cfg.Colors.Palette))] {
+		cfg.Colors.Palette[i] = colored("colors.palette", spelled)
 	}
 	var err error
 	if cfg.Prefix, err = ParseChord(f.Prefix); err != nil {

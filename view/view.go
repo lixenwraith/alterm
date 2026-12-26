@@ -43,10 +43,49 @@ type Screen struct {
 	Held    bool // the view shows the lines History keeps, the screen's own among them as they were
 }
 
-// Palette is colors a program set, as core's Palette gives them: 256 by index, then
-// its own foreground and background, each 1<<24 | R<<16 | G<<8 | B, 0 for one it
-// set none of
+// Palette is colors a program set, as core's Palette gives them, or a window's own: 256
+// by index, then its foreground and background, each 1<<24 | R<<16 | G<<8 | B, 0 for one
+// that is not set
 type Palette [258]uint32
+
+// Own is a window's own colors, its foreground, its background and the palette's first, but
+// those the terminal draws so by itself: nil where that is each of them
+func Own(foreground, background color.RGB, first []color.RGB) *Palette {
+	p := new(Palette)
+	set := func(i int, c, drawn color.RGB) {
+		if c != drawn {
+			p[i] = 1<<24 | uint32(c.R)<<16 | uint32(c.G)<<8 | uint32(c.B)
+		}
+	}
+	fg, bg := terminal.CellColors(terminal.Cell{Attrs: plain})
+	set(256, foreground, fg)
+	set(257, background, bg)
+	for i, c := range first {
+		fg, _ := terminal.CellColors(terminal.Cell{Fg: color.RGB{R: uint8(i)}, Attrs: terminal.AttrFg256})
+		set(i, c, fg)
+	}
+	if *p == (Palette{}) {
+		return nil
+	}
+	return p
+}
+
+// over is the colors p sets over those of under, either nil for none; both lie in dst
+func (p *Palette) over(under, dst *Palette) *Palette {
+	switch {
+	case p == nil:
+		return under
+	case under == nil:
+		return p
+	}
+	for i, c := range p {
+		if c == 0 {
+			c = under[i]
+		}
+		dst[i] = c
+	}
+	return dst
+}
 
 // History is lines above a screen a client keeps while a view shows them, from
 // line First on
@@ -213,6 +252,9 @@ type View struct {
 	// Name tells the terminal what runes a number in a cell stands for, "" for none, for the
 	// clusters in the texts a view writes itself; nil, each of those is drawn as its first rune
 	Name func(n rune, runes string)
+	// Own is the colors of a window's own, nil for none: under those a program sets, and alone
+	// where no program draws, on the strip, in a list and past a screen
+	Own *Palette
 
 	damaged    []uint64 // screen rows changed since the last Draw, a bit each
 	whole      bool     // every cell is drawn at the next Draw
@@ -225,7 +267,9 @@ type View struct {
 	sel        Selection // the cells selected, where selected is set
 	selected   bool
 	link       uint32         // the link marked
-	palette    *Palette       // and the colors its cells were drawn in
+	set        *Palette       // the colors its program set
+	palette    *Palette       // those its cells were drawn in, its program's over the window's own
+	mixed      Palette        // where there are both
 	turned     bool           // its program had the screen reversed
 	under      [][]core.Extra // a row's extras where an underline's index is read otherwise by those two, else none
 	stripped   stripped       // what the strip shows, drawn at the next Draw where restrip is set
@@ -310,7 +354,7 @@ func (v *View) Draw(f *Frame) terminal.Cursor {
 	if held || v.held {
 		moved = held != v.held || s.first() != v.first
 	}
-	remarked := (f.Selected != nil || v.selected) && v.reselect(f.Selected) || f.Link != v.link || palette != v.palette || turned != v.turned
+	remarked := (f.Selected != nil || v.selected) && v.reselect(f.Selected) || f.Link != v.link || palette != v.set || turned != v.turned
 	if v.whole || listed || listed != v.listed || s != v.shown || cols != v.cols || srows != v.rows || moved || remarked {
 		v.anew(f)
 	}
@@ -318,6 +362,7 @@ func (v *View) Draw(f *Frame) terminal.Cursor {
 	switch {
 	case listed:
 		v.list(f.List, rows)
+		v.Own.paint(v.Cells[:rows*v.W])
 	case held:
 		if len(s.Cells) == cols*srows && marked(v.damaged) {
 			v.scrolled(s, s.first(), w, h)
@@ -391,16 +436,19 @@ func (v *View) kept(dst [][]core.Extra, may []uint64) [][]core.Extra {
 // anew blanks the frame, has every row drawn and takes how f shows its screen, which a
 // later frame is drawn whole for a change of
 func (v *View) anew(f *Frame) {
-	fill(v.Cells[:max(v.H-1, 0)*v.W], terminal.Cell{Attrs: plain})
+	blank := []terminal.Cell{{Attrs: plain}}
+	v.Own.paint(blank)
+	fill(v.Cells[:max(v.H-1, 0)*v.W], blank[0])
 	for i := range v.damaged {
 		v.damaged[i] = ^uint64(0)
 	}
 	s := f.Screen
 	v.restrip = v.restrip || f.List != nil || v.listed // with a list, which holds numbers too
 	v.whole, v.listed, v.shown, v.link = false, f.List != nil, s, f.Link
-	v.cols, v.rows, v.back, v.palette, v.turned, v.held, v.first = 0, 0, 0, nil, false, false, 0
+	v.cols, v.rows, v.back, v.set, v.palette, v.turned, v.held, v.first = 0, 0, 0, nil, nil, false, false, 0
 	if s != nil {
-		v.cols, v.rows, v.back, v.palette = int(s.State.Cols), int(s.State.Rows), max(s.Back, 0), s.Palette
+		v.cols, v.rows, v.back, v.set = int(s.State.Cols), int(s.State.Rows), max(s.Back, 0), s.Palette
+		v.palette = v.set.over(v.Own, &v.mixed)
 		v.turned = s.State.Modes&core.ModeReverseScreen != 0
 		if v.held = s.Held; v.held {
 			v.first = s.first()
@@ -421,6 +469,7 @@ func (v *View) finish(f *Frame) terminal.Cursor {
 	rows := max(v.H-1, 0)
 	if v.H > 0 && v.restripped(f) {
 		v.strip(f, v.Cells[rows*v.W:])
+		v.Own.paint(v.Cells[rows*v.W:])
 		v.takeBack()
 	}
 	s, m := f.Screen, f.Mode
@@ -549,9 +598,12 @@ func opposite(i uint8) uint8 {
 	return i
 }
 
-// paint draws cells in the colors their program set: those of an index it set, and
-// those of the terminal's own foreground and background where it set one
+// paint draws cells in the colors p sets, none where it is nil: those of an index it
+// sets, and those of the terminal's own foreground and background where it sets one
 func (p *Palette) paint(cells []terminal.Cell) {
+	if p == nil {
+		return
+	}
 	for i := range cells {
 		c := &cells[i]
 		if read := c.Attrs & terminal.AttrFgColor; read != 0 {
@@ -581,8 +633,8 @@ func rgb(set uint32) color.RGB {
 }
 
 // mark shows the cells of frame row y, which shows line of s, as far as w columns,
-// as the frame has them beside what lies in them: in the colors their program set,
-// the link's underlined, but where its program underlines them, and those selected
+// as the frame has them beside what lies in them: in the colors their program and the
+// window set, the link's underlined, but where its program does, and those selected
 func (v *View) mark(s *Screen, y int, line int64, w int) {
 	if v.palette != nil {
 		v.palette.paint(v.Cells[y*v.W : y*v.W+w])

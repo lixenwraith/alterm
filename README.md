@@ -94,6 +94,7 @@ A client draws in one of two places and is the same program in both:
   binary has. A window manager's rules match it, and a desktop finds the window's entry by
   it: the file `alterm.desktop`, or one of another name that says `StartupWMClass=alterm`.
   The entry's `Exec` is `alterm -window`.
+- Nested, colors are the terminal's own, and the window's (`[colors]`) are nothing to it.
 - A cursor a program asks to blink is the terminal's to blink nested; in the
   window it blinks for 15 s after it last moved, then rests shown.
 - The window draws every style in Hack, blinking text steady, and signs and letters that
@@ -397,6 +398,14 @@ search_prev = ["N", "shift_f3"]
 modifier = "ctrl"    # the key held with the click: ctrl, alt or shift
 schemes = ["http", "https"] # the links opened; empty, none
 opener = ["xdg-open"] # the program run, its arguments, and last the link's URI
+
+[colors]             # the window's own, "#rrggbb" each
+foreground = "#c0c0c0"
+background = "#000000"
+palette = [          # the first sixteen: black to white, then each of them bright
+  "#000000", "#cd0000", "#00cd00", "#cdcd00", "#0000ee", "#cd00cd", "#00cdcd", "#e5e5e5",
+  "#7f7f7f", "#ff0000", "#00ff00", "#ffff00", "#5c5cff", "#ff00ff", "#00ffff", "#ffffff",
+]
 ```
 
 On Windows `opener` is `["rundll32", "url.dll,FileProtocolHandler"]`, the chords of
@@ -445,6 +454,12 @@ fc-scan --format '%{index} %{fullname[0]}\n' /usr/share/fonts/noto-cjk/NotoSansC
 
 A font that does not open is left out, and a number its file has no face for never takes
 the first: the strip names it and says why, of the first such font alone and until a key.
+
+`[colors]` are the window's own: those of text whose program names no color, or one of the
+palette's first sixteen by its number, and of the strip, a list and a selection. A color a
+program sets lies over them in its own session, and gives way to them once it is reset
+(OSC 104, 110 and 111). A program that asks for one it did not set is told xterm's, and not
+these. The pixels the window has past whole cells, around its grid, are black in any.
 
 A key is terminal's name for it (`ctrl_b`, `f1`, `page_up`, `escape`), `space`
 or one character, after `ctrl_`, `alt_`, `shift_`, `super_`, `hyper_` or `meta_`
