@@ -1149,9 +1149,12 @@ func (c *client) claim(ev terminal.Event) bool {
 		c.message, c.owed = "", true
 	}
 	c.at = nowhere
-	s, lead := c.shown(), c.leading
+	s, lead, alone := c.shown(), c.leading, c.cfg.Prefix == (config.Chord{})
 	c.leading, c.owed = false, c.owed || lead
-	cmd, bound := c.cfg.Bindings.Command(ev, config.AfterPrefix)
+	cmd, bound := config.Command(0), false
+	if lead || alone || c.scrolled() { // for any other key it is no matter
+		cmd, bound = c.cfg.Bindings.Command(ev, config.AfterPrefix)
+	}
 	switch prefix := c.cfg.Prefix.Is(ev); {
 	case lead && !prefix:
 	case prefix && !lead:
@@ -1164,7 +1167,7 @@ func (c *client) claim(ev terminal.Event) bool {
 		return false
 	case bound && scrolls(cmd) && c.scrolled():
 	default:
-		if bound = bound && c.cfg.Prefix == (config.Chord{}); !bound && c.chorded {
+		if bound = bound && alone; !bound && c.chorded {
 			cmd, bound = c.cfg.Chords.Command(ev, config.Alone)
 		}
 		if !bound || scrolls(cmd) && s != nil && s.screen.State.Modes&core.ModeAltScreen != 0 {

@@ -806,3 +806,28 @@ one that prints without end         60        11      13.3      0.27
 one that prints nothing             60        60      21.9      0.80
 one that is no file                 60        60      18.8      0.61
 ```
+
+The settings read again, programs on keys and chords nested, against the build before them and a
+copy of that. `BenchmarkFrame`'s instructions under callgrind, a long run less a short one, and the
+least of 24 rounds in turn, where medians part by a half on this VM; what the client does of a key
+typed at the program, from the terminal's event to the message for the server, the least of twelve;
+and `bench`'s row for a key, medians of six rounds in turn:
+
+```
+                                      instructions                  ns/op
+                                 before    copy     this   before    copy    this
+one row                           3,102   3,101    3,092      292     293     294
+every row                        52,775  52,842   52,838   12,237  12,205  12,242
+one row, every row composed      28,366  28,297   28,339    4,262   4,268   4,272
+one row, a selection              5,840   5,841    5,832      438     437     438
+one row, scrolled back           30,601  30,626   30,599    4,158   4,166   4,151
+every row, in the mode           30,729  30,733   30,716    8,457   8,435   8,425
+
+                                 before    copy     this     this, chords nested
+a key in the client, ns             297       -       85      195
+a key to the screen, ms            0.88    0.88        -     0.88
+```
+
+- No frame does more than it did, and none allocates.
+- A key is looked up among the commands' only where one may be bound to it: behind the prefix, with
+  none set, or scrolled back, and among the chords where those count.

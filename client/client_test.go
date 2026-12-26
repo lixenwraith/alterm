@@ -2752,8 +2752,8 @@ func pointer(x, y int, btn terminal.MouseButton, action terminal.MouseAction, mo
 }
 
 // While the view is scrolled back a scroll's key needs no prefix, and a key the
-// program reads takes the view back to the live screen on its way to it, but a
-// modifier alone
+// program reads, one of another command's behind the prefix too, takes the view back
+// to the live screen on its way to it, but a modifier alone
 func TestAKeyTheProgramReadsTakesTheViewLive(t *testing.T) {
 	n := numbered{cols: 12, rows: 3, lines: 6, held: 6}
 	term := newFake(n.cols, n.rows+1)
@@ -2773,8 +2773,8 @@ func TestAKeyTheProgramReadsTakesTheViewLive(t *testing.T) {
 		s.expect(&wire.Input{Session: 1, Event: keyOf(terminal.KeyLeftShift, 0)})
 		term.events <- keyOf(terminal.KeyKPDown, 0)
 		term.shows(t, "line 5", "line 6", "line 7")
-		term.events <- keyOf(terminal.KeyRune, 'x')
-		s.expect(&wire.Input{Session: 1, Event: keyOf(terminal.KeyRune, 'x')})
+		term.events <- keyOf(terminal.KeyRune, 'c')
+		s.expect(&wire.Input{Session: 1, Event: keyOf(terminal.KeyRune, 'c')})
 		term.shows(t, "line 6", "line 7", "line 8")
 	})
 	running(t, term, played)

@@ -806,9 +806,12 @@ func (cfg *Config) keys() [len(tables)]*Keys {
 // Command is the command of those whose keys are pressed at the place at that ev is a key of
 func (k Keys) Command(ev terminal.Event, at Place) (Command, bool) {
 	for _, p := range presses(ev) {
-		for c := range Command(len(k)) {
-			if p != (Chord{}) && c.at()&at != 0 && slices.Contains(k[c], p) {
-				return c, true
+		if p == (Chord{}) {
+			continue
+		}
+		for c, keys := range k {
+			if slices.Contains(keys, p) && Command(c).at()&at != 0 {
+				return Command(c), true
 			}
 		}
 	}
