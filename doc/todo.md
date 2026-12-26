@@ -73,6 +73,16 @@ Most keyboards type é as one rune, and where its program wrote e and a mark, as
 names files, a search finds none; nor the other way about. Closes with `view.Search`
 reading both in one form, by Unicode's decompositions, which the standard library has not.
 
+## A selection turned to lines takes one row of its first line
+
+- Priority: P3
+- Affected files: `client/selection.go`
+
+`V` pressed a page or more from where `v` began a selection takes the row that was, and not
+the rest of a line that wraps over others: they are kept no more by then, and rows are asked
+for only beside those that are. Closes with the line it began on asked for by itself, and
+kept apart from the view's.
+
 ## Which runes join in a cell is written twice
 
 - Priority: P3

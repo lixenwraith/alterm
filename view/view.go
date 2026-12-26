@@ -393,7 +393,7 @@ func (v *View) Draw(f *Frame) terminal.Cursor {
 	switch {
 	case listed:
 		v.list(f.List, rows)
-		v.Own.paint(v.Cells[:rows*v.W])
+		v.inOwn(v.Cells[:rows*v.W])
 	case held:
 		if len(s.Cells) == cols*srows && marked(v.damaged) {
 			v.scrolled(s, s.first(), w, h)
@@ -468,7 +468,7 @@ func (v *View) kept(dst [][]core.Extra, may []uint64) [][]core.Extra {
 // its screen, which a later frame is drawn whole for a change of
 func (v *View) anew(f *Frame, rows int) {
 	blank := []terminal.Cell{{Attrs: plain}}
-	v.Own.paint(blank)
+	v.inOwn(blank)
 	fill(v.Cells[:rows*v.W], blank[0])
 	for i := range v.damaged {
 		v.damaged[i] = ^uint64(0)
@@ -501,7 +501,7 @@ func (v *View) finish(f *Frame) terminal.Cursor {
 	if v.H > 0 && v.restripped(f) {
 		if rows < v.H {
 			v.strip(f, v.Cells[rows*v.W:])
-			v.Own.paint(v.Cells[rows*v.W:])
+			v.inOwn(v.Cells[rows*v.W:])
 		}
 		v.takeBack()
 	}
@@ -631,12 +631,9 @@ func opposite(i uint8) uint8 {
 	return i
 }
 
-// paint draws cells in the colors p sets, none where it is nil: those of an index it
-// sets, and those of the terminal's own foreground and background where it sets one
+// paint draws cells in the colors p sets: those of an index it sets, and those of the
+// terminal's own foreground and background where it sets one
 func (p *Palette) paint(cells []terminal.Cell) {
-	if p == nil {
-		return
-	}
 	for i := range cells {
 		c := &cells[i]
 		if read := c.Attrs & terminal.AttrFgColor; read != 0 {
@@ -657,6 +654,13 @@ func (p *Palette) paint(cells []terminal.Cell) {
 				c.Bg, c.Attrs = rgb(bg), c.Attrs&^terminal.AttrBgColor
 			}
 		}
+	}
+}
+
+// inOwn draws cells of no program's in the window's own colors
+func (v *View) inOwn(cells []terminal.Cell) {
+	if v.Own != nil {
+		v.Own.paint(cells)
 	}
 }
 

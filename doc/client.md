@@ -635,6 +635,24 @@ a key to the screen, ms          0.95     0.965     0.925
 idle, wakeups/s                     0         0         0
 ```
 
+The window's own colors and a strip with no row of its own, on terminal v0.39.1, against
+the build before them on v0.38.4 and a copy of that: instructions a frame of
+`BenchmarkFrame` under callgrind, and medians of 24 rounds in turn on one core:
+
+```
+                                      instructions                  ns/op
+                                 before    copy     this   before    copy    this
+one row                           3,066   3,092    3,101      304     319     300
+every row                        52,647  52,787   52,837   12,710  12,680  12,280
+every row, in the mode           29,508  29,480   30,547    8,569   9,096   8,592
+one row, the settings' colors         -       -   14,085        -       -     775
+every row, the settings' colors       -       -  760,436        -       -  43,760
+```
+
+- With no color set benchstat finds no change in any row both builds have (p ≥ 0.13), and no
+  frame allocates. Set, they cost what a program's do, 2 ns a cell of each row drawn.
+- In the mode the lines its view holds are looked over at each update: 1,000 instructions.
+
 The guard: a nested client from its exec to its first whole frame, its server and session
 there already, without the guard, a copy of that build and with it, medians in ms by
 lixenwraith/scratch's `alterm-eval/start`; and the memory the guard holds, in MB. Linux in
