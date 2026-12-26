@@ -300,6 +300,7 @@ type View struct {
 	under      [][]core.Extra // a row's extras where an underline's index is read otherwise by those two, else none
 	stripped   stripped       // what the strip shows, drawn at the next Draw where restrip is set
 	restrip    bool
+	inks       []core.Extra         // its cells' underlines, none where none has a color
 	typed      int                  // the strip's cell a text typed on it goes on at
 	own        map[string]*owned    // the clusters in the strip and a list, by their runes
 	taken      [ownMost / 64]uint64 // a bit for each number they have
@@ -399,8 +400,8 @@ func (v *View) Draw(f *Frame) terminal.Cursor {
 
 // Extras is, in dst's storage, the extras of each row of the frame the last Draw
 // made, as the terminal takes a plane beside its cells, an underline's index read as
-// its cells' are: nil for a row that holds none, the strip's among them. may marks the
-// screen's rows that may hold one, a bit each: of the live screen no other row is read.
+// its cells' are: nil for a row that holds none. may marks the screen's rows that may hold
+// one, a bit each: of the live screen no other row is read.
 func (v *View) Extras(dst [][]core.Extra, may []uint64) [][]core.Extra {
 	dst = v.kept(dst, may)
 	if v.palette != nil || v.turned {
@@ -409,6 +410,9 @@ func (v *View) Extras(dst [][]core.Extra, may []uint64) [][]core.Extra {
 				dst[y] = v.under[y]
 			}
 		}
+	}
+	if v.Inked() {
+		dst[v.room] = v.inks
 	}
 	return dst
 }
@@ -574,13 +578,16 @@ func (v *View) indexed(dst, extras []core.Extra) []core.Extra {
 		if v.turned {
 			e.Under.R = opposite(e.Under.R)
 		}
-		if v.palette != nil {
-			if set := v.palette[e.Under.R]; set != 0 {
-				e.Under, e.Kind = rgb(set), core.UnderRGB
-			}
-		}
+		v.palette.under(e)
 	}
 	return dst
+}
+
+// under has e be the color p sets where it is by an index that p does set
+func (p *Palette) under(e *core.Extra) {
+	if p != nil && e.Kind == core.UnderIndex && p[e.Under.R] != 0 {
+		e.Under, e.Kind = rgb(p[e.Under.R]), core.UnderRGB
+	}
 }
 
 // turn draws cells as xterm does those of a reversed screen: the terminal's own

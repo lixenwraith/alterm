@@ -60,6 +60,22 @@ lays out its frames and `config` reads its settings.
   the left's, the other tabs' numbers and marks, the right's, and the names of the tabs. What
   alterm says has the tabs' place, and half the strip before the left gives way.
 
+### Its commands
+
+- A command's first line is fed to a core of one row (`view.Read`), and the cells that lays are
+  the piece's, a run for each style in them, with what those leave to the terminal's own colors
+  in the piece's and the strip's. So any bytes may come: what they do past those cells they do to
+  that core, which is let go of. 1,024 cells of a line are read, and 64 KB of its bytes.
+- One timer goes off as the next command is due, at a whole multiple of its time on the clock, so
+  that all due at once take one wake-up; each line, or that there was none, is another. A line
+  that is the last one again draws no frame.
+- A run is a session of its own (`setsid`) and is ended as one, by SIGKILL to its group, 10 s
+  after it began (`runMost`), as the strip loses its row and as the client ends: on Windows its
+  program alone. A client killed outright leaves its runs to end by themselves.
+- A program is waited for once its line is in, or after a second without it: a wait holds a
+  thread, and to have Go take the processor back from that costs 40 wake-ups. Its end ends its
+  line too, though what it started holds its output open.
+
 ### Its row
 
 - With `row = "tabs"` the strip has a row of its own over two tabs or more. As they go

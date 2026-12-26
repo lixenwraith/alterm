@@ -89,6 +89,7 @@ func Run(open func() (terminal.Terminal, error), cfg config.Config, ask Ask) err
 		c.message = lacks.Error()
 	}
 	c.attach(id, ask.Argv)
+	defer c.strip.rest()
 	return c.run(r)
 }
 
@@ -312,6 +313,10 @@ func (c *client) run(r *reader) error {
 		case <-c.retry.C:
 		case <-c.edge.C:
 			c.creep()
+		case <-c.strip.due.C:
+			c.tick()
+		case m := <-c.strip.prints:
+			c.takes(m)
 		case err := <-c.failed:
 			c.message, c.owed = notOpened+"links.opener: "+err.Error(), true
 		case <-interrupt:
@@ -321,6 +326,7 @@ func (c *client) run(r *reader) error {
 			return err
 		}
 		if !c.done {
+			c.tend()
 			c.draw()
 		}
 		if err := c.write(); err != nil || c.done {
@@ -398,7 +404,7 @@ func (c *client) draw() {
 	if s != c.clustered || s != nil && len(s.screen.Names) != len(c.clusters) {
 		c.rename(s)
 	}
-	if s != nil && s.linked {
+	if s != nil && (s.linked || c.view.Inked()) {
 		c.extras = c.view.Extras(c.extras, s.planes)
 		c.term.FlushExtras(c.view.Cells, c.extras, c.view.W, c.view.H)
 	} else {

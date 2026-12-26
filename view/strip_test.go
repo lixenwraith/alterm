@@ -6,7 +6,10 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unicode"
 
+	"github.com/lixenwraith/alterm/core"
+	"github.com/lixenwraith/alterm/core/vt"
 	"github.com/lixenwraith/color"
 	"github.com/lixenwraith/terminal"
 )
@@ -61,7 +64,7 @@ func TestWhatStandsOnTheStripHasItsPlace(t *testing.T) {
 		var left, right []terminal.Cell
 		side := func(of uint8, most int) (pieces []Piece, cells []terminal.Cell) {
 			for range rng.IntN(4) {
-				p := Piece{Text: text(most), Style: owner(of)}
+				p := Piece{Text: text(most), Style: owner(of), Under: core.Extra{Under: color.RGB{R: of}, Kind: core.UnderRGB}}
 				pieces, cells = append(pieces, p), append(cells, alone(p.Text, p.Style)...)
 			}
 			return pieces, cells
@@ -95,6 +98,20 @@ func TestWhatStandsOnTheStripHasItsPlace(t *testing.T) {
 		v := View{Bar: new(owner(own)), Lit: new(owner(lits)), Center: rng.IntN(2) == 0}
 		v.Resize(w, 1)
 		cursor := v.Draw(f)
+
+		unders := v.Extras(nil, nil)[0]
+		for x, c := range v.Cells {
+			e, want := core.Extra{}, core.Extra{}
+			if unders != nil {
+				e = unders[x]
+			}
+			if of := c.Fg.R; of == lefts || of == rights {
+				want = core.Extra{Under: color.RGB{R: of}, Kind: core.UnderRGB}
+			}
+			if e != want {
+				t.Fatalf("step %d, %d wide: the underline of cell %d is %+v, want %+v", step, w, x, e, want)
+			}
+		}
 
 		// The row by whose each cell is, which must come in order
 		row, at := v.Cells, 0
@@ -260,14 +277,17 @@ func TestTheTabsStayAsTheRightChanges(t *testing.T) {
 // A blank piece is as many blank cells of the strip's own as its text takes, so nothing beside
 // it moves as it comes and goes
 func TestABlankPieceTakesTheCellsItsTextDoes(t *testing.T) {
-	mark := Piece{Text: " 中é\u0301! ", Style: terminal.Cell{Fg: color.RGB{R: 1}}}
+	mark := Piece{Text: " 中é\u0301! ", Style: terminal.Cell{Fg: color.RGB{R: 1}}, Under: core.Extra{Under: color.RGB{R: 1}, Kind: core.UnderIndex}}
 	blank := mark
 	blank.Blank = true
 	for _, f := range []Frame{{Left: []Piece{mark, {Text: "a", Style: Bar}}}, {Right: []Piece{mark, {Text: "a", Style: Bar}}}, {Tabs: []Tab{{Piece: mark}, tab(2, "", "", false)}}} {
-		var v View
+		v := View{Own: &Palette{1: 1<<24 | 0x020000}}
 		v.Resize(20, 1)
 		v.Draw(&f)
 		shown := slices.Clone(v.Cells)
+		if extras := v.Extras(nil, nil)[0]; len(f.Tabs) == 0 && !slices.Contains(extras, core.Extra{Under: color.RGB{R: 2}, Kind: core.UnderRGB}) {
+			t.Errorf("%+v: no underline is in the window's own color, of %+v", f, extras)
+		}
 		for _, pieces := range []*[]Piece{&f.Left, &f.Right} {
 			if len(*pieces) > 0 {
 				*pieces = []Piece{blank, (*pieces)[1]}
@@ -276,7 +296,9 @@ func TestABlankPieceTakesTheCellsItsTextDoes(t *testing.T) {
 		if len(f.Tabs) > 0 {
 			f.Tabs = []Tab{{Piece: blank}, f.Tabs[1]}
 		}
-		v.Draw(&f)
+		if v.Draw(&f); v.Inked() {
+			t.Errorf("%+v: a blank piece has an underline's color", f)
+		}
 		n := 0
 		for i, c := range shown {
 			if c.Attrs&(plain|terminal.AttrReverse) != bar { // it is the mark's
@@ -360,4 +382,130 @@ func TestACutTextJoinsNothingBesideIt(t *testing.T) {
 			}
 		}
 	}
+}
+
+// drawn is a cell as a frame shows it: its runes, "" for a spacer, the cell with no rune, and its
+// underline's color
+type drawn struct {
+	runes string
+	cell  terminal.Cell
+	under core.Extra
+}
+
+// shown is the strip of a frame w wide with pieces at its left, and beside them a mark at each end
+func shown(t testing.TB, w int, pieces []Piece) []drawn {
+	names := map[rune]string{}
+	v := View{Name: func(n rune, runes string) { names[n] = runes }}
+	v.Resize(w, 2)
+	mark := Piece{Text: "|", Style: Lit}
+	v.Draw(&Frame{Left: slices.Concat([]Piece{mark}, pieces, []Piece{mark}), Screen: screen(1, "")})
+	extras := v.Extras(nil, nil)
+	if extras[0] != nil || extras[1] != nil != v.Inked() {
+		t.Fatalf("the strip's underlines lie on the rows %v", extras)
+	}
+	var row []drawn
+	for x, c := range v.Cells[w:] {
+		d := drawn{runes: string(c.Rune), cell: c}
+		if c.Rune >= core.ClusterFirst {
+			d.runes = names[c.Rune]
+		}
+		if d.cell.Rune = 0; c.Attrs&terminal.AttrSpacer != 0 {
+			d.runes = ""
+		}
+		if extras[1] != nil {
+			d.under = extras[1][x]
+		}
+		row = append(row, d)
+	}
+	return row
+}
+
+// A line a program printed is shown as a terminal shows it: its colors and its styles, those it
+// resets the strip's own again, what it erases, moves over and draws on, and no more of the line
+// than there is text. What else it asks of a terminal is nothing here.
+func TestALineIsReadAsATerminalReadsIt(t *testing.T) {
+	under := terminal.Cell{Fg: color.RGB{R: 1}, Bg: color.RGB{R: 2}}
+	fg := func(i uint8) terminal.Cell {
+		return terminal.Cell{Fg: color.RGB{R: i}, Bg: under.Bg, Attrs: terminal.AttrFg256}
+	}
+	block := terminal.Cell{Fg: color.RGB{R: 252}, Bg: color.RGB{R: 238}, Attrs: terminal.AttrFg256 | terminal.AttrBg256}
+	bold := block
+	bold.Attrs |= terminal.AttrBold
+	turned, lined := Over(terminal.Cell{Attrs: plain | terminal.AttrReverse}, under), Over(terminal.Cell{Attrs: plain | terminal.AttrUnderline}, under)
+	for line, want := range map[string][]Piece{
+		"":               nil,
+		"\x1b[31m\x1b[m": nil,
+		"plain  ":        {{Text: "plain  ", Style: under}},
+		"\x1b[38;5;252;48;5;238m RAM 41% \x1b[0m \x1b[1;38;5;252;48;5;238m CPU 99% \x1b[0m ": {{Text: " RAM 41% ", Style: block}, {Text: " ", Style: under}, {Text: " CPU 99% ", Style: bold}, {Text: " ", Style: under}},
+		"\x1b[31ma\x1b[39mb\x1b[7mc":               {{Text: "a", Style: fg(1)}, {Text: "b", Style: under}, {Text: "c", Style: turned}},
+		"\x1b[38;2;9;8;7;4:3;58;5;3mu":             {{Text: "u", Style: terminal.Cell{Fg: color.RGB{R: 9, G: 8, B: 7}, Bg: under.Bg, Attrs: terminal.AttrUnderlineCurly}, Under: core.Extra{Under: color.RGB{R: 3}, Kind: core.UnderIndex}}},
+		"\x1b[4;58;5;3ma\x1b[58;5;4mb":             {{Text: "a", Style: lined, Under: core.Extra{Under: color.RGB{R: 3}, Kind: core.UnderIndex}}, {Text: "b", Style: lined, Under: core.Extra{Under: color.RGB{R: 4}, Kind: core.UnderIndex}}},
+		"10%\r99":                                  {{Text: "99%", Style: under}},
+		"a\tb":                                     {{Text: "a       b", Style: under}},
+		"ab\x1b[5Gc\x1b[K":                         {{Text: "ab  c", Style: under}},
+		"one\x1b[44m\x1b[K":                        {{Text: "one", Style: under}},
+		"中e\u0301👩\u200d🚀":                         {{Text: "中e\u0301👩\u200d🚀", Style: under}},
+		"🚀\r\x1b[3G🚀\r👩\u200d":                     {{Text: "👩\u200d", Style: under}, {Text: "🚀", Style: under}},
+		"\x1b(0qx\x1b(B":                           {{Text: "─│", Style: under}},
+		"\x1b]8;;http://a\x1b\\link\x1b]8;;\x1b\\": {{Text: "link", Style: under}},
+		"\x1b]4;1;#010203\a\x1b]0;title\a\a\x1b]52;c;aGk=\a\x1b[?1049h\x1b[?5h\x1b[2;2r\x1b[31mz": {{Text: "z", Style: fg(1)}},
+		"e\u0082\u0301": {{Text: "e\u0301", Style: under}},
+		"\xff\xc3":      {{Text: "\ufffd", Style: under}},
+	} {
+		if got := Read([]byte(line), under); !slices.Equal(got, want) {
+			t.Errorf("%q is read as %+v, want %+v", line, got, want)
+		}
+	}
+	if row := shown(t, 1100, Read([]byte(strings.Repeat("a", 5000)+"b"), under)); row[1].runes != "a" || row[lineCells].runes != "b" || row[lineCells+1].runes != "|" {
+		t.Errorf("a line longer than any strip goes on to %+v", row[lineCells-1:lineCells+3])
+	}
+}
+
+// Whatever bytes a program prints, its line's cells are those a core lays them in, in the colors
+// and styles they have there over the strip's own, and nothing of them is outside those
+func FuzzAnyBytesLieInTheirCells(f *testing.F) {
+	for _, line := range []string{"plain", "\x1b[38;5;252;48;5;238m RAM 41% \x1b[0m ", "\x1b[1;4:3;58;2;1;2;3mu\x1b[m中\x1b[2Dé\u0301\t|", "\x1bc\x1b[3;4H\x1b[2J\x1b[?1049h\x1b(0qqq\x0e",
+		"👩\u200d🚀🏽\ufe0f\x1b[1G👩\x1b[3G🏽", "\x1b[7m\x1b[K\x1b[5b\x1b[2@\x1b[P\x1b[1\"q", "a\x1b[;Hb\x1bM\x1bD\x85", "\x1b[?7hx\x1b[2000bend", "\x1b]8;;x\a\x1bP$qm\x1b\\\xf0\x9f", "e\u0082\u0301"} {
+		f.Add([]byte(line), uint8(60))
+	}
+	f.Fuzz(func(t *testing.T, line []byte, wide uint8) {
+		under := terminal.Cell{Fg: color.RGB{R: 1, G: 1}, Bg: color.RGB{R: 2, G: 2}}
+		k, cells, extras := vt.New(lineCells, 1, 0), make([]core.Cell, lineCells), make([]core.Extra, lineCells)
+		k.Feed(append([]byte("\x1b[?7l"), line...))
+		k.Rows(cells, 0, 1)
+		k.Extras(extras, 0, 1)
+		row := shown(t, 2+int(wide), Read(line, under))
+		if row[0].runes != "|" || row[0].cell != Lit {
+			t.Fatalf("%q reaches the cell before its own: %+v", line, row[0])
+		}
+		for x, d := range row[1:] {
+			if ended := !slices.ContainsFunc(cells[x:], func(c core.Cell) bool { return c.Rune != 0 || c.Attrs&terminal.AttrSpacer != 0 }); ended {
+				if x+1 < len(row) && (d.runes != "|" || d.cell != Lit || slices.ContainsFunc(row[x+2:], func(d drawn) bool { return d != drawn{runes: " ", cell: Bar} })) {
+					t.Fatalf("%q reaches past its cells: %+v", line, row[x+1:])
+				}
+				break
+			}
+			c := cells[x]
+			want := drawn{runes: string(max(c.Rune, ' ')), under: core.Extra{Under: extras[x].Under, Kind: extras[x].Kind}}
+			if c.Rune >= core.ClusterFirst {
+				want.runes = strings.Map(func(r rune) rune {
+					if unicode.IsControl(r) {
+						return -1
+					}
+					return r
+				}, string(k.Cluster(nil, c.Rune)))
+			}
+			c.Rune = 0
+			if want.cell = Over(c, under); c.Attrs&terminal.AttrSpacer != 0 {
+				want.runes, want.cell.Attrs = "", want.cell.Attrs|terminal.AttrSpacer
+			}
+			want.cell.Attrs |= c.Attrs & terminal.AttrWide
+			if x+2 == len(row) && c.Attrs&terminal.AttrWide != 0 { // half a pair at the strip's end
+				want.runes, want.cell.Attrs = " ", want.cell.Attrs&^terminal.AttrWide
+			}
+			if d != want {
+				t.Fatalf("%q: cell %d is %+v, want %+v", line, x, d, want)
+			}
+		}
+	})
 }

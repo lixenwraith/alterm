@@ -1,9 +1,11 @@
 package client
 
 import (
+	"fmt"
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/lixenwraith/alterm/config"
 	"github.com/lixenwraith/alterm/view"
@@ -21,6 +23,13 @@ type strip struct {
 	marked     bool            // a piece shows while it does, for which the strip's end shows it else
 	tab, shown part            // a tab's piece, and the shown one's
 	belled     terminal.Cell   // a tab's style where its bell rang
+
+	// Its commands: whether it has a row for them, when one is due next, what their runs come
+	// to, and what runs them
+	on      bool
+	due     *time.Timer
+	prints  chan printed
+	execute func(argv []string, r *run, tell func(line []byte, err error))
 }
 
 // part is a piece as the settings have it, its style over the strip's own, and what it shows
@@ -28,6 +37,13 @@ type part struct {
 	*config.Piece
 	style terminal.Cell
 	shows []view.Piece
+
+	// A command's: the settings' key for it, when it is due and its last run, and whether the
+	// strip said why it did not start
+	key  string
+	due  time.Time
+	run  *run
+	said bool
 }
 
 // tells is what a tab tells of its session, whose texts are put together again as that changes
@@ -55,12 +71,16 @@ func newStrip(cfg *config.Config, v *view.View) (st strip) {
 	values := config.Values{config.NameHost: host, config.NamePrefix: cfg.Prefix.String()}
 	for i, side := range [...][]config.Piece{set.Left, set.Right} {
 		for j := range side {
-			p := part{Piece: &side[j], style: view.Over(side[j].Style, own)}
-			p.shows = []view.Piece{{Text: p.Text.Fill(&values), Style: p.style}}
+			p := part{Piece: &side[j], style: view.Over(side[j].Style, own), key: fmt.Sprintf("strip.%s[%d]", [...]string{"left", "right"}[i], j)}
+			if p.Run == nil {
+				p.shows = []view.Piece{{Text: p.Text.Fill(&values), Style: p.style}}
+			}
 			st.sides[i], st.marked = append(st.sides[i], p), st.marked || p.Waits
 		}
 	}
 	st.lay(false)
+	st.due, st.prints, st.execute = time.NewTimer(time.Hour), make(chan printed, len(set.Left)+len(set.Right)), execute
+	st.due.Stop()
 	return st
 }
 

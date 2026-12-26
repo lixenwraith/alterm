@@ -2,9 +2,13 @@ package view
 
 import (
 	"fmt"
+	"slices"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
+	"github.com/lixenwraith/alterm/core"
+	"github.com/lixenwraith/alterm/core/vt"
 	"github.com/lixenwraith/terminal"
 )
 
@@ -13,6 +17,7 @@ import (
 type Piece struct {
 	Text  string
 	Style terminal.Cell
+	Under core.Extra // its underline's color
 	Blank bool
 }
 
@@ -74,6 +79,53 @@ func Cut(s string, most int) string {
 		end += len(runes)
 	}
 	return strings.TrimRight(s[:end], "\u200d")
+}
+
+// lineCells is the most cells of a line that Read reads
+const lineCells = 1024
+
+// Read is what a program printed on a line, as a core shows it: a piece for each run of cells in
+// one style, over the style under it. All else those bytes do goes with that core.
+func Read(line []byte, under terminal.Cell) (pieces []Piece) {
+	k, row, extras := vt.New(lineCells, 1, 0), make([]core.Cell, lineCells), make([]core.Extra, lineCells)
+	k.Feed([]byte("\x1b[?7l")) // text past the last cell goes on in no other row
+	k.Feed(line)
+	k.Rows(row, 0, 1)
+	k.Extras(extras, 0, 1)
+	end := len(row)
+	for end > 0 && row[end-1].Rune == 0 { // what was erased there, or a pair's second cell
+		end--
+	}
+	text := func(r rune) rune { // a core keeps a control in a cluster, and no cell shows it
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}
+	was, last := terminal.Cell{}, "" // the style of the last piece, and the runes of its last cell
+	for i, c := range row[:end] {
+		if c.Attrs&terminal.AttrSpacer != 0 {
+			continue
+		}
+		runes := string(max(c.Rune, ' '))
+		if c.Rune >= core.ClusterFirst {
+			runes = strings.Map(text, string(k.Cluster(nil, c.Rune)))
+		}
+		c.Rune, c.Attrs = 0, c.Attrs&^terminal.AttrWide
+		extra := core.Extra{Under: extras[i].Under, Kind: extras[i].Kind}
+		n := len(pieces)
+		joined := ""
+		if n > 0 && runes[0] >= utf8.RuneSelf {
+			joined, _ = cell(last + runes)
+		}
+		if n == 0 || c != was || extra != pieces[n-1].Under || len(joined) > len(last) { // the last beside a rune the core had apart
+			pieces = append(pieces, Piece{Style: Over(c, under), Under: extra})
+			n++
+		}
+		pieces[n-1].Text += runes
+		was, last = c, runes
+	}
+	return pieces
 }
 
 // stripped is what a strip shows, as a Frame has it: scrolled back the lines back of those held,
@@ -184,6 +236,9 @@ func (v *View) strip(row []terminal.Cell) {
 	end -= prefixed
 	v.put(row[end-placed:end], 0, place, lit)
 	v.lay(row[:left], 0, s.left)
+	v.inks = v.inks[:0]
+	v.ink(s.left, 0, 0, left)
+	v.ink(s.right, len(row)-right, len(row)-shown, len(row))
 	switch middle := row[left : end-placed]; {
 	case asks:
 		if v.typed = left + v.ask(middle, own); v.typed >= left+len(middle) {
@@ -195,6 +250,29 @@ func (v *View) strip(row []terminal.Cell) {
 		v.tabs(middle, left, wants, names)
 	}
 }
+
+// ink takes the colors of the underlines of pieces that lie on the strip from a cell on, for its
+// cells from one up to another
+func (v *View) ink(pieces []Piece, at, from, to int) {
+	for i := range pieces {
+		p, end := &pieces[i], at+columns(pieces[i].Text)
+		if lo, hi := max(at, from), min(end, to); p.Under.Kind != core.UnderText && !p.Blank && lo < hi {
+			if len(v.inks) == 0 {
+				v.inks = slices.Grow(v.inks, v.W)[:v.W]
+				clear(v.inks)
+			}
+			under := p.Under
+			v.Own.under(&under)
+			for x := lo; x < hi; x++ {
+				v.inks[x] = under
+			}
+		}
+		at = end
+	}
+}
+
+// Inked reports whether an underline on the strip has a color of its own, which Extras gives
+func (v *View) Inked() bool { return len(v.inks) > 0 && v.room < v.H }
 
 // asked is what stands ahead of a text typed on the strip, what it is
 func asked(asks string) string { return " " + asks + ": " }

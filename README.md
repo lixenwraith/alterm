@@ -407,7 +407,8 @@ row = "always"       # its row: always, or tabs, while there are two or more
 align = "left"       # the tabs: left, behind what is there, or center
 style = ""           # its colors: "bold #rrggbb on #rrggbb" or any part of that; empty, the
                      # window's or the terminal's own, swapped
-left = []            # the pieces at its left, each { text = "a text" }, a style and when beside it
+left = []            # the pieces at its left, each { text = "a text" } or
+                     # { run = ["a program", "its argument"], every = 1 }, a style and when beside
 tab = { text = " {number}{ title}{marks} " } # a tab's piece
 shown = {}           # the shown one's: with no text tab's; with no style the window's or the
                      # terminal's own colors, bold
@@ -504,13 +505,17 @@ by keys any key may be bound, and over a search's text none that types.
 
 What stands on the strip is pieces, `left`'s from its first cell on, `right`'s up to its last,
 side by side with nothing between, and the tabs between them, each `tab`'s piece and the one
-shown `shown`'s. A piece is a table:
+shown `shown`'s. A piece is a table with one of `text` and `run`, and those of the tabs have
+`text`:
 
 - `text`, which may hold names in braces: `{host}`, the machine's name up to its first dot,
   `{prefix}`, the key that leads a command, and `{group}`, the tabs' group, which there is none
   of yet. In `tab` and `shown` they are `{number}`, `{title}`, the title its program set, 24
   cells of it at most, `{name}`, its program's name, for which the title stands until the
   server tells it, and `{marks}`, the `!` and `+` above.
+- `run`, a program and its arguments, and with it `every`, the seconds from one time it is run
+  to the next, from 1 to 86400: the piece is the first line it prints, as a terminal shows it, in
+  the colors and styles SGR gives it there ([below](#commands-on-the-strip)).
 - `style`, `"bold #rrggbb on #rrggbb"`, the text's color and then its ground's, or any part of
   that alone. A color it leaves out is the strip's own, and one that the strip's `style` leaves
   out the window's or the terminal's.
@@ -538,10 +543,32 @@ bell = { style = "bold #ff8787" }
 - `center` is the middle of the whole strip, from which the tabs move only where what is at a
   side needs their cells.
 - As it narrows, the tabs but the one shown lose their title and name, then what is at the right
-  gives way from its first cell on, then tabs do, and what is at the left last.
+  gives way from its first cell on, so that its last piece stays the longest, then tabs do, and
+  what is at the left last.
 - A message or a text typed takes the tabs' place, and what it needs of the right's. Where the
   view stands, scrolled back or in the mode, is said before what is at the right, in the shown
   tab's style.
+
+#### Commands on the strip
+
+```toml
+[strip]
+right = [
+  { run = ["/home/user/bin/status", "-sgr"], every = 1 },
+  { run = ["date", "+ %H:%M "], every = 60 },
+]
+```
+
+- A command is run as the strip comes, and then as the clock comes to each whole multiple of its
+  `every`: one of 60 as each minute begins.
+- It has no shell but one it names, no terminal and nothing to read, and what it says of errors
+  goes nowhere. It is found as a shell finds one, but a `~` is no directory to it.
+- Its place is empty until it prints, and shows a line once that ends or the program does. What
+  goes on after that line is not read.
+- One still running as its time comes again is not started twice. One that runs for more than
+  10 s is ended, and with it what it started: its place is then empty until it prints.
+- Where one does not start its place is empty, and the strip says why, once and until a key.
+- Nothing is run while the strip has no row of its own, and each client runs its own.
 
 ## Building
 

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/lixenwraith/color"
@@ -36,12 +37,17 @@ var (
 	aligns    = [...]string{"left", "center"}
 )
 
-// Piece is a part of the strip: a text in a style
+// Piece is a part of the strip in a style: a text, or the first line of what a command prints
 type Piece struct {
 	Text  Text
+	Run   []string      // the command, nil for none, and its arguments
+	Every time.Duration // from one time it is run at to the next
 	Style Style
 	Waits bool // it shows while the prefix waits for a key, and else is blank cells of its width
 }
+
+// everyMost bounds the seconds from one run of a command to the next, a day of them
+const everyMost = 24 * 60 * 60
 
 // Style is how a text is drawn, as a cell of no rune: a color it does not name is the
 // terminal's own
@@ -187,9 +193,11 @@ type strip struct {
 // has over its own
 type (
 	piece struct {
-		Text  *string `toml:"text"`
-		Style string  `toml:"style"`
-		When  string  `toml:"when"`
+		Text  *string  `toml:"text"`
+		Run   []string `toml:"run,omitempty"`
+		Every *int     `toml:"every"`
+		Style string   `toml:"style"`
+		When  string   `toml:"when"`
 	}
 	texted struct {
 		Text  string `toml:"text"`
@@ -202,7 +210,7 @@ type (
 )
 
 // read is the Strip t spells, each value it cannot be refused by its key
-func (t *strip) read(refuse func(key, format string, v ...any), pick func(key, value string, names []string) int) Strip {
+func (t *strip) read(refuse func(key, format string, v ...any), pick func(key, value string, names []string) int, within func(key string, v, least, most int)) Strip {
 	style := func(key, spelled string) Style {
 		s, ok := parseStyle(spelled)
 		if !ok {
@@ -226,18 +234,34 @@ func (t *strip) read(refuse func(key, format string, v ...any), pick func(key, v
 	side := func(key string, pieces []piece) (side []Piece) {
 		for i, p := range pieces {
 			key := fmt.Sprintf("%s[%d]", key, i)
-			read := Piece{Style: style(key, p.Style), Waits: waits(key, p.When)}
-			if p.Text == nil {
-				refuse(key, "it has no text")
-			} else {
+			read, kinds := Piece{Style: style(key, p.Style), Waits: waits(key, p.When)}, 0
+			if p.Text != nil {
 				read.Text = text(key, *p.Text, NameHost, NameGroup)
+				kinds++
+			}
+			if p.Run != nil {
+				if read.Run = p.Run; len(p.Run) == 0 || p.Run[0] == "" {
+					refuse(key+".run", "it names no program")
+				}
+				kinds++
+			}
+			switch {
+			case kinds != 1:
+				refuse(key, "it has %d of text and run, not one", kinds)
+			case p.Run == nil && p.Every != nil:
+				refuse(key+".every", "it is a command's, which run names")
+			case p.Run != nil && p.Every == nil:
+				refuse(key+".every", "a command has the seconds from one run to the next, from 1 to %d", everyMost)
+			case p.Every != nil:
+				within(key+".every", *p.Every, 1, everyMost)
+				read.Every = time.Duration(*p.Every) * time.Second
 			}
 			side = append(side, read)
 		}
 		return side
 	}
 	tab := func(key string, p texted) Piece {
-		return Piece{text(key, p.Text, NameNumber, NameMarks), style(key, p.Style), waits(key, p.When)}
+		return Piece{Text: text(key, p.Text, NameNumber, NameMarks), Style: style(key, p.Style), Waits: waits(key, p.When)}
 	}
 	return Strip{Row: Row(pick("strip.row", t.Row, stripRows[:])), Center: pick("strip.align", t.Align, aligns[:]) == 1, Style: style("strip", t.Style),
 		Left: side("strip.left", t.Left), Right: side("strip.right", t.Right), Tab: tab("strip.tab", t.Tab), Shown: tab("strip.shown", t.Shown),

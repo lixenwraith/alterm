@@ -458,7 +458,7 @@ func (f file) config() (Config, error) {
 	}
 	cfg := Config{Shell: f.Shell, History: f.History, ProgramCopy: f.ProgramCopy, Maximized: f.Maximized, TextSize: f.TextSize, FallbackFonts: f.FallbackFonts,
 		Frontend: Frontend(pick("frontend", f.Frontend, frontends[:])), Pointer: Pointer(pick("pointer", f.Pointer, pointers[:])),
-		KeyForm: KeyForm(pick("key_form", f.KeyForm, keyForms[:])), Strip: f.Strip.read(refuse, pick)}
+		KeyForm: KeyForm(pick("key_form", f.KeyForm, keyForms[:])), Strip: f.Strip.read(refuse, pick, within)}
 	within("history", f.History, 0, MaxHistory)
 	within("text_size", f.TextSize, textLeast, textMost)
 	held := func(key, name string) terminal.Modifier { return mods[pick(key, name, modifiers[:])].mod }

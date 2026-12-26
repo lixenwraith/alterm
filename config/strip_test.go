@@ -3,6 +3,7 @@ package config
 import (
 	"strings"
 	"testing"
+	"time"
 	"unicode"
 
 	"github.com/lixenwraith/color"
@@ -14,7 +15,13 @@ func spelledStrip(s *Strip) strip {
 	when := map[bool]string{true: "prefix"}
 	side := func(pieces []Piece) (all []piece) {
 		for _, p := range pieces {
-			all = append(all, piece{Text: new(spelledText(p.Text)), Style: spelledStyle(p.Style), When: when[p.Waits]})
+			spelled := piece{Style: spelledStyle(p.Style), When: when[p.Waits]}
+			if p.Run != nil {
+				spelled.Run, spelled.Every = p.Run, new(int(p.Every/time.Second))
+			} else {
+				spelled.Text = new(spelledText(p.Text))
+			}
+			all = append(all, spelled)
 		}
 		return all
 	}
@@ -53,7 +60,8 @@ func spelledStyle(s Style) string {
 	return strings.Join(words, " ")
 }
 
-// sound reports whether each text of s has the names of its place alone, and no control
+// sound reports whether each text of s has the names of its place alone, and no control, and
+// each command a program and a time within its bounds
 func sound(s *Strip) bool {
 	text := func(p Piece, first, last Name) bool {
 		for _, part := range p.Text {
@@ -64,7 +72,7 @@ func sound(s *Strip) bool {
 		return true
 	}
 	for _, p := range append(append([]Piece{}, s.Left...), s.Right...) {
-		if !text(p, NameHost, NameGroup) {
+		if !text(p, NameHost, NameGroup) || p.Run != nil && (len(p.Run) == 0 || p.Run[0] == "" || p.Every < time.Second || p.Every > 24*time.Hour) {
 			return false
 		}
 	}
@@ -75,32 +83,42 @@ func sound(s *Strip) bool {
 // piece's number too, and so is the strip as it was spelled before, saying where that went
 func TestAPieceIsRefusedByItsKey(t *testing.T) {
 	for text, want := range map[string]string{
-		`strip = "tabs"`:                                            `strip: it is a table now, [strip], and in that row = "tabs"`,
-		`strip = true`:                                              "strip: ",
-		"[strip]\nrow = \"never\"":                                  `strip.row: "never" is not always or tabs`,
-		"[strip]\nalign = \"right\"":                                `strip.align: "right" is not left or center`,
-		"[strip]\nleft = \"{host}\"":                                "strip.left: ",
-		"[strip]\nleft = [\"{host}\"]":                              "strip.left[0]: ",
-		"[strip]\nright = [{ text = 3 }]":                           "strip.right[0].text: ",
-		"[strip]\nright = [{ text = \"a\" }, { style = \"bold\" }]": "strip.right[1]: it has no text",
-		"[strip]\nleft = [{ text = \"a\" }, { text = \"{hsot}\" }]": `strip.left[1].text: "{hsot}" is not host, prefix or group`,
-		"[strip]\nleft = [{ text = \"{title}\" }]":                  `strip.left[0].text: "{title}" is not host, prefix or group`,
-		"[strip]\ntab = { text = \"{number}{host}\" }":              `strip.tab.text: "{host}" is not number, title, name or marks`,
-		"[strip]\nshown = { text = \"{}\" }":                        `strip.shown.text: "{}" is not number`,
-		"[strip]\nshown = { text = \"{number title}\" }":            `strip.shown.text: "{number title}" is not number`,
-		"[strip]\nshown = { text = \"{1number}\" }":                 `strip.shown.text: "{1number}" is not number`,
-		"[strip]\ntab = { text = \"{number\" }":                     "strip.tab.text: a brace stands alone",
-		"[strip]\ntab = { text = \"number}\" }":                     "strip.tab.text: a brace stands alone",
-		"[strip]\ntab = { text = \"{({number}\" }":                  "strip.tab.text: a brace stands alone",
-		"[strip]\ntab = { text = \"\\u001b[1m{number}\" }":          "strip.tab.text: it holds a control character",
-		"[strip]\ntab = { text = \"{\\t number}\" }":                "strip.tab.text: it holds a control character",
-		"[strip]\nright = [{ text = \"a\", when = \"scrolled\" }]":  `strip.right[0].when: "scrolled" is not prefix`,
-		"[strip]\nstyle = \"red\"":                                  `strip.style: "red" is no style as "bold #rrggbb on #rrggbb" is`,
-		"[strip]\nleft = [{ text = \"\", style = \"#fff\" }]":       `strip.left[0].style: "#fff" is no style`,
-		"[strip]\ntab = { style = \"#ffffff bold\" }":               "strip.tab.style: ",
-		"[strip]\nshown = { style = \"#ffffff #000000\" }":          "strip.shown.style: ",
-		"[strip]\nbell = { style = \"#ffffff on\" }":                "strip.bell.style: ",
-		"[strip]\nunseen = { style = \"on #ffffff on #000000\" }":   "strip.unseen.style: ",
+		`strip = "tabs"`:                                                `strip: it is a table now, [strip], and in that row = "tabs"`,
+		`strip = true`:                                                  "strip: ",
+		"[strip]\nrow = \"never\"":                                      `strip.row: "never" is not always or tabs`,
+		"[strip]\nalign = \"right\"":                                    `strip.align: "right" is not left or center`,
+		"[strip]\nleft = \"{host}\"":                                    "strip.left: ",
+		"[strip]\nleft = [\"{host}\"]":                                  "strip.left[0]: ",
+		"[strip]\nright = [{ text = 3 }]":                               "strip.right[0].text: ",
+		"[strip]\nright = [{ text = \"a\" }, { style = \"bold\" }]":     "strip.right[1]: it has 0 of text and run, not one",
+		"[strip]\nright = [{ text = \"a\", run = [\"b\"], every = 1 }]": "strip.right[0]: it has 2 of text and run, not one",
+		"[strip]\nright = [{ run = \"date\", every = 1 }]":              "strip.right[0].run: ",
+		"[strip]\nright = [{ run = [], every = 1 }]":                    "strip.right[0].run: it names no program",
+		"[strip]\nright = [{ run = [\"\", \"a\"], every = 1 }]":         "strip.right[0].run: it names no program",
+		"[strip]\nright = [{ run = [\"date\"] }]":                       "strip.right[0].every: a command has the seconds",
+		"[strip]\nleft = [{ text = \"a\", every = 1 }]":                 "strip.left[0].every: it is a command's",
+		"[strip]\nright = [{ run = [\"date\"], every = 0 }]":            "strip.right[0].every: 0 is not from 1 to 86400",
+		"[strip]\nright = [{ run = [\"date\"], every = 86401 }]":        "strip.right[0].every: 86401 is not from 1 to 86400",
+		"[strip]\nright = [{ run = [\"date\"], every = 0.5 }]":          "strip.right[0].every: ",
+		"[strip]\ntab = { run = [\"date\"], every = 1 }":                `"strip.tab.every", "strip.tab.run"`,
+		"[strip]\nleft = [{ text = \"a\" }, { text = \"{hsot}\" }]":     `strip.left[1].text: "{hsot}" is not host, prefix or group`,
+		"[strip]\nleft = [{ text = \"{title}\" }]":                      `strip.left[0].text: "{title}" is not host, prefix or group`,
+		"[strip]\ntab = { text = \"{number}{host}\" }":                  `strip.tab.text: "{host}" is not number, title, name or marks`,
+		"[strip]\nshown = { text = \"{}\" }":                            `strip.shown.text: "{}" is not number`,
+		"[strip]\nshown = { text = \"{number title}\" }":                `strip.shown.text: "{number title}" is not number`,
+		"[strip]\nshown = { text = \"{1number}\" }":                     `strip.shown.text: "{1number}" is not number`,
+		"[strip]\ntab = { text = \"{number\" }":                         "strip.tab.text: a brace stands alone",
+		"[strip]\ntab = { text = \"number}\" }":                         "strip.tab.text: a brace stands alone",
+		"[strip]\ntab = { text = \"{({number}\" }":                      "strip.tab.text: a brace stands alone",
+		"[strip]\ntab = { text = \"\\u001b[1m{number}\" }":              "strip.tab.text: it holds a control character",
+		"[strip]\ntab = { text = \"{\\t number}\" }":                    "strip.tab.text: it holds a control character",
+		"[strip]\nright = [{ text = \"a\", when = \"scrolled\" }]":      `strip.right[0].when: "scrolled" is not prefix`,
+		"[strip]\nstyle = \"red\"":                                      `strip.style: "red" is no style as "bold #rrggbb on #rrggbb" is`,
+		"[strip]\nleft = [{ text = \"\", style = \"#fff\" }]":           `strip.left[0].style: "#fff" is no style`,
+		"[strip]\ntab = { style = \"#ffffff bold\" }":                   "strip.tab.style: ",
+		"[strip]\nshown = { style = \"#ffffff #000000\" }":              "strip.shown.style: ",
+		"[strip]\nbell = { style = \"#ffffff on\" }":                    "strip.bell.style: ",
+		"[strip]\nunseen = { style = \"on #ffffff on #000000\" }":       "strip.unseen.style: ",
 	} {
 		if _, err := Load(settings(t, text)); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q: %v, want it refused at %q", text, err, want)
