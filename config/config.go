@@ -3,14 +3,19 @@
 package config
 
 import (
+	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"io/fs"
 	"maps"
+	"math"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
+	"sort"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -87,6 +92,7 @@ const (
 	CommandSearchTake                  // search for the text typed, over it alone
 	CommandSearchLeave                 // leave it, over it alone
 	CommandSearchErase                 // erase its last character, over it alone
+	CommandReload                      // read the settings again
 
 	CommandLeft         // the mode's cursor back a cell; from here on, the mode's alone
 	CommandRight        // and forth
@@ -166,6 +172,7 @@ var commands = [Commands]struct {
 	CommandSearchTake:   {"search_take", OverText, "enter", "", ""},
 	CommandSearchLeave:  {"search_leave", OverText, "escape", "", ""},
 	CommandSearchErase:  {"search_erase", OverText, "backspace", "", ""},
+	CommandReload:       {"reload", pressed, "", "", ""},
 	CommandLeft:         {"left", InMode, "", "", "h left"},
 	CommandRight:        {"right", InMode, "", "", "l right"},
 	CommandWordForth:    {"word_forth", InMode, "", "", "w ctrl_right"},
@@ -348,9 +355,9 @@ func defaults(windows bool) file {
 
 // Default is alterm with no settings file
 func Default() Config {
-	cfg, err := defaults(onWindows).config()
-	if err != nil {
-		panic("config: a default is refused: " + err.Error())
+	cfg, faults := defaults(onWindows).config()
+	if len(faults) > 0 {
+		panic("config: a default is refused: " + faults[0].why)
 	}
 	return cfg
 }
@@ -396,14 +403,178 @@ func Load(path string) (Config, error) {
 	return cfg, nil
 }
 
+// Again is the settings as a start would read them now: of the file cfg is of, or where that was
+// not named the one there is by now. What is no file any more, as a pipe, may never end: it is refused.
+func (cfg *Config) Again() (Config, error) {
+	path := cfg.File
+	if path == Path() {
+		path = ""
+	}
+	if info, err := os.Stat(cmp.Or(path, Path())); err == nil && !info.Mode().IsRegular() {
+		return Config{}, fmt.Errorf("settings: %w", &fs.PathError{Op: "read", Path: cmp.Or(path, Path()), Err: errors.New("it is no file")})
+	}
+	return Load(path)
+}
+
+// Keep has cfg, read as a client runs, hold what waits for a start as was, which that runs with,
+// has it, and names what of it is another now: alterm's own settings, and the server's
+func (cfg *Config) Keep(was *Config) (own, servers []string) {
+	for _, s := range [...]struct {
+		name string
+		same bool
+		of   *[]string
+	}{
+		{"frontend", cfg.Frontend == was.Frontend, &own}, {"maximized", cfg.Maximized == was.Maximized, &own},
+		{"fallback_fonts", slices.Equal(cfg.FallbackFonts, was.FallbackFonts), &own},
+		{"shell", cfg.Shell == was.Shell, &servers}, {"history", cfg.History == was.History, &servers},
+	} {
+		if !s.same {
+			*s.of = append(*s.of, s.name)
+		}
+	}
+	cfg.Frontend, cfg.Maximized, cfg.FallbackFonts, cfg.Shell, cfg.History = was.Frontend, was.Maximized, was.FallbackFonts, was.Shell, was.History
+	return own, servers
+}
+
+// Refusal is why a settings file is refused: what is wrong there, from its first line on
+type Refusal []Fault
+
+// Fault is what is wrong on a line of a settings file, 0 for what stands on none
+type Fault struct {
+	Line int
+	Why  string
+}
+
+func (r Refusal) Error() string {
+	var b strings.Builder
+	for i, f := range r {
+		if i > 0 {
+			b.WriteByte('\n')
+		}
+		if f.Line > 0 {
+			fmt.Fprintf(&b, "line %d: ", f.Line)
+		}
+		b.WriteString(f.Why)
+	}
+	return b.String()
+}
+
+// fault is a setting refused: its key, that of the one it is refused for, "" for none, and why
+type fault struct{ key, beside, why string }
+
+// refusal is faults of the settings in data, by the line of each one's key, or where that is not
+// set of the one beside it, or of what holds it
+func refusal(data []byte, faults []fault) (r Refusal) {
+	at := lines(data)
+	for _, f := range faults {
+		line := cmp.Or(at[f.key], at[f.beside])
+		for key, i := f.key, 0; line == 0 && i >= 0; line = at[key] {
+			if i = strings.LastIndexAny(key, ".["); i >= 0 {
+				key = key[:i]
+			}
+		}
+		r = append(r, Fault{line, f.why})
+	}
+	slices.SortStableFunc(r, func(a, b Fault) int {
+		return cmp.Compare(cmp.Or(a.Line, math.MaxInt), cmp.Or(b.Line, math.MaxInt))
+	})
+	return r
+}
+
+// numbers are those of a list's elements in a key's path, which an unknown key is named without
+var numbers = regexp.MustCompile(`\[\d+\]`)
+
+// lines is the line each key stands on first of settings that parse, by its path, as strip.left[0].text
+func lines(data []byte) map[string]int {
+	at, tables, lex, t := map[string]int{}, map[string]int{}, toml.NewLexer(data), toml.Token{}
+	next := func() {
+		for t = lex.NextToken(); t.Type == toml.TokenComment; t = lex.NextToken() {
+		}
+	}
+	note := func(path string) string {
+		for _, p := range [...]string{path, numbers.ReplaceAllString(path, "")} {
+			at[p] = cmp.Or(at[p], t.Line)
+		}
+		return path
+	}
+	key := func(under string) string {
+		for {
+			under = note(strings.TrimPrefix(under+"."+toml.Key{t.Literal}.String(), "."))
+			if next(); t.Type != toml.TokenDot {
+				return under
+			}
+			next()
+		}
+	}
+	var value func(path string)
+	value = func(path string) {
+		if open := t.Type; open == toml.TokenLBracket || open == toml.TokenLBrace {
+			next()
+			for n := 0; t.Type != toml.TokenRBracket && t.Type != toml.TokenRBrace && t.Type != toml.TokenEOF; {
+				switch {
+				case t.Type == toml.TokenComma || t.Type == toml.TokenNewline:
+					next()
+				case open == toml.TokenLBrace:
+					k := key(path)
+					next() // past the =
+					value(k)
+				default:
+					value(note(fmt.Sprintf("%s[%d]", path, n)))
+					n++
+				}
+			}
+		}
+		next()
+	}
+	under := ""
+	for next(); t.Type != toml.TokenEOF; {
+		switch t.Type {
+		case toml.TokenNewline:
+			next()
+		case toml.TokenLBracket:
+			next()
+			listed := t.Type == toml.TokenLBracket
+			if listed {
+				next()
+			}
+			if under = key(""); listed {
+				tables[under]++
+				under = note(fmt.Sprintf("%s[%d]", under, tables[under]-1))
+			}
+			for t.Type == toml.TokenRBracket {
+				next()
+			}
+		default:
+			k := key(under)
+			next()
+			value(k)
+		}
+	}
+	return at
+}
+
+// itsLine is the line in what the parser says of a file, which for some is the one after, and for
+// some is not said
+var itsLine = regexp.MustCompile(` (?:at )?line \d+`)
+
+// unparsed is why settings do not parse, by the first of their lines with which they do not for that
+func unparsed(data []byte, why error) Refusal {
+	lines := bytes.SplitAfter(data, []byte("\n"))
+	n := sort.Search(len(lines)-1, func(n int) bool {
+		_, err := toml.NewParser(bytes.Join(lines[:n+1], nil)).Parse()
+		return err != nil && err.Error() == why.Error()
+	})
+	return Refusal{{n + 1, itsLine.ReplaceAllString(why.Error(), "")}}
+}
+
 // read is f with what data sets over it: each key it names over the default
 func (f file) read(data []byte) (Config, error) {
 	tree, err := toml.NewParser(data).Parse()
 	if err != nil {
-		return Config{}, err
+		return Config{}, unparsed(data, err)
 	}
 	if was, ok := tree["strip"].(string); ok {
-		return Config{}, fmt.Errorf("strip: it is a table now, [strip], and in that row = %q", was)
+		return Config{}, refusal(data, []fault{{key: "strip", why: fmt.Sprintf("strip: it is a table now, [strip], and in that row = %q", was)}})
 	}
 	for _, t := range tables { // one key is a list of one
 		keys, _ := tree[t.name].(map[string]any)
@@ -418,7 +589,8 @@ func (f file) read(data []byte) (Config, error) {
 		*keys = nil
 	}
 	if err := toml.Decode(tree, &f); err != nil {
-		return Config{}, err
+		key, _, _ := strings.Cut(err.Error(), ": ")
+		return Config{}, refusal(data, []fault{{key: key, why: err.Error()}})
 	}
 	unknown := toml.Unmapped(tree, &f)
 	for i, keys := range was.keys() {
@@ -433,17 +605,26 @@ func (f file) read(data []byte) (Config, error) {
 	}
 	if len(unknown) > 0 {
 		slices.SortFunc(unknown, slices.Compare)
-		return Config{}, toml.UnknownKeys(unknown)
+		var faults []fault
+		for _, key := range unknown {
+			faults = append(faults, fault{key: key.String(), why: toml.UnknownKeys{key}.Error()})
+		}
+		return Config{}, refusal(data, faults)
 	}
-	return f.config()
+	cfg, faults := f.config()
+	if len(faults) > 0 {
+		return Config{}, refusal(data, faults)
+	}
+	return cfg, nil
 }
 
-// config is the Config f spells, each value it cannot be refused by its key
-func (f file) config() (Config, error) {
-	var errs []error
-	refuse := func(key, format string, v ...any) {
-		errs = append(errs, errors.New(key+": "+fmt.Sprintf(format, v...)))
+// config is the Config f spells, and each value it cannot be
+func (f file) config() (Config, []fault) {
+	var faults []fault
+	clash := func(key, beside, format string, v ...any) {
+		faults = append(faults, fault{key, beside, key + ": " + fmt.Sprintf(format, v...)})
 	}
+	refuse := func(key, format string, v ...any) { clash(key, "", format, v...) }
 	pick := func(key, value string, names []string) int {
 		i := slices.Index(names, value)
 		if i < 0 {
@@ -502,7 +683,11 @@ func (f file) config() (Config, error) {
 		Chord
 		at Place
 	}
-	owner := make(map[key]Command)
+	type owned struct {
+		Command
+		name string
+	}
+	owner := make(map[key]owned)
 	for i, keys := range cfg.keys() {
 		for c := range Commands {
 			name, at := tables[i].name+"."+commands[c].name, commands[c].at&tables[i].at
@@ -516,31 +701,32 @@ func (f file) config() (Config, error) {
 				}
 				taken := slices.IndexFunc(places[:], func(p Place) bool {
 					o, ok := owner[key{k, p}]
-					return at&p != 0 && ok && o != c
+					return at&p != 0 && ok && o.Command != c
 				})
 				switch {
 				case err != nil:
 					refuse(name, "%v", err)
 				case k == cfg.Prefix && at != InMode: // there, pressed twice it is the mode's
-					refuse(name, "%s is the prefix, which pressed twice is sent to the program", k)
+					clash(name, "prefix", "%s is the prefix, which pressed twice is sent to the program", k)
 				case at&InWindow != 0 && k.Types():
-					refuse(name, "%s types, which a key pressed alone must not", k)
+					clash(name, "prefix", "%s types, which a key pressed alone must not", k)
 				case at&OverText != 0 && k.Types():
 					refuse(name, "%s types, which over a search's text is that text", k)
 				case taken >= 0:
-					refuse(name, "%s is %s's key", k, owner[key{k, places[taken]}])
+					o := owner[key{k, places[taken]}]
+					clash(name, o.name, "%s is %s's key", k, o)
 				default:
 					keys[c] = append(keys[c], k)
 					for _, p := range places {
 						if at&p != 0 {
-							owner[key{k, p}] = c
+							owner[key{k, p}] = owned{c, name}
 						}
 					}
 				}
 			}
 		}
 	}
-	return cfg, errors.Join(errs...)
+	return cfg, faults
 }
 
 // keys are cfg's keys, as tables names those the settings file has

@@ -2064,7 +2064,7 @@ func (d *driven) settle(r *rand.Rand) {
 	}
 }
 
-// tabbed is a client of a window with strip = "tabs", and the server's part played for the
+// tabbed is a client of a window, and the server's part played for the
 // sessions it opens: each message is answered as it is taken, late or never where a test says
 type tabbed struct {
 	t     *testing.T
@@ -2078,10 +2078,16 @@ type tabbed struct {
 	last  uint32            // the newest session's number
 }
 
-// size is a session's screen with so many tabs: every row, but one for the strip over two or
-// more, though it be the only one
+// rowed is whether the strip has a row of its own with so many tabs: with two or more, or always
+func (b *tabbed) rowed(tabs int) bool { return tabs > 1 || b.c.cfg.Strip.Row == config.RowAlways }
+
+// size is a session's screen with so many tabs: every row, but the strip's own, though it be the
+// only one
 func (b *tabbed) size(tabs int) [2]int {
-	return [2]int{b.d.w, max(b.d.h-min(max(tabs-1, 0), 1), 1)}
+	if b.rowed(tabs) {
+		return [2]int{b.d.w, max(b.d.h-1, 1)}
+	}
+	return [2]int{b.d.w, b.d.h}
 }
 
 // strips is the frame's row that the strip has, or is over
@@ -2181,10 +2187,11 @@ func (b *tabbed) answer(refused bool) {
 	b.update(b.last)
 }
 
-// With strip = "tabs" a session is told every row while it is the one tab, one row less while
+// With row = "tabs" a session is told every row while it is the one tab, one row less while
 // there are more, as they go from one to two and back or the window resizes, and for nothing
 // that alterm says. That is over the last row, or with the strip at the top the first, for as
-// long as it is said, and every row else is the session's.
+// long as it is said, and every row else is the session's; and so too as the settings read again,
+// whatever is shown, give the strip a row of its own or none, at the other end or the same.
 func TestTheStripHasARowForTwoTabsAndIsOverOnesLastAsItSays(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) { // no time passes, so no frame is drawn without the rows it waits for
 		counts := map[string]int{}
@@ -2194,6 +2201,7 @@ func TestTheStripHasARowForTwoTabsAndIsOverOnesLastAsItSays(t *testing.T) {
 			cfg := config.Default()
 			cfg.Strip.Row, cfg.Strip.Top = config.RowTabs, seed%2 == 1
 			b.c = newClient(b.d, io.Discard, cfg)
+			reads := seed%4 > 1
 			keys := func(spelled string) func() {
 				return func() {
 					if b.c.leading { // it waits already
@@ -2210,6 +2218,9 @@ func TestTheStripHasARowForTwoTabsAndIsOverOnesLastAsItSays(t *testing.T) {
 				c := b.c
 				name := fmt.Sprintf("seed %d, step %d: ", seed, step)
 				switch n := r.IntN(12); {
+				case reads && r.IntN(8) == 0 && c.list == nil:
+					cfg.Strip.Row, cfg.Strip.Top = []config.Row{config.RowAlways, config.RowTabs}[r.IntN(2)], r.IntN(2) == 0
+					b.does(name+"the settings read again", func() { c.use(cfg); c.message, c.owed = "settings read", true })
 				case n == 0 && len(b.tabs)+len(b.joins) < 4 && c.list == nil:
 					b.does(name+"a tab asked for", keys("ctrl_b c"))
 				case n <= 1 && len(b.joins) > 0:
@@ -2262,12 +2273,12 @@ func TestTheStripHasARowForTwoTabsAndIsOverOnesLastAsItSays(t *testing.T) {
 				}
 				counts[says+map[bool]string{false: ", one tab", true: ", more tabs"}[len(b.tabs) > 1]]++
 				first := -s.screen.Back
-				if len(b.tabs) > 1 || want != "" {
+				if b.rowed(len(b.tabs)) || want != "" {
 					strip := rows[b.strips()]
 					if rows = slices.Delete(rows, b.strips(), b.strips()+1); !strings.Contains(strip, want) || c.leading && !strings.HasSuffix(strip, " ctrl_b") {
 						t.Fatalf("%swith %d tabs and %s the strip shows %q, want %q", name, len(b.tabs), says, strip, want)
 					}
-					if cfg.Strip.Top && len(b.tabs) == 1 && c.mode == nil && first == 0 {
+					if cfg.Strip.Top && !b.rowed(len(b.tabs)) && c.mode == nil && first == 0 {
 						first = 1 // the live screen's first row is under it
 					}
 				}

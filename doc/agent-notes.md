@@ -296,6 +296,11 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   (`retryAfter`) as the terminal had yet to answer: medians of one binary part by that, so
   builds are compared by the starts that had it at once.
 
+- toml's parser says the line after for what ends with its line (a key set twice, a bracket left
+  open) and none for a key it takes for no key: `config.unparsed` asks it of the file's first lines.
+- That two clients are alike is read from what their terminals and servers were told, key by key
+  (`played`, `like`): each line taken out of `client.use` shows there within a few seeds.
+
 ## Keys by hand
 
 - A real terminal's state is read from inside it: `CSI ? u` for its key flags,

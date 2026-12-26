@@ -1,0 +1,402 @@
+package client
+
+import (
+	"fmt"
+	"io"
+	"math/rand/v2"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/lixenwraith/alterm/config"
+	"github.com/lixenwraith/alterm/core"
+	"github.com/lixenwraith/alterm/wire"
+	"github.com/lixenwraith/terminal"
+)
+
+// The keys a test's settings bind, and those pressed at a client of them: what a key is bound to
+// in one table may be pressed for another
+var chordsBound = strings.Fields("alt_a alt_b alt_c alt_left alt_right alt_1 alt_! alt_shift_1 alt_shift_n ctrl_alt_x ctrl_shift_t ctrl_tab ctrl_t f1 f2 shift_page_up shift_up ctrl_= super_a")
+
+// anySettings is a settings file of r's own, which may be refused: each key left out or any of its
+// values, a few commands bound anew in each table, and reload by f12 behind the prefix
+func anySettings(r *rand.Rand) string {
+	var b strings.Builder
+	one := func(of ...string) string { return of[r.IntN(len(of))] }
+	set := func(key string, of ...string) {
+		if r.IntN(2) == 0 {
+			fmt.Fprintf(&b, "%s = %s\n", key, one(of...))
+		}
+	}
+	keys := func(of ...string) string {
+		var list []string
+		for range r.IntN(3) {
+			list = append(list, fmt.Sprintf("%q", one(of...)))
+		}
+		return "[" + strings.Join(list, ", ") + "]"
+	}
+	color := func() string { return fmt.Sprintf("#%06x", r.IntN(1<<24)) }
+	style := func() string { return one("", "bold", color(), "on "+color(), "bold "+color()+" on "+color()) }
+
+	set("frontend", `"auto"`, `"nested"`)
+	set("maximized", "true", "false")
+	set("text_size", "12", "20", "24", "36", "48")
+	set("fallback_fonts", `[]`, `["/a.ttf"]`, `["/a.ttf", "/b.ttc#2"]`)
+	set("pointer", `"terminal"`, `"alterm"`)
+	set("pointer_modifier", `"shift"`, `"alt"`)
+	set("zoom_modifier", `"ctrl"`, `""`, `"alt"`)
+	set("key_form", `"full"`, `"legacy"`)
+	set("shell", `""`, `"/bin/sh"`)
+	set("history", "5", "10000")
+	set("program_copy", "true", "false")
+	alone := r.IntN(4) == 0
+	if alone {
+		b.WriteString("prefix = \"\"\n")
+	} else {
+		set("prefix", `"ctrl_b"`, `"ctrl_a"`, `"f9"`, `"alt_z"`)
+	}
+	b.WriteString("[bindings]\nreload = \"f12\"\n")
+	for _, name := range strings.Fields("new next prev detach kill list page_up page_down line_up top copy paste paste_primary zoom_in zoom_out zoom_reset fullscreen select search_back search_forth") {
+		if alone {
+			fmt.Fprintf(&b, "%s = %s\n", name, keys(chordsBound...))
+		} else if r.IntN(4) == 0 {
+			fmt.Fprintf(&b, "%s = %s\n", name, keys(append(chordsBound, "c", "n", "x", "j", "&")...))
+		}
+	}
+	b.WriteString("[chords]\n")
+	for _, name := range strings.Fields("new next prev list page_up line_up copy paste zoom_in select search_back") {
+		if r.IntN(3) == 0 {
+			fmt.Fprintf(&b, "%s = %s\n", name, keys(chordsBound...))
+		}
+	}
+	b.WriteString("[select]\n")
+	set("left", `"h"`, `"x"`)
+	set("leave", `["q", "f2"]`, `"alt_a"`)
+	b.WriteString("[links]\n")
+	set("modifier", `"ctrl"`, `"alt"`)
+	set("schemes", `["http"]`, `[]`)
+	b.WriteString("[colors]\n")
+	set("foreground", fmt.Sprintf("%q", color()))
+	set("background", fmt.Sprintf("%q", color()))
+	b.WriteString("[strip]\n")
+	set("row", `"always"`, `"tabs"`)
+	set("at", `"foot"`, `"top"`)
+	set("align", `"left"`, `"center"`)
+	set("style", fmt.Sprintf("%q", style()))
+	for _, side := range []string{"left", "right"} {
+		var pieces []string
+		for range r.IntN(3) {
+			pieces = append(pieces, fmt.Sprintf(one(`{ text = "%s", style = %q }`, `{ text = " {prefix}%s", style = %q, when = "prefix" }`,
+				`{ run = ["says", "%s"], every = 1, style = %q }`, `{ time = "%%Y%s", utc = true, style = %q }`), one("a", "bc"), style()))
+		}
+		set(side, "["+strings.Join(pieces, ", ")+"]")
+	}
+	set("tab", `{ text = "{number}{marks} " }`, fmt.Sprintf("{ style = %q }", style()))
+	set("shown", `{ text = "[{number}{ title}]" }`, fmt.Sprintf("{ style = %q }", style()))
+	set("bell", fmt.Sprintf("{ style = %q }", style()))
+	return b.String()
+}
+
+// played is a client, nested or in a window, with a server's part played for it by what a session
+// is numbered and sized alone
+type played struct {
+	*client
+	term *fake
+	desk *desk // nil nested
+	last uint32
+	seqs map[uint32]uint32
+	told []string // what the client asked and what its programs were sent, in order
+}
+
+// play is one with cfg, whose window has the pixels of 80 by 25 cells of 24
+func play(cfg config.Config, window bool) *played {
+	p := &played{seqs: map[uint32]uint32{}}
+	var on terminal.Terminal
+	if window {
+		p.desk = newDesk(80, 25)
+		p.term, p.desk.boards = p.desk.fake, [2]string{"the clipboard", "the primary"}
+		p.desk.SetCell(float64(cfg.TextSize)) // it opens at that
+		<-p.term.events
+		p.desk.sizes = nil
+		on = p.desk
+	} else {
+		p.term = newFake(80, 25)
+		on = p.term
+	}
+	p.client = newClient(on, io.Discard, cfg)
+	p.strip.execute = func(argv []string, _ *run, tell func([]byte, error)) { tell([]byte(argv[1]), nil) }
+	return p
+}
+
+// joins has the server tell it that it joined session id, new or again
+func (p *played) joins(id uint32) {
+	cols, rows := p.area(len(p.sessions) + 1)
+	p.last = max(p.last, id)
+	p.handle(&wire.Attached{Session: id, Cols: cols, Rows: rows})
+	p.shows(id, cols, rows)
+}
+
+// shows has the session's program draw a screen of cols by rows
+func (p *played) shows(id uint32, cols, rows int) {
+	n := numbered{cols: cols, rows: rows, lines: 100 * int(id), held: 100}
+	u := n.update(p.seqs[id], 0)
+	u.Session, u.State.Modes, u.State.CursorX = id, core.ModeCursorVisible, 3
+	if id == 2 {
+		u.State.Modes |= core.ModeMouseClick
+	}
+	p.seqs[id]++
+	p.handle(arrives(u))
+}
+
+// serve answers all the client asks, and has it take what its terminal and its strip's commands
+// tell, until there is nothing more
+func (p *played) serve() {
+	for more := true; more; {
+		synctest.Wait() // what was run has printed
+		more = false
+		for len(p.term.events)+len(p.strip.prints) > 0 {
+			select {
+			case ev := <-p.term.events:
+				p.event(ev)
+			case m := <-p.strip.prints:
+				p.takes(m)
+			}
+			more = true
+		}
+		p.tend()
+		p.draw()
+		for _, m := range said(p.client) {
+			more = more || m.Type() != wire.TypeAck
+			switch m := m.(type) {
+			case *wire.Attach:
+				p.told = append(p.told, fmt.Sprintf("a session %d, %q", m.Session, m.Argv))
+				if m.Session == 0 {
+					m.Session = p.last + 1
+				}
+				p.last = max(p.last, m.Session)
+				p.handle(&wire.Attached{Session: m.Session, Cols: m.Cols, Rows: m.Rows})
+				p.shows(m.Session, m.Cols, m.Rows)
+			case *wire.Resize:
+				p.shows(m.Session, m.Cols, m.Rows)
+			case *wire.History:
+				s := p.sessions[p.find(m.Session)].screen.State
+				n := numbered{cols: int(s.Cols), rows: int(s.Rows), lines: int(s.Lines), held: int(s.History)}
+				p.handle(arrives(n.answer(m, n.lines)))
+			case *wire.List:
+				p.told = append(p.told, "the sessions")
+				p.handle(&wire.Sessions{List: []wire.Session{{ID: 1}, {ID: 7, Title: "another"}}})
+			case *wire.Search:
+				p.told = append(p.told, fmt.Sprintf("a search for %q", m.Text))
+				p.handle(&wire.Found{Session: m.Session, N: m.N, Lines: m.Lines})
+			case *wire.Ack:
+			default:
+				p.told = append(p.told, fmt.Sprintf("%T %+v", m, m))
+			}
+		}
+	}
+}
+
+// like is what differs of p and q as their terminals and their servers have them, "" for nothing
+func (p *played) like(q *played) string {
+	f, g := p.term, q.term
+	a, _ := f.last()
+	b, _ := g.last()
+	last := func(of []string) string { return append([]string{"nothing"}, of...)[len(of)] }
+	switch {
+	case !slices.Equal(p.told, q.told):
+		return fmt.Sprintf("the server was asked\n%q, not\n%q", p.told, q.told)
+	case !slices.Equal(a, b):
+		return fmt.Sprintf("the frame shows\n%s\nin other cells than\n%s", strings.Join(texts(a, f.w), "\n"), strings.Join(texts(b, g.w), "\n"))
+	case f.placed != g.placed || f.mouse != g.mouse:
+		return fmt.Sprintf("the cursor is %+v and the pointer reported as %v, not %+v and %v", f.placed, f.mouse, g.placed, g.mouse)
+	case f != nil && p.desk == nil && last(f.reports) != last(g.reports) && (len(f.reports) == 0 || len(g.reports) > 0):
+		return fmt.Sprintf("the keys are asked for as %q, not %q", last(f.reports), last(g.reports))
+	case p.desk != nil && p.desk.cell != q.desk.cell:
+		return fmt.Sprintf("the text is %v high, not %v", p.desk.cell, q.desk.cell)
+	}
+	for i, s := range p.sessions {
+		if s.told != q.sessions[i].told {
+			return fmt.Sprintf("session %d was told %v last, not %v", s.id, s.told, q.sessions[i].told)
+		}
+	}
+	return ""
+}
+
+// Any two settings files, read one after the other by the command, leave a client as the second
+// alone would have, nested and in a window: its frames, its terminal, the sizes its sessions are
+// told and what each key and the pointer then do. What waits for a start stays as it was, and the
+// strip names it; a file refused leaves all of it as it was.
+func TestSettingsReadAgainAreAsTheLastFileHasThem(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "alterm.toml")
+	read, refused, waited := 0, 0, 0
+	for seed := range uint64(400) {
+		synctest.Test(t, func(t *testing.T) {
+			r := rand.New(rand.NewPCG(seed, 26))
+			load := func(text string) (config.Config, error) {
+				if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				return config.Load(path)
+			}
+			one := func(refused bool) (text string, cfg config.Config, err error) {
+				for ok := false; !ok; ok = (err != nil) == refused {
+					text = anySettings(r)
+					cfg, err = load(text)
+				}
+				return text, cfg, err
+			}
+			before, first, _ := one(false)
+			after, want, err := one(r.IntN(5) == 0)
+			if err != nil {
+				want = first
+				want.File = path
+			}
+			own, servers := want.Keep(&first)
+
+			window := r.IntN(2) == 0
+			p, q := play(first, window), play(want, window)
+			tabs, shown, title := 1+r.IntN(3), r.IntN(3), r.IntN(2) == 0
+			for _, c := range []*played{p, q} {
+				for id := range uint32(tabs) {
+					c.joins(id + 1)
+				}
+				if title {
+					c.handle(&wire.Title{Session: 1, Text: "a title"})
+				}
+				c.show(min(shown, tabs-1))
+				c.sessions[0].bell = tabs > 1 && c.current > 0
+				c.serve()
+				c.told = nil
+			}
+			fails := func(what, how string) {
+				t.Fatalf("seed %d, in a window %v, with %d tabs: %s: %s\nfirst read\n%s\nand then, refused with %v,\n%s", seed, window, tabs, what, how, before, err, after)
+			}
+			if first.Prefix != (config.Chord{}) {
+				p.event(stroke(t, first.Prefix.String()))
+			}
+			p.event(stroke(t, "f12"))
+			says := p.message
+			switch {
+			case err != nil:
+				refused++
+				if !strings.HasPrefix(says, "settings refused, line ") || !strings.HasSuffix(says, refusedAs(err)) {
+					fails("the strip says", says)
+				}
+			case says != readAs(own, servers):
+				fails("the strip says", says)
+			default:
+				read++
+				if len(own)+len(servers) > 0 {
+					waited++
+				}
+			}
+			for _, c := range []*played{p, q} { // a key leaves what the strip said
+				c.event(stroke(t, "x"))
+				c.serve()
+			}
+			if how := p.like(q); how != "" {
+				fails("read again", how)
+			}
+			if !reflect.DeepEqual(p.cfg, q.cfg) {
+				fails("read again", fmt.Sprintf("the client has\n%+v, not\n%+v", p.cfg, q.cfg))
+			}
+			for range 25 {
+				key := []string{"x", "ctrl_b", "f9", "c", "n", "p", "s", "y", "[", "q", "escape", "up", "k", "page_up", "shift_home", "ctrl_c", want.Prefix.String()}
+				ev := stroke(t, append(key, chordsBound...)[r.IntN(len(key)+len(chordsBound))])
+				switch r.IntN(6) {
+				case 0:
+					ev = pointer(r.IntN(30), r.IntN(20), terminal.MouseBtnLeft, []terminal.MouseAction{terminal.MouseActionPress, terminal.MouseActionDrag, terminal.MouseActionRelease}[r.IntN(3)], terminal.Modifier(r.IntN(8)))
+				case 1:
+					ev = pointer(r.IntN(30), r.IntN(20), terminal.MouseBtnWheelUp, terminal.MouseActionPress, terminal.Modifier(r.IntN(8)))
+				}
+				if len(p.sessions) == 0 || len(p.sessions) > 5 {
+					break
+				}
+				for _, c := range []*played{p, q} {
+					c.event(ev)
+					c.serve()
+					time.Sleep(time.Second) // no press is another's double, nor a frame's wait
+				}
+				if how := p.like(q); how != "" {
+					fails(fmt.Sprintf("then %+v", ev), how)
+				}
+			}
+			for _, c := range []*played{p, q} {
+				if c.strip.rest(); len(c.term.wrong) > 0 {
+					fails("the terminal was given", strings.Join(c.term.wrong, ", "))
+				}
+			}
+		})
+	}
+	if read < 100 || refused < 50 || waited < 50 {
+		t.Errorf("%d files were read, %d of them with settings that wait, and %d refused: too few to tell", read, waited, refused)
+	}
+}
+
+// Settings read again have the strip say what of them waits for a start, for as long as the file
+// has it otherwise than what runs, or why they are refused and at what line; and a zoom stays but
+// where the file has the text another size
+func TestTheStripSaysWhatWaitsAndWhatIsRefused(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "alterm.toml")
+	write := func(text string) {
+		if err := os.WriteFile(path, []byte(text+"[bindings]\nreload = \"r\"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("text_size = 20\n")
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, d := windowed(cfg, 0)
+	reads := func(what, says string, sizes ...float64) {
+		t.Helper()
+		d.sizes = nil
+		if pressed(t, c, "ctrl_b r"); c.message != says || !slices.Equal(d.sizes, sizes) {
+			t.Errorf("%q read again: the strip says %q, and the text is given the sizes %v; want %q and %v", what, c.message, d.sizes, says, sizes)
+		}
+	}
+	pressed(t, c, "ctrl_b =")
+	for _, of := range []struct{ text, says string }{
+		{"text_size = 20\nzoom_modifier = \"\"\n", "settings read"},
+		{"text_size = 20\nfallback_fonts = [\"/a.ttf\"]\nhistory = 5\n", "settings read; at alterm's next start: fallback_fonts; at the server's: history"},
+		{"text_size = 20\nfrontend = \"window\"\nmaximized = true\n", "settings read; at alterm's next start: frontend, maximized"},
+		{"text_size = 20\nhistory = 5\nshell = \"/bin/sh\"\n", "settings read; at the server's next start: shell, history"},
+		{"text_size = 20\n\n[chords]\nnew = \"ctrl_tab\"\nnwe = \"x\"\n", "settings refused, line 5: unknown key \"chords.nwe\""},
+		{"text_size = 20\n\n[chords]\nlist = \"ctrl_tab\"\ncopy = \"x\"\n", "settings refused, line 4: chords.list: ctrl_tab is next's key"},
+		{"text_size = 20\ntext_size = 20\n", "settings refused, line 2: duplicate key \"text_size\""},
+	} {
+		write(of.text)
+		reads(of.text, of.says)
+	}
+	write("text_size = 48\n")
+	reads("another size", "settings read", 48)
+	reads("the same", "settings read")
+	write("")
+	reads("the default size", "settings read", 24)
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	reads("a file that is gone", "settings refused: open "+path+": no such file or directory")
+}
+
+// A drag held as the settings give the pointer back to the terminal, which tells of no more of
+// it, ends there with what it selected, and the next press is no part of it
+func TestADragEndsAsThePointerIsTheTerminalsAgain(t *testing.T) {
+	cfg := config.Default()
+	cfg.Pointer = config.PointerAlterm
+	p := play(cfg, false)
+	p.joins(1)
+	p.event(pointer(0, 1, terminal.MouseBtnLeft, terminal.MouseActionPress, 0))
+	p.event(pointer(6, 1, terminal.MouseBtnLeft, terminal.MouseActionDrag, 0))
+	p.use(config.Default())
+	p.term.awaitCopy(t, terminal.SelectionPrimary, "line 10")
+	if p.sel.drag || p.grab != grabNone || p.term.mouse != terminal.MouseModeNone {
+		t.Errorf("the drag goes on %v, the pointer is held by %d and reported as %v", p.sel.drag, p.grab, p.term.mouse)
+	}
+}

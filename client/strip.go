@@ -57,8 +57,17 @@ const (
 	tellsCopied
 )
 
-// newStrip is the strip as cfg has it, whose styles it gives v
-func newStrip(cfg *config.Config, v *view.View) (st strip) {
+// newStrip is a strip of no settings yet
+func newStrip() strip {
+	st := strip{due: time.NewTimer(time.Hour), prints: make(chan printed, 16), execute: execute}
+	st.due.Stop()
+	return st
+}
+
+// set has the strip be as cfg has it, whose styles it gives v. The runs of the settings before are
+// ended, and what they tell since is of no piece it has.
+func (st *strip) set(cfg *config.Config, v *view.View) {
+	st.rest()
 	set, own, lit := &cfg.Strip, view.Bar, view.Lit
 	if set.Style != config.Plain {
 		own = set.Style
@@ -74,6 +83,7 @@ func newStrip(cfg *config.Config, v *view.View) (st strip) {
 	host, _ := os.Hostname()
 	host, _, _ = strings.Cut(host, ".")
 	values := config.Values{config.NameHost: host, config.NamePrefix: cfg.Prefix.String()}
+	st.sides, st.marked = [2][]part{}, false
 	for i, side := range [...][]config.Piece{set.Left, set.Right} {
 		for j := range side {
 			p := part{Piece: &side[j], style: view.Over(side[j].Style, own), key: fmt.Sprintf("strip.%s[%d]", [...]string{"left", "right"}[i], j)}
@@ -83,9 +93,6 @@ func newStrip(cfg *config.Config, v *view.View) (st strip) {
 			st.sides[i], st.marked = append(st.sides[i], p), st.marked || p.Waits
 		}
 	}
-	st.due, st.prints, st.execute = time.NewTimer(time.Hour), make(chan printed, len(set.Left)+len(set.Right)), execute
-	st.due.Stop()
-	return st
 }
 
 // lay gives the frame what each side shows, a piece that waits for the prefix blank but while

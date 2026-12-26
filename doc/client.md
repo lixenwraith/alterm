@@ -130,6 +130,26 @@ lays out its frames and `config` reads its settings.
   scrolled view where it is, and types nothing that would make its client the
   session's size.
 
+## The settings read again
+
+- All that a client takes of its settings and may take anew it takes in one place, `client.use`: as
+  it starts, and as they are read again. So one that read a file and then another is as one that
+  read the second alone, which a test holds any two files to, in each front end.
+- What waits for a start stays in the client's settings as it started (`config.Config.Keep`), and is
+  named each time they are read while the file has it otherwise. `shell` and `history` are the
+  server's, and are set against what the client read as it started: a server that was there before
+  it may have read others.
+- The file is the one read as alterm started, by its whole path, or where none was named the one
+  there is by now, the defaults where there is none. What has become a pipe is refused, as a read of
+  it might never end, and the client with it.
+- What is wrong is told by its line: of a value its key's, found among the file's tokens, or where a
+  default is refused for it that of what it is refused for; of a file that does not parse the first
+  line with which what comes before fails alike, as the parser names the line after for some.
+- The view stays where it is, scrolled back or in the mode, and so do what is selected and a zoom.
+  A session is told its new size where the strip's row comes or goes. The strip's commands are ended
+  and run again, their places empty until each has printed; and a drag held as the pointer is the
+  terminal's again ends there, as nothing more is told of it.
+
 ## How a client ends
 
 - The client ends as its last tab goes, as its window is closed, and as the X server

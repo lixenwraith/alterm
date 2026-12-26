@@ -1,7 +1,9 @@
 package config
 
 import (
+	"bytes"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -102,6 +104,86 @@ func TestANamedFileIsReadOrRefusedByItsWholePath(t *testing.T) {
 	for _, name := range []string{"none.toml", "."} { // a directory cannot be read either
 		if _, err := Load(name); err == nil || !strings.Contains(err.Error(), filepath.Join(dir, name)+":") {
 			t.Errorf("%s is refused with %v, want it named", name, err)
+		}
+	}
+}
+
+// Read again, the settings are those of the file they were read from, or where none was named of
+// the one there is by now, the defaults where it is gone; one named that is gone, or is no file any
+// more, is refused, and what no program writes to is not waited for
+func TestSettingsAreReadAgainWhereTheyWereRead(t *testing.T) {
+	for _, home := range []string{"XDG_CONFIG_HOME", "HOME", "AppData"} {
+		t.Setenv(home, t.TempDir())
+	}
+	write := func(path, text string) {
+		os.MkdirAll(filepath.Dir(path), 0o700)
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	again := func(what string, was Config, file string, history int) Config {
+		t.Helper()
+		cfg, err := was.Again()
+		if err != nil || cfg.File != file || cfg.History != history {
+			t.Errorf("%s: read again from %q with %d lines of history, %v; want %q and %d", what, cfg.File, cfg.History, err, file, history)
+		}
+		return cfg
+	}
+	cfg, err := Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(Path(), "history = 5\n")
+	cfg = again("a file come since", cfg, Path(), 5)
+	os.Remove(Path())
+	again("that gone", cfg, "", 10000)
+
+	named := settings(t, "history = 6\n")
+	if cfg, err = Load(named); err != nil {
+		t.Fatal(err)
+	}
+	write(named, "history = 7\n")
+	again("a file named", cfg, named, 7)
+	for what, how := range map[string]func() error{
+		"gone":        func() error { return nil },
+		"a directory": func() error { return os.Mkdir(named, 0o700) },
+		"a pipe":      func() error { return exec.Command("mkfifo", named).Run() },
+	} {
+		os.Remove(named)
+		if err := how(); err != nil {
+			t.Logf("%s: %v", what, err) // no mkfifo here
+			continue
+		}
+		if cfg, err := cfg.Again(); err == nil || !strings.Contains(err.Error(), named) {
+			t.Errorf("a file named and now %s is read again as %+v, %v", what, cfg, err)
+		}
+	}
+}
+
+// What is wrong in a file is told by its line, the first first: a value by its key's, or where a
+// default is refused for it by that; one of a list by its own; and what does not parse by the line
+// at fault, though the parser names another or none
+func TestARefusalNamesItsLines(t *testing.T) {
+	for text, want := range map[string]Refusal{
+		"[colors]\nforeground = \"red\"\n[bindings]\nlist = \"p\"\nkill = \"c\"\n": {{2, `colors.foreground: "red" is no color as "#rrggbb" is`},
+			{4, "bindings.list: p is prev's key"}, {5, "bindings.kill: c is new's key"}},
+		"history = 5 # so few\n\n[strip]\nleft = [\n  { text = \"[,]\" }, # {one\n\n  { time = \"%Q\" },\n]\n": {{7, `strip.left[1].time: "%Q" is no letter of a clock's`}},
+		"[[strip.right]]\ntext = \"a\"\n[[strip.right]]\nstyle = \"\"\ntxt = 1\n":                              {{5, `unknown key "strip.right.txt"`}},
+		"[strip]\nright = [{ text = \"\" },\n{ run = [\"a\"] }]\n":                                             {{3, "strip.right[1].every: a command has the seconds from one run to the next, from 1 to 86400"}},
+		"history = 5\n\nstrip.tab.txt = 1\nnwe = 1\n":                                                          {{3, `unknown key "strip.tab.txt"`}, {4, `unknown key "nwe"`}},
+		"[bindings]\n\nlist_choose = \"up\"\n":                                                                 {{3, "bindings.line_up: up is list_choose's key"}},
+		"history = 5\nprefix = \"c\"\n":                                                                        {{2, "bindings.new: c is the prefix, which pressed twice is sent to the program"}},
+		"[bindings]\nnew = [\"c\",\n  3]\n":                                                                    {{3, "bindings.new[1]: cannot convert int64 to string"}},
+		"strip = \"tabs\"\n":                                                                                   {{1, `strip: it is a table now, [strip], and in that row = "tabs"`}},
+		"shell = \"\"\n[bindings\nnew = \"c\"\n":                                                               {{2, "expected closing bracket for table"}},
+		"[bindings]\nnew = \"c\"\nnew = \"c\"\nnext = 1\n":                                                     {{3, `duplicate key "new"`}},
+		"\nprefix = ctrl_b\n":                                                                                  {{2, "unquoted value: strings need quotes"}},
+		"history = 1\r\n[history]\r\nx = 1\r\n":                                                                {{2, `key conflict: "history" is not a table`}},
+		"shell = \"\"\n# \xff\n\n":                                                                             {{2, "invalid UTF-8"}},
+	} {
+		_, err := defaults(false).read([]byte(text))
+		if got, ok := err.(Refusal); !ok || !slices.Equal(got, want) {
+			t.Errorf("%q is refused as\n%v\nwant\n%v", text, err, want)
 		}
 	}
 }
@@ -216,9 +298,9 @@ const alone = "new = \"alt_c\"\nnext = \"alt_n\"\nprev = \"alt_p\"\ndetach = \"a
 // the screen there alone
 func TestAChordFillsTheScreenOnWindowsAlone(t *testing.T) {
 	for windows, want := range map[bool][]Chord{true: {{Key: terminal.KeyF11}, {Key: terminal.KeyEnter, Mods: alt}}, false: nil} {
-		cfg, err := defaults(windows).config()
-		if got := cfg.Chords[CommandFullscreen]; err != nil || !slices.Equal(got, want) {
-			t.Errorf("on Windows %v: %v, and full screen by %q, want %q", windows, err, got, want)
+		cfg, faults := defaults(windows).config()
+		if got := cfg.Chords[CommandFullscreen]; len(faults) > 0 || !slices.Equal(got, want) {
+			t.Errorf("on Windows %v: %v, and full screen by %q, want %q", windows, faults, got, want)
 		}
 	}
 }
@@ -257,7 +339,7 @@ func TestEachKeyOfAListRunsItsCommand(t *testing.T) {
 func FuzzAnySettingsAreTakenOrRefused(f *testing.F) {
 	for _, text := range []string{"", "prefix = \"\"\n[bindings]\n" + alone, "text_size = 12\nhistory = 0\nzoom_modifier = \"\"\n",
 		"[bindings]\nnew = [\"c\", \"ctrl_c\", \"\"]\nkill = []\n[chords]\nzoom_in = \"ctrl_+\"\nfullscreen = [\"f11\", \"alt_enter\"]\n", "fallback_fonts = [\"/a.ttc#2\", \"/b\"]\n",
-		"[select]\nleave = [\"q\", \"ctrl_b\"]\npage_up = []\nword_end = \"\"\n[bindings]\nsearch_take = \"enter\"\nlist_choose = [\"enter\", \"x\"]\n", "prefix = \"f12\"\n[links]\nopener = [\"a\", \"b\"]\nschemes = []\n",
+		"[bindings]\nreload = \"r\"\nkill = \"c\"\n[chords]\nreload = [\"f5\", \"ctrl_shift_r\"]\n", "a.b = 1\n[[strip.left]]\n[a\n", "[select]\nleave = [\"q\", \"ctrl_b\"]\npage_up = []\nword_end = \"\"\n[bindings]\nsearch_take = \"enter\"\nlist_choose = [\"enter\", \"x\"]\n", "prefix = \"f12\"\n[links]\nopener = [\"a\", \"b\"]\nschemes = []\n",
 		"maximized = true\n[colors]\nforeground = \"#c0CAf5\"\nbackground = \"#1a1b26\"\n" + sixteen("#f7768e"), "[colors]\npalette = [\"#000000\", \"#fff\"]\n",
 		"[strip]\nrow = \"tabs\"\nat = \"top\"\nalign = \"center\"\nstyle = \"on #262626\"\nleft = [{ text = \" {group}\", style = \"bold #87d787\" }, { text = \"{{{ host}: }}\" }, { text = \" PREFIX \", style = \"#000000 on #87d787\", when = \"prefix\" }]\n" +
 			"tab = { text = \" {number}:{name}{ marks} \", style = \"#87d7d7\" }\nshown = { text = \"[{number}{(title)}]\" }\nbell = { style = \"bold\" }\nunseen = { style = \"bold #ff8787\" }\n",
@@ -268,6 +350,10 @@ func FuzzAnySettingsAreTakenOrRefused(f *testing.F) {
 	f.Fuzz(func(t *testing.T, data []byte) {
 		cfg, err := defaults(false).read(data)
 		if err != nil {
+			why, ok := err.(Refusal)
+			if last := 1 + bytes.Count(data, []byte("\n")); !ok || len(why) == 0 || slices.ContainsFunc(why, func(f Fault) bool { return f.Line < 0 || f.Line > last || f.Why == "" }) {
+				t.Fatalf("refused, of %d lines, as %#v", last, err)
+			}
 			return
 		}
 		if cfg.TextSize < 12 || cfg.TextSize > 96 || cfg.History < 0 || cfg.History > MaxHistory || len(cfg.Links.Opener) == 0 {

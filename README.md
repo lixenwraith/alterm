@@ -163,6 +163,8 @@ session alone. The commands, after the prefix, `ctrl_b`:
   back and forth ([below](#a-selection-by-keys-and-a-search))
 - `=` and `-` the window's text a size larger and smaller, `0` the size it opened
   at, and `f` full screen and back
+- `reload` the settings read again ([below](#settings-read-again)), by the key they give it: it
+  has none else
 - the prefix again sends it to the program; any other key drops it
 
 The server goes on as the alterm it was started as, whatever is installed since, until
@@ -343,6 +345,7 @@ zoom_in = "="
 zoom_out = "-"
 zoom_reset = "0"
 fullscreen = "f"
+reload = ""          # reads this file again
 
 [chords]             # each command's key alone, in the window, or a list; empty, none
 new = "ctrl_shift_t"
@@ -372,6 +375,7 @@ zoom_in = ["ctrl_=", "ctrl_+"]
 zoom_out = "ctrl_-"
 zoom_reset = "ctrl_0"
 fullscreen = ""
+reload = ""
 
 [select]             # each command's key in the mode that selects, or a list; empty, none
 left = ["h", "left"]
@@ -502,6 +506,27 @@ A key pressed alone, a chord or any binding with no prefix, must not be a
 character a program would read as text, and is the client's alone: `shift_page_up`
 scrolls and leaves `page_up` to the program. Over the list and in the mode that selects
 by keys any key may be bound, and over a search's text none that types.
+
+### Settings read again
+
+`reload = "r"` in `[bindings]` has `r` after the prefix read the file again, and the client be as
+that has it by now: that client alone, and at once, but for these:
+
+- `frontend`, `maximized` and `fallback_fonts` wait for alterm's next start, and `shell` and
+  `history` for the server's, which `alterm replace` is too. The strip names those the file has
+  otherwise than what runs.
+- The window's pixels past its last whole cell keep their color until alterm's next start,
+  where the rest of it takes a new `background` at once.
+- A `text_size` that is another is the text's at once; while it is the same a zoom stays.
+
+A file that is refused changes nothing. The strip says what came of it until a key, and of a file
+with more than one thing wrong the first:
+
+```
+settings read
+settings read; at alterm's next start: fallback_fonts; at the server's: history
+settings refused, line 41: bindings.kill: c is new's key
+```
 
 ### The strip
 

@@ -16,6 +16,15 @@ the group among the names of the sides' texts, filled in again as it changes, th
 in `strip.told`, and output unseen a bit of `tells`, its mark in `{marks}` and its style under
 the bell's.
 
+## The window's edge keeps its color as the settings are read again
+
+- Priority: P3, after terminal's window has the call
+- Affected files: `client/`, `cmd/alterm/gui.go`
+
+A window takes the color of its pixels past the last whole cell as it opens (`Backdrop`), so a
+`background` read again is theirs at alterm's next start alone. Closes with a call of terminal's
+window that sets it, its owner's to add, and the client making that as it takes its settings.
+
 ## FreeBSD is run in qemu alone
 
 - Priority: P2

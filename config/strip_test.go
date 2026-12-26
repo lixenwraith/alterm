@@ -117,7 +117,7 @@ func TestAPieceIsRefusedByItsKey(t *testing.T) {
 		"[strip]\nright = [{ time = \"%T\", utc = 1 }]":                 "strip.right[0].utc: ",
 		"[strip]\nright = [{ text = \"a\", utc = false }]":              "strip.right[0].utc: it is a clock's",
 		"[strip]\ntab = { time = \"%T\" }":                              `"strip.tab.time"`,
-		"[strip]\ntab = { run = [\"date\"], every = 1 }":                `"strip.tab.every", "strip.tab.run"`,
+		"[strip]\ntab = { run = [\"date\"], every = 1 }":                `line 2: unknown key "strip.tab.run"`,
 		"[strip]\nleft = [{ text = \"a\" }, { text = \"{hsot}\" }]":     `strip.left[1].text: "{hsot}" is not host, prefix or group`,
 		"[strip]\nleft = [{ text = \"{title}\" }]":                      `strip.left[0].text: "{title}" is not host, prefix or group`,
 		"[strip]\ntab = { text = \"{number}{host}\" }":                  `strip.tab.text: "{host}" is not number, title, name or marks`,

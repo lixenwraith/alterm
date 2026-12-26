@@ -3,6 +3,7 @@
 package main
 
 import (
+	"cmp"
 	"errors"
 	"flag"
 	"fmt"
@@ -28,6 +29,9 @@ var (
 	openWindow      func(cfg config.Config) (terminal.Terminal, error)
 	windowByDefault bool
 )
+
+// asked is the front end a flag asks for, ahead of the settings', FrontendAuto for none
+var asked config.Frontend
 
 // verb is a command of alterm's, after its flags: the arguments it takes as
 // usage shows them, what it does, how it reads them and what it runs
@@ -95,9 +99,9 @@ func main() {
 	case *serve:
 		run = func(cfg config.Config, _ client.Ask) error { return server.Run(cfg, flag.Args()...) }
 	case *window:
-		cfg.Frontend = config.FrontendWindow
+		asked = config.FrontendWindow
 	case *nested:
-		cfg.Frontend = config.FrontendNested
+		asked = config.FrontendNested
 	}
 	if err := run(cfg, ask); err != nil {
 		fail(err)
@@ -161,7 +165,7 @@ func session(ask *client.Ask, args []string) error {
 func show(cfg config.Config, ask client.Ask) error {
 	onTerminal := func() bool { return term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd())) }
 	display := runtime.GOOS == "windows" || os.Getenv("DISPLAY") != "" || os.Getenv("WAYLAND_DISPLAY") != ""
-	front, err := choose(cfg.Frontend, openWindow != nil, windowByDefault, onTerminal(), display)
+	front, err := choose(cmp.Or(asked, cfg.Frontend), openWindow != nil, windowByDefault, onTerminal(), display)
 	if err != nil {
 		return err
 	}

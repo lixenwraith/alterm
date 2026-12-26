@@ -231,25 +231,82 @@ type listing struct {
 }
 
 func newClient(term terminal.Terminal, w io.Writer, cfg config.Config) *client {
-	c := &client{term: term, w: w, cfg: cfg, prefix: cfg.Prefix.String(), retry: time.NewTimer(time.Hour), focused: true,
+	c := &client{term: term, w: w, retry: time.NewTimer(time.Hour), focused: true, strip: newStrip(),
 		edge: time.NewTimer(time.Hour), at: nowhere, failed: make(chan error, 1)}
 	c.retry.Stop()
 	c.edge.Stop()
 	c.dir, _ = os.Getwd()
 	c.desktop, _ = term.(Desktop)
 	c.windows = runtime.GOOS == "windows"
-	c.pointing = c.desktop != nil || cfg.Pointer == config.PointerAlterm
 	c.view.Resize(term.Size())
-	c.strip = newStrip(&c.cfg, &c.view)
-	c.lay()
 	c.view.Name = func(n rune, runes string) { term.SetCluster(n, runes) }
+	term.SetPasteMode(true)
+	term.SetFocusMode(true)
+	c.use(cfg)
+	return c
+}
+
+// use has the client be as cfg has it, in all that may change while it runs: as it starts, and
+// as its settings are read again, when every cell is drawn anew
+func (c *client) use(cfg config.Config) {
+	c.cfg, c.prefix = cfg, cfg.Prefix.String()
+	if c.pointing = c.desktop != nil || cfg.Pointer == config.PointerAlterm; !c.pointing { // it is the terminal's
+		if c.at, c.grab = nowhere, grabNone; c.sel != nil && c.sel.drag {
+			c.made()
+		}
+	}
 	if c.desktop != nil { // nested, the terminal has colors of its own
 		c.view.Own = view.Own(cfg.Colors.Foreground, cfg.Colors.Background, cfg.Colors.Palette[:])
 	}
-	term.SetPasteMode(true)
-	term.SetFocusMode(true)
+	c.strip.set(&c.cfg, &c.view)
+	c.lay()
+	for _, s := range c.sessions {
+		s.tells = 0
+	}
+	c.view.Resize(c.view.W, c.view.H)
 	c.follow()
-	return c
+	c.fit()
+}
+
+// reload reads the settings again and has the client be as they have it by now, but in what waits
+// for a start, which the strip names. A file refused changes nothing.
+func (c *client) reload() {
+	c.owed = true
+	cfg, err := c.cfg.Again()
+	if err != nil {
+		c.message = refusedAs(err)
+		return
+	}
+	size := c.cfg.TextSize
+	c.message = readAs(cfg.Keep(&c.cfg))
+	if c.use(cfg); c.desktop != nil && cfg.TextSize != size { // a zoom stays else
+		c.desktop.SetCell(float64(cfg.TextSize))
+	}
+}
+
+// refusedAs is what the strip says of settings refused: the first line at fault, and why. Load's
+// own words name the file ahead of that, for which there is no room.
+func refusedAs(err error) string {
+	at, why := "", errors.Unwrap(err).Error()
+	if r, ok := errors.AsType[config.Refusal](err); ok {
+		if why = r[0].Why; r[0].Line > 0 {
+			at = fmt.Sprintf(", line %d", r[0].Line)
+		}
+	}
+	return "settings refused" + at + ": " + why
+}
+
+// readAs is what the strip says of settings read, of which these wait for a start, alterm's own
+// and the server's
+func readAs(own, servers []string) string {
+	says, start := "settings read", "'s next start: "
+	if len(own) > 0 {
+		says, start = says+"; at alterm"+start+strings.Join(own, ", "), "'s: "
+	}
+	if len(servers) > 0 {
+		says += "; at the server" + start + strings.Join(servers, ", ")
+	}
+	return says
 }
 
 // run takes the server's messages and the terminal's events in turn, each
@@ -906,6 +963,7 @@ var commands = [config.Commands]struct {
 	config.CommandSearchTake:   {mode: (*client).takeText},
 	config.CommandSearchLeave:  {mode: (*client).untype},
 	config.CommandSearchErase:  {mode: (*client).erase},
+	config.CommandReload:       {run: func(c *client, _ *session) { c.reload() }},
 	config.CommandLeft:         {mode: goes(view.Left)},
 	config.CommandRight:        {mode: goes(view.Right)},
 	config.CommandWordForth:    {mode: goes(view.WordForth)},
