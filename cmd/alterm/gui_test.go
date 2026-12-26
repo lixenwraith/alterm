@@ -459,15 +459,17 @@ func TestTheWindowsClassIsAltermWhateverTheFileIsNamed(t *testing.T) {
 }
 
 // Asked for so the window opens maximized, as its manager has it, and the program in it starts
-// on a screen of that size and is told no other; else it opens 80 by 24
+// on a screen of that size and is told no other; else it opens 80 by 24. The pixels it then has
+// past its whole cells are the settings' background.
 func TestTheWindowOpensMaximized(t *testing.T) {
-	tools(t, "openbox", "xprop")
+	tools(t, "openbox", "xprop", "import")
+	bg := color.RGB{R: 0x1a, G: 0x1b, B: 0x26}
 	for _, maximized := range []bool{false, true} {
 		end := xvfb(t)
 		manager(t)
 		told := filepath.Join(t.TempDir(), "told")
 		cfg := own(t, "trap 'stty size >>\""+told+"\"' WINCH\nstty size >>\""+told+"\"\nprintf '\\033]2;ready\\007'\nwhile :; do sleep 9 & wait; kill $!; done\n",
-			fmt.Sprintf("maximized = %v\n", maximized))
+			fmt.Sprintf("maximized = %v\n[colors]\nbackground = %q\n", maximized, bg.Hex()))
 		term, ended := windowOf(t, cfg)
 		id := managed(t)
 		says(t, `"ready"`, "xprop", "-id", id, "_NET_WM_NAME")
@@ -481,6 +483,9 @@ func TestTheWindowOpensMaximized(t *testing.T) {
 		time.Sleep(100 * time.Millisecond) // for one more to come
 		if text, _ := os.ReadFile(told); string(text) != fmt.Sprintf("%d %d\n", rows-1, cols) {
 			t.Errorf("maximized %v: the program is told %q, on a grid of %d by %d", maximized, text, cols, rows)
+		}
+		if maximized { // 106 columns of 12 pixels, centered in 1280
+			seen(t, 1280-2, 400, bg)
 		}
 		end()
 		<-ended

@@ -466,7 +466,8 @@ the first: the strip names it and says why, of the first such font alone and unt
 palette's first sixteen by its number, and of the strip, a list and a selection. A color a
 program sets lies over them in its own session, and gives way to them once it is reset
 (OSC 104, 110 and 111). A program that asks for one it did not set is told xterm's, and not
-these. The pixels the window has past whole cells, around its grid, are black in any.
+these. The window is all `background` until its first frame, and past its whole cells after
+that, whatever a program sets.
 
 A key is terminal's name for it (`ctrl_b`, `f1`, `page_up`, `escape`), `space`
 or one character, after `ctrl_`, `alt_`, `shift_`, `super_`, `hyper_` or `meta_`

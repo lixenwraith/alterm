@@ -254,7 +254,7 @@ ink in gray, %     0   65    0   48    0   52   28   21    0   13    0    9    0
   client gives each session one `Resize`, and a program that fills the screen is told
   its new size once. The pointer is over another cell then, which its next move tells.
 - The window's manager resizes it by the cell a zoom left, so an edge dragged stops at
-  whole cells at any size, with nothing black around the grid.
+  whole cells at any size, with nothing around the grid.
 - `fullscreen` asks for the state the window does not say it is in, on X11 its
   manager's word: pressed again before the manager answered it asks for the same.
 
@@ -298,7 +298,8 @@ A state counts it and a `Fetch` brings it.
 - The window's own colors, the settings' `[colors]`, are such colors too (`view.View.Own`):
   under the session's for its cells, and alone for the strip, a list and what is blank past
   the screen, as none of these is any program's. Only those that differ from what the window
-  draws by itself are, so with none set there is nothing to pay for either.
+  draws by itself are, so with none set there is nothing to pay for either. The background
+  is the window's `Backdrop` as well, where it has no cell, and a program's leaves that be.
 - A screen its program reversed (DECSCNM), as terminfo's `flash` does for 100 ms where
   bash, vim or less is set to a visual bell, is drawn in the colors xterm draws one in:
   the terminal's own foreground and background change places, as the palette's 0 and 7

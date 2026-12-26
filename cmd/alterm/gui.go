@@ -29,7 +29,8 @@ func init() {
 		faces, lacks := fallback(cfg.FallbackFonts)
 		hack.Fallback = faces
 		win, err := window.Open(window.Config{Title: "alterm", Class: "alterm", Font: hack, Cols: 80, Rows: 24,
-			Cell: float64(cfg.TextSize), Maximized: cfg.Maximized, NoPasteChords: true, NoFullscreenChords: true})
+			Cell: float64(cfg.TextSize), Maximized: cfg.Maximized, Backdrop: cfg.Colors.Background,
+			NoPasteChords: true, NoFullscreenChords: true})
 		if err != nil {
 			return nil, err
 		}

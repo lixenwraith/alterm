@@ -320,7 +320,8 @@ techniques, a bullet each. Delete a note the code has since made impossible.
 ## Builds
 
 - The module proxy lists a terminal v0.40.0, v0.26.0's code under a tag since taken
-  back: name the version to `go get`, as `@latest` and `-u` take that one.
+  back, which `@latest` and `-u` took until terminal v0.41.0 retracted it: name the version
+  to `go get` all the same.
 - The module proxy keeps a version's absence for up to 30 minutes, so a tag
   pushed after someone asked for it stays `unknown revision`: `GONOSUMDB` for
   the module takes it from the repository meanwhile, and sum.golang.org's
