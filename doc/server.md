@@ -41,14 +41,69 @@ says.
   waits in a read, and feeds the core 64 KiB at most under the session's lock.
   The core's answers and the clients' input queue for the program, past 1 MiB
   waiting dropped, and a writer sends them as the program takes them.
-- A session takes the size of the client that typed last, whose key, paste or
-  pointer reached the program: one that joins keeps it until it types.
+- The sessions of a tab take the sizes of the client that typed last in any of them, whose
+  key, paste or pointer reached the program, or that changed the tab since. One that joins
+  keeps them until it does either; one that did takes them again as it joins a pane later.
 - Its program's end, by its exit or a `Kill`'s hang-up, is sent each client once
   what it is owed is, as an `Exited` with the status a shell reports. The session
   leaves the server's list at the end, and its core is kept by the clients attached
-  alone, which it answers: until each is sent its `Exited`, detaches or leaves, ten
-  seconds at most. A client's writer holds no session while it waits on the socket,
-  so one that reads nothing keeps none longer, and one with no client goes at once.
+  alone, and by a selection it set ([below](#what-it-tells-of-a-session)). Those it
+  answers until each is sent its `Exited`, detaches or leaves, ten seconds at most. A
+  client's writer holds no session while it waits on the socket, so one that reads
+  nothing keeps none longer, and one with no client goes at once.
+
+## Groups, tabs and panes
+
+The server holds [the tree](wire.md#the-tree) (`server/tree.go`), which knows of its panes no
+more than their sessions' numbers.
+
+- One lock orders its changes, whoever asks. Each is done whole, or refused with nothing
+  done. Each is counted, and a group, a tab and a pane keep the count of the last that they
+  were part of: a client is owed those with a later one than it was told as far as. Nothing
+  queues for a client that reads nothing, which costs the server that one number.
+- A pane put beside another takes half its share: as one more part of the split that one is
+  in, where it runs that way, and else in a split of the two.
+- One that leaves gives its share to the part before it, or the first to the part after, so no
+  other border moves, and its focus to the pane beside it there. A split left with one part is
+  that part; one that then runs the way of the split it is in gives that its parts, but where
+  one would have no share left.
+- A tab closed that was shown gives way to the one shown before it, and where that is gone to
+  the one that comes to its place. A pane sent, and a tab moved to another group, is shown
+  there. The one pane of a tab goes with that, its number and its name.
+- Of two panes swapped in a tab the focus goes with the one that had it. Swapped between two
+  tabs, each tab has its focus at the place it had it, as a tab rotated has.
+- A place is looked at before the program for it is started, and once more after: one that
+  went meanwhile has the program hung up, and the client told.
+- A program beside a pane, asked for with no directory, starts where that one's is, asked of the
+  kernel then, or where it was told to be last; and at home where that is gone.
+- The group shown last is that of the session a client attached to last, and as a client's
+  connection ends the one of its own last: so who closes a terminal finds the group it showed.
+
+### What it tells of a session
+
+The program in its terminal's foreground, that one's directory, the title it set, how many
+selections it did, and whether a row changed or its bell rang with no client attached.
+
+- A session is looked at 100 ms after it writes, by when a command typed is the foreground's,
+  then a second after the last look for as long as it writes, and once behind its last byte. One
+  at rest has no timer, so with all at rest the server sleeps.
+- The kernel is asked with nothing held: for the terminal's foreground process group
+  (`TIOCGPGRP`, of the master), and for the first argument and the directory of its first
+  process, on Linux by `/proc/<pid>/cmdline` and `cwd`, on FreeBSD by `kern.proc.args` and
+  `kern.proc.cwd`. A program's name is that argument's last part, so a script has its
+  interpreter's.
+- Where a pipeline's first program ended no process has the group's number. The last begun of
+  those that go on is told of then, until it ends. It is searched for: on Linux from the
+  session's first process down, by each one's `children`, and on FreeBSD among all there are
+  (`kern.proc.pgrp`). After a search that took more than a millisecond there is none for 5 s,
+  and the session is told of as it was until then. On FreeBSD a program started with no shell
+  is searched for once, as alterm's leader leads its group.
+- What the kernel does not tell stays as it was told last: the directory of a program of
+  another user's, as under `sudo`, or one that was removed. Where FreeBSD is set to
+  `security.bsd.unprivileged_proc_debug=0` it tells of no directory at all, and each session
+  is told of in the one it started in.
+- A session whose program set a selection and ended is kept 10 s where a client reads the tree,
+  which may fetch that yet, and is told of once more where it had not told of the selection.
 
 ## A server replaced
 
@@ -70,15 +125,16 @@ bound of history it was made with. In order:
   waits in their terminals, and one that ends is reaped by whoever goes on.
 - Each core is saved ([core.md](core.md#a-saved-core)) in a file of memory that has no name
   (`memfd_create`, on FreeBSD `shm_open2` of `SHM_ANON`) and so no reader but who is handed
-  its descriptor, and beside them a list of the sessions and the clients.
+  its descriptor, and beside them a list of the sessions, the clients and the tree.
 - The stand-in makes the whole server of what was saved, but for the descriptors, and says
   that it could, or why not.
 - A client stays where the new binary speaks its version of the messages, as the stand-in
   said when it started. Its connection is listed as the hold left it: the bytes read and not
   acted on; those still to go, a frame's rest first; a search, which begins again; and at
   each session its size, the rows, the state, the title and the end it is owed, and the
-  update it is to acknowledge. A session killed or ended crosses too while a client is to be
-  told of its end. The client is told nothing of all this, and is not drawn anew.
+  update it is to acknowledge; and what it was told of the tree. A session killed or ended
+  crosses too while a client is to be told of its end, or may fetch a selection it set. The
+  client is told nothing of all this, and is not drawn anew.
 - Where the versions differ each client is told so and takes its leave, what it had typed
   until then its program's. One whose connection the new server cannot have is told why.
 - The stand-in is sent every descriptor, and the server becomes the binary, where the file is
@@ -88,7 +144,16 @@ bound of history it was made with. In order:
   terminal read again, and whoever asked is answered.
 
 Between versions hold the words, a saved core's form, the list, of which `testdata` keeps one
-of each version, and the leader's end. What a failure leaves:
+of each version, and the leader's end. The list is of version 2:
+
+- It has the tree, whose walk (`tree.walk`) hangs on nothing else of it, what that tells of each
+  session, and beside those each one's program as it was started, its arguments and all, and
+  the directory it was started in, which nothing here reads yet.
+- Version 1, of an alterm as far as v0.25.0, had none of this. It is read, each session then in
+  a tab of its own in the group `main`, and written for an alterm whose messages are of version
+  6: that one keeps the sessions, and the tree is gone.
+
+What a failure leaves:
 
 - Up to the exec, whether the new binary ends, is silent, for 5 s as it starts and for 10 s
   and ten times what saving took as it loads, or refuses: the server, going on as it was.
@@ -211,6 +276,48 @@ one acknowledging each     43.79     48.38   51.79
 
 This one read faster than both, p ≤ 0.007, as it did in a first run; nothing
 in it makes a session faster, so it is read as no slowdown and no gain.
+
+With the tree, against the build before it (v0.25.0) and a copy of that, on 4 vCPUs of a Xeon
+at 2.1 GHz, in turn: `BenchmarkUpdate` in sixteen rounds on one core, `BenchmarkThroughput` in
+twelve on three, and `bench`'s rows in eight of 64 MiB, each process on a core of its own,
+`plain` in fourteen of 128 MiB; benchstat's medians:
+
+```
+                                        before      copy      this
+an update of one row, ns                   332       297       266
+             every row, ns               7,711     7,684     7,694
+             a line scrolled, ns           283       334       271
+throughput, no client, MiB/s              53.3      52.6      52.6
+            one acknowledging each        44.6      43.8      44.9
+plain, MiB/s                              96.8      99.9      97.0
+styled                                    80.1      79.5      82.4
+scroll                                    16.2      16.0      16.3
+frames                                     109       101       107
+a key to the screen, ms                   0.97      0.95      0.97
+idle, wakeups/s                              0         0         0
+```
+
+- benchstat finds no change in any row (p ≥ 0.16), and a read of 3 KB takes as many instructions
+  to be fed, 161,000, within callgrind's 0.2 %. `plain` had read 8 % under the build before in
+  the eight rounds of 64 MiB, and 3 under the copy: hence its fourteen.
+- Ten sessions at rest wake the server twice in a minute, whether a client reads the tree or
+  none does, as they did before. Where one of them writes ten lines a second it wakes 41 times
+  a second for 31, and takes 1.35 ms of CPU a second for 1.0: that is the one look a second, a
+  timer that wakes Go's runtime, and not what the kernel is asked.
+
+What the kernel is asked at a look, `BenchmarkForeground` in `pty`, on a machine of 1,000 processes
+beside the session's own; FreeBSD is 15.1 in qemu, which emulates its processors:
+
+```
+                                                          us    Linux   FreeBSD, emulated
+a shell, or a job whose first program runs                          5                 150
+a pipeline whose first program ended, searched for                 15               1,150
+the same where the 1,000 processes are the session's own       11,000               1,170
+```
+
+- A search on Linux goes by the session's processes and on FreeBSD by the machine's. It is had
+  once for a pipeline, as the program it finds is told of until that ends; one of more than a
+  millisecond so costs at most 11 ms in five seconds, on a goroutine that holds nothing.
 
 A search of a million lines of 80 columns, `BenchmarkSearch`: its steps alone, on one
 core of a Xeon at 2.3 GHz, go1.27.5 with `GOEXPERIMENT=simd`, medians of six runs; and how

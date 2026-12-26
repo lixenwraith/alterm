@@ -2,9 +2,11 @@ package main
 
 import (
 	"fmt"
+	"io"
 	"math/rand/v2"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"runtime"
@@ -19,6 +21,7 @@ import (
 	"github.com/lixenwraith/alterm/config"
 	"github.com/lixenwraith/alterm/core"
 	"github.com/lixenwraith/alterm/core/vt"
+	"github.com/lixenwraith/alterm/wire"
 	"github.com/lixenwraith/color"
 	"github.com/lixenwraith/terminal"
 )
@@ -87,6 +90,69 @@ func TestTheArgumentsNameACommand(t *testing.T) {
 			t.Errorf("%q: read as %q", args, v.name)
 		}
 	}
+}
+
+// ls prints each group, its tabs by their places, and their sessions by the numbers attach and
+// kill take, with what the server tells of each; a server that is not there is said not to be
+func TestLsPrintsTheTree(t *testing.T) {
+	cfg := own(t, "exit", "")
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := func(arg string) string {
+		out, _ := exec.Command(self, "-config", cfg.File, arg).CombinedOutput()
+		return strings.TrimSpace(string(out))
+	}
+	if got := run("ls"); !strings.HasPrefix(got, "alterm: no sessions: no server answers at ") {
+		t.Errorf("with no server ls says %q", got)
+	}
+	if got := run("-server"); got != "" {
+		t.Fatalf("the server says %q", got)
+	}
+	conn, err := net.Dial("unix", config.Socket())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	go io.Copy(io.Discard, conn)
+	dir := t.TempDir() + "/a\x1b]b"
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	starts := func(script, dir string, p wire.Place) *wire.Attach {
+		return &wire.Attach{Cols: 40, Rows: 9, Dir: dir, Argv: []string{"sh", "-c", script}, Place: p}
+	}
+	var ask []byte
+	for _, m := range []wire.Message{&wire.Hello{},
+		starts(`printf '\033]2;a title\a'; read x`, "/", wire.Place{Name: "one"}),
+		starts(`read x`, "/usr", wire.Place{Side: wire.SideRight, To: 1}),
+		&wire.Change{Do: wire.PaneFill, ID: 2, Place: wire.Place{At: 1}},
+		starts(`read x`, dir, wire.Place{Name: "one"}),
+		&wire.Change{Do: wire.TabName, ID: 2, Place: wire.Place{Name: "logs"}},
+		starts(`sleep 0.3; printf 'x\a'; read x`, "/", wire.Place{Name: "two"}), &wire.Detach{Session: 4},
+	} {
+		ask = wire.Append(ask, m)
+	}
+	if _, err := conn.Write(ask); err != nil {
+		t.Fatal(err)
+	}
+	want := `one
+  1
+    1: sh in /, 40x9, 1 attached: a title
+    2: sh in /usr, 40x9, 1 attached, focused, filling its tab
+  2 logs, shown
+    3: sh in ` + filepath.Dir(dir) + `/a?]b, 40x9, 1 attached
+two
+  1, shown
+    4: sh in /, 40x9, 0 attached, output unseen, its bell rang`
+	got := ""
+	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+		if got = run("ls"); got == want {
+			return
+		}
+	}
+	t.Errorf("ls prints\n%s\nwant\n%s", got, want)
 }
 
 // own is settings of the test's own, whose server listens in a directory of its own, where

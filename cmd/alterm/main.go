@@ -7,6 +7,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"net"
 	"os"
 	"os/signal"
 	"runtime"
@@ -14,10 +15,14 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/lixenwraith/alterm/client"
 	"github.com/lixenwraith/alterm/config"
 	"github.com/lixenwraith/alterm/server"
+	"github.com/lixenwraith/alterm/wire"
 	"github.com/lixenwraith/terminal"
 	"golang.org/x/term"
 )
@@ -51,8 +56,8 @@ var verbs = [...]verb{
 		}
 		return nil
 	}, show},
-	{"ls", "", "list the sessions", none, func(cfg config.Config, _ client.Ask) error {
-		lines, err := client.List(cfg)
+	{"ls", "", "list the groups, their tabs and the sessions in those", none, func(cfg config.Config, _ client.Ask) error {
+		lines, err := list(cfg)
 		for _, l := range lines {
 			fmt.Println(l)
 		}
@@ -158,6 +163,109 @@ func session(ask *client.Ask, args []string) error {
 	}
 	ask.Session = uint32(id)
 	return nil
+}
+
+// listWait bounds how long the server takes to tell of its sessions
+const listWait = 5 * time.Second
+
+// list is a line for each of the server's groups, tabs and sessions, as alterm ls prints them
+func list(cfg config.Config) ([]string, error) {
+	if _, err := client.List(cfg); err != nil { // in whose words it is said that the server cannot be asked
+		return nil, err
+	}
+	conn, err := net.Dial("unix", config.Socket())
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+	conn.SetDeadline(time.Now().Add(listWait))
+	var buf []byte
+	for _, m := range []wire.Message{&wire.Hello{}, &wire.Watch{}, &wire.List{}} {
+		buf = wire.Append(buf, m)
+	}
+	if _, err := conn.Write(buf); err != nil {
+		return nil, err
+	}
+	var tree *wire.Tree
+	var sessions *wire.Sessions
+	for buf = buf[:0]; tree == nil || sessions == nil; {
+		kind, payload, rest, err := wire.Next(buf)
+		if kind == 0 && err == nil {
+			read := make([]byte, 64<<10)
+			n, err := conn.Read(read)
+			if buf = append(buf, read[:n]...); err != nil {
+				return nil, fmt.Errorf("the server's sessions: %w", err)
+			}
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		m, err := wire.Parse(kind, payload)
+		if err != nil {
+			return nil, err
+		}
+		switch m := m.(type) {
+		case *wire.Tree:
+			tree = m
+		case *wire.Sessions:
+			sessions = m
+		}
+		buf = rest
+	}
+	return lines(tree, sessions.List), nil
+}
+
+// lines are those of ls: a group's its name, a tab's its place in that and its name, and a
+// session's its number first, as attach and kill take it
+func lines(all *wire.Tree, sessions []wire.Session) (out []string) {
+	var tree wire.Tree
+	all.Apply(&tree) // each group's tabs behind one another then, and each tab's panes
+	for _, g := range tree.Groups {
+		out = append(out, g.Name)
+		for i, t := range tree.Tabs[:len(g.Tabs)] {
+			says := []string{strings.TrimRight(fmt.Sprintf("  %d %s", i+1, t.Name), " ")}
+			if t.ID == g.Shown {
+				says = append(says, "shown")
+			}
+			out = append(out, strings.Join(says, ", "))
+			for _, part := range t.Parts {
+				if part.Of == 0 {
+					out = append(out, entry(&tree.Panes[0], &t, sessions))
+					tree.Panes = tree.Panes[1:]
+				}
+			}
+		}
+		tree.Tabs = tree.Tabs[len(g.Tabs):]
+	}
+	return out
+}
+
+// entry is the line of session p of tab t
+func entry(p *wire.Pane, t *wire.Tab, sessions []wire.Session) string {
+	dir := strings.Map(func(r rune) rune { // a path may hold what a terminal would act on
+		if r == utf8.RuneError || unicode.IsControl(r) {
+			return '?'
+		}
+		return r
+	}, p.Dir)
+	says, title := []string{fmt.Sprintf("    %d: %s in %s", p.ID, p.Program, dir)}, ""
+	if i := slices.IndexFunc(sessions, func(s wire.Session) bool { return s.ID == p.ID }); i >= 0 { // it has not ended since
+		s := sessions[i]
+		says = append(says, fmt.Sprintf("%dx%d", s.Cols, s.Rows), fmt.Sprintf("%d attached", s.Clients))
+		if s.Title != "" {
+			title = ": " + s.Title
+		}
+	}
+	for _, mark := range [...]struct {
+		is   bool
+		says string
+	}{{t.Focus == p.ID && len(t.Parts) > 1, "focused"}, {t.Focus == p.ID && t.Fill, "filling its tab"}, {p.Wrote, "output unseen"}, {p.Rang, "its bell rang"}} {
+		if mark.is {
+			says = append(says, mark.says)
+		}
+	}
+	return strings.Join(says, ", ") + title
 }
 
 // show is a client in the front end the settings, the flags, this build and

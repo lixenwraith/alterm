@@ -10,8 +10,9 @@ Priorities: P1 is wanted next, P2 is convenient follow-up, P3 is an idea.
 - Priority: P1
 - Affected files: `client/strip.go`
 
-No message tells a client any of the three: `{group}` stands for nothing, `{name}` for the title,
-and `unseen` styles no tab. Closes with what the server then tells put in the place each has:
+The server tells all three to a client that asks for [the tree](wire.md#the-tree), which this one
+does not: `{group}` stands for nothing, `{name}` for the title, and `unseen` styles no tab.
+Closes with what the server tells put in the place each has:
 the group among the names of the sides' texts, filled in again as it changes, the program's name
 in `strip.told`, and output unseen a bit of `tells`, its mark in `{marks}` and its style under
 the bell's.
@@ -34,6 +35,25 @@ and the client giving one in the background the same.
 A window takes the color of its pixels past the last whole cell as it opens (`Backdrop`), so a
 `background` read again is theirs at alterm's next start alone. Closes with a call of terminal's
 window that sets it, its owner's to add, and the client making that as it takes its settings.
+
+## The sessions end with the machine
+
+- Priority: P2
+- Affected files: `server/`
+
+A server hands its tree to the next one of the same machine, and nothing outlasts that. Closes
+with the tree in a file, by the walk the hand-over's list has (`tree.walk`), under a version of
+its own, and each session started again in it: that list has its program, its arguments and where
+it was started, and what the tree tells of it where it was last.
+
+## FreeBSD tells of no directory where it is hardened
+
+- Priority: P3
+- Affected files: `pty/`, `core/`
+
+With `security.bsd.unprivileged_proc_debug=0` the kernel gives no process another's directory, so a
+split starts where the session beside it was started. Closes with the directory a shell says by
+itself (OSC 7) taken where the kernel does not tell.
 
 ## FreeBSD is run in qemu alone
 

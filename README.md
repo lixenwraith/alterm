@@ -12,8 +12,9 @@ window. The CPU draws; a GPU is used only where one is there already.
 
 ## Status
 
-v0.25.0 is a terminal emulator end to end, its shells behind the server and its
-client nested in a terminal or in the window:
+v0.26.0 is a terminal emulator end to end, its shells behind the server and its
+client nested in a terminal or in the window. The server holds them in groups, tabs
+and panes, which `alterm ls` lists and the client is yet to draw:
 
 - `core`: the boundary an emulator core is driven through, flat enough for a
   core in another language: `core/altcore.h` is it in C
@@ -131,7 +132,7 @@ A client draws in one of two places and is the same program in both:
 alterm                 show the newest session, or a new one where none runs
 alterm attach <id>     show session id
 alterm new [command]   show a new session running command, the shell with none
-alterm ls              list the sessions
+alterm ls              list the groups, their tabs and the sessions in those
 alterm kill <id>       end session id
 alterm replace         put this alterm in the running server's place, its sessions kept
 ```

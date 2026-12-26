@@ -404,6 +404,20 @@ techniques, a bullet each. Delete a note the code has since made impossible.
 
 - `TestClosingTheTerminalHangsItsProgramUp` of `pty` fails now and then beside other packages'
   tests: the shell's `read` ends with its terminal ahead of the trap the hang-up is to run.
+- A session with a fake program and no socket (`alone`) runs in a `testing/synctest` bubble: what
+  a server does in an hour of rest is seen at once, to the millisecond.
+- What is sent while a lock is held that another client's keys take holds that client up for as
+  long as this one reads nothing: send once it is let go of. A client with a large update unread
+  (`io.ReadFull` of its first bytes) shows it, and any order of the reader's answer and the writer.
+- The tree's rules are written in the notation of its `String` in the tests: a rule's example is a
+  line, and a run that fails prints both trees.
+- An alterm of before a form of the list is a `variants` entry with the versions put back, and
+  speaks the messages of today under the number of then; the binary of a release is built from a
+  worktree and tried by hand.
+- Of a pipeline whose first program ended a scan of `/proc` finds the rest at 30 us a process: a
+  walk down from the session's first process, by `task/*/children`, passes over the machine's.
+- A job of an interactive shell outlives the shell where nothing ends it: one that reads the
+  terminal in the background stops, and a stopped job is hung up as its shell goes.
 
 ## bench
 
@@ -464,6 +478,9 @@ techniques, a bullet each. Delete a note the code has since made impossible.
 - The guest's disk is one file laid over another (`qemu-img create -b`), set up once: a
   machine that runs out of memory ends qemu first, and leaves a file system that no `fsck`
   of the boot repairs.
+- What FreeBSD tells of a process is asked by `sysctl` numbers under `KERN_PROC`, `sysctl
+  kern.proc.args.<pid>` by hand: its arguments of whoever may see it, its directory of who may
+  debug it alone, and a process group by a pass over all there are.
 - FreeBSD names a process's file (`os.Executable`) only while it is there: once another
   has taken its place the call fails, where Linux goes on naming the path. No file is run
   by its descriptor alone there either: `/dev/fd` holds 0 to 2 and `/proc` is not mounted.

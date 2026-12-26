@@ -165,8 +165,12 @@ type server struct {
 	gate      gate        // which a hand-over shuts
 	replacing atomic.Bool // one is under way
 
+	sizing sync.Mutex // held as a client's sizes are given to a tab's sessions, ahead of any other
+
 	mu       sync.Mutex
-	sessions map[uint32]*session
+	tree     tree
+	sessions map[uint32]*session // that of each of its panes
+	past     map[uint32]*session // ended, with a selection set, while a client may yet fetch that
 	conns    map[*conn]bool
 	last     uint32 // the last session's number
 	closing  bool
@@ -174,7 +178,7 @@ type server struct {
 
 func newServer(cfg config.Config, ln *net.UnixListener, lock *os.File) *server {
 	return &server{cfg: cfg, uid: os.Getuid(), grace: endGrace, ln: ln, lock: lock, start: startProgram,
-		sessions: make(map[uint32]*session), conns: make(map[*conn]bool)}
+		sessions: make(map[uint32]*session), past: make(map[uint32]*session), conns: make(map[*conn]bool)}
 }
 
 // serve accepts clients until no session and no client is left
@@ -209,10 +213,14 @@ func (s *server) idle() {
 	}
 }
 
+// session is session id, or while that may be asked of one that ended
 func (s *server) session(id uint32) *session {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.sessions[id]
+	if ss := s.sessions[id]; ss != nil {
+		return ss
+	}
+	return s.past[id]
 }
 
 // peerUID is the user of the process at the other end of nc, as the kernel had
@@ -241,6 +249,16 @@ type conn struct {
 
 	mu    sync.Mutex
 	views map[uint32]*view // the sessions attached, by number
+
+	// What it is told of the tree, under the server's mu: whether it reads that, is owed it whole,
+	// and is to hear of an Attached first; the change it was told as far as; the last of its own
+	// numbers done, and told; and the group of the session it attached to last. And for its
+	// writer, that it may be owed something.
+	watches, whole, hears bool
+	told                  uint64
+	did, said             uint32
+	group                 uint32
+	moved                 atomic.Bool
 
 	asked     atomic.Pointer[wire.Search] // the search asked for last, nil once answered or ended
 	searching bool                        // a goroutine looks for it; under mu
@@ -342,11 +360,22 @@ func (c *conn) drop(v *view) {
 }
 
 // close ends the connection and its search, and takes it off every session it was
-// attached to
+// attached to. The group it showed is the last one shown.
 func (c *conn) close() {
 	c.nc.Close()
 	c.asked.Store(nil)
 	close(c.done)
+	c.s.mu.Lock()
+	if c.s.tree.group(c.group) >= 0 {
+		c.s.tree.Last = c.group
+	}
+	c.s.tree.tab(func(tb *tab) bool {
+		if tb.typist == c {
+			tb.typist = nil
+		}
+		return false
+	})
+	c.s.mu.Unlock()
 	c.mu.Lock()
 	views := c.views
 	c.views = nil
@@ -470,11 +499,23 @@ func (c *conn) handle(kind wire.Type, payload []byte) bool {
 			c.drop(v)
 		}
 	case *wire.Kill:
-		if ss := c.s.session(m.Session); ss != nil {
-			ss.kill()
-		} else {
-			c.refuse("no session %s to kill", m.Session)
-		}
+		c.alter(m.N, func(t *tree) (ends []uint32, used []*tab, err error) {
+			if c.s.sessions[m.Session] == nil {
+				return nil, nil, fmt.Errorf("no session %d to kill", m.Session)
+			}
+			return []uint32{m.Session}, []*tab{t.close(m.Session)}, nil
+		})
+	case *wire.Watch:
+		c.s.mu.Lock()
+		c.watches, c.whole, c.told = true, true, 0
+		c.owed(c.did)
+		c.s.mu.Unlock()
+	case *wire.Change:
+		c.alter(m.N, func(t *tree) (ends []uint32, used []*tab, err error) {
+			was := t.of(m)
+			ends, err = t.change(m)
+			return ends, []*tab{was, t.of(m)}, err
+		})
 	case *wire.Resize:
 		if ss, v := c.view(m.Session); ss != nil {
 			ss.resize(v, m.Cols, m.Rows)
@@ -525,38 +566,160 @@ func (c *conn) handle(kind wire.Type, payload []byte) bool {
 }
 
 // attach joins the connection to a session, a new one for session 0, and owes
-// the client every row; an Attached goes first
+// the client every row; an Attached goes first, and ahead of the tree that has it
 func (c *conn) attach(a *wire.Attach) {
-	ss, made := c.s.session(a.Session), false
-	if a.Session == 0 {
-		var err error
-		if ss, err = c.s.open(a); err != nil {
-			c.send(&wire.Error{Text: err.Error()})
-			return
+	c.hear(true)
+	ss, made, err := c.s.session(a.Session), a.Session == 0, error(nil)
+	if made {
+		ss, err = c.s.open(a)
+	} else if ss == nil {
+		err = gone("session", a.Session)
+	}
+	var v *view
+	var cols, rows int
+	if err == nil {
+		if v, cols, rows = ss.join(c, a, made); v == nil { // its program ended meanwhile
+			err = gone("session", ss.id)
 		}
-		made = true
 	}
-	if ss == nil {
-		c.refuse("no session %s", a.Session)
-		return
-	}
-	id := ss.id
-	v, cols, rows := ss.join(c, a.Cols, a.Rows, made)
-	if v == nil { // its program ended meanwhile
-		c.refuse("no session %s", id)
+	if err != nil {
+		c.send(&wire.Error{Text: err.Error(), N: a.N})
+		c.hear(false)
 		return
 	}
 	// The view is the session's, marked and counted, before the client hears of
-	// it, and its writer's after: its every row then follows the Attached
-	c.send(&wire.Attached{Session: id, Cols: cols, Rows: rows})
+	// it, and its writer's after: its every row then follows the Attached, and the tree
+	c.send(&wire.Attached{Session: ss.id, Cols: cols, Rows: rows})
+	c.hear(false)
 	c.mu.Lock()
-	old := c.views[id]
-	c.views[id] = v
+	old := c.views[ss.id]
+	c.views[ss.id] = v
 	c.mu.Unlock()
 	if old != nil {
 		c.drop(old)
 	}
-	c.wake()
+	if c.wake(); made { // which changes the tab it is in, as typing there does
+		c.types(ss.id)
+	}
+}
+
+// hear has the client told of the tree no more until an answer went, or again
+func (c *conn) hear(first bool) {
+	c.s.mu.Lock()
+	defer c.s.mu.Unlock()
+	if c.hears = first; !first {
+		c.owed(0)
+	}
+}
+
+// alter has do change the tree for the client, n being its number for that: the sessions that
+// ends are hung up, the tabs used take the client's sizes, as where it typed there, and whoever
+// reads the tree is told. Where do refuses, the client is.
+func (c *conn) alter(n uint32, do func(t *tree) (ends []uint32, used []*tab, err error)) {
+	s := c.s
+	s.sizing.Lock()
+	s.mu.Lock()
+	ends, used, err := do(&s.tree)
+	if err != nil {
+		s.mu.Unlock()
+		s.sizing.Unlock()
+		c.send(&wire.Error{Text: err.Error(), N: n}) // which waits where the client reads nothing
+		return
+	}
+	defer s.sizing.Unlock()
+	var ended []*session
+	for _, id := range ends {
+		ended = append(ended, s.sessions[id])
+		delete(s.sessions, id)
+	}
+	var ids []uint32
+	for _, tb := range slices.Compact(used) {
+		if g, _ := s.tree.tab(func(of *tab) bool { return of == tb }); g != nil {
+			tb.typist, ids = c, append(ids, tb.panes()...)
+		}
+	}
+	c.owed(n)
+	s.changed()
+	s.mu.Unlock()
+	for _, ss := range ended {
+		ss.prog.Close() // its clients are told once the program ends
+	}
+	c.fit(ids)
+}
+
+// types makes the client the one that typed last in session id's tab, whose sizes the
+// sessions there take
+func (c *conn) types(id uint32) {
+	s, ids := c.s, []uint32{id}
+	s.sizing.Lock()
+	defer s.sizing.Unlock()
+	s.mu.Lock()
+	if _, tb := s.tree.pane(id); tb != nil { // one killed is in none
+		tb.typist, ids = c, tb.panes()
+	}
+	s.mu.Unlock()
+	c.fit(ids)
+}
+
+// fit gives those sessions the client's sizes that it is attached to; under sizing
+func (c *conn) fit(ids []uint32) {
+	for _, id := range ids {
+		if ss, v := c.view(id); ss != nil {
+			ss.mu.Lock()
+			ss.typist.Store(v)
+			ss.fit(v)
+			ss.mu.Unlock()
+		}
+	}
+}
+
+// changed has the writers of all that read the tree see what they are owed; under mu
+func (s *server) changed() {
+	for c := range s.conns {
+		if c.watches {
+			c.moved.Store(true)
+			c.wake()
+		}
+	}
+}
+
+// owed has the client told, where it reads the tree, that what it numbered n is done, 0 being
+// no number; under the server's mu
+func (c *conn) owed(n uint32) {
+	if n != 0 {
+		c.did = n
+	}
+	if c.watches {
+		c.moved.Store(true)
+		c.wake()
+	}
+}
+
+// tree appends to dst what the client is owed of the tree: what changed since it was told
+// last, whole where it asked for that, and the last of its numbers done. It is not told where
+// it is to hear of an Attached first, whose going wakes its writer.
+func (c *conn) tree(dst []byte) (_ []byte, told bool) {
+	s := c.s
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !c.watches || c.hears {
+		return dst, !c.watches
+	}
+	m := s.tree.since(c.told)
+	for _, all := range [...]map[uint32]*session{s.sessions, s.past} {
+		for _, ss := range all {
+			if ss.rev > c.told {
+				m.Panes = append(m.Panes, ss.pane)
+			}
+		}
+	}
+	slices.SortFunc(m.Panes, func(a, b wire.Pane) int { return cmp.Compare(a.ID, b.ID) })
+	due := c.whole || c.did != c.said || s.tree.Order > c.told || len(m.Groups)+len(m.Tabs)+len(m.Panes) > 0
+	c.whole, c.told, c.said, m.N = false, s.tree.Rev, c.did, c.did
+	if due {
+		dst = wire.Append(dst, m)
+	}
+	return dst, true
 }
 
 // list is every session, by number
@@ -596,8 +759,14 @@ func (c *conn) write() {
 		c.wmu.Lock()
 		err := c.put(nil) // what a hold kept
 		c.wmu.Unlock()
+		if err == nil && c.moved.Swap(false) {
+			c.out, _ = c.tree(c.out[:0])
+			c.wmu.Lock()
+			err = c.put(c.out)
+			c.wmu.Unlock()
+		}
 		for i := 0; i < len(ids) && err == nil; i++ {
-			if c.owed(ids[i]); len(c.out) > 0 {
+			if c.due(ids[i]); len(c.out) > 0 {
 				c.wmu.Lock()
 				err = c.put(c.out)
 				c.wmu.Unlock()
@@ -609,27 +778,31 @@ func (c *conn) write() {
 	}
 }
 
-// owed makes c.out what session id owes the client now, and with its end takes the
-// client off it
-func (c *conn) owed(id uint32) {
+// due makes c.out what session id owes the client now, and with its end takes the client
+// off it. The end goes behind the tree that has its pane no more, and waits where that does.
+func (c *conn) due(id uint32) {
 	ss, v := c.view(id)
-	gone := true
-	switch c.out = c.out[:0]; {
-	case v == nil:
+	if c.out = c.out[:0]; v == nil {
 		return
-	case ss == nil:
-		c.out = wire.Append(c.out, &v.exited)
-	default:
+	}
+	if ss != nil {
 		if v.first != nil {
 			c.out, v.first = v.first, nil
 		}
-		c.out, gone = ss.owed(v, c.out)
-	}
-	if gone {
-		c.mu.Lock()
-		if c.views[id] == v {
-			delete(c.views, id)
+		done := false
+		if c.out, done = ss.owed(v, c.out); !done {
+			return
 		}
-		c.mu.Unlock()
+		ss.over(v)
+	}
+	tree, told := c.tree(nil)
+	if !told {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.out = wire.Append(append(tree, c.out...), &v.exited)
+	if c.views[id] == v {
+		delete(c.views, id)
 	}
 }
