@@ -90,6 +90,10 @@ A client draws in one of two places and is the same program in both:
 - Nested, the size of the text and full screen are the terminal's own, and the
   commands for them do nothing. On X11 the window manager is asked for full screen,
   and one that has none leaves the window as it is.
+- On X11 the window's class is `alterm`, both parts of its `WM_CLASS`, whatever name its
+  binary has. A window manager's rules match it, and a desktop finds the window's entry by
+  it: the file `alterm.desktop`, or one of another name that says `StartupWMClass=alterm`.
+  The entry's `Exec` is `alterm -window`.
 - A cursor a program asks to blink is the terminal's to blink nested; in the
   window it blinks for 15 s after it last moved, then rests shown.
 - The window draws every style in Hack, blinking text steady, and signs and letters that

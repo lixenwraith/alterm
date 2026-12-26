@@ -73,10 +73,10 @@ func tools(t *testing.T, names ...string) {
 	}
 }
 
-// managed has openbox manage the window open on the test's X server, whose id it returns: as
-// it starts it takes a window that is there, and may miss one that opens. Its test has asked
+// manager has openbox manage the windows of the test's X server: as it starts it takes one that
+// is there, and may miss one that opens, so it has started once this returns. Its test has asked
 // for openbox, and for xprop to ask it by.
-func managed(t *testing.T) string {
+func manager(t *testing.T) {
 	t.Helper()
 	manager := exec.Command("openbox", "--sm-disable")
 	if err := manager.Start(); err != nil {
@@ -86,6 +86,12 @@ func managed(t *testing.T) string {
 		manager.Process.Kill()
 		manager.Wait()
 	})
+	says(t, "(WINDOW)", "xprop", "-root", "_NET_CLIENT_LIST")
+}
+
+// managed is the id of the one window that openbox manages
+func managed(t *testing.T) string {
+	t.Helper()
 	return "0x" + strings.TrimSpace(says(t, "# 0x", "xprop", "-root", "_NET_CLIENT_LIST"))
 }
 
@@ -391,6 +397,36 @@ func TestAWindowHasNoGuard(t *testing.T) {
 	}
 }
 
+// Alterm run from a file of another name opens a window of its own class all the same, by which
+// a desktop finds its entry and a window manager its rules
+func TestTheWindowsClassIsAltermWhateverTheFileIsNamed(t *testing.T) {
+	tools(t, "openbox", "xprop")
+	xvfb(t)
+	manager(t)
+	cfg := own(t, "exec cat\n", "")
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	binary, err := os.ReadFile(self)
+	if err != nil {
+		t.Fatal(err)
+	}
+	another := filepath.Join(t.TempDir(), "another")
+	if err := os.WriteFile(another, binary, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(another, "-window", "-config", cfg.File)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer cmd.Wait()
+	defer cmd.Process.Signal(syscall.SIGTERM)
+	if class := says(t, "= ", "xprop", "-id", managed(t), "WM_CLASS"); class != "\"alterm\", \"alterm\"\n" {
+		t.Errorf("the window's class is %s", class)
+	}
+}
+
 // Under a window manager each zoom step gives the grid its cell leaves of the window, of
 // which a program inside is told once, and full screen the screen's, the window saying so
 // until it is back. The X server going away ends the client alone: its session is the
@@ -402,6 +438,7 @@ func TestTheWindowZoomsFillsTheScreenAndLeavesItsSessions(t *testing.T) {
 	cfg := own(t, "echo the session goes on\ntrap 'stty size >>\""+told+"\"' WINCH\nstty size >>\""+told+"\"\nwhile :; do sleep 9 & wait; kill $!; done\n",
 		"[chords]\nfullscreen = \"f11\"\n")
 	term, ended := windowOf(t, cfg)
+	manager(t)
 	managed(t)
 	var want []string
 	sized := func(what string, cols, rows int) {
@@ -496,6 +533,7 @@ func TestAnEdgeDraggedAfterAZoomStopsAtWholeCells(t *testing.T) {
 	tools(t, "xdotool", "xwininfo", "openbox", "xprop")
 	xvfb(t)
 	term, _ := windowOf(t, own(t, "exec sleep 60\n", ""))
+	manager(t)
 	id := managed(t)
 	place := func(name string) (n int) {
 		fmt.Sscan(says(t, name+":", "xwininfo", "-id", id), &n)

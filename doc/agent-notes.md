@@ -190,14 +190,14 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   under callgrind settle what timings on a cloud VM leave open, a run's total over
   its frames.
 - openbox may miss a window that opens as it starts, and takes one that is there: open the
-  window, then start it, then wait for `_NET_CLIENT_LIST`.
+  window first, or once the root has a `_NET_CLIENT_LIST`, the last openbox sets as it starts.
 - A window test may end, or skip, in any order: an X server lost as a window closes ends no
   process, but with a libX11 before 1.7, whose last words are `X connection to :1 broken`. A
   close meets that loss within half a millisecond of the server's SIGTERM, and hardly after.
 - The window is dragged by its edge under Xvfb with openbox: press three pixels
-  under the client area and move in small steps. It has no class to search for:
-  the root's `_NET_CLIENT_LIST` names it, and `compare -metric AE` counts the
-  pixels two `import` pictures differ by.
+  under the client area and move in small steps. `xdotool search --class alterm`
+  finds it, as the root's `_NET_CLIENT_LIST` names it, and `compare -metric AE`
+  counts the pixels two `import` pictures differ by.
 - Under Xvfb a test drives a client by `PostEvent` on the window's terminal,
   and a second `window.Window` pastes what it copied back through the server.
 - A client slower than a drag is sent a shorter screen and its undoing in one update,

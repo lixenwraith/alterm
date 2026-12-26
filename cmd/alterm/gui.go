@@ -28,7 +28,7 @@ func init() {
 		hack := atlas.HackFamily()
 		faces, lacks := fallback(cfg.FallbackFonts)
 		hack.Fallback = faces
-		win, err := window.Open(window.Config{Title: "alterm", Font: hack, Cols: 80, Rows: 24,
+		win, err := window.Open(window.Config{Title: "alterm", Class: "alterm", Font: hack, Cols: 80, Rows: 24,
 			Cell: float64(cfg.TextSize), NoPasteChords: true, NoFullscreenChords: true})
 		if err != nil {
 			return nil, err
