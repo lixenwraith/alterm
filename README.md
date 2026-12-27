@@ -311,6 +311,7 @@ and by its line. Every key, at its default:
 ```toml
 frontend = "auto"    # auto, window or nested
 maximized = false    # whether the window opens filling its screen
+vsync = true         # whether the window's frames wait for the screen's refresh
 text_size = 24       # the pixels a line is tall as the window opens, from 12 to 96
 fallback_fonts = []  # font files for what Hack and DejaVu lack, in the window
 pointer = "terminal" # nested, the pointer's taker: the terminal, or alterm
@@ -470,6 +471,11 @@ the list, takes a search's text and copies; `next = "c"` beside `new = "c"` is r
 key that counts in two places at once goes to the first of these: the prefix, the mode's
 own, `[bindings]` where no prefix is set, `[chords]`.
 
+With `vsync = false` what a key changed is on the screen up to a whole refresh sooner, 17 ms at
+60 Hz. A frame may then be shown torn where no compositor runs, and output without end costs
+more CPU, as up to 250 frames a second are drawn whatever the screen shows. It counts on X11
+where a GPU draws the window: elsewhere no frame waits, and a GPU's driver may not heed it.
+
 `fallback_fonts` names each file by its whole path, on Windows with `/` or `\\`: a TrueType
 or an OpenType font, `.ttf` or `.otf`, or a collection of them. A character that Hack and
 DejaVu lack is drawn by the first that has it, in the one style of its file. For a Nerd
@@ -585,9 +591,9 @@ So `x` after the prefix has cmatrix over the screen until any key is pressed.
 `reload = "r"` in `[bindings]` has `r` after the prefix read the file again, and the client be as
 that has it by now: that client alone, and at once, but for these:
 
-- `frontend`, `maximized` and `fallback_fonts` wait for alterm's next start, and `shell` and
-  `history` for the server's, which `alterm replace` is too. The strip names those the file has
-  otherwise than what runs.
+- `frontend`, `maximized`, `vsync` and `fallback_fonts` wait for alterm's next start, and
+  `shell` and `history` for the server's, which `alterm replace` is too. The strip names those
+  the file has otherwise than what runs.
 - The window's pixels past its last whole cell keep their color until alterm's next start,
   where the rest of it takes a new `background` at once.
 - A `text_size` that is another is the text's at once; while it is the same a zoom stays.
