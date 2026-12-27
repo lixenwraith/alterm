@@ -248,7 +248,8 @@ func (v *VT) saveHead(c *codec, l *loading) {
 	if !c.load {
 		return
 	}
-	v.stride, v.alt, l.shown = v.cols, int(v.modes&core.ModeAltScreen/core.ModeAltScreen), v.rows
+	v.setStride(v.cols)
+	v.alt, l.shown = int(v.modes&core.ModeAltScreen/core.ModeAltScreen), v.rows
 	if alternate {
 		l.shown *= 2
 	}
@@ -388,6 +389,7 @@ func (v *VT) saveRow(c *codec, i int) {
 		return
 	}
 	r, at := v.screens[s][i], len(c.b)
+	v.cellsOf(r) // whose runs are cut one way, however its text came
 	if c.b = v.pack(c.b, r, v.cols); v.slots[r].changed {
 		c.b[at] |= markChanged
 	}

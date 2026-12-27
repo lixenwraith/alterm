@@ -260,8 +260,10 @@ func (v *VT) utf8(p []byte) int {
 				k = 0
 			}
 		case 2:
-			text(v, v.buf[:k])
-			k = 0
+			if k > 0 {
+				text(v, v.buf[:k])
+				k = 0
+			}
 			v.wide(r)
 		default:
 			text(v, v.buf[:k])

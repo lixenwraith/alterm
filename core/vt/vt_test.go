@@ -25,7 +25,7 @@ func FuzzAnyBytesLeaveASoundScreen(f *testing.F) { coretest.FuzzCheck(f, coretes
 // Every field of a core is saved but those made anew of others: each is set by the
 // programs here, and is the same in the cores made of the ones saved
 func TestEveryFieldOfACoreIsSaved(t *testing.T) {
-	anew := map[string]string{"cells": "the pool, whose rows Check compares", "slots": "", "stride": "", "free": "",
+	anew := map[string]string{"cells": "the pool, whose rows Check compares", "slots": "", "stride": "", "textRoom": "", "free": "",
 		"screens": "", "scr": "", "hist": "", "extras": "", "spares": "", "spare": "of the screen's size", "packed": "a row's storage",
 		"blanks": "", "joined": "a rune's storage", "buf": "", "parser": "what the half of a sequence fed last leaves", "loading": "nil but in a load"}
 	set := map[string]bool{}
@@ -212,6 +212,38 @@ func TestAReflowHoldsAHistoryOnce(t *testing.T) {
 	}
 	if v.Resize(30, 24); len(v.hist.spares) > spareMost { // most lines are more rows than there is room for
 		t.Errorf("a reflow leaves %d blocks that hold nothing", len(v.hist.spares))
+	}
+}
+
+// What a line of history takes is what doc/core.md says of its kind: its bytes and the two that
+// say where it starts
+func TestALineOfHistoryTakesWhatItHolds(t *testing.T) {
+	for _, c := range []struct {
+		name, line string
+		bytes      int
+	}{
+		{"blank", "", 5},
+		{"six runes", "abcdef", 16 + 6},
+		{"text and a tab", "ab\tcd", 16 + 10},
+		{"three styles", "ab\x1b[31mcd\x1b[1mef\x1b[m", 5 + 3*11 + 6},
+		{"erased in a color", "ab\x1b[41m\x1b[K\x1b[m", 5 + 2*11 + 240},
+		{"runes of a byte past ASCII", "caf\u00e9 cr\u00e8me", 16 + 10},
+		{"past a byte", "привет", 16 + 4*6},
+		{"wide runes", "漢字", 16 + 8*2},
+		{"a mark and little text", "e\u0301 is a letter", 16 + 4*13},
+		{"a mark and a run of text", "e\u0301" + strings.Repeat("x", 100), 16 + 4 + 11 + 100},
+		{"a link", "ab\x1b]8;;u\acd\x1b]8;;\aef", 16 + 6 + 3*10},
+	} {
+		v := New(240, 2, 10)
+		v.Feed([]byte(c.line + "\r\n\r\n"))
+		text := len(v.hist.row(0)) + 2
+		w := New(240, 2, 10) // and a row packed from its cells
+		w.Feed([]byte(c.line))
+		w.cellsOf(w.scr[0])
+		w.Feed([]byte("\r\n\r\n"))
+		if cells := len(w.hist.row(0)) + 2; text != c.bytes || cells != c.bytes {
+			t.Errorf("a line of %s takes %d bytes, %d from its cells; want %d", c.name, text, cells, c.bytes)
+		}
 	}
 }
 

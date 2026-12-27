@@ -411,6 +411,14 @@ side margins, rectangles and protection passed 260, both under one harness;
 - Every row of either screen is a row of one pool, a screen the list of its rows'
   numbers: a scroll moves numbers. The pool holds those rows alone, and one that a
   reflow writes, as wide as the widest screen yet, 12 bytes a cell.
+- A row begins as text: the packed row that history would keep of it, in the place
+  of its cells, which each write adds to while it goes on where the last ended, a
+  mark that joins the last cell among them, and erases of what is past it leave.
+  It is made cells by the first write elsewhere, or as it is read a second time:
+  most rows of a program's output are read once, by the update that has them, or
+  never. So a line of text is written as bytes, once, and copied as it scrolls
+  off; a row of cells is packed then, up to the last that holds anything. Links
+  and an underline's color lie in the plane meanwhile, for either.
 - A line that scrolls off leaves the pool: history keeps it packed, as [a saved
   core](#a-saved-core) has a row, so it takes what it holds. The lines lie one
   behind another in blocks of 64 KiB, the first of a history of 4, and from a

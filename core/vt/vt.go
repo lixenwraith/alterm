@@ -18,20 +18,21 @@ type VT struct {
 	cols, rows int
 
 	// Both screens' rows lie in one pool: row r is the stride cells from r*stride,
-	// and slot r what is known of it beside them. A screen is the list of its rows'
-	// numbers top to bottom, so a scroll moves numbers and no cells.
-	cells   []core.Cell
-	slots   []slot
-	stride  int
-	free    []int32
-	screens [2][]int32 // main, then the alternate from when it shows until it is erased
-	scr     []int32    // the one shown
-	alt     int
-	spare   []int32     // the rows a scroll takes out, while it moves the rest
-	blanks  []core.Cell // a row of cells erased as the pen erases them
-	hist    history
-	limit   int    // the lines it holds at most
-	packed  []byte // a row on its way there
+	// or its text in their place, and slot r what is known of it. A screen is the
+	// list of its rows' numbers top to bottom, so a scroll moves numbers alone.
+	cells    []core.Cell
+	slots    []slot
+	stride   int
+	textRoom int // the bytes a row's text may take
+	free     []int32
+	screens  [2][]int32 // main, then the alternate from when it shows until it is erased
+	scr      []int32    // the one shown
+	alt      int
+	spare    []int32     // the rows a scroll takes out, while it moves the rest
+	blanks   []core.Cell // a row of cells erased as the pen erases them
+	hist     history
+	limit    int    // the lines it holds at most
+	packed   []byte // a row on its way there
 
 	// What a taller main screen takes back from history, by line number: nothing from
 	// before cleared, its top row as it was last erased whole; and nothing from before
@@ -92,13 +93,6 @@ type VT struct {
 
 	parser
 	loading *loading // while Load is given its parts
-}
-
-// slot is what the pool has of a row beside its cells
-type slot struct {
-	n                      int32 // the cells that may hold anything: those past them are empty
-	plane                  int32 // its row of extras plus one, 0 for none
-	wraps, padded, changed bool  // padded where it wrapped at a wide rune that did not fit
 }
 
 // cursor is where the next rune goes and how it is drawn: all DECSC keeps
@@ -242,8 +236,7 @@ func (v *VT) recall(scr []int32, cur *cursor, rows int) []int32 {
 // blankRow is a row of the pool erased empty, no wrap
 func (v *VT) blankRow() int32 {
 	r := v.take()
-	clearCells(v.cells[int(r)*v.stride:][:v.stride])
-	v.slots[r] = slot{}
+	v.slots[r] = blankText
 	return r
 }
 
@@ -253,7 +246,7 @@ func (v *VT) cut(scr []int32, old, cols int) {
 		return
 	}
 	for _, r := range scr {
-		row := v.cells[int(r)*v.stride:][:v.stride]
+		row := v.cellsOf(r)
 		clearCells(row[cols:old])
 		mend(row[:cols], cols, empty)
 		if v.planed(r) {
@@ -509,7 +502,7 @@ func (f *flow) put(cells []core.Cell, ext []core.Extra, x int) {
 func (f *flow) end(wrap bool) {
 	if v := f.v; f.r >= 0 {
 		s := &v.slots[f.r]
-		s.n, s.wraps, s.padded = int32(f.col), wrap, f.padding
+		s.n, s.pairs, s.wraps, s.padded = int32(f.col), true, wrap, f.padding
 		if f.k < f.top {
 			v.packed = v.pack(v.packed[:0], f.r, f.cols)
 			f.hist.add(v.packed)
@@ -538,7 +531,12 @@ func (v *VT) relayout(stride int) {
 		}
 		v.extras = extras
 	}
-	v.cells, v.stride = cells, stride
+	v.cells = cells
+	v.setStride(stride)
+}
+
+func (v *VT) setStride(stride int) {
+	v.stride, v.textRoom = stride, min(int(unsafe.Sizeof(core.Cell{}))*stride, textMost)
 }
 
 // setTabs puts a stop at every eighth column, and none elsewhere
@@ -573,7 +571,9 @@ func (v *VT) Rows(dst []core.Cell, y, n int) {
 		row, out := y+i, dst[i*v.cols:(i+1)*v.cols]
 		switch {
 		case uint(row) < uint(v.rows):
-			copy(out, v.read(row))
+			if r := v.scr[row]; v.slots[r].text == 0 || !v.readText(out, r) {
+				copy(out, v.cells[int(r)*v.stride:])
+			}
 		case row < 0 && row >= -v.hist.n:
 			unpack(out, v.hist.row(v.hist.n+row))
 		default:

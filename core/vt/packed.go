@@ -65,11 +65,12 @@ func packedCells(p []byte) int { return int(binary.LittleEndian.Uint16(p[1:])) }
 // pack appends row r of the pool, cols wide
 func (v *VT) pack(b []byte, r int32, cols int) []byte {
 	s, at := &v.slots[r], len(b)
-	b, n := packCells(append(b, 0, 0, 0), v.cells[int(r)*v.stride:][:min(s.n, cellMost)])
-	if binary.LittleEndian.PutUint16(b[at+1:], uint16(n)); s.wraps {
-		if b[at] = markWraps; s.padded {
-			b[at] |= markPadded
-		}
+	if s.text != 0 {
+		b = append(b, s.packed(v.room(r))...)
+	} else {
+		n := 0
+		b, n = packCells(append(b, s.marks(), 0, 0), v.cells[int(r)*v.stride:][:min(s.n, cellMost)])
+		binary.LittleEndian.PutUint16(b[at+1:], uint16(n))
 	}
 	if s.plane != 0 {
 		b[at] |= markPlaned

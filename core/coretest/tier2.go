@@ -273,6 +273,9 @@ var tier2Cases = []kase{
 		in:     "\x1b]8;;u\a漢字\x1b]8;;\a\x1b[1;2Ha\x1b[1;3Hb",
 		screen: []string{" ab"}, cursor: [2]int{3, 0}, check: linked(0, "...."),
 		apart: "tmux leaves a wide rune under ASCII written over its spacer"},
+	{name: "a cell the emoji selector widens holds its extra in both columns", tier: Tier2, in: "\x1b]8;;u\a\u2764\ufe0f\x1b]8;;\ax",
+		screen: []string{"\u2764\ufe0fx"}, cursor: [2]int{3, 0}, check: linked(0, "aa........", "u"),
+		apart: "tmux's capture shows the second column of a cell the selector widened as a space"},
 	{name: "a row a scroll brings in holds no extra, though it held a link in history", tier: Tier2,
 		in: "\x1b]8;;u\aab\x1b]8;;\a" + strings.Repeat("\r\n", 13), cursor: [2]int{0, 3}, check: func(t *testing.T, k core.Core) {
 			if p := k.Planes(nil, -8, 12); p[0] != 0 {
