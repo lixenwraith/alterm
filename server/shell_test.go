@@ -123,7 +123,7 @@ func TestAShellsLinesTellOfItsCommands(t *testing.T) {
 				least     time.Duration
 			}{
 				{"echo hello", "hello", 0, 0}, {"sh -c 'exit 3'", "", 3, 0}, {"sleep .3", "", 0, 300 * time.Millisecond}, {"", "", 0, 0},
-				{"echo one | sh -c 'cat; exit 4'", "one", 4, 0}, {"sh -c 'sleep 9'", "^C", 128 + 2, 200 * time.Millisecond}, {"echo " + long, strings.TrimSpace(long), 0, 0},
+				{"echo one | sh -c 'cat; exit 4'", "one", 4, 0}, {"sh -c 'sleep 9'", "^C", 128 + 2, 100 * time.Millisecond}, {"echo " + long, strings.TrimSpace(long), 0, 0},
 				{"printf unended", "unended", 0, 0},
 			} {
 				at := find(core.MarkLine, true, 1<<20, 0)
@@ -141,7 +141,7 @@ func TestAShellsLinesTellOfItsCommands(t *testing.T) {
 				n++
 				if c.out == "^C" {
 					prompt(core.MarkOutput, n)
-					time.Sleep(c.least)
+					time.Sleep(2 * c.least) // a shell may time it from later on
 					a.send(&wire.Input{Session: id, Event: terminal.Event{Type: terminal.EventKey, Key: terminal.KeyRune, Rune: 'c', Modifiers: terminal.ModCtrl}})
 				}
 				prompt(core.MarkLine, n)
