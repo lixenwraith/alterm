@@ -10,12 +10,14 @@ import (
 	"github.com/lixenwraith/terminal"
 )
 
-// typing is a text as it is typed on the strip: what it is, and what takes it once it is typed;
-// and of a search's the session it is of, back or forth, whether the search entered the mode, which
-// leaving the text then leaves, and the rows the strip came over then, above the view and under it
+// typing is a text as it is typed on the strip: what it is, what takes it once it is typed, and what
+// it finds so far, shown beside it. Of a search's it is the session it is of, back or forth, whether the
+// search entered the mode, which leaving the text then leaves, and the rows the strip came over then,
+// above the view and under it.
 type typing struct {
 	asks, text   string
 	take         func(c *client, text string)
+	fits         func(c *client, text string) string // nil for nothing
 	of           *session
 	back         bool
 	entered      bool

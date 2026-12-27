@@ -148,7 +148,7 @@ func (c *client) treed(m wire.Message) error {
 		c.relist()
 	}
 	c.heed()
-	c.owed = c.retab() || c.owed
+	c.owed = c.retab() || c.owed || c.typing != nil // for what fits it
 	c.catchUp()
 	return nil
 }
@@ -334,7 +334,7 @@ func (c *client) arrange() {
 	if was != nil && was != focus && c.focused && was.attached && c.paneOf(was.id) != nil { // as a terminal tells its program
 		c.put(&wire.Input{Session: was.id, Event: terminal.Event{Type: terminal.EventFocus}})
 	}
-	c.panes, c.focus = panes, focus
+	c.panes, c.focus, c.edges, c.frame.Borders = panes, focus, l.edges, l.borders
 	c.sessions = slices.DeleteFunc(c.sessions, func(s *session) bool { return !s.shown && !c.hidden(s) })
 	for _, s := range panes {
 		c.meet(s)
@@ -347,7 +347,7 @@ func (c *client) arrange() {
 		}
 	}
 	if !same || was != focus {
-		c.frame.Panes, c.frame.Borders, c.renames, c.owed = make([]*view.Pane, 0, len(panes)), l.borders, true, true
+		c.frame.Panes, c.renames, c.owed = make([]*view.Pane, 0, len(panes)), true, true
 		for i, s := range panes {
 			if c.frame.Panes = append(c.frame.Panes, &s.pane); s == focus {
 				c.frame.Focus = i
@@ -381,6 +381,11 @@ func (c *client) meet(s *session) {
 // of that: a view of its own, scrolled back, in the mode that selects or with cells selected, or
 // one whose program ended, for what is yet to come of it
 func (c *client) hidden(s *session) (kept bool) {
+	if c.held == s { // and what a button does there ends
+		if c.grab, c.held = grabLost, nil; s.sel != nil && s.sel.drag {
+			c.made(s)
+		}
+	}
 	if c.unsearch(s); c.paneOf(s.id) == nil {
 		if c.typing != nil && c.typing.of == s {
 			c.typing = nil
@@ -547,6 +552,51 @@ func (c *client) newGroup(*session) {
 			c.start(nil, wire.Place{Name: name}, "", (*client).showStarted)
 		}
 	})
+}
+
+// findGroup types a part of a group's name, the first that has it shown beside, and shows that group
+func (c *client) findGroup(*session) {
+	c.asksFor("find group", func(c *client, text string) {
+		if g := c.fitting(text); g != nil {
+			c.showGroup(g.ID)
+		} else if text != "" {
+			c.message = "no group " + text
+		}
+	})
+	c.typing.fits = func(c *client, text string) string {
+		if g := c.fitting(text); g != nil {
+			return g.Name
+		}
+		return ""
+	}
+}
+
+// fitting is the group that has a text in its name, nil where none or there is no text: one that is
+// named so, else one whose name begins with it, else any, and of several the next after the one shown,
+// round to that. A text with no capital is had in either case.
+func (c *client) fitting(text string) (g *wire.Group) {
+	n, fits := len(c.tree.Groups), 0
+	at, lower := slices.Index(c.tree.Order, c.group)+1, text == strings.ToLower(text)
+	for i := range n {
+		of := &c.tree.Groups[(at+i)%n]
+		name, how := of.Name, 0
+		if lower {
+			name = strings.ToLower(name)
+		}
+		switch {
+		case text == "":
+		case name == text:
+			how = 3
+		case strings.HasPrefix(name, text):
+			how = 2
+		case strings.Contains(name, text):
+			how = 1
+		}
+		if how > fits {
+			g, fits = of, how
+		}
+	}
+	return g
 }
 
 // showStarted has the group shown be that of the session id, just started

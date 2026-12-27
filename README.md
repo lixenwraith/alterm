@@ -236,14 +236,14 @@ smaller stretched, its edges gray. On a scaled Windows display the steps are its
 pixels and go on by 24, to 144 at 150 %: a line that opens there at 36 steps to 48 or 24.
 A zoom lasts as long as its window.
 
-In the window the pointer is that of the pane with the focus: over another it does nothing yet.
-Where the program there does not take it, or with Shift
-held where it does (`pointer_modifier`): the wheel scrolls history, or with Ctrl
-held (`zoom_modifier`) steps the text's size; a drag selects by the cell, a double
-press by the word and a triple by the line, scrolling on held at the top or below
-the screen; a selection is the primary selection as it is made; the middle button
-pastes the primary selection; and a click with Ctrl held (`links.modifier`) opens
-the link shown.
+In the window the pointer is that of the pane under it, and what a button held does that of the pane
+its press was on, wherever it goes. A press on a pane without the focus gives it that, and is not its
+program's. A drag of the line between two panes moves that, and a press on a tab shows the tab. Where
+the pane's program does not take the pointer, or with Shift held where it does
+(`pointer_modifier`): the wheel scrolls history, or with Ctrl held (`zoom_modifier`) steps the text's
+size; a drag selects by the cell, a double press by the word and a triple by the line, scrolling on
+held at the top or below the pane; a selection is the primary selection as it is made; the middle
+button pastes the primary selection; and a click with Ctrl held (`links.modifier`) opens the link shown.
 
 The link under the pointer, one a program prints as such (OSC 8), is shown until a key
 or until the pointer leaves the window: its cells underlined, or not where its program
@@ -272,6 +272,9 @@ own way. The strip says why one does not open.
 - `group_new` a new group, by the name typed, or the one there is of that name; `group_name` another name
   for it; `group_next`, `group_prev` and `group_last` the group after it, before it, and the one shown
   before it; `group_end` every session of the group ended
+- `group_find` the group that has a text in its name, which the strip shows beside that as it is typed: one
+  named so, else one whose name begins so, else any, and of several the next after the one shown; in either
+  case but where the text has a capital
 
 A text is typed on the strip: `enter` takes it, `escape` leaves it and `backspace` erases. `tab_close` and
 `group_end` ask there first, and are done where that is `y`. A key typed behind any of these waits until
@@ -295,6 +298,7 @@ group_name = "$"
 group_new = "C"
 group_end = "X"
 group_last = "S"
+group_find = "g"
 
 [chords]
 prev = "alt_left"
@@ -434,6 +438,7 @@ group_end = ""
 group_next = ""
 group_prev = ""
 group_last = ""
+group_find = ""
 detach = "d"
 kill = "&"
 list = "s"

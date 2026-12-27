@@ -7,6 +7,7 @@ import (
 
 	"github.com/lixenwraith/alterm/core"
 	"github.com/lixenwraith/alterm/wire"
+	"github.com/lixenwraith/terminal"
 )
 
 // hub is a server for the clients that a test drives itself: its tree, changed as server/tree.go
@@ -18,6 +19,7 @@ type hub struct {
 	attached map[uint32]size
 	told     map[uint32][]size             // each size it was told of a session, an Attach's first
 	typed    []string                      // each key, by the session it was for
+	pointed  []string                      // and each act of the pointer
 	begun    [][]string                    // the programs of the sessions started
 	program  map[uint32]string             // what the tree tells of each
 	marks    map[uint32]func(p *wire.Pane) // what else
@@ -25,6 +27,9 @@ type hub struct {
 	refuses  string                            // each new session, "" for none
 	beside   func(m wire.Message) wire.Message // what it says to what is asked beside a session's updates, nil for nothing
 }
+
+// acts are what the pointer does, as pointed has it
+var acts = map[terminal.MouseAction]string{terminal.MouseActionPress: "down", terminal.MouseActionDrag: "on", terminal.MouseActionRelease: "up", terminal.MouseActionMove: "over"}
 
 type hubGroup struct {
 	wire.Group
@@ -240,6 +245,8 @@ func (h *hub) takes(m wire.Message) []wire.Message {
 	case *wire.Input:
 		if m.Event.Type != 0 && h.attached[m.Session] != (size{}) && m.Event.Text != "" {
 			h.typed = append(h.typed, fmt.Sprintf("%d:%s", m.Session, m.Event.Text))
+		} else if m.Event.Type == terminal.EventMouse {
+			h.pointed = append(h.pointed, fmt.Sprintf("%d %v %v at %d,%d", m.Session, m.Event.MouseBtn, acts[m.Event.MouseAction], m.Event.MouseX, m.Event.MouseY))
 		}
 	case *wire.Kill:
 		g, _ := h.with(m.Session)

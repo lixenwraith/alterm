@@ -12,6 +12,7 @@ import (
 
 	"github.com/lixenwraith/alterm/config"
 	"github.com/lixenwraith/alterm/core"
+	"github.com/lixenwraith/alterm/view"
 	"github.com/lixenwraith/alterm/wire"
 	"github.com/lixenwraith/color"
 	"github.com/lixenwraith/terminal"
@@ -53,6 +54,7 @@ group_end = "f8"
 group_next = "f9"
 group_prev = "f10"
 group_last = "f11"
+group_find = "alt_g"
 list = "f12"
 detach = "alt_q"
 `
@@ -636,6 +638,366 @@ func TestAGroupGoneGivesWayToTheOneBefore(t *testing.T) {
 		c, m := newClient(newFake(80, 25), io.Discard, config.Default()), whole()
 		if breaks(m); (c.handle(m) == nil) != strings.HasPrefix(what, "nothing") {
 			t.Errorf("%s: the client takes it or ends otherwise than it should", what)
+		}
+	}
+}
+
+// ofPanes is a client over a hub with the panes of its tab as the keys split them, and whose program
+// asks for the pointer: the first, the third and so on
+func ofPanes(t testing.TB, cfg config.Config, w, h int, keys string) *over {
+	o := overHub(t, cfg, w, h, func(o *over) {
+		o.hub.first = func(id uint32, at size) *wire.Update {
+			u := update(id, 1, at[0], at[1], make([]core.Cell, at[0]*at[1]), core.ModeCursorVisible)
+			if id%2 == 1 {
+				u.State.Modes |= core.ModeMouseDrag
+			}
+			return u
+		}
+	})
+	for _, k := range strings.Fields(keys) {
+		o.press(k)
+		o.settles()
+	}
+	return o
+}
+
+// What a button does
+const goesDown, goesOn, goesUp = terminal.MouseActionPress, terminal.MouseActionDrag, terminal.MouseActionRelease
+
+// button has the left button do that at a cell
+func (o *over) button(x, y int, act terminal.MouseAction) {
+	o.event(pointer(x, y, terminal.MouseBtnLeft, act, 0))
+}
+
+// A press is the pane's that the frame shows under it: one with the focus has it, where its program asks
+// for the pointer, by that one's own cells; any other gets the focus, and its program is told nothing.
+// One on the strip shows the tab that stands there, and one on a line or beside the tabs does nothing.
+// Where the terminal keeps the pointer no press is any's but the focused pane's program's.
+func TestAPressIsThePanesItIsOn(t *testing.T) {
+	const strip = "[strip]\ntab = { text = \"{number}{number}{number}\" }\n" // each cell of a tab says which it is
+	for _, set1 := range []string{"pointer = \"alterm\"\n" + strip, "pointer = \"alterm\"\n" + strip + "row = \"tabs\"\nat = \"top\"\nalign = \"center\"\n", "pointer = \"terminal\"\n" + strip} {
+		o := ofPanes(t, set(t, "nested_chords = true\n"+set1+paneKeys), 33, 11, "f1 f1 alt_1 alt_r alt_d alt_h alt_d")
+		alterms, focused, theirs, tabs := o.cfg.Pointer == config.PointerAlterm, 0, 0, 0
+		home, g := o.tab.ID, o.hub.groups[0]
+		for y := range o.term.h {
+			for x := range o.term.w {
+				frame, _ := o.term.last()
+				at, focus := frame[y*o.term.w+x], o.focus.id
+				o.hub.pointed = nil
+				for _, act := range []terminal.MouseAction{goesDown, goesUp} {
+					o.button(x, y, act)
+				}
+				o.settles()
+				want, asked, shown := focus, []string(nil), home
+				if s := o.paneAt(x, y); s != nil {
+					p := s.pane.Place
+					switch {
+					case s.id == focus && (focus%2 == 1 || !alterms): // a terminal reports what is asked for alone
+						asked = []string{fmt.Sprintf("%d Left down at %d,%d", focus, x-p.X, y-p.Y), fmt.Sprintf("%d Left up at %d,%d", focus, x-p.X, y-p.Y)}
+						theirs++
+					case alterms:
+						want = s.id
+						focused++
+					}
+				} else if strip := y == 0 && o.cfg.Strip.Top || y == o.term.h-1 && !o.cfg.Strip.Top; strip == strings.ContainsRune("│─├┤┬┴┼", at.Rune) {
+					t.Fatalf("%q: a press at %d,%d, %q, is no pane's", set1, x, y, at.Rune)
+				} else if strip && alterms && at.Rune >= '1' && at.Rune <= '3' {
+					shown = g.tabs[at.Rune-'1'].id
+				}
+				if !slices.Equal(o.hub.pointed, asked) || g.Shown != shown || shown == home && o.focus.id != want {
+					t.Fatalf("%q: a press at %d,%d, %q, with the focus at %d, tells the programs %q, shows tab %d and focuses %d; want %q, %d and %d", set1, x, y, at.Rune, focus,
+						o.hub.pointed, g.Shown, o.focus.id, asked, shown, want)
+				}
+				if shown != home {
+					tabs++
+					o.hub.changes(&wire.Change{Do: wire.TabShow, ID: home})
+					o.sent = append(o.sent, o.hub.tells(0))
+					o.settles()
+				}
+			}
+		}
+		if theirs == 0 || alterms && (focused < 200 || tabs != 6) {
+			t.Errorf("%q: %d presses moved the focus, %d were a program's and %d showed a tab: too few to tell", set1, focused, theirs, tabs)
+		}
+	}
+}
+
+// A border held goes where the pointer goes, as far as the panes beside it each keep a cell, and no other
+// of its split does, whether the server answers at once or late: then but for where the pointer is by the
+// time it does, it asks for nothing between
+func TestABorderGoesWithThePointer(t *testing.T) {
+	cfg, moves := set(t, "pointer = \"alterm\"\nnested_chords = true\n"+paneKeys), 0
+	for seed := range uint64(200) {
+		rng := rand.New(rand.NewPCG(seed, 71))
+		o := ofPanes(t, cfg, 30+rng.IntN(40), 12+rng.IntN(20), "alt_r")
+		for range 1 + rng.IntN(5) {
+			o.press([]string{"alt_r", "alt_d", "alt_h", "alt_k", "alt_h alt_d"}[rng.IntN(5)])
+			o.settles()
+		}
+		k := rng.IntN(len(o.frame.Borders))
+		b := o.frame.Borders[k]
+		x, y := b.X+rng.IntN(b.W), b.Y+rng.IntN(b.H)
+		held := func(to int, waits bool) int { // where the border is once the pointer is there
+			if b.Upright {
+				o.button(to, rng.IntN(o.term.h), goesOn)
+			} else {
+				o.button(rng.IntN(o.term.w), to, goesOn)
+			}
+			if waits {
+				o.settles()
+			}
+			if at := o.frame.Borders[k]; b.Upright {
+				return at.X
+			} else {
+				return at.Y
+			}
+		}
+		o.button(x, y, goesDown)
+		first, last := held(-50, true), held(500, true)
+		panes := len(o.panes)
+		for range 8 {
+			to := rng.IntN(max(o.term.w, o.term.h))
+			if got, want := held(to, true), min(max(to, first), last); got != want {
+				t.Fatalf("seed %d: %v, held at %d the border is at %d, want %d of %d to %d", seed, o.hub, to, got, want, first, last)
+			}
+			moves++
+		}
+		for _, p := range o.panes {
+			if p.pane.Place.W < 1 || p.pane.Place.H < 1 || len(o.panes) != panes {
+				t.Fatalf("seed %d: %v leaves pane %d at %+v", seed, o.hub, p.id, p.pane.Place)
+			}
+		}
+		for n := range 40 { // all at once
+			held(first+n%max(last-first, 1), false)
+		}
+		if held(first, false); len(o.queue) > 1 {
+			t.Fatalf("seed %d: %d places of the pointer wait for one answer", seed, len(o.queue))
+		}
+		if o.settles(); held(first, true) != first {
+			t.Fatalf("seed %d: answered late the border is not at %d", seed, first)
+		}
+		o.button(x, y, goesUp)
+		was := o.hub.String()
+		if held(last, true); o.hub.String() != was || o.grab != grabNone {
+			t.Fatalf("seed %d: let go of, the border follows the pointer", seed)
+		}
+	}
+	if moves < 1000 {
+		t.Errorf("%d moves: too few to tell", moves)
+	}
+}
+
+// The wheel is the pane's that it is over, whose focus it does not ask for: that one's program has it
+// where it asks, by its own cells, and else that one's history scrolls. On the strip or a line it is the
+// focused pane's.
+func TestTheWheelIsThePanesItIsOver(t *testing.T) {
+	o := ofPanes(t, set(t, "pointer = \"alterm\"\nnested_chords = true\n"+paneKeys), 41, 12, "alt_r alt_d f2 alt_d") // the first beside two, the last with the focus
+	for _, s := range o.panes[1:] {
+		s.screen.State.Lines, s.screen.State.History, s.screen.State.Modes = 50, 50, 0
+	}
+	back := func() (of [3]int) {
+		for i, s := range o.panes {
+			of[i] = s.screen.Back
+		}
+		return of
+	}
+	wheel := func(x, y int) { o.event(pointer(x, y, terminal.MouseBtnWheelUp, goesDown, 0)) }
+	theirs := func(what string, want ...string) {
+		t.Helper()
+		o.asked()
+		if !slices.Equal(o.hub.pointed, want) || o.focus != o.panes[2] || len(o.asks) > 0 {
+			t.Errorf("%s: the programs are told %q, want %q, and the focus is at %d", what, o.hub.pointed, want, o.focus.id)
+		}
+		o.hub.pointed = nil
+	}
+	wheel(3, 4)
+	theirs("over the first", fmt.Sprintf("%d WheelUp down at 3,4", o.panes[0].id))
+	o.panes[1].screen.State.Modes = core.ModeMouseClick
+	wheel(25, 2)
+	theirs("over the second", fmt.Sprintf("%d WheelUp down at 4,2", o.panes[1].id))
+	o.panes[1].screen.State.Modes = 0
+	wheel(25, 2)
+	if theirs("over the second, whose program does not ask"); back() != [3]int{0, 3, 0} {
+		t.Errorf("the views are %v lines back", back())
+	}
+	wheel(25, 8)
+	wheel(20, 3) // the line between
+	wheel(2, 11) // the strip
+	if theirs("over the third, a line and the strip"); back() != [3]int{0, 3, 9} {
+		t.Errorf("the views are %v lines back", back())
+	}
+}
+
+// What a button held does is the pane's that its press was on, wherever the pointer goes: a press on one
+// without the focus begins a selection there as it brings that, whose drag ends at the pane's edge, and
+// the drags and the release of one that a program took are told that at its nearest cell
+func TestAButtonHeldIsThePanesItsPressWasOn(t *testing.T) {
+	o := ofPanes(t, set(t, "pointer = \"alterm\"\nnested_chords = true\n"+paneKeys), 41, 12, "alt_r alt_h") // 1* | 3
+	first, second := o.panes[0], o.panes[1]
+	second.screen.State.Modes = core.ModeCursorVisible
+	o.button(25, 0, goesDown)
+	o.button(2, 1, goesOn) // over the first
+	o.settles()
+	if want := (view.Selection{Start: view.Spot{X: 4}, End: view.Spot{Line: 1}}); o.focus != second || second.sel == nil || first.sel != nil || second.sel.cells != want {
+		t.Fatalf("a drag from the second pane selects %+v there and %v in the first, the focus at %d; want %+v", second.sel, first.sel, o.focus.id, want)
+	}
+	o.button(2, 1, goesUp)
+	o.settles()
+	if second.sel == nil || second.sel.drag || second.sel.text != "\n" || o.hub.pointed != nil {
+		t.Errorf("let go of over the first the selection is %+v, and the program there is told %q", second.sel, o.hub.pointed)
+	}
+	o.button(4, 1, goesDown) // which brings the focus
+	o.button(4, 1, goesOn)
+	o.button(4, 1, goesUp)
+	o.settles()
+	if o.focus != first || o.hub.pointed != nil {
+		t.Errorf("the press that brings pane %d the focus tells its program %q", o.focus.id, o.hub.pointed)
+	}
+	o.button(4, 1, goesDown)
+	o.button(30, 3, goesOn)
+	o.button(30, 11, goesUp)
+	o.settles()
+	if want := []string{"1 Left down at 4,1", "1 Left on at 19,3", "1 Left up at 19,10"}; !slices.Equal(o.hub.pointed, want) || o.focus != first {
+		t.Errorf("held out of its pane the program is told %q, want %q", o.hub.pointed, want)
+	}
+
+	// A press in one pane and one at the same cell of another are no double press
+	o.button(4, 5, goesDown)
+	o.button(4, 5, goesUp)
+	first.screen.State.Modes = 0
+	for _, x := range []int{4, 25} {
+		o.button(x, 5, goesDown)
+		o.button(x, 5, goesUp)
+	}
+	o.settles()
+	if first.sel != nil || second.sel != nil {
+		t.Errorf("a press in each pane selects %+v and %+v", first.sel, second.sel)
+	}
+
+	// One held as another client hides its pane ends there
+	o.press("f1 alt_left alt_h")
+	o.settles()
+	first, second = o.panes[0], o.panes[1]
+	first.screen.State.Modes = 0
+	o.button(3, 1, goesDown)
+	o.button(6, 1, goesOn)
+	for i, tab := range slices.Backward(slices.Clone(o.hub.groups[0].tabs)) {
+		o.hub.changes(&wire.Change{Do: wire.TabShow, ID: tab.id})
+		o.sent = append(o.sent, o.hub.tells(0))
+		if o.settles(); i > 0 {
+			o.button(7, 2, goesOn)
+			o.button(7, 2, goesUp)
+		}
+	}
+	if first.sel == nil || first.sel.drag || first.sel.cells != (view.Selection{Start: view.Spot{Line: 1, X: 3}, End: view.Spot{Line: 1, X: 6}}) {
+		t.Errorf("its pane back, what a drag selected as that was hidden is %+v", first.sel)
+	}
+	second = o.panes[1]
+
+	// The middle one pastes there, in a window
+	o.desktop = &desk{fake: o.term, boards: [2]string{terminal.SelectionPrimary: "a text"}}
+	o.event(pointer(25, 2, terminal.MouseBtnMiddle, goesDown, 0))
+	for len(o.term.events) > 0 {
+		o.event(<-o.term.events)
+	}
+	o.event(pointer(25, 2, terminal.MouseBtnMiddle, goesUp, 0))
+	o.settles()
+	if want := fmt.Sprintf("%d:a text", second.id); o.focus != second || !slices.Equal(o.hub.typed, []string{want}) {
+		t.Errorf("the middle button on the second pane pastes %q, want %q", o.hub.typed, want)
+	}
+
+	// The pane goes as a button is held in it
+	o.button(25, 2, goesDown)
+	o.settles()
+	o.sent = append(o.sent, o.hub.ends(0, second.id)...)
+	o.settles()
+	o.hub.pointed = nil
+	o.button(5, 2, goesOn)
+	o.button(5, 2, goesUp)
+	if o.settles(); o.hub.pointed != nil || first.sel != nil || o.held != nil || o.grab != grabNone {
+		t.Errorf("a button held in a pane that is gone tells %q and selects %+v", o.hub.pointed, first.sel)
+	}
+}
+
+// The link under the pointer is shown and opened in whichever pane it is
+func TestALinkIsShownInThePaneUnderThePointer(t *testing.T) {
+	o := ofPanes(t, set(t, "pointer = \"alterm\"\nnested_chords = true\n"+paneKeys), 41, 12, "alt_r alt_h") // 1* | 3
+	for i, s := range o.panes {
+		s.linked, s.uris = true, map[uint32]string{1: fmt.Sprintf("x://%d", i)}
+		s.screen.Extras = slices.Repeat([]core.Extra{{Link: 1}}, len(s.screen.Cells))
+	}
+	for i, x := range []int{25, 3, 25} {
+		i = 1 - i%2
+		o.event(pointer(x, 2, terminal.MouseBtnNone, terminal.MouseActionMove, 0))
+		o.settles()
+		if text, _ := stripOf(o.term); text != fmt.Sprintf(" x://%d", i) || o.panes[i].pane.Link != 1 || o.panes[1-i].pane.Link != 0 {
+			t.Fatalf("the pointer over pane %d the strip shows %q, and the links are %d and %d", i, text, o.panes[0].pane.Link, o.panes[1].pane.Link)
+		}
+	}
+	o.event(pointer(25, 2, terminal.MouseBtnLeft, goesDown, terminal.ModCtrl))
+	if o.settles(); o.message != notOpened+"links.schemes has no x" || o.focus != o.panes[1] {
+		t.Errorf("a click on it says %q, the focus at pane %d", o.message, o.focus.id)
+	}
+	o.event(pointer(20, 2, terminal.MouseBtnNone, terminal.MouseActionMove, 0)) // the line
+	if o.settles(); o.lit != nil || o.panes[1].pane.Link != 0 {
+		t.Error("off every pane a link is shown still")
+	}
+}
+
+// The terminal is asked for the pointer as any pane shown has it: where alterm has the pointer
+func TestThePointerIsReportedForAnyPane(t *testing.T) {
+	const click, drags, moves = terminal.MouseModeClick, terminal.MouseModeDrag, terminal.MouseModeMotion
+	for pointer, want := range map[string][3]terminal.MouseMode{"alterm": {click | drags, click | drags | moves, click | drags}, "terminal": {click | drags, 0, 0}} {
+		o := ofPanes(t, set(t, "nested_chords = true\npointer = \""+pointer+"\"\n"+paneKeys), 41, 12, "alt_r alt_h")
+		got := [3]terminal.MouseMode{o.term.mode()}
+		for i, modes := range []core.Mode{core.ModeMouseMotion, 0} {
+			o.panes[0].screen.State.Modes = core.ModeCursorVisible
+			u := update(o.panes[1].id, uint32(2+i), 20, 11, make([]core.Cell, 20*11), modes)
+			o.handle(arrives(u))
+			o.handle(arrives(update(o.panes[0].id, uint32(2+i), 20, 11, make([]core.Cell, 20*11), core.Mode(i))))
+			got[1+i] = o.term.mode()
+		}
+		if got != want {
+			t.Errorf("pointer = %q: the terminal reports %v, want %v", pointer, got, want)
+		}
+	}
+}
+
+// group_find shows, as a text is typed, the group that has it: one named so ahead of one whose name begins
+// with it, that ahead of any other, and of those alike the next after the one shown; and that group as the
+// text is taken
+func TestAGroupIsFoundByAPartOfItsName(t *testing.T) {
+	cfg := set(t, "nested_chords = true\n"+paneKeys)
+	for _, c := range []struct{ typed, want string }{
+		{"l", "logs"}, {"lo", "logs"}, {"loc", "local"}, {"local", "local"}, {"o", "remote"}, {"rem", "remote"}, {"REM", ""}, {"D", "Dev"}, {"d", "Dev"}, {"dev", "Dev"},
+		{"dev2", "a dev2"}, {"v2", "a dev2"}, {"none", ""}, {"", ""},
+	} {
+		o := overHub(t, cfg, 60, 5)
+		o.press("f7 l o c a l enter")
+		o.settles()
+		for _, name := range []string{"remote", "logs", "Dev", "a dev2"} {
+			o.press("f6")
+			o.typed(terminal.Event{Text: name})
+			o.press("enter")
+			o.settles()
+		}
+		o.press("f9") // to the first
+		o.settles()
+		o.press("alt_g")
+		o.typed(terminal.Event{Text: c.typed})
+		o.settles()
+		got, _ := stripOf(o.term)
+		if want := strings.TrimRight(" find group: "+c.typed+"  "+c.want, " "); got != want {
+			t.Errorf("%q typed the strip shows %q, want %q", c.typed, got, want)
+		}
+		o.press("enter")
+		o.settles()
+		says, want := "", cmp.Or(c.want, "local")
+		if c.want == "" && c.typed != "" {
+			says = "no group " + c.typed
+		}
+		if g := o.groupOf(o.group); g.Name != want || o.message != says || o.typing != nil {
+			t.Errorf("%q taken the group is %s and the strip says %q, want %s and %q", c.typed, g.Name, o.message, want, says)
 		}
 	}
 }

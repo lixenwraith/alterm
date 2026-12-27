@@ -289,9 +289,10 @@ lays out its frames and `config` reads its settings.
 ## The pointer and a selection
 
 - A window reports the pointer always, as a terminal does nested where
-  `pointer = "alterm"`. The program of the pane with the focus takes it on the live screen where its
-  modes ask and `pointer_modifier` is not held, and in the mode that selects by keys
-  never; a press's drags and release go where it went.
+  `pointer = "alterm"`, by whatever modes the programs of the panes shown ask for. It is that of the pane
+  under it (`client.paneAt`), whose program takes it on the live screen where its modes ask and
+  `pointer_modifier` is not held, and in the mode that selects by keys never. Off every pane, on a line
+  or the strip, the wheel is that of the pane with the focus.
 - A selection is cells of a session's lines, numbered from the first ever sent
   to history, so it holds its place as lines arrive, and while its pane is hidden. A change to a
   line it spans or the alternate screen drops it.
@@ -305,6 +306,18 @@ lays out its frames and `config` reads its settings.
 - `Desktop` is what a window has beside its terminal, which the window's terminal
   carries for the client to find: a paste from a selection, the size of its text and
   full screen. Nested there is none: the outer terminal pastes and zooms.
+
+- Whose a button held is its press says (`client.grabs`), and so are the drags and the release. A
+  program is told those past its pane's edge at the nearest cell, so none has a button down for ever; a
+  press that brings a pane the focus is no program's, nor is what follows it; and a pane that is hidden
+  as one is held has its selection made as the button's release would.
+- The keys and the pointer behind a press that brings the focus wait for the server, as behind any
+  change: a paste of the middle button's goes to the pane it was pressed on.
+- A line is held by its split's number and its place there, as other clients may change the tab meanwhile.
+  Each move is a change by the shares, and one alone is out: of the drags that wait for it the last
+  takes the place of those before.
+- Nested with the pointer the terminal's, only what the focused pane's program asks for is reported, and
+  nothing of it is another pane's.
 
 ## The mode that selects by keys
 
@@ -900,3 +913,7 @@ a key to the screen, ms            0.52    0.50     0.50
 - Of four panes with one writing its cells alone are drawn: a row of it takes 40 % less time than one of
   the screen's width, and all of it less than a fifth of the screen's.
 - A link's rows are found by their plane's bits, and no more by a look at each.
+
+The pointer over every pane, against the build before it: 3,110 instructions for a one-row frame, 3,060
+before and 3,101 a copy of that, and 422 ns for 422, the median of eight builds of each whose functions
+the linker laid in orders of their own.

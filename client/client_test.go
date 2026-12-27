@@ -971,6 +971,10 @@ func FuzzAnyBytesFromAServer(f *testing.F) {
 			}
 		}
 	}
+	for x := range 24 { // and the pointer on panes, the lines between them and the tabs
+		acts = append(acts, left(x/2, x%5, terminal.MouseActionPress), left(11-x/2, 4-x%5, terminal.MouseActionDrag), left(x/2, x%4, terminal.MouseActionDrag),
+			left(x/3, x%5, terminal.MouseActionRelease), pointer(x/2, x%5, terminal.MouseBtnWheelUp, terminal.MouseActionPress, 0))
+	}
 	for from := range 8 { // and with a row for the strip or none
 		f.Add(stream, uint8(from*32))
 		f.Add(stream, uint8(from*32+1))
@@ -1010,6 +1014,9 @@ func FuzzAnyBytesFromAServer(f *testing.F) {
 				if err := c.handle(&wire.Tree{N: c.numbers, Order: c.tree.Order, Last: c.tree.Last}); err != nil {
 					t.Fatal(err)
 				}
+			}
+			if c.held != nil && !c.held.shown || c.lit != nil && !c.lit.shown {
+				t.Fatal("a button is held, or a link lit, in a pane that is not shown")
 			}
 			once := map[uint32]bool{}
 			for i, s := range c.panes { // no pane is drawn twice, nor over another

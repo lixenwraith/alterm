@@ -507,3 +507,51 @@ func FuzzAnyBytesLieInTheirCells(f *testing.F) {
 		}
 	})
 }
+
+// Tab is the tab that stands at each cell of the strip, whatever has no room there, and none where alterm
+// says something in their place
+func TestATabIsWhereTheStripHasIt(t *testing.T) {
+	found := 0
+	for seed := range uint64(2000) {
+		rng := rand.New(rand.NewPCG(seed, 81))
+		f, runes := &Frame{Panes: []*Pane{{Screen: &Screen{}}}, Prefix: strings.Repeat("p", rng.IntN(3))}, map[rune]int{}
+		for i := range 1 + rng.IntN(6) { // each of a rune of its own
+			r := rune('A' + i)
+			runes[r] = i
+			f.Tabs = append(f.Tabs, Tab{Piece: Piece{Text: strings.Repeat(string(r), 1+rng.IntN(8))}, Short: string(r)})
+		}
+		f.Current = rng.IntN(len(f.Tabs))
+		for _, side := range []*[]Piece{&f.Left, &f.Right} {
+			if rng.IntN(2) == 0 {
+				*side = []Piece{{Text: strings.Repeat("-", 1+rng.IntN(9))}}
+			}
+		}
+		v := &View{Center: rng.IntN(2) == 0, Top: rng.IntN(2) == 0}
+		v.Resize(1+rng.IntN(50), 3)
+		v.Draw(f)
+		if rng.IntN(8) == 0 {
+			f.Message = "MMMM"
+		} else if rng.IntN(8) == 0 {
+			f.Asks, f.Text, f.Fits = "a", "b", "c"
+		}
+		v.Draw(f)
+		row := v.Cells[2*v.W:]
+		if v.Top {
+			row = v.Cells[:v.W]
+		}
+		for x := -1; x <= v.W; x++ {
+			want := -1
+			if x >= 0 && x < v.W && f.Message == "" && f.Asks == "" {
+				if i, is := runes[row[x].Rune]; is {
+					want, found = i, found+1
+				}
+			}
+			if got := v.Tab(x); got != want {
+				t.Fatalf("seed %d: at cell %d of %q stands tab %d, want %d", seed, x, read(row), got, want)
+			}
+		}
+	}
+	if found < 10000 {
+		t.Errorf("%d cells were a tab's: too few to tell", found)
+	}
+}

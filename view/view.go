@@ -258,6 +258,7 @@ type Frame struct {
 	Prefix      string // "" too where a piece shows that it leads a command
 	Message     string
 	Asks, Text  string // what is typed on the strip, "" for nothing, and what of it is
+	Fits        string // what that finds, beside it
 	List        *List
 	Bare        bool
 }
@@ -354,6 +355,8 @@ type View struct {
 	restrip  bool
 	inks     []core.Extra         // its cells' underlines, none where none has a color
 	typed    int                  // the strip's cell a text typed on it goes on at
+	tabbed   []int                // the strip's cells its tabs begin at, from the first drawn on, and the last ends at
+	first    int                  // which that is
 	own      map[string]*owned    // the clusters in the strip and a list, by their runes
 	taken    [ownMost / 64]uint64 // a bit for each number they have
 }
