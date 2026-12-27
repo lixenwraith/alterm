@@ -333,8 +333,8 @@ func put[T byte | rune](v *VT, x int, p []T) {
 	if len(p) == 0 {
 		return
 	}
-	if v.insert {
-		v.insertCells(v.y, x, len(p))
+	if from := max(x, v.lft); v.insert && from < x+len(p) { // left of the margin it writes over what is there
+		v.insertCells(v.y, from, x+len(p)-from)
 	}
 	row := v.row(v.y)
 	pen := words(unsafe.Slice(&v.pen, 1))[0]

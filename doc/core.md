@@ -56,8 +56,9 @@ liblxt's `lxt_cell`, so a core's rows reach a screen unconverted.
   more, and `Cluster` gives its runes as UTF-8. With no cell before it, it is
   dropped.
   - The rune past ASCII after a joiner (U+200D) goes on in the joiner's cell,
-    and so does a skin tone after any rune past ASCII; a tone after anything
-    else is a rune of two columns.
+    or the next that finds the cursor behind that cell yet, one between them
+    dropped or written over the last column; and so does a skin tone after any
+    rune past ASCII. A tone after anything else is a rune of two columns.
   - The emoji selector (U+FE0F) and a tone make a cell of one column a pair,
     where the row has the column: not in the last one.
   - A core numbers its clusters in the order it makes them, the same runes
