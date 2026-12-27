@@ -3,6 +3,7 @@
 package server
 
 import (
+	"cmp"
 	"encoding/binary"
 	"fmt"
 	"math"
@@ -58,7 +59,8 @@ type program interface {
 	Release()
 	State() pty.State
 	Settled() bool
-	Foreground() (name, dir string, again time.Duration)
+	Foreground() (name, dir string, group int, again time.Duration)
+	Group() int
 }
 
 // startProgram runs argv as session id's program, which is told that number
@@ -103,6 +105,9 @@ type session struct {
 	shed    int          // the lines its core let go of since their memory was last handed back
 	command wire.Command // the one its shell began last, as its marks came,
 	began   time.Time    // and when that was, by a clock that nothing sets
+	said    said         // the directory its shell told last,
+	group   int          // the process group the kernel had in the foreground last,
+	local   string       // and the directory on this machine that a program there was in last
 	dmg     []uint64
 	wraps   []uint64
 	planes  []uint64 // the rows that may hold an extra, and of them those an update sends
@@ -119,6 +124,13 @@ type session struct {
 	inMu   sync.Mutex
 	in     []byte // input the program has not taken
 	inKick chan struct{}
+}
+
+// said is a directory that a shell told by OSC 7, the machine it is on, "" for this one, and the
+// process group that had the terminal then: with that gone from it the word holds no more
+type said struct {
+	Dir, Host string
+	Group     int
 }
 
 // view is a client's place in a session: what it is owed
@@ -187,7 +199,7 @@ func (s *server) open(a *wire.Attach, by *conn) (*session, error) {
 	ss.argv, ss.dir = argv, dir
 	ss.pane = wire.Pane{Program: clean(filepath.Base(argv[0]), wire.MaxName), Command: ss.command}
 	if len(dir) <= wire.MaxDir {
-		ss.pane.Dir = dir
+		ss.pane.Dir, ss.local = dir, dir
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -212,15 +224,14 @@ func (s *server) takes(p wire.Place) error {
 	return s.tree.takes(p)
 }
 
-// where is the directory the session's program is in, as the kernel has it now or else as
-// it was told last, "" where there is none
+// where is the directory on this machine that the session's program is in, as the kernel has it
+// now or else as it was known last, "" where there is none
 func (ss *session) where() string {
-	_, dir, _ := ss.prog.Foreground()
-	if dir == "" {
-		ss.srv.mu.Lock()
-		dir = ss.pane.Dir
-		ss.srv.mu.Unlock()
-	}
+	_, dir, group, _ := ss.prog.Foreground()
+	ss.mu.Lock()
+	ss.dirOf(dir, group)
+	dir = ss.local
+	ss.mu.Unlock()
 	if st, err := os.Stat(dir); err != nil || !st.IsDir() {
 		return ""
 	}
@@ -570,8 +581,11 @@ func (ss *session) feed(p []byte) {
 	ss.fed.Add(1)
 	ss.core.Feed(p)
 	ss.replies = ss.core.Replies(ss.replies[:0])
-	bells := ss.state.Bells
-	ss.collect()
+	bells, dirs := ss.state.Bells, ss.state.Dirs
+	if ss.collect(); ss.state.Dirs != dirs {
+		ss.said = heard(string(ss.core.Dir(nil)))
+		ss.said.Group = ss.prog.Group() // which asks of the terminal alone, and waits for nothing
+	}
 	if len(ss.views) == 0 { // no one sees it
 		ss.wrote = ss.wrote || slices.ContainsFunc(ss.dmg, func(w uint64) bool { return w != 0 })
 		ss.rang = ss.rang || ss.state.Bells != bells
@@ -604,13 +618,13 @@ func (ss *session) tally() {
 	ss.mu.Lock()
 	ss.looks, ss.looked = false, time.Now()
 	ss.mu.Unlock()
-	name, dir, again := ss.prog.Foreground()
+	name, dir, group, again := ss.prog.Foreground()
 	ss.mu.Lock()
 	defer ss.mu.Unlock()
 	if again > 0 && !ss.looks {
 		ss.lookIn(again)
 	}
-	ss.tells(name, dir)
+	ss.tells(name, dir, group)
 	ss.settle()
 }
 
@@ -629,28 +643,89 @@ func (ss *session) settle() {
 	}
 }
 
-// tells has the tree tell of the session as it is, name and dir its program's; under the lock
-func (ss *session) tells(name, dir string) {
+// tells has the tree tell of the session as it is, name, dir and group its program's; under the
+// lock
+func (ss *session) tells(name, dir string, group int) {
 	s := ss.srv
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if p := ss.facts(name, dir); s.sessions[ss.id] == ss { // neither killed meanwhile nor ended
+	if p := ss.facts(name, dir, group); s.sessions[ss.id] == ss { // neither killed meanwhile nor ended
 		s.tell(ss, p)
 	}
 }
 
-// facts is what there is to tell of the session, name and dir its program's, or as they were
-// told last where they are not known; under the lock and the server's mu
-func (ss *session) facts(name, dir string) wire.Pane {
+// facts is what there is to tell of the session, name, dir and group its program's, or as they
+// were known last where they are not; under the lock and the server's mu
+func (ss *session) facts(name, dir string, group int) wire.Pane {
 	p := wire.Pane{ID: ss.id, Copies: ss.state.Copies, Wrote: ss.wrote, Rang: ss.rang, Command: ss.command,
-		Program: clean(name, wire.MaxName), Title: clean(string(ss.title), wire.MaxName), Dir: dir}
+		Program: clean(name, wire.MaxName), Title: clean(string(ss.title), wire.MaxName)}
 	if p.Program == "" {
 		p.Program = ss.pane.Program
 	}
-	if p.Dir == "" || len(p.Dir) > wire.MaxDir {
-		p.Dir = ss.pane.Dir
-	}
+	p.Dir, p.Host = ss.dirOf(dir, group)
 	return p
+}
+
+// dirOf is the directory of the program of process group group, 0 for the one known last, and the
+// machine that is on, "" for this one. On this one it is dir, the kernel's word, which holds for
+// any program; that knows of another machine only where its ssh runs, so there it is the shell's,
+// and here as well where the kernel says nothing. Under the lock.
+func (ss *session) dirOf(dir string, group int) (path, host string) {
+	if group > 0 {
+		ss.group = group
+	}
+	word := said{}
+	if ss.said.Group == ss.group {
+		word = ss.said
+	}
+	if dir != "" && len(dir) <= wire.MaxDir {
+		ss.local = dir
+	} else if dir == "" && word.Dir != "" && word.Host == "" {
+		ss.local = word.Dir
+	}
+	if word.Host != "" {
+		return word.Dir, word.Host
+	}
+	return ss.local, ""
+}
+
+// heard is the directory an OSC 7 tells, and its machine: a file's URI, whose path is its bytes
+// as they are or by %XX. Any other tells none, nor does one longer than is told.
+func heard(uri string) (w said) {
+	rest, ok := strings.CutPrefix(uri, "file://")
+	at := strings.IndexByte(rest, '/')
+	if !ok || at < 0 {
+		return w
+	}
+	var path []byte
+	for b := []byte(rest[at:]); len(b) > 0; b = b[1:] {
+		if b[0] == '%' && len(b) > 2 {
+			if n, err := strconv.ParseUint(string(b[1:3]), 16, 8); err == nil {
+				b, path = b[2:], append(path, byte(n))
+				continue
+			}
+		}
+		path = append(path, b[0])
+	}
+	if len(path) > wire.MaxDir || slices.Contains(path, 0) {
+		return w
+	}
+	name, _ := os.Hostname()
+	if w.Dir = string(path); !sameHost(rest[:at], name) {
+		w.Host = cmp.Or(clean(rest[:at], wire.MaxName), "?")
+	}
+	return w
+}
+
+// sameHost is whether host is this machine, name: a shell gives a machine's name whole or as far
+// as its first dot, and none, or localhost, for its own
+func sameHost(host, name string) bool {
+	if host == "" || strings.EqualFold(host, "localhost") || strings.EqualFold(host, name) {
+		return true
+	}
+	a, _, whole := strings.Cut(host, ".")
+	b, _, too := strings.Cut(name, ".")
+	return whole != too && strings.EqualFold(a, b)
 }
 
 // asked is the session's facts as they are now, for the client alone that asked, with all that its
@@ -660,12 +735,12 @@ func (ss *session) asked() *wire.Facts {
 	for end := time.Now().Add(feedMost); !ss.prog.Settled() && time.Now().Before(end); {
 		time.Sleep(feedStep)
 	}
-	name, dir, _ := ss.prog.Foreground()
+	name, dir, group, _ := ss.prog.Foreground()
 	ss.mu.Lock()
 	defer ss.mu.Unlock()
 	ss.srv.mu.Lock()
 	defer ss.srv.mu.Unlock()
-	return &wire.Facts{Pane: ss.facts(name, dir)}
+	return &wire.Facts{Pane: ss.facts(name, dir, group)}
 }
 
 // timed has the command that the session's shell began last by its marks, now that they moved

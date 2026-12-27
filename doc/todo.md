@@ -68,15 +68,6 @@ with the tree in a file, by the walk the hand-over's list has (`tree.walk`), und
 its own, and each session started again in it: that list has its program, its arguments and where
 it was started, and what the tree tells of it where it was last.
 
-## FreeBSD tells of no directory where it is hardened
-
-- Priority: P3
-- Affected files: `pty/`, `core/`
-
-With `security.bsd.unprivileged_proc_debug=0` the kernel gives no process another's directory, so a
-split starts where the session beside it was started. Closes with the directory a shell says by
-itself (OSC 7) taken where the kernel does not tell.
-
 ## FreeBSD is run in qemu alone
 
 - Priority: P2

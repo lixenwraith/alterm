@@ -220,7 +220,10 @@ type listed struct {
 	Dir     string    // and where
 	Pane    wire.Pane // what the tree told of it, and the last change that it was part of
 	Rev     uint64
-	Began   int64    // when its shell's last command did, by the clock both read
+	Began   int64 // when its shell's last command did, by the clock both read
+	Said    said  // the directory that told last, and what the session has beside that
+	Group   int
+	Local   string
 	ss      *session // in the server that saved it, or was made of the list
 }
 
@@ -345,8 +348,10 @@ func (l *list) walk(p *pack) {
 			num(p, &c.Mark)
 			num(p, &c.Status)
 			num(p, &c.Began, &c.Took, &is.Began)
+			p.text(&is.Said.Dir, &is.Said.Host, &is.Local)
+			num(p, &is.Said.Group, &is.Group)
 		} else if p.read {
-			c.Status = -1
+			c.Status, is.Local = -1, is.Pane.Dir
 		}
 	})
 	several(p, &l.Clients, func(j *joined) {
@@ -839,10 +844,11 @@ func (s *server) save(l *list, k *chest) error {
 	l.Rest = pty.Running()
 	for _, ss := range all {
 		ss.mu.Lock()
-		ss.tells("", "") // what it did since it was looked at last
+		ss.tells("", "", 0) // what it did since it was looked at last
 		ss.mu.Unlock()
 		st := ss.prog.State()
-		l.Sessions = append(l.Sessions, listed{ID: ss.id, Program: st, Argv: ss.argv, Dir: ss.dir, Pane: ss.pane, Rev: ss.rev, Began: clock() - int64(time.Since(ss.began)), ss: ss})
+		l.Sessions = append(l.Sessions, listed{ID: ss.id, Program: st, Argv: ss.argv, Dir: ss.dir, Pane: ss.pane, Rev: ss.rev, Began: clock() - int64(time.Since(ss.began)),
+			Said: ss.said, Group: ss.group, Local: ss.local, ss: ss})
 		l.Rest = slices.DeleteFunc(l.Rest, func(pid int) bool { return pid == st.Pid && !st.Ended })
 	}
 	l.Tree = s.tree
@@ -1052,6 +1058,7 @@ func rebuild(cfg config.Config, l *list, k *chest) (*server, error) {
 		is.ss = s.newSession(nil, c)
 		is.ss.id, is.ss.in, is.ss.argv, is.ss.dir = is.ID, is.Input, is.Argv, is.Dir
 		is.ss.pane, is.ss.rev, is.ss.wrote, is.ss.rang = is.Pane, is.Rev, is.Pane.Wrote, is.Pane.Rang
+		is.ss.said, is.ss.group, is.ss.local = is.Said, is.Group, is.Local
 		is.ss.command, is.ss.began = is.Pane.Command, time.Now().Add(-time.Duration(clock()-is.Began))
 		return nil
 	}); err != nil {

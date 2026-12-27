@@ -193,8 +193,11 @@ its own, by the number in `ALTERM_SESSION`, right behind the `D` that ended the 
   beginning and end the server read at once took 0 too.
 - A program that set one as it ended has its pane in one `Tree` more, though no tab names it,
   and what it set can be fetched for ten seconds.
-- A name and a title hold no control character. A directory is a path's bytes, whatever they
-  are.
+- `Host` is the machine that the directory is on, where the program in front brought a shell on
+  another one that says so, and empty for the server's own. It is a name to show: no path of it
+  is one here.
+- A name, a title and a machine's hold no control character. A directory is a path's bytes, whatever
+  they are.
 
 ## A search
 
@@ -263,4 +266,4 @@ bytes, or else such a one; a `Tree` with a tab whose parts are not one whole, of
 most, with its focus among them. A peer that sends one is disconnected.
 
 No `Tree` is past 16 MiB: a server has 4,096 sessions at most, a tab 256 panes, a program's
-name and its title are cut at 256 bytes, and a directory of more than 1,024 is not told.
+name, its title and a machine's are cut at 256 bytes, and a directory of more than 1,024 is not told.

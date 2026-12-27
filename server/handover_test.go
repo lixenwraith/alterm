@@ -1163,6 +1163,7 @@ func TestASessionIsHandedOnAsItWasStarted(t *testing.T) {
 		f := <-programs
 		f.state = pty.State{Terminal: 9, Pid: 9}
 		ss.wrote = true // since it was looked at
+		ss.said, ss.group = said{"/far", "far.lan", 3}, 3
 	}
 	k, err := newChest()
 	if err != nil {
@@ -1202,7 +1203,7 @@ func TestASessionIsHandedOnAsItWasStarted(t *testing.T) {
 	if !slices.Equal(one.argv, []string{"/bin/vim", "a b", ""}) || one.dir != "/usr" || !slices.Equal(two.argv, []string{shell}) || two.dir != home {
 		t.Errorf("handed on they are %q in %q, and %q in %q", one.argv, one.dir, two.argv, two.dir)
 	}
-	if one.pane != (wire.Pane{ID: 1, Wrote: true, Program: "vim", Dir: "/usr", Command: wire.Command{Status: -1}}) || !one.wrote || made.tree.String() != s.tree.String() || made.tree.Rev != s.tree.Rev {
+	if one.pane != (wire.Pane{ID: 1, Wrote: true, Program: "vim", Dir: "/far", Host: "far.lan", Command: wire.Command{Status: -1}}) || !one.wrote || one.said != s.sessions[1].said || one.group != 3 || one.local != "/usr" || made.tree.String() != s.tree.String() || made.tree.Rev != s.tree.Rev {
 		t.Errorf("the tree has them as %+v in %v", one.pane, &made.tree)
 	}
 	l.Sessions[1].Program = pty.State{Terminal: -1, Ended: true}

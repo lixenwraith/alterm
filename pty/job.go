@@ -26,17 +26,25 @@ type job struct {
 	next       time.Time
 }
 
-// Foreground is the name of the program in the terminal's foreground and its directory, each
-// "" where the kernel does not tell. Of a pipeline that is its first program, and once that has
+// Group is the process group in the terminal's foreground, 0 where the kernel does not tell
+func (p *PTY) Group() int {
+	group, err := 0, error(nil)
+	if cerr := p.control(func(fd uintptr) { group, err = unix.IoctlGetInt(int(fd), unix.TIOCGPGRP) }); cerr != nil || err != nil {
+		return 0
+	}
+	return group
+}
+
+// Foreground is the name of the program in the terminal's foreground, its directory, each
+// "" where the kernel does not tell, and its process group. Of a pipeline that is its first program, and once that has
 // ended the last of the others, which takes a look through the session's processes: while the
 // last look forbids another nothing is told, and again is how long that is yet.
-func (p *PTY) Foreground() (name, dir string, again time.Duration) {
+func (p *PTY) Foreground() (name, dir string, group int, again time.Duration) {
 	j := &p.job
 	j.Lock()
 	defer j.Unlock()
-	group, err := 0, error(nil)
-	if cerr := p.control(func(fd uintptr) { group, err = unix.IoctlGetInt(int(fd), unix.TIOCGPGRP) }); cerr != nil || err != nil {
-		return "", "", 0
+	if group = p.Group(); group == 0 {
+		return "", "", 0, 0
 	}
 	pid, arg := group, ""
 	if group == j.group {
@@ -48,7 +56,7 @@ func (p *PTY) Foreground() (name, dir string, again time.Duration) {
 	if arg == "" {
 		at := time.Now()
 		if wait := j.next.Sub(at); wait > 0 {
-			return "", "", wait
+			return "", "", group, wait
 		}
 		for _, m := range slices.Backward(p.members(group)) {
 			if arg = argument(m); arg != "" {
@@ -61,7 +69,7 @@ func (p *PTY) Foreground() (name, dir string, again time.Duration) {
 		}
 	}
 	j.group, j.pid = group, pid
-	return named(arg), directory(pid), 0
+	return named(arg), directory(pid), group, 0
 }
 
 // named is the name of a program by its first argument: the last part of its path, less the

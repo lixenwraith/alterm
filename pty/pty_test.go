@@ -418,7 +418,7 @@ func (p *PTY) tells(t testing.TB, what, name, dir string) {
 	t.Helper()
 	var got, in string
 	for range 1000 {
-		if got, in, _ = p.Foreground(); got == name && in == dir {
+		if got, in, _, _ = p.Foreground(); got == name && in == dir {
 			return
 		}
 		time.Sleep(10 * time.Millisecond)
@@ -451,7 +451,7 @@ func TestTheForegroundIsToldAsItChanges(t *testing.T) {
 	p.job.next = time.Now().Add(lookRest)
 	p.tells(t, "the one found, not looked for again", "tail", dir)
 	p.job.pid = 0
-	if name, in, again := p.Foreground(); name != "" || in != "" || again <= 0 || again > lookRest {
+	if name, in, _, again := p.Foreground(); name != "" || in != "" || again <= 0 || again > lookRest {
 		t.Errorf("looked for too soon it is told as %q in %q, and to ask again in %v", name, in, again)
 	}
 	p.job.next = time.Time{}
@@ -460,13 +460,13 @@ func TestTheForegroundIsToldAsItChanges(t *testing.T) {
 	p.tells(t, "a directory removed", "sh", "")
 
 	alone, _ := start(t, 80, 24, "cat") // with no shell, which on FreeBSD alterm's own process leads
-	if _, dir, _ = alone.Foreground(); dir == "" {
+	if _, dir, _, _ = alone.Foreground(); dir == "" {
 		t.Error("a program run alone has no directory")
 	}
 	alone.tells(t, "a program run alone", "cat", dir)
 	alone.Close()
 	alone.Wait()
-	if name, dir, _ := alone.Foreground(); name != "" || dir != "" {
+	if name, dir, _, _ := alone.Foreground(); name != "" || dir != "" {
 		t.Errorf("a program that ended is told as %q in %q", name, dir)
 	}
 }
@@ -516,7 +516,7 @@ func BenchmarkForeground(b *testing.B) {
 				if c.look {
 					p.job.pid, p.job.next = 0, time.Time{}
 				}
-				if name, _, _ := p.Foreground(); name != c.tells {
+				if name, _, _, _ := p.Foreground(); name != c.tells {
 					b.Fatalf("told as %q", name)
 				}
 			}

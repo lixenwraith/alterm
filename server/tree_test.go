@@ -955,12 +955,22 @@ func TestASplitStartsWhereTheProgramBesideItIs(t *testing.T) {
 	starts("one beside a pane whose directory is gone", wire.Place{Side: wire.SideBelow, To: sh}, home)
 
 	// Where the kernel does not tell, as of a program of root's, it is the one told last
-	start, programs := fakes(2)
+	start, programs := fakes(3)
 	b := dial(t, serve(t, config.Default(), start), true)
 	b.send(&wire.Attach{Cols: 9, Rows: 5, Dir: dir})
 	b.send(&wire.Attach{Cols: 9, Rows: 5, Place: wire.Place{Side: wire.SideLeft, To: 1}})
-	<-programs
+	far := <-programs
 	if f := <-programs; f.dir != dir {
 		t.Errorf("one beside a pane that is not told of starts in %q, want %q", f.dir, dir)
+	}
+	// And never where a shell on another machine says that it is
+	far.write("\x1b]7;file://far.lan/usr\a")
+	b.send(&wire.Look{Session: 1})
+	if f := b.until("the facts", func(m wire.Message) bool { _, ok := m.(*wire.Facts); return ok }).(*wire.Facts); f.Dir != "/usr" || f.Host != "far.lan" {
+		t.Errorf("a shell in /usr of far.lan is told of in %q of %q", f.Dir, f.Host)
+	}
+	b.send(&wire.Attach{Cols: 9, Rows: 5, Place: wire.Place{Side: wire.SideLeft, To: 1}})
+	if f := <-programs; f.dir != dir {
+		t.Errorf("one beside a shell on another machine starts in %q, want %q", f.dir, dir)
 	}
 }

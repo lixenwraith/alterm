@@ -104,10 +104,20 @@ selections it did, and whether a row changed or its bell rang with no client att
   (`kern.proc.pgrp`). After a search that took more than a millisecond there is none for 5 s,
   and the session is told of as it was until then. On FreeBSD a program started with no shell
   is searched for once, as alterm's leader leads its group.
-- What the kernel does not tell stays as it was told last: the directory of a program of
+- What the kernel does not tell stays as it was known last: the directory of a program of
   another user's, as under `sudo`, or one that was removed. Where FreeBSD is set to
   `security.bsd.unprivileged_proc_debug=0` it tells of no directory at all, and each session
-  is told of in the one it started in.
+  is told of in the one it started in, or that its shell says.
+- A shell says its directory by OSC 7, and its machine with it. On this machine the kernel's word
+  goes before it: that holds for any program, asks nothing of a shell and is taken in by no file
+  that `cat` writes. The shell's is taken here only where the kernel has none. Of another machine
+  the kernel knows but where `ssh` runs, so there the shell's word is told, with the machine's name
+  (`Host`). It holds while the process group is in front that was as it came, which the terminal is
+  asked for then: so it ends with the `ssh`, and comes back with one suspended.
+- A machine is this one by its host name, whole or up to a dot where one of the two has no more, by
+  `localhost` and by none. A URI of no `file://`, or a path of more than 1,024 bytes, tells nothing.
+- No program is started in a directory of another machine: a split beside such a shell starts where
+  its `ssh` runs.
 - Of [what its shell said](core.md#a-shells-marks) it tells the last mark and the last command: its
   status, when it began and how long it took. The server reads its clocks once a read has moved a
   mark, and at no other time: a command so took what lay between the reads that brought its `C` and

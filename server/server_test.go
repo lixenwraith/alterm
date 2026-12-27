@@ -106,6 +106,7 @@ type fake struct {
 	sizes [][2]int
 	state pty.State
 	job   func() (name, dir string, again time.Duration) // where set, what the kernel says of its foreground
+	group atomic.Int32                                   // and the process group in it
 }
 
 // fakes is a start that hands each session's fake program out on the channel,
@@ -162,15 +163,17 @@ func (f *fake) Release()         {}
 func (f *fake) State() pty.State { return f.state }
 func (f *fake) Settled() bool    { return true }
 
-func (f *fake) Foreground() (name, dir string, again time.Duration) {
+func (f *fake) Foreground() (name, dir string, group int, again time.Duration) {
 	f.mu.Lock()
 	job := f.job
 	f.mu.Unlock()
 	if job != nil {
 		name, dir, again = job()
 	}
-	return name, dir, again
+	return name, dir, f.Group(), again
 }
+
+func (f *fake) Group() int { return int(f.group.Load()) }
 
 // write has the program write b, and returns once its core has read it
 func (f *fake) write(b string) {
@@ -1030,6 +1033,11 @@ func TestWhatTheTreeTellsOfASession(t *testing.T) {
 		var v *view
 		attach := func() { v, _, _ = ss.join(c, &wire.Attach{Cols: 20, Rows: 5}, false) }
 		f.job = func() (string, string, time.Duration) { return name, dir, 0 }
+		this, _ := os.Hostname()
+		tells := func(group int, uri string) {
+			f.group.Store(int32(group))
+			f.write("\x1b]7;" + uri + "\a")
+		}
 		want := ss.pane
 		for _, s := range []struct {
 			what string
@@ -1040,6 +1048,23 @@ func TestWhatTheTreeTellsOfASession(t *testing.T) {
 			{"it writes", func() { f.write("x") }, func(p *wire.Pane) { p.Wrote = true }},
 			{"a program", func() { name, dir = "v\x1bi\xffm", "/a\nb"; f.write("\r") }, func(p *wire.Pane) { p.Program, p.Dir = "vim", "/a\nb" }},
 			{"it is not told", func() { name, dir = "", ""; f.write("\r") }, func(p *wire.Pane) {}},
+			{"a shell on another machine says where it is", func() { dir = "/home"; tells(7, "file://far.lan/a%20b%zz%C3%A9") }, func(p *wire.Pane) { p.Dir, p.Host = "/a b%zzé", "far.lan" }},
+			{"the program that brought it is not in front", func() { f.group.Store(5); f.write("\r") }, func(p *wire.Pane) { p.Dir, p.Host = "/home", "" }},
+			{"it is again", func() { f.group.Store(7); f.write("\r") }, func(p *wire.Pane) { p.Dir, p.Host = "/a b%zzé", "far.lan" }},
+			{"and the kernel does not tell", func() { dir = ""; f.write("\r") }, func(p *wire.Pane) {}},
+			{"it ends then", func() { f.group.Store(5); f.write("\r") }, func(p *wire.Pane) { p.Dir, p.Host = "/home", "" }},
+			{"a shell here says where it is, as the kernel does", func() { dir = "/tmp"; tells(5, "file://"+this+"/other") }, func(p *wire.Pane) { p.Dir = "/tmp" }},
+			{"the kernel does not tell, and the shell does", func() { dir = ""; tells(5, "file://localhost/other") }, func(p *wire.Pane) { p.Dir = "/other" }},
+			{"a shell with no machine to its word", func() { tells(5, "file:///more") }, func(p *wire.Pane) { p.Dir = "/more" }},
+			{"what tells no directory", func() {
+				tells(5, "file://far")
+				tells(5, "http://far/a")
+				tells(5, "file://far/a%00b")
+				tells(5, "file://far/"+strings.Repeat("d", wire.MaxDir))
+			},
+				func(p *wire.Pane) {}},
+			{"a machine of no name a line holds", func() { tells(5, "file://\u0085/a") }, func(p *wire.Pane) { p.Dir, p.Host = "/a", "?" }},
+			{"the word taken back", func() { tells(5, "") }, func(p *wire.Pane) { p.Dir, p.Host = "/more", "" }},
 			{"a directory too long to tell", func() { dir = strings.Repeat("/d", wire.MaxDir/2+1); f.write("\r") }, func(p *wire.Pane) {}},
 			{"a title", func() { f.write("\x1b]2;" + strings.Repeat("a", wire.MaxName-1) + "éb\a") }, func(p *wire.Pane) { p.Title = strings.Repeat("a", wire.MaxName-1) }},
 			{"a client attaches", attach, func(p *wire.Pane) { p.Wrote = false }},
@@ -1127,6 +1152,19 @@ func TestACommandIsTimedByItsMarks(t *testing.T) {
 		}
 		f.Close()
 	})
+}
+
+// A machine is this one by its name whole or as far as the first dot of either, and by none
+func TestAShellsMachineIsThisOneOrAnother(t *testing.T) {
+	for _, c := range []struct {
+		host, name string
+		same       bool
+	}{{"", "box", true}, {"localhost", "box", true}, {"BOX", "box", true}, {"box", "box.lan", true}, {"box.lan", "box", true}, {"box.lan", "box.home", false},
+		{"other", "box", false}, {"boxes", "box", false}, {"box.lan", "box.lan", true}} {
+		if got := sameHost(c.host, c.name); got != c.same {
+			t.Errorf("%q is %q: %v", c.host, c.name, got)
+		}
+	}
 }
 
 // A session's program is told its session's number, and one it starts too
