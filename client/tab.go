@@ -18,7 +18,12 @@ type placed struct {
 type layout struct {
 	panes   []placed
 	borders []view.Border
+	edges   []edge // which those are
 }
+
+// edge is a border by the split it is in, that part's place among the tab's, the one of its parts it is
+// behind, and the cells of them all
+type edge struct{ split, behind, cells int }
 
 // size is cells, wide and high
 type size [2]int
@@ -101,7 +106,8 @@ func (l *layout) part(parts []wire.Part, i int, at view.Rect) {
 		return
 	}
 	down := parts[i].Down
-	from, ends := 0, ends(parts, i, size{at.W, at.H}.along(down)-int(parts[i].Of)+1)
+	cells := size{at.W, at.H}.along(down) - int(parts[i].Of) + 1
+	from, ends := 0, ends(parts, i, cells)
 	for k, j := range within(parts, i) {
 		of, border := at, view.Border{Rect: at, Upright: !down}
 		if down {
@@ -112,7 +118,7 @@ func (l *layout) part(parts []wire.Part, i int, at view.Rect) {
 			border.X, border.W = of.X+of.W, 1
 		}
 		if l.part(parts, j, of); k < len(ends)-1 {
-			l.borders = append(l.borders, border)
+			l.borders, l.edges = append(l.borders, border), append(l.edges, edge{i, k, cells})
 		}
 		from = ends[k]
 	}
@@ -178,7 +184,7 @@ func (l *layout) beside(id uint32, side int) (ids []uint32) {
 // has gone by cells to a side, as far as the panes there each keep one: nil where it goes nowhere. The
 // border is the pane's right one or lower, or of the last part there the left one or upper.
 func moved(parts []wire.Part, at view.Rect, id uint32, side, by int) (split uint32, shares []uint16) {
-	i, k, cells := -1, 0, 0 // the split, of its parts the one before the border, and the cells of them all
+	e := edge{split: -1}
 	for j, in := 0, (size{at.W, at.H}); parts[j].Of > 0; {
 		of, along := within(parts, j), 0
 		if parts[j].Down {
@@ -192,7 +198,7 @@ func moved(parts []wire.Part, at view.Rect, id uint32, side, by int) (split uint
 		}
 		in[along] -= len(of) - 1
 		if parts[j].Down == (side >= toUp) {
-			i, k, cells = j, min(n, len(of)-2), in[along]
+			e = edge{j, min(n, len(of)-2), in[along]}
 		}
 		ends := ends(parts, j, in[along])
 		if in[along] = ends[n]; n > 0 {
@@ -200,9 +206,19 @@ func moved(parts []wire.Part, at view.Rect, id uint32, side, by int) (split uint
 		}
 		j = of[n]
 	}
-	if i < 0 {
+	if e.split < 0 {
 		return 0, nil
 	}
+	if side == toLeft || side == toUp {
+		by = -by
+	}
+	return e.shifted(parts, by)
+}
+
+// shifted is the split a border is in, and the shares of its parts once that has gone by cells down or
+// to the right, or up or to the left: as far as the panes there each keep one, and nil where it goes nowhere
+func (e edge) shifted(parts []wire.Part, by int) (split uint32, shares []uint16) {
+	i, k, cells, down := e.split, e.behind, e.cells, parts[e.split].Down
 	of, ends := within(parts, i), ends(parts, i, cells)
 	sums, sum := make([]int, len(of)+1), 0
 	for n, p := range of { // each border's shares, or those that have it where it is
@@ -211,10 +227,7 @@ func moved(parts []wire.Part, at view.Rect, id uint32, side, by int) (split uint
 			sums[n+1] = (ends[n]*wire.Whole + cells/2) / cells
 		}
 	}
-	if side == toLeft || side == toUp {
-		by = -by
-	}
-	lo, hi := least(parts, of[k]).along(side >= toUp), ends[k+1]-least(parts, of[k+1]).along(side >= toUp)
+	lo, hi := least(parts, of[k]).along(down), ends[k+1]-least(parts, of[k+1]).along(down)
 	if k > 0 {
 		lo += ends[k-1]
 	}

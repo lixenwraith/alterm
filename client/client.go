@@ -217,6 +217,7 @@ type client struct {
 	order         int
 	tab           wire.Tab
 	tabs          int
+	edges         []edge // the borders of that as it is shown
 	asks          []ask
 	numbers       uint32
 	untold        bool // what the tabs tell changed since the last frame
@@ -262,12 +263,14 @@ type client struct {
 	renames   bool
 	extras    [][]core.Extra
 
-	// The pointer: what the window has beside, none nested; whether alterm takes the
-	// pointer, in the window or nested as the settings ask;
-	// whose a button held is, the last press and a drag held at an edge
+	// The pointer: what the window has beside, none nested; whether alterm takes it, in the window or
+	// nested as the settings ask; whose a button held is; the last press; and a drag held at an edge
 	desktop  Desktop
 	pointing bool
 	grab     int
+	held     *session // the pane that press was on
+	border   border   // or the line
+	lit      *session // the pane whose link the last frame shows
 	pressed  press
 	edge     *time.Timer
 	at       [2]int     // the cell it is at, nowhere from a key or its leave on until it moves
@@ -317,7 +320,7 @@ func newClient(term terminal.Terminal, w io.Writer, cfg config.Config) *client {
 func (c *client) use(cfg config.Config) {
 	c.cfg, c.prefix, c.chorded, c.warned = cfg, cfg.Prefix.String(), c.desktop != nil || cfg.NestedChords, false
 	if c.pointing = c.desktop != nil || cfg.Pointer == config.PointerAlterm; !c.pointing { // it is the terminal's
-		c.at, c.grab = nowhere, grabNone
+		c.at, c.grab, c.held = nowhere, grabNone, nil
 		for _, s := range c.panes {
 			if s.sel != nil && s.sel.drag {
 				c.made(s)
@@ -524,7 +527,7 @@ func (c *client) draw() {
 	if c.done {
 		return
 	}
-	f, s := &c.frame, c.focus
+	f := &c.frame
 	if c.leading != c.strip.leading {
 		c.untold = c.untold || c.strip.tab.Waits || c.strip.shown.Waits
 		c.lay()
@@ -534,7 +537,9 @@ func (c *client) draw() {
 	}
 	f.Bare, f.Prefix, f.Message, f.List, f.Asks = c.bare(c.tabs), "", c.message, nil, ""
 	if t := c.typing; t != nil {
-		f.Asks, f.Text = t.asks, t.text
+		if f.Asks, f.Text, f.Fits = t.asks, t.text, ""; t.fits != nil {
+			f.Fits = t.fits(c, t.text)
+		}
 	}
 	linked := false
 	for _, s := range c.panes {
@@ -549,8 +554,8 @@ func (c *client) draw() {
 			s.pane.Mode = nil
 		}
 	}
-	if s != nil && (s.linked || s.pane.Link != 0) {
-		c.showLink(s)
+	if linked || c.lit != nil {
+		c.showLink()
 	}
 	if f.Leads = c.leading; c.leading && !c.strip.marked {
 		f.Prefix = c.prefix
@@ -655,10 +660,24 @@ func (c *client) under(s *session) bool {
 // URI of the link the pointer is over takes none, or one in that row would be shown no more. Of a
 // pane without the focus the strip says nothing, and where it is over that no line moves.
 func (c *client) room(s *session) int {
-	if s != c.focus || !c.under(s) || s.mode == nil && s.screen.Back <= 0 && !c.says() {
+	if s != c.focus || !c.under(s) || !c.covers() {
 		return s.pane.Place.H
 	}
 	return s.pane.Place.H - 1
+}
+
+// covers reports whether the strip, with no row of its own, is over one, but for a link's URI
+func (c *client) covers() bool {
+	return c.says() || c.focus != nil && (c.focus.mode != nil || c.focus.screen.Back > 0)
+}
+
+// onStrip reports whether the frame's row y is the strip's
+func (c *client) onStrip(y int) bool {
+	at := c.view.H - 1
+	if c.cfg.Strip.Top {
+		at = 0
+	}
+	return y == at && (!c.bare(c.tabs) || c.covers())
 }
 
 // says reports whether the strip says anything over a live screen, for which alone it is there
@@ -706,7 +725,7 @@ func (c *client) ring() {
 }
 
 // pointerModes are the pointer reports each mode a program set asks of the
-// terminal, the widest first
+// terminal
 var pointerModes = [...]struct {
 	mode  core.Mode
 	mouse terminal.MouseMode
@@ -725,28 +744,30 @@ const keyReleases = 1 << 1
 const keySources = terminal.KeySourceConsole | terminal.KeySourceProtocol | terminal.KeySourceHost
 
 // follow has the terminal report the pointer and key releases as the program of the pane with
-// the focus asks, the pointer but in the mode, and its buttons and drags as well
-// where alterm takes it; else the terminal's own selection and wheel are left to it.
+// the focus asks, the pointer but in the mode, and where alterm takes that as any pane's does, and
+// its buttons and drags as well; else the terminal's own selection and wheel are left to it.
 // Keys are asked for in full whatever the program asks, but nested in the legacy
 // form, where nothing is asked and each comes as a legacy terminal sends it.
 func (c *client) follow() {
 	mode, keys := terminal.MouseModeNone, terminal.KeyReportFull
-	if s := c.focus; s != nil {
+	for _, s := range c.panes {
+		if s != c.focus && !c.pointing {
+			continue
+		}
 		for _, p := range pointerModes {
 			if s.mode == nil && s.screen.State.Modes&p.mode != 0 {
-				mode = p.mouse
-				break
+				mode |= p.mouse
 			}
 		}
-		if s.screen.State.Keys&keyReleases != 0 {
-			keys |= terminal.KeyReportReleases
+		if c.pointing && s.linked {
+			mode |= terminal.MouseModeMotion
 		}
 	}
 	if c.pointing {
 		mode |= terminal.MouseModeClick | terminal.MouseModeDrag
-		if s := c.focus; s != nil && s.linked {
-			mode |= terminal.MouseModeMotion
-		}
+	}
+	if s := c.focus; s != nil && s.screen.State.Keys&keyReleases != 0 {
+		keys |= terminal.KeyReportReleases
 	}
 	if mode != c.mouse {
 		c.mouse = mode
@@ -865,7 +886,7 @@ func (c *client) update(m wire.Message) error {
 	if !s.screen.Held {
 		s.pane.Damage(u.Dirty, u.Scrolled)
 	}
-	if c.owed, c.rang = true, c.rang || rang; follows && s == c.focus {
+	if c.owed, c.rang = true, c.rang || rang; follows {
 		c.follow()
 	}
 	return nil
@@ -980,6 +1001,7 @@ var commands = [config.Commands]struct {
 	config.CommandGroupNext:   {run: func(c *client, _ *session) { c.stepGroup(1) }},
 	config.CommandGroupPrev:   {run: func(c *client, _ *session) { c.stepGroup(-1) }},
 	config.CommandGroupLast:   {run: func(c *client, _ *session) { c.showGroup(c.before) }},
+	config.CommandGroupFind:   {run: (*client).findGroup},
 	config.CommandDetach:      {run: func(c *client, _ *session) { c.done = true }},
 	config.CommandKill: {run: func(c *client, s *session) {
 		c.untyped()
@@ -1141,7 +1163,7 @@ func (c *client) claim(ev terminal.Event) bool {
 		return true
 	}
 	s := c.focus
-	if c.message != "" || s != nil && s.pane.Link != 0 {
+	if c.message != "" || c.lit != nil {
 		c.message, c.owed = "", true
 	}
 	c.at = nowhere
@@ -1229,49 +1251,9 @@ func (c *client) paste(ev terminal.Event) error {
 	return nil
 }
 
-// pointed hands the pointer to the program of the pane with the focus where it takes it, on its
-// screen, and else to alterm where alterm takes the pointer; a press's drags
-// and release go where it went. The strip's, a border's and a list's are no program's, nor is any
-// over a pane without the focus.
-func (c *client) pointed(ev terminal.Event) error {
-	s := c.focus
-	if s == nil || c.list != nil {
-		return nil
-	}
-	if c.pointing {
-		c.at = [2]int{ev.MouseX, ev.MouseY}
-		if link, _ := c.linkAt(s); link != s.pane.Link {
-			c.owed = true
-		}
-	}
-	x := ev.MouseX - s.pane.Place.X
-	line, on := c.line(s, ev.MouseY)
-	if on = on && x >= 0 && x < s.pane.Place.W; !on && len(c.panes) > 1 && c.grab == grabNone {
-		return nil
-	}
-	alterms := c.pointing && (c.grab == grabAlterm || c.grab == grabNone && !c.programs(s, ev))
-	switch held := ev.MouseBtn >= terminal.MouseBtnLeft && ev.MouseBtn <= terminal.MouseBtnRight; {
-	case ev.MouseAction == terminal.MouseActionRelease:
-		c.grab = grabNone
-	case ev.MouseAction == terminal.MouseActionPress && held && alterms:
-		c.grab = grabAlterm
-	case ev.MouseAction == terminal.MouseActionPress && held:
-		c.grab = grabProgram
-	}
-	y := int(line-s.screen.Top()) + s.screen.Back // on the live screen, which a program has it on
-	switch {
-	case alterms:
-		c.point(s, ev)
-	case on && x < int(s.screen.State.Cols) && y < int(s.screen.State.Rows):
-		ev.MouseX, ev.MouseY = x, y
-		return c.input(ev)
-	}
-	return nil
-}
-
 // left takes the link shown away as the pointer leaves the window, until it is back
 func (c *client) left(terminal.Event) error {
-	c.at, c.owed = nowhere, c.owed || c.focus != nil && c.focus.pane.Link != 0
+	c.at, c.owed = nowhere, c.owed || c.lit != nil
 	return nil
 }
 

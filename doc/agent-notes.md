@@ -334,6 +334,11 @@ techniques, a bullet each. Delete a note the code has since made impossible.
 - `view` compares a frame's lists by where they lie (`same`): what changes one gives it another slice.
 - What a frame pays with one pane is paid per pane by all: a map looked up in `client.update` cost 31
   instructions, and what the strip shows, copied to be compared, 55.
+- A row of `BenchmarkFrame` slower at the same instructions may be where the linker put its functions: 10 %
+  on a selection's or a link's row, in either build. Eight builds of each with
+  `go test -c -ldflags=-randlayout=<n>`, their medians compared, tell that from a cost.
+- A script (`listen`) that ends as it posts the client's last key closes the connection under that: it ends
+  by what the client sends, or by `hangsUp`.
 - toml's parser says the line after for what ends with its line (a key set twice, a bracket left
   open) and none for a key it takes for no key: `config.unparsed` asks it of the file's first lines.
 - That two clients are alike is read from what their terminals and servers were told, key by key

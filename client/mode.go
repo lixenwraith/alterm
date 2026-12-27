@@ -131,10 +131,16 @@ func (c *client) later(ev terminal.Event) bool {
 			return false
 		}
 	}
-	if len(c.queue) < queueMost {
+	if n := len(c.queue); c.grab == grabBorder && n > 0 && isDrag(ev) && isDrag(c.queue[n-1]) {
+		c.queue[n-1] = ev // a border goes to where the pointer is by then
+	} else if n < queueMost {
 		c.queue = append(c.queue, ev)
 	}
 	return true
+}
+
+func isDrag(ev terminal.Event) bool {
+	return ev.Type == terminal.EventMouse && ev.MouseAction == terminal.MouseActionDrag
 }
 
 // catchUp does what the events kept ask, until one is under way again, and reports whether

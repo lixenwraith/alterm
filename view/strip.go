@@ -136,6 +136,7 @@ type stripped struct {
 	current         int
 	prefix, message string
 	asks, text      string
+	fits            string
 	back, held      int
 	moded           bool
 	mode            Mode
@@ -152,13 +153,13 @@ func (v *View) restripped(f *Frame, p *Pane) bool {
 	}
 	moded, says, said := mode != nil, len(f.Prefix)+len(f.Message)+len(f.Asks) > 0, len(last.prefix)+len(last.message)+len(last.asks) > 0
 	if !v.restrip && f.Current == last.current && back == last.back && held == last.held &&
-		(!says && !said || f.Prefix == last.prefix && f.Message == last.message && f.Asks == last.asks && f.Text == last.text) &&
+		(!says && !said || f.Prefix == last.prefix && f.Message == last.message && f.Asks == last.asks && f.Text == last.text && f.Fits == last.fits) &&
 		moded == last.moded && (!moded || *mode == last.mode) && same(f.Tabs, last.tabs) && same(f.Left, last.left) && same(f.Right, last.right) {
 		return false
 	}
 	v.restrip = false
 	*last = stripped{left: f.Left, right: f.Right, tabs: f.Tabs, current: f.Current, prefix: f.Prefix, message: f.Message,
-		asks: f.Asks, text: f.Text, back: back, held: held, moded: moded}
+		asks: f.Asks, text: f.Text, fits: f.Fits, back: back, held: held, moded: moded}
 	if moded {
 		last.mode = *mode
 	}
@@ -216,6 +217,9 @@ func (v *View) strip(row []terminal.Cell) {
 	switch {
 	case asks:
 		wants = columns(asked(s.asks)) + columns(s.text) + 1 // and the cursor's
+		if s.fits != "" {
+			wants += 1 + columns(s.fits)
+		}
 		least = min(wants, room/2)
 	case s.message != "":
 		wants = 1 + columns(s.message)
@@ -243,7 +247,7 @@ func (v *View) strip(row []terminal.Cell) {
 	end -= prefixed
 	v.put(row[end-placed:end], 0, place, lit)
 	v.lay(row[:left], 0, s.left)
-	v.inks = v.inks[:0]
+	v.inks, v.tabbed = v.inks[:0], v.tabbed[:0]
 	v.ink(s.left, 0, 0, left)
 	v.ink(s.right, len(row)-right, len(row)-shown, len(row))
 	switch middle := row[left : end-placed]; {
@@ -251,6 +255,7 @@ func (v *View) strip(row []terminal.Cell) {
 		if v.typed = left + v.ask(middle, own); v.typed >= left+len(middle) {
 			v.typed = v.W // there is no room for it
 		}
+		v.put(middle, v.typed-left+2, s.fits, own)
 	case s.message != "":
 		v.put(middle, 1, s.message, own)
 	default:
@@ -307,12 +312,25 @@ func (v *View) tabs(row []terminal.Cell, left, wants int, names bool) {
 	for ; first < min(s.current, len(s.tabs)-1) && wants > len(row); first++ {
 		wants -= columns(s.tabs[first].Short)
 	}
+	v.first = first
 	for i, t := range s.tabs[first:] {
 		if !names && first+i != s.current {
 			t.Text = t.Short
 		}
+		v.tabbed = append(v.tabbed, left+min(at, len(row)))
 		at = v.piece(row, at, &t.Piece)
 	}
+	v.tabbed = append(v.tabbed, left+min(at, len(row)))
+}
+
+// Tab is the one of the frame's tabs that the strip last drawn has at its cell x, -1 for none
+func (v *View) Tab(x int) int {
+	for i := range max(len(v.tabbed)-1, 0) {
+		if x >= v.tabbed[i] && x < v.tabbed[i+1] {
+			return v.first + i
+		}
+	}
+	return -1
 }
 
 // width is the cells pieces take

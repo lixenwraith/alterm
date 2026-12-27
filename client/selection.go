@@ -1,10 +1,12 @@
 package client
 
 import (
+	"slices"
 	"time"
 
 	"github.com/lixenwraith/alterm/core"
 	"github.com/lixenwraith/alterm/view"
+	"github.com/lixenwraith/alterm/wire"
 	"github.com/lixenwraith/terminal"
 )
 
@@ -30,11 +32,14 @@ const (
 	edgeEvery  = 50 * time.Millisecond
 )
 
-// Whose a button held is: no one's, the program's, or alterm's, as its press was
+// Whose a button held is, as its press was: none is held; the program's; alterm's; a border's, which it
+// moves; or no one's
 const (
 	grabNone = iota
 	grabProgram
 	grabAlterm
+	grabBorder
+	grabLost
 )
 
 // units are what a selection grows by after one, two and three presses
@@ -69,11 +74,126 @@ type selection struct {
 // server takes
 var textMost = 16 << 20
 
-// press is a left press of alterm's, from which the next counts on
+// press is a left press of alterm's in a pane, from which the next there counts on
 type press struct {
+	of    uint32
 	at    time.Time
 	spot  view.Spot
 	count int
+}
+
+// paneAt is the pane shown with the frame's cell x, y in it, nil where that is the strip's or a line's
+func (c *client) paneAt(x, y int) *session {
+	for _, s := range c.panes {
+		if at := &s.pane.Place; x >= at.X && x < at.X+at.W && y >= at.Y && y < at.Y+at.H && !c.onStrip(y) {
+			return s
+		}
+	}
+	return nil
+}
+
+// pointed has the pointer be that of the pane under it: its program's, where that asks for it, or
+// alterm's. Off every pane the wheel is the focused one's, and what a button held does goes on where its
+// press was. Where the terminal keeps the pointer all of it but the focused pane's program's is no one's.
+func (c *client) pointed(ev terminal.Event) error {
+	if c.focus == nil || c.list != nil {
+		return nil
+	}
+	s := c.paneAt(ev.MouseX, ev.MouseY)
+	if c.pointing {
+		c.at = [2]int{ev.MouseX, ev.MouseY}
+		if of, link, _ := c.linkAt(); of != c.lit || of != nil && link != of.pane.Link {
+			c.owed = true
+		}
+	} else if s != c.focus {
+		s = nil
+	}
+	button := ev.MouseBtn >= terminal.MouseBtnLeft && ev.MouseBtn <= terminal.MouseBtnRight
+	if button && ev.MouseAction == terminal.MouseActionPress {
+		c.grabs(s, ev)
+	}
+	if c.grab != grabNone {
+		s = c.held
+	} else if s == nil && !button && ev.MouseAction == terminal.MouseActionPress {
+		s = c.focus
+	}
+	switch {
+	case c.grab == grabBorder:
+		c.drags(ev)
+	case s == nil || c.grab == grabLost:
+	case c.grab == grabAlterm || c.grab == grabNone && c.pointing && !c.programs(s, ev):
+		c.point(s, ev)
+	default:
+		c.hands(s, ev)
+	}
+	if ev.MouseAction == terminal.MouseActionRelease {
+		c.grab, c.held = grabNone, nil
+	}
+	return nil
+}
+
+// grabs takes a button's press on pane s, or off any: whose it is. On a pane without the focus it gives
+// it that, and is not its program's; the left one on a line between two holds that, and on a tab shows it.
+func (c *client) grabs(s *session, ev terminal.Event) {
+	c.grab, c.held = grabLost, s
+	left := ev.MouseBtn == terminal.MouseBtnLeft && c.pointing
+	switch {
+	case s != nil && c.pointing && !c.programs(s, ev):
+		c.grab = grabAlterm
+	case s != nil && s == c.focus:
+		c.grab = grabProgram
+	case s == nil && left && c.onStrip(ev.MouseY):
+		if g, i := c.groupOf(c.group), c.view.Tab(ev.MouseX); i >= 0 && i < len(g.Tabs) {
+			c.showTab(g.Tabs[i])
+		}
+	case s == nil && left:
+		if i := slices.IndexFunc(c.frame.Borders, func(b view.Border) bool {
+			return ev.MouseX >= b.X && ev.MouseX < b.X+b.W && ev.MouseY >= b.Y && ev.MouseY < b.Y+b.H
+		}); i >= 0 {
+			c.grab, c.border = grabBorder, border{c.tab.Parts[c.edges[i].split].ID, c.edges[i].behind}
+		}
+	}
+	if s != nil && s != c.focus {
+		c.change(&wire.Change{Do: wire.PaneFocus, ID: s.id})
+	}
+}
+
+// border is one between two panes for as long as a button holds it: the number of its split, and the one
+// of its parts it is behind
+type border struct {
+	split  uint32
+	behind int
+}
+
+// drags moves the border held to the pointer, as far as the panes beside it each keep a cell
+func (c *client) drags(ev terminal.Event) {
+	for i, e := range c.edges {
+		if ev.MouseAction == terminal.MouseActionDrag && c.border == (border{c.tab.Parts[e.split].ID, e.behind}) {
+			by := ev.MouseY - c.frame.Borders[i].Y
+			if c.frame.Borders[i].Upright {
+				by = ev.MouseX - c.frame.Borders[i].X
+			}
+			if of, shares := e.shifted(c.tab.Parts, by); shares != nil {
+				c.change(&wire.Change{Do: wire.SplitShare, ID: of, Shares: shares})
+			}
+			return
+		}
+	}
+}
+
+// hands gives the pointer to s's program where it is on its screen, or with a button of its own held at
+// the cell of that nearest by; as a text is typed a release alone
+func (c *client) hands(s *session, ev terminal.Event) {
+	line, _ := c.line(s, ev.MouseY)
+	x, y := ev.MouseX-s.pane.Place.X, int(line-s.screen.Top())+s.screen.Back
+	cols, rows := int(s.screen.State.Cols), int(s.screen.State.Rows)
+	if c.grab == grabProgram {
+		x, y = min(max(x, 0), cols-1), min(max(y, 0), rows-1)
+	}
+	if x >= 0 && x < cols && y >= 0 && y < rows && (c.typing == nil && s.mode == nil || ev.MouseAction == terminal.MouseActionRelease) {
+		ev.MouseX, ev.MouseY = x, y
+		c.put(&wire.Input{Session: s.id, Event: ev})
+	}
 }
 
 // programs reports whether ev is the program's: the live screen is shown, and not in
@@ -144,12 +264,12 @@ func (c *client) spot(s *session, x, y int) view.Spot {
 // begin starts a selection at the pointer's cell, by the unit its presses ask
 func (c *client) begin(s *session, x, y int) {
 	spot, now, p := c.spot(s, x, y), time.Now(), &c.pressed
-	if now.Sub(p.at) < pressWait && spot == p.spot {
+	if now.Sub(p.at) < pressWait && s.id == p.of && spot == p.spot {
 		p.count = p.count%3 + 1
 	} else {
 		p.count = 1
 	}
-	p.at, p.spot = now, spot
+	p.of, p.at, p.spot = s.id, now, spot
 	by := units[p.count]
 	s.sel = &selection{anchor: spot, extent: spot, by: by, from: view.Selection{Start: spot, End: spot}, at: [2]int{x, y},
 		some: by != view.ByCell, drag: true, making: true}
@@ -186,7 +306,7 @@ func (c *client) beyond(s *session, y int) int {
 // creep scrolls a drag held above the view a line back, or one held below
 // it a line forth
 func (c *client) creep() {
-	if s := c.focus; s != nil && s.sel != nil && s.sel.drag {
+	if s := c.held; s != nil && s.sel != nil && s.sel.drag {
 		c.scroll(s, c.beyond(s, s.sel.at[1]))
 	}
 }

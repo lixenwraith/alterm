@@ -120,35 +120,40 @@ func (s *session) plane(u *wire.Update) {
 	}
 }
 
-// linkAt is the link under the pointer and its URI, which is asked for once: none
-// where s holds it no more and while cells are being selected
-func (c *client) linkAt(s *session) (link uint32, uri string) {
-	line, on := c.line(s, c.at[1])
-	x := c.at[0] - s.pane.Place.X
-	if !s.linked || s.sel != nil && s.sel.drag || !on || x < 0 || x >= s.pane.Place.W {
-		return 0, ""
+// linkAt is the link under the pointer, the pane it is in, nil for none, and its URI, which is asked
+// for once: none where that pane holds it no more and while cells are being selected
+func (c *client) linkAt() (s *session, link uint32, uri string) {
+	if s = c.paneAt(c.at[0], c.at[1]); s == nil || !s.linked || s.sel != nil && s.sel.drag {
+		return nil, 0, ""
 	}
-	if link = s.screen.Link(view.Spot{Line: line, X: x}); link == 0 {
-		return 0, ""
+	line, on := c.line(s, c.at[1])
+	if link = s.screen.Link(view.Spot{Line: line, X: c.at[0] - s.pane.Place.X}); link == 0 || !on {
+		return nil, 0, ""
 	}
 	uri, asked := s.uris[link]
 	if !asked {
 		c.askURI(s, link)
 	}
 	if uri == "" {
-		return 0, ""
+		return nil, 0, ""
 	}
-	return link, uri
+	return s, link, uri
 }
 
 // showLink has the frame show the link under the pointer, its URI on the strip, but where
 // that says what came of opening it
-func (c *client) showLink(s *session) {
-	link, uri := c.linkAt(s)
-	if link != 0 && link != s.pane.Link {
+func (c *client) showLink() {
+	s, link, uri := c.linkAt()
+	if s != nil && (s != c.lit || link != s.pane.Link) {
 		c.message = ""
 	}
-	if s.pane.Link, c.frame.Message = link, c.message; c.message == "" {
+	if c.lit != nil {
+		c.lit.pane.Link = 0
+	}
+	if c.lit = s; s != nil {
+		s.pane.Link = link
+	}
+	if c.frame.Message = c.message; c.message == "" {
 		c.frame.Message = uri
 	}
 }
@@ -163,8 +168,8 @@ func (c *client) resolved(s *session, f *wire.Fetched) {
 // opens reports whether ev, a press, opens a link: with the settings' modifier
 // held, over the one the last frame showed
 func (c *client) opens(s *session, ev terminal.Event) bool {
-	link, _ := c.linkAt(s)
-	return link != 0 && link == s.pane.Link && c.holds(ev, c.cfg.Links.Modifier)
+	of, link, _ := c.linkAt()
+	return of == s && link == s.pane.Link && c.holds(ev, c.cfg.Links.Modifier)
 }
 
 // barred is why uri opens nowhere, "" where it may: it holds a control character,

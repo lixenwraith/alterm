@@ -5,22 +5,29 @@ an item when it lands; this file is not a changelog.
 
 Priorities: P1 is wanted next, P2 is convenient follow-up, P3 is an idea.
 
-## The pointer is the focused pane's alone
+## A pane is swapped with no other, and nothing goes to another group
 
-- Priority: P1
-- Affected files: `client/`, `view/`, `config/`
-
-A press on another pane, on the line between two or on a tab does nothing, and the wheel turns no pane
-but the one with the focus. Closes with the pointer that of the pane under it: a press there focuses
-it and is not sent to its program, a drag of a line moves it, and a press on a tab shows that.
-
-## A group is found by the list alone
-
-- Priority: P1
+- Priority: P2
 - Affected files: `client/`, `config/`
 
-With many groups the list is long. Closes with a command, `group_find`, that types a part of a name on
-the strip and shows the group that has it, as a search's text is typed.
+The server swaps two panes (`PaneSwap`) and moves a tab or sends a pane to any group (`TabMove`,
+`PaneSend`), and no command asks for it: `rotate` turns all of a tab, and `send_1` and `move_next` stay in
+the group. Closes with a command for each, the other pane chosen by its side and the group by its name as
+typed.
+
+## What tmux has and alterm has not
+
+- Priority: P3
+- Affected files: `client/`, `config/`, `wire/`, `server/`, `cmd/alterm/`
+
+- layouts: a tab's panes set even or tiled at once
+- a key repeated behind one prefix, as for a border's steps
+- what is typed sent to every pane of a tab
+- paste buffers: more than one copy kept, and one chosen
+- panes driven from a script: split, typed into and read by the command line
+- two clients on one group with a tab each
+
+Each closes with a command, or the last two with messages of their own.
 
 ## A key's program is not told the session shown
 

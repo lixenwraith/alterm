@@ -115,6 +115,7 @@ const (
 	CommandGroupNext    // show the next group
 	CommandGroupPrev    // the one before
 	CommandGroupLast    // the one shown before this
+	CommandGroupFind    // one by a part of its name
 	CommandDetach       // end the client: every session goes on
 	CommandKill         // end the session of the pane with the focus
 	CommandList         // list the groups, their tabs and panes, to show one
@@ -241,6 +242,7 @@ var commands = [Commands]struct {
 	CommandGroupNext:    {"group_next", pressed, "", "", ""},
 	CommandGroupPrev:    {"group_prev", pressed, "", "", ""},
 	CommandGroupLast:    {"group_last", pressed, "", "", ""},
+	CommandGroupFind:    {"group_find", pressed, "", "", ""},
 	CommandDetach:       {"detach", pressed, "d", "", ""},
 	CommandKill:         {"kill", pressed, "&", "", ""},
 	CommandList:         {"list", pressed | OverList, "s", "", ""},
