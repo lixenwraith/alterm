@@ -61,7 +61,7 @@ func shortDir(t testing.TB) string {
 
 // serve is a server on a socket of its own, its sessions run by start or as
 // pty runs them where start is nil, made as each of set has it
-func serve(t testing.TB, cfg config.Config, start func([]string, string, int, int) (program, error), set ...func(*server)) string {
+func serve(t testing.TB, cfg config.Config, start func(uint32, []string, string, int, int) (program, error), set ...func(*server)) string {
 	t.Helper()
 	path := filepath.Join(shortDir(t), "alterm", "server.sock")
 	ln, lock, err := listen(path)
@@ -110,9 +110,9 @@ type fake struct {
 
 // fakes is a start that hands each session's fake program out on the channel,
 // refusing past max
-func fakes(max int) (func([]string, string, int, int) (program, error), chan *fake) {
+func fakes(max int) (func(uint32, []string, string, int, int) (program, error), chan *fake) {
 	ch := make(chan *fake, max)
-	return func(_ []string, dir string, _, _ int) (program, error) {
+	return func(_ uint32, _ []string, dir string, _, _ int) (program, error) {
 		f := &fake{dir: dir, state: pty.State{Terminal: -1}, out: make(chan []byte), ended: make(chan struct{})}
 		select {
 		case ch <- f:
@@ -160,6 +160,7 @@ func (f *fake) Close() error {
 func (f *fake) Hold()            {}
 func (f *fake) Release()         {}
 func (f *fake) State() pty.State { return f.state }
+func (f *fake) Settled() bool    { return true }
 
 func (f *fake) Foreground() (name, dir string, again time.Duration) {
 	f.mu.Lock()
@@ -798,7 +799,7 @@ func TestNoClientKeepsAnEndedSessionPastItsGrace(t *testing.T) {
 			a.t.Errorf("the end is told as %d, want 3", m.Status)
 		}
 	}
-	first, err := startProgram([]string{"true"}, "/", 20, 5) // what every later program shares starts with it
+	first, err := startProgram(1, []string{"true"}, "/", 20, 5) // what every later program shares starts with it
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1073,8 +1074,68 @@ func TestWhatTheTreeTellsOfASession(t *testing.T) {
 	start, _ := fakes(1)
 	s := newServer(config.Config{History: 10}, nil, nil)
 	s.start = start
-	if ss, err := s.open(&wire.Attach{Dir: strings.Repeat("/d", wire.MaxDir/2+1), Argv: []string{"/bin/a\x1bb"}}, nil); err != nil || ss.pane != (wire.Pane{ID: 1, Program: "ab"}) {
+	if ss, err := s.open(&wire.Attach{Dir: strings.Repeat("/d", wire.MaxDir/2+1), Argv: []string{"/bin/a\x1bb"}}, nil); err != nil || ss.pane != (wire.Pane{ID: 1, Program: "ab", Command: wire.Command{Status: -1}}) {
 		t.Errorf("one started in a directory too long to tell is told of as %+v, %v", ss.pane, err)
+	}
+}
+
+// A command is timed from the read that brings its C to the one that brings the D, or a prompt in
+// a D's place, and the last one begun is told alone: of two in a read that runs or took none. A D
+// that ends no command changes nothing, and a client that asks is told all as it is then, where
+// the tree tells it a second after it was looked at last
+func TestACommandIsTimedByItsMarks(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const a, b, c = "\x1b]133;A\a", "\x1b]133;B\a", "\x1b]133;C\a"
+		ss, f := alone(t)
+		f.job = func() (string, string, time.Duration) { return "sh", "/", 0 }
+		at := func(ago time.Duration) int64 { return time.Now().Add(-ago).UnixNano() }
+		var began int64
+		for _, s := range []struct {
+			in   string
+			then time.Duration // how long nothing comes behind it
+			want wire.Command  // Began apart, 1 for as it was fed
+		}{
+			{a + "$ " + b, time.Second, wire.Command{Mark: core.MarkLine, Status: -1}},
+			{"ls\r\n" + c, 3 * time.Second, wire.Command{Mark: core.MarkOutput, Status: -1, Began: 1}},
+			{"out\r\n", 2 * time.Millisecond, wire.Command{Mark: core.MarkOutput, Status: -1}},
+			{"\x1b]133;D;3\a" + a + "$ " + b, time.Hour, wire.Command{Mark: core.MarkLine, Status: 3, Took: int64(3*time.Second + 2*time.Millisecond)}},
+			{"\r\n\x1b]133;D;130\a" + a + b, time.Second, wire.Command{Mark: core.MarkLine, Status: 3, Took: int64(3*time.Second + 2*time.Millisecond)}},
+			{c + "\x1b]133;D;1\a" + a, time.Second, wire.Command{Mark: core.MarkPrompt, Status: 1, Began: 1}},
+			{c + "\x1b]133;D;0\a" + a + b + c, time.Minute, wire.Command{Mark: core.MarkOutput, Status: -1, Began: 1}},
+			{a, time.Second, wire.Command{Mark: core.MarkPrompt, Status: -1, Took: int64(time.Minute)}},
+		} {
+			f.write(s.in)
+			if s.want.Began > 0 {
+				began = at(0)
+			}
+			s.want.Began = began
+			if got := ss.asked().Pane; got.Command != s.want || got.Program != "sh" || got.ID != 1 {
+				t.Errorf("%q: who asks is told %+v, want %+v", s.in, got, s.want)
+			}
+			if time.Sleep(s.then); s.then >= time.Second {
+				if synctest.Wait(); ss.pane.Command != s.want {
+					t.Errorf("%q: the tree tells %+v, want %+v", s.in, ss.pane.Command, s.want)
+				}
+			}
+		}
+		f.write(c)
+		time.Sleep(lookSoon)
+		synctest.Wait()
+		f.write("\x1b]133;D;9\a") // as the tree has been told just now
+		if tree, asks := ss.pane.Status, ss.asked().Status; tree != -1 || asks != 9 {
+			t.Errorf("right behind a D the tree has the status %d, and who asks is told %d", tree, asks)
+		}
+		f.Close()
+	})
+}
+
+// A session's program is told its session's number, and one it starts too
+func TestAProgramKnowsItsSession(t *testing.T) {
+	t.Setenv("ALTERM_SESSION", "77") // the server's own, one started in another alterm
+	a := dial(t, serve(t, config.Default(), nil), true)
+	for range 2 {
+		id := a.attach(0, 40, 5, "sh", "-c", `echo "in $ALTERM_SESSION, $(env | grep -c ^ALTERM_SESSION=)"; read x`)
+		a.shows(id, fmt.Sprintf("in %d, 1", id))
 	}
 }
 

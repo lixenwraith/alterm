@@ -5,9 +5,11 @@ package server
 import (
 	"encoding/binary"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -19,6 +21,7 @@ import (
 	"github.com/lixenwraith/alterm/core"
 	"github.com/lixenwraith/alterm/core/vt"
 	"github.com/lixenwraith/alterm/pty"
+	lines "github.com/lixenwraith/alterm/view" // the server's own view is a client's place in a session
 	"github.com/lixenwraith/alterm/wire"
 	"github.com/lixenwraith/terminal"
 )
@@ -30,6 +33,8 @@ const (
 	endGrace = 10 * time.Second       // how long a session is kept past its program's end for a client that has not taken that
 	lookSoon = 100 * time.Millisecond // how long after a session at rest writes what the tree tells of it is looked at
 	lookNext = time.Second            // and how long from one look to the next at least
+	feedMost = 100 * time.Millisecond // how long a client that asks for a session's facts waits for what its program wrote to be fed
+	feedStep = 50 * time.Microsecond  // and from one look whether it was to the next
 	shedMost = 1 << 12                // the lines of history a session lets go of for their memory to be handed back
 )
 
@@ -52,11 +57,13 @@ type program interface {
 	Hold()
 	Release()
 	State() pty.State
+	Settled() bool
 	Foreground() (name, dir string, again time.Duration)
 }
 
-func startProgram(argv []string, dir string, cols, rows int) (program, error) {
-	p, err := pty.Start(argv, dir, cols, rows)
+// startProgram runs argv as session id's program, which is told that number
+func startProgram(id uint32, argv []string, dir string, cols, rows int) (program, error) {
+	p, err := pty.Start(argv, dir, cols, rows, "ALTERM_SESSION="+strconv.FormatUint(uint64(id), 10))
 	if err != nil {
 		return nil, err
 	}
@@ -72,7 +79,7 @@ type session struct {
 	dir  string        // and where
 	done chan struct{} // the program ended
 
-	pane wire.Pane // what the tree tells of it, under the server's mu,
+	pane wire.Pane // what the tree told of it last, under the server's mu,
 	rev  uint64    // and the last change of the tree that it was part of
 
 	mu      sync.Mutex
@@ -87,13 +94,15 @@ type session struct {
 	syncGen uint32 // the one open, which the timer of an earlier one does not end
 	ended   bool
 	status  int
-	wrote   bool        // it changed a row,
-	rang    bool        // or its bell rang, since a client was last attached
-	look    *time.Timer // has the tree tell of it anew, once it wrote: none goes off while it rests
-	looks   bool        // that one is to come
-	looked  time.Time   // when the last did,
-	seen    uint64      // and fed as it was then
-	shed    int         // the lines its core let go of since their memory was last handed back
+	wrote   bool         // it changed a row,
+	rang    bool         // or its bell rang, since a client was last attached
+	look    *time.Timer  // has the tree tell of it anew, once it wrote: none goes off while it rests
+	looks   bool         // that one is to come
+	looked  time.Time    // when the last did,
+	seen    uint64       // and fed as it was then
+	shed    int          // the lines its core let go of since their memory was last handed back
+	command wire.Command // the one its shell began last, as its marks came,
+	began   time.Time    // and when that was, by a clock that nothing sets
 	dmg     []uint64
 	wraps   []uint64
 	planes  []uint64 // the rows that may hold an extra, and of them those an update sends
@@ -143,6 +152,10 @@ func clamp(cols, rows int) (int, int) {
 func (s *server) open(a *wire.Attach, by *conn) (*session, error) {
 	s.mu.Lock()
 	err, beside := s.takes(a.Place), s.sessions[a.To]
+	if err == nil {
+		s.last++ // the number is the session's from here on, and no other's where none comes of it
+	}
+	id := s.last
 	s.mu.Unlock()
 	if err != nil {
 		return nil, err
@@ -166,13 +179,13 @@ func (s *server) open(a *wire.Attach, by *conn) (*session, error) {
 		}
 	}
 	cols, rows := clamp(a.Cols, a.Rows)
-	prog, err := s.start(argv, dir, cols, rows)
+	prog, err := s.start(id, argv, dir, cols, rows)
 	if err != nil {
 		return nil, err
 	}
 	ss := s.newSession(prog, vt.New(cols, rows, s.cfg.History))
 	ss.argv, ss.dir = argv, dir
-	ss.pane = wire.Pane{Program: clean(filepath.Base(argv[0]), wire.MaxName)}
+	ss.pane = wire.Pane{Program: clean(filepath.Base(argv[0]), wire.MaxName), Command: ss.command}
 	if len(dir) <= wire.MaxDir {
 		ss.pane.Dir = dir
 	}
@@ -182,12 +195,11 @@ func (s *server) open(a *wire.Attach, by *conn) (*session, error) {
 		prog.Close()
 		return nil, err
 	}
-	s.last++
-	s.tree.plant(s.last, a.Place)
-	_, tb := s.tree.pane(s.last)
+	s.tree.plant(id, a.Place)
+	_, tb := s.tree.pane(id)
 	tb.typist = by
-	ss.id, ss.pane.ID, ss.rev = s.last, s.last, s.tree.Rev
-	s.sessions[ss.id] = ss
+	ss.id, ss.pane.ID, ss.rev = id, id, s.tree.Rev
+	s.sessions[id] = ss
 	s.changed()
 	return ss, nil
 }
@@ -217,7 +229,7 @@ func (ss *session) where() string {
 
 // newSession is prog and the core that reads it, of no number yet
 func (s *server) newSession(prog program, k core.Core) *session {
-	ss := &session{srv: s, prog: prog, done: make(chan struct{}), core: k, inKick: make(chan struct{}, 1)}
+	ss := &session{srv: s, prog: prog, done: make(chan struct{}), core: k, inKick: make(chan struct{}, 1), command: wire.Command{Status: -1}}
 	ss.u.Row, ss.u.Extra = ss.rowAt, ss.extraAt
 	ss.collect()
 	return ss
@@ -617,23 +629,81 @@ func (ss *session) settle() {
 	}
 }
 
-// tells has the tree tell of the session as it is, name and dir its program's, or as they
-// were told last where they are not known; under the lock
+// tells has the tree tell of the session as it is, name and dir its program's; under the lock
 func (ss *session) tells(name, dir string) {
-	p := wire.Pane{ID: ss.id, Copies: ss.state.Copies, Wrote: ss.wrote, Rang: ss.rang,
-		Program: clean(name, wire.MaxName), Title: clean(string(ss.title), wire.MaxName), Dir: dir}
 	s := ss.srv
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if p := ss.facts(name, dir); s.sessions[ss.id] == ss { // neither killed meanwhile nor ended
+		s.tell(ss, p)
+	}
+}
+
+// facts is what there is to tell of the session, name and dir its program's, or as they were
+// told last where they are not known; under the lock and the server's mu
+func (ss *session) facts(name, dir string) wire.Pane {
+	p := wire.Pane{ID: ss.id, Copies: ss.state.Copies, Wrote: ss.wrote, Rang: ss.rang, Command: ss.command,
+		Program: clean(name, wire.MaxName), Title: clean(string(ss.title), wire.MaxName), Dir: dir}
 	if p.Program == "" {
 		p.Program = ss.pane.Program
 	}
 	if p.Dir == "" || len(p.Dir) > wire.MaxDir {
 		p.Dir = ss.pane.Dir
 	}
-	if s.sessions[ss.id] == ss { // neither killed meanwhile nor ended
-		s.tell(ss, p)
+	return p
+}
+
+// asked is the session's facts as they are now, for the client alone that asked, with all that its
+// program wrote before: a prompt's program asks as soon as its shell has said how a command ended,
+// and may be here ahead of that
+func (ss *session) asked() *wire.Facts {
+	for end := time.Now().Add(feedMost); !ss.prog.Settled() && time.Now().Before(end); {
+		time.Sleep(feedStep)
 	}
+	name, dir, _ := ss.prog.Foreground()
+	ss.mu.Lock()
+	defer ss.mu.Unlock()
+	ss.srv.mu.Lock()
+	defer ss.srv.mu.Unlock()
+	return &wire.Facts{Pane: ss.facts(name, dir)}
+}
+
+// timed has the command that the session's shell began last by its marks, now that they moved
+// from what the state had to those of st: a command is timed from its C's coming to its D's, or to
+// that of any mark there is in a D's place. Both in one read, it took 0. Under the lock.
+func (ss *session) timed(st core.State) {
+	c := &ss.command
+	switch {
+	case st.Commands != ss.state.Commands:
+		ss.began = time.Now()
+		c.Began, c.Took = ss.began.UnixNano(), 0
+	case ss.state.Mark == core.MarkOutput && st.Mark != core.MarkOutput:
+		c.Took = int64(time.Since(ss.began))
+	}
+	c.Mark, c.Status = st.Mark, int(st.Status)
+}
+
+// mark finds the shell's mark m asks for among the lines a client may read now
+func (ss *session) mark(m *wire.Mark) *wire.Found {
+	ss.mu.Lock()
+	defer ss.mu.Unlock()
+	st := ss.state
+	f := &wire.Found{Session: ss.id, N: m.N, Lines: st.Lines, Status: -1}
+	top, anew := lines.Since(m.Lines, st.Lines)
+	if anew != 0 {
+		return f
+	}
+	y, x, alone := max(int64(m.From.Row)-top, math.MinInt32), m.From.X, st.Modes&core.ModeAltScreen != 0
+	if alone && y < 0 { // the alternate screen, whose program draws every row
+		y, x = 0, -1
+	}
+	at, ok := ss.core.Mark(m.Kind, int(y), x, m.Back)
+	if !ok || alone && at.Y < 0 {
+		return f
+	}
+	f.Found, f.First, f.Status = true, wire.Spot{Row: int(at.Y), X: int(at.X)}, int(at.Status)
+	f.Last = f.First
+	return f
 }
 
 // clean is text as a line may hold it, most bytes at most
@@ -673,6 +743,9 @@ func (ss *session) collect() {
 	for n := rune(len(ss.names)); n < rune(st.Clusters); n++ {
 		ss.name = ss.core.Cluster(ss.name[:0], core.ClusterFirst+n)
 		ss.names = append(ss.names, string(ss.name))
+	}
+	if st.Commands != ss.state.Commands || st.Mark != ss.state.Mark {
+		ss.timed(st)
 	}
 	ss.state = st
 	ss.modes.Store(uint64(st.Modes) | uint64(st.Keys)<<32)

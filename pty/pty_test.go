@@ -317,6 +317,50 @@ func TestAProgramHeldLosesNothing(t *testing.T) {
 	}
 }
 
+// What a program wrote is settled once who reads it comes for more and there is none: not while
+// it waits to be read, nor while what was read last is not done with
+func TestWhatAProgramWroteIsSettledOnceReadAndDoneWith(t *testing.T) {
+	p, err := Start([]string{"sh", "-c", "stty -echo; printf one; read x; printf two; read x"}, t.TempDir(), 80, 24)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	gives, takes := make(chan string), make(chan bool)
+	go func() { // a reader that a test lets go on
+		for buf := make([]byte, 100); ; {
+			n, err := p.Read(buf)
+			if err != nil {
+				close(gives)
+				return
+			}
+			gives <- string(buf[:n])
+			<-takes
+		}
+	}()
+	for _, word := range []string{"one", "two"} {
+		if got := <-gives; !strings.Contains(got, word) {
+			t.Fatalf("the program writes %q, not %s", got, word)
+		}
+		time.Sleep(10 * time.Millisecond)
+		if p.Settled() {
+			t.Errorf("%s is settled as it is read", word)
+		}
+		takes <- true
+		for end := time.Now().Add(10 * time.Second); !p.Settled(); time.Sleep(time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatalf("%s is never settled", word)
+			}
+		}
+		p.Write([]byte("x\n"))
+	}
+	for range gives { // to its end
+		takes <- true
+	}
+	if !p.Settled() {
+		t.Error("a program that ended writes on")
+	}
+}
+
 // A program's environment names its terminal and none it was started from
 func TestAProgramsEnvironmentNamesItsTerminal(t *testing.T) {
 	for _, kv := range []string{"TERM=screen", "COLORTERM=24bit", "TERM_PROGRAM=other", "TMUX=/tmp/s,1,0", "KITTY_WINDOW_ID=3", "ALTERM_KEPT=1"} {

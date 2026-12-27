@@ -34,10 +34,20 @@ Each closes with a command, or the last two with messages of their own.
 - Priority: P3
 - Affected files: `wire/`, `server/`, `client/run.go`
 
-One of the settings' `[programs]` runs knowing nothing of the tab its key was pressed over: not its
-session's number, by which `alterm kill` takes it, nor its directory, which the client is not told
-either. Closes with a message that carries an environment, an `Attach`'s for a program in a tab,
-and the client giving one in the background the same.
+One of the settings' `[programs]` runs in a tab with that tab's own number (`ALTERM_SESSION`), and in
+the background with none: neither knows the session its key was pressed over, by whose number
+`alterm kill` takes it and a `Look` tells its directory. Closes with an `Attach` that names that
+session, which the server puts in the program's environment beside its own, and the client giving
+one in the background the same.
+
+## A command in history has no time
+
+- Priority: P3
+- Affected files: `core/`, `server/`, `wire/`
+
+A `D`'s mark keeps its status, so a command that failed is found in history. When it began and how
+long it took are told of the last command alone. Closes with the server keeping both for each `D` that
+history holds, by its line's number, and `Found` telling them.
 
 ## The window's edge keeps its color as the settings are read again
 

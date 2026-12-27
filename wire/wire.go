@@ -21,7 +21,7 @@ import (
 )
 
 // Version is the protocol's, which a Hello carries: the two ends must agree
-const Version = 7
+const Version = 8
 
 // MaxFrame bounds a frame's type and payload, so no peer can ask for more memory, and
 // MaxText the bytes of the text a Search looks for. A Tree is held to a frame by the rest: the
@@ -37,7 +37,7 @@ const (
 
 // treeMost is the longest Tree there can be, each session in a tab and a group of its own and
 // every text at its most, which a frame holds: this does not compile where one would not
-const treeMost = 17 + MaxSessions*(4+22+MaxName+24+MaxName+21+2*MaxName+MaxDir)
+const treeMost = 17 + MaxSessions*(4+22+MaxName+24+MaxName+46+3*MaxName+MaxDir)
 const _ = uint(MaxFrame - treeMost)
 
 // Type is a message's kind, the byte after a frame's length
@@ -67,6 +67,9 @@ const (
 	TypeWatch   // to the server, as is the next
 	TypeChange
 	TypeTree // to the client, once it sent a Watch
+	TypeMark // to the server, as is the next
+	TypeLook
+	TypeFacts // to the client, only in answer to a Look
 )
 
 // Errors a frame or a payload is refused with
@@ -309,15 +312,35 @@ type Search struct {
 	Text       string
 }
 
-// Found answers the Search N that no later one ended: where Found is set, with the first
-// cell and the last of the match, their rows numbered as with Lines sent to history. Where
-// that numbers the lines anew since the Search, none was looked for to the end.
+// Found answers the Search N that no later one ended, and a Mark: where Found is set, with the
+// first cell and the last of the match, their rows numbered as with Lines sent to history, or
+// with a mark's cell as both and the Status a core.MarkEnd gave, -1 for any other. Where that
+// numbers the lines anew since the Search, none was looked for to the end.
 type Found struct {
 	Session, N  uint32
 	Found       bool
 	Lines       uint64
 	First, Last Spot
+	Status      int
 }
+
+// Mark asks for the mark of Kind, as core numbers them, that a shell printed nearest to From: the
+// last that stands ahead of it, Back, else the first behind it. From and N are as a Search has
+// them, which this ends none of.
+type Mark struct {
+	Session, N uint32
+	Kind       uint8
+	Back       bool
+	Lines      uint64
+	From       Spot
+}
+
+// Look asks for the Facts of a session's pane as they are then, where a Tree tells them once a
+// second at most
+type (
+	Look  struct{ Session uint32 }
+	Facts struct{ Pane }
+)
 
 // Watch asks for the tree whole, and for each change of it from then on
 type Watch struct{}
@@ -391,12 +414,24 @@ type Part struct {
 }
 
 // Pane is what the server knows of a session: the program in its foreground, the title that
-// set, the directory it is in, how many selections were set, and whether it changed a row or
+// set, the directory it is in, and the machine that is on where a shell says that it is
+// another than the server's; how many selections were set, and whether it changed a row or
 // rang with no client attached
 type Pane struct {
-	ID, Copies          uint32
-	Wrote, Rang         bool
-	Program, Title, Dir string
+	ID, Copies                uint32
+	Wrote, Rang               bool
+	Program, Title, Dir, Host string
+	Command
+}
+
+// Command is what a pane's shell said by its marks: the last of them, as core numbers those, so
+// that with core.MarkPrompt or core.MarkLine it is at a prompt, and of the command it began last
+// the status, -1 while that runs and where none was told, when it began, in nanoseconds since
+// 1970, 0 for none yet, and the nanoseconds it took, 0 while it runs
+type Command struct {
+	Mark        uint8
+	Status      int
+	Began, Took int64
 }
 
 func (*Hello) Type() Type    { return TypeHello }
@@ -432,6 +467,9 @@ func (*Found) Type() Type    { return TypeFound }
 func (*Watch) Type() Type    { return TypeWatch }
 func (*Change) Type() Type   { return TypeChange }
 func (*Tree) Type() Type     { return TypeTree }
+func (*Mark) Type() Type     { return TypeMark }
+func (*Look) Type() Type     { return TypeLook }
+func (*Facts) Type() Type    { return TypeFacts }
 
 // news makes an empty message of each type
 var news = [...]func() Message{
@@ -446,7 +484,8 @@ var news = [...]func() Message{
 	TypeFetch: func() Message { return new(Fetch) }, TypeFetched: func() Message { return new(Fetched) },
 	TypeSearch: func() Message { return new(Search) }, TypeFound: func() Message { return new(Found) },
 	TypeWatch: func() Message { return new(Watch) }, TypeChange: func() Message { return new(Change) },
-	TypeTree: func() Message { return new(Tree) },
+	TypeTree: func() Message { return new(Tree) }, TypeMark: func() Message { return new(Mark) },
+	TypeLook: func() Message { return new(Look) }, TypeFacts: func() Message { return new(Facts) },
 }
 
 // Append appends m's frame to dst
@@ -745,12 +784,25 @@ func (m *Search) get(d *dec) {
 }
 
 func (m *Found) put(b []byte) []byte {
-	return spot(spot(u64(flag(u32(u32(b, m.Session), m.N), m.Found), m.Lines), m.First), m.Last)
+	return i32(spot(spot(u64(flag(u32(u32(b, m.Session), m.N), m.Found), m.Lines), m.First), m.Last), m.Status)
 }
 
 func (m *Found) get(d *dec) {
-	m.Session, m.N, m.Found, m.Lines, m.First, m.Last = d.u32(), d.u32(), d.flag(), d.u64(), d.spot(), d.spot()
+	m.Session, m.N, m.Found, m.Lines, m.First, m.Last, m.Status = d.u32(), d.u32(), d.flag(), d.u64(), d.spot(), d.spot(), d.i32()
 }
+
+func (m *Mark) put(b []byte) []byte {
+	return spot(u64(flag(append(u32(u32(b, m.Session), m.N), m.Kind), m.Back), m.Lines), m.From)
+}
+
+func (m *Mark) get(d *dec) {
+	m.Session, m.N, m.Kind, m.Back, m.Lines, m.From = d.u32(), d.u32(), d.u8(), d.flag(), d.u64(), d.spot()
+}
+
+func (m *Look) put(b []byte) []byte  { return u32(b, m.Session) }
+func (m *Look) get(d *dec)           { m.Session = d.u32() }
+func (m *Facts) put(b []byte) []byte { return pane(b, &m.Pane) }
+func (m *Facts) get(d *dec)          { m.Pane = d.pane() }
 
 func (*Watch) put(b []byte) []byte { return b }
 func (*Watch) get(*dec)            {}
@@ -776,6 +828,29 @@ const (
 	markRang
 )
 
+func pane(b []byte, p *Pane) []byte {
+	var marks uint8
+	if p.Wrote {
+		marks |= markWrote
+	}
+	if p.Rang {
+		marks |= markRang
+	}
+	b = str(str(str(append(u32(u32(b, p.ID), p.Copies), marks), p.Program), p.Title), p.Dir)
+	return u64(u64(i32(append(str(b, p.Host), p.Mark), p.Status), uint64(p.Began)), uint64(p.Took))
+}
+
+func (d *dec) pane() Pane {
+	p := Pane{ID: d.u32(), Copies: d.u32()}
+	marks := d.u8()
+	p.Wrote, p.Rang = marks&markWrote != 0, marks&markRang != 0
+	if p.Program, p.Title, p.Dir, p.Host = d.line(MaxName), d.line(MaxName), d.str(), d.line(MaxName); len(p.Dir) > MaxDir {
+		d.err = ErrPayload
+	}
+	p.Mark, p.Status, p.Began, p.Took = d.u8(), d.i32(), int64(d.u64()), int64(d.u64())
+	return p
+}
+
 func (m *Tree) put(b []byte) []byte {
 	b = u16(ids(u32(u32(b, m.N), m.Last), m.Order), len(m.Groups))
 	for _, g := range m.Groups {
@@ -789,15 +864,8 @@ func (m *Tree) put(b []byte) []byte {
 		}
 	}
 	b = u16(b, len(m.Panes))
-	for _, p := range m.Panes {
-		var marks uint8
-		if p.Wrote {
-			marks |= markWrote
-		}
-		if p.Rang {
-			marks |= markRang
-		}
-		b = str(str(str(append(u32(u32(b, p.ID), p.Copies), marks), p.Program), p.Title), p.Dir)
+	for i := range m.Panes {
+		b = pane(b, &m.Panes[i])
 	}
 	return b
 }
@@ -818,13 +886,7 @@ func (m *Tree) get(d *dec) {
 		}
 	}
 	for n := d.u16(); n > 0 && d.err == nil; n-- {
-		p := Pane{ID: d.u32(), Copies: d.u32()}
-		marks := d.u8()
-		p.Wrote, p.Rang = marks&markWrote != 0, marks&markRang != 0
-		if p.Program, p.Title, p.Dir = d.line(MaxName), d.line(MaxName), d.str(); len(p.Dir) > MaxDir {
-			d.err = ErrPayload
-		}
-		m.Panes = append(m.Panes, p)
+		m.Panes = append(m.Panes, d.pane())
 	}
 }
 
@@ -917,13 +979,15 @@ func (m *Sessions) get(d *dec) {
 func putState(b []byte, s core.State) []byte {
 	b = i32(i32(i32(i32(i32(b, int(s.Cols)), int(s.Rows)), int(s.CursorX)), int(s.CursorY)), int(s.History))
 	b = u32(u32(u64(u32(b, uint32(s.Modes)), s.Lines), s.Titles), s.Bells)
-	return append(u32(u32(u32(b, s.Colors), s.Copies), s.Clusters), s.Keys, s.Cursor)
+	b = i32(u32(u32(u32(u32(u32(b, s.Colors), s.Copies), s.Clusters), s.Commands), s.Dirs), int(s.Status))
+	return append(b, s.Mark, s.Keys, s.Cursor)
 }
 
 func (d *dec) state() core.State {
 	return core.State{Cols: int32(d.i32()), Rows: int32(d.i32()), CursorX: int32(d.i32()), CursorY: int32(d.i32()),
 		History: int32(d.i32()), Modes: core.Mode(d.u32()), Lines: d.u64(), Titles: d.u32(), Bells: d.u32(),
-		Colors: d.u32(), Copies: d.u32(), Clusters: d.u32(), Keys: d.u8(), Cursor: d.u8()}
+		Colors: d.u32(), Copies: d.u32(), Clusters: d.u32(), Commands: d.u32(), Dirs: d.u32(), Status: int32(d.i32()),
+		Mark: d.u8(), Keys: d.u8(), Cursor: d.u8()}
 }
 
 // marked counts the bits set in m

@@ -23,7 +23,7 @@ offset  size  field
 
 Every number in a payload is little-endian. Cells cross as they lie in memory,
 twelve bytes each, and their extras eight, which a `Hello` checks: it carries a
-known cell and a known extra beside the version, 7, and a peer that lays either
+known cell and a known extra beside the version, 8, and a peer that lays either
 out otherwise, or speaks another version, is refused. The version is told of one refused, so
 a client knows an older server from a newer.
 
@@ -57,6 +57,9 @@ To the server:
 - `Search`: the match of a text nearest a cell, back or forth, by the client's own
   number: the text 1,024 bytes at most, the cell a `Spot`, its row numbered as with
   `Lines` sent to history.
+- `Mark`: the [shell's mark](core.md#a-shells-marks) of a kind nearest to a cell, ahead of it or
+  behind it, by the client's own number: a `Spot` as a `Search` has it.
+- `Look`: a pane's facts, as they are then.
 - `Watch`: the tree asked for whole, and each change of it from then on.
 - `Change`: a change of the tree, one of [those there are](#a-change-of-the-tree).
 
@@ -77,11 +80,17 @@ To the client:
   the state's `Colors`; the clusters from the one asked for on that fit 32 KiB,
   each a byte of its length and its runes, with the state's `Clusters`, so a
   client asks on from where an answer ends.
-- `Found`: the answer to a `Search`, by its number: whether there is a match, and the
-  `Spot`s of its first cell and its last, their rows numbered as with `Lines`.
+- `Found`: the answer to a `Search` or a `Mark`, by its number: whether there is a match, and the
+  `Spot`s of its first cell and its last, their rows numbered as with `Lines`. Of a mark both are
+  its cell, and `Status` what a `D` said, -1 for any other.
+- `Facts`: the answer to a `Look`: a [`Pane`](#a-pane), as a `Tree` has one.
 - `Tree`: the groups, tabs and panes, to a client that sent a `Watch`: all there are, and
   after that those that changed. `Tree.Apply` brings a client's copy up to date.
 - `Title`, `Sessions`, `Exited`, `Error`.
+
+The state in an `Update` has what a shell said so far: the last mark's kind, the commands begun and
+the last one's status. So a client that shows a session knows with the rows whether its shell is
+at a prompt; when a command began and how long it took is its pane's to tell.
 
 A client places history's rows by `State.Lines`, row `y` line `Lines + y`. A
 resize that changes the width, or a height that brings lines back from history,
@@ -166,13 +175,22 @@ tab its group.
 ### A pane
 
 What the server knows of a session, attached to or not, a program's name, its title and its
-directory, `Copies`, and two marks, is told once a second at most:
+directory, `Copies`, two marks and its shell's last command, is told once a second at most. A
+`Look` is answered at once, of any session, by `Facts` that hold all this as it is then, with
+what the program had written when it came: a program that a shell runs for its prompt asks for
+its own, by the number in `ALTERM_SESSION`, right behind the `D` that ended the command.
 
 - `Wrote` and `Rang` say that it changed a row, and that its bell rang, with no client
   attached. They go as one attaches.
 - `Copies` counts the selections its program set. As it moves a client fetches both, attached
   or not, and one put at a count past the last it took is new. What the first `Tree` counts
   was set before, and a pane that comes later began at 0.
+- `Mark` is the kind of the last mark its shell printed, as `core` numbers them: 1 or 2, it is at a
+  prompt; 3, a command runs; 4, one ended; 0, it printed none. `Status` is the last command's, -1
+  while it runs and where none was told. `Began` is when it began, by the server's clock, in
+  nanoseconds since 1970, 0 for none yet, and `Took` the nanoseconds from there to its end, 0
+  while it runs: a client counts those itself, and is told nothing meanwhile. A command whose
+  beginning and end the server read at once took 0 too.
 - A program that set one as it ended has its pane in one `Tree` more, though no tab names it,
   and what it set can be fetched for ten seconds.
 - A name and a title hold no control character. A directory is a path's bytes, whatever they
@@ -197,6 +215,19 @@ directory, `Copies`, and two marks, is told once a second at most:
 - Where a `Found` numbers the rows anew since the `Search`, by `Lines`, the search was cut
   short: the client asks again from where its cursor is once the update that numbers them
   so has come.
+
+## A shell's mark
+
+- `Kind` is 1 for a prompt, 2 for a command line, 3 for a command's output, 4 for its end. The mark
+  found stands strictly before the cell asked from, back, or behind it, forth. An X of -1 is before
+  a row's first cell, so one at a row's first is found forth from there.
+- The last command's output is from the last 3 to the 4 after it. That is asked for forth from the
+  column before the 3's own, as a command that printed nothing has both at one cell.
+- One that stands past a row's last cell has the session's width as its X, till text comes to wrap
+  there and takes it to the next row.
+- On the alternate screen its marks alone are found. Where a `Found` numbers the rows anew since the
+  `Mark`, by `Lines`, none was looked for, and the client asks again as for a search.
+- It is answered in the order asked, and ends no search.
 
 ## A session's flow
 

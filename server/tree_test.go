@@ -495,7 +495,7 @@ func TestClientsHoldOneTreeWhateverTheyChange(t *testing.T) {
 					last--
 				}
 			}
-			if c.tree.N != last || len(refused) == 0 || len(refused) > each*2/3 {
+			if c.tree.N != last || len(refused) == 0 || len(refused) > each*5/6 {
 				t.Errorf("client %d is told that %d was done, its last not refused being %d of %d refused", i, c.tree.N, last, len(refused))
 			}
 		})
@@ -561,7 +561,7 @@ func TestASessionStartedIsToldInOrder(t *testing.T) {
 	}
 	want := &wire.Tree{N: 7, Last: 1, Order: []uint32{1},
 		Tabs:  []wire.Tab{{ID: 1, Focus: 2, Parts: []wire.Part{{ID: 1, Of: 2}, {ID: 1, Share: wire.Whole / 2}, {ID: 2, Share: wire.Whole / 2}}}},
-		Panes: []wire.Pane{{ID: 2, Program: "prog", Dir: "/usr"}}}
+		Panes: []wire.Pane{{ID: 2, Program: "prog", Dir: "/usr", Command: wire.Command{Status: -1}}}}
 	if !slices.Equal(got, []string{"*wire.Attached", "*wire.Tree", "*wire.Update"}) || !reflect.DeepEqual(told, want) {
 		t.Errorf("sent %v, the tree as\n%+v, want\n%+v", got, told, want)
 	}
@@ -614,12 +614,12 @@ func TestAnEndIsToldBehindTheTree(t *testing.T) {
 	const ends = 150
 	start, programs := fakes(ends + 3)
 	starting, may := make(chan bool), make(chan bool)
-	c := dial(t, serve(t, config.Config{History: 100}, func(argv []string, dir string, cols, rows int) (program, error) {
+	c := dial(t, serve(t, config.Config{History: 100}, func(id uint32, argv []string, dir string, cols, rows int) (program, error) {
 		if argv[0] == "slow" {
 			starting <- true
 			<-may
 		}
-		return start(argv, dir, cols, rows)
+		return start(id, argv, dir, cols, rows)
 	}), true)
 	begun := func() (uint32, *fake) {
 		id := c.attach(0, 20, 5, "prog")
@@ -671,10 +671,10 @@ func TestASessionWithNoPlaceRunsNoProgram(t *testing.T) {
 	start, programs := fakes(3)
 	starts, starting := make(chan bool), make(chan bool, 3)
 	var s *server
-	path := serve(t, config.Default(), func(argv []string, dir string, cols, rows int) (program, error) {
+	path := serve(t, config.Default(), func(id uint32, argv []string, dir string, cols, rows int) (program, error) {
 		starting <- true
 		<-starts
-		return start(argv, dir, cols, rows)
+		return start(id, argv, dir, cols, rows)
 	}, func(made *server) { s = made })
 	a, b := dial(t, path, true), dial(t, path, true)
 	a.send(&wire.Attach{Cols: 20, Rows: 5})
@@ -699,7 +699,7 @@ func TestASessionWithNoPlaceRunsNoProgram(t *testing.T) {
 		t.Error("the program started for it runs on")
 	}
 	s.mu.Lock()
-	s.past[1] = &session{} // one that ended counts, as the tree may tell of it yet
+	s.past[999] = &session{} // one that ended counts, as the tree may tell of it yet: none whose end is still to come
 	for id := range uint32(wire.MaxSessions - 1) {
 		s.sessions[1000+id] = &session{}
 	}

@@ -176,14 +176,18 @@ func (s *server) cut(short bool) {
 
 // listVersion is the version of list, which another version of the server reads, and
 // listLeast the oldest this one does. Version 1 had no tree, nor what a session and a client
-// have for it.
-const listVersion, listLeast = 2, 1
+// have for it, and up to 2 none had what a shell says, nor the cores beside it.
+const listVersion, listLeast = 3, 1
 
 // listFor is the version of list an alterm reads that speaks a version of the messages: up to
-// 6 those had no tree, and so has the list
+// 6 those had no tree, and up to 7 nothing of a shell's marks, and so has the list
 func listFor(messages string) int {
-	if n, err := strconv.Atoi(messages); err == nil && n <= 6 {
+	n, err := strconv.Atoi(messages)
+	switch {
+	case err == nil && n <= 6:
 		return 1
+	case err == nil && n == 7:
+		return 2
 	}
 	return listVersion
 }
@@ -216,6 +220,7 @@ type listed struct {
 	Dir     string    // and where
 	Pane    wire.Pane // what the tree told of it, and the last change that it was part of
 	Rev     uint64
+	Began   int64    // when its shell's last command did, by the clock both read
 	ss      *session // in the server that saved it, or was made of the list
 }
 
@@ -335,6 +340,14 @@ func (l *list) walk(p *pack) {
 			p.flag(&is.Pane.Wrote, &is.Pane.Rang)
 			num(p, &is.Rev)
 		}
+		if c := &is.Pane.Command; l.Version > 2 {
+			p.text(&is.Pane.Host)
+			num(p, &c.Mark)
+			num(p, &c.Status)
+			num(p, &c.Began, &c.Took, &is.Began)
+		} else if p.read {
+			c.Status = -1
+		}
 	})
 	several(p, &l.Clients, func(j *joined) {
 		num(p, &j.Socket)
@@ -359,6 +372,11 @@ func (l *list) walk(p *pack) {
 			num(p, &st.Lines)
 			num(p, &st.Titles, &st.Bells, &st.Colors, &st.Copies, &st.Clusters)
 			num(p, &st.Keys, &st.Cursor)
+			if l.Version > 2 {
+				num(p, &st.Commands, &st.Dirs)
+				num(p, &st.Status)
+				num(p, &st.Mark)
+			}
 		})
 		if l.Version > 1 {
 			p.flag(&j.Watches, &j.Whole)
@@ -444,11 +462,15 @@ func (k *chest) write(b []byte) (int64, error) {
 	return at, err
 }
 
-// save puts a core's parts in the chest
-func (k *chest) save(c core.Core) (parts []int64, err error) {
+// save puts a core's parts in the chest, and where shell says so those below 0 behind them,
+// what a shell said, which an alterm of before they were does not take
+func (k *chest) save(c core.Core, shell bool) (parts []int64, err error) {
 	buf := make([]byte, 4, 1<<20)
-	for {
-		if buf = c.Save(buf[:4], len(parts)); len(buf) == 4 {
+	for n, step := 0, 1; ; n += step {
+		if buf = c.Save(buf[:4], n); len(buf) == 4 && step > 0 && shell {
+			n, step = 0, -1
+			continue
+		} else if len(buf) == 4 {
 			return parts, nil
 		}
 		binary.LittleEndian.PutUint32(buf, uint32(len(buf)-4))
@@ -820,14 +842,14 @@ func (s *server) save(l *list, k *chest) error {
 		ss.tells("", "") // what it did since it was looked at last
 		ss.mu.Unlock()
 		st := ss.prog.State()
-		l.Sessions = append(l.Sessions, listed{ID: ss.id, Program: st, Argv: ss.argv, Dir: ss.dir, Pane: ss.pane, Rev: ss.rev, ss: ss})
+		l.Sessions = append(l.Sessions, listed{ID: ss.id, Program: st, Argv: ss.argv, Dir: ss.dir, Pane: ss.pane, Rev: ss.rev, Began: clock() - int64(time.Since(ss.began)), ss: ss})
 		l.Rest = slices.DeleteFunc(l.Rest, func(pid int) bool { return pid == st.Pid && !st.Ended })
 	}
 	l.Tree = s.tree
 	err := l.each(func(is *listed) (err error) {
 		is.ss.mu.Lock()
 		defer is.ss.mu.Unlock()
-		is.Core, err = k.save(is.ss.core)
+		is.Core, err = k.save(is.ss.core, l.Version > 2)
 		return err
 	})
 	if err == nil {
@@ -1030,6 +1052,7 @@ func rebuild(cfg config.Config, l *list, k *chest) (*server, error) {
 		is.ss = s.newSession(nil, c)
 		is.ss.id, is.ss.in, is.ss.argv, is.ss.dir = is.ID, is.Input, is.Argv, is.Dir
 		is.ss.pane, is.ss.rev, is.ss.wrote, is.ss.rang = is.Pane, is.Rev, is.Pane.Wrote, is.Pane.Rang
+		is.ss.command, is.ss.began = is.Pane.Command, time.Now().Add(-time.Duration(clock()-is.Began))
 		return nil
 	}); err != nil {
 		return nil, err

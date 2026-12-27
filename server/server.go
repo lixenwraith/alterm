@@ -161,7 +161,7 @@ type server struct {
 	grace time.Duration // endGrace
 	ln    *net.UnixListener
 	lock  *os.File // the socket's directory
-	start func(argv []string, dir string, cols, rows int) (program, error)
+	start func(id uint32, argv []string, dir string, cols, rows int) (program, error)
 
 	gate      gate        // which a hand-over shuts
 	replacing atomic.Bool // one is under way
@@ -571,6 +571,18 @@ func (c *conn) handle(kind wire.Type, payload []byte) bool {
 		}
 	case *wire.Search:
 		if c.look(m); m.Text != "" && c.session(m.Session) == nil {
+			c.refuse("no session %s", m.Session)
+		}
+	case *wire.Mark:
+		if ss := c.session(m.Session); ss != nil {
+			c.send(ss.mark(m))
+		} else {
+			c.refuse("no session %s", m.Session)
+		}
+	case *wire.Look:
+		if ss := c.session(m.Session); ss != nil {
+			c.send(ss.asked())
+		} else {
 			c.refuse("no session %s", m.Session)
 		}
 	case *wire.List:

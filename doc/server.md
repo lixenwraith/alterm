@@ -27,7 +27,8 @@ says.
   terminal as its controlling one, nothing else open, its signals at their
   default though the server ignores some (as under `nohup`),
   `TERM=xterm-256color` and `COLORTERM=truecolor`, and none of what named the
-  terminal the server was started in (`TMUX`, `TERM_PROGRAM`).
+  terminal the server was started in (`TMUX`, `TERM_PROGRAM`). `ALTERM_SESSION` is the session's
+  number, for a program run in it to ask of that ([wire.md](wire.md#a-pane)).
 - On Linux the program leads its session. FreeBSD drops what a terminal holds
   unread as its session's leader exits, so there the server's binary, run again,
   leads it, and the program is its child, in its group: the leader leaves once
@@ -107,6 +108,20 @@ selections it did, and whether a row changed or its bell rang with no client att
   another user's, as under `sudo`, or one that was removed. Where FreeBSD is set to
   `security.bsd.unprivileged_proc_debug=0` it tells of no directory at all, and each session
   is told of in the one it started in.
+- Of [what its shell said](core.md#a-shells-marks) it tells the last mark and the last command: its
+  status, when it began and how long it took. The server reads its clocks once a read has moved a
+  mark, and at no other time: a command so took what lay between the reads that brought its `C` and
+  its `D`, whatever the shell did between, or the `A` of a shell that said no `D`. Both in one read
+  come to 0. How long it took is by a clock that nothing sets and that stands still while the
+  machine is suspended, and when it began by the machine's. One command a session is kept, the last
+  begun, for as long as the session is.
+- A shell in a session's shell, over SSH as well, that has marks of its own is told of as the one
+  shell: its commands are the session's, and the time of the `ssh` that brought it is lost.
+- A client that sends a `Look` is told all this as it is then: the kernel is asked anew, and what the
+  program wrote before is fed first. `Settled` says so: a poll of the terminal finds nothing more, and
+  the session's reader waits. With eight processes spinning on four cores 3 asks in 400 were ahead
+  of the `D` before them, and with that none of 1,900. A program that writes on without end holds an
+  answer 100 ms.
 - A session whose program set a selection and ended is kept 10 s where a client reads the tree,
   which may fetch that yet, and is told of once more where it had not told of the selection.
 
@@ -149,11 +164,15 @@ bound of history it was made with. In order:
   terminal read again, and whoever asked is answered.
 
 Between versions hold the words, a saved core's form, the list, of which `testdata` keeps one
-of each version, and the leader's end. The list is of version 2:
+of each version, and the leader's end. The list is of version 3:
 
 - It has the tree, whose walk (`tree.walk`) hangs on nothing else of it, what that tells of each
   session, and beside those each one's program as it was started, its arguments and all, and
   the directory it was started in, which nothing here reads yet.
+- Version 2, of an alterm of v0.26.0 to v0.31.0, had nothing of a shell's marks. It is written for
+  an alterm whose messages are of version 7, and each core's parts below 0
+  ([core.md](core.md#a-saved-core)) are left out for it: so `alterm replace` goes back to such a
+  one, its sessions kept, and only their marks, and the last command's status and time, are gone.
 - Version 1, of an alterm as far as v0.25.0, had none of this. It is read, each session then in
   a tab of its own in the group `main`, and written for an alterm whose messages are of version
   6: that one keeps the sessions, and the tree is gone.
