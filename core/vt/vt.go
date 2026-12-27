@@ -224,7 +224,7 @@ func (v *VT) recall(scr []int32, cur *cursor, rows int) []int32 {
 	if n == 0 {
 		return scr
 	}
-	v.lines, v.cleared, v.lost, v.foot = uint64(top)+anew, v.cleared+anew, v.lost+anew, v.foot+anew
+	v.lines, v.cleared, v.lost, v.foot = uint64(top)+anew, v.cleared+anew, min(v.lost, uint64(top))+anew, v.foot+anew
 	v.hist, v.start = slices.Concat(v.hist[v.start:], v.hist[:v.start]), 0
 	kept := len(v.hist) - n
 	scr = slices.Concat(v.hist[kept:], scr)

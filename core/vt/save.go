@@ -253,7 +253,8 @@ func (v *VT) saveHead(c *codec, l *loading) {
 	}
 	l.count[listSelections], l.count[listRows] = core.Selections, l.shown+history
 	// What a core would step out of its rows by, count lines twice or lose
-	c.need(uint64(history) <= v.lines && uint64(v.scrolled) <= v.lines && v.lines < lineMost && v.cleared <= v.lines && v.lost <= v.lines)
+	c.need(uint64(history) <= v.lines && uint64(v.scrolled) <= v.lines && v.lines < lineMost && v.cleared <= v.lines)
+	v.lost = min(v.lost, v.lines) // past it, as a core once left it that took back lines from before
 	c.need(v.modes < core.ModeReverseScreen<<1 && (alternate || v.alt == 0) && v.shape <= 6 && v.last >= 0 && v.last <= utf8.MaxRune)
 	c.need(v.x < v.cols && v.y < v.rows && v.bot < v.rows && (v.top < v.bot || v.top == 0 && v.rows == 1))
 	c.need(v.rgt <= v.cols && v.lft < v.rgt-1 || v.lft == 0 && v.rgt == v.cols)

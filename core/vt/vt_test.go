@@ -63,14 +63,16 @@ func TestEveryFieldOfACoreIsSaved(t *testing.T) {
 }
 
 // A core that no program leaves is refused, though it is saved: one a bound of its strings
-// is passed in, or one whose fields would have it step out of its rows
+// is passed in, or one whose fields would have it step out of its rows. Rows lost past the
+// top row's number were left by programs once, and are taken.
 func TestACoreNoProgramLeavesIsRefused(t *testing.T) {
+	const once = "rows lost past its lines"
 	for name, breaks := range map[string]func(v *VT){
 		"none broken":              func(v *VT) {},
+		once:                       func(v *VT) { v.lost, v.foot = v.lines+9, v.lines+99 },
 		"no key flags":             func(v *VT) { v.depth[1] = 0 },
 		"key flags too deep":       func(v *VT) { v.depth[0] = 17 },
 		"too wide":                 func(v *VT) { v.cols, v.rgt = sideMost+1, sideMost+1 },
-		"lines lost yet to come":   func(v *VT) { v.lost, v.foot = v.lines+9, v.lines+99 },
 		"an alternate with no row": func(v *VT) { v.modes |= core.ModeAltScreen },
 		"a cluster of one rune":    func(v *VT) { v.names[0] = "e" },
 		"a cluster too long":       func(v *VT) { v.names[0] = strings.Repeat("e", runesMost+1) },
@@ -90,8 +92,11 @@ func TestACoreNoProgramLeavesIsRefused(t *testing.T) {
 			p = v.Save(nil, n)
 			took = w.Load(p)
 		}
-		if took != (name == "none broken") {
+		if took != (name == "none broken" || name == once) {
 			t.Errorf("a core with %s is taken: %v", name, took)
+		}
+		if name == once && w.lost > w.lines {
+			t.Errorf("a core of %d lines lost its rows at %d", w.lines, w.lost)
 		}
 	}
 }

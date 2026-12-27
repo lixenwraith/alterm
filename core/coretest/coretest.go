@@ -173,6 +173,7 @@ func Check(t testing.TB, tier Tier, new New, in []byte, cut int) {
 			whole.Resize(size[0], size[1])
 			parts.Resize(size[0], size[1])
 			moved.Resize(size[0], size[1])
+			moved = made(t, new, save(t, moved, in), in)
 			st := whole.State()
 			if int(st.Cols) != size[0] || int(st.Rows) != size[1] || st.CursorX < 0 || int(st.CursorX) >= size[0] ||
 				st.CursorY < 0 || int(st.CursorY) >= size[1] || st.History > history {

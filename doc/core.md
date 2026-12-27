@@ -264,6 +264,8 @@ A server reads what another version of it wrote, so the form holds between versi
 - A field added goes at the head's end. A core takes a head that ends before one it knows,
   with that field as a new core has it, and refuses a head that goes on past those.
 - Any other change makes another form and moves `Form`. `FormLeast` is the oldest taken.
+- The number a shorter screen lost rows at is taken as `Lines` where it is past that, as the
+  Go core of before v0.29.0 saved it once a taller screen had brought back lines from before.
 - `core/coretest/testdata` keeps a core saved in each form, which the suite has every core
   take, or refuse where it is older than `FormLeast`: letting go of one is a decision.
 
@@ -359,10 +361,10 @@ Package `core/coretest` is the contract as tests:
   rows not marked unchanged; nothing reported twice; a cursor on the screen;
   bounded answers and history; no pair split and no erased cell holding an
   extra; the same again, through every size and on both screens, by a core made at the cut
-  of the one saved there; any size taken after, every row marked. At tier 2 a resize, of a side
-  or of both, and its undoing double no line of the main screen and history and
-  lose none but a full history's oldest and those that follow the cursor's row
-  off the screen; bring in no blank row that a line of history could fill, but
+  of the one saved there, and made anew at each size; any size taken after, every row
+  marked. At tier 2 a resize, of a side or of both, and its undoing double no line of the
+  main screen and history and lose none but a full history's oldest and those that follow
+  the cursor's row off the screen; bring in no blank row that a line of history could fill, but
   on a screen the bytes may have erased whole; keep the cursor on what it stood
   on before its line's end; change no cell where the height alone changes, and
   put the cursor's row back where that is undone; leave, where the width is
