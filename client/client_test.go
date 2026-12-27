@@ -393,6 +393,16 @@ func (s *script) expect(want wire.Message) {
 	}
 }
 
+// hangsUp expects the client to end, with nothing more to say. A play over before that closes the
+// connection under a client that has its last key still to take, which says so.
+func (s *script) hangsUp() {
+	s.t.Helper()
+	s.conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if got, err := s.r.next(); !errors.Is(err, io.EOF) {
+		s.t.Errorf("the client, told to end, sent %#v, %v", got, err)
+	}
+}
+
 func (s *script) send(ms ...wire.Message) {
 	var out []byte
 	for _, m := range ms {
@@ -661,6 +671,7 @@ func TestTheBindingsRunTheirCommands(t *testing.T) {
 		s.send(ofTabs(s.n, 0, 1), &wire.Exited{Session: 2})
 		joined(s, 1)
 		post(prefix, char('d'))
+		s.hangsUp()
 	})
 	select {
 	case err := <-running(t, term, played):
