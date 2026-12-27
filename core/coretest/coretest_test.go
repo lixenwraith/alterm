@@ -6,11 +6,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/lixenwraith/alterm/core"
 	"github.com/lixenwraith/alterm/core/vt"
+	"github.com/lixenwraith/terminal"
 )
 
 var keep = flag.Bool("keep", false, "keep a core saved in core.Form under testdata, where none is yet")
@@ -51,6 +53,47 @@ func tmuxServer(t *testing.T) (run func(args ...string) string, shell string) {
 		}
 		return strings.TrimRight(string(out), "\n")
 	}, tmux + " -u -S " + sock + " -f /dev/null"
+}
+
+// captured is the rows a tmux run runs shows in its session name, less the blank ones below. A
+// newer tmux gives a tab as the byte sent: here it is the columns to the stop it went to.
+func captured(run func(args ...string) string, name string) []string {
+	rows := strings.Split(run("capture-pane", "-p", "-t", name), "\n")
+	for len(rows) > 0 && rows[len(rows)-1] == "" {
+		rows = rows[:len(rows)-1]
+	}
+	if !slices.ContainsFunc(rows, func(row string) bool { return strings.Contains(row, "\t") }) {
+		return rows
+	}
+	var last int
+	said := strings.Fields(run("display-message", "-p", "-t", name, "#{pane_width} #{pane_tabs}"))
+	fmt.Sscan(said[0], &last)
+	stops := map[int]bool{last - 1: true} // no tab goes past the last column
+	for _, stop := range strings.Split(strings.Join(said[1:], ""), ",") {
+		var x int
+		if fmt.Sscan(stop, &x); x > 0 {
+			stops[x] = true
+		}
+	}
+	for y, row := range rows {
+		var b strings.Builder
+		x := 0
+		for _, r := range row {
+			if r != '\t' {
+				b.WriteRune(r)
+				x += terminal.RuneWidth(r)
+				continue
+			}
+			for x < last-1 {
+				b.WriteByte(' ')
+				if x++; stops[x] {
+					break
+				}
+			}
+		}
+		rows[y] = b.String()
+	}
+	return rows
 }
 
 // Each case's bytes leave tmux's screen and cursor as the case says they leave
@@ -100,10 +143,7 @@ func TestTheCasesAreWhatTmuxShows(t *testing.T) {
 		if c.undone {
 			resize(cols, rows)
 		}
-		got := strings.Split(run("capture-pane", "-p", "-t", name), "\n")
-		for len(got) > 0 && got[len(got)-1] == "" {
-			got = got[:len(got)-1]
-		}
+		got := captured(run, name)
 		var x, y int
 		fmt.Sscan(run("display-message", "-p", "-t", name, "#{cursor_x} #{cursor_y}"), &x, &y)
 		if x = min(x, width-1); !equalRows(got, c.screen) || [2]int{x, y} != c.cursor {
