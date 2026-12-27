@@ -381,7 +381,7 @@ const onWindows = runtime.GOOS == "windows"
 // there has full screen chords: an X window's manager has its own, and programs read F11.
 func defaults(windows bool) file {
 	f := file{Frontend: frontends[FrontendAuto], VSync: true, TextSize: 24, Pointer: pointers[PointerTerminal], PointerModifier: "shift",
-		ZoomModifier: "ctrl", KeyForm: keyForms[KeysFull], History: 10000, ProgramCopy: true, Prefix: "ctrl_b"}
+		ZoomModifier: "ctrl", KeyForm: keyForms[KeysFull], History: 100000, ProgramCopy: true, Prefix: "ctrl_b"}
 	for i, keys := range f.keys() {
 		*keys = make(spelled)
 		for _, c := range commands {

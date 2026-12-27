@@ -323,7 +323,7 @@ zoom_modifier = "ctrl" # held in the window, the wheel zooms: ctrl, alt or shift
 key_form = "full"    # nested, how the terminal is asked for keys: full, or legacy, as bytes
 nested_chords = false # nested, whether [chords] count too; false, in the window alone
 shell = ""           # the program a new session runs; empty, the user's shell
-history = 10000      # the lines of history a session keeps, up to 1000000
+history = 100000     # the lines of history a session keeps, up to 1000000
 program_copy = true  # whether a program may set the clipboard and the primary selection
 prefix = "ctrl_b"    # the key that leads a command; empty, the bindings alone
 
