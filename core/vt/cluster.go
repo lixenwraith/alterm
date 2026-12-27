@@ -50,7 +50,7 @@ func (v *VT) before() (int, bool) {
 	if v.wrapNext {
 		x = v.x
 	}
-	if row := v.row(v.y); x > 0 && row[x].Attrs&terminal.AttrSpacer != 0 {
+	if row := v.read(v.y); x > 0 && row[x].Attrs&terminal.AttrSpacer != 0 {
 		x--
 	}
 	return x, x >= 0
@@ -63,7 +63,7 @@ func (v *VT) joins() bool {
 	if !ok {
 		return false
 	}
-	name := v.Cluster(v.joined[:0], v.row(v.y)[x].Rune)
+	name := v.Cluster(v.joined[:0], v.read(v.y)[x].Rune)
 	r, _ := utf8.DecodeLastRune(name)
 	return r == joiner
 }
@@ -104,7 +104,7 @@ func (v *VT) join(r rune) bool {
 			v.x, v.wrapNext = v.end()-1, !v.nowrap
 		}
 	}
-	v.changed[v.scr[v.y]] = true
+	v.slots[v.scr[v.y]].changed = true
 	return true
 }
 

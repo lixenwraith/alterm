@@ -379,6 +379,8 @@ var tier2Cases = []kase{
 		check: all(history(0, "漢字e", "abcd"), pairs(-1, "wsws."), reflowed(10, 4, 0, "abcd漢字ef"), pairs(0, "....wsws.."))},
 	{name: "the padding a wide rune leaves as it wraps joins back with no gap", tier: Tier2, cols: 5, rows: 4,
 		in: "abcd漢", resize: [2]int{10, 4}, screen: []string{"abcd漢"}, cursor: [2]int{6, 0}, check: pairs(0, "....ws")},
+	{name: "the padding of a row that history holds joins back with no gap", tier: Tier2, cols: 5, rows: 2,
+		in: "abcd漢字\r\n1\r\n2", resize: [2]int{10, 2}, screen: []string{"1", "2"}, cursor: [2]int{1, 1}, check: history(0, "abcd漢字")},
 	{name: "a cell erased where a wide rune found the row full is no padding", tier: Tier2,
 		in: "0123456789\x1b[1;10H漢\x1b[1;1H\x1b[P", resize: [2]int{13, 4}, screen: []string{"123456789 漢"}, cursor: [2]int{0, 0}},
 	{name: "a row a line wraps again ends with no padding", tier: Tier2, cols: 5, rows: 4,

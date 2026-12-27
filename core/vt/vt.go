@@ -17,22 +17,21 @@ import (
 type VT struct {
 	cols, rows int
 
-	// Every row, both screens' and history's, lies in one pool: row r is the
-	// stride cells from r*stride, with whether its text wraps and whether it
-	// changed since the last Damage. A screen is the list of its rows' numbers
-	// top to bottom, so a scroll moves numbers and no cells.
-	cells          []core.Cell
-	wraps, changed []bool
-	padded         []bool // the row wrapped at a wide rune that did not fit, its last cell padding
-	stride         int
-	free           []int32
-	screens        [2][]int32 // main, then the alternate from when it shows until it is erased
-	scr            []int32    // the one shown
-	alt            int
-	spare          []int32     // the rows a scroll takes out, while it moves the rest
-	blanks         []core.Cell // a row of cells erased as the pen erases them
-	hist           []int32     // history's rows, the oldest at start once full
-	start, limit   int
+	// Both screens' rows lie in one pool: row r is the stride cells from r*stride,
+	// and slot r what is known of it beside them. A screen is the list of its rows'
+	// numbers top to bottom, so a scroll moves numbers and no cells.
+	cells   []core.Cell
+	slots   []slot
+	stride  int
+	free    []int32
+	screens [2][]int32 // main, then the alternate from when it shows until it is erased
+	scr     []int32    // the one shown
+	alt     int
+	spare   []int32     // the rows a scroll takes out, while it moves the rest
+	blanks  []core.Cell // a row of cells erased as the pen erases them
+	hist    history
+	limit   int    // the lines it holds at most
+	packed  []byte // a row on its way there
 
 	// What a taller main screen takes back from history, by line number: nothing from
 	// before cleared, its top row as it was last erased whole; and nothing from before
@@ -40,12 +39,11 @@ type VT struct {
 	// foot, the end it had then
 	cleared, lost, foot uint64
 
-	// The plane beside the pool, nil until a cell first takes an Extra: plane[r]
-	// is pool row r's row of extras plus one, 0 for none, and the links the
-	// extras name, by number, the newest held
-	plane    []int32
+	// The plane beside the pool, nil until a cell first takes an Extra: its rows,
+	// of which a slot names its own, and the links the extras name, by number, the
+	// newest held
 	extras   []core.Extra // the plane's rows, stride each
-	spares   []int32      // its rows no pool row holds
+	spares   []int32      // those no pool row holds
 	links    []link
 	lastLink uint32
 	wet      core.Extra // what a cell written now takes: the ink, its color where the pen underlines
@@ -94,6 +92,13 @@ type VT struct {
 
 	parser
 	loading *loading // while Load is given its parts
+}
+
+// slot is what the pool has of a row beside its cells
+type slot struct {
+	n                      int32 // the cells that may hold anything: those past them are empty
+	plane                  int32 // its row of extras plus one, 0 for none
+	wraps, padded, changed bool  // padded where it wrapped at a wide rune that did not fit
 }
 
 // cursor is where the next rune goes and how it is drawn: all DECSC keeps
@@ -174,7 +179,7 @@ func (v *VT) Resize(cols, rows int) {
 		over := max(n-rows, 0)
 		for _, r := range scr[:over] {
 			if s == 0 {
-				r = v.keep(r)
+				v.keep(r)
 				v.scrolled++
 			}
 			v.release(r)
@@ -200,9 +205,7 @@ func (v *VT) Resize(cols, rows int) {
 		v.x, v.wrapNext = min(v.x, cols-1), false
 	}
 	v.top, v.bot, v.lft, v.rgt = 0, rows-1, 0, cols
-	for _, r := range v.scr {
-		v.changed[r] = true
-	}
+	v.touch(0, rows-1)
 }
 
 // anew is what numbering every row anew adds to each number: past every one before,
@@ -219,16 +222,19 @@ func (v *VT) recall(scr []int32, cur *cursor, rows int) []int32 {
 	end := lines + int64(len(scr))
 	top := max(end-high, int64(v.lost))
 	top = min(top, max(end, int64(v.foot))-high)
-	top = max(top, int64(v.cleared), lines-int64(len(v.hist)))
+	top = max(top, int64(v.cleared), lines-int64(v.hist.n))
 	n := int(lines - top)
 	if n == 0 {
 		return scr
 	}
 	v.lines, v.cleared, v.lost, v.foot = uint64(top)+anew, v.cleared+anew, min(v.lost, uint64(top))+anew, v.foot+anew
-	v.hist, v.start = slices.Concat(v.hist[v.start:], v.hist[:v.start]), 0
-	kept := len(v.hist) - n
-	scr = slices.Concat(v.hist[kept:], scr)
-	v.hist, v.scrolled = v.hist[:kept], 0
+	scr = slices.Insert(scr, 0, make([]int32, n)...)
+	for i := n - 1; i >= 0; i-- {
+		scr[i] = v.take()
+		v.unkeep(scr[i], v.hist.row(v.hist.n-1))
+		v.hist.pop()
+	}
+	v.scrolled = 0
 	cur.y += n
 	return scr
 }
@@ -236,8 +242,8 @@ func (v *VT) recall(scr []int32, cur *cursor, rows int) []int32 {
 // blankRow is a row of the pool erased empty, no wrap
 func (v *VT) blankRow() int32 {
 	r := v.take()
-	fill(v.cells[int(r)*v.stride:][:v.stride], empty)
-	v.wraps[r] = false
+	clearCells(v.cells[int(r)*v.stride:][:v.stride])
+	v.slots[r] = slot{}
 	return r
 }
 
@@ -248,7 +254,7 @@ func (v *VT) cut(scr []int32, old, cols int) {
 	}
 	for _, r := range scr {
 		row := v.cells[int(r)*v.stride:][:v.stride]
-		fill(row[cols:old], empty)
+		clearCells(row[cols:old])
 		mend(row[:cols], cols, empty)
 		if v.planed(r) {
 			ext := v.extraRow(r)
@@ -266,71 +272,78 @@ func (v *VT) cut(scr []int32, old, cols int) {
 // of its first n rows, none from before it was erased whole, or keeps cur at its
 // row where what follows it outgrows the screen; every row is numbered anew.
 func (v *VT) reflow(cur *cursor, old, cols, n int) {
-	scr := v.screens[0]
-	height := len(scr)
-	seq := make([]int32, 0, len(v.hist)+height)
-	for i := range len(v.hist) {
-		seq = append(seq, v.line(i))
-	}
-	seq = append(seq, scr...)
-	f := flow{v: v, seq: seq, old: old, cols: cols, cy: len(v.hist) + cur.y, cx: cur.x, n: len(v.hist) + n,
-		e: len(v.hist) - int(v.lines-v.cleared)}
+	held := v.hist.n
+	f := flow{v: v, old: old, cols: cols, cy: held + cur.y, cx: cur.x, n: held + n, e: held - int(v.lines-v.cleared),
+		cells: make([]core.Cell, old), hist: history{spares: v.hist.spares}}
+	v.hist.spares = nil
 	if cur.wrapNext {
 		f.cx = old
 	}
+	for _, r := range v.screens[0] { // its rows are history's newest till they are cut
+		v.packed = v.pack(v.packed[:0], r, old)
+		v.hist.add(v.packed)
+		v.release(r)
+	}
+	f.rows = v.hist.n
 	f.walk(false)
 	top := max(f.nk, f.row+1) - v.rows
 	if f.row < top {
 		top = f.row - min(cur.y, v.rows-1)
 	}
 	top = max(top, f.ek)
-	f.from, f.to = max(top-v.limit, 0), min(top+v.rows, f.k)
-	f.out = make([]int32, 0, f.to-f.from)
+	f.from, f.top, f.to = max(top-v.limit, 0), top, min(top+v.rows, f.k)
+	f.scr = v.screens[0][:0]
 	f.walk(true)
-	v.hist, v.start = append(v.hist[:0], f.out[:top-f.from]...), 0
-	scr = append(scr[:0], f.out[top-f.from:]...)
-	for len(scr) < v.rows {
-		scr = append(scr, v.blankRow())
+	v.hist = f.hist
+	v.hist.trim()
+	for len(f.scr) < v.rows {
+		f.scr = append(f.scr, v.blankRow())
 	}
-	v.screens[0] = scr
+	v.screens[0] = f.scr
 	cur.x, cur.y, cur.wrapNext = f.x, f.row-top, f.pending
 	v.lines += anew
 	v.cleared, v.foot, v.scrolled = v.lines-uint64(top-f.ek), 0, 0
 }
 
-// flow cuts lines of old columns into rows of cols: it counts the rows and
-// finds the cursor's place, or writes the rows from from to to
+// flow cuts lines of old columns, the packed rows of a history, into rows of cols: it counts
+// the rows and finds the cursor's place, or writes the rows from from to to, those before top
+// packed for the history that takes its place and the rest for the screen
 type flow struct {
-	v         *VT
-	seq       []int32 // the rows in order, history's then the screen's
-	old, cols int
-	cy, cx    int // the cursor's row in seq and its column, old for a wrap pending
-	n, nk     int // the first rows of seq the screen shows the last of, and the rows they take
-	e, ek     int // those from before it was last erased whole, none below 1, and the rows they take
-	k, col    int // the rows ended, and the cells in the one begun
-	row, x    int // the cursor's row in the new layout and its column
-	pending   bool
-	from, to  int
-	out       []int32 // the rows written
-	r         int32   // the one being written, -1 for none
-	dst       []core.Cell
-	ext       []core.Extra
-	writing   bool
-	placed    bool
-	padding   bool // the row ends at a wide rune that does not fit
+	v             *VT
+	old, cols     int
+	rows, gone    int // the rows there were, and those of them let go of, once read
+	cy, cx        int // the cursor's row of them and its column, old for a wrap pending
+	n, nk         int // the first of them the screen shows the last of, and the rows they take
+	e, ek         int // those from before it was last erased whole, none below 1, and the rows they take
+	k, col        int // the rows ended, and the cells in the one begun
+	row, x        int // the cursor's row in the new layout and its column
+	pending       bool
+	from, top, to int
+	hist          history // the rows written, those before top
+	scr           []int32 // and the rest
+	cells         []core.Cell
+	extras        []core.Extra // what a row read is unpacked to
+	r             int32        // the row being written, -1 for none
+	dst           []core.Cell
+	ext           []core.Extra
+	writing       bool
+	placed        bool
+	padding       bool // the row ends at a wide rune that does not fit
 }
 
-// walk cuts every line of seq into rows: it counts them and finds the cursor's
-// place, or writes the rows from from to to and gives each old row back once
-// it is read
+// walk cuts every line into rows: it counts them and finds the cursor's place, or writes the
+// rows from from to to and lets go of each old row once it is read
 func (f *flow) walk(write bool) {
-	v := f.v
 	f.k, f.writing = 0, write
 	parted := 0 // the rows to here that no line took yet are blank, and lines of their own
-	for i := 0; i < len(f.seq); {
+	for i := 0; i < f.rows; {
+		if i != f.cy && f.whole(i) {
+			i++
+			continue
+		}
 		last := i
 		if i >= parted {
-			for last+1 < len(f.seq) && v.wraps[f.seq[last]] {
+			for last+1 < f.rows && f.at(last)[0]&markWraps != 0 {
 				last++
 			}
 			for parted = last + 1; last > i && f.blank(last); {
@@ -376,9 +389,7 @@ func (f *flow) walk(write bool) {
 					f.begin()
 				}
 			}
-			if write {
-				v.release(f.seq[r])
-			}
+			f.read()
 		}
 		if cursor >= 0 && !f.placed {
 			f.row, f.x, f.pending, f.placed = f.k, f.col, false, true
@@ -389,27 +400,69 @@ func (f *flow) walk(write bool) {
 		f.end(false)
 		i = last + 1
 	}
-	if f.n == len(f.seq) {
+	if f.n == f.rows {
 		f.nk = f.k
 	}
 }
 
-// cells is row r of seq's cells
-func (f *flow) cells(r int) []core.Cell { return f.v.cells[int(f.seq[r])*f.v.stride:][:f.old] }
+// at is row r of those there were, a packed one
+func (f *flow) at(r int) []byte { return f.v.hist.row(r - f.gone) }
 
-// blank is whether row r of seq holds no rune
-func (f *flow) blank(r int) bool {
-	return !slices.ContainsFunc(f.cells(r), func(c core.Cell) bool { return c.Rune != 0 })
+// read lets go of the oldest row held once it was written, its block for what is written next
+func (f *flow) read() {
+	if !f.writing {
+		return
+	}
+	h := &f.v.hist
+	h.drop()
+	if f.gone++; len(h.spares) > 0 {
+		f.hist.spares, h.spares = append(f.hist.spares, h.spares...), h.spares[:0]
+	}
 }
 
-// content is row r of seq's cells its line holds, last the line's last row:
-// all but a wide rune's padding where the line goes on with one, and up to its last
-// rune where it ends; and the row's extras, nil where it has none
+// whole takes row i as it is, where its line is that row alone, fits the new width and ends
+// in a rune: its bytes are the new row's. Most lines of a long history are such.
+func (f *flow) whole(i int) bool {
+	p := f.at(i)
+	if p[0] != 0 || packedCells(p) > f.cols || !full(p) {
+		return false
+	}
+	if i == f.e {
+		f.ek = f.k
+	}
+	if i == f.n {
+		f.nk = f.k
+	}
+	if f.writing {
+		switch {
+		case f.k < f.from:
+		case f.k < f.top:
+			f.hist.add(p)
+		case f.k < f.to:
+			f.scr = append(f.scr, f.v.take())
+			f.v.unkeep(f.scr[len(f.scr)-1], p)
+		}
+		f.read()
+	}
+	f.k++
+	return true
+}
+
+// blank is whether row r holds no rune
+func (f *flow) blank(r int) bool {
+	unpack(f.cells, f.at(r))
+	return !slices.ContainsFunc(f.cells, func(c core.Cell) bool { return c.Rune != 0 })
+}
+
+// content is row r's cells its line holds, last the line's last row: all but a wide
+// rune's padding where the line goes on with one, and up to its last rune where it
+// ends; and the row's extras, nil where it has none
 func (f *flow) content(r, last int) ([]core.Cell, []core.Extra) {
-	v, p, row := f.v, f.seq[r], f.cells(r)
+	p, row := f.at(r), f.cells
+	ext := unpack(row, p)
 	n := f.old
 	if r < last {
-		if c := row[n-1]; v.padded[p] && c.Rune == 0 && c.Attrs&terminal.AttrSpacer == 0 && f.cells(r + 1)[0].Attrs&terminal.AttrWide != 0 {
+		if c := row[n-1]; p[0]&markPadded != 0 && c.Rune == 0 && c.Attrs&terminal.AttrSpacer == 0 && paired(f.at(r+1)) {
 			n--
 		}
 	} else {
@@ -417,10 +470,14 @@ func (f *flow) content(r, last int) ([]core.Cell, []core.Extra) {
 			n--
 		}
 	}
-	if v.planed(p) {
-		return row[:n], v.extraRow(p)[:n]
+	if p[0]&markPlaned == 0 {
+		return row[:n], nil
 	}
-	return row[:n], nil
+	if f.extras == nil {
+		f.extras = make([]core.Extra, f.old)
+	}
+	unpackExtras(f.extras, ext)
+	return row[:n], f.extras[:n]
 }
 
 // begin starts the next row of the new layout, a row of the pool where it is
@@ -430,6 +487,7 @@ func (f *flow) begin() {
 	if f.writing && f.k >= f.from && f.k < f.to {
 		f.r = f.v.take()
 		f.dst = f.v.cells[int(f.r)*f.v.stride:][:f.v.stride]
+		f.v.slots[f.r] = slot{}
 	}
 }
 
@@ -449,10 +507,17 @@ func (f *flow) put(cells []core.Cell, ext []core.Extra, x int) {
 
 // end ends the row begun, wrapping into the next or not
 func (f *flow) end(wrap bool) {
-	if f.r >= 0 {
-		fill(f.dst[f.col:], empty)
-		f.v.wraps[f.r], f.v.padded[f.r], f.v.changed[f.r] = wrap, f.padding, true
-		f.out = append(f.out, f.r)
+	if v := f.v; f.r >= 0 {
+		s := &v.slots[f.r]
+		s.n, s.wraps, s.padded = int32(f.col), wrap, f.padding
+		if f.k < f.top {
+			v.packed = v.pack(v.packed[:0], f.r, f.cols)
+			f.hist.add(v.packed)
+			v.release(f.r)
+		} else {
+			clearCells(f.dst[f.col:])
+			f.scr = append(f.scr, f.r)
+		}
 	}
 	f.k, f.padding = f.k+1, false
 }
@@ -460,11 +525,11 @@ func (f *flow) end(wrap bool) {
 // relayout makes every row stride cells long, the cells past a row's old end
 // empty, and the plane's rows with them
 func (v *VT) relayout(stride int) {
-	n := len(v.wraps)
+	n := len(v.slots)
 	cells := make([]core.Cell, n*stride)
 	for r := range n {
 		row := cells[r*stride : (r+1)*stride]
-		fill(row[copy(row, v.cells[r*v.stride:(r+1)*v.stride]):], empty)
+		clearCells(row[copy(row, v.cells[r*v.stride:(r+1)*v.stride]):])
 	}
 	if k := len(v.extras) / max(v.stride, 1); k > 0 {
 		extras := make([]core.Extra, k*stride)
@@ -485,7 +550,7 @@ func (v *VT) setTabs() {
 }
 
 func fill(cells []core.Cell, c core.Cell) {
-	w, cw := words(cells), words(unsafe.Slice(&c, 1))[0]
+	w, cw := lies(cells), lies(unsafe.Slice(&c, 1))[0]
 	for i := range w {
 		w[i] = cw
 	}
@@ -502,38 +567,36 @@ func bitset(dst []uint64, n int) []uint64 {
 	return dst
 }
 
-// line is history's line i from the oldest
-func (v *VT) line(i int) int32 {
-	if i += v.start; i >= len(v.hist) {
-		i -= len(v.hist)
-	}
-	return v.hist[i]
-}
-
-// Rows copies n rows from row y on, history's below 0, cut or filled to the
-// screen's width: a pair the cut splits reads as an erased cell
+// Rows copies n rows from row y on, history's below 0
 func (v *VT) Rows(dst []core.Cell, y, n int) {
 	for i := range n {
 		row, out := y+i, dst[i*v.cols:(i+1)*v.cols]
-		switch at := len(v.hist) + row; {
-		case row >= 0 && row < v.rows:
-			copy(out, v.row(row))
-		case row < 0 && at >= 0:
-			copy(out, v.cells[int(v.line(at))*v.stride:])
-			mend(out, v.cols, empty)
+		switch {
+		case uint(row) < uint(v.rows):
+			copy(out, v.read(row))
+		case row < 0 && row >= -v.hist.n:
+			unpack(out, v.hist.row(v.hist.n+row))
 		default:
-			fill(out, empty)
+			clearCells(out)
 		}
 	}
 }
 
 // Wraps marks the rows whose text goes on in the row below
 func (v *VT) Wraps(dst []uint64, y, n int) []uint64 {
-	dst = bitset(dst, n)
-	for i := range n {
-		row := y + i
-		at := len(v.hist) + row
-		if row >= 0 && row < v.rows && v.wraps[v.scr[row]] || row < 0 && at >= 0 && v.wraps[v.line(at)] {
+	dst = v.marks(bitset(dst, n), y, n, markWraps)
+	for i := max(-y, 0); i < min(n, v.rows-y); i++ {
+		if v.slots[v.scr[y+i]].wraps {
+			dst[i>>6] |= 1 << (i & 63)
+		}
+	}
+	return dst
+}
+
+// marks sets a bit of dst for each row of history that has mark, of the n from row y on
+func (v *VT) marks(dst []uint64, y, n int, mark byte) []uint64 {
+	for i := max(-v.hist.n-y, 0); i < min(n, -y); i++ {
+		if v.hist.row(v.hist.n + y + i)[0]&mark != 0 {
 			dst[i>>6] |= 1 << (i & 63)
 		}
 	}
@@ -544,9 +607,9 @@ func (v *VT) Wraps(dst []uint64, y, n int) []uint64 {
 func (v *VT) Damage(dst []uint64) ([]uint64, int) {
 	dst = bitset(dst, v.rows)
 	for y, r := range v.scr {
-		if v.changed[r] {
+		if s := &v.slots[r]; s.changed {
 			dst[y>>6] |= 1 << (y & 63)
-			v.changed[r] = false
+			s.changed = false
 		}
 	}
 	scrolled := v.scrolled
@@ -569,7 +632,7 @@ func (v *VT) Waiting() int { return len(v.replies) }
 
 func (v *VT) State() core.State {
 	return core.State{Cols: int32(v.cols), Rows: int32(v.rows), CursorX: int32(v.x), CursorY: int32(v.y),
-		History: int32(len(v.hist)), Modes: v.modes, Lines: v.lines, Titles: v.titles, Bells: v.bells,
+		History: int32(v.hist.n), Modes: v.modes, Lines: v.lines, Titles: v.titles, Bells: v.bells,
 		Colors: v.colorsN, Copies: v.copies, Clusters: uint32(len(v.names)),
 		Keys: v.keys[v.alt][v.depth[v.alt]-1], Cursor: v.shape}
 }

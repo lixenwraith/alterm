@@ -318,6 +318,8 @@ a row
 
 - The bytes half read are fed to the core last. They are those that came, or any others that
   leave a core in the same place, less the controls it acted on between them.
+- A run has one cell at least. A run of runes in four bytes may hold ones that fit a byte:
+  `vt` ends it where sixteen of those come one after another.
 - `vt` puts at most 1,024 links, 8,192 clusters and rows of 16,384 cells in a part; a core
   takes any number of entries.
 
@@ -406,35 +408,34 @@ side margins, rectangles and protection passed 260, both under one harness;
   PM, APC) are one state. Printable ASCII, found eight bytes at a time, and
   runes past it are written a run at a time, a CSI's parameters read in one
   loop.
-- Every row, both screens' and history's, is a row of one pool, a screen the
-  list of its rows' numbers: a scroll moves numbers, a line sent to history
-  keeps its row, and once history is full its oldest comes back erased as the
-  new bottom row.
-- The pool holds at most 2 × rows + history rows as wide as the widest screen
-  yet, 12 bytes a cell, and grows by doubling as history fills: 10,000 lines at
-  120 columns are 14.5 MB. A resize wider than any before copies every row.
-- The plane costs nothing until a cell first takes an extra; then four bytes a
-  row of the pool, and a row of eight bytes a cell for each row that holds
-  one, never more rows than the pool's, given back as the row is erased whole
-  or comes back as a new one. 10,000 lines at 240 columns are 29.4 MB with no
-  link and 49.0 MB with one in every line; at 120, 15.1 and 25.0 MB.
+- Every row of either screen is a row of one pool, a screen the list of its rows'
+  numbers: a scroll moves numbers. The pool holds those rows alone, and one that a
+  reflow writes, as wide as the widest screen yet, 12 bytes a cell.
+- A line that scrolls off leaves the pool: history keeps it packed, as [a saved
+  core](#a-saved-core) has a row, so it takes what it holds. The lines lie one
+  behind another in blocks of 64 KiB, the first of a history of 4, and from a
+  block's end back lie two bytes a line that say where it starts. No block grows
+  or moves, so a history leaves no copy of itself as it fills; once it is full,
+  the block its oldest lines have left is the next its newest go to.
+- ED 3 lets go of every block but two, for the system to have again, and so does
+  a reflow of those it has over.
+- The plane costs nothing until a cell of a screen first takes an extra; then a
+  row of eight bytes a cell for each row that holds one, given back as the row is
+  erased whole, scrolls off or comes back as a new one. A line of history has its
+  extras packed behind its cells.
 - Protection is a bit of a cell's extra that `Extras` hands out cleared, so a
   protected cell takes a row of the plane and the cell stays twelve bytes.
 - Side margins cost a line one test of DECLRMM's bit: a scroll between them
   copies cells, where one of the screen's width moves row numbers.
-- A reflow is two walks of the pool's rows, history's then the screen's: one
-  counts the rows each line takes and finds the cursor's, the other cuts the
-  lines kept into rows the pool gives, each old row given back once read. A
-  row's bit says its last cell is the padding of a wide rune that went on, while
-  one starts the next row, where an erased cell there would read the same. At
-  240 by 66 with 10,000 lines of history a reflow takes 5.5 ms
-  (`BenchmarkReflow`, the median of six, pinned) and allocates the two lists of
-  row numbers, 84.5 KB. A taller screen takes history's rows back by number
-  alone.
-- A core of 240 by 66 with 10,000 lines of words, 29 MB of cells, is saved in 0.6 to 1.7 MB
-  in 3.3 to 4.4 ms and made anew in 10 to 13 (`BenchmarkSave`, medians of three). Nothing is
-  kept for it while a core is fed, the bytes half read being written back from what the
-  parser holds: no workload of `BenchmarkFeed` takes 0.03 % more instructions than before.
+- A reflow packs the main screen's rows behind history's and walks them all twice:
+  one walk counts the rows each line takes and finds the cursor's, the other cuts
+  the lines kept into new ones, each block given over to the new history once it is
+  read, so a history is held once. A line of one row that fits the new width is
+  its bytes copied; any other is unpacked, cut as cells and packed. A mark says a
+  row's last cell is the padding of a wide rune that went on, while one starts the
+  next row, where an erased cell there would read the same. A taller screen unpacks
+  the lines it takes back.
+- A line of history is saved as it lies, and taken so once it is found sound.
 - Once history is full, the alternate screen has shown and every slot of the
   links has held one, `Feed`, `Rows`, `Wraps`, `Extras`, `Planes` and `Damage`
   allocate nothing (`TestAWarmCoreAllocatesNothing`).
