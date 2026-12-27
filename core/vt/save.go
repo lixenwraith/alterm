@@ -414,9 +414,9 @@ func (v *VT) loadRow(c *codec, i int) {
 	v.screens[s] = append(v.screens[s], r)
 }
 
-// rowSize is how many bytes the packed row at p's start takes, 0 where that is none this core
-// may hold: every pair is whole and every rune one or a cluster's number, none of its extras is
-// an erased cell's, and it takes no more columns than there are nor p's bytes
+// rowSize is how many bytes of p the packed row at its start takes, 0 where this core may hold no
+// such row: one of more cells than the screen has columns, of half a pair, of a rune that is none
+// nor a cluster's number, or of an extra that an erased cell has
 func (v *VT) rowSize(p []byte) int {
 	if len(p) < rowHead || p[0] >= markPlaned<<1 || packedCells(p) > v.cols {
 		return 0

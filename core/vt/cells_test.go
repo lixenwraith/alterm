@@ -319,7 +319,7 @@ type trial struct {
 	steps               []step
 }
 
-// words are what lines are made of: runes of a byte, of more, of two columns and of none
+// trialWords are what lines are made of: runes of a byte, of more, of two columns and of none
 var trialWords = []string{"a", "x", "ok ", "the", "lines of", "abcdefghijklmnop", "  ", "é", "ÿ", "Ā", "─│", "привет", "漢字", "字",
 	"e\u0301", "\u0301", "\u200d", "👨\u200d👩", "❤\ufe0f", "👍\U0001f3fd", "\U0001f3fd"}
 

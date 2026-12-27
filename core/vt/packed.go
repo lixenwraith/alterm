@@ -212,19 +212,32 @@ func unpackBytes(out []laid, p []byte, st uint64) {
 	}
 }
 
-// unpackRunes is unpackBytes of runes in four bytes, second making a pair of its cell and the
-// one before it, by a pointer to either as packBytes
+// unpackRunes is unpackBytes of runes in four bytes, by a pointer to either as packBytes, second
+// making a pair of its cell and the one before it: a run has none where no rune has the highest bit
 func unpackRunes(out []laid, p []byte, st uint64) {
-	c, q := unsafe.Pointer(unsafe.SliceData(out)), unsafe.Pointer(unsafe.SliceData(p[:4*len(out)]))
-	for range out {
-		if r := binary.LittleEndian.Uint32((*[4]byte)(q)[:]); r != second {
-			(*laid)(c).set(r, st)
-		} else {
-			first := (*laid)(unsafe.Add(c, -int(unsafe.Sizeof(laid{}))))
-			first.set(first.r, st|styleWide)
-			(*laid)(c).set(0, st|styleSpacer)
+	i, all, c, q := 0, uint32(0), unsafe.Pointer(unsafe.SliceData(out)), unsafe.Pointer(unsafe.SliceData(p[:4*len(out)]))
+	for ; i+4 <= len(out); i += 4 {
+		o, r := (*[4]laid)(c), (*[4]uint32)(q)
+		o[0].set(r[0], st)
+		o[1].set(r[1], st)
+		o[2].set(r[2], st)
+		o[3].set(r[3], st)
+		all |= r[0] | r[1] | r[2] | r[3]
+		c, q = unsafe.Add(c, unsafe.Sizeof(*o)), unsafe.Add(q, unsafe.Sizeof(*r))
+	}
+	for ; i < len(out); i++ {
+		r := binary.LittleEndian.Uint32(p[4*i:])
+		out[i].set(r, st)
+		all |= r
+	}
+	if all>>31 == 0 {
+		return
+	}
+	for i := 1; i < len(out); i++ { // no run begins with a second
+		if out[i].r == second {
+			out[i].set(0, st|styleSpacer)
+			out[i-1].set(out[i-1].r, st|styleWide)
 		}
-		c, q = unsafe.Add(c, unsafe.Sizeof(laid{})), unsafe.Add(q, 4)
 	}
 }
 
