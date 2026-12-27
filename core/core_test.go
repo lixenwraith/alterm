@@ -222,7 +222,7 @@ func TestCLaysTheStructsOutAsGoDoes(t *testing.T) {
 		t.Skip(err)
 	}
 	says, want := "", ""
-	for _, s := range []reflect.Type{reflect.TypeFor[Cell](), reflect.TypeFor[Extra](), reflect.TypeFor[State]()} {
+	for _, s := range []reflect.Type{reflect.TypeFor[Cell](), reflect.TypeFor[Extra](), reflect.TypeFor[Mark](), reflect.TypeFor[State]()} {
 		name := "struct core_" + snake(s.Name())
 		says += fmt.Sprintf("\tprintf(\"%s %%zu\\n\", sizeof(%s));\n", name, name)
 		want += fmt.Sprintf("%s %d\n", name, s.Size())

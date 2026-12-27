@@ -51,7 +51,7 @@ struct core_extra {
 
 /* ABI is the version of the boundary in C, which a library answers with: any change to
  * altcore.h makes the next */
-#define CORE_ABI 1
+#define CORE_ABI 2
 
 /* PaletteLen is how many colors Palette gives */
 #define CORE_PALETTE_LEN 258
@@ -60,6 +60,21 @@ struct core_extra {
 #define CORE_SEL_CLIPBOARD 0 /* OSC 52's c, and its selection named by none */
 #define CORE_SEL_PRIMARY 1 /* its p and s */
 #define CORE_SELECTIONS 2
+
+/* The marks a shell prints by OSC 133, as Core.Mark finds them and State has the last */
+#define CORE_MARK_PROMPT 1 /* A: its prompt begins */
+#define CORE_MARK_LINE 2 /* B: the command line begins */
+#define CORE_MARK_OUTPUT 3 /* C: a command begins, and what it prints */
+#define CORE_MARK_END 4 /* D: the command ended */
+
+/* MarkMost is how many marks a row holds: one more is dropped */
+#define CORE_MARK_MOST 255
+
+/* Mark is where a shell's mark stands: before cell X of row Y, or with X the width past its
+ * last; and the status that MarkEnd gave, -1 where it gave none */
+struct core_mark {
+	int32_t y, x, status;
+};
 
 /* State is what a view and an input encoder read of a core beside its cells.
  * It is laid out as its C struct: fixed-width fields and no pointers. */
@@ -72,6 +87,11 @@ struct core_state {
 	/* Titles set, bells rung, colors set or reset, selections set and clusters
 	 * made so far */
 	uint32_t titles, bells, colors, copies, clusters;
+	/* Of what a shell said: the commands begun and the directories told so far, the status
+	 * of the last command, -1 while it runs and where it was not told, and the last mark */
+	uint32_t commands, dirs;
+	int32_t status;
+	uint8_t mark; /* MarkPrompt to MarkEnd, 0 for none yet */
 	uint8_t keys; /* the key protocol's flags in force */
 	uint8_t cursor; /* the cursor's shape as DECSCUSR numbers it, 0 the terminal's own */
 };
@@ -166,6 +186,11 @@ uint32_t core_damage(struct core *c, uint64_t *words);
 /* The screen's size, its cursor and the modes the program set */
 void core_state(struct core *c, struct core_state *state);
 
+/* Finds the shell's mark of kind, a CORE_MARK_*, that stands nearest to cell x of row y, the
+ * last ahead of it where back is not 0 and else the first behind it, and sets at to it: 1,
+ * or 0 where there is none and at is all 0 */
+int32_t core_mark(struct core *c, uint8_t kind, int32_t y, int32_t x, int32_t back, struct core_mark *at);
+
 /* The CORE_PALETTE_LEN colors the program set: the palette's 256, then the terminal's own
  * foreground and background, each 1 << 24 | red << 16 | green << 8 | blue, 0 for none */
 void core_palette(struct core *c, uint32_t *words);
@@ -186,12 +211,16 @@ size_t core_replies(struct core *c, uint8_t *buf, size_t cap);
 /* The title the program set */
 size_t core_title(struct core *c, uint8_t *buf, size_t cap);
 
+/* The directory the program told last, OSC 7's URI as it came */
+size_t core_dir(struct core *c, uint8_t *buf, size_t cap);
+
 /* What the program last put on selection sel, a CORE_SEL_*, and at set the state's copies
  * it was put there at: 0 where it put nothing, and for any other sel */
 size_t core_clipboard(struct core *c, int32_t sel, uint8_t *buf, size_t cap, uint32_t *set);
 
 /* Part n, from 0, of the core saved, none past the last: core_load makes of them a core
- * that goes on as this one does. It changes nothing. */
+ * that goes on as this one does. Those from -1 down go behind the last, or are left out and
+ * what a shell said with them. It changes nothing. */
 size_t core_save(struct core *c, int32_t n, uint8_t *buf, size_t cap);
 
 /* Takes a saved core's parts into one just made, in order, and then one of len 0, which

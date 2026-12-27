@@ -15,6 +15,8 @@ A core is one terminal's parser and screen, with the lines that scrolled off it:
 - `Extras(dst, y, n)`, `Planes(dst, y, n)`: what cells hold beside their twelve
   bytes, and the rows that may hold any; `Link(dst, n)`: link `n`'s URI.
 - `Cluster(dst, n)`: the runes of cluster `n`, a number a cell's rune holds.
+- `Mark(kind, y, x, back)`: the shell's mark nearest to a cell, ahead of it or behind it; `Dir(dst)`:
+  the directory the program told ([A shell's marks](#a-shells-marks)).
 - `Damage(dst)`: the rows changed and the lines scrolled since the last call.
 - `Replies(dst)`: the bytes that answer the program since the last call.
 - `State()`, `Title(dst)`: the size, the cursor, the modes, the counts; the title.
@@ -159,6 +161,37 @@ The cursor's line stands where tmux leaves it, but where tmux
   free as it wrapped though another rune was written where that one went;
 - resizes the main screen behind the alternate one once, as it is left.
 
+## A shell's marks
+
+A shell says by OSC 133 where its prompt begins (`A`), where the command line does (`B`), where a
+command begins and what it prints (`C`) and where it ended, with its status (`D;status`). By OSC 7
+it says its directory. The lines that have one say them are in the README.
+
+- A mark stands before a cell, the one that the text behind it goes to, or past its row's last. It is
+  on the row and the cell its text is on wherever that goes: into history, through a resize, by lines
+  and cells put in or taken out, by a scroll between margins. One past the end of its row's text goes
+  to that end where a new width cuts its line anew, as the cursor does.
+- Text that would go on where a mark stands and wraps takes the mark to the next row, but where the
+  cell there holds other text: past the right margin, or a last column too narrow for a wide rune.
+- Text over a mark's cell leaves the mark, and what is put in there comes behind it. An erase, or a
+  deletion, that begins at a mark leaves it, and one that passes over it takes it: zsh erases from `B`
+  on at every prompt, fish from the first cell on behind a `C` and a `D`, and bash puts a letter in
+  at `B`. The rows of the screen that an ED erases beside the cursor's lose their marks, and one
+  erased whole all of its own. Where a selective erase, or SPA, leaves a cell its mark stays too.
+- A row holds one mark of a kind at a cell, the last told there, and 255 in all; one more is dropped.
+- The alternate screen has marks of its own. A mark laid or gone marks no row changed.
+- `Mark` finds one among the rows `Rows` gives, history's and the screen's shown, strictly ahead of
+  the cell or behind it. X is the width where it stands past a row's last cell. Its status is a `D`'s,
+  0 to 255, and -1 for any other, and where the `D` gave none or no such number.
+- `State().Commands` counts the `C`s and `Mark` is the last mark's kind: `A` or `B`, the shell is at a
+  prompt; `C`, a command runs. `Status` is the last command's, -1 while it runs and where none was
+  told. A `D` ends the command that a `C` right ahead of it began. Any other, as bash and zsh print
+  on an empty line and on a Ctrl+C at the prompt, leaves its mark and changes no status.
+- What follows a letter behind a semicolon is read past, but for `D`'s status and `A;k=s` or `A;k=c`,
+  the prompt of a line that goes on, which is no mark. Other letters are none.
+- `Dir` is OSC 7's URI as it came, one past 4,096 bytes dropped, and `State().Dirs` counts them.
+- RIS and DECSTR change nothing of what a shell said; RIS erases the screen, and its marks so.
+
 ## Damage
 
 `Damage` returns a bit for each screen row and a count of lines scrolled:
@@ -254,6 +287,10 @@ core's own, so a core takes what one of another version, or in another language,
   too, since its head counts what follows it.
 - The size and the bound of history are the saved core's, whatever the core was made with
   and whatever the settings name since: those are a new session's.
+- The parts from -1 down, `Save(dst, -1)` and on, are what a shell said: its marks, its commands' count
+  and last status, its directory. They go behind the last of the others, all of them or none: a
+  core made without them is the one saved as it would be had the shell said nothing. So one of a
+  version before them, which refuses a part too many, takes the core of this one less its marks.
 - A core that refused a part, or the end, is good for being let go of (`core_free`) and no
   other call: what it was is gone.
 - Refused is what would have a core step out of its rows, half a pair, an extra in an erased
@@ -267,8 +304,9 @@ A server reads what another version of it wrote, so the form holds between versi
 - Any other change makes another form and moves `Form`. `FormLeast` is the oldest taken.
 - The number a shorter screen lost rows at is taken as `Lines` where it is past that, as the
   Go core of before v0.29.0 saved it once a taller screen had brought back lines from before.
-- `core/coretest/testdata` keeps a core saved in each form, which the suite has every core
-  take, or refuse where it is older than `FormLeast`: letting go of one is a decision.
+- `core/coretest/testdata` keeps a core saved in each form, and one with what a shell said, which
+  the suite has every core take, or refuse where it is older than `FormLeast`: letting go of one is
+  a decision.
 
 Every number is little-endian, its bytes ahead of it here. A string is 4 for its length and
 its bytes; bits are named from the lowest.
@@ -299,11 +337,15 @@ part 0, the head
     palette's index, 256 and 257 OSC 10's and 11's, 258 to 265 OSC 12's to 19's, 266 on OSC 5's
     strings: the title, the answers not taken, the bytes of a sequence or a rune half read
 
-the lists behind it, each part whole entries of one of them
+the lists behind it, each part whole entries of one of them, and the last two the parts below 0
     the selections, the clipboard's and the primary one's: 4 the count it was put at, a string
     the links held, the oldest first: 4 the number, the id and the URI, strings
     the clusters by number: 1 the length of the runes, and they as UTF-8
     the rows: the main screen's, the alternate one's where it holds any, history's from the oldest
+    what a shell said, one entry: 4 Commands, 4 Dirs, 2 one more than Status, 1 Mark, a string the
+      directory, 4 how many marks the main screen and history hold, 4 how many the alternate screen
+    those marks, in the order of their rows, their columns and their kinds: 4 the row, its screen's
+      first 0 and history's below, 2 the column, 2 the kind and from bit 3 up one more than the status
 
 a row
  1  bits: it wraps, its last cell is the padding of a wide rune that went on, it changed since
@@ -345,7 +387,7 @@ Each tier holds the ones below it. A core says which it passes.
   1048; DECSTR and RIS; a resize that keeps the cursor's row; wide runes in two
   cells and a cluster in its first rune's.
 - Tier 2, reports and strings: OSC 4, 5, 10 to 19 and their resets, OSC 52 set,
-  OSC 8, DECRQM, DECRQSS, DECDSR, XTSAVE, XTREPORTSGR, XTGETTCAP, XTVERSION,
+  OSC 7, 8 and 133, DECRQM, DECRQSS, DECDSR, XTSAVE, XTREPORTSGR, XTGETTCAP, XTVERSION,
   DA2; a link and an underline's color in the plane; history erased by ED 3; the
   key protocol's flags by screen; a screen reflowed on a resize that changes its
   width, and one made taller that takes its lines back from history.
@@ -378,6 +420,8 @@ Package `core/coretest` is the contract as tests:
 - `coretest.CheckLoad(t, new, in, at, put)`, from another fuzz target, holds any bytes taken
   for a saved core to be refused or to make one that is sound and goes on so, as `Run` does
   with every byte of one in turn another.
+- Programs of marks, each with a rune behind it whose link names it, hold every mark to the cell its
+  rune is at, after each of 1,500 programs' edits, scrolls, resizes and saves.
 - `coretest.FuzzCheck` and `coretest.FuzzLoad` are those two fuzz targets whole, their seeds
   with them.
 - `coretest.Swap(t, a, b)` holds two cores to the one saved form: each goes on as what the
@@ -400,8 +444,8 @@ What `vt` packs is held to a core of its tests that keeps every row as cells, a 
 and history's, and resizes them cell by cell by this file's rules (`cellCore`):
 `TestPackedRowsReadAsRowsOfCells` feeds both six thousand random programs, of lines and of
 all that edits a screen, with resizes, rows read and cores saved and made anew between, and
-history's blocks at their size and at 200 bytes, and compares every row, its wraps, extras
-and links, the state, the damage and the answers.
+history's blocks at their size and at 200 bytes, and compares every row, its wraps, extras,
+links and marks, the state, the damage and the answers.
 
 ## The core in Go
 
@@ -440,6 +484,12 @@ side margins, rectangles and protection passed 260, both under one harness;
   extras packed behind its cells.
 - Protection is a bit of a cell's extra that `Extras` hands out cleared, so a
   protected cell takes a row of the plane and the cell stays twelve bytes.
+- A shell's marks lie beside the rows, eight bytes each, in one list for the main screen with history
+  and one for the alternate: the low half of the line's number, the column, the kind and the status.
+  A line keeps its number as it scrolls off, so none is touched by that, and a packed row has nothing
+  of them. An edit of rows with marks goes through theirs, and any other costs the one test whether
+  there ever was a mark; a line fed takes none. History's oldest are let go of as the list fills. A
+  mark is found by halving, and then one after another to the first of its kind.
 - Side margins cost a line one test of DECLRMM's bit: a scroll between them
   copies cells, where one of the screen's width moves row numbers.
 - A reflow packs the main screen's rows behind history's and walks them all twice:

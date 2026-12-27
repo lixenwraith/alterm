@@ -33,7 +33,8 @@ func cut(b []byte) (before, after []byte, found bool) { return bytes.Cut(b, []by
 
 // oscEnd acts on an OSC string, answering in st as the string ended: 0 and 2
 // set the title, 4, 5 and 10 to 19 set or ask for colors, 104, 105 and 110 to
-// 119 reset them, 8 opens or closes a link and 52 sets a selection
+// 119 reset them, 7 tells a directory, 8 opens or closes a link, 52 sets a selection
+// and 133 is a shell's mark
 func (v *VT) oscEnd(st string) {
 	t := v.osc
 	n, i := 0, 0
@@ -81,6 +82,13 @@ func (v *VT) oscEnd(st string) {
 			}
 			v.mix()
 		}
+	case 7:
+		if args && !v.long {
+			v.dir = append(v.dir[:0], arg...)
+			v.dirs++
+		}
+	case 133:
+		v.shell(arg)
 	case 52:
 		if sels, data, ok := cut(arg); ok && !v.long && string(data) != "?" {
 			v.setSelections(sels, data)

@@ -1,7 +1,9 @@
 package vt
 
 import (
+	"cmp"
 	"fmt"
+	"math"
 	"math/rand/v2"
 	"slices"
 	"strings"
@@ -19,11 +21,18 @@ type cellCore struct {
 	past *cellRows
 }
 
-// cellRow is a row kept as cells, cols of them and as many extras
+// cellRow is a row kept as cells, cols of them and as many extras, and a shell's marks by column
 type cellRow struct {
 	cells         []core.Cell
 	extras        []core.Extra
 	wraps, padded bool
+	marks         []mark
+}
+
+// sign puts mark m at column x of the row, over one of its kind there
+func (k *cellRow) sign(m mark, x int) {
+	m.line, m.x = 0, uint16(x)
+	k.marks = append(slices.DeleteFunc(k.marks, func(o mark) bool { return o.x == m.x && o.kind() == m.kind() }), m)
 }
 
 // cellRows is history as rows of cells, the oldest first, most at most
@@ -46,12 +55,23 @@ func (h *cellRows) row(r int32) cellRow {
 	if s.plane != 0 {
 		copy(k.extras, h.v.extraRow(r))
 	}
-	k.wraps, k.padded = s.wraps, s.padded
+	k.wraps, k.padded = s.ends != 0, s.ends&markPadded != 0
+	return k
+}
+
+// signed is row r of the pool, the main screen's row y, with its marks
+func (h *cellRows) signed(r int32, y int) cellRow {
+	k := h.row(r)
+	for _, m := range h.v.marksOf[0] {
+		if m.line == uint32(h.v.lines)+uint32(y) {
+			k.sign(m, int(m.x))
+		}
+	}
 	return k
 }
 
 func (h *cellRows) keep(r int32) {
-	h.rows = append(h.rows, h.row(r))
+	h.rows = append(h.rows, h.signed(r, -1))
 	h.rows = h.rows[max(len(h.rows)-h.most, 0):]
 }
 
@@ -113,6 +133,29 @@ func (c *cellCore) Wraps(dst []uint64, y, n int) []uint64 {
 	return dst
 }
 
+// Mark looks through history's rows, and leaves the screen's marks to VT
+func (c *cellCore) Mark(kind uint8, y, x int, back bool) (at core.Mark, ok bool) {
+	if back {
+		if at, ok = c.VT.Mark(kind, y, x, back); ok {
+			return at, ok
+		}
+	}
+	for r, k := range c.past.rows {
+		for _, m := range k.marks {
+			f := core.Mark{Y: int32(r - len(c.past.rows)), X: int32(m.x), Status: int32(m.what>>kindBits) - 1}
+			ahead, here := int(f.Y) < y || int(f.Y) == y && int(f.X) < x, int(f.Y) == y && int(f.X) == x
+			nearer := !ok || (f.Y > at.Y || f.Y == at.Y && f.X > at.X) == back
+			if m.kind() == kind && !here && ahead == back && nearer {
+				at, ok = f, true
+			}
+		}
+	}
+	if !back && !ok {
+		return c.VT.Mark(kind, y, x, back)
+	}
+	return at, ok
+}
+
 func (c *cellCore) State() core.State {
 	st := c.VT.State()
 	st.History = int32(len(c.past.rows))
@@ -132,8 +175,8 @@ func (c *cellCore) Resize(cols, rows int) {
 	}
 	m := mainScreen{rows: c.past.rows, held: len(c.past.rows), most: c.past.most, cols: v.cols, x: cur.x, y: min(cur.y, v.rows-1),
 		pending: cur.wrapNext && cur.x == v.cols-1, lines: v.lines, cleared: v.cleared, lost: v.lost, foot: v.foot, scrolled: v.scrolled}
-	for _, r := range v.screens[0] {
-		m.rows = append(m.rows, c.past.row(r))
+	for y, r := range v.screens[0] {
+		m.rows = append(m.rows, c.past.signed(r, y))
 	}
 	v.past = nil
 	v.Resize(cols, rows)
@@ -148,13 +191,26 @@ func (c *cellCore) Resize(cols, rows int) {
 		k, s := m.rows[m.held+y], &v.slots[r]
 		v.unplane(r)
 		copy(v.cellsOf(r), k.cells)
-		s.n, s.pairs, s.wraps, s.padded = int32(cols), true, k.wraps, k.padded
+		if s.n, s.pairs, s.ends = int32(cols), true, 0; k.wraps {
+			s.ends = markWraps
+		}
+		if k.wraps && k.padded {
+			s.ends |= markPadded
+		}
 		if slices.ContainsFunc(k.extras, func(e core.Extra) bool { return e != core.Extra{} }) {
 			copy(v.extraRow(r), k.extras)
 		}
 	}
 	cur.x, cur.y, cur.wrapNext = m.x, m.y, m.pending
 	v.lines, v.cleared, v.lost, v.foot, v.scrolled = m.lines, m.cleared, m.lost, m.foot, m.scrolled
+	v.marksOf[0] = nil
+	for y, k := range m.rows[m.held:] {
+		for _, m := range k.marks {
+			m.line = uint32(v.lines) + uint32(y)
+			v.marksOf[0] = append(v.marksOf[0], m)
+		}
+	}
+	v.marksOf[0] = tidy(v.marksOf[0], uint32(v.lines)) // in order
 }
 
 // mainScreen is the main screen and the lines above it as one run of rows, the first held of
@@ -228,7 +284,14 @@ func (m *mainScreen) reflow(cols, rows int) {
 			m.rows[last-1].wraps = false // under the line's last rune, a line of its own
 			m.rows[last].wraps = false
 		}
-		was := -1 // the cells of the line ahead of the cursor's, once its row comes
+		was := -1      // the cells of the line ahead of the cursor's, once its row comes
+		var due []mark // the marks to come, and as many cells ahead of each
+		var ahead []int
+		sign := func(cell int) { // those that stand before that cell of the line
+			for ; len(due) > 0 && ahead[0] <= cell; due, ahead = due[1:], ahead[1:] {
+				now.sign(due[0], col)
+			}
+		}
 		for at := 0; ; i++ {
 			if i == part {
 				parted = len(out)
@@ -249,6 +312,10 @@ func (m *mainScreen) reflow(cols, rows int) {
 					was = at + n
 				}
 			}
+			slices.SortStableFunc(k.marks, func(a, b mark) int { return cmp.Compare(a.x, b.x) })
+			for _, m := range k.marks {
+				due, ahead = append(due, m), append(ahead, at+min(int(m.x), n))
+			}
 			for from := 0; from < n; {
 				w := 1
 				if k.cells[from].Attrs&terminal.AttrWide != 0 {
@@ -261,9 +328,13 @@ func (m *mainScreen) reflow(cols, rows int) {
 					if was >= at && was < at+w {
 						row, x = len(out), col+was-at
 					}
+					sign(at)
 					copy(now.cells[col:], k.cells[from:from+w])
 					copy(now.extras[col:], k.extras[from:from+w])
-					col += w
+					if col++; w == 2 { // a mark may stand in the middle of a pair
+						sign(at + 1)
+						col++
+					}
 				}
 				from, at = from+w, at+w
 				if col == cols && (from < n || i < last) {
@@ -274,6 +345,7 @@ func (m *mainScreen) reflow(cols, rows int) {
 				break
 			}
 		}
+		sign(math.MaxInt)
 		if was >= 0 && row < 0 { // past the line's text
 			if row, x = len(out), col; col == cols {
 				x, pending = cols-1, true
@@ -326,7 +398,8 @@ var trialWords = []string{"a", "x", "ok ", "the", "lines of", "abcdefghijklmnop"
 // writes are what a program writes, each as often as it stands here, and behind them those that
 // edit a screen, whose numbers may be any row, column or count of it
 var writes, edits = []string{"%w", "%w", "%w%w", "%w%w%w", "%w%w%w%w", "%w", "%w", "\r\n", "\r\n", "\r\n", "\r\n", "\r\n", "\n", "\t", "\r", "\x1b[K",
-	"\x1b[%nb", "\x1b[m", "\x1b[m", "\x1b[1m", "\x1b[4m", "\x1b[7;31m", "\x1b[44m", "\x1b[49m", "\x1b[38;2;%n;2;3m", "\x1b[38;2;0;0;0;48;2;0;0;0m", "\x1b[4;58;5;%nm", "\x1b]8;id=%n;u%n\a", "\x1b]8;;\a"},
+	"\x1b[%nb", "\x1b[m", "\x1b[m", "\x1b[1m", "\x1b[4m", "\x1b[7;31m", "\x1b[44m", "\x1b[49m", "\x1b[38;2;%n;2;3m", "\x1b[38;2;0;0;0;48;2;0;0;0m", "\x1b[4;58;5;%nm", "\x1b]8;id=%n;u%n\a", "\x1b]8;;\a",
+	"\x1b]133;A\a%w\x1b]133;B\a", "\x1b]133;C\a", "\x1b]133;D;%n\a"},
 	[]string{"\x1b[%n;%nH", "\x1b[%n;%nH", "\x1b[%n;%nH", "\x1b[%nA", "\x1b[%nC", "\x1b[%nD", "\x1b[%n@", "\x1b[%nP", "\x1b[%nX", "\x1b[%nL", "\x1b[%nM", "\x1b[%nS", "\x1b[%nT",
 		"\x1b[J", "\x1b[1J", "\x1b[2J", "\x1b[3J", "\x1b[1K", "\x1b[2K", "\x1b[?J", "\x1b[%n;%nr", "\x1b[r", "\x1b[?7l", "\x1b[?7h", "\x1b[?6h", "\x1b[?6l", "\x1b[?69h", "\x1b[?69l", "\x1b[%n;%ns",
 		"\x1b[?47h", "\x1b[?47l", "\x1b[?1049h", "\x1b[?1049l", "\x1b[?1045h", "\b\b", "\x1b[4h", "\x1b[4l", "\x1b7", "\x1b8", "\x1bM", "\x1bD", "\x1b6", "\x1b9", "\x1b[1\"q", "\x1b[0\"q",
@@ -407,15 +480,13 @@ func (t trial) differs() (where string) {
 			c.Resize(s.a, s.b)
 		case "saved and made anew":
 			w := New(1, 1, 0)
-			for n, p := 0, []byte{0}; len(p) > 0; n++ {
-				if p = v.Save(nil, n); !w.Load(p) {
+			for n, p := range parts(v) {
+				if !w.Load(p) {
 					return fmt.Sprintf("step %d: part %d of the core saved is refused", i, n)
 				}
 			}
-			for n, p := 0, []byte{0}; len(p) > 0; n++ {
-				if p = v.Save(nil, n); !slices.Equal(p, w.Save(nil, n)) {
-					return fmt.Sprintf("step %d: a core made of the one saved saves part %d as another", i, n)
-				}
+			if !slices.EqualFunc(parts(v), parts(w), slices.Equal) {
+				return fmt.Sprintf("step %d: a core made of the one saved is saved as another", i)
 			}
 			v = w
 		case "read": // as an update does, which the core of cells knows nothing of
@@ -437,6 +508,22 @@ func (t trial) differs() (where string) {
 // parted is what core v has another way than c, "" for nothing
 func parted(v *VT, c *cellCore) string {
 	st := c.State()
+	for _, back := range []bool{false, true} {
+		for kind := core.MarkPrompt; kind <= core.MarkEnd; kind++ {
+			y, x := -int(st.History), -1
+			if back {
+				y, x = int(st.Rows), 0
+			}
+			for ok := true; ok; {
+				a, held := v.Mark(kind, y, x, back)
+				b, is := c.Mark(kind, y, x, back)
+				if a != b || held != is {
+					return fmt.Sprintf("the mark %d nearest to column %d of row %d, back %v, is %+v, for %+v", kind, x, y, back, a, b)
+				}
+				y, x, ok = int(a.Y), int(a.X), held
+			}
+		}
+	}
 	if got := v.State(); got != st {
 		return fmt.Sprintf("the state is %+v, for %+v", got, st)
 	}

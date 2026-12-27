@@ -5,6 +5,7 @@
 package vt
 
 import (
+	"math"
 	"slices"
 	"unicode/utf8"
 	"unsafe"
@@ -94,6 +95,16 @@ type VT struct {
 
 	parser
 	loading *loading // while Load is given its parts
+
+	// What a shell said: its marks by screen, and whether there ever was one; the last
+	// one's kind, the commands begun and the last one's status as statusOf has it; and the
+	// directory OSC 7 told, and how often it did
+	marksOf        [2][]mark
+	marked         bool
+	lastMark       uint8
+	status         uint16
+	commands, dirs uint32
+	dir            []byte
 }
 
 // past keeps every line that leaves the main screen as cells, in the place of history: the
@@ -175,6 +186,9 @@ func (v *VT) Resize(cols, rows int) {
 		if s == 0 && n < height {
 			v.lost, v.foot = v.lines, max(v.foot, v.lines+uint64(height))
 		}
+		if v.marked {
+			v.unmarkRows(s, n, height)
+		}
 		for _, r := range scr[n:] {
 			v.release(r)
 		}
@@ -191,6 +205,8 @@ func (v *VT) Resize(cols, rows int) {
 		scr = slices.Delete(scr, 0, over)
 		if s == 0 {
 			scr = v.recall(scr, cur, rows)
+		} else if v.marked {
+			v.remark(1, 0, height, func(y, x int) (int, int, bool) { return y - over, x, y >= over && x <= cols })
 		}
 		for len(scr) < rows {
 			scr = append(scr, v.blankRow())
@@ -275,8 +291,9 @@ func (v *VT) cut(scr []int32, old, cols int) {
 // row where what follows it outgrows the screen; every row is numbered anew.
 func (v *VT) reflow(cur *cursor, old, cols, n int) {
 	held := v.hist.n
-	f := flow{v: v, old: old, cols: cols, cy: held + cur.y, cx: cur.x, n: held + n, e: held - int(v.lines-v.cleared),
+	f := flow{v: v, old: old, cols: cols, held: held, cy: held + cur.y, cx: cur.x, n: held + n, e: held - int(v.lines-v.cleared),
 		cells: make([]core.Cell, old), hist: history{spares: v.hist.spares}}
+	f.marks, v.marksOf[0] = v.marksOf[0][v.seek(0, -held, 0):], nil
 	v.hist.spares = nil
 	if cur.wrapNext {
 		f.cx = old
@@ -303,6 +320,7 @@ func (v *VT) reflow(cur *cursor, old, cols, n int) {
 	}
 	v.screens[0] = f.scr
 	cur.x, cur.y, cur.wrapNext = f.x, f.row-top, f.pending
+	v.marksOf[0] = tidy(f.moved, uint32(v.lines))
 	v.lines += anew
 	v.cleared, v.foot, v.scrolled = v.lines-uint64(top-f.ek), 0, 0
 }
@@ -314,6 +332,7 @@ type flow struct {
 	v             *VT
 	old, cols     int
 	rows, gone    int // the rows there were, and those of them let go of, once read
+	held          int // the first of them that was the screen's
 	cy, cx        int // the cursor's row of them and its column, old for a wrap pending
 	n, nk         int // the first of them the screen shows the last of, and the rows they take
 	e, ek         int // those from before it was last erased whole, none below 1, and the rows they take
@@ -330,7 +349,9 @@ type flow struct {
 	ext           []core.Extra
 	writing       bool
 	placed        bool
-	padding       bool // the row ends at a wide rune that does not fit
+	padding       bool   // the row ends at a wide rune that does not fit
+	marks, moved  []mark // those of the rows not read yet, and those of the rows written
+	due           []mark // those read and not written: x is the cells of the line ahead of each
 }
 
 // walk cuts every line into rows: it counts them and finds the cursor's place, or writes the
@@ -354,6 +375,7 @@ func (f *flow) walk(write bool) {
 		}
 		f.begin()
 		at, cursor := 0, -1
+		f.due = f.due[:0]
 		for r := i; r <= last; r++ {
 			if r == f.e {
 				f.ek = f.k
@@ -363,6 +385,9 @@ func (f *flow) walk(write bool) {
 			}
 			src, ext := f.content(r, last)
 			n := len(src)
+			if write {
+				f.readMarks(r, n, at)
+			}
 			if r == f.cy && !write {
 				cursor = at + min(f.cx, n) // past the row's text, the next row's start or the line's end
 			}
@@ -384,6 +409,7 @@ func (f *flow) walk(write bool) {
 				if cursor >= at && cursor < at+m {
 					f.row, f.x, f.pending, f.placed = f.k, f.col+cursor-at, false, true
 				}
+				f.writeMarks(at, m)
 				f.put(src[x:x+m], ext, x)
 				f.col, x, at = f.col+m, x+m, at+m
 				if f.col == f.cols && (x < n || r < last) {
@@ -399,11 +425,33 @@ func (f *flow) walk(write bool) {
 				f.x, f.pending = f.cols-1, true
 			}
 		}
+		f.writeMarks(at, math.MaxInt)
 		f.end(false)
 		i = last + 1
 	}
 	if f.n == f.rows {
 		f.nk = f.k
+	}
+}
+
+// readMarks has the marks of row r wait for the cells of its line, n of them the row's, behind at
+// others: one past the row's text goes to its end, as the cursor does
+func (f *flow) readMarks(r, n, at int) {
+	base := uint32(f.v.lines) - uint32(f.held)
+	for ; len(f.marks) > 0 && f.marks[0].line-base == uint32(r); f.marks = f.marks[1:] {
+		m := f.marks[0]
+		m.line = uint32(at + min(int(m.x), n))
+		f.due = append(f.due, m)
+	}
+}
+
+// writeMarks puts the marks that wait where the next n cells of the line go, those behind at
+func (f *flow) writeMarks(at, n int) {
+	for ; len(f.due) > 0 && int(f.due[0].line)-at < n; f.due = f.due[1:] {
+		m := f.due[0]
+		if x := f.col + max(int(m.line)-at, 0); f.k >= f.from && f.k < f.to {
+			f.moved = append(f.moved, mark{uint32(f.v.lines) + uint32(f.k-f.top), uint16(min(x, f.cols, cellMost)), m.what})
+		}
 	}
 }
 
@@ -436,6 +484,9 @@ func (f *flow) whole(i int) bool {
 		f.nk = f.k
 	}
 	if f.writing {
+		f.due, f.col = f.due[:0], 0
+		f.readMarks(i, packedCells(p), 0)
+		f.writeMarks(0, math.MaxInt)
 		switch {
 		case f.k < f.from:
 		case f.k < f.top:
@@ -511,7 +562,12 @@ func (f *flow) put(cells []core.Cell, ext []core.Extra, x int) {
 func (f *flow) end(wrap bool) {
 	if v := f.v; f.r >= 0 {
 		s := &v.slots[f.r]
-		s.n, s.pairs, s.wraps, s.padded = int32(f.col), true, wrap, f.padding
+		if s.n, s.pairs = int32(f.col), true; wrap {
+			s.ends = markWraps
+		}
+		if wrap && f.padding {
+			s.ends |= markPadded
+		}
 		if f.k < f.top {
 			v.packed = v.pack(v.packed[:0], f.r, f.cols)
 			f.hist.add(v.packed)
@@ -595,7 +651,7 @@ func (v *VT) Rows(dst []core.Cell, y, n int) {
 func (v *VT) Wraps(dst []uint64, y, n int) []uint64 {
 	dst = v.marks(bitset(dst, n), y, n, markWraps)
 	for i := max(-y, 0); i < min(n, v.rows-y); i++ {
-		if v.slots[v.scr[y+i]].wraps {
+		if v.slots[v.scr[y+i]].ends != 0 {
 			dst[i>>6] |= 1 << (i & 63)
 		}
 	}
@@ -643,6 +699,7 @@ func (v *VT) State() core.State {
 	return core.State{Cols: int32(v.cols), Rows: int32(v.rows), CursorX: int32(v.x), CursorY: int32(v.y),
 		History: int32(v.hist.n), Modes: v.modes, Lines: v.lines, Titles: v.titles, Bells: v.bells,
 		Colors: v.colorsN, Copies: v.copies, Clusters: uint32(len(v.names)),
+		Commands: v.commands, Dirs: v.dirs, Status: int32(v.status) - 1, Mark: v.lastMark,
 		Keys: v.keys[v.alt][v.depth[v.alt]-1], Cursor: v.shape}
 }
 
