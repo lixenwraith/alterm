@@ -65,7 +65,7 @@ func (v *VT) copyCells(y, x, src, from, n int) {
 	row, e, end := v.row(y), v.erased(), x+n
 	head := row[x].Attrs&terminal.AttrSpacer != 0
 	tail := end < v.cols && row[end].Attrs&terminal.AttrSpacer != 0
-	copy(row[x:end], v.row(src)[from:from+n])
+	copy(row[x:end], v.read(src)[from:from+n])
 	if head {
 		row[x-1] = e
 	}
@@ -85,7 +85,7 @@ func (v *VT) copyCells(y, x, src, from, n int) {
 		v.unmend(row, ext, x, end)
 		v.unmend(row, ext, x+1, end-1)
 	}
-	v.changed[r] = true
+	v.slots[r].changed = true
 }
 
 // fillArea is DECFRA: the rectangle of parameters 1 to 4 filled with the rune
@@ -108,7 +108,7 @@ func (v *VT) fillArea() {
 		mend(row, a.lft, e)
 		mend(row, a.rgt, e)
 		v.paint(r, row, a.lft, a.rgt-a.lft)
-		v.changed[r] = true
+		v.slots[r].changed = true
 	}
 }
 
@@ -180,7 +180,7 @@ func (v *VT) markArea(reverse bool) {
 				e.Under, e.Kind = color.RGB{}, e.Kind&guarded
 			}
 		}
-		v.changed[r] = true
+		v.slots[r].changed = true
 	}
 }
 
@@ -212,11 +212,11 @@ func marked(a terminal.Attr, p int, reverse bool) terminal.Attr {
 func (v *VT) reportStyle() {
 	a, all := v.area(0), empty
 	if a.holds() {
-		all = v.row(a.top)[a.lft]
+		all = v.read(a.top)[a.lft]
 	}
 	const fg, bg = terminal.AttrFgColor, terminal.AttrBgColor
 	for y := a.top; y <= a.bot; y++ {
-		for _, c := range v.row(y)[a.lft:a.rgt] {
+		for _, c := range v.read(y)[a.lft:a.rgt] {
 			attrs := all.Attrs & c.Attrs &^ (fg | bg | terminal.AttrUnderlineShape)
 			if all.Attrs&terminal.AttrUnderlineShape == c.Attrs&terminal.AttrUnderlineShape {
 				attrs |= c.Attrs & terminal.AttrUnderlineShape

@@ -404,18 +404,15 @@ type tmuxPlayer struct {
 }
 
 func (m tmuxPlayer) quiet() []string {
-	for last, i := m.tmux("capture-pane", "-p", "-t", "vt"), 0; i < 100; i++ {
+	for last, i := captured(m.tmux, "vt"), 0; i < 100; i++ {
 		time.Sleep(vttestPause)
 		if m.tmux("display-message", "-p", "-t", "vt", "#{pane_dead}") == "1" {
 			return nil
 		}
-		if now := m.tmux("capture-pane", "-p", "-t", "vt"); now != last {
+		if now := captured(m.tmux, "vt"); !slices.Equal(now, last) {
 			last = now
-		} else if rows := strings.Split(now, "\n"); len(rows) > 0 {
-			for len(rows) > 0 && rows[len(rows)-1] == "" {
-				rows = rows[:len(rows)-1]
-			}
-			return rows
+		} else {
+			return now
 		}
 	}
 	m.t.Error("vttest in tmux never paused")

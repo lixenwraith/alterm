@@ -50,12 +50,15 @@ sequences, and what waits on terminal.
 
 Nested on a terminal that takes every byte at once, each process on a core of
 its own of a 4-vCPU VM: a session takes a program's text as fast as the
-pseudo-terminal carries it, 89 to 102 MB/s, 13 times tmux nested alike, and a
-full-screen program's frames at 114 MB/s; a key reaches the screen in 1.1 ms,
-tmux's in 0.7; idle, neither the server nor the client wakes, nested or in a
-window. A search reads a million lines of 80 columns in 0.2 s, and holds the session
-23 us at a time.
+pseudo-terminal carries it, 111 to 114 MB/s, 4 to 6 times tmux 3.8a nested alike,
+and a full-screen program's frames at 120 MB/s; a key reaches the screen in 1.0 ms,
+tmux's in 0.9; idle, neither the server nor the client wakes, nested or in a
+window. A search reads a million lines of 80 columns in 0.13 s, and holds the
+session 11 us at a time.
 [doc/bench.md](doc/bench.md) holds the tables and where the time goes.
+
+History takes what its lines hold: a million of 150 characters are 169 MiB, for tmux
+3.8a's 820, and of six 30, for 240 ([doc/core.md](doc/core.md#what-a-session-holds)).
 
 ## Front ends
 
@@ -320,7 +323,7 @@ zoom_modifier = "ctrl" # held in the window, the wheel zooms: ctrl, alt or shift
 key_form = "full"    # nested, how the terminal is asked for keys: full, or legacy, as bytes
 nested_chords = false # nested, whether [chords] count too; false, in the window alone
 shell = ""           # the program a new session runs; empty, the user's shell
-history = 10000      # the lines of history a session keeps, up to 1000000
+history = 100000     # the lines of history a session keeps, up to 1000000
 program_copy = true  # whether a program may set the clipboard and the primary selection
 prefix = "ctrl_b"    # the key that leads a command; empty, the bindings alone
 

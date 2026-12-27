@@ -1,19 +1,11 @@
 package vt
 
 import (
-	"slices"
 	"sync"
-	"unsafe"
 
 	"github.com/lixenwraith/alterm/core"
 	"github.com/lixenwraith/terminal"
 )
-
-// row is screen row y's cells
-func (v *VT) row(y int) []core.Cell {
-	r := int(v.scr[y]) * v.stride
-	return v.cells[r : r+v.cols : r+v.cols]
-}
 
 // erased is a cell as the pen erases it: no rune, on the pen's background, in
 // the terminal's own foreground
@@ -32,23 +24,24 @@ func (v *VT) blank(from, to int) []core.Cell {
 // touch marks rows first to last changed
 func (v *VT) touch(first, last int) {
 	for _, r := range v.scr[first : last+1] {
-		v.changed[r] = true
+		v.slots[r].changed = true
 	}
 }
 
-// recycle erases row r whole, the cells past the screen's width empty, for a
-// row a scroll brings in
+// recycle erases row r whole, for a row a scroll brings in: text again, with none yet
+// but where the pen erases in a color
 func (v *VT) recycle(r int32) {
 	v.unplane(r)
-	row := v.cells[int(r)*v.stride:][:v.stride]
-	copy(row, v.blank(0, v.cols))
-	if v.stride > v.cols {
-		fill(row[v.cols:], empty)
+	s := &v.slots[r]
+	*s = blankText
+	s.changed = true
+	if e := v.erased(); e != empty && !v.blankTo(r, s, v.cols, styleOf(&e)) {
+		copy(v.cellsOf(r), v.blank(0, v.cols))
+		s.n = int32(v.cols)
 	}
-	v.wraps[r], v.changed[r] = false, true
 }
 
-// take is a row no screen or history holds, the pool grown where none is
+// take is a row no screen holds, the pool grown where none is
 func (v *VT) take() int32 {
 	if len(v.free) == 0 {
 		v.grow()
@@ -58,50 +51,52 @@ func (v *VT) take() int32 {
 	return r
 }
 
-// grow doubles the pool, up to the rows both screens and a full history hold
+// grow doubles the pool, up to the rows of both screens and one that a reflow writes
 func (v *VT) grow() {
-	n := len(v.wraps)
-	v.pool(max(min(max(2*n, n+v.rows), 2*v.rows+v.limit), n+1))
+	n := len(v.slots)
+	v.pool(max(min(max(2*n, n+v.rows), 2*v.rows+1), n+1))
 }
 
 // pool makes the pool m rows, more than it is, the new ones free
 func (v *VT) pool(m int) {
-	n := len(v.wraps)
+	n := len(v.slots)
 	cells := make([]core.Cell, m*v.stride) // zero as it comes, where Grow writes it all once more
 	copy(cells, v.cells)
 	v.cells = cells
-	v.wraps = slices.Grow(v.wraps, m-n)[:m]
-	v.changed = slices.Grow(v.changed, m-n)[:m]
-	v.padded = slices.Grow(v.padded, m-n)[:m]
-	if v.plane != nil {
-		v.plane = slices.Grow(v.plane, m-n)[:m]
-		clear(v.plane[n:])
-	}
+	v.slots = append(v.slots, make([]slot, m-n)...)
 	for r := m - 1; r >= n; r-- {
 		v.free = append(v.free, int32(r))
 	}
 }
 
-// keep sends row r to history as its newest line, and gives the row to use in
-// its place: history's oldest once it is full, or r where it keeps none
-func (v *VT) keep(r int32) int32 {
+// keep has history take row r as its newest line, in the place of its oldest once it is
+// full, where it keeps any
+func (v *VT) keep(r int32) {
 	v.lines++
-	switch {
-	case v.limit == 0:
-		return r
-	case len(v.hist) < v.limit:
-		if len(v.hist) == cap(v.hist) {
-			v.hist = slices.Grow(v.hist, min(max(2*len(v.hist), 64), v.limit)-len(v.hist))
+	if v.limit == 0 {
+		if v.past != nil {
+			v.past.keep(r)
 		}
-		v.hist = append(v.hist, r)
-		return v.take()
+		return
 	}
-	old := v.hist[v.start]
-	v.hist[v.start] = r
-	if v.start++; v.start == v.limit {
-		v.start = 0
+	if v.hist.n == v.limit {
+		v.hist.drop()
 	}
-	return old
+	if s := &v.slots[r]; s.text != 0 && s.plane == 0 {
+		v.hist.add(s.packed(v.room(r)))
+		return
+	}
+	v.packed = v.pack(v.packed[:0], r, v.cols)
+	v.hist.add(v.packed)
+}
+
+// unkeep makes row r of the pool of p, a line of history
+func (v *VT) unkeep(r int32, p []byte) {
+	ext := unpack(v.cells[int(r)*v.stride:][:v.stride], p)
+	v.slots[r] = slot{n: int32(packedCells(p)), pairs: true, wraps: p[0]&markWraps != 0, padded: p[0]&markPadded != 0}
+	if p[0]&markPlaned != 0 {
+		unpackExtras(v.extraRow(r)[:v.cols], ext)
+	}
 }
 
 // scrollUp moves rows top+n to bot up n and brings in n erased rows at bot. Rows
@@ -121,7 +116,7 @@ func (v *VT) scrollUp(top, bot, n int, keep bool) {
 	copy(v.scr[top:], v.scr[top+n:bot+1])
 	for i, r := range gone {
 		if keep {
-			r = v.keep(r)
+			v.keep(r)
 		}
 		v.recycle(r)
 		v.scr[bot-n+1+i] = r
@@ -158,9 +153,11 @@ func (v *VT) scrollDown(top, bot, n int) {
 // screen's first: the row its text went on in was erased whole, or is another now
 func (v *VT) unwrap(y int) {
 	if y > 0 {
-		v.wraps[v.scr[y-1]] = false
-	} else if n := len(v.hist); n > 0 && v.alt == 0 {
-		v.wraps[v.line(n-1)] = false
+		v.slots[v.scr[y-1]].wraps = false
+	} else if n := v.hist.n; n > 0 && v.alt == 0 {
+		v.hist.row(n - 1)[0] &^= markWraps
+	} else if v.past != nil && v.alt == 0 {
+		v.past.unwrap()
 	}
 }
 
@@ -189,7 +186,7 @@ func (v *VT) shiftRows(top, bot, n int) {
 		first, last, step = bot, top, -1
 	}
 	for y := first; y != last+step; y += step {
-		v.wraps[v.scr[y]] = false
+		v.slots[v.scr[y]].wraps = false
 		if from := y + n; from >= top && from <= bot {
 			v.copyCells(y, v.lft, from, v.lft, v.rgt-v.lft)
 		} else {
@@ -200,7 +197,7 @@ func (v *VT) shiftRows(top, bot, n int) {
 
 // split erases the pair column x of row y begins in the middle of
 func (v *VT) split(y, x int) {
-	if x < v.cols && v.row(y)[x].Attrs&terminal.AttrSpacer != 0 {
+	if x < v.cols && v.slots[v.scr[y]].pairs && v.read(y)[x].Attrs&terminal.AttrSpacer != 0 {
 		v.erase(y, x-1, x+1)
 	}
 }
@@ -272,7 +269,7 @@ func (v *VT) back(n int) {
 		n--
 	}
 	for v.wrapNext = false; over && v.x-n < lft; {
-		if !v.rewrapTo && (v.y == 0 || !v.wraps[v.scr[v.y-1]]) {
+		if !v.rewrapTo && (v.y == 0 || !v.slots[v.scr[v.y-1]].wraps) {
 			break
 		}
 		n -= v.x - lft + 1
@@ -287,10 +284,10 @@ func (v *VT) back(n int) {
 }
 
 // wrap takes the cursor to the left margin of the next row, the row it leaves
-// wrapping, with no wide rune's padding, where text took the screen's width
-func (v *VT) wrap() {
-	if r := v.scr[v.y]; v.x == v.cols-1 && !v.narrow() {
-		v.wraps[r], v.padded[r] = true, false
+// wrapping where text took the screen's width, padded where a wide rune did not fit
+func (v *VT) wrap(padded bool) {
+	if s := &v.slots[v.scr[v.y]]; v.x == v.cols-1 && !v.narrow() {
+		s.wraps, s.padded = true, padded
 	}
 	v.lineFeed()
 	v.x = v.lft
@@ -313,54 +310,71 @@ func mend(row []core.Cell, x int, e core.Cell) {
 func text[T byte | rune](v *VT, p []T) {
 	for len(p) > 0 {
 		if v.wrapNext {
-			v.wrap()
+			v.wrap(false)
 		}
-		x, end := v.x, v.end()
-		k := min(len(p), end-x)
-		put(v, x, p[:k])
-		p = p[k:]
-		if x+k < end {
-			v.x = x + k
-		} else {
-			v.x, v.wrapNext = end-1, !v.nowrap
+		x, end, now, r := v.x, v.end(), p, v.scr[v.y]
+		if x+len(p) > end {
+			now = p[:end-x]
 		}
+		s := &v.slots[r]
+		if s.changed, v.last = true, rune(now[len(now)-1]); s.text == 0 || !add(v, r, s, x, now) {
+			put(v, r, s, x, now)
+		} else if v.inked || s.plane != 0 {
+			fillExtras(v.extraRow(r)[x:x+len(now)], v.wet)
+		}
+		if v.x = x + len(now); v.x < end { // there was room for all of p
+			return
+		}
+		v.x, v.wrapNext = end-1, !v.nowrap
+		p = p[len(now):]
 	}
 }
 
-// put writes p's runes in the pen's style at column x of the cursor's row, the
-// cells as words: Go writes a cell field by field and a color byte by byte
-func put[T byte | rune](v *VT, x int, p []T) {
-	if len(p) == 0 {
-		return
+// put writes p's runes in the pen's style at column x of the cursor's row, r of the
+// pool and s its slot, as cells
+func put[T byte | rune](v *VT, r int32, s *slot, x int, p []T) {
+	if s.text != 0 {
+		v.lay(r)
 	}
-	if v.insert {
-		v.insertCells(v.y, x, len(p))
+	at, to := int(r)*v.stride, x+len(p)
+	if from := max(x, v.lft); v.insert && from < to { // left of the margin it writes over what is there
+		v.insertCells(v.y, from, to-from)
 	}
-	row := v.row(v.y)
-	pen := words(unsafe.Slice(&v.pen, 1))[0]
-	colors, attrs := pen[1], pen[2]
-	out := words(row[x : x+len(p)])[:len(p)]
-	for i, r := range p {
-		out[i] = [3]uint32{uint32(r), colors, attrs}
+	s.n = max(s.n, int32(to))
+	st, out := v.style(), lies(v.cells[at+x:at+to])
+	for len(p) >= 8 && len(out) >= 8 {
+		o, q := (*[8]laid)(out), (*[8]T)(p)
+		o[0].set(uint32(q[0]), st)
+		o[1].set(uint32(q[1]), st)
+		o[2].set(uint32(q[2]), st)
+		o[3].set(uint32(q[3]), st)
+		o[4].set(uint32(q[4]), st)
+		o[5].set(uint32(q[5]), st)
+		o[6].set(uint32(q[6]), st)
+		o[7].set(uint32(q[7]), st)
+		out, p = out[8:], p[8:]
 	}
-	e := v.erased()
+	for i := range out {
+		out[i].set(uint32(p[i]), st)
+	}
+	if s.pairs || s.plane != 0 || v.inked {
+		v.wrote(r, x, to)
+	}
+}
+
+// wrote ends a write to the cells from x to to of pool row r: what it left of a pair is
+// erased, and the cells take what one written now does past its twelve bytes
+func (v *VT) wrote(r int32, x, to int) {
+	row, e := v.cells[int(r)*v.stride:][:v.cols], v.erased()
 	mend(row, x, e)
-	mend(row, x+len(p), e)
-	r := v.scr[v.y]
-	if v.inked || v.plane != nil {
-		v.paint(r, row, x, len(p))
+	mend(row, to, e)
+	if v.inked || v.planed(r) {
+		v.paint(r, row, x, to-x)
 	}
-	v.changed[r] = true
-	v.last = rune(p[len(p)-1])
 }
 
-// words is cells as the three 32-bit words each lies in
-func words(cells []core.Cell) [][3]uint32 {
-	return unsafe.Slice((*[3]uint32)(unsafe.Pointer(unsafe.SliceData(cells))), len(cells))
-}
-
-// A cell is twelve bytes with no padding, as the boundary has it, for words
-var _ [12]byte = [unsafe.Sizeof(core.Cell{})]byte{}
+// style is the pen's, that of a cell written now
+func (v *VT) style() uint64 { return styleOf(&v.pen) }
 
 // translated writes p, printable ASCII, as the character set in force shows it
 func (v *VT) translated(p []byte) {
@@ -382,37 +396,38 @@ func (v *VT) wide(r rune) {
 		return
 	}
 	if v.wrapNext {
-		v.wrap()
+		v.wrap(false)
 	}
 	end := v.end()
 	if v.x == end-1 {
 		if v.nowrap {
 			return
 		}
-		last, r := v.row(v.y)[v.x], v.scr[v.y]
-		v.wrap()
-		end = v.rgt
-		if last.Rune == 0 && last.Attrs&terminal.AttrSpacer == 0 && !v.narrow() {
-			v.padded[r] = true
+		padded := int(v.slots[v.scr[v.y]].n) <= v.x
+		if !padded {
+			last := v.read(v.y)[v.x]
+			padded = last.Rune == 0 && last.Attrs&terminal.AttrSpacer == 0
 		}
+		v.wrap(padded)
+		end = v.rgt
 	}
-	if v.insert {
-		v.insertCells(v.y, v.x, 2)
+	at, x := v.scr[v.y], v.x
+	s := &v.slots[at]
+	s.changed, v.last = true, r
+	if s.text != 0 && v.addPair(at, s, x, r) {
+		if v.inked || s.plane != 0 {
+			fillExtras(v.extraRow(at)[x:x+2], v.wet)
+		}
+	} else {
+		if v.insert {
+			v.insertCells(v.y, x, 2)
+		}
+		cells, st := lies(v.cellsOf(at)[x:x+2]), v.style()
+		s.n, s.pairs = max(s.n, int32(x+2)), true
+		cells[0].set(uint32(r), st|styleWide)
+		cells[1].set(0, st|styleSpacer)
+		v.wrote(at, x, x+2)
 	}
-	row, x := v.row(v.y), v.x
-	c := v.pen
-	c.Rune, c.Attrs = r, c.Attrs|terminal.AttrWide
-	row[x] = c
-	c.Rune, c.Attrs = 0, c.Attrs&^terminal.AttrWide|terminal.AttrSpacer
-	row[x+1] = c
-	e := v.erased()
-	mend(row, x, e)
-	mend(row, x+2, e)
-	if v.inked || v.plane != nil {
-		v.paint(v.scr[v.y], row, x, 2)
-	}
-	v.changed[v.scr[v.y]] = true
-	v.last = r
 	if x+2 < end {
 		v.x = x + 2
 	} else {
@@ -490,7 +505,7 @@ func (v *VT) insertCells(y, x, n int) {
 		v.unmend(row, ext, x, x+n)
 		v.unmend(row, ext, v.rgt, v.cols)
 	}
-	v.changed[r] = true
+	v.slots[r].changed = true
 }
 
 // deleteCells takes n cells out at column x of row y, moving the rest up to the
@@ -505,10 +520,17 @@ func (v *VT) deleteCells(y, x, n int) {
 		return
 	}
 	v.split(y, v.rgt)
-	row := v.row(y)
+	row, e := v.row(y), v.erased()
+	// Asked ahead of the move: the half of a pair before x and that of another come to x would pass for one
+	head, tail := row[x].Attrs&terminal.AttrSpacer != 0, x+n < v.rgt && row[x+n].Attrs&terminal.AttrSpacer != 0
 	copy(row[x:v.rgt], row[x+n:])
 	copy(row[v.rgt-n:v.rgt], v.blank(v.rgt-n, v.rgt))
-	mend(row, x, v.erased())
+	if head {
+		row[x-1] = e
+	}
+	if tail {
+		row[x] = e
+	}
 	r := v.scr[y]
 	if v.planed(r) {
 		ext := v.extraRow(r)[:v.cols]
@@ -516,7 +538,7 @@ func (v *VT) deleteCells(y, x, n int) {
 		clear(ext[v.rgt-n : v.rgt])
 		v.unmend(row, ext, x, x)
 	}
-	v.changed[r] = true
+	v.slots[r].changed = true
 }
 
 // align is DECALN: every cell an E in the terminal's own colors, the margins and
@@ -537,16 +559,25 @@ func (v *VT) align() {
 // erase erases cells from to to of row y, and what it leaves of a pair; a row
 // erased to its end no longer wraps, nor does the one above a row erased whole
 func (v *VT) erase(y, from, to int) {
-	row := v.row(y)
-	copy(row[from:to], v.blank(from, to))
-	e := v.erased()
-	mend(row, from, e)
-	mend(row, to, e)
-	r := v.scr[y]
-	v.unpaint(r, row, from, to)
-	v.changed[r] = true
+	r, e := v.scr[y], v.erased()
+	s := &v.slots[r]
+	if from == 0 && to == v.cols {
+		v.recycle(r)
+	} else if s.text == 0 || !v.eraseText(r, s, from, to, &e) {
+		row := v.read(y)
+		copy(row[from:to], v.blank(from, to))
+		mend(row, from, e)
+		mend(row, to, e)
+		if e != empty {
+			s.n = max(s.n, int32(to))
+		} else if to >= int(s.n) {
+			s.n = min(s.n, int32(from))
+		}
+		v.unpaint(r, row, from, to)
+	}
+	s.changed = true
 	if to == v.cols {
-		v.wraps[r] = false
+		s.wraps = false
 		if from == 0 {
 			v.unwrap(y)
 		}
@@ -685,11 +716,11 @@ func (v *VT) part() {
 	v.unwrap(0)
 }
 
-// eraseHistory gives every line of history back to the pool, as ED 3 does: the
-// rows keep their numbers
+// eraseHistory lets go of every line of history, as ED 3 does: the rows keep
+// their numbers
 func (v *VT) eraseHistory() {
-	for _, r := range v.hist {
-		v.release(r)
+	v.hist.clear()
+	if v.past != nil {
+		v.past.clear()
 	}
-	v.hist, v.start = v.hist[:0], 0
 }

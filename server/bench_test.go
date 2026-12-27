@@ -7,6 +7,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"testing"
@@ -149,6 +150,51 @@ func BenchmarkSearch(b *testing.B) {
 			})
 		}
 	}
+}
+
+// The collection that hands memory back, with thirty sessions of 100,000 lines of text held and
+// one that let go of as many: its time, and the longest that one of the thirty waits meanwhile
+// for a line to be fed, beside the longest in the same time with none
+func BenchmarkHandBack(b *testing.B) {
+	lines, all := text(12<<20), make([]*session, 31)
+	for i := range all {
+		all[i] = &session{core: vt.New(161, 50, 100_000), looks: true} // for no timer to look at it
+		if all[i].feed(lines); all[i].state.History != 100_000 {
+			b.Fatalf("%d lines are held", all[i].state.History)
+		}
+	}
+	longest := func(meanwhile func()) (most time.Duration) {
+		done := make(chan struct{})
+		go func() {
+			meanwhile()
+			close(done)
+		}()
+		for {
+			select {
+			case <-done:
+				return most
+			default:
+				at := time.Now()
+				all[0].feed([]byte("a line\r\n"))
+				most = max(most, time.Since(at))
+			}
+		}
+	}
+	var with, without time.Duration
+	for b.Loop() {
+		b.StopTimer()
+		all[30].feed(lines)
+		all[30].feed([]byte("\x1b[3J"))
+		at := time.Now()
+		b.StartTimer()
+		with += longest(debug.FreeOSMemory)
+		b.StopTimer()
+		took := time.Since(at)
+		without += longest(func() { time.Sleep(took) })
+		b.StartTimer()
+	}
+	b.ReportMetric(float64(with.Nanoseconds())/1e3/float64(b.N), "longest-us")
+	b.ReportMetric(float64(without.Nanoseconds())/1e3/float64(b.N), "longest-us-without")
 }
 
 // A session's throughput from its pseudo-terminal's read to its core: a program

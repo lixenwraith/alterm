@@ -210,6 +210,15 @@ func printable(p []byte) int {
 // U+FFFD, one for each most bytes that could start one.
 func (v *VT) utf8(p []byte) int {
 	i, k := 0, 0
+	if len(v.names) != 0 && (v.nowrap || v.cols < 2) {
+		// One at a time: a rune written over the last column, or in none, leaves the cursor
+		// behind the cell it was, and one that ends in a joiner takes the next rune too
+		n := v.need
+		if n == 0 {
+			_, n = utf8.DecodeRune(p)
+		}
+		p = p[:min(n, len(p))]
+	}
 	if len(v.names) != 0 && v.need == 0 {
 		i = v.goesOn(p)
 	}
@@ -251,14 +260,18 @@ func (v *VT) utf8(p []byte) int {
 				k = 0
 			}
 		case 2:
-			text(v, v.buf[:k])
-			k = 0
+			if k > 0 {
+				text(v, v.buf[:k])
+				k = 0
+			}
 			v.wide(r)
 		default:
 			text(v, v.buf[:k])
 			k = 0
 			if joined := v.join(r); !joined && toned(r) {
 				v.wide(r)
+			} else if joined && (v.nowrap || v.cols < 2) {
+				return i // for the runes behind it to be read so
 			} else if joined && r == joiner {
 				i += v.goesOn(p[i:])
 			}

@@ -25,9 +25,9 @@ func FuzzAnyBytesLeaveASoundScreen(f *testing.F) { coretest.FuzzCheck(f, coretes
 // Every field of a core is saved but those made anew of others: each is set by the
 // programs here, and is the same in the cores made of the ones saved
 func TestEveryFieldOfACoreIsSaved(t *testing.T) {
-	anew := map[string]string{"cells": "the pool, whose rows Check compares", "wraps": "", "changed": "", "padded": "", "stride": "", "free": "",
-		"screens": "", "scr": "", "hist": "", "start": "", "plane": "", "extras": "", "spares": "", "spare": "of the screen's size",
-		"blanks": "", "joined": "a rune's storage", "buf": "", "parser": "what the half of a sequence fed last leaves", "loading": "nil but in a load"}
+	anew := map[string]string{"cells": "the pool, whose rows Check compares", "slots": "", "stride": "", "textRoom": "", "free": "",
+		"screens": "", "scr": "", "hist": "", "extras": "", "spares": "", "spare": "of the screen's size", "packed": "a row's storage",
+		"blanks": "", "joined": "a rune's storage", "buf": "", "past": "nil but in the tests' core of cells", "parser": "what the half of a sequence fed last leaves", "loading": "nil but in a load"}
 	set := map[string]bool{}
 	for _, in := range []string{
 		"\x1b[?1049h\x1b[4h\x1b[20h\x1b[?7l\x1b[?45;1045;69;1004h\x1b[?1004;45s\x1bV\x1b[2*x\x1b[3;9s\x1b[2;3r\x1b[?6h\x1b[3 q\x1b[>5u\a",
@@ -63,14 +63,16 @@ func TestEveryFieldOfACoreIsSaved(t *testing.T) {
 }
 
 // A core that no program leaves is refused, though it is saved: one a bound of its strings
-// is passed in, or one whose fields would have it step out of its rows
+// is passed in, or one whose fields would have it step out of its rows. Rows lost past the
+// top row's number were left by programs once, and are taken.
 func TestACoreNoProgramLeavesIsRefused(t *testing.T) {
+	const once = "rows lost past its lines"
 	for name, breaks := range map[string]func(v *VT){
 		"none broken":              func(v *VT) {},
+		once:                       func(v *VT) { v.lost, v.foot = v.lines+9, v.lines+99 },
 		"no key flags":             func(v *VT) { v.depth[1] = 0 },
 		"key flags too deep":       func(v *VT) { v.depth[0] = 17 },
 		"too wide":                 func(v *VT) { v.cols, v.rgt = sideMost+1, sideMost+1 },
-		"lines lost yet to come":   func(v *VT) { v.lost, v.foot = v.lines+9, v.lines+99 },
 		"an alternate with no row": func(v *VT) { v.modes |= core.ModeAltScreen },
 		"a cluster of one rune":    func(v *VT) { v.names[0] = "e" },
 		"a cluster too long":       func(v *VT) { v.names[0] = strings.Repeat("e", runesMost+1) },
@@ -90,8 +92,52 @@ func TestACoreNoProgramLeavesIsRefused(t *testing.T) {
 			p = v.Save(nil, n)
 			took = w.Load(p)
 		}
-		if took != (name == "none broken") {
+		if took != (name == "none broken" || name == once) {
 			t.Errorf("a core with %s is taken: %v", name, took)
+		}
+		if name == once && w.lost > w.lines {
+			t.Errorf("a core of %d lines lost its rows at %d", w.lines, w.lost)
+		}
+	}
+}
+
+// A packed row that is saved is taken whole or not at all
+func TestAPackedRowThatIsNoneIsRefused(t *testing.T) {
+	run := func(cells, size byte, runes string) string {
+		return string([]byte{cells, 0, size, 0, 0, 0, 0, 0, 0, 0, 3}) + runes
+	}
+	ext := func(cells, link byte) string { return string([]byte{cells, 0, link, 0, 0, 0, 0, 0, 0, 0}) }
+	const pair = "\x22\x6f\x00\x00\xff\xff\xff\xff"
+	for _, c := range []struct {
+		name, row string
+		size      int // 0 for refused
+	}{
+		{"no cell", "\x00\x00\x00", 3},
+		{"text and what is not its own", "\x01\x02\x00" + run(2, 1, "ab") + "cd", 16},
+		{"a pair", "\x00\x02\x00" + run(2, 4, pair), 22},
+		{"extras", "\x08\x02\x00" + run(2, 1, "ab") + ext(1, 1) + ext(7, 0), 36},
+		{"no head", "\x00\x02", 0},
+		{"a mark there is none of", "\x10\x00\x00", 0},
+		{"more cells than columns", "\x00\x09\x00" + run(9, 1, "abcdefghi"), 0},
+		{"a run of no cell", "\x00\x02\x00" + run(0, 1, "") + run(2, 1, "ab"), 0},
+		{"a run of more cells than the row", "\x00\x02\x00" + run(3, 1, "abc"), 0},
+		{"a run cut short", "\x00\x02\x00" + run(2, 1, "a"), 0},
+		{"runes of two bytes", "\x00\x02\x00" + run(2, 2, "abcd"), 0},
+		{"a style with half a pair", "\x00\x01\x00\x01\x00\x01\x00\x00\x00\x00\x00\x00\x00\x40a", 0},
+		{"a pair's second first", "\x00\x02\x00" + run(2, 4, pair[4:]+pair[:4]), 0},
+		{"a pair of three", "\x00\x03\x00" + run(3, 4, pair+pair[4:]), 0},
+		{"a cluster not made", "\x00\x01\x00" + run(1, 4, "\x00\x00\x11\x00"), 0},
+		{"no extras where it says so", "\x08\x02\x00" + run(2, 1, "ab"), 0},
+		{"a run of extras of no cell", "\x08\x02\x00" + run(2, 1, "ab") + ext(0, 1) + ext(8, 0), 0},
+		{"extras past the columns", "\x08\x02\x00" + run(2, 1, "ab") + ext(9, 0), 0},
+		{"an extra of an erased cell", "\x08\x02\x00" + run(2, 1, "ab") + ext(3, 1) + ext(5, 0), 0},
+		{"a link not made", "\x08\x02\x00" + run(2, 1, "ab") + ext(1, 2) + ext(7, 0), 0},
+	} {
+		v := New(8, 2, 2)
+		v.Feed([]byte("\x1b]8;;u\a"))
+		v.loading = &loading{}
+		if got := v.rowSize([]byte(c.row)); got != c.size {
+			t.Errorf("a row of %s is taken for %d bytes, want %d", c.name, got, c.size)
 		}
 	}
 }
@@ -101,7 +147,8 @@ func FuzzAnyBytesLoadASoundCoreOrNone(f *testing.F) { coretest.FuzzLoad(f, newCo
 
 // A core warmed by what programs write, every slot of its links held once,
 // takes it again, and hands over its rows, the rows that wrap, their extras and
-// its damage, with no allocation
+// its damage, with no allocation: a block history lets go of is its next one.
+// What ED 3 lets go of past two is apart, as the test below has it
 func TestAWarmCoreAllocatesNothing(t *testing.T) {
 	in := append(lines(16<<10, true, plainWords), lines(16<<10, false, utf8Words)...)
 	in = append(in, "\x1b[?1049h\x1b[2;20r\x1b[5;1H\x1b[3L\x1b[2M\x1b[4@\x1b[3P\x1b[5X\x1b[2S\x1b[T\x1b]0;a title\a"+
@@ -132,6 +179,130 @@ func TestAWarmCoreAllocatesNothing(t *testing.T) {
 	}
 }
 
+// ED 3 lets go of a history whole, for the system to have again: a core keeps two of its blocks
+// for the lines to come, and makes the others anew once those come
+func TestAnErasedHistoryIsLetGoOf(t *testing.T) {
+	v, in := New(80, 24, 20000), lines(2<<20, false, plainWords)
+	fills := func() {
+		v.Feed(in)
+		v.Feed([]byte("\x1b[3J"))
+	}
+	v.Feed(in)
+	blocks := v.hist.tail - v.hist.head
+	fills()
+	if n := testing.AllocsPerRun(5, fills); blocks < 10 || int(n) < blocks-spareMost || int(n) > blocks {
+		t.Errorf("a history of %d blocks filled again after ED 3 allocates %v times", blocks, n)
+	}
+	if held := len(v.hist.spares); held > spareMost {
+		t.Errorf("an erased history keeps %d blocks", held)
+	}
+}
+
+// A reflow makes its rows in the blocks of those it has read, so that a history is held once
+// as a screen is resized, and keeps none of them past what it took
+func TestAReflowHoldsAHistoryOnce(t *testing.T) {
+	v := New(120, 24, 20000)
+	v.Feed(lines(2<<20, false, plainWords))
+	blocks, cols := v.hist.tail-v.hist.head, 90
+	if n := testing.AllocsPerRun(6, func() {
+		v.Resize(cols, 24)
+		cols = 210 - cols
+	}); blocks < 10 || int(n) > blocks { // some for the rows, a few for the lists of blocks and one or two for these
+		t.Errorf("a reflow of %d blocks allocates %v times", blocks, n)
+	}
+	if v.Resize(30, 24); len(v.hist.spares) > spareMost { // most lines are more rows than there is room for
+		t.Errorf("a reflow leaves %d blocks that hold nothing", len(v.hist.spares))
+	}
+}
+
+// What a line of history takes is what doc/core.md says of its kind: its bytes and the two that
+// say where it starts
+func TestALineOfHistoryTakesWhatItHolds(t *testing.T) {
+	for _, c := range []struct {
+		name, line string
+		bytes      int
+	}{
+		{"blank", "", 5},
+		{"six runes", "abcdef", 16 + 6},
+		{"text and a tab", "ab\tcd", 16 + 10},
+		{"three styles", "ab\x1b[31mcd\x1b[1mef\x1b[m", 5 + 3*11 + 6},
+		{"erased in a color", "ab\x1b[41m\x1b[K\x1b[m", 5 + 2*11 + 240},
+		{"runes of a byte past ASCII", "caf\u00e9 cr\u00e8me", 16 + 10},
+		{"past a byte", "привет", 16 + 4*6},
+		{"wide runes", "漢字", 16 + 8*2},
+		{"a mark and little text", "e\u0301 is a letter", 16 + 4*13},
+		{"a mark and a run of text", "e\u0301" + strings.Repeat("x", 100), 16 + 4 + 11 + 100},
+		{"a link", "ab\x1b]8;;u\acd\x1b]8;;\aef", 16 + 6 + 3*10},
+	} {
+		v := New(240, 2, 10)
+		v.Feed([]byte(c.line + "\r\n\r\n"))
+		text := len(v.hist.row(0)) + 2
+		w := New(240, 2, 10) // and a row packed from its cells
+		w.Feed([]byte(c.line))
+		w.cellsOf(w.scr[0])
+		w.Feed([]byte("\r\n\r\n"))
+		if cells := len(w.hist.row(0)) + 2; text != c.bytes || cells != c.bytes {
+			t.Errorf("a line of %s takes %d bytes, %d from its cells; want %d", c.name, text, cells, c.bytes)
+		}
+	}
+}
+
+// A million lines are held, the newest as more come, each by its number, and none of those ED 3
+// took in the middle of them; and what they take is what they hold
+func TestAMillionLinesAreHeld(t *testing.T) {
+	const most, chunk = 1_000_000, 10_000
+	v, n := New(240, 24, most), 0
+	feed := func(count int) {
+		var in []byte
+		for range count / chunk {
+			in = in[:0]
+			for range chunk {
+				in = fmt.Appendf(in, "line %d%*s\r\n", n, n%37, "|")
+				n++
+			}
+			v.Feed(in)
+		}
+	}
+	row := make([]core.Cell, 240)
+	holds := func(first int) {
+		t.Helper()
+		st := v.State()
+		if held := n - 23 - first; int(st.History) != held || int(st.Lines) != n-23 {
+			t.Fatalf("%d lines of history at line %d, want %d at %d", st.History, st.Lines, held, n-23)
+		}
+		for _, y := range []int{0, 1, 999, chunk, int(st.History) / 2, int(st.History) - 1} {
+			v.Rows(row, y-int(st.History), 1)
+			if got, want := strings.TrimRight(said(row), " "), fmt.Sprintf("line %d%*s", first+y, (first+y)%37, "|"); y < int(st.History) && got != want {
+				t.Fatalf("line %d reads %q", first+y, got)
+			}
+		}
+	}
+	feed(400_000)
+	holds(0)
+	v.Feed([]byte("\x1b[3J"))
+	erased := n - 23
+	feed(300_000)
+	holds(erased)
+	feed(900_000)
+	holds(n - 23 - most)
+	bytes := 0
+	for k := v.hist.head; k < v.hist.tail; k++ {
+		bytes += len(v.hist.block(k).b)
+	}
+	if mean := bytes / most; mean > 50 { // 16 and some 30 runes
+		t.Errorf("a line takes %d bytes", mean)
+	}
+}
+
+// said is a row's runes, a blank for none
+func said(row []core.Cell) string {
+	var b strings.Builder
+	for _, c := range row {
+		b.WriteRune(max(c.Rune, ' '))
+	}
+	return b.String()
+}
+
 // The core names its most clusters and no more: a new one past them keeps its
 // first rune, and the ones named go on being joined
 func TestTheCoreNamesNoMoreClustersThanItsMost(t *testing.T) {
@@ -154,7 +325,7 @@ func TestTheCoreNamesNoMoreClustersThanItsMost(t *testing.T) {
 func TestThePlaneHoldsNoMoreRowsThanThePool(t *testing.T) {
 	v := New(20, 5, 12) // 17 rows of links, past the 16 a doubling holds
 	v.Feed([]byte(strings.Repeat("\x1b]8;;u\aab\x1b]8;;\a\r\n", 1000)))
-	if plane, pool := len(v.extras)/v.stride, len(v.wraps); plane > pool {
+	if plane, pool := len(v.extras)/v.stride, len(v.slots); plane > pool {
 		t.Errorf("the plane holds %d rows for a pool of %d", plane, pool)
 	}
 }

@@ -129,7 +129,7 @@ func (s *stepped) goOn() (steps int) {
 func held(t *testing.T) (a *client, s *server, f *fake, k *stepped) {
 	t.Helper()
 	start, programs := fakes(1)
-	path := serve(t, config.Default(), start, func(made *server) { s = made })
+	path := serve(t, config.Config{History: 10_000}, start, func(made *server) { s = made })
 	a = dial(t, path, true)
 	a.attach(0, 20, 5)
 	f = <-programs

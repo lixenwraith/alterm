@@ -103,6 +103,7 @@ type loading struct {
 	shown    int         // the first of the rows that are the screens'
 	list, at int         // the entry that comes next
 	begun    []byte      // the sequence or the rune half read, fed last
+	cells    []core.Cell // those of a row whose extras are looked at
 	bad      bool
 }
 
@@ -121,7 +122,7 @@ var lists = [nlists]struct {
 // counts is how many entries of each of lists there are
 func (v *VT) counts() [nlists]int {
 	return [...]int{listSelections: core.Selections, listLinks: int(min(v.lastLink, linkMax)), listClusters: len(v.names),
-		listRows: len(v.screens[0]) + len(v.screens[1]) + len(v.hist)}
+		listRows: len(v.screens[0]) + len(v.screens[1]) + v.hist.n}
 }
 
 func (v *VT) Save(dst []byte, n int) []byte {
@@ -195,7 +196,7 @@ func (v *VT) loaded() {
 
 // saveHead is the first part: all of a core but its lists
 func (v *VT) saveHead(c *codec, l *loading) {
-	magic, form, history := uint32(0x63746c61), core.Form, len(v.hist) // "altc"
+	magic, form, history := uint32(0x63746c61), core.Form, v.hist.n // "altc"
 	num(c, 4, &magic)
 	num(c, 2, &form)
 	if c.need(magic == 0x63746c61 && form >= core.FormLeast && form <= core.Form); c.bad {
@@ -247,13 +248,15 @@ func (v *VT) saveHead(c *codec, l *loading) {
 	if !c.load {
 		return
 	}
-	v.stride, v.alt, l.shown = v.cols, int(v.modes&core.ModeAltScreen/core.ModeAltScreen), v.rows
+	v.setStride(v.cols)
+	v.alt, l.shown = int(v.modes&core.ModeAltScreen/core.ModeAltScreen), v.rows
 	if alternate {
 		l.shown *= 2
 	}
 	l.count[listSelections], l.count[listRows] = core.Selections, l.shown+history
 	// What a core would step out of its rows by, count lines twice or lose
-	c.need(uint64(history) <= v.lines && uint64(v.scrolled) <= v.lines && v.lines < lineMost && v.cleared <= v.lines && v.lost <= v.lines)
+	c.need(uint64(history) <= v.lines && uint64(v.scrolled) <= v.lines && v.lines < lineMost && v.cleared <= v.lines)
+	v.lost = min(v.lost, v.lines) // past it, as a core once left it that took back lines from before
 	c.need(v.modes < core.ModeReverseScreen<<1 && (alternate || v.alt == 0) && v.shape <= 6 && v.last >= 0 && v.last <= utf8.MaxRune)
 	c.need(v.x < v.cols && v.y < v.rows && v.bot < v.rows && (v.top < v.bot || v.top == 0 && v.rows == 1))
 	c.need(v.rgt <= v.cols && v.lft < v.rgt-1 || v.lft == 0 && v.rgt == v.cols)
@@ -370,182 +373,94 @@ func (v *VT) saveCluster(c *codec, i int) {
 	}
 }
 
-// halves are the attributes that make a pair of two cells, which a run's style leaves out:
-// the second is the rune second, and so the one before it the first
-const halves, second = terminal.AttrWide | terminal.AttrSpacer, ^uint32(0)
-
-// wideWord and spacerWord are AttrWide and AttrSpacer as the last word of a cell has them
-var wideWord, spacerWord = words([]core.Cell{{Attrs: terminal.AttrWide}})[0][2], words([]core.Cell{{Attrs: terminal.AttrSpacer}})[0][2]
-
-// saveRow is row i of those a core holds, the main screen's, the alternate one's where it
-// holds any and then history's from the oldest
+// saveRow is row i of those a core holds, packed: the main screen's, the alternate one's where
+// it holds any and then history's from the oldest, which lie so already
 func (v *VT) saveRow(c *codec, i int) {
 	if c.load {
 		v.loadRow(c, i)
 		return
 	}
-	var r int32
-	switch main, alternate := len(v.screens[0]), len(v.screens[1]); {
-	case i < main:
-		r = v.screens[0][i]
-	case i < main+alternate:
-		r = v.screens[1][i-main]
-	default:
-		r = v.line(i - main - alternate)
+	s := 0
+	if i >= len(v.screens[0]) {
+		s, i = 1, i-len(v.screens[0])
 	}
-	planed := v.planed(r)
-	c.flags(1, &v.wraps[r], &v.padded[r], &v.changed[r], &planed)
-	row := words(v.cells[int(r)*v.stride:][:v.cols])
-	n, none := len(row), words([]core.Cell{empty})[0]
-	for n > 0 && row[n-1] == none {
-		n--
+	if i >= len(v.screens[s]) {
+		c.b = append(c.b, v.hist.row(i-len(v.screens[s]))...)
+		return
 	}
-	c.b = saveCells(c.b, row[:n])
-	if planed {
-		c.b = saveExtras(c.b, v.extraRow(r)[:v.cols])
+	r, at := v.screens[s][i], len(c.b)
+	v.cellsOf(r) // whose runs are cut one way, however its text came
+	if c.b = v.pack(c.b, r, v.cols); v.slots[r].changed {
+		c.b[at] |= markChanged
 	}
 }
 
-// saveCells appends a row's cells: how many, then runs of one style, each with its length,
-// the bytes its runes take, 1 or 4, the style and the runes
-func saveCells(b []byte, row [][3]uint32) []byte {
-	b = binary.LittleEndian.AppendUint16(b, uint16(len(row)))
-	pair := wideWord | spacerWord
-	for x := 0; x < len(row); {
-		colors, attrs := row[x][1], row[x][2]&^pair
-		size, end := 1, x
-		if row[x][0] > 0xff || row[x][2]&spacerWord != 0 {
-			size = 4
-		}
-		for ; end < len(row); end++ {
-			if c := &row[end]; c[1] != colors || c[2]&^pair != attrs || size == 1 && (c[0] > 0xff || c[2]&spacerWord != 0) {
-				break
-			}
-		}
-		at, n := len(b), 11+size*(end-x)
-		b = slices.Grow(b, n)[:at+n]
-		out := b[at:]
-		binary.LittleEndian.PutUint16(out, uint16(end-x))
-		out[2] = uint8(size)
-		binary.LittleEndian.PutUint32(out[3:], colors)
-		binary.LittleEndian.PutUint32(out[7:], attrs)
-		if out = out[11:]; size == 1 {
-			for i, c := range row[x:end] {
-				out[i] = uint8(c[0])
-			}
-		} else {
-			for i, c := range row[x:end] {
-				if c[2]&spacerWord != 0 {
-					c[0] = second
-				}
-				binary.LittleEndian.PutUint32(out[4*i:], c[0])
-			}
-		}
-		x = end
-	}
-	return b
-}
-
-// saveExtras appends a row's extras as runs of one, each behind its length
-func saveExtras(b []byte, ext []core.Extra) []byte {
-	for x := 0; x < len(ext); {
-		end := x + 1
-		for end < len(ext) && ext[end] == ext[x] {
-			end++
-		}
-		b = binary.LittleEndian.AppendUint16(b, uint16(end-x))
-		b = binary.LittleEndian.AppendUint64(b, *(*uint64)(unsafe.Pointer(&ext[x])))
-		x = end
-	}
-	return b
-}
-
-// loadRow reads the i-th row saved into one of the pool, which is made whole once a
-// sixteenth of the rows came: until then it doubles, so that a head alone asks for little
+// loadRow takes the i-th row saved, a screen's into the pool and history's as it is
 func (v *VT) loadRow(c *codec, i int) {
-	if all := v.loading.count[listRows]; len(v.free) == 0 && i > 0 && i >= all>>4 {
-		v.pool(all)
+	size := v.rowSize(c.b)
+	if c.need(size > 0); c.bad {
+		return
+	}
+	p := c.take(size)
+	if i >= v.loading.shown {
+		v.hist.add(p)
+		v.hist.row(v.hist.n - 1)[0] &^= markChanged
+		return
 	}
 	r := v.take()
-	planed := false
-	c.flags(1, &v.wraps[r], &v.padded[r], &v.changed[r], &planed)
-	cells := v.cells[int(r)*v.stride:][:v.stride]
-	n := v.loadCells(c, words(cells))
-	fill(cells[n:], empty)
-	if planed {
-		v.loadExtras(c, cells, v.extraRow(r))
-	}
-	switch {
-	case i < v.rows:
-		v.screens[0] = append(v.screens[0], r)
-	case i < v.loading.shown:
-		v.screens[1] = append(v.screens[1], r)
-	default:
-		v.hist = append(v.hist, r)
-	}
+	v.unkeep(r, p)
+	v.slots[r].changed = p[0]&markChanged != 0
+	s := i / v.rows
+	v.screens[s] = append(v.screens[s], r)
 }
 
-// loadCells reads a row's cells into row and returns how many there are: every pair whole,
-// and every rune one or the number of a cluster
-func (v *VT) loadCells(c *codec, row [][3]uint32) int {
-	n := 0
-	if num(c, 2, &n); n > len(row) {
-		c.bad = true
+// rowSize is how many bytes of p the packed row at its start takes, 0 where this core may hold no
+// such row: one of more cells than the screen has columns, of half a pair, of a rune that is none
+// nor a cluster's number, or of an extra that an erased cell has
+func (v *VT) rowSize(p []byte) int {
+	if len(p) < rowHead || p[0] >= markPlaned<<1 || packedCells(p) > v.cols {
 		return 0
 	}
-	most := uint32(core.ClusterFirst) + uint32(len(v.names))
-	for x := 0; x < n && !c.bad; {
-		head := c.take(11)
-		if head == nil {
-			break
+	at, most := rowHead, uint32(core.ClusterFirst)+uint32(len(v.names))
+	for n := packedCells(p); n > 0; {
+		if len(p) < at+runHead {
+			return 0
 		}
-		run, size := int(binary.LittleEndian.Uint16(head)), int(head[2])
-		colors, attrs := binary.LittleEndian.Uint32(head[3:]), binary.LittleEndian.Uint32(head[7:])
-		c.need(run <= n-x && (size == 1 || size == 4) && attrs&(wideWord|spacerWord) == 0)
-		if c.bad {
-			break
+		k, size, st := int(binary.LittleEndian.Uint16(p[at:])), int(p[at+2]), binary.LittleEndian.Uint64(p[at+3:])
+		at, n = at+runHead, n-k
+		if k == 0 || n < 0 || size != 1 && size != 4 || st&(styleWide|styleSpacer) != 0 || len(p) < at+size*k {
+			return 0
 		}
-		runes, out := c.take(size*run), row[x:x+run]
-		if size == 1 {
-			for i, b := range runes {
-				out[i] = [3]uint32{uint32(b), colors, attrs}
+		runes, was := p[at:at+size*k], uint32(0)
+		for at += len(runes); size == 4 && len(runes) > 0; runes = runes[4:] {
+			r := binary.LittleEndian.Uint32(runes)
+			if r == second && (was == 0 || was == second) || r != second && r >= most {
+				return 0
 			}
-		} else if runes != nil {
-			for i := range out {
-				u := binary.LittleEndian.Uint32(runes[4*i:])
-				if u != second {
-					c.need(u < most)
-					out[i] = [3]uint32{u, colors, attrs}
-				} else if i == 0 || out[i-1][0] == 0 {
-					c.bad = true
-				} else {
-					out[i-1][2] |= wideWord
-					out[i] = [3]uint32{0, colors, attrs | spacerWord}
-				}
-			}
+			was = r
 		}
-		x += run
 	}
-	return n
-}
-
-// loadExtras reads the extras of a row's cells into ext, none of an erased cell
-func (v *VT) loadExtras(c *codec, cells []core.Cell, ext []core.Extra) {
-	for x := 0; x < v.cols && !c.bad; {
-		run := 0
-		num(c, 2, &run)
-		var e core.Extra
-		raw(c, &e)
-		c.need(run <= v.cols-x && e.Link <= v.lastLink && e.Kind&^guarded <= core.UnderIndex)
-		if c.bad {
-			return
-		}
-		fillExtras(ext[x:x+run], e)
-		if !dry(&e) {
-			c.need(!slices.ContainsFunc(cells[x:x+run], func(c core.Cell) bool { return c.Rune == 0 && c.Attrs&terminal.AttrSpacer == 0 }))
-		}
-		x += run
+	if p[0]&markPlaned == 0 {
+		return at
 	}
+	if v.loading.cells == nil {
+		v.loading.cells = make([]core.Cell, v.cols)
+	}
+	cells := v.loading.cells
+	unpack(cells, p)
+	for len(cells) > 0 {
+		if len(p) < at+extraRun {
+			return 0
+		}
+		k, w := int(binary.LittleEndian.Uint16(p[at:])), binary.LittleEndian.Uint64(p[at+2:])
+		e := *(*core.Extra)(unsafe.Pointer(&w))
+		if k == 0 || k > len(cells) || e.Link > v.lastLink || e.Kind&^guarded > core.UnderIndex || w != 0 &&
+			slices.ContainsFunc(cells[:k], func(c core.Cell) bool { return c.Rune == 0 && c.Attrs&terminal.AttrSpacer == 0 }) {
+			return 0
+		}
+		cells, at = cells[k:], at+extraRun
+	}
+	return at
 }
 
 // begun is the bytes that leave a new core's parser as this one's is: those of the

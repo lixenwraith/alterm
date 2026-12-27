@@ -273,6 +273,9 @@ var tier2Cases = []kase{
 		in:     "\x1b]8;;u\a漢字\x1b]8;;\a\x1b[1;2Ha\x1b[1;3Hb",
 		screen: []string{" ab"}, cursor: [2]int{3, 0}, check: linked(0, "...."),
 		apart: "tmux leaves a wide rune under ASCII written over its spacer"},
+	{name: "a cell the emoji selector widens holds its extra in both columns", tier: Tier2, in: "\x1b]8;;u\a\u2764\ufe0f\x1b]8;;\ax",
+		screen: []string{"\u2764\ufe0fx"}, cursor: [2]int{3, 0}, check: linked(0, "aa........", "u"),
+		apart: "tmux's capture shows the second column of a cell the selector widened as a space"},
 	{name: "a row a scroll brings in holds no extra, though it held a link in history", tier: Tier2,
 		in: "\x1b]8;;u\aab\x1b]8;;\a" + strings.Repeat("\r\n", 13), cursor: [2]int{0, 3}, check: func(t *testing.T, k core.Core) {
 			if p := k.Planes(nil, -8, 12); p[0] != 0 {
@@ -379,6 +382,8 @@ var tier2Cases = []kase{
 		check: all(history(0, "漢字e", "abcd"), pairs(-1, "wsws."), reflowed(10, 4, 0, "abcd漢字ef"), pairs(0, "....wsws.."))},
 	{name: "the padding a wide rune leaves as it wraps joins back with no gap", tier: Tier2, cols: 5, rows: 4,
 		in: "abcd漢", resize: [2]int{10, 4}, screen: []string{"abcd漢"}, cursor: [2]int{6, 0}, check: pairs(0, "....ws")},
+	{name: "the padding of a row that history holds joins back with no gap", tier: Tier2, cols: 5, rows: 2,
+		in: "abcd漢字\r\n1\r\n2", resize: [2]int{10, 2}, screen: []string{"1", "2"}, cursor: [2]int{1, 1}, check: history(0, "abcd漢字")},
 	{name: "a cell erased where a wide rune found the row full is no padding", tier: Tier2,
 		in: "0123456789\x1b[1;10H漢\x1b[1;1H\x1b[P", resize: [2]int{13, 4}, screen: []string{"123456789 漢"}, cursor: [2]int{0, 0}},
 	{name: "a row a line wraps again ends with no padding", tier: Tier2, cols: 5, rows: 4,

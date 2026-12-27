@@ -43,28 +43,38 @@ func (v *VT) named(text []byte) (rune, bool) {
 	return n, true
 }
 
-// before is the column of the cell before the cursor, a pair's first, and
-// whether there is one: the last column itself while it waits to wrap
-func (v *VT) before() (int, bool) {
-	x := v.x - 1
-	if v.wrapNext {
+// before is the cell before the cursor, the last column's itself while it waits to wrap: its
+// column, a pair's first and below 0 where there is none, its rune, and the columns it takes
+func (v *VT) before() (x int, c rune, cols int) {
+	if x = v.x - 1; v.wrapNext {
 		x = v.x
 	}
-	if row := v.row(v.y); x > 0 && row[x].Attrs&terminal.AttrSpacer != 0 {
+	r := v.scr[v.y]
+	if s := &v.slots[r]; s.text != 0 && x == int(s.n)-1 && x >= 0 { // the last of its row's text
+		c, cols = s.last(v.room(r))
+		return x + 1 - cols, c, cols
+	}
+	if x < 0 {
+		return x, 0, 0
+	}
+	row := v.read(v.y)
+	if x > 0 && row[x].Attrs&terminal.AttrSpacer != 0 {
 		x--
 	}
-	return x, x >= 0
+	if cols = 1; row[x].Attrs&terminal.AttrWide != 0 {
+		cols = 2
+	}
+	return x, row[x].Rune, cols
 }
 
 // joins is whether the cell before the cursor ends in a joiner, so that the
 // next rune past ASCII goes on in it
 func (v *VT) joins() bool {
-	x, ok := v.before()
-	if !ok {
+	_, c, _ := v.before()
+	if c < core.ClusterFirst {
 		return false
 	}
-	name := v.Cluster(v.joined[:0], v.row(v.y)[x].Rune)
-	r, _ := utf8.DecodeLastRune(name)
+	r, _ := utf8.DecodeLastRune(v.Cluster(v.joined[:0], c))
 	return r == joiner
 }
 
@@ -72,15 +82,13 @@ func (v *VT) joins() bool {
 // reports whether it did: not at a row's start, past runesMost or the last
 // number. A selector or a tone makes a cell of one column two where it has room.
 func (v *VT) join(r rune) bool {
-	x, ok := v.before()
-	if !ok {
+	x, was, cols := v.before()
+	if x < 0 {
 		return false
 	}
-	row := v.row(v.y)
-	c := &row[x]
-	name := v.Cluster(v.joined[:0], c.Rune)
+	name := v.Cluster(v.joined[:0], was)
 	if len(name) == 0 {
-		name = utf8.AppendRune(name, max(c.Rune, ' '))
+		name = utf8.AppendRune(name, max(was, ' '))
 	}
 	if toned(r) && name[0] < utf8.RuneSelf || utf8.RuneCount(name) == runesMost {
 		return false
@@ -89,23 +97,42 @@ func (v *VT) join(r rune) bool {
 	if !ok {
 		return false
 	}
-	c.Rune = n
-	if (r == styled || toned(r)) && c.Attrs&terminal.AttrWide == 0 && !v.wrapNext && x+1 < v.end() {
-		c.Attrs |= terminal.AttrWide
-		row[x+1] = *c
-		row[x+1].Rune, row[x+1].Attrs = 0, c.Attrs&^terminal.AttrWide|terminal.AttrSpacer
-		mend(row, x+2, v.erased())
-		if p := v.scr[v.y]; v.planed(p) {
-			ext := v.extraRow(p)
+	at := v.scr[v.y]
+	s := &v.slots[at]
+	s.changed = true
+	widens := (r == styled || toned(r)) && cols == 1 && !v.wrapNext && x+1 < v.end()
+	if s.text == 0 || !s.relast(v.room(at), n, cols, widens) {
+		v.rejoin(at, x, n, widens)
+	}
+	if widens {
+		if s.plane != 0 {
+			ext := v.extraRow(at)
 			ext[x+1] = ext[x]
-			v.unmend(row, ext, x+2, x+2)
 		}
 		if v.x = x + 2; v.x >= v.end() {
 			v.x, v.wrapNext = v.end()-1, !v.nowrap
 		}
 	}
-	v.changed[v.scr[v.y]] = true
 	return true
+}
+
+// rejoin puts cluster n in the cell at column x of pool row r, a row of cells, and makes a pair
+// of it and the next where it widens
+func (v *VT) rejoin(r int32, x int, n rune, widens bool) {
+	row, s := v.cellsOf(r)[:v.cols], &v.slots[r]
+	c := &row[x]
+	c.Rune = n
+	s.n = max(s.n, int32(x+1))
+	if widens {
+		s.n, s.pairs = max(s.n, int32(x+2)), true
+		c.Attrs |= terminal.AttrWide
+		row[x+1] = *c
+		row[x+1].Rune, row[x+1].Attrs = 0, c.Attrs&^terminal.AttrWide|terminal.AttrSpacer
+		mend(row, x+2, v.erased())
+		if s.plane != 0 {
+			v.unmend(row, v.extraRow(r), x+2, x+2)
+		}
+	}
 }
 
 // goesOn joins the rune p starts with to a cell that ends in a joiner before

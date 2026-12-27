@@ -57,9 +57,13 @@ techniques, a bullet each. Delete a note the code has since made impossible.
 - tmux 3.4 reads of DA1 its first number, and a 4 for sixels: 64 turns on side
   margins and DECFRA, 65 does not, as VTE claims it without them; of DA2 41, 61
   and 64 turn on both. `list-clients -F '#{client_termfeatures}'` shows it.
-- The cases are checked against tmux 3.4. 3.7c, FreeBSD 15.1's package, captures a tab as
-  it was sent and wraps a pair another way, six cases apart: a guest that has it for work by
-  hand has it off the path for `make verify`.
+- The cases and vttest's walk are checked against tmux 3.8a, and pass on 3.4 as well. Take a
+  figure of tmux from 3.8a or newer: 3.4 holds a history of long lines in five times as much.
+  Ubuntu 24.04 has 3.4, and Debian's pool the source of 3.8a, which builds with libevent-dev,
+  autoconf and automake. A tmux first on the path is the one that the tests and `bench` take.
+- 3.7c, FreeBSD 15.1's package, wraps a pair another way, a case apart: a guest that has it for
+  work by hand has it off the path for `make verify`. From it on a tab is captured as it was
+  sent, which `captured` puts back at the pane's stops.
 - DEC STD 070 says what each number of DA1 commits a terminal to: EL-00070-04
   lists them by level, EL-00070-05 marks each control with its extension.
 - Random screens resized in tmux and in the core side by side, a session each,
@@ -96,6 +100,15 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   saved core in turn. What no one byte reaches is a row of `TestACoreNoProgramLeavesIsRefused`.
 - A mutant may loop for ever and take the machine's memory with it, other processes first:
   mutants run under `ulimit -v`.
+- `vt`'s core of cells (`cellCore`) edits a screen by the code it is held to, so a fault of an
+  edit shows on neither side. The core of the release before does show it: its files as package
+  `vt0` beside a copy of the tree, both fed 1,500 random programs a second and exchanged saved.
+  A fix of an edit goes into its copy too, or it is found again.
+- Programs that hit a rule seldom prove little by their number: 300,000 of lines, a pair now and
+  then, never took cells out from inside one pair to inside another of another style, and
+  30,000 of pairs in changing colors with edits at any column did it forty times.
+- `for i := range in` over a string steps by runes: a harness that fed `in[i:i+1]` so wrote no
+  wide rune at all, and found nothing.
 
 ## The suite's conformance runs
 
@@ -134,6 +147,21 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   builds in rotated rounds with a copy as the A/A control, or count
   instructions with callgrind, which needs `GODEBUG=asyncpreemptoff=1` and
   `GOMAXPROCS=1` to run a Go binary at all.
+- A workload of 1 MiB is counted over twenty passes, not five: its copy's count is then within
+  1 or 2 % and not 5, as what the runtime does beside it is the same for any length.
+- A slice moved along (`p = p[8:]`) costs a mask that keeps an empty one's pointer inside, and
+  registers: the loops of `packed.go` took half the instructions by pointers. Where a loop waits
+  on its stores that buys no time: one written by pointers for nothing is written by slices.
+- A count of instructions does not tell of stores. The loop that unpacks bytes as cells, two stores
+  a cell, held a search's step 10 us on a quiet machine and 14 to 18 while another's thread shared
+  the core, where a copy of cells lost little. Three stores for two cells, at the same count, had
+  it back at the copy's.
+- A cloud VM has hours at half its speed. Rounds are kept where a probe of one binary, run before
+  and after each, reads as in a quiet hour. A probe that waits on its core does not see memory's
+  own crowding: a reflow of 29 MB of cells read twice its time in rounds kept so.
+- A pointer moved along ends one past its allocation, which `unsafe` forbids: each step is placed
+  from the start by its index, for as many instructions. `-race` ends a test for it (`checkptr`),
+  which no gate runs: run `go test -race ./core/... ./server` after a change to such a loop.
 - Any function of `core/vt` that changes size may move all of them by 32 bytes,
   half a cache line, and terminal's frames then feed 3 to 6 % slower on the same
   instructions. Where `go tool nm` gives `Feed` another address modulo 64 in the

@@ -173,6 +173,7 @@ func Check(t testing.TB, tier Tier, new New, in []byte, cut int) {
 			whole.Resize(size[0], size[1])
 			parts.Resize(size[0], size[1])
 			moved.Resize(size[0], size[1])
+			moved = made(t, new, save(t, moved, in), in)
 			st := whole.State()
 			if int(st.Cols) != size[0] || int(st.Rows) != size[1] || st.CursorX < 0 || int(st.CursorX) >= size[0] ||
 				st.CursorY < 0 || int(st.CursorY) >= size[1] || st.History > history {
@@ -221,7 +222,7 @@ func Check(t testing.TB, tier Tier, new New, in []byte, cut int) {
 func FuzzCheck(f *testing.F, tier Tier, new New) {
 	for _, s := range []string{"ab\r\ncd", "\x1b[2;3r\x1b[3;1H\n\n\n", "\x1b[?1049h\x1b[31mx\x1b[?1049l", "\x1b[6n\x1b[c\x1b[?u",
 		"a\x1b[999b", "\xe2\x82", "\x1b]0;t\x1b\\\x1b_x\x1b\\", "\x1b[38:2::1:2:3;4:3m\x1b[K", "0;_x\x10\x1bt\x1b\x1b\xdf",
-		"漢字ab\x1b[1;2H\x1b[@\x1b[4h仮\x1b[2b", "漢字0\x1b[Z00\x1b[@\x1b0\x1b[4h0000", "00000000000字\x1b[Z0",
+		"漢\x1b[1m字\x1b]8;;u\a名\x1b[1;2H\x1b[2P\x1b[2P", "漢字ab\x1b[1;2H\x1b[@\x1b[4h仮\x1b[2b", "漢字0\x1b[Z00\x1b[@\x1b0\x1b[4h0000", "00000000000字\x1b[Z0",
 		"\x1b]8;id=1;u\x1b\\a\x1b[4;58:5:3mb\x1b]52;c;eA==\a\x1b]4;1;#123\a\x1b[?1$p\x1bP$qm\x1b\\\x1b[3J",
 		"\x1b[?69h\x1b[2;5s漢字ab漢\r\n\x1b[2;4r\x1b[2;3H\x1b['}\x1bM\x1b6\x1b9\x1b[L\x1b[2S\x1b[P", "\x1b[?1045h漢字\x1b[40D\x1b[?45h\b\b",
 		"\x1b[?69h\x1b[;5s\xe6\xaa0\xe5\xad00",
@@ -242,9 +243,9 @@ func ones(m []uint64) (n int) {
 	return n
 }
 
-// sound holds a snapshot to what any core's rows hold: every pair whole, no
-// extra in an erased cell nor of a kind there is none of, a row that holds an extra marked
-// as one that may, every rune one a terminal draws or a cluster the core gives the runes
+// sound holds a snapshot to what any core's rows hold: every pair whole, of one style and one
+// extra, no extra in an erased cell nor of a kind there is none of, a row that holds an extra
+// marked as one that may, every rune one a terminal draws or a cluster the core gives the runes
 // of, each named once; and to colors, modes, key flags and a cursor's shape there are
 func (s snapshot) sound(t testing.TB, in []byte) {
 	t.Helper()
@@ -268,6 +269,11 @@ func (s snapshot) sound(t testing.TB, in []byte) {
 		if wide && (i%cols == cols-1 || s.cells[i+1].Attrs&terminal.AttrSpacer == 0 || spacer || c.Rune == 0) ||
 			spacer && (i%cols == 0 || s.cells[i-1].Attrs&terminal.AttrWide == 0 || c.Rune != 0) {
 			t.Fatalf("%q leaves at %d columns the cell at %d of row %d half a pair: %+v", in, cols, i%cols, s.row(i/cols), c)
+		}
+		half := c
+		half.Rune, half.Attrs = 0, c.Attrs^(terminal.AttrWide|terminal.AttrSpacer)
+		if wide && (s.cells[i+1] != half || s.extras[i+1] != s.extras[i]) {
+			t.Fatalf("%q leaves at %d columns the cells at %d of row %d halves of two pairs: %+v and %+v", in, cols, i%cols, s.row(i/cols), s.cells[i:i+2], s.extras[i:i+2])
 		}
 		if c.Rune == 0 && !spacer && s.extras[i] != (core.Extra{}) || s.extras[i].Kind > core.UnderIndex {
 			t.Fatalf("%q leaves at %d columns the cell %+v at %d of row %d holding %+v", in, cols, c, i%cols, s.row(i/cols), s.extras[i])

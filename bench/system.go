@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/lixenwraith/alterm/config"
 	"golang.org/x/sys/unix"
 )
 
@@ -106,7 +107,7 @@ func startServer(r *run, argv []string) error {
 
 // tmuxConf is tmux's settings for the run: alterm's history, and the RGB an
 // outer terminal of a user's has, so tmux sends colors as alterm does
-const tmuxConf = "set -g history-limit 10000\nset -as terminal-features 'xterm*:RGB'\n"
+var tmuxConf = fmt.Sprintf("set -g history-limit %d\nset -as terminal-features 'xterm*:RGB'\n", config.Default().History)
 
 func (r *run) tmux(args ...string) []string {
 	return append([]string{"tmux", "-u", "-S", filepath.Join(r.dir, "tmux"), "-f", filepath.Join(r.dir, "tmux.conf")}, args...)

@@ -139,7 +139,7 @@ func TestSettingsAreReadAgainWhereTheyWereRead(t *testing.T) {
 	write(Path(), "history = 5\n")
 	cfg = again("a file come since", cfg, Path(), 5)
 	os.Remove(Path())
-	again("that gone", cfg, "", 10000)
+	again("that gone", cfg, "", Default().History)
 
 	named := settings(t, "history = 6\n")
 	if cfg, err = Load(named); err != nil {

@@ -67,27 +67,16 @@ func (v *VT) mix() {
 // dry is whether x is no extra, read as the word it is
 func dry(x *core.Extra) bool { return *(*uint64)(unsafe.Pointer(x)) == 0 }
 
-// pooled is the pool row that row y lies in, history's below 0, and whether one does
-func (v *VT) pooled(y int) (int32, bool) {
-	switch at := len(v.hist) + y; {
-	case y >= 0 && y < v.rows:
-		return v.scr[y], true
-	case y < 0 && at >= 0:
-		return v.line(at), true
-	}
-	return 0, false
-}
-
 // planed is whether pool row r has a row of extras
-func (v *VT) planed(r int32) bool { return v.plane != nil && v.plane[r] != 0 }
+func (v *VT) planed(r int32) bool { return v.slots[r].plane != 0 }
 
 func (v *VT) Planes(dst []uint64, y, n int) []uint64 {
-	dst = bitset(dst, n)
-	if v.plane == nil {
+	dst = v.marks(bitset(dst, n), y, n, markPlaned)
+	if v.extras == nil { // no cell of a screen took one yet
 		return dst
 	}
-	for i := range n {
-		if r, ok := v.pooled(y + i); ok && v.plane[r] != 0 {
+	for i := max(-y, 0); i < min(n, v.rows-y); i++ {
+		if v.planed(v.scr[y+i]) {
 			dst[i>>6] |= 1 << (i & 63)
 		}
 	}
@@ -96,14 +85,22 @@ func (v *VT) Planes(dst []uint64, y, n int) []uint64 {
 
 func (v *VT) Extras(dst []core.Extra, y, n int) {
 	for i := range n {
-		out := dst[i*v.cols : (i+1)*v.cols]
-		if r, ok := v.pooled(y + i); ok && v.planed(r) {
-			copy(out, v.extraRow(r))
-			for x := range out {
-				out[x].Kind &^= guarded
-			}
-		} else {
+		row, out := y+i, dst[i*v.cols:(i+1)*v.cols]
+		var p []byte
+		if row < 0 && row >= -v.hist.n {
+			p = v.hist.row(v.hist.n + row)
+		}
+		switch {
+		case row >= 0 && row < v.rows && v.planed(v.scr[row]):
+			copy(out, v.extraRow(v.scr[row]))
+		case p != nil && p[0]&markPlaned != 0:
+			unpackExtras(out, behind(p))
+		default:
 			clear(out)
+			continue
+		}
+		for x := range out {
+			out[x].Kind &^= guarded
 		}
 	}
 }
@@ -111,13 +108,11 @@ func (v *VT) Extras(dst []core.Extra, y, n int) {
 // extraRow is pool row r's row of extras, stride long, made where it has none:
 // the plane is made with its first
 func (v *VT) extraRow(r int32) []core.Extra {
-	if v.plane == nil {
-		v.plane = make([]int32, len(v.wraps))
-	}
-	if v.plane[r] == 0 {
+	s := &v.slots[r]
+	if s.plane == 0 {
 		if len(v.spares) == 0 { // doubled, but never past a row for each of the pool's
 			n := len(v.extras) / v.stride
-			m := min(max(2*n, 8), len(v.wraps))
+			m := min(max(2*n, 8), len(v.slots))
 			extras := make([]core.Extra, m*v.stride)
 			copy(extras, v.extras)
 			v.extras = extras
@@ -128,16 +123,16 @@ func (v *VT) extraRow(r int32) []core.Extra {
 		e := v.spares[len(v.spares)-1]
 		v.spares = v.spares[:len(v.spares)-1]
 		clear(v.extras[int(e)*v.stride:][:v.stride])
-		v.plane[r] = e + 1
+		s.plane = e + 1
 	}
-	return v.extras[int(v.plane[r]-1)*v.stride:][:v.stride]
+	return v.extras[int(s.plane-1)*v.stride:][:v.stride]
 }
 
 // unplane gives pool row r's row of extras back, the row now holding none
 func (v *VT) unplane(r int32) {
-	if v.planed(r) {
-		v.spares = append(v.spares, v.plane[r]-1)
-		v.plane[r] = 0
+	if s := &v.slots[r]; s.plane != 0 {
+		v.spares = append(v.spares, s.plane-1)
+		s.plane = 0
 	}
 }
 
