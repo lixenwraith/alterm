@@ -5,17 +5,22 @@ an item when it lands; this file is not a changelog.
 
 Priorities: P1 is wanted next, P2 is convenient follow-up, P3 is an idea.
 
-## The strip has no group, no program's name and no mark for output unseen
+## The pointer is the focused pane's alone
 
 - Priority: P1
-- Affected files: `client/strip.go`
+- Affected files: `client/`, `view/`, `config/`
 
-The server tells all three to a client that asks for [the tree](wire.md#the-tree), which this one
-does not: `{group}` stands for nothing, `{name}` for the title, and `unseen` styles no tab.
-Closes with what the server tells put in the place each has:
-the group among the names of the sides' texts, filled in again as it changes, the program's name
-in `strip.told`, and output unseen a bit of `tells`, its mark in `{marks}` and its style under
-the bell's.
+A press on another pane, on the line between two or on a tab does nothing, and the wheel turns no pane
+but the one with the focus. Closes with the pointer that of the pane under it: a press there focuses
+it and is not sent to its program, a drag of a line moves it, and a press on a tab shows that.
+
+## A group is found by the list alone
+
+- Priority: P1
+- Affected files: `client/`, `config/`
+
+With many groups the list is long. Closes with a command, `group_find`, that types a part of a name on
+the strip and shows the group that has it, as a search's text is typed.
 
 ## A key's program is not told the session shown
 
