@@ -151,11 +151,11 @@ func TestTheCursorGoesWhereEachKeyTakesIt(t *testing.T) {
 			k := lettered(r, cols, high)
 			d := drive(t, cfg, k, r.IntN(int(k.State().History)+1))
 			d.keys(r, "ctrl_b [")
-			c, s := d.client, d.client.shown()
-			if c.mode == nil {
+			c, s := d.client, d.client.focus
+			if c.focus.mode == nil {
 				t.Fatal("the mode is not entered")
 			}
-			was, col := c.cursor(s), c.mode.x
+			was, col := c.cursor(s), c.focus.mode.x
 			for step := range 40 {
 				key := spelled[r.IntN(len(spelled))]
 				names := strings.Fields(key)
@@ -249,10 +249,10 @@ func TestTheViewHoldsItsLinesInTheMode(t *testing.T) {
 			d.check(d.shown())
 			d.check = func([]string) {}
 			d.keys(r, "q")
-			if got, want := d.shown(), texts(d.rows(0, int(st.Rows)), 8); !slices.Equal(got, want) || d.client.mode != nil {
+			if got, want := d.shown(), texts(d.rows(0, int(st.Rows)), 8); !slices.Equal(got, want) || d.client.focus.mode != nil {
 				t.Fatalf("seed %d: left, the view shows %q, want the live screen, %q", seed, got, want)
 			}
-			if h := d.client.shown().screen.History; len(h.Lines) > 0 {
+			if h := d.client.focus.screen.History; len(h.Lines) > 0 {
 				t.Fatalf("seed %d: left, %d lines are kept", seed, len(h.Lines))
 			}
 		}
@@ -323,8 +323,8 @@ func TestALineAboveAViewGoneDownIsShownAsItIs(t *testing.T) {
 		k.Feed([]byte(strings.ReplaceAll(want, "\n", "\r\n")))
 		d := drive(t, eitherStrip(1), k, 0)
 		d.keys(r, "ctrl_b [ g")
-		if d.keys(r, "V G G y"); !slices.Equal(d.term.copies(), []string{"1 " + want, "0 " + want}) || d.client.mode != nil {
-			t.Errorf("a selection down to the newest line is not copied, or the mode goes on: %v", d.client.mode != nil)
+		if d.keys(r, "V G G y"); !slices.Equal(d.term.copies(), []string{"1 " + want, "0 " + want}) || d.client.focus.mode != nil {
+			t.Errorf("a selection down to the newest line is not copied, or the mode goes on: %v", d.client.focus.mode != nil)
 		}
 	})
 }
@@ -333,13 +333,13 @@ func TestALineAboveAViewGoneDownIsShownAsItIs(t *testing.T) {
 // the wide rune's cell where that is its spacer
 func (d *driven) goTo(r *rand.Rand, row, x int) {
 	d.t.Helper()
-	c, s := d.client, d.client.shown()
-	for c.mode.row != row {
-		d.keys(r, map[bool]string{true: "j", false: "k"}[c.mode.row < row])
+	c, s := d.client, d.client.focus
+	for c.focus.mode.row != row {
+		d.keys(r, map[bool]string{true: "j", false: "k"}[c.focus.mode.row < row])
 	}
 	to, _, _ := view.On(&s.screen, view.Spot{Line: c.first(s) + int64(row), X: x})
 	for c.cursor(s) != to {
-		d.keys(r, map[bool]string{true: "l", false: "h"}[c.mode.x < to.X])
+		d.keys(r, map[bool]string{true: "l", false: "h"}[c.focus.mode.x < to.X])
 	}
 }
 
@@ -367,14 +367,14 @@ func TestASelectionByKeysIsThePointers(t *testing.T) {
 			high = len(byKeys.shown()) // but for a row that the strip is over
 			y0, x0, y1, x1 := r.IntN(high), r.IntN(cols), r.IntN(high), r.IntN(cols)
 			byKeys.goTo(r, y0, x0)
-			x0 = byKeys.client.mode.x // a wide rune's cell where that is its spacer
+			x0 = byKeys.client.focus.mode.x // a wide rune's cell where that is its spacer
 			key, presses := "v", 1
 			if r.IntN(2) == 0 {
 				key, presses = "V", 3
 			}
 			byKeys.keys(r, key)
 			byKeys.goTo(r, y1, x1)
-			x1 = byKeys.client.mode.x
+			x1 = byKeys.client.focus.mode.x
 			if presses == 1 && y0 == y1 && x0 == x1 {
 				continue // of which a press alone selects nothing
 			}
@@ -393,13 +393,13 @@ func TestASelectionByKeysIsThePointers(t *testing.T) {
 			byPointer.term.copies()
 			at(x1, y1, terminal.MouseActionRelease)
 			byPointer.settle(r) // its line may go on over lines still to come
-			if got, want := byKeys.client.sel.cells, byPointer.client.sel.cells; got != want {
+			if got, want := byKeys.client.focus.sel.cells, byPointer.client.focus.sel.cells; got != want {
 				t.Fatalf("seed %d: by %s from %d,%d to %d,%d of a view of %d by %d the cells %+v, by the pointer %+v", seed, key, x0, y0, x1, y1, cols, high, got, want)
 			}
 			byKeys.keys(r, "y")
 			text := strings.TrimPrefix(byPointer.term.copies()[0], "1 ")
-			if copies := byKeys.term.copies(); !slices.Equal(copies, []string{"1 " + text, "0 " + text}) || byKeys.client.mode != nil {
-				t.Fatalf("seed %d: copied by keys %q, in the mode %v; by the pointer %q", seed, copies, byKeys.client.mode != nil, text)
+			if copies := byKeys.term.copies(); !slices.Equal(copies, []string{"1 " + text, "0 " + text}) || byKeys.client.focus.mode != nil {
+				t.Fatalf("seed %d: copied by keys %q, in the mode %v; by the pointer %q", seed, copies, byKeys.client.focus.mode != nil, text)
 			}
 		}
 	})
@@ -427,7 +427,7 @@ func TestALongSelectionIsCopiedWhole(t *testing.T) {
 		}
 		d := drive(t, config.Default(), k, 0)
 		d.keys(r, "ctrl_b [ V g")
-		if n := len(d.client.shown().screen.History.Lines); n > 100 {
+		if n := len(d.client.focus.screen.History.Lines); n > 100 {
 			t.Errorf("%d lines are kept, of a selection of %d", n, k.State().History)
 		}
 		textMost = 1000
@@ -436,13 +436,13 @@ func TestALongSelectionIsCopiedWhole(t *testing.T) {
 		if d.keys(r, "y"); asks > 1 {
 			t.Errorf("the rows of a text too long are asked for %d times", asks)
 		}
-		if d.client.mode == nil || d.client.sel == nil || d.client.message != notCopied || len(d.term.copied) > 0 {
-			t.Errorf("too long a selection: the strip says %q, copied %d times, the mode goes on: %v", d.client.message, len(d.term.copied), d.client.mode != nil)
+		if d.client.focus.mode == nil || d.client.focus.sel == nil || d.client.message != notCopied || len(d.term.copied) > 0 {
+			t.Errorf("too long a selection: the strip says %q, copied %d times, the mode goes on: %v", d.client.message, len(d.term.copied), d.client.focus.mode != nil)
 		}
 		textMost = 1 << 20
 		time.Sleep(time.Second)
 		d.keys(r, "y j") // which waits, and is the program's
-		if got := d.term.copies(); len(got) != 2 || got[1] != "0 "+want.String() || d.client.mode != nil || len(d.typed) != 1 {
+		if got := d.term.copies(); len(got) != 2 || got[1] != "0 "+want.String() || d.client.focus.mode != nil || len(d.typed) != 1 {
 			t.Errorf("copied %d texts, want the %d bytes of all lines to both selections; the program is handed %v", len(got), want.Len(), d.typed)
 		}
 	})
@@ -469,7 +469,7 @@ func TestASelectionHoldsTheLineItWasBegunOn(t *testing.T) {
 			}
 			d.keys(r, keys[len(keys)-1])
 			time.Sleep(time.Second)
-			if n := len(d.client.shown().screen.History.Lines); n > 100 {
+			if n := len(d.client.focus.screen.History.Lines); n > 100 {
 				t.Errorf("%d: %d lines are kept", i, n)
 			}
 			d.keys(r, "y")
@@ -487,7 +487,7 @@ func TestASelectionHoldsTheLineItWasBegunOn(t *testing.T) {
 		k = vt.New(4, 4, 4*seekRows)
 		k.Feed([]byte(strings.Repeat("abcd", 3*askRows) + strings.Repeat("\r\nx", 2*seekRows)))
 		d := drive(t, cfg, k, int(k.State().History)-2*askRows)
-		c, s := d.client, d.client.shown()
+		c, s := d.client, d.client.focus
 		for _, a := range []terminal.MouseAction{terminal.MouseActionPress, terminal.MouseActionRelease, terminal.MouseActionPress, terminal.MouseActionRelease, terminal.MouseActionPress} {
 			d.draw(c.event(pointer(1, 1, terminal.MouseBtnLeft, a, 0)))
 		}
@@ -594,7 +594,7 @@ func TestTheModesKeysComeInTheirOrder(t *testing.T) {
 	} {
 		cl, _ := windowed(cfg, 0)
 		cl.reports |= terminal.KeyReportReleases
-		cl.shown().screen.State.CursorY = 23
+		cl.focus.screen.State.CursorY = 23
 		pressed(t, cl, "ctrl_b [")
 		sent := pressed(t, cl, strings.ReplaceAll(c.keys, "left_shift", ""))
 		if strings.Contains(c.keys, "left_shift") {
@@ -605,11 +605,11 @@ func TestTheModesKeysComeInTheirOrder(t *testing.T) {
 			sent = append(sent, said(cl)...)
 		}
 		line, by := 0, -1
-		if cl.mode != nil {
-			line = int(cl.cursor(cl.shown()).Line) + 1
+		if cl.focus.mode != nil {
+			line = int(cl.cursor(cl.focus).Line) + 1
 		}
-		if cl.sel != nil {
-			by = int(cl.sel.by)
+		if cl.focus.sel != nil {
+			by = int(cl.focus.sel.by)
 		}
 		if line != c.line || by != c.by || len(sent) > 0 != c.sends {
 			t.Errorf("%q: on line %d, selected by %d, and the server is sent %v; want line %d, by %d, told something %v", c.keys, line, by, sent, c.line, c.by, c.sends)
@@ -625,16 +625,16 @@ func TestWithNoPrefixTheBindingsComeAfterTheModes(t *testing.T) {
 	cfg.Bindings[config.CommandNew], cfg.Bindings[config.CommandKill], cfg.Bindings[config.CommandSelect] = []config.Chord{f9}, []config.Chord{f3}, []config.Chord{{Key: terminal.KeyF8}}
 	term := newFake(30, 5)
 	c := newClient(term, io.Discard, cfg)
-	c.handle(&wire.Attached{Session: 1, Cols: 30, Rows: 4})
+	joins(c, 1)
 	c.handle(arrives(update(1, 0, 30, 4, make([]core.Cell, 120), 0)))
 	said(c)
 	c.event(keyOf(terminal.KeyF8, 0))
 	c.event(keyOf(terminal.KeyF3, 0))
-	if ms := said(c); c.mode == nil || len(ms) > 0 || c.message != noSearch {
+	if ms := said(c); c.focus.mode == nil || len(ms) > 0 || c.message != noSearch {
 		t.Errorf("a key both are bound to does %v, and the strip says %q; want the mode's, the next match", ms, c.message)
 	}
 	c.event(keyOf(terminal.KeyF9, 0))
-	if ms := said(c); c.mode == nil || len(ms) != 1 || ms[0].Type() != wire.TypeAttach {
+	if ms := said(c); c.focus.mode == nil || len(ms) != 1 || ms[0].Type() != wire.TypeAttach {
 		t.Errorf("a key of the bindings alone does %v, want a new session", ms)
 	}
 }
@@ -657,65 +657,110 @@ func TestDropAndLeavePartWays(t *testing.T) {
 		},
 	} {
 		c, _ := windowed(config.Default(), 0)
-		s := c.shown()
+		s := c.focus
 		pressed(t, c, "ctrl_b [ ctrl_u")
-		if begin(c); c.sel == nil && c.mode.out == 0 {
+		if begin(c); c.focus.sel == nil && c.focus.mode.out == 0 {
 			t.Fatalf("%s: nothing is begun", name)
 		}
 		at, back := c.cursor(s), s.screen.Back
-		if pressed(t, c, "escape"); c.mode == nil || c.sel != nil || c.mode.out != 0 || c.cursor(s) != at || s.screen.Back != back || c.message != "" {
-			t.Errorf("%s: after drop the mode is on %v with %+v selected, the cursor on %+v, the strip saying %q; want it on, nothing, and %+v", name, c.mode != nil, c.sel, at, c.message, at)
+		if pressed(t, c, "escape"); c.focus.mode == nil || c.focus.sel != nil || c.focus.mode.out != 0 || c.cursor(s) != at || s.screen.Back != back || c.message != "" {
+			t.Errorf("%s: after drop the mode is on %v with %+v selected, the cursor on %+v, the strip saying %q; want it on, nothing, and %+v", name, c.focus.mode != nil, c.focus.sel, at, c.message, at)
 		}
-		if pressed(t, c, "escape"); c.mode != nil {
+		if pressed(t, c, "escape"); c.focus.mode != nil {
 			t.Errorf("%s: dropped, a second drop does not leave", name)
 		}
 		pressed(t, c, "ctrl_b [")
 		begin(c)
-		if pressed(t, c, "q"); c.mode != nil || c.sel != nil || s.screen.Back != 0 {
-			t.Errorf("%s: leave leaves the mode on %v, %+v selected, the view %d back", name, c.mode != nil, c.sel, s.screen.Back)
+		if pressed(t, c, "q"); c.focus.mode != nil || c.focus.sel != nil || s.screen.Back != 0 {
+			t.Errorf("%s: leave leaves the mode on %v, %+v selected, the view %d back", name, c.focus.mode != nil, c.focus.sel, s.screen.Back)
 		}
 	}
 }
 
-// The mode is left as another session is shown, the one it was over live again with nothing
-// selected or kept, and goes on where the same one is shown yet
-func TestTheModeIsLeftAsAnotherSessionIsShown(t *testing.T) {
+// The mode stays with its pane as another is shown, with what is selected and the lines it holds, and
+// is there as that is again, though its program wrote on meanwhile and history let go of some; so does
+// a view scrolled back. A search is ended by it. What ends the pane ends the mode, and a live pane that
+// is shown no more is let go of.
+func TestTheModeStaysWithItsPane(t *testing.T) {
+	n := numbered{cols: 80, rows: 24, lines: 100, held: 100}
+	back := func(c *client, lines int) { // the first pane, shown again with so many lines more
+		joins(c, 2, 1)
+		m := n
+		m.lines += lines
+		u := m.update(1, 0)
+		u.Scrolled = 0
+		c.handle(arrives(u))
+		c.draw()
+	}
 	for _, c := range []struct {
-		name  string
-		does  func(c *client)
-		stays bool
+		name, keys string
+		does       func(c *client)
+		stays      bool
 	}{
-		{"next", func(c *client) { pressed(t, c, "ctrl_b n") }, false},
-		{"prev, by its chord", func(c *client) { pressed(t, c, "ctrl_shift_tab") }, false},
-		{"new", func(c *client) { pressed(t, c, "ctrl_b c"); c.handle(&wire.Attached{Session: 3, Cols: 80, Rows: 24}) }, false},
-		{"one of the list", func(c *client) {
-			pressed(t, c, "ctrl_b s")
-			c.handle(&wire.Sessions{List: []wire.Session{{ID: 1}, {ID: 2}}})
-			pressed(t, c, "down enter")
-		}, false},
-		{"detach", func(c *client) { pressed(t, c, "ctrl_b d") }, false},
-		{"its end", func(c *client) { c.handle(&wire.Exited{Session: 1}) }, false},
-		{"its end as it is searched", func(c *client) { pressed(t, c, "escape ? l enter"); c.handle(&wire.Exited{Session: 1}) }, false},
-		{"the list left", func(c *client) {
-			pressed(t, c, "ctrl_b s")
-			c.handle(&wire.Sessions{List: []wire.Session{{ID: 1}, {ID: 2}}})
-			pressed(t, c, "down j escape")
-		}, true},
-		{"another's end", func(c *client) { c.handle(&wire.Exited{Session: 2}) }, true},
-		{"next with no other", func(c *client) { c.handle(&wire.Exited{Session: 2}); pressed(t, c, "ctrl_b n") }, true},
+		{"selecting", "ctrl_b [ v k k", func(c *client) { joins(c, 1, 2) }, true},
+		{"scrolled back", "shift_page_up", func(c *client) { joins(c, 1, 2) }, true},
+		{"a search under way", "ctrl_b [ v k k ? l enter", func(c *client) { joins(c, 1, 2) }, true},
+		{"a text typed", "ctrl_b [ v k k ? l", func(c *client) { pressed(t, c, "ctrl_b c"); c.asks = nil; joins(c, 1, 2) }, true},
+		{"live", "x", func(c *client) { joins(c, 1, 2) }, false},
+		{"its end", "ctrl_b [ v k k", func(c *client) { joins(c, 2); c.handle(&wire.Exited{Session: 1}) }, false},
+		{"its end as it is searched", "ctrl_b [ ? l enter", func(c *client) { joins(c, 2); c.handle(&wire.Exited{Session: 1}) }, false},
+		{"its end while another is shown", "ctrl_b [", func(c *client) { joins(c, 1, 2); joins(c, 3, 2) }, false},
 	} {
-		cl, _ := windowed(config.Default(), 0)
-		s := cl.shown()
-		cl.handle(&wire.Attached{Session: 2, Cols: 80, Rows: 24})
-		cl.handle(arrives(update(2, 0, 80, 24, make([]core.Cell, 80*24), 0)))
-		cl.show(0)
-		pressed(t, cl, "ctrl_b [ v k k")
-		if c.does(cl); c.stays {
-			if cl.mode == nil || cl.sel == nil || !s.screen.Held {
-				t.Errorf("%s: the mode is on %v, %v selected; want both", c.name, cl.mode != nil, cl.sel != nil)
+		cl, d := windowed(config.Default(), 0)
+		s := cl.focus
+		pressed(t, cl, c.keys)
+		frame, _ := d.last()
+		sel, was := s.sel, texts(frame, 80)[:24]
+		for _, m := range said(cl) {
+			if h, ok := m.(*wire.History); ok {
+				cl.handle(arrives(n.answer(h, 100)))
+				cl.draw()
+				frame, _ = d.last()
+				was = texts(frame, 80)[:24]
 			}
-		} else if cl.mode != nil || cl.sel != nil || s.screen.Held || s.screen.Back != 0 || len(s.screen.History.Lines) > 0 || cl.message != "" {
-			t.Errorf("%s: the mode is on %v, %+v selected, the session held %v, %d back, %d lines kept, the strip says %q; want none", c.name, cl.mode != nil, cl.sel, s.screen.Held, s.screen.Back, len(s.screen.History.Lines), cl.message)
+		}
+		c.does(cl)
+		if kept := slices.Contains(cl.sessions, s); kept != c.stays || cl.focus.mode != nil || cl.focus.id != 2 || cl.typing != nil || cl.message != "" || kept && s.attached {
+			t.Errorf("%s: it is kept %v, the client attached to it %v, the pane shown in the mode %v, a text typed %v, the strip saying %q", c.name, kept, s.attached, cl.focus.mode != nil, cl.typing, cl.message)
+		}
+		if !c.stays {
+			continue
+		}
+		back(cl, 7)
+		frame, _ = d.last()
+		if got := texts(frame, 80)[:24]; cl.focus != s || s.sel != sel || s.mode != nil && (!s.screen.Held || s.busy()) || !slices.Equal(got, was) {
+			t.Errorf("%s: come back to, %+v is selected, was %+v, and it shows\n%q\nwant\n%q", c.name, s.sel, sel, got, was)
+		}
+	}
+}
+
+// Cells selected in a pane stay so while another is shown, as long as none of their lines changed
+func TestASelectionStaysWhileItsLinesDo(t *testing.T) {
+	for what, c := range map[string]struct {
+		lines int
+		text  string
+		stays bool
+	}{"nothing written": {0, "", true}, "lines come": {3, "", true}, "one selected written on": {0, "x", false}, "one of the rest": {0, "y", true}} {
+		cl, _ := windowed(config.Default(), 0)
+		for _, ev := range []terminal.MouseAction{terminal.MouseActionPress, terminal.MouseActionDrag, terminal.MouseActionRelease} {
+			cl.event(pointer(3+int(ev), 5, terminal.MouseBtnLeft, ev, 0))
+		}
+		sel := cl.focus.sel
+		if sel == nil || !sel.some {
+			t.Fatal("nothing is selected")
+		}
+		joins(cl, 1, 2)
+		joins(cl, 2, 1)
+		n := numbered{cols: 80, rows: 24, lines: 100 + c.lines, held: 100}
+		u := n.update(1, 0)
+		cells := n.screen()
+		if y := map[string]int{"x": 5, "y": 6}[c.text]; y > 0 {
+			cells[y*80+40].Rune = 'x'
+		}
+		u.Row = func(y int) []core.Cell { return cells[y*80:] }
+		cl.handle(arrives(u))
+		if got := cl.focus.sel; (got == sel) != c.stays {
+			t.Errorf("%s: %+v is selected, was %+v; want it to stay %v", what, got, sel, c.stays)
 		}
 	}
 }
@@ -727,7 +772,7 @@ func TestTheModeIsLeftAsAnotherSessionIsShown(t *testing.T) {
 func TestInTheModeThePointerIsNoPrograms(t *testing.T) {
 	const asks = core.ModeMouseClick | core.ModeMouseDrag | core.ModeMouseMotion
 	c, d := windowed(config.Default(), asks)
-	s := c.shown()
+	s := c.focus
 	left := func(x, y int, a terminal.MouseAction) { c.event(pointer(x, y, terminal.MouseBtnLeft, a, 0)) }
 	click := func(x, y int) { left(x, y, terminal.MouseActionPress); left(x, y, terminal.MouseActionRelease) }
 	wheel := func(btn terminal.MouseButton, n int) {
@@ -751,8 +796,8 @@ func TestInTheModeThePointerIsNoPrograms(t *testing.T) {
 	pressed(t, c, "v")
 	click(9, 3)
 	at("a press", 103, 9)
-	if c.sel != nil {
-		t.Errorf("a press alone leaves %+v selected", c.sel)
+	if c.focus.sel != nil {
+		t.Errorf("a press alone leaves %+v selected", c.focus.sel)
 	}
 	click(1, 4)
 	click(1, 4)
@@ -774,7 +819,7 @@ func TestInTheModeThePointerIsNoPrograms(t *testing.T) {
 	left(4, 12, terminal.MouseActionRelease)
 	d.awaitCopy(t, terminal.SelectionPrimary, "ne 110\nline 111\nline ")
 	pressed(t, c, "k k k")
-	if got, want := c.sel.cells, (view.Selection{Start: view.Spot{Line: 109, X: 4}, End: view.Spot{Line: 110, X: 2}}); got != want {
+	if got, want := c.focus.sel.cells, (view.Selection{Start: view.Spot{Line: 109, X: 4}, End: view.Spot{Line: 110, X: 2}}); got != want {
 		t.Errorf("a drag grown by keys selects %+v, want %+v", got, want)
 	}
 	pressed(t, c, "escape")
@@ -798,7 +843,7 @@ func TestInTheModeThePointerIsNoPrograms(t *testing.T) {
 
 	term := newFake(30, 4)
 	nested := newClient(term, io.Discard, config.Default())
-	nested.handle(&wire.Attached{Session: 1, Cols: 30, Rows: 3})
+	joins(nested, 1)
 	nested.handle(arrives(update(1, 0, 30, 3, make([]core.Cell, 90), asks)))
 	nested.event(prefix)
 	nested.event(stroke(t, "["))
@@ -816,9 +861,7 @@ func TestInTheModeThePointerIsNoPrograms(t *testing.T) {
 func TestTheProgramIsToldOfTheFocusInTheMode(t *testing.T) {
 	c, _ := windowed(config.Default(), 0)
 	for what, keys := range map[string]string{"in the mode": "ctrl_b [", "over the list": "ctrl_b s"} {
-		if pressed(t, c, keys); what == "over the list" {
-			c.handle(&wire.Sessions{List: []wire.Session{{ID: 1}}})
-		}
+		pressed(t, c, keys)
 		for _, on := range []bool{false, true} {
 			ev := terminal.Event{Type: terminal.EventFocus, Focused: on}
 			c.event(ev)
@@ -841,22 +884,23 @@ func TestAPasteAndAHeldKeyInTheMode(t *testing.T) {
 		k.Action = a
 		c.event(k)
 	}
-	if ms, line := served(c), c.cursor(c.shown()).Line; line != 97 || len(ms) > 0 {
+	if ms, line := served(c), c.cursor(c.focus).Line; line != 97 || len(ms) > 0 {
 		t.Errorf("a key held for three lines takes the cursor to line %d, want 97, and the server is sent %v", line, ms)
 	}
-	c.handle(&wire.Sessions{List: []wire.Session{{ID: 1}, {ID: 2}, {ID: 3}}})
+	c.handle(ofTabs(0, 0, 1, 2, 3))
+	pressed(t, c, "ctrl_b s")
 	pressed(t, c, "down")
 	k = stroke(t, "down")
 	k.Action = terminal.KeyRepeat
 	c.event(k)
 	c.event(terminal.Event{Type: terminal.EventPaste, Text: "no program's"})
-	if ms := served(c); c.mode == nil || c.cursor(c.shown()).Line != 97 || c.list.view.Selected != 1 || len(ms) > 0 {
-		t.Errorf("over the list a key held and a paste leave the mode on %v, the list at %d, and the server is sent %v", c.mode != nil, c.list.view.Selected, ms)
+	if ms := served(c); c.focus.mode == nil || c.cursor(c.focus).Line != 97 || c.list.view.Selected != 3 || len(ms) > 0 {
+		t.Errorf("over the list a key held and a paste leave the mode on %v, the list at %d, and the server is sent %v", c.focus.mode != nil, c.list.view.Selected, ms)
 	}
 	pressed(t, c, "escape")
 	c.event(terminal.Event{Type: terminal.EventPaste, Text: "ls\n"})
-	if ms := served(c); c.mode != nil || len(ms) != 1 || !reflect.DeepEqual(ms[0], &wire.Input{Session: 1, Event: terminal.Event{Type: terminal.EventPaste, Text: "ls\n"}}) {
-		t.Errorf("after a paste the mode is on %v, and the server is sent %v", c.mode != nil, ms)
+	if ms := served(c); c.focus.mode != nil || len(ms) != 1 || !reflect.DeepEqual(ms[0], &wire.Input{Session: 1, Event: terminal.Event{Type: terminal.EventPaste, Text: "ls\n"}}) {
+		t.Errorf("after a paste the mode is on %v, and the server is sent %v", c.focus.mode != nil, ms)
 	}
 }
 
@@ -893,12 +937,12 @@ func TestKeysPressedAtOnceDoWhatEachWould(t *testing.T) {
 					each.keys(r, key)
 				}
 				a, b := once.client, each.client
-				if (a.mode == nil) != (b.mode == nil) || a.mode != nil && a.cursor(a.shown()) != b.cursor(b.shown()) || (a.sel == nil) != (b.sel == nil) ||
-					a.sel != nil && a.sel.cells != b.sel.cells || !slices.Equal(once.shown(), each.shown()) || !reflect.DeepEqual(once.typed, each.typed) {
-					t.Fatalf("seed %d: %s at once: the mode %+v, %+v selected, shown %q;\neach after the last: %+v, %+v, %q", seed, keys, a.mode, a.sel, once.shown(), b.mode, b.sel, each.shown())
+				if (a.focus.mode == nil) != (b.focus.mode == nil) || a.focus.mode != nil && a.cursor(a.focus) != b.cursor(b.focus) || (a.focus.sel == nil) != (b.focus.sel == nil) ||
+					a.focus.sel != nil && a.focus.sel.cells != b.focus.sel.cells || !slices.Equal(once.shown(), each.shown()) || !reflect.DeepEqual(once.typed, each.typed) {
+					t.Fatalf("seed %d: %s at once: the mode %+v, %+v selected, shown %q;\neach after the last: %+v, %+v, %q", seed, keys, a.focus.mode, a.focus.sel, once.shown(), b.focus.mode, b.focus.sel, each.shown())
 				}
 				for _, d := range []*driven{once, each} {
-					if d.client.mode != nil {
+					if d.client.focus.mode != nil {
 						d.keys(r, "q")
 					}
 				}
@@ -926,8 +970,8 @@ func TestTheModeKeepsItsPlaceOnANewWidth(t *testing.T) {
 				d.keys(r, "j")
 			}
 			d.keys(r, []string{"v l", "V $"}[r.IntN(2)])
-			c, s := d.client, d.client.shown()
-			row, before, cursor := c.mode.row, d.shown(), d.placed()
+			c, s := d.client, d.client.focus
+			row, before, cursor := c.focus.mode.row, d.shown(), d.placed()
 			d.check = func([]string) {
 				if at := d.placed(); int(s.screen.State.Cols) == d.term.w && (!at.Visible || at.Y != min(row+s.sought.above, c.height(s)-1)) {
 					t.Fatalf("seed %d: at %d columns the cursor is %+v, want it on row %d and %d more", seed, d.term.w, at, row, s.sought.above)
@@ -935,8 +979,8 @@ func TestTheModeKeepsItsPlaceOnANewWidth(t *testing.T) {
 			}
 			d.sizes = [][2]int{{cols + 1 + r.IntN(8), high}, {cols - 1, high}, {cols, high}}[r.IntN(2):]
 			d.settle(r)
-			if c.mode == nil || c.sel != nil || !s.screen.Held {
-				t.Fatalf("seed %d: the mode is on %v, %+v selected", seed, c.mode != nil, c.sel)
+			if c.focus.mode == nil || c.focus.sel != nil || !s.screen.Held {
+				t.Fatalf("seed %d: the mode is on %v, %+v selected", seed, c.focus.mode != nil, c.focus.sel)
 			}
 			if at := d.placed(); slices.Equal(d.shown(), before) && at.X == cursor.X && at.Y == cursor.Y {
 				same++
@@ -953,18 +997,18 @@ func TestTheModeKeepsItsPlaceOnANewWidth(t *testing.T) {
 func TestTheModeBeginsWhereTheProgramsCursorIsShown(t *testing.T) {
 	for back, want := range map[int]view.Spot{0: {Line: 107, X: 3}, 5: {Line: 107, X: 3}, 16: {Line: 107, X: 3}, 17: {Line: 106}, 50: {Line: 73}} {
 		c, _ := windowed(config.Default(), 0)
-		s := c.shown()
+		s := c.focus
 		s.screen.State.CursorX, s.screen.State.CursorY = 3, 7
 		c.scroll(s, back)
 		served(c)
-		c.sel = &selection{cells: view.Selection{Start: view.Spot{Line: 100}, End: view.Spot{Line: 101}}, some: true}
-		if pressed(t, c, "ctrl_b ["); c.cursor(s) != want || c.sel != nil {
-			t.Errorf("%d lines back the mode begins on %+v with %+v selected, want %+v and nothing", back, c.cursor(s), c.sel, want)
+		c.focus.sel = &selection{cells: view.Selection{Start: view.Spot{Line: 100}, End: view.Spot{Line: 101}}, some: true}
+		if pressed(t, c, "ctrl_b ["); c.cursor(s) != want || c.focus.sel != nil {
+			t.Errorf("%d lines back the mode begins on %+v with %+v selected, want %+v and nothing", back, c.cursor(s), c.focus.sel, want)
 		}
 	}
 	c, _ := windowed(config.Default(), 0)
-	c.handle(&wire.Attached{Session: 2, Cols: 80, Rows: 24})
-	if pressed(t, c, "ctrl_b [ ctrl_b ?"); c.mode != nil {
+	joins(c, 1, 2)
+	if pressed(t, c, "ctrl_b [ ctrl_b ?"); c.focus.mode != nil {
 		t.Error("the mode begins over a session whose rows are still to come")
 	}
 }
@@ -973,7 +1017,7 @@ func TestTheModeBeginsWhereTheProgramsCursorIsShown(t *testing.T) {
 // again on the one it was on; and over a session made narrower in its last column
 func TestTheModesCursorIsInASmallerWindow(t *testing.T) {
 	c, d := windowed(config.Default(), 0)
-	s := c.shown()
+	s := c.focus
 	pressed(t, c, "ctrl_b [ L k")
 	for _, high := range []struct{ window, row int }{{10, 8}, {2, 0}, {24, 22}, {25, 22}} {
 		d.w, d.h = 80, high.window
@@ -1029,7 +1073,7 @@ func TestTheModesViewHasNoRowOfALineGone(t *testing.T) {
 			d.keys(r, "ctrl_b [ $")
 			d.writes = slices.Repeat([]string{"\r\n  more"}, 1+r.IntN(4))
 			d.keys(r, "g")
-			if at := d.client.cursor(d.client.shown()); at.X != 2 || at.Line > int64(k.State().Lines)-20 {
+			if at := d.client.cursor(d.client.focus); at.X != 2 || at.Line > int64(k.State().Lines)-20 {
 				t.Fatalf("seed %d: the oldest line's first letter is gone to as lines leave, and the cursor is on %+v", seed, at)
 			}
 			d.writes = slices.Repeat([]string{"\r\n  more"}, 1+r.IntN(4))
@@ -1049,8 +1093,8 @@ func TestTheKeysThatWaitAreBounded(t *testing.T) {
 		t.Errorf("%d keys wait, want %d", len(c.queue), queueMost)
 	}
 	c.handle(arrives(&wire.Found{Session: 1, N: c.searches, Lines: 100}))
-	if served(c); len(c.queue) > 0 || c.cursor(c.shown()).Line != 0 {
-		t.Errorf("answered, %d wait still, the cursor on line %d", len(c.queue), c.cursor(c.shown()).Line)
+	if served(c); len(c.queue) > 0 || c.cursor(c.focus).Line != 0 {
+		t.Errorf("answered, %d wait still, the cursor on line %d", len(c.queue), c.cursor(c.focus).Line)
 	}
 }
 
@@ -1059,7 +1103,7 @@ func TestTheKeysThatWaitAreBounded(t *testing.T) {
 func TestThePointersLeaveWaitsBehindItsMoves(t *testing.T) {
 	for _, leaves := range []bool{false, true} {
 		c, d := windowed(config.Default(), 0)
-		s := c.shown()
+		s := c.focus
 		s.linked, s.screen.Extras, s.uris = true, slices.Repeat([]core.Extra{{Link: 1}}, len(s.screen.Cells)), map[uint32]string{1: "x://1"}
 		pressed(t, c, "ctrl_b ? a enter")
 		c.event(pointer(3, 3, terminal.MouseBtnNone, terminal.MouseActionMove, 0))
@@ -1068,8 +1112,8 @@ func TestThePointersLeaveWaitsBehindItsMoves(t *testing.T) {
 		}
 		c.handle(arrives(&wire.Found{Session: 1, N: c.searches, Lines: 100}))
 		served(c)
-		if strip, _ := stripOf(d.fake); c.frame.Link != 0 == leaves || strings.Contains(strip, "x://1") == leaves {
-			t.Errorf("the pointer moved over a link, then gone %v: link %d is shown, and the strip says %q", leaves, c.frame.Link, strip)
+		if strip, _ := stripOf(d.fake); c.focus.pane.Link != 0 == leaves || strings.Contains(strip, "x://1") == leaves {
+			t.Errorf("the pointer moved over a link, then gone %v: link %d is shown, and the strip says %q", leaves, c.focus.pane.Link, strip)
 		}
 	}
 }
@@ -1078,18 +1122,18 @@ func TestThePointersLeaveWaitsBehindItsMoves(t *testing.T) {
 // as far as the lines there are tell; a key pressed meanwhile comes after it
 func TestAMotionWaitsForItsLinesNoLongerThanAFrame(t *testing.T) {
 	c, _ := windowed(config.Default(), 0)
-	s := c.shown()
+	s := c.focus
 	pressed(t, c, "ctrl_b [")
 	c.event(stroke(t, "g"))
 	c.event(stroke(t, "j"))
-	if c.draw(); c.mode.goes == nil || len(c.queue) != 1 {
-		t.Fatalf("the motion is under way %v, %d keys wait; want it, and one", c.mode.goes != nil, len(c.queue))
+	if c.draw(); c.focus.mode.goes == nil || len(c.queue) != 1 {
+		t.Fatalf("the motion is under way %v, %d keys wait; want it, and one", c.focus.mode.goes != nil, len(c.queue))
 	}
 	for range 2 {
-		c.mode.since, s.since = time.Time{}, time.Time{}
+		c.focus.mode.since, s.since = time.Time{}, time.Time{}
 		c.draw()
 	}
-	if got := c.cursor(s); c.mode.goes != nil || len(c.queue) > 0 || got != (view.Spot{Line: 1}) {
+	if got := c.cursor(s); c.focus.mode.goes != nil || len(c.queue) > 0 || got != (view.Spot{Line: 1}) {
 		t.Errorf("waited so long, the cursor is on %+v, %d keys wait; want the line under the oldest", got, len(c.queue))
 	}
 }
@@ -1153,7 +1197,7 @@ func TestTheCursorGoesOverLinesHistoryLetGoOf(t *testing.T) {
 		k.Feed([]byte(write(1, 60)))
 		d := drive(t, config.Default(), k, 0)
 		on := func() string {
-			row, _, _ := d.client.shown().screen.Row(d.client.cursor(d.client.shown()).Line)
+			row, _, _ := d.client.focus.screen.Row(d.client.cursor(d.client.focus).Line)
 			return texts(row, 8)[0]
 		}
 		at := func(what, line string, shown ...string) {
@@ -1168,7 +1212,7 @@ func TestTheCursorGoesOverLinesHistoryLetGoOf(t *testing.T) {
 		at("two lines gone", "39", "36", "37", "38", "39")
 		d.keys(r, "k k k k")
 		at("up over them", "36", "36", "37", "38", "39")
-		if f := d.client.frame.Mode; f.Line != 0 || f.Lines != 24 {
+		if f := d.client.focus.pane.Mode; f.Line != 0 || f.Lines != 24 {
 			t.Errorf("the strip has the cursor on line %d of %d, want 0, for one gone, of 24", f.Line, f.Lines)
 		}
 		d.writes = []string{write(62, 80)}
@@ -1200,19 +1244,19 @@ func TestTheWheelKeepsTheCursorsColumn(t *testing.T) {
 		}
 		d := drive(t, cfg, k, 0)
 		d.keys(r, "ctrl_b [ k 0 l l l j") // to a wide rune's second cell
-		if c := d.client; c.mode.x != 2 || c.mode.col != 3 {
-			t.Fatalf("the cursor is at %d, its column %d", c.mode.x, c.mode.col)
+		if c := d.client; c.focus.mode.x != 2 || c.focus.mode.col != 3 {
+			t.Fatalf("the cursor is at %d, its column %d", c.focus.mode.x, c.focus.mode.col)
 		}
 		d.draw(d.client.event(pointer(0, 0, terminal.MouseBtnWheelUp, terminal.MouseActionPress, 0)))
 		d.settle(r)
-		if c := d.client; c.mode.row != 2 || c.mode.x != 2 {
-			t.Errorf("a wheel's three lines up the cursor is on row %d, %d", c.mode.row, c.mode.x)
+		if c := d.client; c.focus.mode.row != 2 || c.focus.mode.x != 2 {
+			t.Errorf("a wheel's three lines up the cursor is on row %d, %d", c.focus.mode.row, c.focus.mode.x)
 		}
-		d.client.scroll(d.client.shown(), 1)
+		d.client.scroll(d.client.focus, 1)
 		d.draw(nil)
 		d.settle(r)
-		if c := d.client; c.mode.row != 2 || c.mode.x != 3 {
-			t.Errorf("a line more, over letters, the cursor is on row %d, %d; want its column, 3", c.mode.row, c.mode.x)
+		if c := d.client; c.focus.mode.row != 2 || c.focus.mode.x != 3 {
+			t.Errorf("a line more, over letters, the cursor is on row %d, %d; want its column, 3", c.focus.mode.row, c.focus.mode.x)
 		}
 	})
 }
@@ -1231,14 +1275,14 @@ func TestTheKeysThatSelectBeginTurnAndDrop(t *testing.T) {
 		"? l enter FOUND l": nil, "v ? l enter FOUND": cells(105, 0, 110, 2), "V ? l enter FOUND n FOUND": cells(105, 0, 110, 79),
 	} {
 		c, _ := windowed(config.Default(), 0)
-		c.shown().screen.State.CursorX, c.shown().screen.State.CursorY = 2, 10
+		c.focus.screen.State.CursorX, c.focus.screen.State.CursorY = 2, 10
 		pressed(t, c, "ctrl_b [")
 		for part := range strings.SplitSeq(keys, "FOUND") {
-			if pressed(t, c, part); c.mode.out != 0 {
+			if pressed(t, c, part); c.focus.mode.out != 0 {
 				c.handle(arrives(&wire.Found{Session: 1, N: c.searches, Found: true, Lines: 100, First: wire.Spot{Row: 5}, Last: wire.Spot{Row: 5, X: 3}}))
 			}
 		}
-		switch sel := c.sel; {
+		switch sel := c.focus.sel; {
 		case sel == nil || want == nil:
 			if (sel == nil) != (want == nil) {
 				t.Errorf("%s: %+v is selected, want %+v", keys, sel, want)
@@ -1262,8 +1306,8 @@ func TestTheModesViewIsAsItWasOnceAHeightIsUndone(t *testing.T) {
 			k := scrolling(r, high)
 			d := drive(t, eitherStrip(seed), k, r.IntN(int(k.State().History)+1))
 			d.keys(r, "ctrl_b [ v k")
-			c, s := d.client, d.client.shown()
-			before, cursor, sel, numbered := d.shown(), d.placed(), c.sel.cells, k.State().Lines>>32
+			c, s := d.client, d.client.focus
+			before, cursor, sel, numbered := d.shown(), d.placed(), c.focus.sel.cells, k.State().Lines>>32
 			// The core loses blank rows for good, and lines a full history has no room for
 			history, lines := int(k.State().History), uint32(k.State().Lines)
 			lost := func() int { return history + int(int32(uint32(k.State().Lines)-lines)) - int(k.State().History) }
@@ -1288,8 +1332,8 @@ func TestTheModesViewIsAsItWasOnceAHeightIsUndone(t *testing.T) {
 				if !at.Visible || got[at.Y] != on && (at.Y != high-1 || slices.Contains(got, on)) {
 					t.Fatalf("seed %d, %d rows, the size %d: the cursor is %+v on %q, was on %q", seed, high, i, at, got, on)
 				}
-				if anew := k.State().Lines>>32 != numbered; (c.sel == nil) != anew || !anew && c.sel.cells != sel {
-					t.Fatalf("seed %d, %d rows, the size %d: %+v is selected, was %+v, the lines numbered anew: %v", seed, high, i, c.sel, sel, anew)
+				if anew := k.State().Lines>>32 != numbered; (c.focus.sel == nil) != anew || !anew && c.focus.sel.cells != sel {
+					t.Fatalf("seed %d, %d rows, the size %d: %+v is selected, was %+v, the lines numbered anew: %v", seed, high, i, c.focus.sel, sel, anew)
 				}
 			}
 			d.sizes = [][2]int{{8, high}}
@@ -1339,12 +1383,12 @@ func TestLinesUnderATallerViewDoNotMoveIt(t *testing.T) {
 // line selected or a copy of it, is as far as those there tell.
 func TestLinesThatComeLateOrNever(t *testing.T) {
 	c, d := windowed(config.Default(), 0)
-	s := c.shown()
+	s := c.focus
 	pressed(t, c, "ctrl_b [")
 	c.event(stroke(t, "g"))
 	c.draw()
 	said(c)
-	c.mode.since, s.since = time.Time{}, time.Time{}
+	c.focus.mode.since, s.since = time.Time{}, time.Time{}
 	c.draw()
 	if frame, _ := d.last(); texts(frame, 80)[0] != "" {
 		t.Fatalf("lines not come yet are shown as %q", texts(frame, 80)[:2])
@@ -1356,7 +1400,7 @@ func TestLinesThatComeLateOrNever(t *testing.T) {
 	}
 
 	c, d = windowed(config.Default(), 0)
-	s = c.shown()
+	s = c.focus
 	cells := make([]core.Cell, 80*24)
 	copy(cells, text(80, "the end of a line"))
 	wrapped := update(1, 9, 80, 24, cells, 0)
@@ -1380,8 +1424,8 @@ func TestLinesThatComeLateOrNever(t *testing.T) {
 	}
 	d.awaitCopy(t, terminal.SelectionPrimary, "the end of a line")
 	d.awaitCopy(t, terminal.SelectionClipboard, "the end of a line")
-	if asks == 0 || asks > 8 || c.mode != nil {
-		t.Errorf("lines that never come are asked for %d times, and the mode is on %v", asks, c.mode != nil)
+	if asks == 0 || asks > 8 || c.focus.mode != nil {
+		t.Errorf("lines that never come are asked for %d times, and the mode is on %v", asks, c.focus.mode != nil)
 	}
 
 	synctest.Test(t, func(t *testing.T) {
@@ -1405,8 +1449,8 @@ func TestLinesThatComeLateOrNever(t *testing.T) {
 			}
 			time.Sleep(time.Second)
 			c.draw()
-			if want := map[string]int{"L": 0, "page_down": 1, "y": 1}[key]; asks != want || c.mode == nil {
-				t.Errorf("%s over lines that do not come asks for them %d times, want %d, and the mode is on %v", key, asks, want, c.mode != nil)
+			if want := map[string]int{"L": 0, "page_down": 1, "y": 1}[key]; asks != want || c.focus.mode == nil {
+				t.Errorf("%s over lines that do not come asks for them %d times, want %d, and the mode is on %v", key, asks, want, c.focus.mode != nil)
 			}
 		}
 	})
@@ -1420,7 +1464,7 @@ func TestAMotionGoesOnlySoFarOverALine(t *testing.T) {
 		k := vt.New(4, 4, 2*seekRows)
 		k.Feed([]byte("top\r\n" + strings.Repeat("abcd", seekRows+2*askRows) + "\r\nend"))
 		d := drive(t, config.Default(), k, 0)
-		c, s := d.client, d.client.shown()
+		c, s := d.client, d.client.focus
 		d.keys(r, "ctrl_b [ k")
 		from := c.cursor(s).Line
 		asks := 0

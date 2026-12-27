@@ -9,7 +9,7 @@ import (
 	"github.com/lixenwraith/terminal"
 )
 
-// mode is the mode that selects by keys, over the session shown, whose view holds the lines
+// mode is the mode that selects by keys, over a session shown, whose view holds the lines
 // it shows as they were (view.Screen's Held). Its cursor is a cell of the view, so it keeps
 // its row where the lines there are numbered anew.
 type mode struct {
@@ -24,7 +24,6 @@ type mode struct {
 	since time.Time
 	reach span
 
-	text *typing     // a search's text as it is typed, nil while none is
 	out  uint32      // the search not answered yet, by its number, 0 for none
 	back bool        // it goes back
 	late *wire.Found // its answer, on a line of an update still to come
@@ -46,7 +45,7 @@ func (c *client) first(s *session) int64 {
 // over reports whether the strip, where it is there, is over the first row of s's live screen, at
 // the top with no row of its own
 func (c *client) over(s *session) bool {
-	return c.cfg.Strip.Top && c.bare(len(c.sessions)) && c.mode == nil && s.screen.Back <= 0
+	return c.cfg.Strip.Top && s == c.focus && c.under(s) && s.mode == nil && s.screen.Back <= 0
 }
 
 // height is the rows of s its view shows
@@ -57,7 +56,7 @@ func (c *client) height(s *session) int {
 // cursor is the cell of s's lines the mode's cursor is on: of a view smaller than it was, one
 // that is there
 func (c *client) cursor(s *session) view.Spot {
-	return view.Spot{Line: c.first(s) + int64(min(c.mode.row, c.height(s)-1)), X: min(c.mode.x, max(int(s.screen.State.Cols)-1, 0))}
+	return view.Spot{Line: c.first(s) + int64(min(s.mode.row, c.height(s)-1)), X: min(s.mode.x, max(int(s.screen.State.Cols)-1, 0))}
 }
 
 // enter begins the mode over s, its cursor the program's where the view shows that, else on
@@ -67,54 +66,70 @@ func (c *client) enter(s *session) {
 		return // there is no line to be on yet
 	}
 	st, over := &s.screen.State, c.over(s)
-	c.mode, c.sel, c.owed, s.screen.Held = &mode{}, nil, true, true
-	c.mode.over = [2]int{c.height(s), int(st.Rows)} // in the mode the strip has one of the rows
+	s.mode, s.sel, c.owed, s.screen.Held = &mode{}, nil, true, true
+	s.mode.over = [2]int{c.height(s), int(st.Rows)} // in the mode the strip has one of the rows
 	if over {                                       // the first, for which no other moves
-		s.screen.Back = c.mode.over[0] - c.mode.over[1]
+		s.screen.Back = s.mode.over[0] - s.mode.over[1]
 	}
 	c.hold(s)
 	c.follow()
 	if y := int(st.CursorY) + s.screen.Back; y >= 0 && y < c.height(s) {
-		c.mode.row, c.mode.x = y, int(st.CursorX)
+		s.mode.row, s.mode.x = y, int(st.CursorX)
 		c.move(s, view.On, (*client).keepColumn)
 	} else {
 		c.toRow(s, min(max(y, 0), c.height(s)-1))
 	}
 }
 
-// leaveMode ends the mode and takes its session live, where there is one
-func (c *client) leaveMode() {
-	s := c.shown()
+// leaveMode ends the mode, with a search's text that is typed in it, and takes its session live
+func (c *client) leaveMode(s *session) {
 	c.unsearch(s)
-	c.mode, c.sel, c.owed = nil, nil, true
-	if s != nil {
-		s.screen.Held, s.screen.History, s.screen.Back, s.sought = false, view.History{}, 0, sought{}
+	if c.typing != nil && c.typing.of == s {
+		c.typing = nil
 	}
+	s.mode, s.sel, c.owed = nil, nil, true
+	s.screen.Held, s.screen.History, s.screen.Back, s.sought = false, view.History{}, 0, sought{}
 	c.follow()
+}
+
+// reheight has the mode's view of s follow the rows it has, as its place in the frame changes and as
+// the strip comes over one of them with the focus
+func (c *client) reheight(s *session) {
+	if s.mode != nil && s.applied && s.mode.over != [2]int{c.height(s), int(s.screen.State.Rows)} {
+		c.raise(s)
+		c.hold(s)
+		s.pane.Damage(nil, 1)
+	}
 }
 
 // busy reports whether what a key asked in the mode is under way still: a search, or for a
 // moment a motion, the line or word a selection begins with, or a copy, whose lines are on
 // their way
-func (c *client) busy() bool {
-	m, sel := c.mode, c.sel
+func (s *session) busy() bool {
+	m, sel := s.mode, s.sel
 	return m != nil && (m.out != 0 || (m.goes != nil || sel != nil && (sel.taking || sel.begins)) && time.Since(m.since) < rowsWait)
 }
 
-// queueMost bounds the events that wait for what a key asked in the mode
+// queueMost bounds the events that wait for what was asked before them
 const queueMost = 1 << 10
+
+// waiting reports whether what the user does next waits for what was asked before it: of the server,
+// a change of the tree, after which the focus may be another pane's, or in the mode
+func (c *client) waiting() bool { return c.focus == nil || len(c.asks) > 0 || c.focus.busy() }
 
 // later keeps an event of the user's for when what is under way is done, so that each does
 // what it would have had it been waited for. A search may be long: the key that drops or
 // leaves ends it at once, with the keys pressed since.
 func (c *client) later(ev terminal.Event) bool {
-	if !c.busy() || ev.Type != terminal.EventKey && ev.Type != terminal.EventPaste && ev.Type != terminal.EventMouse && ev.Type != terminal.EventMouseLeave {
+	if !c.waiting() && (c.catching || len(c.queue) == 0) || ev.Type != terminal.EventKey && ev.Type != terminal.EventPaste &&
+		ev.Type != terminal.EventMouse && ev.Type != terminal.EventMouseLeave {
 		return false
 	}
-	if cmd, bound := c.cfg.Select.Command(ev, config.InMode); bound && c.mode.out != 0 && c.list == nil &&
-		(cmd == config.CommandDrop || cmd == config.CommandLeave) {
-		c.queue = c.queue[:0]
-		return false
+	if s := c.focus; s != nil && s.mode != nil && s.mode.out != 0 && len(c.asks) == 0 && c.list == nil {
+		if cmd, bound := c.cfg.Select.Command(ev, config.InMode); bound && (cmd == config.CommandDrop || cmd == config.CommandLeave) {
+			c.queue = c.queue[:0]
+			return false
+		}
 	}
 	if len(c.queue) < queueMost {
 		c.queue = append(c.queue, ev)
@@ -125,11 +140,15 @@ func (c *client) later(ev terminal.Event) bool {
 // catchUp does what the events kept ask, until one is under way again, and reports whether
 // there were any
 func (c *client) catchUp() bool {
+	if c.catching || len(c.queue) == 0 {
+		return false
+	}
+	c.catching = true
 	n := 0
-	for ; n < len(c.queue) && !c.busy() && !c.done; n++ {
+	for ; n < len(c.queue) && !c.waiting() && !c.done; n++ {
 		c.event(c.queue[n])
 	}
-	c.queue = append(c.queue[:0], c.queue[n:]...)
+	c.queue, c.catching = append(c.queue[:0], c.queue[n:]...), false
 	return n > 0
 }
 
@@ -163,12 +182,12 @@ func (c *client) hold(s *session) {
 // for again; a match that waited for its line may have it, and a view that asked for lines
 // history let go of meanwhile is at the oldest
 func (c *client) renewed(s *session, others bool) {
-	m := c.mode
+	m := s.mode
 	switch {
 	case others:
 		m.goes, m.then, m.reach, m.late, m.anew = nil, nil, span{}, nil, m.out != 0
 		s.screen.History = view.History{}
-		c.view.Damage(nil, 1)
+		s.pane.Damage(nil, 1)
 	case m.late != nil:
 		c.found(m.late)
 	}
@@ -183,7 +202,7 @@ func (c *client) renewed(s *session, others bool) {
 // it holds, or as far above it as shows no row past the screen's last; its cursor stays on
 // the line it was on
 func (c *client) raise(s *session) {
-	m, at := c.mode, &s.sought
+	m, at := s.mode, &s.sought
 	m.over = [2]int{c.height(s), int(s.screen.State.Rows)}
 	n := max(m.over[0]-m.over[1]-(s.screen.Back-at.above), 0) - at.above
 	s.screen.Back, m.row, at.above = s.screen.Back+n, max(m.row+n, 0), at.above+n
@@ -206,7 +225,7 @@ func (c *client) turn(s *session, first int64) {
 // afresh has the mode's view begin at a line, every line shown as it is now
 func (c *client) afresh(s *session, first int64) {
 	s.screen.History, s.asked, c.owed = view.History{}, false, true
-	c.view.Damage(nil, 1)
+	s.pane.Damage(nil, 1)
 	c.turn(s, first)
 }
 
@@ -221,16 +240,16 @@ func (c *client) place(s *session, p view.Spot) {
 		c.turn(s, p.Line-rows+1)
 	}
 	first = c.first(s)
-	c.mode.row, c.mode.x, c.owed = int(min(max(p.Line-first, 0), rows-1)), p.X, true
+	s.mode.row, s.mode.x, c.owed = int(min(max(p.Line-first, 0), rows-1)), p.X, true
 	c.grow(s)
 }
 
 // grow has what is selected end at the mode's cursor, but a search's match, which goes
 func (c *client) grow(s *session) {
-	switch sel := c.sel; {
+	switch sel := s.sel; {
 	case sel == nil:
 	case sel.found:
-		c.sel = nil
+		s.sel = nil
 	default:
 		sel.extent, sel.making, sel.taking = c.cursor(s), true, false
 		c.reselect(s)
@@ -240,14 +259,14 @@ func (c *client) grow(s *session) {
 // move has the mode's cursor go as m does, and then does what follows: at once where the
 // lines that takes are kept, else as they come, and as far as they tell once rowsWait passed
 func (c *client) move(s *session, m view.Motion, then func(*client, *session)) {
-	md := c.mode
+	md := s.mode
 	md.goes, md.then, md.since, md.reach = m, then, time.Now(), span{}
 	c.goOn(s)
 }
 
 // goOn goes on with the motion under way over the lines kept by now
 func (c *client) goOn(s *session) {
-	m := c.mode
+	m := s.mode
 	if m.goes == nil {
 		return
 	}
@@ -264,7 +283,7 @@ func (c *client) goOn(s *session) {
 	}
 }
 
-func (c *client) keepColumn(*session) { c.mode.col = c.mode.x }
+func (c *client) keepColumn(s *session) { s.mode.col = s.mode.x }
 
 // goes is the command that has the mode's cursor go as m does
 func goes(m view.Motion) func(*client, *session) {
@@ -300,23 +319,23 @@ func down(n func(*client, *session) int, turned bool) func(*client, *session) {
 		} else if to < oldest && s.screen.History.Lacks(to, to+1) > 0 {
 			to = oldest // past what history let go of
 		}
-		c.place(s, view.Spot{Line: to, X: c.mode.col})
+		c.place(s, view.Spot{Line: to, X: s.mode.col})
 		c.move(s, view.On, nil)
 	}
 }
 
 // toRow puts the cursor on the first letter of a row of the view
 func (c *client) toRow(s *session, y int) {
-	c.mode.row, c.mode.x = y, 0
+	s.mode.row, s.mode.x = y, 0
 	c.move(s, view.RowFirst, (*client).keepColumn)
 }
 
 // wind scrolls the mode's view back n lines, forth below 0. Its cursor stays on its line
 // while that is shown and then on the row nearest it, and the pointer's drag selects on.
 func (c *client) wind(s *session, n int) {
-	m, was := c.mode, c.cursor(s)
+	m, was := s.mode, c.cursor(s)
 	c.turn(s, c.first(s)-int64(n))
-	if c.sel != nil && c.sel.drag {
+	if s.sel != nil && s.sel.drag {
 		c.extend(s)
 		return
 	}
@@ -331,25 +350,25 @@ func (c *client) wind(s *session, n int) {
 // by that unit, and has any other be by it
 func selects(by view.Unit) func(*client, *session) {
 	return func(c *client, s *session) {
-		switch sel := c.sel; {
+		switch sel := s.sel; {
 		case sel == nil || sel.found:
 			at := c.cursor(s)
-			c.sel = &selection{anchor: at, extent: at, by: by, from: view.Selection{Start: at, End: at}, some: true}
+			s.sel = &selection{anchor: at, extent: at, by: by, from: view.Selection{Start: at, End: at}, some: true}
 		case sel.by == by:
-			c.sel, c.owed = nil, true
+			s.sel, c.owed = nil, true
 		default:
 			sel.by, sel.from = by, view.Selection{Start: sel.anchor, End: sel.anchor}
 		}
-		c.mode.since = time.Now()
+		s.mode.since = time.Now()
 		c.grow(s)
 	}
 }
 
 // copies copies what is selected and leaves the mode once that is handed on
-func (c *client) copies(*session) {
-	if sel := c.sel; sel != nil && sel.some {
-		sel.clip, sel.leaves, c.mode.since = true, true, time.Now()
-		c.made()
+func (c *client) copies(s *session) {
+	if sel := s.sel; sel != nil && sel.some {
+		sel.clip, sel.leaves, s.mode.since = true, true, time.Now()
+		c.made(s)
 	}
 }
 
@@ -357,23 +376,23 @@ func (c *client) copies(*session) {
 // mode where there is none of them
 func (c *client) drops(s *session) {
 	switch {
-	case c.mode.out != 0:
+	case s.mode.out != 0:
 		c.unsearch(s)
-	case c.sel != nil:
-		c.sel, c.owed = nil, true
+	case s.sel != nil:
+		s.sel, c.owed = nil, true
 	default:
-		c.leaveMode()
+		c.leaveMode(s)
 	}
 }
 
-// press does what a key asks in the mode, none of which is the program's: over a search's
-// text the keys bound there, in it its own, then with no prefix set the bindings, and the chords
+// press does what a key asks in the mode or to a text typed, none of which is the program's: over a
+// text the keys bound there, in the mode its own, then with no prefix set the bindings, and the chords
 // where those count; and over a text any other is typed
 func (c *client) press(s *session, ev terminal.Event) {
 	keys := c.cfg.Bindings
 	var cmd config.Command
 	bound := false
-	if c.mode.text == nil {
+	if c.typing == nil {
 		cmd, bound = c.cfg.Select.Command(ev, config.InMode)
 	} else if cmd, bound = keys.Command(ev, config.OverText); !bound && c.chorded {
 		cmd, bound = c.cfg.Chords.Command(ev, config.OverText)
@@ -387,19 +406,16 @@ func (c *client) press(s *session, ev terminal.Event) {
 	switch {
 	case bound:
 		c.command(s, cmd)
-	case c.mode.text != nil:
+	case c.typing != nil:
 		c.typed(ev)
 	}
 }
 
 // shown is how the frame has the mode: its cursor and the line that is on, of those there are,
-// 0 for one history let go of, and a search's text
+// 0 for one history let go of
 func (m *mode) shown(c *client, s *session) *view.Mode {
 	oldest, end := s.screen.Lines()
 	at := c.cursor(s)
 	m.frame = view.Mode{Row: int(at.Line - c.first(s)), X: at.X, Line: int(max(at.Line-oldest+1, 0)), Lines: int(end - oldest)}
-	if m.text != nil {
-		m.frame.Asks, m.frame.Text = asks[m.text.back], m.text.text
-	}
 	return &m.frame
 }

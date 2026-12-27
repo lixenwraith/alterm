@@ -16,40 +16,60 @@ import (
 
 // fetches are what a client does with each kind of answer to a Fetch
 var fetches = [...]func(*client, *session, *wire.Fetched){
-	wire.FetchLink:      (*client).resolved,
-	wire.FetchSelection: (*client).selected,
-	wire.FetchColors:    (*client).recolored,
-	wire.FetchClusters:  (*client).learned,
+	wire.FetchLink:     (*client).resolved,
+	wire.FetchColors:   (*client).recolored,
+	wire.FetchClusters: (*client).learned,
 }
 
 // fetched takes what the client asked for beside a session's updates
 func (c *client) fetched(m wire.Message) error {
 	f := m.(*wire.Fetched)
-	if i := c.find(f.Session); i >= 0 && int(f.Kind) < len(fetches) && fetches[f.Kind] != nil {
-		fetches[f.Kind](c, c.sessions[i], f)
+	if f.Kind == wire.FetchSelection {
+		c.selected(f)
+	} else if s := c.find(f.Session); s != nil && int(f.Kind) < len(fetches) && fetches[f.Kind] != nil {
+		fetches[f.Kind](c, s, f)
 	}
 	return nil
 }
 
-// askCopies asks for both selections of s: its program set one, and nothing says which
-func (c *client) askCopies(s *session) {
-	s.copies, s.asks = s.screen.State.Copies, core.Selections
-	for sel := range uint32(core.Selections) {
-		c.put(&wire.Fetch{Session: s.id, Kind: wire.FetchSelection, N: sel})
+// counted takes how many selections pane id's program set by now, as its updates tell it or, once a
+// second at most and shown or not, the tree. What was set before the client came is none of its.
+func (c *client) counted(id, n uint32) {
+	r := c.record(id)
+	switch {
+	case r.old || !c.cfg.ProgramCopy:
+		r.count, r.copies, r.copied = n, n, [core.Selections]uint32{n, n} // the terminal is given none of them
+	case int32(n-r.count) > 0:
+		r.count, c.sets, c.owed = n, true, true
 	}
 }
 
-// selected takes a selection s's program set, unless it was taken already or set
-// before s was attached, for the terminal behind the next frame. The next is asked
+// askCopies asks for both selections of each pane whose program set one since they were asked for
+// last: nothing says which
+func (c *client) askCopies() {
+	c.sets = false
+	for id, r := range c.records {
+		if r.count != r.copies && r.asks == 0 {
+			r.copies, r.asks = r.count, core.Selections
+			for sel := range uint32(core.Selections) {
+				c.put(&wire.Fetch{Session: id, Kind: wire.FetchSelection, N: sel})
+			}
+		}
+	}
+}
+
+// selected takes a selection a pane's program set, unless it was taken already or set
+// before the client came, for the terminal behind the next frame. The next is asked
 // for behind it too: a program can set them without end.
-func (c *client) selected(s *session, f *wire.Fetched) {
-	if s.asks == 0 || f.N >= core.Selections {
+func (c *client) selected(f *wire.Fetched) {
+	r := c.records[f.Session]
+	if r == nil || r.asks == 0 || f.N >= core.Selections {
 		return // never asked for
 	}
-	if s.asks--; int32(f.Set-s.copied[f.N]) > 0 {
-		s.copied[f.N], c.offered[f.N], c.offers = f.Set, offered{&f.Data, s.id}, true
+	if r.asks--; int32(f.Set-r.copied[f.N]) > 0 {
+		r.copied[f.N], c.offered[f.N], c.offers = f.Set, offered{&f.Data, f.Session}, true
 	}
-	c.owed = true
+	c.owed, c.sets = true, c.sets || r.count != r.copies
 }
 
 // offer hands the terminal the selections programs set since the last frame, and has
@@ -59,7 +79,7 @@ func (c *client) offer() {
 	for sel, o := range c.offered {
 		c.offered[sel] = offered{}
 		if o.text != nil && c.term.Copy(terminal.Selection(sel), *o.text) && c.setBy[sel] != o.by {
-			c.setBy[sel], c.owed = o.by, true
+			c.setBy[sel], c.owed, c.untold = o.by, true, true
 			c.retry.Reset(retryAfter)
 		}
 	}
@@ -78,8 +98,8 @@ const notOpened = "not opened: "
 // while a row may hold one alone: a session with none pays nothing for them.
 func (s *session) plane(u *wire.Update) {
 	n, words := int(u.State.Cols)*int(u.State.Rows), (int(u.State.Rows)+63)>>6
-	if s.linked = true; len(s.screen.Extras) != n || len(s.planes) != words {
-		s.screen.Extras, s.planes = slices.Grow(s.screen.Extras[:0], n)[:n], make([]uint64, words)
+	if s.linked = true; len(s.screen.Extras) != n || len(s.pane.Planes) != words {
+		s.screen.Extras, s.pane.Planes = slices.Grow(s.screen.Extras[:0], n)[:n], make([]uint64, words)
 		clear(s.screen.Extras)
 	}
 	u.ApplyExtras(s.screen.Extras)
@@ -90,23 +110,25 @@ func (s *session) plane(u *wire.Update) {
 		return 0
 	}
 	any, up, by := uint64(0), u.Scrolled>>6, u.Scrolled&63
-	for i := range s.planes { // the marks go up with their rows
-		s.planes[i] = (word(s.planes, i+up)>>by|word(s.planes, i+up+1)<<(64-by))&^word(u.Dirty, i) | word(u.Planes, i)
-		any |= s.planes[i]
+	planes := s.pane.Planes
+	for i := range planes { // the marks go up with their rows
+		planes[i] = (word(planes, i+up)>>by|word(planes, i+up+1)<<(64-by))&^word(u.Dirty, i) | word(u.Planes, i)
+		any |= planes[i]
 	}
 	if any == 0 {
 		s.screen.Extras = s.screen.Extras[:0]
 	}
 }
 
-// under is the link under the pointer and its URI, which is asked for once: none
+// linkAt is the link under the pointer and its URI, which is asked for once: none
 // where s holds it no more and while cells are being selected
-func (c *client) under(s *session) (link uint32, uri string) {
+func (c *client) linkAt(s *session) (link uint32, uri string) {
 	line, on := c.line(s, c.at[1])
-	if !s.linked || c.sel != nil && c.sel.drag || !on {
+	x := c.at[0] - s.pane.Place.X
+	if !s.linked || s.sel != nil && s.sel.drag || !on || x < 0 || x >= s.pane.Place.W {
 		return 0, ""
 	}
-	if link = s.screen.Link(view.Spot{Line: line, X: c.at[0]}); link == 0 {
+	if link = s.screen.Link(view.Spot{Line: line, X: x}); link == 0 {
 		return 0, ""
 	}
 	uri, asked := s.uris[link]
@@ -119,32 +141,30 @@ func (c *client) under(s *session) (link uint32, uri string) {
 	return link, uri
 }
 
-// showLink has f show the link under the pointer, its URI on the strip, but where
+// showLink has the frame show the link under the pointer, its URI on the strip, but where
 // that says what came of opening it
-func (c *client) showLink(s *session, f *view.Frame) {
-	link, uri := c.under(s)
-	if link != 0 && link != f.Link {
+func (c *client) showLink(s *session) {
+	link, uri := c.linkAt(s)
+	if link != 0 && link != s.pane.Link {
 		c.message = ""
 	}
-	if f.Link, f.Message = link, c.message; c.message == "" {
-		f.Message = uri
+	if s.pane.Link, c.frame.Message = link, c.message; c.message == "" {
+		c.frame.Message = uri
 	}
 }
 
 // resolved takes the URI of a link asked for
 func (c *client) resolved(s *session, f *wire.Fetched) {
 	if _, asked := s.uris[f.N]; asked {
-		if s.uris[f.N], c.owed = f.Data, true; s == c.clustered {
-			c.link(f.N, f.Data)
-		}
+		s.uris[f.N], c.owed, c.renames = f.Data, true, true
 	}
 }
 
 // opens reports whether ev, a press, opens a link: with the settings' modifier
 // held, over the one the last frame showed
 func (c *client) opens(s *session, ev terminal.Event) bool {
-	link, _ := c.under(s)
-	return link != 0 && link == c.frame.Link && c.holds(ev, c.cfg.Links.Modifier)
+	link, _ := c.linkAt(s)
+	return link != 0 && link == s.pane.Link && c.holds(ev, c.cfg.Links.Modifier)
 }
 
 // barred is why uri opens nowhere, "" where it may: it holds a control character,
@@ -227,32 +247,29 @@ func (c *client) learned(s *session, f *wire.Fetched) {
 	if !s.naming || int(f.N) != len(s.screen.Names) {
 		return // never asked for
 	}
-	s.naming, c.owed = false, true
+	s.naming, c.owed, c.renames = false, true, true
 	for d := f.Data; len(d) > 0 && len(d) > int(d[0]) && len(s.screen.Names) < core.ClusterMost; d = d[1+int(d[0]):] {
 		s.screen.Names = append(s.screen.Names, d[1:1+int(d[0])])
 	}
 }
 
-// rename has the terminal name its clusters and links as s's are, the session
-// shown: sessions number theirs alike, so what another named otherwise is named
-// again, and what s has not is named nothing
-func (c *client) rename(s *session) {
-	var names []string
-	var uris map[uint32]string
-	if s != nil {
-		names, uris = s.screen.Names, s.uris
-	}
-	if s != c.clustered {
-		for n, uri := range c.links {
-			if uris[n] != uri {
-				c.link(n, "")
+// rename has the terminal name the clusters and the links of the panes shown. Sessions number theirs
+// alike: those of one, alone in the frame or the first with any, are as they are, and each other's
+// have numbers of their own from the last down, its clusters by their runes. What the terminal has
+// otherwise is named again, and what no pane shown has is named nothing.
+func (c *client) rename() {
+	c.renames = false
+	of := c.clustered
+	if of == nil || !of.shown || len(c.panes) > 1 && len(of.screen.Names) == 0 && len(of.uris) == 0 {
+		of = c.focus
+		for _, s := range c.panes {
+			if len(of.screen.Names) == 0 && len(of.uris) == 0 {
+				of = s
 			}
 		}
-		for n, uri := range uris {
-			c.link(n, uri)
-		}
 	}
-	c.clustered = s
+	c.clustered, of.screen.Numbers, of.screen.Links = of, nil, nil
+	names := of.screen.Names
 	for k := range max(len(names), len(c.clusters)) {
 		want := ""
 		if k < len(names) {
@@ -267,6 +284,72 @@ func (c *client) rename(s *session) {
 		}
 	}
 	c.clusters = c.clusters[:len(names)]
+	was, links := c.others, make(map[uint32]string, len(of.uris))
+	for n, uri := range of.uris {
+		links[n] = uri
+	}
+	taken := make(map[rune]bool, len(was))
+	for runes, n := range was {
+		if taken[n] = int(n-core.ClusterFirst) >= len(names); !taken[n] {
+			delete(was, runes)
+		}
+	}
+	next, others := core.ClusterFirst+rune(core.ClusterMost), map[string]rune(nil)
+	for _, s := range c.panes {
+		if s == of {
+			continue
+		}
+		numbers := s.screen.Numbers
+		for _, runes := range s.screen.Names[len(numbers):] {
+			n, named := others[runes]
+			if n0, had := was[runes]; !named && had {
+				n = n0
+			} else if !named {
+				for next--; taken[next]; next-- {
+				}
+				if n = next; int(n-core.ClusterFirst) < len(names) {
+					n = utf8.RuneError // none is left
+				} else {
+					c.term.SetCluster(n, runes)
+				}
+			}
+			numbers = append(numbers, n)
+		}
+		if len(numbers) != len(s.screen.Numbers) {
+			s.screen.Numbers = numbers
+			s.pane.Damage(nil, 1)
+		}
+		for k, runes := range s.screen.Names {
+			if others == nil {
+				others = make(map[string]rune)
+			}
+			others[runes] = numbers[k]
+		}
+		if s.screen.Links == nil && len(s.uris) > 0 {
+			s.screen.Links = make(map[uint32]uint32, len(s.uris))
+		}
+		for n, uri := range s.uris {
+			if s.screen.Links[n] == 0 {
+				c.linkNext--
+				s.screen.Links[n] = c.linkNext
+			}
+			links[s.screen.Links[n]] = uri
+		}
+	}
+	for runes, n := range was {
+		if _, kept := others[runes]; !kept {
+			c.term.SetCluster(n, "")
+		}
+	}
+	c.others = others
+	for n, uri := range c.links {
+		if links[n] != uri {
+			c.link(n, "")
+		}
+	}
+	for n, uri := range links {
+		c.link(n, uri)
+	}
 }
 
 // link has the terminal name link n uri, "" for nothing, where it names it
@@ -302,8 +385,8 @@ func (c *client) resolve(s *session, extras []core.Extra) {
 // askURI asks for the URI of s's link n, once: it is "" until its answer
 func (c *client) askURI(s *session, n uint32) {
 	if s.uris == nil || len(s.uris) == maxURIs {
-		s.uris = make(map[uint32]string)
+		s.uris, s.screen.Links = make(map[uint32]string), nil
 	}
-	s.uris[n] = ""
+	s.uris[n], c.renames = "", true
 	c.put(&wire.Fetch{Session: s.id, Kind: wire.FetchLink, N: n})
 }

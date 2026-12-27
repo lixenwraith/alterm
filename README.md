@@ -1,10 +1,9 @@
 # alterm
 
 A terminal emulator in Go, fast above all and small in settings. A server owns
-the shells and their screens; a window, or the terminal alterm was started from,
-is a client of it, so a session outlives the window that showed it and is found
-again from another. Tabs, windows and sessions differ in how they look, not in
-what they do.
+the shells and their screens, in groups of tabs of panes; a window, or the terminal
+alterm was started from, is a client of it, so what a window showed outlives that and
+is found again, as it was left, from another.
 
 It is built on [lixenwraith/terminal](https://github.com/lixenwraith/terminal):
 the cell, the encoder that draws a client nested in another terminal, and the
@@ -12,9 +11,8 @@ window. The CPU draws; a GPU is used only where one is there already.
 
 ## Status
 
-v0.26.0 is a terminal emulator end to end, its shells behind the server and its
-client nested in a terminal or in the window. The server holds them in groups, tabs
-and panes, which `alterm ls` lists and the client is yet to draw:
+v0.30.0 is a terminal emulator end to end, its shells behind the server in groups, tabs
+and panes, and its client nested in a terminal or in the window:
 
 - `core`: the boundary an emulator core is driven through, flat enough for a
   core in another language: `core/altcore.h` is it in C
@@ -35,9 +33,9 @@ and panes, which `alterm ls` lists and the client is yet to draw:
   with its last session, and a newer one takes its place and its sessions
   ([doc/server.md](doc/server.md)).
 - `client`, `view`, `config`: a client that reaches or starts the server and
-  shows its sessions as tabs, nested or in the window, scrolled back through
-  history, searched, and selected by the pointer or by keys, its keys bound by one
-  settings file ([doc/client.md](doc/client.md)).
+  shows a group, its tabs on a strip and the panes of one side by side, nested or in the
+  window, each scrolled back through history, searched, and selected by the pointer or by
+  keys, its keys bound by one settings file ([doc/client.md](doc/client.md)).
 - `cmd/alterm`: the command and its three builds.
 - `bench`: the whole path measured, a program's bytes to a nested client's
   frames, a key to the screen and an idle session, beside tmux
@@ -132,33 +130,52 @@ A client draws in one of two places and is the same program in both:
 ## Using it
 
 ```
-alterm                 show the newest session, or a new one where none runs
-alterm attach <id>     show session id
-alterm new [command]   show a new session running command, the shell with none
-alterm ls              list the groups, their tabs and the sessions in those
-alterm kill <id>       end session id
-alterm replace         put this alterm in the running server's place, its sessions kept
+alterm                               show the group shown last, or a new one, main, where there is none
+alterm attach <group | id>           show a group, by its name, or session id
+alterm new [-group name] [command]   show a new tab running command, the shell with none, in the group shown
+                                     last, or in the one named, made where there is none
+alterm ls                            list the groups, their tabs and the sessions in those
+alterm kill <group | id>             end every session of a group, by its name, or session id
+alterm replace                       put this alterm in the running server's place, its sessions kept
 ```
 
-Each session shown is a tab on the strip, at the foot: its number and the title
-its program set, the one shown lit, `!` where a bell rang in another, and `+` where
-its program, and not you, made the last copy to the clipboard or the primary
-selection. The settings' [`[strip]`](#the-strip) has it at the top, and other texts and colors
-stand there.
-The window, or the terminal alterm is nested in, takes the shown one's
-title and its cursor's shape and rings with its bell, five times a second at most;
-a terminal has its own title and shape back as the client ends. A visual bell,
-terminfo's `flash`, reverses the screen of the session shown. A client ends as
-its last tab goes, as its window or its terminal is closed or as its X server goes away;
-the sessions it left go on, and `alterm` shows them again from any terminal. A palette,
-a foreground and a background a program sets (OSC 4, 10 and 11) color its own
-session alone. The commands, after the prefix, `ctrl_b`:
+A session is a program and its screen, and has a pane. Panes lie side by side and one above
+another in a tab, and tabs in a group, which has a name. A number is a session's, and anything else
+the name of a group. The server holds all of it, so whoever closes a window or a terminal finds it
+as it was, from any other.
 
-- `c` a new session, `n` the next and `p` the one before; and `tab_1` to `tab_10` the tab at that
-  place on the strip, by the keys the settings give them, for they have none else
-- `d` detach: the session shown goes on, its tab goes
-- `&` kill: the session shown ends
-- `s` the server's sessions, to show one: over them, with no prefix, `up` and
+A client shows one group: its tabs on the strip, at the foot, and the panes of one of them, a line
+between each two, green at the pane with the focus, whose program reads what is typed. A tab is on the
+strip by its place and the title that program set, the one shown lit, and behind them these marks:
+
+- `!` a bell rang there, and `#` its output changed, since it was shown
+- `-` the group showed it before this one
+- `Z` one pane of several is shown alone: it fills the tab
+- `+` its program, and not you, made the last copy to the clipboard or the primary selection
+
+The settings' [`[strip]`](#the-strip) has it at the top, and other texts and colors
+stand there.
+The window, or the terminal alterm is nested in, takes the title of the pane with the focus
+and its cursor's shape, and rings with the bell of any that is shown, five times a second at most;
+a terminal has its own title and shape back as the client ends. A visual bell,
+terminfo's `flash`, reverses the screen of its own pane. A client ends as it is told to, as the
+last group ends, as its window or its terminal is closed or as its X server goes away. A palette,
+a foreground and a background a program sets (OSC 4, 10 and 11) color its own
+session alone.
+
+Clients that show one group show the same tab of it, the same pane with the focus and the same one
+filling its tab, and either types there. A client's own are the group it shows, a view scrolled back,
+the mode that selects, what is selected and a zoom. The panes have the size of the client that typed
+last in the tab, or showed it: one that starts takes it.
+
+The commands, after the prefix, `ctrl_b`:
+
+- `c` a new tab, `n` the next and `p` the one before; `tab_1` to `tab_10` the tab at that
+  place on the strip, and `tab_last` the one the group showed before
+- `d` detach: the client ends, and all it showed goes on
+- `&` kill: the session of the pane with the focus ends, and its pane goes; the last takes the tab with
+  it, and the last tab the group
+- `s` the groups, their tabs and their panes, to show one: over them, with no prefix, `up` and
   `down` choose, `enter` shows the one chosen, and `escape` or `s` leaves
 - `page_up` and `page_down` scroll history a page back and forth, `up` and
   `down` a line, `home` to the oldest line held, `end` back to the live screen
@@ -169,11 +186,14 @@ session alone. The commands, after the prefix, `ctrl_b`:
   back and forth ([below](#a-selection-by-keys-and-a-search))
 - `=` and `-` the window's text a size larger and smaller, `0` the size it opened
   at, and `f` full screen and back
-- `reload` the settings read again ([below](#settings-read-again)), by the key they give it: it
-  has none else
+- `reload` the settings read again ([below](#settings-read-again))
+- those of [tabs, panes and groups](#tabs-panes-and-groups)
 - a program of your own, over what is shown or with no terminal, by the key the settings give it
   ([below](#programs-that-keys-run))
 - the prefix again sends it to the program; any other key drops it
+
+`tab_1` to `tab_10`, `tab_last`, `reload` and those of tabs, panes and groups have the keys that the
+settings give them, and none else.
 
 The server goes on as the alterm it was started as, whatever is installed since, until
 its last session ends. `alterm replace` puts the alterm it is given to in its place: a
@@ -190,7 +210,7 @@ place as lines arrive and as the window or its text changes size, the keys that
 scroll need no prefix, and any key the program reads takes the view back to the
 live screen on its way to it.
 
-With `row = "tabs"` in `[strip]` the strip has its row only while there are two tabs or more.
+With `row = "tabs"` in `[strip]` the strip has its row only while the group has two tabs or more.
 Over one the screen has every row, and the strip comes over the last, or at the top the first,
 for as long as it has something to say: the prefix pressed, a message, a text typed, where a
 view scrolled back or the mode's cursor stands, a link's URI. A program is told its new size as
@@ -198,8 +218,7 @@ a second tab comes and as it goes, and of nothing that the strip says.
 
 In the window, and nested with `nested_chords = true`, these chords need no prefix:
 
-- `ctrl_shift_t` a new session, `ctrl_tab` the next, `ctrl_shift_tab` the one
-  before, `ctrl_shift_w` detach
+- `ctrl_shift_t` a new tab, `ctrl_tab` the next and `ctrl_shift_tab` the one before
 - `ctrl_shift_c` copies the selection, `ctrl_shift_v` pastes the clipboard and
   `shift_insert` the primary selection
 - `shift_page_up`, `shift_page_down`, `ctrl_shift_up`, `ctrl_shift_down`,
@@ -217,7 +236,8 @@ smaller stretched, its edges gray. On a scaled Windows display the steps are its
 pixels and go on by 24, to 144 at 150 %: a line that opens there at 36 steps to 48 or 24.
 A zoom lasts as long as its window.
 
-In the window, where the program shown does not take the pointer, or with Shift
+In the window the pointer is that of the pane with the focus: over another it does nothing yet.
+Where the program there does not take it, or with Shift
 held where it does (`pointer_modifier`): the wheel scrolls history, or with Ctrl
 held (`zoom_modifier`) steps the text's size; a drag selects by the cell, a double
 press by the word and a triple by the line, scrolling on held at the top or below
@@ -233,10 +253,70 @@ argument, through no shell. One that holds a control character opens nowhere, no
 Windows one that holds a space or a quote, where each program splits its command line its
 own way. The strip says why one does not open.
 
+### Tabs, panes and groups
+
+- `split_right` and `split_down` a new session in a pane at the right of the one with the focus, or below
+  it, with half its room, started where its program is
+- `focus_left`, `focus_right`, `focus_up` and `focus_down` the pane on that side: of several the one that
+  had the focus last, and past the tab's edge round to the other
+- `border_left`, `border_right`, `border_up` and `border_down` the pane's border a step that way
+  ([`[panes]`](#settings)): its right one or its lower, or of the last in a row or a column its left one
+  or its upper
+- `fill` the pane alone, over all of its tab, and back
+- `rotate` each pane in the place of the one before
+- `send_1` to `send_10` the pane sent to the tab at that place, below the one with the focus there, and
+  this tab shown still; `send_next` and `send_prev` to the tab after or before, which is shown then; and
+  `send_new` to a tab of its own
+- `tab_name` a name for the tab, or with none typed its program's again; `move_next` and `move_prev`
+  the tab a place on or back along the strip; `tab_close` every session of the tab ended
+- `group_new` a new group, by the name typed, or the one there is of that name; `group_name` another name
+  for it; `group_next`, `group_prev` and `group_last` the group after it, before it, and the one shown
+  before it; `group_end` every session of the group ended
+
+A text is typed on the strip: `enter` takes it, `escape` leaves it and `backspace` erases. `tab_close` and
+`group_end` ask there first, and are done where that is `y`. A key typed behind any of these waits until
+the server has done it, and so reaches the pane that has the focus by then. With the last tab of
+a group gone the client shows the group it showed before, or else the one that comes to its place, and
+with the last group gone it ends.
+
+tmux's keys, or near them, each command with no prefix where that has one so:
+
+```toml
+nested_chords = true
+
+[bindings]
+split_right = "\\"
+split_down = "-"
+fill = "z"
+kill = "x"
+tab_last = "l"
+tab_name = ","
+group_name = "$"
+group_new = "C"
+group_end = "X"
+group_last = "S"
+
+[chords]
+prev = "alt_left"
+next = "alt_right"
+group_prev = "alt_up"
+group_next = "alt_down"
+focus_left = "alt_h"        # and alt_j, alt_k and alt_l
+rotate = "alt_r"
+border_left = "ctrl_alt_h"  # and ctrl_alt_j, ctrl_alt_k and ctrl_alt_l
+tab_1 = "alt_1"             # to tab_10 = "alt_0"
+send_1 = "alt_!"            # to send_10 = "alt_)"
+send_prev = "alt_shift_left"
+send_next = "alt_shift_right"
+```
+
+In a terminal that sends its keys as bytes `ctrl_alt_h` comes as `alt_backspace` and `ctrl_alt_j` as
+`alt_enter` ([below](#chords-in-a-terminal)).
+
 ### A selection by keys, and a search
 
 `[` or `space` after the prefix, or `ctrl_shift_space` in the window, enters a mode over
-the session shown, live or scrolled back. The view holds its lines while the program
+the pane with the focus, live or scrolled back. The view holds its lines while the program
 writes on, the terminal's cursor is the mode's, and these keys need no prefix:
 
 - `h`, `j`, `k` and `l`, or the arrows, go a cell or a row each way
@@ -266,8 +346,9 @@ there are, 0 for one history let go of since, and the column. In the mode:
   the newest.
 - The prefix leads the commands as ever, and comes first: pressed twice it is the mode's
   own key, `ctrl_b` a page back, and not sent to the program. The commands that scroll and
-  `copy` do as the mode's keys do, and `[` leaves it. So do another session shown, a new
-  one, and a paste, which is the program's.
+  `copy` do as the mode's keys do, and `[` leaves it. So does a paste, which is the program's.
+- It stays with its pane, as a view scrolled back does and what is selected, while the focus is
+  another's or its tab is hidden.
 - The pointer, where alterm has it: a press moves the cursor, a drag, a double and a
   triple press select as ever, the motions growing that on, and the wheel scrolls.
   Nested with the pointer the terminal's, that stays so.
@@ -331,7 +412,28 @@ prefix = "ctrl_b"    # the key that leads a command; empty, the bindings alone
 new = "c"
 next = "n"
 prev = "p"
+tab_last = ""        # the tab its group showed before
 tab_1 = ""           # the first tab on the strip, and so tab_2 to tab_10; past the last, nothing
+tab_name = ""
+tab_close = ""
+move_next = ""
+move_prev = ""
+split_right = ""
+split_down = ""
+focus_left = ""      # and so focus_right, focus_up and focus_down
+border_left = ""     # and so border_right, border_up and border_down
+fill = ""
+rotate = ""
+send_1 = ""          # to the first tab on the strip, and so send_2 to send_10
+send_next = ""
+send_prev = ""
+send_new = ""
+group_new = ""
+group_name = ""
+group_end = ""
+group_next = ""
+group_prev = ""
+group_last = ""
 detach = "d"
 kill = "&"
 list = "s"
@@ -346,9 +448,9 @@ live = "end"
 select = ["[", "space"]
 search_back = "?"
 search_forth = "/"
-search_take = "enter" # over the text typed alone, with no prefix, as these two:
-search_leave = "escape"
-search_erase = "backspace"
+text_take = "enter"  # over a text typed on the strip alone, with no prefix, as these two:
+text_leave = "escape"
+text_erase = "backspace"
 copy = "y"
 paste = "]"
 paste_primary = "}"
@@ -363,8 +465,7 @@ reload = ""          # reads this file again
 new = "ctrl_shift_t"
 next = "ctrl_tab"
 prev = "ctrl_shift_tab"
-tab_1 = ""           # to tab_10
-detach = "ctrl_shift_w"
+tab_last = ""        # as those from here down to detach are in [bindings], each with none
 kill = ""
 list = ""
 list_choose = ""
@@ -378,9 +479,9 @@ live = "shift_end"
 select = "ctrl_shift_space"
 search_back = "ctrl_shift_f"
 search_forth = ""
-search_take = ""
-search_leave = ""
-search_erase = ""
+text_take = ""
+text_leave = ""
+text_erase = ""
 copy = "ctrl_shift_c"
 paste = "ctrl_shift_v"
 paste_primary = "shift_insert"
@@ -435,8 +536,13 @@ tab = { text = " {number}{ title}{marks} " } # a tab's piece
 shown = {}           # the shown one's: with no text tab's; with no style the window's or the
                      # terminal's own colors, bold
 bell = { style = "" } # over a tab's, where a bell rang
-unseen = { style = "" } # over a tab's with output unseen, once the server tells of that
+unseen = { style = "" } # over a tab's with output unseen, under the bell's
 right = []           # the pieces at its right
+
+[panes]              # the panes of a tab
+line = { style = "" } # the lines between them; empty, the window's or the terminal's own colors
+focused = { style = "#00cd00" } # over that, where one is at the pane with the focus
+step = 5             # the cells a border moves by, from 1 to 100
 
 [links]              # a program's links, opened by a click
 modifier = "ctrl"    # the key held with the click: ctrl, alt or shift
@@ -458,19 +564,23 @@ display's scale.
 
 `[bindings]`, `[chords]` and `[select]` hold every key alterm acts on but the prefix. A
 command takes one key or a list of them, `new = ["c", "ctrl_c"]`, in place of those it
-has by default. A key is one command's in each place it is pressed, and refused where two
-name it for the same:
+has by default. A key is one command's in each place it is pressed, and refused where the file has
+two for the same:
 
 - after the prefix, or alone where none is set: `[bindings]`
 - alone, in the window and nested: `[chords]` where they count, and `[bindings]` where no
   prefix is set
-- over the list of sessions: `line_up`, `line_down`, `list`, `list_choose` and `list_leave`
+- over the list: `line_up`, `line_down`, `list`, `list_choose` and `list_leave`
   of either
-- over a search's text: `search_take`, `search_leave` and `search_erase` of either
+- over a text typed: `text_take`, `text_leave` and `text_erase` of either
 - in the mode that selects by keys: `[select]`
 
 So `n` is `next` after the prefix and `search_next` in the mode, and `enter` chooses from
-the list, takes a search's text and copies; `next = "c"` beside `new = "c"` is refused. A
+the list, takes a text and copies; `next = "c"` beside `new = "c"` is refused.
+
+The file wins over a default: a key it gives, to a command, to a program or as the prefix, is taken
+from any command that has it by default alone, and nothing is said. So `split_down = "-"` leaves
+`zoom_out` none behind the prefix, and `next = "c"` alone leaves `new` none. A
 key that counts in two places at once goes to the first of these: the prefix, the mode's
 own, `[bindings]` where no prefix is set, `[chords]`.
 
@@ -527,7 +637,7 @@ for each modifier held: `alt_n`, `ctrl_shift_c`, `super_1`. It matches so:
 A key pressed alone, a chord or any binding with no prefix, must not be a
 character a program would read as text, and is the client's alone: `shift_page_up`
 scrolls and leaves `page_up` to the program. Over the list and in the mode that selects
-by keys any key may be bound, and over a search's text none that types.
+by keys any key may be bound, and over a text typed none that types.
 
 ### Chords in a terminal
 
@@ -576,11 +686,10 @@ shot = "alt_s"
   them, as they do a command. A name that is a command's is refused.
 - `run` is the program and its arguments, as a list. It has no shell but one it names, and starts
   in the directory alterm was started in.
-- `place = "tab"`, which it is where nothing is said, shows it in a tab of its own. As the program
-  ends the tab goes, and the one its key was pressed over comes back. The program goes with its
-  tab as well: by `kill`, by `detach`, which leaves any other session running, and as alterm ends.
-  Only an alterm killed outright, or by a crash, leaves it, a session like any other.
-- It has one tab at most: its key shows that where it is there, and does nothing over it.
+- `place = "tab"`, which it is where nothing is said, shows it in a tab of the group shown, named as
+  the program is in the settings. By that name its key finds the tab where the group has it, from any
+  client, and does nothing over it. As the program ends the tab goes, and the one shown before comes back;
+  as alterm ends both stay, as every tab does.
 - `place = "background"` runs it with no terminal, as a link's opener is run, and what it prints
   goes nowhere. Each press runs it once more, though the last run goes on, and none ends with
   alterm.
@@ -618,10 +727,10 @@ shown `shown`'s. A piece is a table with one of `text`, `run` and `time`, and th
 have `text`:
 
 - `text`, which may hold names in braces: `{host}`, the machine's name up to its first dot,
-  `{prefix}`, the key that leads a command, and `{group}`, the tabs' group, which there is none
-  of yet. In `tab` and `shown` they are `{number}`, `{title}`, the title its program set, 24
-  cells of it at most, `{name}`, its program's name, for which the title stands until the
-  server tells it, and `{marks}`, the `!` and `+` above.
+  `{prefix}`, the key that leads a command, and `{group}`, the name of the group shown. In `tab` and
+  `shown` they are `{number}`, the tab's place, by which `tab_1` shows it, `{title}`, the title set by the
+  program of its pane with the focus, `{name}`, the name the tab was given or else that program's, each 24
+  cells of it at most, and `{marks}`, the `!`, `#`, `-`, `Z` and `+` above.
 - `run`, a program and its arguments, and with it `every`, the seconds from one time it is run
   to the next, from 1 to 86400: the piece is the first line it prints, as a terminal shows it, in
   the colors and styles SGR gives it there ([below](#commands-on-the-strip)).
@@ -647,7 +756,7 @@ before. A brace that is text is typed twice.
 align = "center"
 style = "on #262626"
 left = [
-  { text = " {host} ", style = "bold #87d787" },
+  { text = " {group} ", style = "bold #87d787" },
   { text = " PREFIX ", style = "#000000 on #87d787", when = "prefix" },
 ]
 tab = { text = " {number}{:name}{ marks} ", style = "#87d7d7" }
@@ -710,8 +819,8 @@ vectors.
 - `wire`: the protocol's messages and their bytes
 - `pty`: a program on a pseudo-terminal
 - `server`: the sessions and the socket
-- `client`: a connection and its copy of each screen
-- `view`: a session's screen and the strip of tabs, laid out in cells
+- `client`: a connection, the tree of groups, tabs and panes, and its copy of each screen shown
+- `view`: the screens of a tab's panes and the strip of tabs, laid out in cells
 - `config`: the settings and the paths
 - `cmd/alterm`: the command
 - `bench`: the whole path's measurements

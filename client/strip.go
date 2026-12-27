@@ -1,18 +1,21 @@
 package client
 
 import (
+	"cmp"
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/lixenwraith/alterm/config"
 	"github.com/lixenwraith/alterm/view"
+	"github.com/lixenwraith/alterm/wire"
 	"github.com/lixenwraith/terminal"
 )
 
-// titleCells is the most cells of a title that a tab shows
+// titleCells is the most cells of a title, or a name, that a tab shows
 const titleCells = 24
 
 // strip is what stands on the strip, as the settings have it
@@ -21,7 +24,9 @@ type strip struct {
 	leading    bool          // whether the prefix led as the frame was given what those show
 	marked     bool          // a piece shows while it does, for which the strip's end shows it else
 	tab, shown part          // a tab's piece, and the shown one's
-	belled     terminal.Cell // a tab's style where its bell rang
+	values     config.Values // what the names of the sides' texts stand for
+	belled     terminal.Cell // a tab's style where its bell rang,
+	unseen     terminal.Cell // and where it has output unseen
 
 	// Its commands and clocks: whether it has a row for them, when one is due next, what the
 	// commands' runs come to, and what runs those
@@ -45,18 +50,6 @@ type part struct {
 	said     bool
 }
 
-// tells is what a tab tells of its session beside its title, whose texts are put together again
-// as this changes or that is set
-type tells uint8
-
-const (
-	tellsMade tells = 1 << iota // its texts are those
-	tellsShown
-	tellsBlank
-	tellsBell
-	tellsCopied
-)
-
 // newStrip is a strip of no settings yet
 func newStrip() strip {
 	st := strip{due: time.NewTimer(time.Hour), prints: make(chan printed, 16), execute: execute}
@@ -77,18 +70,19 @@ func (st *strip) set(cfg *config.Config, v *view.View) {
 	}
 	v.Bar, v.Lit, v.Center, v.Top = &own, &lit, set.Center, set.Top
 	st.tab, st.shown = part{Piece: &set.Tab, style: view.Over(set.Tab.Style, own)}, part{Piece: &set.Shown, style: lit}
-	if st.belled = view.Over(set.Bell, st.tab.style); len(set.Shown.Text) == 0 {
+	st.unseen = view.Over(set.Unseen, st.tab.style)
+	if st.belled = view.Over(set.Bell, st.unseen); len(set.Shown.Text) == 0 {
 		set.Shown.Text = set.Tab.Text
 	}
 	host, _ := os.Hostname()
 	host, _, _ = strings.Cut(host, ".")
-	values := config.Values{config.NameHost: host, config.NamePrefix: cfg.Prefix.String()}
+	st.values = config.Values{config.NameHost: host, config.NamePrefix: cfg.Prefix.String(), config.NameGroup: st.values[config.NameGroup]}
 	st.sides, st.marked = [2][]part{}, false
 	for i, side := range [...][]config.Piece{set.Left, set.Right} {
 		for j := range side {
 			p := part{Piece: &side[j], style: view.Over(side[j].Style, own), key: fmt.Sprintf("strip.%s[%d]", [...]string{"left", "right"}[i], j)}
 			if !p.isTimed() {
-				p.shows = []view.Piece{{Text: p.Text.Fill(&values), Style: p.style}}
+				p.shows = []view.Piece{{Text: p.Text.Fill(&st.values), Style: p.style}}
 			}
 			st.sides[i], st.marked = append(st.sides[i], p), st.marked || p.Waits
 		}
@@ -110,49 +104,82 @@ func (c *client) lay() {
 	}
 }
 
-// tabs is the sessions' tabs as a frame has them, the last one's where none tells anything else
-func (c *client) tabs() []view.Tab {
-	tabs, same := c.frame.Tabs, len(c.frame.Tabs) == len(c.sessions)
-	for i, s := range c.sessions {
-		p, now := &c.strip.tab, tellsMade
-		if i == c.current {
-			p, now = &c.strip.shown, now|tellsShown
-		}
-		if p.Waits && !c.leading {
-			now |= tellsBlank
-		}
-		if s.bell {
-			now |= tellsBell
-		}
-		if s.id == c.setBy[0] || s.id == c.setBy[1] {
-			now |= tellsCopied
-		}
-		if now != s.tells {
-			s.tells, s.tab, same = now, c.strip.told(s, p, now), false
+// grouped has the texts at the sides be of a group of this name
+func (st *strip) grouped(name string) {
+	st.values[config.NameGroup] = name
+	for i := range st.sides {
+		for j := range st.sides[i] {
+			if p := &st.sides[i][j]; !p.isTimed() {
+				p.shows = []view.Piece{{Text: p.Text.Fill(&st.values), Style: p.style}}
+			}
 		}
 	}
-	if same {
-		return tabs
-	}
-	tabs = make([]view.Tab, 0, len(c.sessions))
-	for _, s := range c.sessions {
-		tabs = append(tabs, s.tab)
-	}
-	return tabs
 }
 
-// told is s's tab by the piece p, as it tells t
-func (st *strip) told(s *session, p *part, t tells) view.Tab {
-	style, marks := p.style, ""
-	if t&tellsBell != 0 {
-		style, marks = st.belled, "!"
+// retab has the frame have the tabs of the group shown as they are by now, and its sides that one's
+// name, and reports whether any of that is another
+func (c *client) retab() bool {
+	g := c.groupOf(c.group)
+	if !c.untold || g == nil {
+		return false
 	}
-	if t&tellsCopied != 0 {
-		marks += "+"
+	c.untold = false
+	named := g.Name != c.strip.values[config.NameGroup]
+	if named {
+		c.strip.grouped(g.Name)
+		c.lay()
 	}
-	values := config.Values{config.NameNumber: strconv.FormatUint(uint64(s.id), 10), config.NameMarks: marks}
+	tabs, f, was := make([]view.Tab, 0, len(g.Tabs)), &c.frame, c.frame.Current
+	for i, id := range g.Tabs {
+		tabs = append(tabs, c.tells(g, c.tabOf(id), i+1))
+	}
+	if f.Current = slices.Index(g.Tabs, g.Shown); slices.Equal(tabs, f.Tabs) {
+		return named || f.Current != was
+	}
+	f.Tabs = tabs
+	return true
+}
+
+// tells is the tab t of g, the one at a place, as the settings have it: its name, or its program's,
+// the title of that and its marks. What its panes shown here did is seen.
+func (c *client) tells(g *wire.Group, t *wire.Tab, at int) view.Tab {
+	p, name, title, style, marks := &c.strip.tab, t.Name, "", c.strip.tab.style, ""
+	rang, wrote, copied := false, false, false
+	for _, part := range t.Parts {
+		if part.Of > 0 {
+			continue
+		}
+		of, s := c.paneOf(part.ID), c.find(part.ID)
+		if s == nil || !s.shown {
+			rang, wrote = rang || of.Rang, wrote || of.Wrote
+		}
+		copied = copied || c.setBy[0] == part.ID || c.setBy[1] == part.ID
+		if part.ID == t.Focus {
+			if name = cmp.Or(name, of.Program); s != nil && s.titled {
+				title = s.title
+			} else {
+				title = of.Title
+			}
+		}
+	}
+	for _, m := range [...]struct {
+		is   bool
+		mark string
+	}{{rang, "!"}, {wrote, "#"}, {t.ID == g.Before, "-"}, {t.Fill || t.ID == g.Shown && c.alone, "Z"}, {copied, "+"}} {
+		if m.is {
+			marks += m.mark
+		}
+	}
+	switch {
+	case t.ID == g.Shown:
+		p, style = &c.strip.shown, c.strip.shown.style
+	case rang:
+		style = c.strip.belled
+	case wrote:
+		style = c.strip.unseen
+	}
+	values := config.Values{config.NameNumber: strconv.Itoa(at), config.NameMarks: marks}
 	short := p.Text.Fill(&values)
-	values[config.NameTitle] = view.Cut(s.title, titleCells)
-	values[config.NameProgram] = values[config.NameTitle] // until the server tells of that
-	return view.Tab{Piece: view.Piece{Text: p.Text.Fill(&values), Style: style, Blank: t&tellsBlank != 0}, Short: short}
+	values[config.NameTitle], values[config.NameProgram] = view.Cut(title, titleCells), view.Cut(name, titleCells)
+	return view.Tab{Piece: view.Piece{Text: p.Text.Fill(&values), Style: style, Blank: p.Waits && !c.leading}, Short: short}
 }

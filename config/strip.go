@@ -215,15 +215,18 @@ type (
 	}
 )
 
+// styleOf is the style p spells, refused by its key where it is none
+func styleOf(refuse func(key, format string, v ...any), key string, p styled) Style {
+	s, ok := parseStyle(p.Style)
+	if !ok {
+		refuse(key+".style", "%q is no style as \"bold #rrggbb on #rrggbb\" is, or a part of that", p.Style)
+	}
+	return s
+}
+
 // read is the Strip t spells, each value it cannot be refused by its key
 func (t *strip) read(refuse func(key, format string, v ...any), pick func(key, value string, names []string) int, within func(key string, v, least, most int)) Strip {
-	style := func(key, spelled string) Style {
-		s, ok := parseStyle(spelled)
-		if !ok {
-			refuse(key+".style", "%q is no style as \"bold #rrggbb on #rrggbb\" is, or a part of that", spelled)
-		}
-		return s
-	}
+	style := func(key, spelled string) Style { return styleOf(refuse, key, styled{spelled}) }
 	text := func(key, spelled string, first, last Name) Text {
 		t, err := parseText(spelled, first, last)
 		if err != nil {

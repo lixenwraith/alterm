@@ -30,7 +30,7 @@ func stripOf(f *fake) (text string, cursor int) {
 // takes. The keys bound to erase, leave and take it do that, and no other key does anything.
 func TestASearchsTextIsTypedOnTheStrip(t *testing.T) {
 	cfg := config.Default()
-	cfg.Chords[config.CommandSearchErase] = []config.Chord{{Key: terminal.KeyRune, Rune: 'h', Mods: terminal.ModCtrl}}
+	cfg.Chords[config.CommandTextErase] = []config.Chord{{Key: terminal.KeyRune, Rune: 'h', Mods: terminal.ModCtrl}}
 	c, d := windowed(cfg, 0)
 	typed := func(what, want string) {
 		t.Helper()
@@ -38,8 +38,8 @@ func TestASearchsTextIsTypedOnTheStrip(t *testing.T) {
 			t.Errorf("%s: the server is sent %v", what, ms)
 		}
 		text, cursor := stripOf(d.fake)
-		if want = " " + want; !strings.HasPrefix(text, want+"  ") || cursor != len([]rune(want)) || !strings.HasSuffix(want, ": "+c.mode.text.text) {
-			t.Errorf("%s: the strip shows %q, the cursor at %d, of the text %q; want %q before it", what, text, cursor, c.mode.text.text, want)
+		if want = " " + want; !strings.HasPrefix(text, want+"  ") || cursor != len([]rune(want)) || !strings.HasSuffix(want, ": "+c.typing.text) {
+			t.Errorf("%s: the strip shows %q, the cursor at %d, of the text %q; want %q before it", what, text, cursor, c.typing.text, want)
 		}
 	}
 	pressed(t, c, "ctrl_b ?")
@@ -64,20 +64,20 @@ func TestASearchsTextIsTypedOnTheStrip(t *testing.T) {
 	for len(d.events) > 0 {
 		c.event(<-d.events)
 	}
-	if served(c); len(c.mode.text.text) != wire.MaxText {
-		t.Errorf("a paste of 1200 bytes makes a text of %d, want %d", len(c.mode.text.text), wire.MaxText)
+	if served(c); len(c.typing.text) != wire.MaxText {
+		t.Errorf("a paste of 1200 bytes makes a text of %d, want %d", len(c.typing.text), wire.MaxText)
 	}
-	if pressed(t, c, "z é"); len(c.mode.text.text) != wire.MaxText {
-		t.Errorf("a key types past that, to %d", len(c.mode.text.text))
+	if pressed(t, c, "z é"); len(c.typing.text) != wire.MaxText {
+		t.Errorf("a key types past that, to %d", len(c.typing.text))
 	}
-	if text, cursor := stripOf(d.fake); !strings.HasPrefix(text, " search forth: ") || !strings.HasSuffix(text[:cursor], c.mode.text.text[wire.MaxText-9:]) || text[cursor] != ' ' {
+	if text, cursor := stripOf(d.fake); !strings.HasPrefix(text, " search forth: ") || !strings.HasSuffix(text[:cursor], c.typing.text[wire.MaxText-9:]) || text[cursor] != ' ' {
 		t.Errorf("of a long text the strip shows %q, the cursor at %d; want its end before that", text, cursor)
 	}
-	if pressed(t, c, "escape"); c.mode != nil {
+	if pressed(t, c, "escape"); c.focus.mode != nil {
 		t.Error("a search that entered the mode, its text left, leaves the mode on")
 	}
 	pressed(t, c, "ctrl_b [ ? x")
-	if pressed(t, c, "escape"); c.mode == nil || c.mode.text != nil {
+	if pressed(t, c, "escape"); c.focus.mode == nil || c.typing != nil {
 		t.Error("a text left that was typed in the mode leaves that too, or is typed still")
 	}
 }
@@ -107,7 +107,7 @@ func TestASearchAsksFromWhereItIsBegun(t *testing.T) {
 		}
 	}
 	ends := &wire.Search{}
-	c.shown().screen.State.CursorY, c.shown().screen.State.CursorX = 20, 7
+	c.focus.screen.State.CursorY, c.focus.screen.State.CursorX = 20, 7
 	asked("ctrl_b ? enter")
 	if text, _ := stripOf(c.term.(*desk).fake); !strings.HasPrefix(text, " "+noSearch) {
 		t.Errorf("with no text yet the strip says %q", text)
@@ -201,7 +201,7 @@ func TestASearchShowsWhatAPlainScanFinds(t *testing.T) {
 			cols, high := 3+r.IntN(20), 1+r.IntN(9)+int(cfg.Strip.Row)
 			k := lettered(r, cols, high)
 			d := drive(t, cfg, k, r.IntN(int(k.State().History)+1))
-			c, s := d.client, d.client.shown()
+			c, s := d.client, d.client.focus
 			var want view.Selection
 			var is bool
 			var from view.Spot
@@ -219,12 +219,12 @@ func TestASearchShowsWhatAPlainScanFinds(t *testing.T) {
 			words := glyphs(d.whole(s.screen.State))
 			text, typed := "", false
 			for step := range 10 {
-				first, rows, sel, back := c.first(s), int64(c.height(s)), c.sel, r.IntN(2) == 0
+				first, rows, sel, back := c.first(s), int64(c.height(s)), c.focus.sel, r.IntN(2) == 0
 				starts := view.Spot{Line: first, X: -1}
 				if back {
 					starts = view.Spot{Line: first + rows - 1, X: int(s.screen.State.Cols)}
 				}
-				if c.mode != nil {
+				if c.focus.mode != nil {
 					starts = c.cursor(s)
 				}
 				if rows = min(rows, int64(d.term.h-1)); c.over(s) { // in the mode the last is the strip's, or the first
@@ -238,7 +238,7 @@ func TestASearchShowsWhatAPlainScanFinds(t *testing.T) {
 						d.draw(c.event(terminal.Event{Type: terminal.EventResize, Width: d.term.w, Height: d.term.h}))
 					}
 				}
-				if text != "" && c.mode != nil && r.IntN(4) > 0 {
+				if text != "" && c.focus.mode != nil && r.IntN(4) > 0 {
 					key := "n"
 					if back != typed {
 						key = "N"
@@ -250,7 +250,7 @@ func TestASearchShowsWhatAPlainScanFinds(t *testing.T) {
 					if back {
 						keys[1] = "?"
 					}
-					if c.mode != nil {
+					if c.focus.mode != nil {
 						keys = keys[1:]
 					} else if r.IntN(3) == 0 { // having begun to type one the other way
 						keys = append([]string{"ctrl_b", map[bool]string{true: "/", false: "?"}[back]}, keys...)
@@ -269,20 +269,20 @@ func TestASearchShowsWhatAPlainScanFinds(t *testing.T) {
 				oldest, _ := s.screen.Lines()
 				name := fmt.Sprintf("seed %d, step %d: %q from %+v, back %v, on a new width %v", seed, step, text, starts, back, sized)
 				switch {
-				case c.mode.out != 0 || !sized && from != starts:
-					t.Fatalf("%s: asked for from %+v, answered %v", name, from, c.mode.out == 0)
+				case c.focus.mode.out != 0 || !sized && from != starts:
+					t.Fatalf("%s: asked for from %+v, answered %v", name, from, c.focus.mode.out == 0)
 				case at>>32 != k.State().Lines>>32: // answered before that came
-					if c.sel != nil {
-						t.Fatalf("%s: %+v stays selected", name, c.sel)
+					if c.focus.sel != nil {
+						t.Fatalf("%s: %+v stays selected", name, c.focus.sel)
 					}
 				case is && want.Start.Line < oldest: // history let go of it, as it was shown or before
-					if c.sel != nil && c.sel != sel && c.sel.cells != want {
-						t.Fatalf("%s: selected %+v, want %+v or nothing", name, c.sel, want)
+					if c.focus.sel != nil && c.focus.sel != sel && c.focus.sel.cells != want {
+						t.Fatalf("%s: selected %+v, want %+v or nothing", name, c.focus.sel, want)
 					}
 				case is:
 					found++
-					if c.sel == nil || !c.sel.found || c.sel.cells != want || c.cursor(s) != want.Start || c.message != "" {
-						t.Fatalf("%s: selected %+v, the cursor on %+v, the strip says %q; want %+v", name, c.sel, c.cursor(s), c.message, want)
+					if c.focus.sel == nil || !c.focus.sel.found || c.focus.sel.cells != want || c.cursor(s) != want.Start || c.message != "" {
+						t.Fatalf("%s: selected %+v, the cursor on %+v, the strip says %q; want %+v", name, c.focus.sel, c.cursor(s), c.message, want)
 					}
 					if at := c.first(s); !sized && want.Start.Line >= first && want.End.Line < first+rows && (at < first || at > max(first, oldest)) {
 						t.Fatalf("%s: found at %+v, shown from line %d, the view goes to line %d", name, want, first, at)
@@ -307,8 +307,8 @@ func TestASearchShowsWhatAPlainScanFinds(t *testing.T) {
 					}
 				default:
 					none++
-					if c.message != reaches[back]+text || !sized && (c.sel != sel || c.cursor(s) != cursor) {
-						t.Fatalf("%s: there is none, the strip says %q, %+v is selected, was %+v, the cursor goes from %+v to %+v", name, c.message, c.sel, sel, cursor, c.cursor(s))
+					if c.message != reaches[back]+text || !sized && (c.focus.sel != sel || c.cursor(s) != cursor) {
+						t.Fatalf("%s: there is none, the strip says %q, %+v is selected, was %+v, the cursor goes from %+v to %+v", name, c.message, c.focus.sel, sel, cursor, c.cursor(s))
 					}
 				}
 				if r.IntN(8) == 0 {
@@ -316,7 +316,7 @@ func TestASearchShowsWhatAPlainScanFinds(t *testing.T) {
 				} else if r.IntN(3) == 0 {
 					d.keys(r, []string{"escape", "g", "G", "ctrl_u", "w w w"}[r.IntN(5)])
 				}
-				if c.mode == nil {
+				if c.focus.mode == nil {
 					text = ""
 				}
 			}
@@ -333,7 +333,7 @@ func TestASearchShowsWhatAPlainScanFinds(t *testing.T) {
 // asked for again as they come.
 func TestASearchsAnswerIsOfTheLinesThereAre(t *testing.T) {
 	c, _ := windowed(config.Default(), 0)
-	s, n := c.shown(), numbered{cols: 80, rows: 24, lines: 100, held: 100}
+	s, n := c.focus, numbered{cols: 80, rows: 24, lines: 100, held: 100}
 	answer := func(m *wire.Found) []wire.Message {
 		m.Session = 1
 		c.handle(arrives(m))
@@ -347,18 +347,18 @@ func TestASearchsAnswerIsOfTheLinesThereAre(t *testing.T) {
 	old := at(3, 1, 2)
 	old.N--
 	for name, m := range map[string]*wire.Found{"an older search's": old, "a newer one's": {N: c.searches + 1}} {
-		if answer(m); c.mode.out == 0 || c.sel != nil || c.cursor(s) != was {
+		if answer(m); c.focus.mode.out == 0 || c.focus.sel != nil || c.cursor(s) != was {
 			t.Errorf("%s answer is taken for the one asked for", name)
 		}
 	}
 	late := at(24, 0, 1) // one line more than the client has
-	if ms := answer(late); c.mode.out == 0 || c.sel != nil || len(ms) > 0 {
-		t.Errorf("an answer on a line still to come selects %+v, and the server is told %v", c.sel, ms)
+	if ms := answer(late); c.focus.mode.out == 0 || c.focus.sel != nil || len(ms) > 0 {
+		t.Errorf("an answer on a line still to come selects %+v, and the server is told %v", c.focus.sel, ms)
 	}
 	n.lines, n.held = 101, 101
 	c.handle(arrives(n.update(2, 1)))
-	if served(c); c.sel == nil || c.sel.cells.Start != (view.Spot{Line: 124}) || c.mode.out != 0 {
-		t.Errorf("the line come, %+v is selected, want its first two cells", c.sel)
+	if served(c); c.focus.sel == nil || c.focus.sel.cells.Start != (view.Spot{Line: 124}) || c.focus.mode.out != 0 {
+		t.Errorf("the line come, %+v is selected, want its first two cells", c.focus.sel)
 	}
 
 	if pressed(t, c, "l l k"); c.cursor(s) != (view.Spot{Line: 123, X: 2}) {
@@ -373,34 +373,33 @@ func TestASearchsAnswerIsOfTheLinesThereAre(t *testing.T) {
 	pressed(t, c, "0 j N") // forth, from there
 	gone := at(-200, 0, 1)
 	want := &wire.Search{Session: 1, N: c.searches + 1, Lines: 101, From: wire.Spot{Row: 23, X: c.cursor(s).X}, Text: "l"}
-	if ms := answer(gone); len(ms) != 1 || !reflect.DeepEqual(ms[0], want) || c.mode.out != want.N {
+	if ms := answer(gone); len(ms) != 1 || !reflect.DeepEqual(ms[0], want) || c.focus.mode.out != want.N {
 		t.Errorf("forth to a line let go of, the server is told %v, want %v", ms, want)
 	}
 	pressed(t, c, "n")
 	pressed(t, c, "escape n")
 	gone = at(-200, 0, 1)
-	if ms := answer(gone); len(ms) > 0 || c.message != reaches[true]+"l" || c.mode.out != 0 {
+	if ms := answer(gone); len(ms) > 0 || c.message != reaches[true]+"l" || c.focus.mode.out != 0 {
 		t.Errorf("back to a line let go of, the server is told %v and the strip says %q", ms, c.message)
 	}
 
 	pressed(t, c, "n")
 	anew := at(-3, 0, 1)
 	anew.Lines = 1<<32 + 90
-	if ms := answer(anew); c.mode.out == 0 || c.sel != nil {
-		t.Errorf("an answer of lines numbered anew is taken: %+v is selected, the server told %v", c.sel, ms)
+	if ms := answer(anew); c.focus.mode.out == 0 || c.focus.sel != nil {
+		t.Errorf("an answer of lines numbered anew is taken: %+v is selected, the server told %v", c.focus.sel, ms)
 	}
 	n = numbered{cols: 80, rows: 24, lines: 1<<32 + 90, held: 90}
 	c.handle(arrives(n.update(3, 1<<32+90)))
 	ms := served(c)
 	if i := slices.IndexFunc(ms, func(m wire.Message) bool { return m.Type() == wire.TypeSearch }); i < 0 ||
-		ms[i].(*wire.Search).Lines != uint64(n.lines) || !ms[i].(*wire.Search).Back || c.mode.out != c.searches {
+		ms[i].(*wire.Search).Lines != uint64(n.lines) || !ms[i].(*wire.Search).Back || c.focus.mode.out != c.searches {
 		t.Errorf("the lines numbered anew come, the server is told %v, want the search again", ms)
 	}
-	c.show(0)
-	if pressed(t, c, "q"); c.mode != nil {
+	if pressed(t, c, "escape q"); c.focus.mode != nil {
 		t.Fatal("the mode is on")
 	}
-	if ms := answer(at(3, 1, 2)); len(ms) > 0 || c.sel != nil || c.mode != nil {
-		t.Errorf("an answer as the mode is left selects %+v", c.sel)
+	if ms := answer(at(3, 1, 2)); len(ms) > 0 || c.focus.sel != nil || c.focus.mode != nil {
+		t.Errorf("an answer as the mode is left selects %+v", c.focus.sel)
 	}
 }

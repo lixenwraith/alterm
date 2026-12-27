@@ -120,6 +120,10 @@ resizes an update gathers, and places an answer numbered after the state it has.
   what it draws between them leaves: with the shares of the first k parts added up, those
   end at that sum times the cells over 65,536, rounded, a half up. Two clients of a size so
   lay a tab alike, and up to 2,048 cells a border told in shares is at the same cell again.
+- A part has at least what its panes, a cell each, and what is drawn between them take. From the
+  first part on each ends no nearer to the end of the one before than that, and then from the last
+  back no nearer to the end of the one behind it. Where the tab has no room for that, its pane with
+  the focus is shown alone.
 
 ### A place
 

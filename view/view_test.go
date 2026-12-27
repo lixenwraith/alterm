@@ -52,6 +52,52 @@ func screen(cols int, rows ...string) *Screen {
 	return s
 }
 
+// shot is a frame of one pane, which has all of it but the strip's row, or of none
+type shot struct {
+	Screen          *Screen
+	Selected        *Selection
+	Link            uint32
+	Mode            *Mode
+	Left, Right     []Piece
+	Tabs            []Tab
+	Current         int
+	Leads, Bare     bool
+	Prefix, Message string
+	Asks, Text      string
+	List            *List
+}
+
+// single is a View of such frames
+type single struct {
+	View
+	pane  Pane
+	panes []*Pane
+}
+
+func (v *single) Damage(rows []uint64, scrolled int) { v.pane.Damage(rows, scrolled) }
+
+func (v *single) Draw(s *shot) terminal.Cursor {
+	f := &Frame{Left: s.Left, Right: s.Right, Tabs: s.Tabs, Current: s.Current, Leads: s.Leads, Bare: s.Bare, Prefix: s.Prefix, Message: s.Message,
+		Asks: s.Asks, Text: s.Text, List: s.List}
+	if p, place := &v.pane, (Rect{W: v.W, H: v.H}); s.Screen != nil {
+		if !s.Bare {
+			if place.H = max(v.H-1, 0); v.Top {
+				place.Y = 1
+			}
+		}
+		if v.panes == nil || place != p.Place {
+			v.panes = []*Pane{p}
+		}
+		p.Screen, p.Selected, p.Link, p.Mode, p.Place, f.Panes = s.Screen, s.Selected, s.Link, s.Mode, place, v.panes
+	}
+	return v.View.Draw(f)
+}
+
+func (v *single) Extras(dst [][]core.Extra, may []uint64) [][]core.Extra {
+	v.pane.Planes = may
+	return v.View.Extras(dst)
+}
+
 // tab is a session's as nothing set has it: its number, its title and its marks, the one shown lit
 func tab(id int, title, marks string, shown bool) Tab {
 	number, style := strconv.Itoa(id), Bar
@@ -69,9 +115,9 @@ func tab(id int, title, marks string, shown bool) Tab {
 // message in the tabs' place
 func TestAFrameIsTheScreenWithTheStripBelow(t *testing.T) {
 	s := screen(6, "hello!", "abc")
-	var v View
+	var v single
 	v.Resize(20, 3)
-	f := &Frame{Screen: s, Tabs: []Tab{tab(1, "sh", "+", true), tab(12, "vim", "!+", false)}}
+	f := &shot{Screen: s, Tabs: []Tab{tab(1, "sh", "+", true), tab(12, "vim", "!+", false)}}
 	v.Draw(f)
 	want := slices.Concat(s.Cells[:6], row(14, none), s.Cells[6:], row(14, none),
 		row(20, onBar, seg{" 1 sh+ ", lit}, seg{" 12 vim!+ ", bar}))
@@ -93,27 +139,27 @@ func TestABareStripIsOverTheLastRowWhileItSaysSomething(t *testing.T) {
 	s.State.CursorX, s.State.CursorY, s.State.Modes = 4, 2, core.ModeCursorVisible
 	s.Extras = slices.Repeat([]core.Extra{{Link: 1}}, len(s.Cells))
 	list := &List{Title: "sessions", Lines: []string{"a", "b", "c"}, Selected: 2}
-	var v View
+	var v single
 	v.Resize(20, 3)
 	for i, c := range []struct {
 		says string
 		back int
-		f    Frame
+		f    shot
 		want string // the frame's rows
 		over bool   // the last is the strip's
 	}{
-		{"nothing", 0, Frame{}, "one|two|0", false},
-		{"the prefix waits", 0, Frame{Leads: true, Prefix: "ctrl_b"}, "one|two| 1 sh        ctrl_b", true},
+		{"nothing", 0, shot{}, "one|two|0", false},
+		{"the prefix waits", 0, shot{Leads: true, Prefix: "ctrl_b"}, "one|two| 1 sh        ctrl_b", true},
 
-		{"nothing again", 0, Frame{}, "one|two|1", false},
-		{"a message, or a link's URI", 0, Frame{Message: "no"}, "one|two| no", true},
-		{"the lines scrolled back", 1, Frame{}, "above|one| 1 sh           1/1", true},
-		{"the mode's line", 0, Frame{Mode: &Mode{Line: 2, Lines: 4}}, "one|two| 1 sh  select 2/4 1", true},
-		{"a text typed", 0, Frame{Mode: &Mode{Line: 2, Lines: 4, Asks: "a", Text: "b"}}, "one|two| a: b  select 2/4 1", true},
-		{"nothing, over a list", 1, Frame{List: list}, " sessions| b| c", false},
-		{"a message, over a list", 1, Frame{List: list, Message: "no"}, " sessions| c| no", true},
-		{"the prefix waits, and a piece says so", 0, Frame{Leads: true, Left: []Piece{{Text: "!", Style: Lit}}}, "one|two|! 1 sh", true},
-		{"nothing at last", 0, Frame{}, "one|two|9", false},
+		{"nothing again", 0, shot{}, "one|two|1", false},
+		{"a message, or a link's URI", 0, shot{Message: "no"}, "one|two| no", true},
+		{"the lines scrolled back", 1, shot{}, "above|one| 1 sh           1/1", true},
+		{"the mode's line", 0, shot{Mode: &Mode{Line: 2, Lines: 4}}, "one|two| 1 sh  select 2/4 1", true},
+		{"a text typed", 0, shot{Mode: &Mode{Line: 2, Lines: 4}, Asks: "a", Text: "b"}, "one|two| a: b  select 2/4 1", true},
+		{"nothing, over a list", 1, shot{List: list}, " sessions| b| c", false},
+		{"a message, over a list", 1, shot{List: list, Message: "no"}, " sessions| c| no", true},
+		{"the prefix waits, and a piece says so", 0, shot{Leads: true, Left: []Piece{{Text: "!", Style: Lit}}}, "one|two|! 1 sh", true},
+		{"nothing at last", 0, shot{}, "one|two|9", false},
 	} {
 		if c.over {
 			s.Cells[40].Rune = rune('0' + i)
@@ -145,9 +191,9 @@ func TestTheShownTabIsKeptInView(t *testing.T) {
 	for i := range 9 {
 		tabs = append(tabs, tab(i+1, "a long title", "", i == 7))
 	}
-	var v View
+	var v single
 	v.Resize(26, 1)
-	v.Draw(&Frame{Tabs: tabs, Current: 7})
+	v.Draw(&shot{Tabs: tabs, Current: 7})
 	want := row(26, onBar, seg{" 6  7 ", bar}, seg{" 8 a long title ", lit}, seg{" 9 ", bar})
 	if !slices.Equal(v.Cells, want) {
 		t.Errorf("strip:\n%v\nwant\n%v", v.Cells, want)
@@ -172,10 +218,10 @@ func TestTheCursorIsWhereTheProgramLeftIt(t *testing.T) {
 		{"past the rows drawn", 10, 2, core.ModeCursorVisible, nil, terminal.Cursor{X: 2, Y: 1, Shape: terminal.CursorBar}},
 		{"under a list", 10, 5, core.ModeCursorVisible, &List{}, terminal.Cursor{}},
 	} {
-		var v View
+		var v single
 		v.Resize(c.w, c.h)
 		s.State.Modes = c.modes
-		if got := v.Draw(&Frame{Screen: s, List: c.list}); got != c.want {
+		if got := v.Draw(&shot{Screen: s, List: c.list}); got != c.want {
 			t.Errorf("%s: cursor %+v, want %+v", c.name, got, c.want)
 		}
 	}
@@ -184,9 +230,9 @@ func TestTheCursorIsWhereTheProgramLeftIt(t *testing.T) {
 // Lines are shown in the screen's place under their title, from one that keeps
 // the selected line in view, the selected marked
 func TestAListIsShownInTheScreensPlace(t *testing.T) {
-	var v View
+	var v single
 	v.Resize(8, 4)
-	v.Draw(&Frame{Screen: screen(8, "xxxxxxxx", "xxxxxxxx", "xxxxxxxx"),
+	v.Draw(&shot{Screen: screen(8, "xxxxxxxx", "xxxxxxxx", "xxxxxxxx"),
 		List: &List{Title: "list", Lines: []string{"a", "b", "c", "d"}, Selected: 3}})
 	want := slices.Concat(row(8, inList, seg{" ", plain}, seg{"list", lit}), row(8, inList, seg{" c", plain}),
 		row(8, onBar, seg{" d", bar}))
@@ -211,8 +257,8 @@ func TestAFrameDrawnFromDamageIsTheFrameDrawnWhole(t *testing.T) {
 
 // raised is what a frame with the strip at its foot is with that at its top: the same rows below
 // the strip's; but over a live screen with no row of its own, where that is all it draws over
-func raised(t *testing.T, own *Palette, f *Frame, w, h int) (cells []terminal.Cell, plane [][]core.Extra, at terminal.Cursor) {
-	foot, bare := View{Own: own}, View{Own: own}
+func raised(t *testing.T, own *Palette, f *shot, w, h int) (cells []terminal.Cell, plane [][]core.Extra, at terminal.Cursor) {
+	foot, bare := single{View: View{Own: own}}, single{View: View{Own: own}}
 	foot.Resize(w, h)
 	bare.Resize(w, h)
 	at, every := foot.Draw(f), []uint64{^uint64(0)}
@@ -221,7 +267,7 @@ func raised(t *testing.T, own *Palette, f *Frame, w, h int) (cells []terminal.Ce
 	if said := foot.room < h; !said {
 		return cells, plane, at
 	} else if n := w * (h - 1); !f.Bare || f.List != nil || !live {
-		if at.Y++; f.Mode != nil && f.Mode.Asks != "" && f.List == nil {
+		if at.Y++; f.Asks != "" && f.List == nil {
 			at.Y = 0
 		} else if at == (terminal.Cursor{Y: 1}) {
 			at.Y = 0
@@ -229,13 +275,13 @@ func raised(t *testing.T, own *Palette, f *Frame, w, h int) (cells []terminal.Ce
 		return slices.Concat(cells[n:], cells[:n]), slices.Concat(plane[h-1:], plane[:h-1]), at
 	}
 	without := *f
-	without.Leads, without.Prefix, without.Message, without.Mode = false, "", "", nil
+	without.Leads, without.Prefix, without.Message, without.Asks, without.Mode = false, "", "", "", nil
 	under, y := bare.Draw(&without), h-1
-	if cells, plane = slices.Concat(cells[y*w:], bare.Cells[w:]), slices.Concat(plane[y:], bare.Extras(nil, every)[1:]); f.Mode == nil {
+	if cells, plane = slices.Concat(cells[y*w:], bare.Cells[w:]), slices.Concat(plane[y:], bare.Extras(nil, every)[1:]); f.Asks != "" {
+		at.Y = 0
+	} else if f.Mode == nil {
 		at = under
 		at.Visible = at.Visible && at.Y > 0
-	} else if f.Mode.Asks != "" {
-		at.Y = 0
 	} else if at.Y++; at == (terminal.Cursor{Y: 1}) {
 		at.Y = 0
 	}
@@ -267,10 +313,10 @@ func drawnFromDamage(t *testing.T, own *Palette, top bool) {
 	}
 	held(screens[0])
 	held(screens[1])
-	v := View{Own: own, Top: top}
+	v := single{View: View{Own: own, Top: top}}
 	v.Resize(9, 5)
 	shown, list, back, sel, prefix, message, bell, copied, bare := 0, (*List)(nil), 0, (*Selection)(nil), "", "", "", "", false
-	link, mode := uint32(0), (*Mode)(nil)
+	link, mode, asks, typed := uint32(0), (*Mode)(nil), "", ""
 	var sides [2][]Piece
 	var tabs [2][]Tab // with either session shown, others where one of them tells anything else
 	for step := range 6000 {
@@ -354,10 +400,11 @@ func drawnFromDamage(t *testing.T, own *Palette, top bool) {
 			s.State.Modes ^= core.ModeReverseScreen
 		case 14: // the view holds its lines, or lets go of them
 			s.Held = !s.Held
-		case 15: // the mode begins, goes on, or ends
+		case 15: // the mode begins, goes on, or ends, and a text is typed or none
 			if mode = nil; rng.IntN(4) > 0 {
-				mode = &Mode{Row: rng.IntN(8), X: rng.IntN(12), Line: rng.IntN(3), Lines: 3 + rng.IntN(100), Asks: []string{"", "a"}[rng.IntN(2)], Text: "b中c"[:[]int{0, 1, 4, 5}[rng.IntN(4)]]}
+				mode = &Mode{Row: rng.IntN(8), X: rng.IntN(12), Line: rng.IntN(3), Lines: 3 + rng.IntN(100)}
 			}
+			asks, typed = []string{"", "a"}[rng.IntN(2)], "b中c"[:[]int{0, 1, 4, 5}[rng.IntN(4)]]
 		case 16: // the strip has a row of its own, or none
 			bare = !bare
 		}
@@ -370,10 +417,10 @@ func drawnFromDamage(t *testing.T, own *Palette, top bool) {
 		if tabs[shown] == nil {
 			tabs[shown] = []Tab{tab(1, "one", copied, shown == 0), tab(2, "", bell, shown == 1)}
 		}
-		f := &Frame{Screen: screens[shown], Selected: sel, Link: link, Left: sides[0], Right: sides[1],
-			Tabs: tabs[shown], Current: shown, List: list, Leads: prefix != "", Prefix: prefix, Message: message, Mode: mode, Bare: bare}
+		f := &shot{Screen: screens[shown], Selected: sel, Link: link, Left: sides[0], Right: sides[1],
+			Tabs: tabs[shown], Current: shown, List: list, Leads: prefix != "", Prefix: prefix, Message: message, Mode: mode, Asks: asks, Text: typed, Bare: bare}
 		cursor := v.Draw(f)
-		whole := View{Own: own, Top: top}
+		whole := single{View: View{Own: own, Top: top}}
 		whole.Resize(v.W, v.H)
 		if want := whole.Draw(f); !slices.Equal(v.Cells, whole.Cells) || cursor != want {
 			t.Fatalf("step %d, %dx%d: the frame drawn from damage is not the frame drawn whole", step, v.W, v.H)
@@ -436,10 +483,10 @@ func TestATextIsLaidInCellsAsACoreLaysIt(t *testing.T) {
 		k.Rows(row, 0, 1)
 		want := lay(row[:k.State().CursorX], func(n rune) string { clusters++; return string(k.Cluster(nil, n)) })
 		names := map[rune]string{}
-		v, plain := View{Name: func(n rune, runes string) { names[n] = runes }}, View{}
-		shows := func(what string, w int, f *Frame, from int, want []laid) {
+		v, plain := single{View: View{Name: func(n rune, runes string) { names[n] = runes }}}, single{View: View{}}
+		shows := func(what string, w int, f *shot, from int, want []laid) {
 			t.Helper()
-			for _, v := range []*View{&v, &plain} {
+			for _, v := range []*single{&v, &plain} {
 				v.Resize(w, 1)
 				v.Draw(f)
 			}
@@ -455,7 +502,7 @@ func TestATextIsLaidInCellsAsACoreLaysIt(t *testing.T) {
 		if n < len(want) && want[n].attrs&terminal.AttrSpacer != 0 {
 			n-- // no room is left for the pair
 		}
-		shows("a piece", 24, &Frame{Left: []Piece{{Text: text}}}, 0, want[:n])
+		shows("a piece", 24, &shot{Left: []Piece{{Text: text}}}, 0, want[:n])
 		room := rng.IntN(20)
 		if from := len(want) - room; from > 0 {
 			if from < len(want) && want[from].attrs&terminal.AttrSpacer != 0 {
@@ -463,8 +510,7 @@ func TestATextIsLaidInCellsAsACoreLaysIt(t *testing.T) {
 			}
 			want = want[from:]
 		}
-		mode := &Mode{Asks: "a", Text: text}
-		shows("typed", len(" a: ")+room+1+len(" select 0/0 1 "), &Frame{Screen: screen(1, ""), Mode: mode}, len(" a: "), want)
+		shows("typed", len(" a: ")+room+1+len(" select 0/0 1 "), &shot{Screen: screen(1, ""), Mode: &Mode{}, Asks: "a", Text: text}, len(" a: "), want)
 		if v.typed != len(" a: ")+len(want) {
 			t.Fatalf("%+q typed in %d cells: the next goes at %d, want it after %d", text, room, v.typed, len(want))
 		}
@@ -481,11 +527,11 @@ func TestAClusterHasANumberWhileItIsShown(t *testing.T) {
 	const cores = core.ClusterFirst + core.ClusterMost
 	rng := rand.New(rand.NewPCG(13, 14))
 	names := map[rune]string{}
-	v := View{Name: func(n rune, runes string) {
+	v := single{View: View{Name: func(n rune, runes string) {
 		if names[n] = runes; runes == "" {
 			delete(names, n)
 		}
-	}}
+	}}}
 	v.Resize(60, 8)
 	text := func(letters, marks int) string { // clusters of a letter and a mark, and plain ones
 		var b []rune
@@ -496,7 +542,7 @@ func TestAClusterHasANumberWhileItIsShown(t *testing.T) {
 		}
 		return string(b)
 	}
-	f, full := &Frame{Tabs: []Tab{tab(1, "", "", true), tab(2, "", "", false)}}, 0
+	f, full := &shot{Tabs: []Tab{tab(1, "", "", true), tab(2, "", "", false)}}, 0
 	for step := range 20000 {
 		switch rng.IntN(8) {
 		case 7:
@@ -507,8 +553,8 @@ func TestAClusterHasANumberWhileItIsShown(t *testing.T) {
 		case 2:
 			f.Message = []string{"", text(3, 3)}[rng.IntN(2)]
 		case 3:
-			if f.Mode = nil; rng.IntN(2) == 0 {
-				f.Mode = &Mode{Asks: "a", Text: text(3, 3)}
+			if f.Asks = ""; rng.IntN(2) == 0 {
+				f.Asks, f.Text = "a", text(3, 3)
 			}
 		case 4:
 			if f.List = nil; rng.IntN(2) == 0 {
@@ -631,7 +677,7 @@ func TestAFramesPlaneIsItsRowsExtras(t *testing.T) {
 	s := lines(4, 2, []string{"old"}, "ab", "cd")
 	s.Extras = make([]core.Extra, 8)
 	s.Extras[5].Link, s.History.Lines[0].Extras = 1, []core.Extra{{Link: 7}, {}, {}, {}}
-	v := new(View)
+	v := new(single)
 	v.Resize(4, 3)
 	links := func() (got [3]uint32) {
 		for y, row := range v.Extras(nil, []uint64{2}) {
@@ -641,13 +687,13 @@ func TestAFramesPlaneIsItsRowsExtras(t *testing.T) {
 		}
 		return got
 	}
-	if v.Draw(&Frame{Screen: s}); links() != [3]uint32{0, 1, 0} {
+	if v.Draw(&shot{Screen: s}); links() != [3]uint32{0, 1, 0} {
 		t.Errorf("the live screen's rows hold the links %v", links())
 	}
-	if s.Back = 1; v.Draw(&Frame{Screen: s}) != (terminal.Cursor{}) || links() != [3]uint32{7, 0, 0} {
+	if s.Back = 1; v.Draw(&shot{Screen: s}) != (terminal.Cursor{}) || links() != [3]uint32{7, 0, 0} {
 		t.Errorf("scrolled back a line the rows hold the links %v", links())
 	}
-	if v.Draw(&Frame{Screen: s, List: &List{}}); links() != [3]uint32{} {
+	if v.Draw(&shot{Screen: s, List: &List{}}); links() != [3]uint32{} {
 		t.Errorf("under a list the rows hold the links %v", links())
 	}
 }
@@ -717,9 +763,9 @@ func TestAViewShowsTheCellsSelectedAndTheLinesAbove(t *testing.T) {
 	} {
 		sel := Select(s, c.a, c.b, ByCell)
 		s.Back = c.back
-		var v View
+		var v single
 		v.Resize(12, 3)
-		cursor := v.Draw(&Frame{Screen: s, Selected: &sel, Tabs: []Tab{tab(1, "", "", true)}})
+		cursor := v.Draw(&shot{Screen: s, Selected: &sel, Tabs: []Tab{tab(1, "", "", true)}})
 		if want := append(c.want, c.strip...); !slices.Equal(v.Cells, want) {
 			t.Errorf("%s: frame\n%v\nwant\n%v", c.name, v.Cells, want)
 		}
@@ -750,10 +796,10 @@ func TestALinksCellsAreMarkedWhereverTheyAreShown(t *testing.T) {
 	}
 	const on = terminal.AttrUnderline
 	for back, want := range [][]terminal.Attr{{on, 0, on, 0, 0}, {on, on, on, on, on, on, 0, on, 0, 0}} {
-		var v View
+		var v single
 		v.Resize(5, 4)
 		s.Back = back
-		v.Draw(&Frame{Screen: s, Link: 7})
+		v.Draw(&shot{Screen: s, Link: 7})
 		for i, attrs := range want {
 			if got := v.Cells[i].Attrs; got != attrs {
 				t.Errorf("scrolled back %d: cell %d is drawn in %#x, want %#x", back, i, got, attrs)
@@ -789,9 +835,9 @@ func TestCellsAreDrawnInTheColorsTheirProgramSet(t *testing.T) {
 		s := &Screen{State: core.State{Cols: 4, Rows: 1, Lines: 1, History: 1}, Cells: cells, Palette: c.palette,
 			History: History{Lines: []Line{{Cells: cells}}}}
 		for s.Back = range 2 {
-			var v View
+			var v single
 			v.Resize(6, 3)
-			v.Draw(&Frame{Screen: s, Tabs: []Tab{tab(1, "", "", true)}})
+			v.Draw(&shot{Screen: s, Tabs: []Tab{tab(1, "", "", true)}})
 			if got, want := v.Cells[:12], slices.Concat(c.want, row(8, none)); !slices.Equal(got, want) {
 				t.Errorf("%s, scrolled back %d:\n%+v\nwant\n%+v", c.name, s.Back, got, want)
 			}
@@ -831,7 +877,7 @@ func TestAWindowsOwnColorsLieUnderAPrograms(t *testing.T) {
 	cells := []core.Cell{{Rune: 'a', Attrs: own}, {Rune: 'b', Attrs: own | terminal.AttrReverse}, {Rune: 'c', Fg: index(5), Bg: index(6), Attrs: fg | bg},
 		{Rune: 'd', Fg: index(200), Bg: index(5), Attrs: fg | bg}, {Rune: 'e', Fg: index(5), Bg: index(5)}}
 	s := &Screen{State: core.State{Cols: 5, Rows: 1}, Cells: cells}
-	v := View{Own: Own(ink, paper, first)}
+	v := single{View: View{Own: Own(ink, paper, first)}}
 	v.Resize(6, 3)
 	six, last := color.Xterm256(6), color.Xterm256(200)
 	alone := []pair{{ink, paper}, {paper, ink}, {five, six}, {last, five}, {index(5), index(5)}}
@@ -847,14 +893,14 @@ func TestAWindowsOwnColorsLieUnderAPrograms(t *testing.T) {
 		{"each reset", nil, alone},
 	} {
 		s.Palette = c.set
-		v.Draw(&Frame{Screen: s, Tabs: []Tab{tab(1, "", "", true)}})
+		v.Draw(&shot{Screen: s, Tabs: []Tab{tab(1, "", "", true)}})
 		if got := pairs(v.Cells[:5]); !slices.Equal(got, c.want) {
 			t.Errorf("of the program's %s: the cells are drawn in %v, want %v", c.name, got, c.want)
 		}
 		if got, want := pairs(append(v.Cells[5:12:12], v.Cells[12], v.Cells[17])), append(slices.Repeat([]pair{{ink, paper}}, 8), pair{paper, ink}); !slices.Equal(got, want) {
 			t.Errorf("of the program's %s: past the screen, on the tab shown and beside it cells are drawn in %v, want %v", c.name, got, want)
 		}
-		v.Draw(&Frame{Screen: s, Tabs: []Tab{tab(1, "", "", true)}, List: &List{Title: "t", Lines: []string{"a"}}})
+		v.Draw(&shot{Screen: s, Tabs: []Tab{tab(1, "", "", true)}, List: &List{Title: "t", Lines: []string{"a"}}})
 		if got, want := pairs([]terminal.Cell{v.Cells[1], v.Cells[7]}), []pair{{ink, paper}, {paper, ink}}; !slices.Equal(got, want) {
 			t.Errorf("of the program's %s: a list's title and its line chosen are drawn in %v, want %v", c.name, got, want)
 		}
@@ -885,9 +931,9 @@ func TestAnUnderlinesIndexIsReadAsACells(t *testing.T) {
 		for _, modes := range []core.Mode{0, core.ModeReverseScreen} {
 			for s.Back = range 2 {
 				s.Palette, s.State.Modes = colors[0], modes
-				v := View{Own: colors[1]}
+				v := single{View: View{Own: colors[1]}}
 				v.Resize(n+2, 2)
-				v.Draw(&Frame{Screen: s})
+				v.Draw(&shot{Screen: s})
 				plane := v.Extras(nil, []uint64{1})[0]
 				for i, e := range plane {
 					want := kept[i]
@@ -934,11 +980,11 @@ func TestAReversedScreenIsDrawnAsXtermDrawsIt(t *testing.T) {
 	}
 	n := len(cells)
 	s := &Screen{State: core.State{Cols: int32(n), Rows: 1, Lines: 1, History: 1}, Cells: cells, History: History{Lines: []Line{{Cells: cells}}}}
-	var v View
+	var v single
 	v.Resize(n+1, 3)
 	draw := func(modes core.Mode, back int, sel *Selection) []terminal.Cell {
 		s.State.Modes, s.Back = modes, back
-		v.Draw(&Frame{Screen: s, Tabs: []Tab{tab(1, "", "", true)}, Selected: sel})
+		v.Draw(&shot{Screen: s, Tabs: []Tab{tab(1, "", "", true)}, Selected: sel})
 		if beside, strip := v.Cells[n], v.Cells[2*(n+1)]; beside != none || strip != (terminal.Cell{Rune: ' ', Attrs: lit}) {
 			t.Errorf("modes %#x: past the screen a cell is drawn in %+v, the strip in %+v", modes, beside, strip)
 		}
@@ -991,12 +1037,16 @@ func TestTheModesCursor(t *testing.T) {
 		{"at the end of what is selected", 30, mode, from(0, 5, 1, 2), at(2, 1, terminal.CursorUnderline)},
 		{"at its start", 30, mode, from(1, 2, 2, 0), at(2, 1, terminal.CursorUnderline)},
 		{"beside it", 30, mode, from(1, 3, 2, 0), at(2, 1, terminal.CursorBlock)},
-		{"typing", 30, Mode{Asks: "back", Text: "中a", Lines: 9}, nil, at(10, 3, terminal.CursorBlock)},
-		{"typing in a narrow window", 4, Mode{Asks: "back", Text: "a", Lines: 9}, nil, terminal.Cursor{}},
+		{"typing 中a", 30, Mode{Lines: 9}, nil, at(10, 3, terminal.CursorBlock)},
+		{"typing a", 4, Mode{Lines: 9}, nil, terminal.Cursor{}},
 	} {
-		var v View
+		var v single
 		v.Resize(c.w, 4)
-		got := v.Draw(&Frame{Screen: s, Mode: &c.mode, Selected: c.sel})
+		f := &shot{Screen: s, Mode: &c.mode, Selected: c.sel}
+		if text, typing := strings.CutPrefix(c.what, "typing "); typing {
+			f.Asks, f.Text = "back", text
+		}
+		got := v.Draw(f)
 		if !c.want.Visible {
 			got = terminal.Cursor{Visible: got.Visible && got.X < c.w}
 		}
@@ -1028,6 +1078,240 @@ func TestLinesKeptStayAsTheyAre(t *testing.T) {
 		}
 		if got != c.want || h.First != c.at {
 			t.Errorf("%q from line %d on over abc from 10 on is %q from %d on, want %q from %d on", c.come, c.first, got, h.First, c.want, c.at)
+		}
+	}
+}
+
+// carved is a place cut into panes and the borders between them, as a tab's splits do
+func carved(rng *rand.Rand, r Rect, depth int) (places []Rect, borders []Border) {
+	upright := rng.IntN(2) == 0
+	room := r.H
+	if upright {
+		room = r.W
+	}
+	if depth == 0 || room < 3 || rng.IntN(4) == 0 {
+		return []Rect{r}, nil
+	}
+	n := 1 + rng.IntN(room-2)
+	a, b, line := r, r, Border{r, upright}
+	if upright {
+		a.W, b.X, b.W, line.X, line.W = n, r.X+n+1, r.W-n-1, r.X+n, 1
+	} else {
+		a.H, b.Y, b.H, line.Y, line.H = n, r.Y+n+1, r.H-n-1, r.Y+n, 1
+	}
+	for _, part := range []Rect{a, b} {
+		p, l := carved(rng, part, depth-1)
+		places, borders = append(places, p...), append(borders, l...)
+	}
+	return places, append(borders, line)
+}
+
+// Each pane of a frame is what a frame of its place's size and of it alone is: its cells, its
+// extras, its links by the numbers they have here, and of the one with the focus the cursor; but
+// for a row that the strip is over. Between them are the borders, joined where they meet, those at
+// the pane with the focus in their own style. So it is drawn whole, and from what changed since.
+func TestAFrameOfPanesIsEachOnesOwnInItsPlace(t *testing.T) {
+	rng := rand.New(rand.NewPCG(31, 32))
+	line, focused := terminal.Cell{Fg: color.RGB{R: 1}}, terminal.Cell{Fg: color.RGB{R: 2}, Attrs: terminal.AttrBold}
+	pick := func(some ...string) string { return some[rng.IntN(len(some))] }
+	var most, covered, cut int
+	for range 400 {
+		v := &View{Line: &line, Focused: &focused, Top: rng.IntN(2) == 0}
+		v.Resize(1+rng.IntN(40), 2+rng.IntN(14))
+		if rng.IntN(3) == 0 {
+			v.Own = Own(color.RGB{R: 200}, color.RGB{B: 60}, nil)
+		}
+		f := &Frame{Bare: rng.IntN(2) == 0, Tabs: []Tab{tab(1, "", "", true)}}
+		area := Rect{W: v.W, H: v.H}
+		if !f.Bare {
+			if area.H--; v.Top {
+				area.Y = 1
+			}
+		}
+		places, borders := carved(rng, area, 3)
+		f.Borders = borders
+		alone := make([]*single, len(places))
+		for i, place := range places {
+			s := screen(1+rng.IntN(2*place.W), make([]string, 1+rng.IntN(2*place.H))...)
+			f.Panes = append(f.Panes, &Pane{Screen: s, Place: place, Planes: []uint64{^uint64(0)}})
+			alone[i] = &single{View: View{Own: v.Own}}
+			alone[i].Resize(place.W, place.H)
+		}
+		most = max(most, len(places))
+		for step := range 12 {
+			n := rng.IntN(len(places))
+			p := f.Panes[n]
+			s := p.Screen
+			cols, rows := int(s.State.Cols), int(s.State.Rows)
+			damage := func(rows []uint64) {
+				p.Damage(rows, 0)
+				alone[n].Damage(rows, 0)
+			}
+			switch y := rng.IntN(rows); rng.IntN(8) {
+			case 0, 1, 2: // a row is written, at times with a wide rune, a cluster or a link
+				for x := range cols {
+					s.Cells[y*cols+x] = core.Cell{Rune: rune('a' + rng.IntN(26)), Bg: color.RGB{B: uint8(rng.IntN(256))}}
+				}
+				if x := rng.IntN(cols); x+1 < cols && rng.IntN(2) == 0 {
+					s.Cells[y*cols+x] = core.Cell{Rune: '中', Attrs: terminal.AttrWide}
+					s.Cells[y*cols+x+1] = core.Cell{Attrs: terminal.AttrSpacer}
+				} else if rng.IntN(2) == 0 {
+					s.Cells[y*cols+x].Rune = core.ClusterFirst + rune(rng.IntN(3))
+				}
+				if s.Numbers == nil && rng.IntN(2) == 0 {
+					s.Numbers, s.Links = []rune{core.ClusterFirst + 40, core.ClusterFirst + 41}, map[uint32]uint32{1: 71}
+				}
+				if len(s.Extras) == 0 && rng.IntN(2) == 0 {
+					s.Extras = make([]core.Extra, len(s.Cells))
+				}
+				if len(s.Extras) > 0 {
+					s.Extras[y*cols+rng.IntN(cols)].Link = uint32(rng.IntN(2))
+				}
+				damage([]uint64{1 << y})
+			case 3:
+				if p.Selected = nil; rng.IntN(2) == 0 {
+					p.Selected = &Selection{Spot{int64(y), rng.IntN(cols)}, Spot{int64(rows), 0}}
+				}
+			case 4:
+				s.State.Modes ^= core.ModeReverseScreen
+			case 5:
+				s.History, s.State.Lines, s.State.History = History{Lines: []Line{{Cells: slices.Repeat([]core.Cell{{Rune: 'h'}}, cols)}}}, 1, 1
+				s.Back = rng.IntN(2)
+				damage([]uint64{^uint64(0)})
+			case 6:
+				f.Focus = n
+			case 7:
+				f.Message = pick("", "no")
+			}
+			of := f.Panes[f.Focus]
+			of.Screen.State.Modes |= core.ModeCursorVisible
+			of.Screen.State.CursorX, of.Screen.State.CursorY = int32(rng.IntN(cols)), int32(rng.IntN(rows))
+			cursor := v.Draw(f)
+			plane := v.Extras(nil)
+			whole := &View{Line: v.Line, Focused: v.Focused, Top: v.Top, Own: v.Own}
+			whole.Resize(v.W, v.H)
+			g := *f
+			g.Panes = nil
+			for _, p := range f.Panes {
+				g.Panes = append(g.Panes, &Pane{Screen: p.Screen, Selected: p.Selected, Place: p.Place, Planes: p.Planes})
+			}
+			if at := whole.Draw(&g); at != cursor || !slices.Equal(whole.Cells, v.Cells) || !slices.EqualFunc(plane, whole.Extras(nil), slices.Equal) {
+				t.Fatalf("step %d: a frame of %d panes drawn from what changed is not the one drawn whole", step, len(places))
+			}
+			strip := -1
+			if v.room < v.H {
+				strip = v.barred()
+			}
+			seen := make([]bool, len(v.Cells))
+			for i, place := range places {
+				p := f.Panes[i]
+				is := alone[i].Draw(&shot{Screen: p.Screen, Selected: p.Selected, Bare: true, Asks: ""})
+				from := 0
+				if over := strip >= place.Y && strip < place.Y+place.H; over && i == f.Focus && p.Screen.Back > 0 && v.Top {
+					from = 1 // its view scrolled back begins under the strip
+					covered++
+				}
+				if p.Screen.State.Cols > int32(place.W) {
+					cut++
+				}
+				rows := slices.Collect(slices.Chunk(alone[i].Cells, place.W))
+				if p.Screen.Back > 0 { // where alone the strip is over a row, which is none of the pane's here
+					bare := &single{View: View{Own: v.Own}}
+					bare.Resize(place.W, place.H+1)
+					bare.Draw(&shot{Screen: p.Screen, Selected: p.Selected})
+					rows = slices.Collect(slices.Chunk(bare.Cells, place.W))[:place.H]
+				}
+				extras := make([][]core.Extra, place.H)
+				for y := range extras {
+					if extras[y] = make([]core.Extra, place.W); y < int(p.Screen.State.Rows) {
+						copy(extras[y], p.Screen.extras(p.Screen.first()+int64(y)))
+					}
+				}
+				for y := range place.H {
+					for x := range place.W {
+						at := (place.Y+y)*v.W + place.X + x
+						if seen[at] = true; place.Y+y == strip || from > y {
+							continue
+						}
+						if got, want := v.Cells[at], rows[y-from][x]; got != want {
+							t.Fatalf("step %d: pane %d of %v, on %dx%d, strip on %d: cell %d,%d is %+v, alone %+v", step, i, places, v.W, v.H, strip, x, y, got, want)
+						}
+						got, want := core.Extra{}, extras[y-from][x]
+						if row := plane[place.Y+y]; place.X+x < len(row) {
+							got = row[place.X+x]
+						}
+						if want.Link = p.Screen.Links[want.Link] + map[bool]uint32{true: want.Link}[p.Screen.Links == nil]; got != want {
+							t.Fatalf("step %d: pane %d of %v: the extra of cell %d,%d is %+v, want %+v", step, i, places, x, y, got, want)
+						}
+					}
+				}
+				if i == f.Focus && from == 0 {
+					if is.X, is.Y = is.X+place.X, is.Y+place.Y; is.Visible && is.Y != strip && is != cursor {
+						t.Fatalf("step %d: the cursor of pane %d of %v is %+v, want %+v", step, i, places, cursor, is)
+					}
+				}
+			}
+			for i, c := range v.Cells {
+				x, y := i%v.W, i/v.W
+				if y == strip {
+					continue
+				}
+				isLine := !seen[i]
+				if isLine != (c.Fg == line.Fg || c.Fg == focused.Fg) || !isLine {
+					if isLine != (c.Fg == line.Fg || c.Fg == focused.Fg) {
+						t.Fatalf("step %d: cell %d,%d of %v is %+v", step, x, y, places, c)
+					}
+					continue
+				}
+				goes := func(dx, dy int) bool {
+					x, y := x+dx, y+dy
+					return x >= 0 && x < v.W && y >= area.Y && y < area.Y+area.H && !seen[y*v.W+x]
+				}
+				joins, near := 0, false
+				for j, d := range [][2]int{{0, -1}, {0, 1}, {-1, 0}, {1, 0}} {
+					if goes(d[0], d[1]) {
+						joins |= 1 << j
+					}
+				}
+				q := places[f.Focus]
+				near = x >= q.X-1 && x <= q.X+q.W && y >= q.Y-1 && y <= q.Y+q.H
+				runes := map[int]string{0: "│─", 1: "│", 2: "│", 3: "│", 4: "─", 8: "─", 12: "─", 7: "┤", 11: "├", 13: "┴", 14: "┬", 15: "┼"}
+				if !strings.ContainsRune(runes[joins], c.Rune) || len(places) > 2 && near != (c.Fg == focused.Fg) || !near && c.Fg == focused.Fg {
+					t.Fatalf("step %d: the border's cell %d,%d of %v, the focus on %d, is %q in %+v, joined %#x", step, x, y, places, f.Focus, c.Rune, c, joins)
+				}
+			}
+		}
+	}
+	if most < 6 || covered < 20 || cut < 1000 {
+		t.Errorf("frames of %d panes at most, %d with one scrolled back beneath the strip, %d whose screen is wider: too few to tell", most, covered, cut)
+	}
+}
+
+// The one border between two panes is at both: its first half is lit for the first of them, and
+// the rest for the other
+func TestTheBorderBetweenTwoPanesTellsWhichHasTheFocus(t *testing.T) {
+	line, focused := terminal.Cell{}, terminal.Cell{Attrs: terminal.AttrBold}
+	for _, upright := range []bool{true, false} {
+		for focus, want := range []string{"###...", "...###"} {
+			v := &View{Line: &line, Focused: &focused}
+			v.Resize(6, 6)
+			f := &Frame{Bare: true, Focus: focus, Borders: []Border{{Rect{X: 2, W: 1, H: 6}, upright}},
+				Panes: []*Pane{{Screen: screen(1, ""), Place: Rect{W: 2, H: 6}}, {Screen: screen(1, ""), Place: Rect{X: 3, W: 3, H: 6}}}}
+			if !upright {
+				f.Borders[0].Rect, f.Panes[0].Place, f.Panes[1].Place = Rect{Y: 2, W: 6, H: 1}, Rect{W: 6, H: 2}, Rect{Y: 3, W: 6, H: 3}
+			}
+			v.Draw(f)
+			got := ""
+			for i := range 6 {
+				c := v.Cells[2*6+i]
+				if upright {
+					c = v.Cells[i*6+2]
+				}
+				got += map[bool]string{true: "#", false: "."}[c.Attrs&terminal.AttrBold != 0]
+			}
+			if got != want {
+				t.Errorf("upright %v, pane %d with the focus: the border is lit %s, want %s", upright, focus, got, want)
+			}
 		}
 	}
 }

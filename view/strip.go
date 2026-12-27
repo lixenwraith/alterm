@@ -135,6 +135,7 @@ type stripped struct {
 	tabs            []Tab
 	current         int
 	prefix, message string
+	asks, text      string
 	back, held      int
 	moded           bool
 	mode            Mode
@@ -142,21 +143,27 @@ type stripped struct {
 
 // restripped reports whether what f's strip shows differs from what the strip
 // drawn last showed, or every cell is to be drawn, and takes it as drawn
-func (v *View) restripped(f *Frame) bool {
-	last, back, held, moded := &v.stripped, 0, 0, f.Mode != nil && f.List == nil
-	if s := f.Screen; !moded && s != nil && s.Back > 0 && f.List == nil {
-		back, held = s.Back, int(s.State.History)
+func (v *View) restripped(f *Frame, p *Pane) bool {
+	last, back, held, mode := &v.stripped, 0, 0, (*Mode)(nil)
+	if p != nil && f.List == nil {
+		if mode = p.Mode; mode == nil && p.Screen.Back > 0 {
+			back, held = p.Screen.Back, int(p.Screen.State.History)
+		}
 	}
-	if !v.restrip && f.Current == last.current && f.Prefix == last.prefix && f.Message == last.message &&
-		back == last.back && held == last.held && moded == last.moded && (!moded || *f.Mode == last.mode) &&
-		same(f.Tabs, last.tabs) && same(f.Left, last.left) && same(f.Right, last.right) {
+	moded, says, said := mode != nil, len(f.Prefix)+len(f.Message)+len(f.Asks) > 0, len(last.prefix)+len(last.message)+len(last.asks) > 0
+	if !v.restrip && f.Current == last.current && back == last.back && held == last.held &&
+		(!says && !said || f.Prefix == last.prefix && f.Message == last.message && f.Asks == last.asks && f.Text == last.text) &&
+		moded == last.moded && (!moded || *mode == last.mode) && same(f.Tabs, last.tabs) && same(f.Left, last.left) && same(f.Right, last.right) {
 		return false
 	}
 	v.restrip = false
 	*last = stripped{left: f.Left, right: f.Right, tabs: f.Tabs, current: f.Current, prefix: f.Prefix, message: f.Message,
-		back: back, held: held, moded: moded}
+		asks: f.Asks, text: f.Text, back: back, held: held, moded: moded}
 	if moded {
-		last.mode = *f.Mode
+		last.mode = *mode
+	}
+	if f.List != nil { // under which no text is typed
+		last.asks = ""
 	}
 	return true
 }
@@ -204,11 +211,11 @@ func (v *View) strip(row []terminal.Cell) {
 	room := len(row) - prefixed - placed
 
 	// The cells the middle wants, and the least it has before what is at the left gives way
-	asks, names, wants, least := s.moded && s.mode.Asks != "", false, 0, 0
+	asks, names, wants, least := s.asks != "", false, 0, 0
 	left, right := width(s.left), width(s.right)
 	switch {
 	case asks:
-		wants = columns(asked(s.mode.Asks)) + columns(s.mode.Text) + 1 // and the cursor's
+		wants = columns(asked(s.asks)) + columns(s.text) + 1 // and the cursor's
 		least = min(wants, room/2)
 	case s.message != "":
 		wants = 1 + columns(s.message)
@@ -282,8 +289,7 @@ func asked(asks string) string { return " " + asks + ": " }
 // ask draws what is typed on the strip after what it is, as much of its end as there is
 // room for, and returns the cell it goes on at
 func (v *View) ask(row []terminal.Cell, own terminal.Cell) int {
-	m := &v.stripped.mode
-	at, text := v.put(row, 0, asked(m.Asks), own), m.Text
+	at, text := v.put(row, 0, asked(v.stripped.asks), own), v.stripped.text
 	for over := columns(text) - max(len(row)-at-1, 0); over > 0 && text != ""; {
 		runes, cols := cell(text)
 		over, text = over-cols, text[len(runes):]

@@ -302,8 +302,8 @@ func TestATerminalThatIsGoneEndsItsClient(t *testing.T) {
 					t.Errorf("the client ended with status %d, saying %q", status, said)
 				}
 			}
-			if left, err := client.List(cfg); len(left) != 1 || !strings.HasPrefix(left[0], "1: ") {
-				t.Errorf("of the first client's session, which each after it showed, there is %q, %v", left, err)
+			if left := sessions(cfg); len(left) != 1 || !strings.HasPrefix(left[0], "1: ") {
+				t.Errorf("of the first client's session, which each after it showed, there is %q", left)
 			}
 		})
 	}
@@ -396,13 +396,13 @@ func TestTheSettingsAreReadAgainByTheirKey(t *testing.T) {
 	o.types("\x02x") // no command's now, which drops the prefix
 	o.types("\x1b[15;5~y")
 	o.shows(t, "^[[15;5~y")
-	reads(shell+"\n[bindings]\nreload = \"c\"\n", " settings refused, line 3: bindings.reload: c is new's key ")
+	reads(shell+"\n[bindings]\nreload = \"c\"\nnew = \"c\"\n", " settings refused, line 3: bindings.reload: c is new's key ")
 	o.types("z\x1b[15~") // by the chord of the file before, which stands
 	o.shows(t, "yz")
 	o.shows(t, " settings refused, line 3: ")
 	reads(string(first), " settings read      ")
 	o.types("\x02x")
-	o.shows(t, " 1  2 ")
+	o.shows(t, " 1-  2 ")
 }
 
 // programs is settings of the test's own whose keys behind the prefix run a program each: e one
@@ -423,6 +423,7 @@ never = "n"
 none = "x"
 floods = "b"
 next = "o"
+tab_close = "Q"
 [chords]
 never = "f9"
 `, pids))
@@ -445,15 +446,15 @@ func ended(t *testing.T, cfg config.Config, what string, pid int) {
 	t.Helper()
 	var lines []string
 	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
-		if lines, _ = client.List(cfg); unix.Kill(pid, 0) == unix.ESRCH && len(lines) == 1 {
+		if lines = sessions(cfg); unix.Kill(pid, 0) == unix.ESRCH && len(lines) == 1 {
 			return
 		}
 	}
 	t.Errorf("%s: a program is there still, or its session: %q", what, lines)
 }
 
-// A key's program is shown in a tab over the shell's, which is back as the program ends, or the
-// tab goes, by whichever command, and the program with it; one that is no file is said so, and one
+// A key's program is shown in a tab of the group's, and the shell's is back as the program ends, or is
+// killed or its tab closed, once that is typed; one that is no file is said so, and one
 // in the background holds the client up in nothing, whatever it prints
 func TestAKeysProgramRunsOverTheShell(t *testing.T) {
 	cfg, pid := programs(t)
@@ -477,13 +478,13 @@ func TestAKeysProgramRunsOverTheShell(t *testing.T) {
 	alone("it ends at a key")
 	o.keys <- []byte("\r")
 	alone(shell)
-	for n, leaves := range []string{"d", "&"} {
+	for n, leaves := range []string{key + "&", key + "Qy\r"} {
 		o.keys <- []byte(key + "n")
 		alone("it never ends")
 		never := pid(n + 1)
 		o.keys <- []byte(key + "o" + key + "n") // and shown again
 		alone("it never ends")
-		o.keys <- []byte(key + leaves)
+		o.keys <- []byte(leaves)
 		alone(shell)
 		ended(t, cfg, "its tab left by "+leaves, never)
 	}
@@ -506,9 +507,9 @@ func TestAKeysProgramRunsOverTheShell(t *testing.T) {
 	o.keys <- []byte(key + "d")
 }
 
-// A program in a tab goes with the client, whether that is asked to end or its terminal is gone,
-// and the shell goes on
-func TestAProgramInATabGoesWithItsClient(t *testing.T) {
+// A program in a tab stays as the client ends, asked to or its terminal gone, and is what the next one
+// shows, whose key for it starts no other
+func TestAProgramInATabOutlivesItsClient(t *testing.T) {
 	cfg, pid := programs(t)
 	for n, end := range []struct {
 		how string
@@ -517,13 +518,16 @@ func TestAProgramInATabGoesWithItsClient(t *testing.T) {
 	}{
 		{"asked to end", "new", func(o *tty) { client, _ := o.guarded(0); unix.Kill(client, unix.SIGTERM); o.pty.Wait() }},
 		{"its terminal gone", "", func(o *tty) { o.goes() }},
+		{"told to detach", "", func(o *tty) { o.types("\x02d"); o.pty.Wait() }},
 	} {
 		o := onTTY(t, cfg, "alterm "+end.ask)
-		o.shows(t, "the shell of the settings")
+		o.shows(t, map[bool]string{true: "the shell of the settings", false: "it never ends"}[n == 0])
 		o.types("\x02n")
 		o.shows(t, "it never ends")
-		never := pid(n + 1)
+		never := pid(1)
 		end.do(o)
-		ended(t, cfg, "the client "+end.how, never)
+		if left := sessions(cfg); len(left) != 2 || unix.Kill(never, 0) != nil {
+			t.Fatalf("the client %s, there is %q", end.how, left)
+		}
 	}
 }

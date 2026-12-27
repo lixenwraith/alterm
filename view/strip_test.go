@@ -58,7 +58,7 @@ func TestWhatStandsOnTheStripHasItsPlace(t *testing.T) {
 		return b.String()
 	}
 	for step := range 60000 {
-		f, w := &Frame{}, rng.IntN(120)
+		f, w := &shot{}, rng.IntN(120)
 		var left, right []terminal.Cell
 		side := func(of uint8, most int) (pieces []Piece, cells []terminal.Cell) {
 			for range rng.IntN(4) {
@@ -91,9 +91,9 @@ func TestWhatStandsOnTheStripHasItsPlace(t *testing.T) {
 			f.Message = "x" + text(100)
 		}
 		if rng.IntN(6) == 0 {
-			f.Mode = &Mode{Asks: "find", Text: text(60), Line: 7, Lines: 9}
+			f.Mode, f.Asks, f.Text = &Mode{Line: 7, Lines: 9}, "find", text(60)
 		}
-		v := View{Bar: new(owner(own)), Lit: new(owner(lits)), Center: rng.IntN(2) == 0}
+		v := single{View: View{Bar: new(owner(own)), Lit: new(owner(lits)), Center: rng.IntN(2) == 0}}
 		v.Resize(w, 1)
 		cursor := v.Draw(f)
 
@@ -148,7 +148,7 @@ func TestWhatStandsOnTheStripHasItsPlace(t *testing.T) {
 		if f.Message != "" || f.Mode != nil { // which has half of it before the left gives way
 			said, text := alone(f.Message, owner(own)), []terminal.Cell(nil)
 			if f.Mode != nil {
-				said, text = alone("find: ", owner(own)), append(alone(f.Mode.Text, owner(own)), terminal.Cell{Rune: ' ', Fg: owner(own).Fg, Bg: owner(own).Bg})
+				said, text = alone("find: ", owner(own)), append(alone(f.Text, owner(own)), terminal.Cell{Rune: ' ', Fg: owner(own).Fg, Bg: owner(own).Bg})
 			}
 			blank := terminal.Cell{Rune: ' ', Fg: owner(own).Fg, Bg: owner(own).Bg}
 			said = append([]terminal.Cell{blank}, said...)
@@ -251,9 +251,9 @@ func TestTheTabsStayAsTheRightChanges(t *testing.T) {
 	rng := rand.New(rand.NewPCG(23, 24))
 	for range 5000 {
 		w := 60 + rng.IntN(100)
-		f := &Frame{Left: []Piece{{Text: strings.Repeat("l", rng.IntN(20)), Style: Bar}},
+		f := &shot{Left: []Piece{{Text: strings.Repeat("l", rng.IntN(20)), Style: Bar}},
 			Tabs: []Tab{tab(1, strings.Repeat("a", rng.IntN(20)), "", true), tab(2, strings.Repeat("b", rng.IntN(20)), "", false)}}
-		v := View{Center: true}
+		v := single{View: View{Center: true}}
 		v.Resize(w, 1)
 		tabs := func(right string) (at int) {
 			f.Right = []Piece{{Text: right, Style: Bar}}
@@ -278,8 +278,8 @@ func TestABlankPieceTakesTheCellsItsTextDoes(t *testing.T) {
 	mark := Piece{Text: " 中é\u0301! ", Style: terminal.Cell{Fg: color.RGB{R: 1}}, Under: core.Extra{Under: color.RGB{R: 1}, Kind: core.UnderIndex}}
 	blank := mark
 	blank.Blank = true
-	for _, f := range []Frame{{Left: []Piece{mark, {Text: "a", Style: Bar}}}, {Right: []Piece{mark, {Text: "a", Style: Bar}}}, {Tabs: []Tab{{Piece: mark}, tab(2, "", "", false)}}} {
-		v := View{Own: &Palette{1: 1<<24 | 0x020000}}
+	for _, f := range []shot{{Left: []Piece{mark, {Text: "a", Style: Bar}}}, {Right: []Piece{mark, {Text: "a", Style: Bar}}}, {Tabs: []Tab{{Piece: mark}, tab(2, "", "", false)}}} {
+		v := single{View: View{Own: &Palette{1: 1<<24 | 0x020000}}}
 		v.Resize(20, 1)
 		v.Draw(&f)
 		shown := slices.Clone(v.Cells)
@@ -393,10 +393,10 @@ type drawn struct {
 // shown is the strip of a frame w wide with pieces at its left, and beside them a mark at each end
 func shown(t testing.TB, w int, pieces []Piece) []drawn {
 	names := map[rune]string{}
-	v := View{Name: func(n rune, runes string) { names[n] = runes }}
+	v := single{View: View{Name: func(n rune, runes string) { names[n] = runes }}}
 	v.Resize(w, 2)
 	mark := Piece{Text: "|", Style: Lit}
-	v.Draw(&Frame{Left: slices.Concat([]Piece{mark}, pieces, []Piece{mark}), Screen: screen(1, "")})
+	v.Draw(&shot{Left: slices.Concat([]Piece{mark}, pieces, []Piece{mark}), Screen: screen(1, "")})
 	extras := v.Extras(nil, nil)
 	if extras[0] != nil || extras[1] != nil != v.Inked() {
 		t.Fatalf("the strip's underlines lie on the rows %v", extras)

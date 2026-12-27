@@ -211,7 +211,7 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   arrive, 50 ms at most, so a test answers each `History` before it waits for
   the `Ack`; the fuzz target zeroes each session's `since` between two draws
   to draw what it asked for and a fuzzed server never sends.
-- Every value `view.Draw` holds across its row copies is reloaded after each
+- Every value `view.Pane.draw` holds across its row copies is reloaded after each
   `memmove`, so code added around them cost every-row frames up to 4 %: the strip
   and the cursor are drawn apart, in `finish`, what a frame drawn whole takes in
   `anew`, and the copies hold the view and the frame alone. Instructions a frame
@@ -324,6 +324,16 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   (`retryAfter`) as the terminal had yet to answer: medians of one binary part by that, so
   builds are compared by the starts that had it at once.
 
+- A client is driven against a tree by `hub` (client/hub_test.go), a stand-in server that does each
+  `Change` and answers when it is told to. Where a test sends its own trees they are those a server
+  sends, or `sound` ends the client.
+- That keys typed behind a focus wait is found with the server stopped as they come (SIGSTOP), a hundred
+  times: one that answers at once hides it.
+- A program's name follows its shell's by a moment, `shell` and then `sh`: two clients are compared once
+  both rest, and again where they part.
+- `view` compares a frame's lists by where they lie (`same`): what changes one gives it another slice.
+- What a frame pays with one pane is paid per pane by all: a map looked up in `client.update` cost 31
+  instructions, and what the strip shows, copied to be compared, 55.
 - toml's parser says the line after for what ends with its line (a key set twice, a bracket left
   open) and none for a key it takes for no key: `config.unparsed` asks it of the file's first lines.
 - That two clients are alike is read from what their terminals and servers were told, key by key

@@ -13,33 +13,68 @@ lays out its frames and `config` reads its settings.
 - Clients that start at once start a server each: the first to lock the socket's directory
   serves them all. One whose own left the socket to another asks again, twice at most, as
   that has its lock a moment before it listens.
-- `Hello` each way, then for `alterm` alone a `List`, whose newest session it
-  shows or else starts one, then the `Attach`: the screen's size less a row of the
-  strip's, and the directory alterm was started in.
+- `Hello` each way, then a `Watch`, whose first `Tree` has every group. `alterm` shows the
+  `Last`, or starts a session in `main` where there is none, and `attach` the group asked for,
+  its tab and its pane where that is a session's; `new` starts one, whose group it shows once
+  the tree has that.
+
+## Groups, tabs and panes
+
+- What a client shows is its copy of the server's tree (`wire.Tree.Apply`) and nothing beside:
+  a command is a `Change`, or an `Attach` with a place, and what came of it is shown as the tree
+  says so (`client.heed`), as what another client did is. None is drawn ahead of the server's word,
+  a round trip of 0.2 ms. The client's own are the group it shows and the one before that.
+- It is attached to the panes its frame shows and to no other (`client.arrange`), so a hidden one
+  costs nothing. Of one that goes it keeps the view scrolled back, the mode and what is selected,
+  for as long as there is one of these, and reads the rest again as it comes back.
+- The panes take the sizes of the client that typed in the tab last, or changed it. So one that
+  starts or changes its group shows the tab that is shown already (`client.lead`), and a program is
+  told its size as the client comes, not at its first key.
+- What is typed behind a change waits until the server has done or refused it, by the client's number
+  for it (`client.later`), as it does behind a motion: so a key goes to the pane that has the focus
+  by then, and the next command is of the tree that the one before left. 1,024 events wait at most.
+- A tree is taken only where each group has a tab and shows one of its own, and all that is named
+  is there once (`sound`): no alterm server sends another, and the client ends at one.
+- A tab is laid by the shares of its parts and the least that each takes, a cell for each pane and each
+  line ([wire.md](wire.md#a-tabs-parts)), so clients of a size draw the lines at the same cells
+  (`lay`). Where there is no cell for each the pane with the focus is shown alone, marked as one that
+  fills its tab is, and all are back as there is room.
+- A session beside a pane is asked for at the size it has once it is there (`split`), so its program
+  starts at that and is told no other.
+- To a side is the pane whose edge the line there touches; of several the one that had the focus last by
+  the client's count; past the tab's edge those at the other. A border's step goes as far as the panes
+  on either side of it each keep a cell, and is told in shares that give the same cells again.
+- With the group gone the client shows the one it showed before, or else the one that comes to its place,
+  and with the last it ends.
 
 ## A frame
 
-- Each session's screen is kept by `Update.Apply`. An update of the session
-  shown owes a frame; of another, one whose bell rang marks its tab, and any
-  other is acknowledged at once.
+- Each shown session's screen is kept by `Update.Apply`, and an update owes a frame. A bell and
+  output in a pane not shown are told by the tree, and mark its tab.
 - A frame is flushed only while the terminal's `Waits()` is false, and tried
   again every 4 ms while it is true. Every update a frame shows is acknowledged
   once it is flushed, and the server sends a session's next update only then:
   behind a slow terminal the server gathers what changes, and the terminal is
   sent fewer frames, each whole.
-- `view` keeps the frame and copies into it the rows an update marks alone; a
-  scroll, another session shown, a new size or a list draws it whole. The strip
-  is drawn only when what it shows changes.
-- What a terminal has beside a frame's cells is the shown session's too, by the
+- `view` keeps the frame and copies into it the rows an update marks alone, of the pane it
+  is of: one of four costs its own cells. A scroll or a new size draws its pane whole, and panes
+  laid otherwise or a list the frame. The strip is drawn only when what it shows changes.
+- Each pane (`view.Pane`) has its own rows drawn, its view, its selection, its colors and its
+  extras, and its cells are those of a frame of its own. A wide rune cut by its edge, as by a program
+  not told its new size yet, is a blank.
+- A line between two panes is drawn as the frame is laid, and its joints as the lines that meet there
+  (`view.View.rule`). It has the focused style where it touches that pane, but between two panes alone
+  half of it does, the upper or the left one for the first.
+- What a terminal has beside a frame's cells is that of the pane with the focus, by the
   `Terminal`'s own calls in both front ends; a terminal's own title and shape are
   given back by its `Fini`. The cursor goes ahead of the frame, which ends at it
   inside its own update: its place, and its shape (`State.Cursor`) where it
   changed. The title and the bell go behind it: a frame waits while the terminal
   has output to write, 4.4 ms with a title ahead of it for 0.06 behind.
-- The terminal is rung for the shown session's bell, then not again for 200 ms: a
+- The terminal is rung for the bell of any pane shown, then not again for 200 ms: a
   program can ring without end. One that sets titles without end has one a frame,
   so a terminal that reads nothing is owed no more.
-- The terminal reports the pointer only while the shown program's modes ask,
+- The terminal reports the pointer only while the modes of the focused pane's program ask,
   so its own selection and wheel work otherwise. Pastes arrive whole.
 
 ## The strip
@@ -50,9 +85,10 @@ lays out its frames and `config` reads its settings.
   and those at the right.
 - The keys of `[strip]` and the shapes of their values are those a script will set: each is a
   value a table can hold, and a side a list of pieces.
-- A session's tab is put together again as what it tells changes, and the strip drawn again as a
+- The tabs are put together again as the tree changes, or a title does, and the strip drawn again as a
   piece does: a frame compares them and no more. A title is cut to its cells first, with no rune
   at its ends that would join what the settings have beside it.
+- A tab's title and program are those of its pane with the focus, and its marks tell of any of its panes.
 - A style lies over the strip's own as it is drawn (`view.Over`). The strip's own with none set is
   the terminal's two colors swapped, which is a cell reversed with neither named: a color set
   over that is the other one of the cell's.
@@ -82,8 +118,8 @@ lays out its frames and `config` reads its settings.
 
 ### Its row
 
-- With `row = "tabs"` the strip has a row of its own over two tabs or more. As they go
-  from one to two and back each session is told its new size, once, and for nothing that the
+- With `row = "tabs"` the strip has a row of its own while its group has two tabs or more. As they go
+  from one to two and back each pane shown is told its new size, once, and for nothing that the
   strip says. A new session is asked for at the size it has beside the tabs there are, so a
   second one's program starts at that and is told no other.
 - Over one tab no row is the strip's (`view.Frame.Bare`): it is drawn over the last while it
@@ -120,10 +156,13 @@ lays out its frames and `config` reads its settings.
 - A key typed before the answer arrives in legacy form, so a chord matches
   both: `KeyCtrlC` is `c` with Ctrl.
 - Where a key is pressed is a place (`config.Place`): after the prefix, alone,
-  over the list, over a search's text, in the mode that selects. Each command
-  says at which its keys count, and a key two commands name is refused for one place
+  over the list, over a text typed, in the mode that selects. Each command
+  says at which its keys count, and a key the file gives two is refused for one place
   alone, so vi's letters stand beside a prefix's. No key is written in code: one with no
   binding at its place does nothing, or is the program's.
+- The file's keys are bound first and then the defaults, a command at a time, each but where its key
+  is taken by then: so the file wins, and what a default lost is not told of. A command new to alterm
+  has no key by default, as every key it took would be one that a program had.
 - `[chords]` count in a window, and nested with `nested_chords` (`client.chorded`): the same
   keys at the same places, so that one is another command's in neither.
 - Which chords a terminal that sends bytes tells apart `config.Chord.InBytes` says. A test holds it
@@ -144,15 +183,12 @@ lays out its frames and `config` reads its settings.
 ## Programs that keys run
 
 - One in a tab is a session the client asks of the server as it does a shell's, by an `Attach` with
-  the program for its command, and the server knows no more of it: `alterm ls` lists it while it
-  runs. That it goes with its tab is the client's doing (`session.program`): it sends a `Kill` where
-  it would a `Detach`, and one for each such tab as it ends in order. One whose `Attach` is not
-  answered yet has no number to be killed by, so the client waits for the answer, 5 s at most.
-- Its tab knows the session its key was pressed over last (`session.over`), which is shown again as
-  the tab goes. As that one goes first, what it was opened over itself takes its place.
+  the program for its command, and once the tree has it the client gives its tab the program's name in
+  the settings. The server knows no more of it, so it goes on as the client ends, and any client finds it.
 - A key held down comes as press after press, but where the program shown asks for releases. So a
-  program has one tab, asked for once, and over it its key does nothing: passed on, the second press
-  would end a `cmatrix -s` as it begins.
+  program has one tab in a group, found by that name, and over it its key does nothing: passed on, the
+  second press would end a `cmatrix -s` as it begins.
+- As it ends the server shows the tab its group showed before.
 - One with no terminal is run as a link's opener is (`client.spawn`), in a session of its own with
   nothing to read and nowhere to print, so nothing it does holds the client up. It is not ended with
   the client, nor kept from running twice: a key that turns the sound up is pressed again at once.
@@ -179,13 +215,13 @@ lays out its frames and `config` reads its settings.
 
 ## How a client ends
 
-- The client ends as its last tab goes, as its window is closed, and as the X server
+- The client ends as the last group goes, as its window is closed, and as the X server
   the window is on goes away, which the window posts as its close. One that goes in the
   middle of a close changes nothing of it. (With a libX11 before 1.7 Xlib ends the process
   in both.) Each ends the client alone: the server is a process of its own, and its
   sessions are there for the next client, nested or in a window on another display.
 - SIGTERM, SIGHUP and SIGINT end the client in order, in a window too, whose terminal takes none
-  of them: the programs that keys run in tabs go with it.
+  of them.
 - The client puts its terminal back as it ends, by those three as well. What
   ends it outright, SIGKILL, SIGQUIT or a crash, leaves that to its guard, a second process
   that terminal's `Guard` starts (its doc/guard.md has what it does): alterm's own binary
@@ -253,12 +289,12 @@ lays out its frames and `config` reads its settings.
 ## The pointer and a selection
 
 - A window reports the pointer always, as a terminal does nested where
-  `pointer = "alterm"`. The program shown takes it on the live screen where its
+  `pointer = "alterm"`. The program of the pane with the focus takes it on the live screen where its
   modes ask and `pointer_modifier` is not held, and in the mode that selects by keys
   never; a press's drags and release go where it went.
 - A selection is cells of a session's lines, numbered from the first ever sent
-  to history, so it holds its place as lines arrive. A change to a line it
-  spans, the alternate screen or another session shown drops it.
+  to history, so it holds its place as lines arrive, and while its pane is hidden. A change to a
+  line it spans or the alternate screen drops it.
 - Its text is taken as it is made, once the lines it spans are kept: a row that
   wraps joins the next, the erased cells after a row's last rune are cut, and a
   line feed ends each other row but the last.
@@ -272,8 +308,8 @@ lays out its frames and `config` reads its settings.
 
 ## The mode that selects by keys
 
-- It is one client's over the session it shows, left by its commands, as another session is
-  shown or its own ends, and by a paste. Its cursor is a cell of the view and the
+- It is one client's over a pane, left by its commands, as its session ends, and by a paste, and stays
+  while the focus is another's or the pane is hidden. Its cursor is a cell of the view and the
   terminal's own is placed there, so no cell changes for it: a steady block, or on a cell
   that is selected a line under it, as a block there shows the cell as one that is not.
 - The view holds its lines (`view.Screen.Held`): those it shows of the screen are kept as
@@ -353,10 +389,10 @@ ink in gray, %     0   65    0   48    0   52   28   21    0   13    0    9    0
 
 A state counts it and a `Fetch` brings it.
 
-- A selection a program sets, in any session a client shows a tab of, goes to the
-  terminal as the user's do. As `Copies` moves past the count the session's first
-  update showed, the client asks for both selections and hands on each put at a
-  count past the last it took: once, and never one set before it attached.
+- A selection a program sets, in any session there is, goes to the terminal as the user's do. The
+  tree counts those of each (`wire.Pane.Copies`), and an update those of a pane shown. As that moves
+  past the count the client first knew, it asks for both selections and hands on each put at a
+  count past the last it took: once, and never one set before it started.
 - It goes behind a frame, and the next is asked for behind that frame, so a program
   that sets them without end is held to what the terminal takes: the client held 26 MB
   at most as one set 400 KB at a time.
@@ -403,11 +439,13 @@ A state counts it and a `Fetch` brings it.
   xterm, its selection's color left out of the swap, also draws a cell that SGR 7
   reverses over a background of its own in none of that color: here it keeps it.
 - What is asked of a session the server let go of meanwhile, its program ended, is
-  refused, and the strip says nothing of it: only an `Attach`'s refusal is the user's.
+  refused, and the strip says nothing of it: only a refusal by a number of the client's is the user's.
 - A cluster is a number in a cell, and the terminal draws it by the runes that number is
   named (`SetCluster`). As `Clusters` moves past the names a session's screen has, the
   frame asks for the rest and waits, 50 ms at most; a selection reads them. Sessions
-  number alike, so as another is shown each number is named as it has it, or nothing.
+  number alike: one shown alone has its own numbers, and of several one does, the others' clusters
+  taking numbers from the last down, by their runes (`client.rename`), written as their cells are
+  copied. As another is shown each number is named as it has it, or nothing.
 - The texts alterm writes itself, a tab's title, a list, a message and a text typed, are
   laid in cells as a core lays them, and their clusters take the numbers past
   `core.ClusterMost`, which no session's has: one each as long as the strip or the list
@@ -420,8 +458,8 @@ A state counts it and a `Fetch` brings it.
   the color its program set: with the cells of each row drawn, where a program set colors
   or reversed its screen, so no other session's frame is looked at for it.
 - Nested, a link's URI is asked for as an update or history brings its cells, once, and
-  named to the terminal (`SetLink`), which shows the link itself; as another session is
-  shown its links take the numbers. A window is named none: its links are alterm's.
+  named to the terminal (`SetLink`), which shows the link itself, by numbers taken as the clusters'
+  are. A window is named none: its links are alterm's.
 
 ## Measured
 
@@ -835,3 +873,30 @@ a key to the screen, ms            0.88    0.88        -     0.88
 - No frame does more than it did, and none allocates.
 - A key is looked up among the commands' only where one may be bound to it: behind the prefix, with
   none set, or scrolled back, and among the chords where those count.
+
+Groups, tabs and panes, against the build before them and a copy of that: `BenchmarkFrame`'s
+instructions under callgrind, a long run less a short one, and medians of 24 rounds in turn on one
+core; and `bench`'s rows on 64 MiB, medians of seven rounds in turn, a key's of fourteen:
+
+```
+                                      instructions                  ns/op
+                                 before    copy     this   before    copy    this
+one row                           3,061   3,080    3,018      330     332     332
+every row                        52,834  52,850   52,761   12,158  12,161  12,058
+one row, a selection              5,804   5,895    5,915      440     439     436
+one row, scrolled back           30,574  30,605   30,246    4,414   4,393   4,396
+one row, a link                   8,772   8,703    7,938      635     635     578
+every row, in the mode           30,717  30,653   30,810    8,352   8,388   8,374
+one row, of one of four panes         -       -    3,438        -       -     198
+every row, of one of four panes       -       -   19,115        -       -   2,175
+
+                                 before    copy     this
+plain, MB/s in                      132     138      134
+styled, MB/s in                     113     113      110
+a key to the screen, ms            0.52    0.50     0.50
+```
+
+- With one pane no row is slower than the copy's spread, and no frame allocates.
+- Of four panes with one writing its cells alone are drawn: a row of it takes 40 % less time than one of
+  the screen's width, and all of it less than a fifth of the screen's.
+- A link's rows are found by their plane's bits, and no more by a look at each.
