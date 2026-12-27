@@ -5,10 +5,11 @@ go 1.27.5
 require (
 	github.com/ebitengine/purego v0.11.3
 	github.com/lixenwraith/color v0.3.0
+	github.com/lixenwraith/config v0.8.1
 	github.com/lixenwraith/font v0.3.0
 	github.com/lixenwraith/terminal v0.42.0
 	github.com/lixenwraith/terminal/window v0.42.0
-	github.com/lixenwraith/toml v0.11.0
+	github.com/lixenwraith/toml v0.13.0
 	golang.org/x/sys v0.51.0
 	golang.org/x/term v0.49.0
 )

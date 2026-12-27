@@ -164,7 +164,7 @@ func parseText(s string, first, last Name) (Text, error) {
 		name := strings.TrimFunc(braced, func(r rune) bool { return r != '_' && !unicode.IsLetter(r) && !unicode.IsDigit(r) })
 		n := slices.Index(names[first:last+1], name)
 		if n < 0 {
-			return nil, fmt.Errorf("\"{%s}\" is not %s", braced, listed(names[first:last+1]))
+			return nil, fmt.Errorf("\"{%s}\" is not %s", braced, spoken(names[first:last+1]))
 		}
 		flush()
 		before, after, _ := strings.Cut(braced, name)
@@ -174,23 +174,25 @@ func parseText(s string, first, last Name) (Text, error) {
 	return t, nil
 }
 
-// listed is names as a sentence has them
-func listed(names []string) string {
+// spoken is names as a sentence has them
+func spoken(names []string) string {
 	return strings.Join(names[:len(names)-1], ", ") + " or " + names[len(names)-1]
 }
 
 // strip is the strip's table as the settings file spells it
-type strip struct {
-	Row    string  `toml:"row"`
-	At     string  `toml:"at"`
-	Align  string  `toml:"align"`
-	Style  string  `toml:"style"`
-	Left   []piece `toml:"left"`
-	Tab    texted  `toml:"tab"`
-	Shown  texted  `toml:"shown"`
-	Bell   styled  `toml:"bell"`
-	Unseen styled  `toml:"unseen"`
-	Right  []piece `toml:"right"`
+type strip = stripped[[]piece]
+
+type stripped[pieces any] struct {
+	Row    string `toml:"row"`
+	At     string `toml:"at"`
+	Align  string `toml:"align"`
+	Style  string `toml:"style"`
+	Left   pieces `toml:"left"`
+	Tab    texted `toml:"tab"`
+	Shown  texted `toml:"shown"`
+	Bell   styled `toml:"bell"`
+	Unseen styled `toml:"unseen"`
+	Right  pieces `toml:"right"`
 }
 
 // piece is a side's piece as the settings file spells it, texted a tab's, and styled what one
@@ -224,8 +226,8 @@ func styleOf(refuse func(key, format string, v ...any), key string, p styled) St
 	return s
 }
 
-// read is the Strip t spells, each value it cannot be refused by its key
-func (t *strip) read(refuse func(key, format string, v ...any), pick func(key, value string, names []string) int, within func(key string, v, least, most int)) Strip {
+// readStrip is the Strip t spells, each value it cannot be refused by its key
+func readStrip(t *strip, refuse func(key, format string, v ...any), pick func(key, value string, names []string) int, within func(key string, v, least, most int)) Strip {
 	style := func(key, spelled string) Style { return styleOf(refuse, key, styled{spelled}) }
 	text := func(key, spelled string, first, last Name) Text {
 		t, err := parseText(spelled, first, last)

@@ -5,6 +5,7 @@ package config
 import (
 	"bytes"
 	"cmp"
+	_ "embed"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -17,10 +18,12 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 
 	"github.com/lixenwraith/color"
+	conf "github.com/lixenwraith/config"
 	"github.com/lixenwraith/terminal"
 	"github.com/lixenwraith/toml"
 )
@@ -185,108 +188,107 @@ var tables = [...]struct {
 	at   Place
 }{{"bindings", AfterPrefix | OverList | OverText}, {"chords", Alone | OverList | OverText}, {"select", InMode}}
 
-// commands are each command's name in the settings file, where its keys are pressed, and
-// its default ones in each table, a space from one to the next: in the window those other
-// terminals bind, in the mode vi's, beside any that does the same and is no letter
+// commands are each command's name in the settings file, and where its keys are pressed: its
+// default ones are in alterm.toml, in the window those other terminals bind, in the mode vi's,
+// beside any that does the same and is no letter
 var commands = [Commands]struct {
-	name                 string
-	at                   Place
-	keys, chords, inMode string
+	name string
+	at   Place
 }{
-	CommandNew:          {"new", pressed, "c", "ctrl_shift_t", ""},
-	CommandNext:         {"next", pressed, "n", "ctrl_tab", ""},
-	CommandPrev:         {"prev", pressed, "p", "ctrl_shift_tab", ""},
-	CommandTabLast:      {"tab_last", pressed, "", "", ""},
-	CommandTab1:         {"tab_1", pressed, "", "", ""},
-	CommandTab2:         {"tab_2", pressed, "", "", ""},
-	CommandTab3:         {"tab_3", pressed, "", "", ""},
-	CommandTab4:         {"tab_4", pressed, "", "", ""},
-	CommandTab5:         {"tab_5", pressed, "", "", ""},
-	CommandTab6:         {"tab_6", pressed, "", "", ""},
-	CommandTab7:         {"tab_7", pressed, "", "", ""},
-	CommandTab8:         {"tab_8", pressed, "", "", ""},
-	CommandTab9:         {"tab_9", pressed, "", "", ""},
-	CommandTab10:        {"tab_10", pressed, "", "", ""},
-	CommandTabName:      {"tab_name", pressed, "", "", ""},
-	CommandTabClose:     {"tab_close", pressed, "", "", ""},
-	CommandMoveNext:     {"move_next", pressed, "", "", ""},
-	CommandMovePrev:     {"move_prev", pressed, "", "", ""},
-	CommandSplitRight:   {"split_right", pressed, "", "", ""},
-	CommandSplitDown:    {"split_down", pressed, "", "", ""},
-	CommandFocusLeft:    {"focus_left", pressed, "", "", ""},
-	CommandFocusRight:   {"focus_right", pressed, "", "", ""},
-	CommandFocusUp:      {"focus_up", pressed, "", "", ""},
-	CommandFocusDown:    {"focus_down", pressed, "", "", ""},
-	CommandBorderLeft:   {"border_left", pressed, "", "", ""},
-	CommandBorderRight:  {"border_right", pressed, "", "", ""},
-	CommandBorderUp:     {"border_up", pressed, "", "", ""},
-	CommandBorderDown:   {"border_down", pressed, "", "", ""},
-	CommandFill:         {"fill", pressed, "", "", ""},
-	CommandRotate:       {"rotate", pressed, "", "", ""},
-	CommandSend1:        {"send_1", pressed, "", "", ""},
-	CommandSend2:        {"send_2", pressed, "", "", ""},
-	CommandSend3:        {"send_3", pressed, "", "", ""},
-	CommandSend4:        {"send_4", pressed, "", "", ""},
-	CommandSend5:        {"send_5", pressed, "", "", ""},
-	CommandSend6:        {"send_6", pressed, "", "", ""},
-	CommandSend7:        {"send_7", pressed, "", "", ""},
-	CommandSend8:        {"send_8", pressed, "", "", ""},
-	CommandSend9:        {"send_9", pressed, "", "", ""},
-	CommandSend10:       {"send_10", pressed, "", "", ""},
-	CommandSendNext:     {"send_next", pressed, "", "", ""},
-	CommandSendPrev:     {"send_prev", pressed, "", "", ""},
-	CommandSendNew:      {"send_new", pressed, "", "", ""},
-	CommandGroupNew:     {"group_new", pressed, "", "", ""},
-	CommandGroupName:    {"group_name", pressed, "", "", ""},
-	CommandGroupEnd:     {"group_end", pressed, "", "", ""},
-	CommandGroupNext:    {"group_next", pressed, "", "", ""},
-	CommandGroupPrev:    {"group_prev", pressed, "", "", ""},
-	CommandGroupLast:    {"group_last", pressed, "", "", ""},
-	CommandGroupFind:    {"group_find", pressed, "", "", ""},
-	CommandDetach:       {"detach", pressed, "d", "", ""},
-	CommandKill:         {"kill", pressed, "&", "", ""},
-	CommandList:         {"list", pressed | OverList, "s", "", ""},
-	CommandListChoose:   {"list_choose", OverList, "enter", "", ""},
-	CommandListLeave:    {"list_leave", OverList, "escape", "", ""},
-	CommandPageUp:       {"page_up", pressed | InMode, "page_up", "shift_page_up", "ctrl_b page_up"},
-	CommandPageDown:     {"page_down", pressed | InMode, "page_down", "shift_page_down", "ctrl_f page_down"},
-	CommandLineUp:       {"line_up", pressed | OverList | InMode, "up", "ctrl_shift_up", "k up"},
-	CommandLineDown:     {"line_down", pressed | OverList | InMode, "down", "ctrl_shift_down", "j down"},
-	CommandTop:          {"top", pressed | InMode, "home", "shift_home", "g ctrl_home"},
-	CommandLive:         {"live", pressed | InMode, "end", "shift_end", "G ctrl_end"},
-	CommandCopy:         {"copy", pressed | InMode, "y", "ctrl_shift_c", "y enter"},
-	CommandPaste:        {"paste", pressed, "]", "ctrl_shift_v", ""},
-	CommandPastePrimary: {"paste_primary", pressed, "}", "shift_insert", ""},
-	CommandZoomIn:       {"zoom_in", pressed, "=", "ctrl_= ctrl_+", ""},
-	CommandZoomOut:      {"zoom_out", pressed, "-", "ctrl_-", ""},
-	CommandZoomReset:    {"zoom_reset", pressed, "0", "ctrl_0", ""},
-	CommandFullscreen:   {"fullscreen", pressed, "f", "", ""},
-	CommandSelect:       {"select", pressed, "[ space", "ctrl_shift_space", ""},
-	CommandSearchBack:   {"search_back", pressed | InMode, "?", "ctrl_shift_f", "?"},
-	CommandSearchForth:  {"search_forth", pressed | InMode, "/", "", "/"},
-	CommandTextTake:     {"text_take", OverText, "enter", "", ""},
-	CommandTextLeave:    {"text_leave", OverText, "escape", "", ""},
-	CommandTextErase:    {"text_erase", OverText, "backspace", "", ""},
-	CommandReload:       {"reload", pressed, "", "", ""},
-	CommandLeft:         {"left", InMode, "", "", "h left"},
-	CommandRight:        {"right", InMode, "", "", "l right"},
-	CommandWordForth:    {"word_forth", InMode, "", "", "w ctrl_right"},
-	CommandWordBack:     {"word_back", InMode, "", "", "b ctrl_left"},
-	CommandWordEnd:      {"word_end", InMode, "", "", "e"},
-	CommandLineStart:    {"line_start", InMode, "", "", "0 home"},
-	CommandLineFirst:    {"line_first", InMode, "", "", "^ _"},
-	CommandLineEnd:      {"line_end", InMode, "", "", "$ end"},
-	CommandHalfPageUp:   {"half_page_up", InMode, "", "", "ctrl_u"},
-	CommandHalfPageDown: {"half_page_down", InMode, "", "", "ctrl_d"},
-	CommandViewTop:      {"view_top", InMode, "", "", "H"},
-	CommandViewMiddle:   {"view_middle", InMode, "", "", "M"},
-	CommandViewBottom:   {"view_bottom", InMode, "", "", "L"},
-	CommandSelectCells:  {"select_cells", InMode, "", "", "v space"},
-	CommandSelectLines:  {"select_lines", InMode, "", "", "V"},
-	CommandSearchNext:   {"search_next", InMode, "", "", "n f3"},
-	CommandSearchPrev:   {"search_prev", InMode, "", "", "N shift_f3"},
-	CommandDrop:         {"drop", InMode, "", "", "escape"},
-	CommandLeave:        {"leave", InMode, "", "", "q"},
+	CommandNew:          {"new", pressed},
+	CommandNext:         {"next", pressed},
+	CommandPrev:         {"prev", pressed},
+	CommandTabLast:      {"tab_last", pressed},
+	CommandTab1:         {"tab_1", pressed},
+	CommandTab2:         {"tab_2", pressed},
+	CommandTab3:         {"tab_3", pressed},
+	CommandTab4:         {"tab_4", pressed},
+	CommandTab5:         {"tab_5", pressed},
+	CommandTab6:         {"tab_6", pressed},
+	CommandTab7:         {"tab_7", pressed},
+	CommandTab8:         {"tab_8", pressed},
+	CommandTab9:         {"tab_9", pressed},
+	CommandTab10:        {"tab_10", pressed},
+	CommandTabName:      {"tab_name", pressed},
+	CommandTabClose:     {"tab_close", pressed},
+	CommandMoveNext:     {"move_next", pressed},
+	CommandMovePrev:     {"move_prev", pressed},
+	CommandSplitRight:   {"split_right", pressed},
+	CommandSplitDown:    {"split_down", pressed},
+	CommandFocusLeft:    {"focus_left", pressed},
+	CommandFocusRight:   {"focus_right", pressed},
+	CommandFocusUp:      {"focus_up", pressed},
+	CommandFocusDown:    {"focus_down", pressed},
+	CommandBorderLeft:   {"border_left", pressed},
+	CommandBorderRight:  {"border_right", pressed},
+	CommandBorderUp:     {"border_up", pressed},
+	CommandBorderDown:   {"border_down", pressed},
+	CommandFill:         {"fill", pressed},
+	CommandRotate:       {"rotate", pressed},
+	CommandSend1:        {"send_1", pressed},
+	CommandSend2:        {"send_2", pressed},
+	CommandSend3:        {"send_3", pressed},
+	CommandSend4:        {"send_4", pressed},
+	CommandSend5:        {"send_5", pressed},
+	CommandSend6:        {"send_6", pressed},
+	CommandSend7:        {"send_7", pressed},
+	CommandSend8:        {"send_8", pressed},
+	CommandSend9:        {"send_9", pressed},
+	CommandSend10:       {"send_10", pressed},
+	CommandSendNext:     {"send_next", pressed},
+	CommandSendPrev:     {"send_prev", pressed},
+	CommandSendNew:      {"send_new", pressed},
+	CommandGroupNew:     {"group_new", pressed},
+	CommandGroupName:    {"group_name", pressed},
+	CommandGroupEnd:     {"group_end", pressed},
+	CommandGroupNext:    {"group_next", pressed},
+	CommandGroupPrev:    {"group_prev", pressed},
+	CommandGroupLast:    {"group_last", pressed},
+	CommandGroupFind:    {"group_find", pressed},
+	CommandDetach:       {"detach", pressed},
+	CommandKill:         {"kill", pressed},
+	CommandList:         {"list", pressed | OverList},
+	CommandListChoose:   {"list_choose", OverList},
+	CommandListLeave:    {"list_leave", OverList},
+	CommandPageUp:       {"page_up", pressed | InMode},
+	CommandPageDown:     {"page_down", pressed | InMode},
+	CommandLineUp:       {"line_up", pressed | OverList | InMode},
+	CommandLineDown:     {"line_down", pressed | OverList | InMode},
+	CommandTop:          {"top", pressed | InMode},
+	CommandLive:         {"live", pressed | InMode},
+	CommandCopy:         {"copy", pressed | InMode},
+	CommandPaste:        {"paste", pressed},
+	CommandPastePrimary: {"paste_primary", pressed},
+	CommandZoomIn:       {"zoom_in", pressed},
+	CommandZoomOut:      {"zoom_out", pressed},
+	CommandZoomReset:    {"zoom_reset", pressed},
+	CommandFullscreen:   {"fullscreen", pressed},
+	CommandSelect:       {"select", pressed},
+	CommandSearchBack:   {"search_back", pressed | InMode},
+	CommandSearchForth:  {"search_forth", pressed | InMode},
+	CommandTextTake:     {"text_take", OverText},
+	CommandTextLeave:    {"text_leave", OverText},
+	CommandTextErase:    {"text_erase", OverText},
+	CommandReload:       {"reload", pressed},
+	CommandLeft:         {"left", InMode},
+	CommandRight:        {"right", InMode},
+	CommandWordForth:    {"word_forth", InMode},
+	CommandWordBack:     {"word_back", InMode},
+	CommandWordEnd:      {"word_end", InMode},
+	CommandLineStart:    {"line_start", InMode},
+	CommandLineFirst:    {"line_first", InMode},
+	CommandLineEnd:      {"line_end", InMode},
+	CommandHalfPageUp:   {"half_page_up", InMode},
+	CommandHalfPageDown: {"half_page_down", InMode},
+	CommandViewTop:      {"view_top", InMode},
+	CommandViewMiddle:   {"view_middle", InMode},
+	CommandViewBottom:   {"view_bottom", InMode},
+	CommandSelectCells:  {"select_cells", InMode},
+	CommandSelectLines:  {"select_lines", InMode},
+	CommandSearchNext:   {"search_next", InMode},
+	CommandSearchPrev:   {"search_prev", InMode},
+	CommandDrop:         {"drop", InMode},
+	CommandLeave:        {"leave", InMode},
 }
 
 func (c Command) String() string { return commands[c].name }
@@ -374,15 +376,6 @@ type Colors struct {
 	Palette                [16]color.RGB
 }
 
-// drawn are the colors a window draws in by itself
-func drawn() (c Colors) {
-	c.Foreground, c.Background = terminal.CellColors(terminal.Cell{Attrs: terminal.AttrFgDefault | terminal.AttrBgDefault})
-	for i := range c.Palette {
-		c.Palette[i], _ = terminal.CellColors(terminal.Cell{Fg: color.RGB{R: uint8(i)}, Attrs: terminal.AttrFg256})
-	}
-	return c
-}
-
 // Links is how the links a program prints are opened
 type Links struct {
 	Modifier terminal.Modifier // held with the click that opens the one under the pointer
@@ -417,45 +410,58 @@ func (l *Links) Opens(uri string) bool {
 // where it is unbound
 type Keys [][]Chord
 
-// file is the settings file's keys as it spells them
-type file struct {
-	Frontend        string   `toml:"frontend"`
-	Maximized       bool     `toml:"maximized"`
-	VSync           bool     `toml:"vsync"`
-	TextSize        int      `toml:"text_size"`
-	FallbackFonts   []string `toml:"fallback_fonts"`
-	Pointer         string   `toml:"pointer"`
-	PointerModifier string   `toml:"pointer_modifier"`
-	ZoomModifier    string   `toml:"zoom_modifier"`
-	KeyForm         string   `toml:"key_form"`
-	NestedChords    bool     `toml:"nested_chords"`
-	Shell           string   `toml:"shell"`
-	History         int      `toml:"history"`
-	ProgramCopy     bool     `toml:"program_copy"`
-	Prefix          string   `toml:"prefix"`
-	Bindings        spelled  `toml:"bindings"`
-	Chords          spelled  `toml:"chords"`
-	Select          spelled  `toml:"select"`
-	Programs        map[string]struct {
-		Run   []string `toml:"run"`
-		Place *string  `toml:"place"`
-	} `toml:"programs"`
-	Strip strip `toml:"strip"`
+// document is the settings file's keys as it spells them, its lists and its tables of names as
+// file has them, for which toml names the element it refuses, or as loose does
+type document[list, keys, named, pieces any] struct {
+	Frontend        string `toml:"frontend"`
+	Maximized       bool   `toml:"maximized"`
+	VSync           bool   `toml:"vsync"`
+	TextSize        int    `toml:"text_size"`
+	FallbackFonts   list   `toml:"fallback_fonts"`
+	Pointer         string `toml:"pointer"`
+	PointerModifier string `toml:"pointer_modifier"`
+	ZoomModifier    string `toml:"zoom_modifier"`
+	KeyForm         string `toml:"key_form"`
+	NestedChords    bool   `toml:"nested_chords"`
+	Shell           string `toml:"shell"`
+	History         int    `toml:"history"`
+	ProgramCopy     bool   `toml:"program_copy"`
+	Prefix          string `toml:"prefix"`
+	Bindings        keys   `toml:"bindings"`
+	Chords          keys   `toml:"chords"`
+	Select          keys   `toml:"select"`
+	Programs        named  `toml:"programs"`
+
+	Strip stripped[pieces] `toml:"strip"`
+
 	Panes struct {
 		Line    styled `toml:"line"`
 		Focused styled `toml:"focused"`
 		Step    int    `toml:"step"`
 	} `toml:"panes"`
 	Links struct {
-		Modifier string   `toml:"modifier"`
-		Schemes  []string `toml:"schemes"`
-		Opener   []string `toml:"opener"`
+		Modifier string `toml:"modifier"`
+		Schemes  list   `toml:"schemes"`
+		Opener   list   `toml:"opener"`
 	} `toml:"links"`
 	Colors struct {
-		Foreground string   `toml:"foreground"`
-		Background string   `toml:"background"`
-		Palette    []string `toml:"palette"`
+		Foreground string `toml:"foreground"`
+		Background string `toml:"background"`
+		Palette    list   `toml:"palette"`
 	} `toml:"colors"`
+}
+
+type (
+	file document[[]string, spelled, map[string]program, []piece]
+	// loose is what config takes a path for each key from, a list's and a table of names' of any
+	// value, which costs a start half of what their types do
+	loose document[any, any, any, any]
+)
+
+// program is one of [programs] as the settings file spells it
+type program struct {
+	Run   []string `toml:"run"`
+	Place *string  `toml:"place"`
 }
 
 // spelled is a table of keys as the settings file has it: each command's by its name
@@ -467,37 +473,62 @@ func (f *file) keys() [len(tables)]*spelled { return [...]*spelled{&f.Bindings, 
 // onWindows is whether this build's defaults are Windows' own
 const onWindows = runtime.GOOS == "windows"
 
-// defaults is every key as a file setting none reads, on Windows or elsewhere. Only
-// there has full screen chords: an X window's manager has its own, and programs read F11.
-func defaults(windows bool) file {
-	f := file{Frontend: frontends[FrontendAuto], VSync: true, TextSize: 24, Pointer: pointers[PointerTerminal], PointerModifier: "shift",
-		ZoomModifier: "ctrl", KeyForm: keyForms[KeysFull], History: 100000, ProgramCopy: true, Prefix: "ctrl_b"}
-	for i, keys := range f.keys() {
-		*keys = make(spelled)
-		for _, c := range commands {
-			if c.at&tables[i].at != 0 {
-				(*keys)[c.name] = strings.Fields([...]string{c.keys, c.chords, c.inMode}[i])
-			}
+// own is the settings file with every key at its default, and what each is: the one source of
+// the defaults
+//
+//go:embed alterm.toml
+var own string
+
+// onWindowsAlone are the lines of own that Windows has otherwise. Only there has full screen
+// chords: an X window's manager has its own, and programs read F11.
+var onWindowsAlone = strings.NewReplacer("\nopener = [\"xdg-open\"]", "\nopener = [\"rundll32\", \"url.dll,FileProtocolHandler\"]",
+	"\nfullscreen = \"\"\n", "\nfullscreen = [\"f11\", \"alt_enter\"]\n")
+
+// shipped is own as this build's platform has it, on Windows or elsewhere
+func shipped(windows bool) string {
+	if windows {
+		return onWindowsAlone.Replace(own)
+	}
+	return own
+}
+
+// defaults is every key as a file setting none reads, on Windows or elsewhere, and as config
+// takes it. Elsewhere a start does not read own for them: defaults.go has what it reads as.
+func defaults(windows bool) (file, loose) {
+	if windows {
+		return spelledOut(windows)
+	}
+	return ownAs()
+}
+
+// spelledOut is what own reads as. The tables of names are no defaults to config: those a file has
+// are laid over them key by key.
+func spelledOut(windows bool) (f file, l loose) {
+	tree, err := toml.NewParser([]byte(shipped(windows))).Parse()
+	for _, t := range tables {
+		listed(tree, t.name)
+	}
+	if err = cmp.Or(err, toml.Decode(tree, &f), toml.Decode(tree, &l)); err != nil {
+		panic("config: alterm.toml is refused: " + err.Error())
+	}
+	l.Bindings, l.Chords, l.Select, l.Programs = nil, nil, nil, nil
+	return f, l
+}
+
+// listed has each key of tree's table name that is spelled alone be a list of one
+func listed(tree map[string]any, name string) {
+	keys, _ := tree[name].(map[string]any)
+	for command, key := range keys {
+		if key, ok := key.(string); ok {
+			keys[command] = []any{key}
 		}
 	}
-	f.Strip.Row, f.Strip.At, f.Strip.Align, f.Strip.Tab.Text = stripRows[RowAlways], stripAts[0], aligns[0], " {number}{ title}{marks} "
-	f.Panes.Focused.Style, f.Panes.Step = "#00cd00", 5
-	f.Links.Modifier, f.Links.Schemes, f.Links.Opener = "ctrl", []string{"http", "https"}, []string{"xdg-open"}
-	own := drawn()
-	f.Colors.Foreground, f.Colors.Background = own.Foreground.Hex(), own.Background.Hex()
-	for _, c := range own.Palette {
-		f.Colors.Palette = append(f.Colors.Palette, c.Hex())
-	}
-	if windows {
-		f.Links.Opener = []string{"rundll32", "url.dll,FileProtocolHandler"}
-		f.Chords[commands[CommandFullscreen].name] = []string{"f11", "alt_enter"}
-	}
-	return f
 }
 
 // Default is alterm with no settings file
 func Default() Config {
-	cfg, faults := defaults(onWindows).config([len(tables)]spelled{})
+	f, _ := defaults(onWindows)
+	cfg, faults := f.config([len(tables)]spelled{})
 	if len(faults) > 0 {
 		panic("config: a default is refused: " + faults[0].why)
 	}
@@ -537,7 +568,7 @@ func Load(path string) (Config, error) {
 	if err != nil {
 		return Config{}, fmt.Errorf("settings: %w", err)
 	}
-	cfg, err := defaults(onWindows).read(data)
+	cfg, err := read(data, onWindows)
 	if err != nil {
 		return Config{}, fmt.Errorf("settings %s: %w", path, err)
 	}
@@ -610,8 +641,8 @@ type fault struct{ key, beside, why string }
 func refusal(data []byte, faults []fault) (r Refusal) {
 	at := lines(data)
 	for _, f := range faults {
-		line := cmp.Or(at[f.key], at[f.beside])
-		for key, i := f.key, 0; line == 0 && i >= 0; line = at[key] {
+		line := cmp.Or(at[f.key].Line, at[f.beside].Line)
+		for key, i := f.key, 0; line == 0 && i >= 0; line = at[key].Line {
 			if i = strings.LastIndexAny(key, ".["); i >= 0 {
 				key = key[:i]
 			}
@@ -624,19 +655,20 @@ func refusal(data []byte, faults []fault) (r Refusal) {
 	return r
 }
 
-// numbers are those of a list's elements in a key's path, which an unknown key is named without
-var numbers = regexp.MustCompile(`\[\d+\]`)
+// numbers are those of a list's elements in a key's path, which an unknown key is named without.
+// It is compiled as a file is refused, and not at every start.
+var numbers = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`\[\d+\]`) })
 
-// lines is the line each key stands on first of settings that parse, by its path, as strip.left[0].text
-func lines(data []byte) map[string]int {
-	at, tables, lex, t := map[string]int{}, map[string]int{}, toml.NewLexer(data), toml.Token{}
+// lines is where each key stands first of settings that parse, by its path, as strip.left[0].text
+func lines(data []byte) map[string]toml.Token {
+	at, tables, lex, t := map[string]toml.Token{}, map[string]int{}, toml.NewLexer(data), toml.Token{}
 	next := func() {
 		for t = lex.NextToken(); t.Type == toml.TokenComment; t = lex.NextToken() {
 		}
 	}
 	note := func(path string) string {
-		for _, p := range [...]string{path, numbers.ReplaceAllString(path, "")} {
-			at[p] = cmp.Or(at[p], t.Line)
+		for _, p := range [...]string{path, numbers().ReplaceAllString(path, "")} {
+			at[p] = cmp.Or(at[p], t)
 		}
 		return path
 	}
@@ -698,7 +730,7 @@ func lines(data []byte) map[string]int {
 
 // itsLine is the line in what the parser says of a file, which for some is the one after, and for
 // some is not said
-var itsLine = regexp.MustCompile(` (?:at )?line \d+`)
+var itsLine = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(` (?:at )?line \d+`) })
 
 // unparsed is why settings do not parse, by the first of their lines with which they do not for that
 func unparsed(data []byte, why error) Refusal {
@@ -707,60 +739,98 @@ func unparsed(data []byte, why error) Refusal {
 		_, err := toml.NewParser(bytes.Join(lines[:n+1], nil)).Parse()
 		return err != nil && err.Error() == why.Error()
 	})
-	return Refusal{{n + 1, itsLine.ReplaceAllString(why.Error(), "")}}
+	return Refusal{{n + 1, itsLine().ReplaceAllString(why.Error(), "")}}
 }
 
-// read is f with what data sets over it: each key it names over the default
-func (f file) read(data []byte) (Config, error) {
-	tree, err := toml.NewParser(data).Parse()
+// text is a settings file's as a store of lixenwraith/config's, whose own of a file takes no pipe
+type text []byte
+
+func (t text) Load() ([]byte, error) { return t, nil }
+func (t text) Store([]byte) error    { return errors.ErrUnsupported }
+
+// reading is what a settings file's text reads as
+type reading struct {
+	cfg        Config
+	given, own [len(tables)]spelled // its keys as it has them, and those that stand by default
+	unknown    []fault              // each key alterm has no setting for, which cfg is read without
+	faults     []fault              // each value it cannot use
+}
+
+// read is the settings of data, refused where any of them is unknown or cannot be used
+func read(data []byte, windows bool) (Config, error) {
+	r, err := take(data, windows)
 	if err != nil {
-		return Config{}, unparsed(data, err)
+		return Config{}, err
 	}
-	if was, ok := tree["strip"].(string); ok {
-		return Config{}, refusal(data, []fault{{key: "strip", why: fmt.Sprintf("strip: it is a table now, [strip], and in that row = %q", was)}})
+	switch {
+	case len(r.unknown) > 0:
+		return Config{}, refusal(data, r.unknown)
+	case len(r.faults) > 0:
+		return Config{}, refusal(data, r.faults)
 	}
-	for _, t := range tables { // one key is a list of one
-		keys, _ := tree[t.name].(map[string]any)
-		for command, key := range keys {
-			if key, ok := key.(string); ok {
-				keys[command] = []any{key}
-			}
-		}
+	return r.cfg, nil
+}
+
+// take reads data over the defaults, on Windows or elsewhere, by lixenwraith/config, and refuses
+// what does not parse and a value of another type than its key's
+func take(data []byte, windows bool) (r reading, err error) {
+	f, l := defaults(windows)
+	kept, tree := conf.New(), map[string]any{}
+	if err := kept.RegisterStruct("", &l); err != nil {
+		panic("config: a key is refused: " + err.Error())
+	}
+	if err := cmp.Or(kept.LoadStore(text(data)), kept.Scan(&tree)); err != nil {
+		return r, untaken(data, err)
 	}
 	was := f
-	for _, keys := range f.keys() {
+	for i, keys := range f.keys() { // one key is a list of one
+		listed(tree, tables[i].name)
 		*keys = nil
 	}
 	if err := toml.Decode(tree, &f); err != nil {
 		key, _, _ := strings.Cut(err.Error(), ": ")
-		return Config{}, refusal(data, []fault{{key: key, why: err.Error()}})
+		return r, refusal(data, []fault{{key: key, why: err.Error()}})
 	}
-	unknown, given := toml.Unmapped(tree, &f), [len(tables)]spelled{f.Bindings, f.Chords, f.Select} // as the file has them, with no default beside
+	unknown := kept.UnknownKeys(conf.SourceFile)
+	for _, key := range toml.Unmapped(tree, &f) {
+		unknown = append(unknown, key.String())
+	}
 	for i, keys := range was.keys() {
 		set := f.keys()[i]
+		r.given[i], r.own[i] = *set, *keys
 		for name := range *set {
 			_, ok := (*keys)[name]
 			if _, program := f.Programs[name]; !ok && (!program || tables[i].at&pressed == 0) {
-				unknown = append(unknown, toml.Key{tables[i].name, name})
+				unknown = append(unknown, toml.Key{tables[i].name, name}.String())
 			}
 		}
-		maps.Copy(*keys, *set)
-		*set = *keys
+		*set = maps.Clone(*keys)
+		maps.Copy(*set, r.given[i])
 	}
-	if len(unknown) > 0 {
-		slices.SortFunc(unknown, slices.Compare)
-		var faults []fault
-		for _, key := range unknown {
-			faults = append(faults, fault{key: key.String(), why: toml.UnknownKeys{key}.Error()})
-		}
-		return Config{}, refusal(data, faults)
+	slices.Sort(unknown)
+	for _, key := range unknown {
+		r.unknown = append(r.unknown, fault{key: key, why: fmt.Sprintf("unknown key %q%s", key, now(key))})
 	}
-	cfg, faults := f.config(given)
-	if len(faults) > 0 {
-		return Config{}, refusal(data, faults)
+	r.cfg, r.faults = f.config(r.given)
+	r.cfg.Unsent = r.cfg.unsent(r.given[1], r.own[1])
+	return r, nil
+}
+
+// untaken is why config takes no settings of data: they do not parse, or the value of a key is of
+// another type
+func untaken(data []byte, err error) Refusal {
+	tree, why := toml.NewParser(data).Parse()
+	if why != nil {
+		return unparsed(data, why)
 	}
-	cfg.Unsent = cfg.unsent(given[1])
-	return cfg, nil
+	if was, ok := tree["strip"].(string); ok {
+		return refusal(data, []fault{{key: "strip", why: fmt.Sprintf("strip: it is a table now, [strip], and in that row = %q%s", was, writes)}})
+	}
+	f := fault{why: err.Error()}
+	if at, ok := errors.AsType[*conf.KeyError](err); ok {
+		f = fault{key: at.Path, why: at.Error()}
+	}
+	return refusal(data, []fault{f})
 }
 
 // config is the Config f spells, and each value it cannot be. Of its keys those given are a
@@ -785,7 +855,7 @@ func (f file) config(given [len(tables)]spelled) (Config, []fault) {
 	}
 	cfg := Config{Shell: f.Shell, History: f.History, ProgramCopy: f.ProgramCopy, Maximized: f.Maximized, VSync: f.VSync, TextSize: f.TextSize, FallbackFonts: f.FallbackFonts, NestedChords: f.NestedChords,
 		Frontend: Frontend(pick("frontend", f.Frontend, frontends[:])), Pointer: Pointer(pick("pointer", f.Pointer, pointers[:])),
-		KeyForm: KeyForm(pick("key_form", f.KeyForm, keyForms[:])), Strip: f.Strip.read(refuse, pick, within)}
+		KeyForm: KeyForm(pick("key_form", f.KeyForm, keyForms[:])), Strip: readStrip(&f.Strip, refuse, pick, within)}
 	within("history", f.History, 0, MaxHistory)
 	within("text_size", f.TextSize, textLeast, textMost)
 	held := func(key, name string) terminal.Modifier { return mods[pick(key, name, modifiers[:])].mod }
@@ -1059,11 +1129,16 @@ func (c Chord) InBytes(form KeyForm) string {
 
 // unsent is what the strip says of the first command, or program, that the settings file binds in
 // [chords], as bound has it, and none of whose keys there arrives from a terminal that sends them
-// as bytes. Those a command has by default are a window's, and are not told of.
-func (cfg *Config) unsent(bound spelled) string {
+// as bytes. Those that are all among its default ones, as was has these, are a window's, and not told of.
+func (cfg *Config) unsent(bound, was spelled) string {
 	for c, keys := range cfg.Chords {
 		name := cfg.name(Command(c))
-		if _, set := bound[name]; set && len(keys) > 0 && !slices.ContainsFunc(keys, func(k Chord) bool { return k.InBytes(cfg.KeyForm) == "" }) {
+		if _, set := bound[name]; !set || len(keys) == 0 || slices.ContainsFunc(keys, func(k Chord) bool { return k.InBytes(cfg.KeyForm) == "" }) {
+			continue
+		}
+		if slices.ContainsFunc(keys, func(k Chord) bool {
+			return !slices.ContainsFunc(was[name], func(s string) bool { d, _ := ParseChord(s); return d == k })
+		}) {
 			return fmt.Sprintf("%s: %s %s in this terminal", toml.Key{"chords", name}, keys[0], keys[0].InBytes(cfg.KeyForm))
 		}
 	}

@@ -137,6 +137,8 @@ alterm new [-group name] [command]   show a new tab running command, the shell w
 alterm ls                            list the groups, their tabs and the sessions in those
 alterm kill <group | id>             end every session of a group, by its name, or session id
 alterm replace                       put this alterm in the running server's place, its sessions kept
+alterm settings [-n]                 make the settings file, or add to it the keys it lacks, and say what was
+                                     done; with -n say it alone
 ```
 
 A session is a program and its screen, and has a pane. Panes lie side by side and one above
@@ -447,7 +449,8 @@ One file, `alterm/alterm.toml` in the user's configuration directory
 (`~/.config` on Linux and FreeBSD, `%AppData%` on Windows); `-config` reads
 another, named from the directory alterm is started in. A key it does not set keeps its
 default, and one alterm has no setting for, or a value it cannot use, is refused by name
-and by its line. Every key, at its default:
+and by its line. [`alterm settings`](#a-settings-file-brought-up-to-date) makes the file or
+brings it up to date. Every key, at its default:
 
 ```toml
 frontend = "auto"    # auto, window or nested
@@ -470,21 +473,45 @@ new = "c"
 next = "n"
 prev = "p"
 tab_last = ""        # the tab its group showed before
-tab_1 = ""           # the first tab on the strip, and so tab_2 to tab_10; past the last, nothing
+tab_1 = ""           # the first tab on the strip, and so on; past the last, nothing
+tab_2 = ""
+tab_3 = ""
+tab_4 = ""
+tab_5 = ""
+tab_6 = ""
+tab_7 = ""
+tab_8 = ""
+tab_9 = ""
+tab_10 = ""
 tab_name = ""
 tab_close = ""
-move_next = ""
+move_next = ""       # the tab a place on along the strip
 move_prev = ""
 split_right = ""
 split_down = ""
-focus_left = ""      # and so focus_right, focus_up and focus_down
-border_left = ""     # and so border_right, border_up and border_down
+focus_left = ""
+focus_right = ""
+focus_up = ""
+focus_down = ""
+border_left = ""
+border_right = ""
+border_up = ""
+border_down = ""
 fill = ""
 rotate = ""
-send_1 = ""          # to the first tab on the strip, and so send_2 to send_10
+send_1 = ""          # the pane to the first tab on the strip, and so on
+send_2 = ""
+send_3 = ""
+send_4 = ""
+send_5 = ""
+send_6 = ""
+send_7 = ""
+send_8 = ""
+send_9 = ""
+send_10 = ""
 send_next = ""
 send_prev = ""
-send_new = ""
+send_new = ""        # the pane to a tab of its own
 group_new = ""
 group_name = ""
 group_end = ""
@@ -495,8 +522,8 @@ group_find = ""
 detach = "d"
 kill = "&"
 list = "s"
-list_choose = "enter" # over the list alone, with no prefix, as line_up and
-list_leave = "escape" # line_down there
+list_choose = "enter" # over the list alone, with no prefix, as line_up and line_down there
+list_leave = "escape" # over the list alone too
 page_up = "page_up"
 page_down = "page_down"
 line_up = "up"
@@ -506,9 +533,9 @@ live = "end"
 select = ["[", "space"]
 search_back = "?"
 search_forth = "/"
-text_take = "enter"  # over a text typed on the strip alone, with no prefix, as these two:
-text_leave = "escape"
-text_erase = "backspace"
+text_take = "enter"  # over a text typed on the strip alone, with no prefix
+text_leave = "escape" # over that alone too
+text_erase = "backspace" # over that alone too
 copy = "y"
 paste = "]"
 paste_primary = "}"
@@ -518,12 +545,59 @@ zoom_reset = "0"
 fullscreen = "f"
 reload = ""          # reads this file again
 
-[chords]             # each command's key alone, in the window and with nested_chords nested, or a
-                     # list; empty, none
+# each command's key alone, in the window, and nested with nested_chords; or a list; empty, none
+[chords]
 new = "ctrl_shift_t"
 next = "ctrl_tab"
 prev = "ctrl_shift_tab"
-tab_last = ""        # as those from here down to detach are in [bindings], each with none
+tab_last = ""
+tab_1 = ""
+tab_2 = ""
+tab_3 = ""
+tab_4 = ""
+tab_5 = ""
+tab_6 = ""
+tab_7 = ""
+tab_8 = ""
+tab_9 = ""
+tab_10 = ""
+tab_name = ""
+tab_close = ""
+move_next = ""
+move_prev = ""
+split_right = ""
+split_down = ""
+focus_left = ""
+focus_right = ""
+focus_up = ""
+focus_down = ""
+border_left = ""
+border_right = ""
+border_up = ""
+border_down = ""
+fill = ""
+rotate = ""
+send_1 = ""
+send_2 = ""
+send_3 = ""
+send_4 = ""
+send_5 = ""
+send_6 = ""
+send_7 = ""
+send_8 = ""
+send_9 = ""
+send_10 = ""
+send_next = ""
+send_prev = ""
+send_new = ""
+group_new = ""
+group_name = ""
+group_end = ""
+group_next = ""
+group_prev = ""
+group_last = ""
+group_find = ""
+detach = ""
 kill = ""
 list = ""
 list_choose = ""
@@ -579,20 +653,24 @@ search_forth = "/"
 search_next = ["n", "f3"]
 search_prev = ["N", "shift_f3"]
 
-[programs]           # programs of your own, each by a name that [bindings] and [chords] then bind
-                     # as a command's: name = { run = ["a program", "its argument"], place = "tab" }
+# programs of your own, each by a name that [bindings] and [chords] then bind as a command's:
+# name = { run = ["a program", "its argument"], place = "tab" }
+[programs]
 
 [strip]              # the strip of tabs, and pieces of text beside them
 row = "always"       # its row: always, or tabs, while there are two or more
 at = "foot"          # where that is: foot, or top
 align = "left"       # the tabs: left, behind what is there, or center
-style = ""           # its colors: "bold #rrggbb on #rrggbb" or any part of that; empty, the
-                     # window's or the terminal's own, swapped
-left = []            # the pieces at its left, each { text = "a text" }, { time = "%H:%M" } or
-                     # { run = ["a program", "its argument"], every = 1 }, a style and when beside
+# its colors: "bold #rrggbb on #rrggbb" or any part of that; empty, the window's or the
+# terminal's own, swapped
+style = ""
+# the pieces at its left, each { text = "a text" }, { time = "%H:%M" } or
+# { run = ["a program", "its argument"], every = 1 }, a style and when beside
+left = []
 tab = { text = " {number}{ title}{marks} " } # a tab's piece
-shown = {}           # the shown one's: with no text tab's; with no style the window's or the
-                     # terminal's own colors, bold
+# the shown one's: with no text tab's; with no style the window's or the terminal's own
+# colors, bold
+shown = {}
 bell = { style = "" } # over a tab's, where a bell rang
 unseen = { style = "" } # over a tab's with output unseen, under the bell's
 right = []           # the pieces at its right
@@ -610,7 +688,8 @@ opener = ["xdg-open"] # the program run, its arguments, and last the link's URI
 [colors]             # the window's own, "#rrggbb" each
 foreground = "#c0c0c0"
 background = "#000000"
-palette = [          # the first sixteen: black to white, then each of them bright
+# the first sixteen: black to white, then each of them bright
+palette = [
   "#000000", "#cd0000", "#00cd00", "#cdcd00", "#0000ee", "#cd00cd", "#00cdcd", "#e5e5e5",
   "#7f7f7f", "#ff0000", "#00ff00", "#ffff00", "#5c5cff", "#ff00ff", "#00ffff", "#ffffff",
 ]
@@ -638,7 +717,8 @@ the list, takes a text and copies; `next = "c"` beside `new = "c"` is refused.
 
 The file wins over a default: a key it gives, to a command, to a program or as the prefix, is taken
 from any command that has it by default alone, and nothing is said. So `split_down = "-"` leaves
-`zoom_out` none behind the prefix, and `next = "c"` alone leaves `new` none. A
+`zoom_out` none behind the prefix, and `next = "c"` alone leaves `new` none. In a file that has
+[every key](#a-settings-file-brought-up-to-date) `zoom_out = "-"` is the file's own, and so refused. A
 key that counts in two places at once goes to the first of these: the prefix, the mode's
 own, `[bindings]` where no prefix is set, `[chords]`.
 
@@ -721,8 +801,9 @@ well. `ctrl_shift_t` comes as `ctrl_t`, `ctrl_tab` as `tab` and `ctrl_alt_i` as 
 and `alt_shift_o` are lost, and Super is left out of any chord.
 
 Where the file binds a command in `[chords]` to keys none of which comes, the strip says so, once
-and until a key: `chords.next: ctrl_tab comes as tab in this terminal`. It is not refused, as the
-file is the window's too, and a list has a key for each: `next = ["ctrl_tab", "alt_right"]`. xterm
+and until a key: `chords.next: ctrl_shift_n comes as ctrl_n in this terminal`. It is not refused, as the
+file is the window's too, and a list has a key for each: `next = ["ctrl_tab", "alt_right"]`. Of a
+command left with the chords it has by default nothing is said, whether the file writes them or not. xterm
 sends Alt with a letter as that only where its `metaSendsEscape` is on; and Escape is Alt with a
 letter that comes at once behind it.
 
@@ -776,6 +857,37 @@ settings read
 settings read; at alterm's next start: fallback_fonts; at the server's: history
 settings refused, line 41: bindings.kill: c is new's key
 ```
+
+### A settings file brought up to date
+
+`alterm settings` makes the file where there is none, every key at its default and with its comment, and
+adds to one that is there each key it lacks, where the list above has it. The file reads after it as it
+did before, and it says what it did by the lines the file has then, or with `-n` what it would do:
+
+```
+/home/user/.config/alterm/alterm.toml:
+  line 3: vsync added
+  line 40: bindings.search_take renamed, bindings.text_take now
+  line 71: bindings.zoom_out added, less what the file gives another
+  line 212: links.old left, which alterm has no setting for and refuses
+```
+
+- Each value and each comment of the file's stays, though its lines end in LF from then on, and a key that
+  has another name by now has that in its place. What alterm has no setting for is left as it is, to be taken out by hand.
+- A command comes with the keys it has in that file: where `split_down = "-"` has taken `zoom_out`'s that
+  is added as `zoom_out = ""`.
+- A file refused for anything else is left as it is, and what is wrong is told by its line.
+- No other command writes the file, and none needs it up to date: a key it lacks has its default.
+
+What a file with every key means:
+
+- A default that a later alterm changes does not reach it: it has the old one, as a value of its own. A
+  key taken out of the file has alterm's default again, whatever that is by then.
+- A key given to two commands is refused by its line, where one of them has it only as the default the
+  file writes too: `split_down = "-"` beside `zoom_out = "-"`. Which of them is to have it is for the file
+  to say, as with `zoom_out = ""`.
+- So the bindings of [tabs, panes and groups](#tabs-panes-and-groups) go in the lines that are there, and
+  not behind them in a table of their own, which the file has already.
 
 ### The strip
 
@@ -879,7 +991,7 @@ vectors.
 - `server`: the sessions and the socket
 - `client`: a connection, the tree of groups, tabs and panes, and its copy of each screen shown
 - `view`: the screens of a tab's panes and the strip of tabs, laid out in cells
-- `config`: the settings and the paths
+- `config`: the settings, `alterm.toml` with every one at its default, and the paths
 - `cmd/alterm`: the command
 - `bench`: the whole path's measurements
 

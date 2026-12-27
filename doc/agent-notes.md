@@ -351,6 +351,13 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   by what the client sends, or by `hangsUp`.
 - toml's parser says the line after for what ends with its line (a key set twice, a bracket left
   open) and none for a key it takes for no key: `config.unparsed` asks it of the file's first lines.
+- A key is added to `config/alterm.toml` with its comment above it or on its line, then to `document` or
+  `commands`; `go test ./config -update` writes `defaults.go`, and README.md's listing is that file.
+- An upgrade adds a comment with the key it is of, by toml's rule: one that goes on under its key is the
+  next key's, or is lost where the file has the header it was behind.
+- A change to how settings are read is checked by the reader before it: its `config` as a package beside a
+  copy of the tree, both given `some`'s files and a fuzzer's, their `Config`s compared by `%+v`. Of several
+  values of a wrong type in one table either names any, as a map has no order.
 - That two clients are alike is read from what their terminals and servers were told, key by key
   (`played`, `like`): each line taken out of `client.use` shows there within a few seeds.
 

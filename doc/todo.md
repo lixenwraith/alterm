@@ -91,6 +91,16 @@ speak the same it shows the sessions and nothing of that, so a fix in the server
 who thinks of the command. Closes with the version of each end's alterm in its `Hello`, and
 the strip naming the command where the server's is the older.
 
+## A start pays for lixenwraith/config
+
+- Priority: P2, after config's next version
+- Affected files: `config/`, `doc/client.md`
+
+A nested client shows its first frame 0.4 ms later since its settings are read by config v0.8.1, and 0.6
+where the file has every key. Closes with a start timed again on config's next version, as
+[client.md](client.md#measured) has it, and with `config.loose` gone if a path of a list's own type costs no
+more there.
+
 ## The zoom has no size between 24 and 48 pixels
 
 - Priority: P3, after terminal's font has a strike there

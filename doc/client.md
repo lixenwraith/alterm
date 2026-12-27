@@ -193,6 +193,27 @@ lays out its frames and `config` reads its settings.
   nothing to read and nowhere to print, so nothing it does holds the client up. It is not ended with
   the client, nor kept from running twice: a key that turns the sound up is pressed again at once.
 
+## The settings
+
+- `config/alterm.toml` is every key at its default and what each is: the one source of the defaults, of
+  README.md's listing and of the file `alterm settings` makes. `config/defaults.go` is what it reads as,
+  written by `go test ./config -update`, so that a start does not read it first (0.13 ms). A test holds
+  the listing, the defaults and the keys alterm reads to it.
+- lixenwraith/config holds the file as a source over the defaults: it reads it, names the keys it has no
+  path for and refuses a value of another type. A key is a path of its own. A list or a table of names is
+  one path of any value: toml reads that as its type and names the element it refuses, which config does
+  not, and `[bindings]`, `[chords]`, `[select]` and `[programs]` are laid over the defaults key by key.
+- It is read as alterm starts and by `reload`, and nothing watches it. The environment is no source of it:
+  what alterm starts with every session's programs have too. The flags are none either: `-window` and
+  `-nested` ask for a front end ahead of `frontend`, and leave that as it is for `reload` to compare.
+- `alterm settings` (`config.Upgrade`) adds by toml's `Fill` what the file lacks, in config's `Update`,
+  which locks the file's directory and puts the new file in the old one's place, its mode, its owner and a
+  link to it kept. config's own `Upgrade` takes out what it does not know and what it refuses.
+- What it adds has the value that the file has it at already: of a command's default keys those that no
+  other command took. The text is read before it is written, and one that is not the settings the file
+  was, `Config` for `Config`, is not written.
+- A key with another name since is a row of `config.renamed`, by which a refusal says so too.
+
 ## The settings read again
 
 - All that a client takes of its settings and may take anew it takes in one place, `client.use`: as
@@ -917,3 +938,18 @@ a key to the screen, ms            0.52    0.50     0.50
 The pointer over every pane, against the build before it: 3,110 instructions for a one-row frame, 3,060
 before and 3,101 a copy of that, and 422 ns for 422, the median of eight builds of each whose functions
 the linker laid in orders of their own.
+
+The settings read through lixenwraith/config, against the build before it and a copy of that: a nested
+client from its exec to the first frame with its strip, medians of 40 to 110 rounds in turn, its server
+there already but where it says otherwise; and the reading alone:
+
+```
+                                          ms                 us
+                                 before    copy    this   before    this
+a file of 14 keys                  6.86    6.78    7.23      120     300
+a file of every key                6.96    6.86    7.59      260     640
+14 keys, and the server started   15.20   15.25   16.44        -       -
+```
+
+- Two thirds of the reading is config's: its paths registered, and each value copied as it is taken.
+- The binary is 7.37 MB for 6.57.

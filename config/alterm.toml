@@ -1,0 +1,240 @@
+frontend = "auto"    # auto, window or nested
+maximized = false    # whether the window opens filling its screen
+vsync = true         # whether the window's frames wait for the screen's refresh
+text_size = 24       # the pixels a line is tall as the window opens, from 12 to 96
+fallback_fonts = []  # font files for what Hack and DejaVu lack, in the window
+pointer = "terminal" # nested, the pointer's taker: the terminal, or alterm
+pointer_modifier = "shift" # held, takes the pointer from a program: ctrl, alt or shift
+zoom_modifier = "ctrl" # held in the window, the wheel zooms: ctrl, alt or shift; empty, never
+key_form = "full"    # nested, how the terminal is asked for keys: full, or legacy, as bytes
+nested_chords = false # nested, whether [chords] count too; false, in the window alone
+shell = ""           # the program a new session runs; empty, the user's shell
+history = 100000     # the lines of history a session keeps, up to 1000000
+program_copy = true  # whether a program may set the clipboard and the primary selection
+prefix = "ctrl_b"    # the key that leads a command; empty, the bindings alone
+
+[bindings]           # each command's key after the prefix, or a list of keys; empty, none
+new = "c"
+next = "n"
+prev = "p"
+tab_last = ""        # the tab its group showed before
+tab_1 = ""           # the first tab on the strip, and so on; past the last, nothing
+tab_2 = ""
+tab_3 = ""
+tab_4 = ""
+tab_5 = ""
+tab_6 = ""
+tab_7 = ""
+tab_8 = ""
+tab_9 = ""
+tab_10 = ""
+tab_name = ""
+tab_close = ""
+move_next = ""       # the tab a place on along the strip
+move_prev = ""
+split_right = ""
+split_down = ""
+focus_left = ""
+focus_right = ""
+focus_up = ""
+focus_down = ""
+border_left = ""
+border_right = ""
+border_up = ""
+border_down = ""
+fill = ""
+rotate = ""
+send_1 = ""          # the pane to the first tab on the strip, and so on
+send_2 = ""
+send_3 = ""
+send_4 = ""
+send_5 = ""
+send_6 = ""
+send_7 = ""
+send_8 = ""
+send_9 = ""
+send_10 = ""
+send_next = ""
+send_prev = ""
+send_new = ""        # the pane to a tab of its own
+group_new = ""
+group_name = ""
+group_end = ""
+group_next = ""
+group_prev = ""
+group_last = ""
+group_find = ""
+detach = "d"
+kill = "&"
+list = "s"
+list_choose = "enter" # over the list alone, with no prefix, as line_up and line_down there
+list_leave = "escape" # over the list alone too
+page_up = "page_up"
+page_down = "page_down"
+line_up = "up"
+line_down = "down"
+top = "home"
+live = "end"
+select = ["[", "space"]
+search_back = "?"
+search_forth = "/"
+text_take = "enter"  # over a text typed on the strip alone, with no prefix
+text_leave = "escape" # over that alone too
+text_erase = "backspace" # over that alone too
+copy = "y"
+paste = "]"
+paste_primary = "}"
+zoom_in = "="
+zoom_out = "-"
+zoom_reset = "0"
+fullscreen = "f"
+reload = ""          # reads this file again
+
+# each command's key alone, in the window, and nested with nested_chords; or a list; empty, none
+[chords]
+new = "ctrl_shift_t"
+next = "ctrl_tab"
+prev = "ctrl_shift_tab"
+tab_last = ""
+tab_1 = ""
+tab_2 = ""
+tab_3 = ""
+tab_4 = ""
+tab_5 = ""
+tab_6 = ""
+tab_7 = ""
+tab_8 = ""
+tab_9 = ""
+tab_10 = ""
+tab_name = ""
+tab_close = ""
+move_next = ""
+move_prev = ""
+split_right = ""
+split_down = ""
+focus_left = ""
+focus_right = ""
+focus_up = ""
+focus_down = ""
+border_left = ""
+border_right = ""
+border_up = ""
+border_down = ""
+fill = ""
+rotate = ""
+send_1 = ""
+send_2 = ""
+send_3 = ""
+send_4 = ""
+send_5 = ""
+send_6 = ""
+send_7 = ""
+send_8 = ""
+send_9 = ""
+send_10 = ""
+send_next = ""
+send_prev = ""
+send_new = ""
+group_new = ""
+group_name = ""
+group_end = ""
+group_next = ""
+group_prev = ""
+group_last = ""
+group_find = ""
+detach = ""
+kill = ""
+list = ""
+list_choose = ""
+list_leave = ""
+page_up = "shift_page_up"
+page_down = "shift_page_down"
+line_up = "ctrl_shift_up"
+line_down = "ctrl_shift_down"
+top = "shift_home"
+live = "shift_end"
+select = "ctrl_shift_space"
+search_back = "ctrl_shift_f"
+search_forth = ""
+text_take = ""
+text_leave = ""
+text_erase = ""
+copy = "ctrl_shift_c"
+paste = "ctrl_shift_v"
+paste_primary = "shift_insert"
+zoom_in = ["ctrl_=", "ctrl_+"]
+zoom_out = "ctrl_-"
+zoom_reset = "ctrl_0"
+fullscreen = ""
+reload = ""
+
+[select]             # each command's key in the mode that selects, or a list; empty, none
+left = ["h", "left"]
+right = ["l", "right"]
+line_up = ["k", "up"]
+line_down = ["j", "down"]
+word_forth = ["w", "ctrl_right"]
+word_back = ["b", "ctrl_left"]
+word_end = "e"
+line_start = ["0", "home"]
+line_first = ["^", "_"]
+line_end = ["$", "end"]
+page_up = ["ctrl_b", "page_up"]
+page_down = ["ctrl_f", "page_down"]
+half_page_up = "ctrl_u"
+half_page_down = "ctrl_d"
+view_top = "H"
+view_middle = "M"
+view_bottom = "L"
+top = ["g", "ctrl_home"]
+live = ["G", "ctrl_end"]
+select_cells = ["v", "space"]
+select_lines = "V"
+copy = ["y", "enter"]
+drop = "escape"
+leave = "q"
+search_back = "?"
+search_forth = "/"
+search_next = ["n", "f3"]
+search_prev = ["N", "shift_f3"]
+
+# programs of your own, each by a name that [bindings] and [chords] then bind as a command's:
+# name = { run = ["a program", "its argument"], place = "tab" }
+[programs]
+
+[strip]              # the strip of tabs, and pieces of text beside them
+row = "always"       # its row: always, or tabs, while there are two or more
+at = "foot"          # where that is: foot, or top
+align = "left"       # the tabs: left, behind what is there, or center
+# its colors: "bold #rrggbb on #rrggbb" or any part of that; empty, the window's or the
+# terminal's own, swapped
+style = ""
+# the pieces at its left, each { text = "a text" }, { time = "%H:%M" } or
+# { run = ["a program", "its argument"], every = 1 }, a style and when beside
+left = []
+tab = { text = " {number}{ title}{marks} " } # a tab's piece
+# the shown one's: with no text tab's; with no style the window's or the terminal's own
+# colors, bold
+shown = {}
+bell = { style = "" } # over a tab's, where a bell rang
+unseen = { style = "" } # over a tab's with output unseen, under the bell's
+right = []           # the pieces at its right
+
+[panes]              # the panes of a tab
+line = { style = "" } # the lines between them; empty, the window's or the terminal's own colors
+focused = { style = "#00cd00" } # over that, where one is at the pane with the focus
+step = 5             # the cells a border moves by, from 1 to 100
+
+[links]              # a program's links, opened by a click
+modifier = "ctrl"    # the key held with the click: ctrl, alt or shift
+schemes = ["http", "https"] # the links opened; empty, none
+opener = ["xdg-open"] # the program run, its arguments, and last the link's URI
+
+[colors]             # the window's own, "#rrggbb" each
+foreground = "#c0c0c0"
+background = "#000000"
+# the first sixteen: black to white, then each of them bright
+palette = [
+  "#000000", "#cd0000", "#00cd00", "#cdcd00", "#0000ee", "#cd00cd", "#00cdcd", "#e5e5e5",
+  "#7f7f7f", "#ff0000", "#00ff00", "#ffff00", "#5c5cff", "#ff00ff", "#00ffff", "#ffffff",
+]

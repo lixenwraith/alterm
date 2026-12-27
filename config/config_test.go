@@ -176,14 +176,14 @@ func TestARefusalNamesItsLines(t *testing.T) {
 		"history = 5\n\nstrip.tab.txt = 1\nnwe = 1\n":                                                          {{3, `unknown key "strip.tab.txt"`}, {4, `unknown key "nwe"`}},
 		"[chords]\ncopy = \"\"\n[select]\ncopy = \"y\"\ndrop = \"y\"\n":                                        {{5, "select.drop: y is copy's key"}},
 		"[bindings]\nnew = [\"c\",\n  3]\n":                                                                    {{3, "bindings.new[1]: cannot convert int64 to string"}},
-		"strip = \"tabs\"\n":                                                                                   {{1, `strip: it is a table now, [strip], and in that row = "tabs"`}},
+		"strip = \"tabs\"\n":                                                                                   {{1, `strip: it is a table now, [strip], and in that row = "tabs", which alterm settings writes`}},
 		"shell = \"\"\n[bindings\nnew = \"c\"\n":                                                               {{2, "expected closing bracket for table"}},
 		"[bindings]\nnew = \"c\"\nnew = \"c\"\nnext = 1\n":                                                     {{3, `duplicate key "new"`}},
 		"\nprefix = ctrl_b\n":                                                                                  {{2, "unquoted value: strings need quotes"}},
 		"history = 1\r\n[history]\r\nx = 1\r\n":                                                                {{2, `key conflict: "history" is not a table`}},
 		"shell = \"\"\n# \xff\n\n":                                                                             {{2, "invalid UTF-8"}},
 	} {
-		_, err := defaults(false).read([]byte(text))
+		_, err := read([]byte(text), false)
 		if got, ok := err.(Refusal); !ok || !slices.Equal(got, want) {
 			t.Errorf("%q is refused as\n%v\nwant\n%v", text, err, want)
 		}
@@ -386,7 +386,8 @@ const alone = "new = \"alt_c\"\nnext = \"alt_n\"\nprev = \"alt_p\"\ndetach = \"a
 // the screen there alone
 func TestAChordFillsTheScreenOnWindowsAlone(t *testing.T) {
 	for windows, want := range map[bool][]Chord{true: {{Key: terminal.KeyF11}, {Key: terminal.KeyEnter, Mods: alt}}, false: nil} {
-		cfg, faults := defaults(windows).config([len(tables)]spelled{})
+		f, _ := defaults(windows)
+		cfg, faults := f.config([len(tables)]spelled{})
 		if got := cfg.Chords[CommandFullscreen]; len(faults) > 0 || !slices.Equal(got, want) {
 			t.Errorf("on Windows %v: %v, and full screen by %q, want %q", windows, faults, got, want)
 		}
@@ -439,7 +440,7 @@ func FuzzAnySettingsAreTakenOrRefused(f *testing.F) {
 		f.Add([]byte(text))
 	}
 	f.Fuzz(func(t *testing.T, data []byte) {
-		cfg, err := defaults(false).read(data)
+		cfg, err := read(data, false)
 		if err != nil {
 			why, ok := err.(Refusal)
 			if last := 1 + bytes.Count(data, []byte("\n")); !ok || len(why) == 0 || slices.ContainsFunc(why, func(f Fault) bool { return f.Line < 0 || f.Line > last || f.Why == "" }) {
@@ -453,7 +454,7 @@ func FuzzAnySettingsAreTakenOrRefused(f *testing.F) {
 		if i := slices.IndexFunc(cfg.FallbackFonts, func(font string) bool { return !filepath.IsAbs(font) }); i >= 0 {
 			t.Fatalf("%q is taken as a font", cfg.FallbackFonts[i])
 		}
-		f := defaults(false)
+		f, _ := defaults(false)
 		f.Prefix = cfg.Prefix.String()
 		if !slices.IsSortedFunc(cfg.Programs, func(a, b Program) int { return strings.Compare(a.Name, b.Name) }) {
 			t.Fatalf("the programs are %+v", cfg.Programs)
@@ -516,7 +517,7 @@ func FuzzAnySettingsAreTakenOrRefused(f *testing.F) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if back, err := defaults(false).read(text); err != nil || back.Prefix != cfg.Prefix || back.Colors != cfg.Colors || !reflect.DeepEqual(back.Strip, cfg.Strip) || back.Panes != cfg.Panes ||
+		if back, err := read(text, false); err != nil || back.Prefix != cfg.Prefix || back.Colors != cfg.Colors || !reflect.DeepEqual(back.Strip, cfg.Strip) || back.Panes != cfg.Panes ||
 			!reflect.DeepEqual(back.Bindings, cfg.Bindings) || !reflect.DeepEqual(back.Chords, cfg.Chords) || !reflect.DeepEqual(back.Select, cfg.Select) || !reflect.DeepEqual(back.Programs, cfg.Programs) {
 			t.Fatalf("written as\n%s\nthe keys read back as %v, %v, %v, the strip as %+v, %v", text, back.Prefix, back.Bindings, back.Chords, back.Strip, err)
 		}
@@ -687,11 +688,12 @@ func TestAChordArrivesInBytesAsItIsSaidTo(t *testing.T) {
 }
 
 // The strip names the first command, or program, that the file binds to keys none of which arrives
-// from a terminal of bytes, and none that it leaves as it is by default
+// from a terminal of bytes, and none that it leaves with those it has by default, written or not
 func TestACommandWhoseChordsDoNotArriveIsNamed(t *testing.T) {
 	for text, want := range map[string]string{
-		"":                                "",
-		"[chords]\nnext = \"ctrl_tab\"\n": "chords.next: ctrl_tab comes as tab in this terminal", // though that is its default
+		"": "",
+		"[chords]\nnext = \"ctrl_tab\"\nzoom_in = \"ctrl_+\"\n":                                                                 "", // as they have by default
+		"[chords]\nnext = [\"ctrl_tab\", \"ctrl_1\"]\n":                                                                         "chords.next: ctrl_tab comes as tab in this terminal",
 		"[chords]\nnext = [\"ctrl_tab\", \"alt_right\"]\nnew = \"\"\nkill = \"alt_!\"\n":                                        "",
 		"[chords]\nprev = \"ctrl_shift_n\"\nnext = [\"ctrl_1\", \"ctrl_shift_n\"]\nprev = \"f1\"\n":                             "refused",
 		"[chords]\nprev = \"ctrl_shift_n\"\nnext = [\"ctrl_shift_x\", \"ctrl_1\"]\n":                                            "chords.next: ctrl_shift_x comes as ctrl_x in this terminal",

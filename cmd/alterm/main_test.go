@@ -298,6 +298,34 @@ func (o *outer) shows(t *testing.T, text string) {
 	})
 }
 
+// settings is run with a file alterm refuses for a key with another name since, says what it did
+// line by line, and with -n the same with nothing written
+func TestSettingsMendsAFileThatIsRefused(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "alterm.toml")
+	if err := os.WriteFile(path, []byte("[bindings]\nsearch_take = \"f5\" # mine\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	says := func(args ...string) string {
+		out, _ := exec.Command(os.Args[0], append([]string{"-config", path}, args...)...).CombinedOutput()
+		return string(out)
+	}
+	const refused = `unknown key "bindings.search_take": it is text_take now, which alterm settings writes`
+	if got := says("ls"); !strings.Contains(got, refused) {
+		t.Errorf("the file is refused with %q", got)
+	}
+	would := says("settings", "-n")
+	if got := says("ls"); !strings.Contains(got, refused) {
+		t.Errorf("-n wrote the file: %q", got)
+	}
+	did := says("settings")
+	if lines := strings.Split(did, "\n"); did != would || lines[0] != path+":" || !strings.Contains(did, ": bindings.search_take renamed, bindings.text_take now\n") || !strings.Contains(did, ": history added\n") {
+		t.Errorf("settings says\n%s\nand -n\n%s", did, would)
+	}
+	if got := says("settings"); got != path+": it has every key\n" {
+		t.Errorf("at once again it says %q", got)
+	}
+}
+
 // The server a client starts, which runs in `/`, reads the settings file named from the
 // directory alterm was started in
 func TestTheServerReadsAFileNamedFromWhereAltermStarted(t *testing.T) {
