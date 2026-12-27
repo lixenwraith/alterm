@@ -42,7 +42,7 @@ const (
 
 // ABI is the version of the boundary in C, which a library answers with: any change to
 // altcore.h makes the next
-const ABI = 1
+const ABI = 2
 
 // PaletteLen is how many colors Palette gives
 const PaletteLen = 258
@@ -53,6 +53,21 @@ const (
 	SelPrimary          // its p and s
 	Selections
 )
+
+// The marks a shell prints by OSC 133, as Core.Mark finds them and State has the last
+const (
+	MarkPrompt uint8 = iota + 1 // A: its prompt begins
+	MarkLine                    // B: the command line begins
+	MarkOutput                  // C: a command begins, and what it prints
+	MarkEnd                     // D: the command ended
+)
+
+// MarkMost is how many marks a row holds: one more is dropped
+const MarkMost = 255
+
+// Mark is where a shell's mark stands: before cell X of row Y, or with X the width past its
+// last; and the status that MarkEnd gave, -1 where it gave none
+type Mark struct{ Y, X, Status int32 }
 
 // Core is one terminal's parser and screen, with the lines that scrolled off it.
 // Rows are numbered from the screen's top row, 0: row -1 is the newest line of
@@ -88,6 +103,13 @@ type Core interface {
 	// core made no cluster of that number
 	Cluster(dst []byte, n rune) []byte
 
+	// Mark finds the shell's mark of kind that stands nearest to cell x of row y: the last
+	// ahead of it where back, else the first behind it
+	Mark(kind uint8, y, x int, back bool) (at Mark, ok bool)
+
+	// Dir appends to dst the directory the program told last, OSC 7's URI as it came
+	Dir(dst []byte) []byte
+
 	// Damage returns, in dst's storage, a bit for each screen row that changed
 	// since the last call, and the lines the main screen moved up into history
 	// by since then: the bits are the rows as they lie after that move
@@ -113,7 +135,8 @@ type Core interface {
 	Clipboard(dst []byte, sel int) ([]byte, uint32)
 
 	// Save appends to dst part n, from 0, of what Load makes a core of that goes on as
-	// this one does, and nothing past the last part. It changes nothing.
+	// this one does, and nothing past the last part. Those from -1 down, which may be left
+	// out and with them what a shell said, go behind the last. It changes nothing.
 	Save(dst []byte, n int) []byte
 
 	// Load takes a saved core's parts into one just made, in order, and then an empty
@@ -134,6 +157,12 @@ type State struct {
 	// Titles set, bells rung, colors set or reset, selections set and clusters
 	// made so far
 	Titles, Bells, Colors, Copies, Clusters uint32
+
+	// Of what a shell said: the commands begun and the directories told so far, the status
+	// of the last command, -1 while it runs and where it was not told, and the last mark
+	Commands, Dirs uint32
+	Status         int32
+	Mark           uint8 // MarkPrompt to MarkEnd, 0 for none yet
 
 	Keys   uint8 // the key protocol's flags in force
 	Cursor uint8 // the cursor's shape as DECSCUSR numbers it, 0 the terminal's own

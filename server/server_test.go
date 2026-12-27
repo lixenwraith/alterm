@@ -61,7 +61,7 @@ func shortDir(t testing.TB) string {
 
 // serve is a server on a socket of its own, its sessions run by start or as
 // pty runs them where start is nil, made as each of set has it
-func serve(t testing.TB, cfg config.Config, start func([]string, string, int, int) (program, error), set ...func(*server)) string {
+func serve(t testing.TB, cfg config.Config, start func(uint32, []string, string, int, int) (program, error), set ...func(*server)) string {
 	t.Helper()
 	path := filepath.Join(shortDir(t), "alterm", "server.sock")
 	ln, lock, err := listen(path)
@@ -106,13 +106,16 @@ type fake struct {
 	sizes [][2]int
 	state pty.State
 	job   func() (name, dir string, again time.Duration) // where set, what the kernel says of its foreground
+	group atomic.Int32                                   // and the process group in it
+	// where set, whether all the program wrote was read
+	settled func() bool
 }
 
 // fakes is a start that hands each session's fake program out on the channel,
 // refusing past max
-func fakes(max int) (func([]string, string, int, int) (program, error), chan *fake) {
+func fakes(max int) (func(uint32, []string, string, int, int) (program, error), chan *fake) {
 	ch := make(chan *fake, max)
-	return func(_ []string, dir string, _, _ int) (program, error) {
+	return func(_ uint32, _ []string, dir string, _, _ int) (program, error) {
 		f := &fake{dir: dir, state: pty.State{Terminal: -1}, out: make(chan []byte), ended: make(chan struct{})}
 		select {
 		case ch <- f:
@@ -161,15 +164,24 @@ func (f *fake) Hold()            {}
 func (f *fake) Release()         {}
 func (f *fake) State() pty.State { return f.state }
 
-func (f *fake) Foreground() (name, dir string, again time.Duration) {
+func (f *fake) Settled() bool {
+	f.mu.Lock()
+	settled := f.settled
+	f.mu.Unlock()
+	return settled == nil || settled()
+}
+
+func (f *fake) Foreground() (name, dir string, group int, again time.Duration) {
 	f.mu.Lock()
 	job := f.job
 	f.mu.Unlock()
 	if job != nil {
 		name, dir, again = job()
 	}
-	return name, dir, again
+	return name, dir, f.Group(), again
 }
+
+func (f *fake) Group() int { return int(f.group.Load()) }
 
 // write has the program write b, and returns once its core has read it
 func (f *fake) write(b string) {
@@ -560,6 +572,37 @@ func TestASessionTakesTheSizeOfTheClientThatTypedLast(t *testing.T) {
 	}
 }
 
+// A client that starts a session has given it its size by the answer: one that types there while
+// the answer waits, as the first reads nothing, is not undone as that goes
+func TestAStartedSessionHasItsSizeAheadOfItsClientsAnswer(t *testing.T) {
+	start, programs := fakes(2)
+	var s *server
+	path := serve(t, config.Default(), start, func(is *server) { s = is })
+	a, b := dial(t, path, true), dial(t, path, true)
+	large := a.attach(0, 1000, 400)
+	f := <-programs
+	a.update()
+	f.write("\x1b[31m" + strings.Repeat("x", 400*1000))
+	if _, err := io.ReadFull(a.nc, make([]byte, 1)); err != nil { // the update has begun, and is more than the socket holds
+		t.Fatal(err)
+	}
+	b.send(&wire.Watch{})
+	a.send(&wire.Attach{Cols: 80, Rows: 24, Place: wire.Place{Side: wire.SideRight, To: large}})
+	b.until("the pane started", func(m wire.Message) bool { return len(b.tree.Panes) == 2 })
+	id := b.tree.Panes[1].ID
+	b.attach(id, 100, 30)
+	b.send(key(id, terminal.KeyRune, 'x'))
+	b.until("the session at 100x30", func(wire.Message) bool { return b.states[id].Cols == 100 && b.states[id].Rows == 30 })
+	go io.Copy(io.Discard, a.nc)
+	a.send(&wire.Detach{Session: large}) // read once the attach is done
+	for s.session(large).entry().Clients != 0 {
+		time.Sleep(time.Millisecond)
+	}
+	if l := b.list(); l[1].Cols != 100 || l[1].Rows != 30 {
+		t.Errorf("the session is %dx%d once its first client is answered, where another typed at 100x30", l[1].Cols, l[1].Rows)
+	}
+}
+
 // History is sent as asked: rows numbered as the core numbers them, held from
 // the oldest line on, with the lines sent to history they are numbered against
 func TestHistoryIsSentAsAsked(t *testing.T) {
@@ -767,7 +810,7 @@ func TestNoClientKeepsAnEndedSessionPastItsGrace(t *testing.T) {
 			a.t.Errorf("the end is told as %d, want 3", m.Status)
 		}
 	}
-	first, err := startProgram([]string{"true"}, "/", 20, 5) // what every later program shares starts with it
+	first, err := startProgram(1, []string{"true"}, "/", 20, 5) // what every later program shares starts with it
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -821,7 +864,7 @@ func alone(t *testing.T) (*session, *fake) {
 	start, programs := fakes(1)
 	s := newServer(config.Config{History: 10}, nil, nil)
 	s.start = start
-	ss, err := s.open(&wire.Attach{Cols: 20, Rows: 5})
+	ss, err := s.open(&wire.Attach{Cols: 20, Rows: 5}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -885,7 +928,7 @@ func TestMemoryIsHandedBackAsASessionComesToRest(t *testing.T) {
 			}
 		}
 		open := func(n int) (*session, *fake) { // one that holds n lines
-			ss, err := s.open(&wire.Attach{Cols: 20, Rows: 5})
+			ss, err := s.open(&wire.Attach{Cols: 20, Rows: 5}, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -998,6 +1041,11 @@ func TestWhatTheTreeTellsOfASession(t *testing.T) {
 		var v *view
 		attach := func() { v, _, _ = ss.join(c, &wire.Attach{Cols: 20, Rows: 5}, false) }
 		f.job = func() (string, string, time.Duration) { return name, dir, 0 }
+		this, _ := os.Hostname()
+		tells := func(group int, uri string) {
+			f.group.Store(int32(group))
+			f.write("\x1b]7;" + uri + "\a")
+		}
 		want := ss.pane
 		for _, s := range []struct {
 			what string
@@ -1008,6 +1056,23 @@ func TestWhatTheTreeTellsOfASession(t *testing.T) {
 			{"it writes", func() { f.write("x") }, func(p *wire.Pane) { p.Wrote = true }},
 			{"a program", func() { name, dir = "v\x1bi\xffm", "/a\nb"; f.write("\r") }, func(p *wire.Pane) { p.Program, p.Dir = "vim", "/a\nb" }},
 			{"it is not told", func() { name, dir = "", ""; f.write("\r") }, func(p *wire.Pane) {}},
+			{"a shell on another machine says where it is", func() { dir = "/home"; tells(7, "file://far.lan/a%20b%zz%C3%A9") }, func(p *wire.Pane) { p.Dir, p.Host = "/a b%zzé", "far.lan" }},
+			{"the program that brought it is not in front", func() { f.group.Store(5); f.write("\r") }, func(p *wire.Pane) { p.Dir, p.Host = "/home", "" }},
+			{"it is again", func() { f.group.Store(7); f.write("\r") }, func(p *wire.Pane) { p.Dir, p.Host = "/a b%zzé", "far.lan" }},
+			{"and the kernel does not tell", func() { dir = ""; f.write("\r") }, func(p *wire.Pane) {}},
+			{"it ends then", func() { f.group.Store(5); f.write("\r") }, func(p *wire.Pane) { p.Dir, p.Host = "/home", "" }},
+			{"a shell here says where it is, as the kernel does", func() { dir = "/tmp"; tells(5, "file://"+this+"/other") }, func(p *wire.Pane) { p.Dir = "/tmp" }},
+			{"the kernel does not tell, and the shell does", func() { dir = ""; tells(5, "file://localhost/other") }, func(p *wire.Pane) { p.Dir = "/other" }},
+			{"a shell with no machine to its word", func() { tells(5, "file:///more") }, func(p *wire.Pane) { p.Dir = "/more" }},
+			{"what tells no directory", func() {
+				tells(5, "file://far")
+				tells(5, "http://far/a")
+				tells(5, "file://far/a%00b")
+				tells(5, "file://far/"+strings.Repeat("d", wire.MaxDir))
+			},
+				func(p *wire.Pane) {}},
+			{"a machine of no name a line holds", func() { tells(5, "file://\u0085/a") }, func(p *wire.Pane) { p.Dir, p.Host = "/a", "?" }},
+			{"the word taken back", func() { tells(5, "") }, func(p *wire.Pane) { p.Dir, p.Host = "/more", "" }},
 			{"a directory too long to tell", func() { dir = strings.Repeat("/d", wire.MaxDir/2+1); f.write("\r") }, func(p *wire.Pane) {}},
 			{"a title", func() { f.write("\x1b]2;" + strings.Repeat("a", wire.MaxName-1) + "éb\a") }, func(p *wire.Pane) { p.Title = strings.Repeat("a", wire.MaxName-1) }},
 			{"a client attaches", attach, func(p *wire.Pane) { p.Wrote = false }},
@@ -1042,8 +1107,97 @@ func TestWhatTheTreeTellsOfASession(t *testing.T) {
 	start, _ := fakes(1)
 	s := newServer(config.Config{History: 10}, nil, nil)
 	s.start = start
-	if ss, err := s.open(&wire.Attach{Dir: strings.Repeat("/d", wire.MaxDir/2+1), Argv: []string{"/bin/a\x1bb"}}); err != nil || ss.pane != (wire.Pane{ID: 1, Program: "ab"}) {
+	if ss, err := s.open(&wire.Attach{Dir: strings.Repeat("/d", wire.MaxDir/2+1), Argv: []string{"/bin/a\x1bb"}}, nil); err != nil || ss.pane != (wire.Pane{ID: 1, Program: "ab", Command: wire.Command{Status: -1}}) {
 		t.Errorf("one started in a directory too long to tell is told of as %+v, %v", ss.pane, err)
+	}
+}
+
+// A command is timed from the read that brings its C to the one that brings the D, or a prompt in
+// a D's place, and the last one begun is told alone: of two in a read that runs or took none. A D
+// that ends no command changes nothing, and a client that asks is told all as it is then, where
+// the tree tells it a second after it was looked at last
+func TestACommandIsTimedByItsMarks(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const a, b, c = "\x1b]133;A\a", "\x1b]133;B\a", "\x1b]133;C\a"
+		ss, f := alone(t)
+		f.job = func() (string, string, time.Duration) { return "sh", "/", 0 }
+		at := func(ago time.Duration) int64 { return time.Now().Add(-ago).UnixNano() }
+		var began int64
+		for _, s := range []struct {
+			in   string
+			then time.Duration // how long nothing comes behind it
+			want wire.Command  // Began apart, 1 for as it was fed
+		}{
+			{a + "$ " + b, time.Second, wire.Command{Mark: core.MarkLine, Status: -1}},
+			{"ls\r\n" + c, 3 * time.Second, wire.Command{Mark: core.MarkOutput, Status: -1, Began: 1}},
+			{"out\r\n", 2 * time.Millisecond, wire.Command{Mark: core.MarkOutput, Status: -1}},
+			{"\x1b]133;D;3\a" + a + "$ " + b, time.Hour, wire.Command{Mark: core.MarkLine, Status: 3, Took: int64(3*time.Second + 2*time.Millisecond)}},
+			{"\r\n\x1b]133;D;130\a" + a + b, time.Second, wire.Command{Mark: core.MarkLine, Status: 3, Took: int64(3*time.Second + 2*time.Millisecond)}},
+			{c + "\x1b]133;D;1\a" + a, time.Second, wire.Command{Mark: core.MarkPrompt, Status: 1, Began: 1}},
+			{c + "\x1b]133;D;0\a" + a + b + c, time.Minute, wire.Command{Mark: core.MarkOutput, Status: -1, Began: 1}},
+			{a, time.Second, wire.Command{Mark: core.MarkPrompt, Status: -1, Took: int64(time.Minute)}},
+		} {
+			f.write(s.in)
+			if s.want.Began > 0 {
+				began = at(0)
+			}
+			s.want.Began = began
+			if got := ss.asked().Pane; got.Command != s.want || got.Program != "sh" || got.ID != 1 {
+				t.Errorf("%q: who asks is told %+v, want %+v", s.in, got, s.want)
+			}
+			if time.Sleep(s.then); s.then >= time.Second {
+				if synctest.Wait(); ss.pane.Command != s.want {
+					t.Errorf("%q: the tree tells %+v, want %+v", s.in, ss.pane.Command, s.want)
+				}
+			}
+		}
+		f.write(c)
+		time.Sleep(lookSoon)
+		synctest.Wait()
+		f.write("\x1b]133;D;9\a") // as the tree has been told just now
+		if tree, asks := ss.pane.Status, ss.asked().Status; tree != -1 || asks != 9 {
+			t.Errorf("right behind a D the tree has the status %d, and who asks is told %d", tree, asks)
+		}
+		writes := c + "\x1b]133;D;7\a" // still in the terminal as a client asks
+		f.settled = func() bool {
+			if writes != "" {
+				f.write(writes)
+				writes = ""
+				return false
+			}
+			return true
+		}
+		if got := ss.asked().Status; got != 7 {
+			t.Errorf("who asks ahead of what the program wrote before is told the status %d", got)
+		}
+		began, f.settled = at(0), func() bool { return false }
+		if ss.asked(); at(0)-began != int64(feedMost) {
+			t.Errorf("a program that writes on holds an answer %v", time.Duration(at(0)-began))
+		}
+		f.Close()
+	})
+}
+
+// A machine is this one by its name whole or as far as the first dot of either, and by none
+func TestAShellsMachineIsThisOneOrAnother(t *testing.T) {
+	for _, c := range []struct {
+		host, name string
+		same       bool
+	}{{"", "box", true}, {"localhost", "box", true}, {"BOX", "box", true}, {"box", "box.lan", true}, {"box.lan", "box", true}, {"box.lan", "box.home", false},
+		{"other", "box", false}, {"boxes", "box", false}, {"box.lan", "box.lan", true}} {
+		if got := sameHost(c.host, c.name); got != c.same {
+			t.Errorf("%q is %q: %v", c.host, c.name, got)
+		}
+	}
+}
+
+// A session's program is told its session's number, and one it starts too
+func TestAProgramKnowsItsSession(t *testing.T) {
+	t.Setenv("ALTERM_SESSION", "77") // the server's own, one started in another alterm
+	a := dial(t, serve(t, config.Default(), nil), true)
+	for range 2 {
+		id := a.attach(0, 40, 5, "sh", "-c", `echo "in $ALTERM_SESSION, $(env | grep -c ^ALTERM_SESSION=)"; read x`)
+		a.shows(id, fmt.Sprintf("in %d, 1", id))
 	}
 }
 

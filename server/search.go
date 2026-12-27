@@ -116,12 +116,12 @@ func (ss *session) step(s *seeker) *wire.Found {
 	names := ss.names
 	ss.mu.Unlock()
 	if n == 0 {
-		return &wire.Found{Session: q.Session, N: q.N, Lines: st.Lines}
+		return &wire.Found{Session: q.Session, N: q.N, Lines: st.Lines, Status: -1}
 	}
 	m, ok := s.s.Read(s.cells, cols, first, s.wraps, names)
 	if !ok {
 		return nil
 	}
 	at := func(p lines.Spot) wire.Spot { return wire.Spot{Row: int(p.Line - top), X: p.X} }
-	return &wire.Found{Session: q.Session, N: q.N, Found: true, Lines: st.Lines, First: at(m.Start), Last: at(m.End)}
+	return &wire.Found{Session: q.Session, N: q.N, Found: true, Lines: st.Lines, First: at(m.Start), Last: at(m.End), Status: -1}
 }

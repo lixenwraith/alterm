@@ -317,6 +317,50 @@ func TestAProgramHeldLosesNothing(t *testing.T) {
 	}
 }
 
+// What a program wrote is settled once who reads it comes for more and there is none: not while
+// it waits to be read, nor while what was read last is not done with
+func TestWhatAProgramWroteIsSettledOnceReadAndDoneWith(t *testing.T) {
+	p, err := Start([]string{"sh", "-c", "stty -echo; printf one; read x; printf two; read x"}, t.TempDir(), 80, 24)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	gives, takes := make(chan string), make(chan bool)
+	go func() { // a reader that a test lets go on
+		for buf := make([]byte, 100); ; {
+			n, err := p.Read(buf)
+			if err != nil {
+				close(gives)
+				return
+			}
+			gives <- string(buf[:n])
+			<-takes
+		}
+	}()
+	for _, word := range []string{"one", "two"} {
+		if got := <-gives; !strings.Contains(got, word) {
+			t.Fatalf("the program writes %q, not %s", got, word)
+		}
+		time.Sleep(10 * time.Millisecond)
+		if p.Settled() {
+			t.Errorf("%s is settled as it is read", word)
+		}
+		takes <- true
+		for end := time.Now().Add(10 * time.Second); !p.Settled(); time.Sleep(time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatalf("%s is never settled", word)
+			}
+		}
+		p.Write([]byte("x\n"))
+	}
+	for range gives { // to its end
+		takes <- true
+	}
+	if !p.Settled() {
+		t.Error("a program that ended writes on")
+	}
+}
+
 // A program's environment names its terminal and none it was started from
 func TestAProgramsEnvironmentNamesItsTerminal(t *testing.T) {
 	for _, kv := range []string{"TERM=screen", "COLORTERM=24bit", "TERM_PROGRAM=other", "TMUX=/tmp/s,1,0", "KITTY_WINDOW_ID=3", "ALTERM_KEPT=1"} {
@@ -374,7 +418,7 @@ func (p *PTY) tells(t testing.TB, what, name, dir string) {
 	t.Helper()
 	var got, in string
 	for range 1000 {
-		if got, in, _ = p.Foreground(); got == name && in == dir {
+		if got, in, _, _ = p.Foreground(); got == name && in == dir {
 			return
 		}
 		time.Sleep(10 * time.Millisecond)
@@ -407,7 +451,7 @@ func TestTheForegroundIsToldAsItChanges(t *testing.T) {
 	p.job.next = time.Now().Add(lookRest)
 	p.tells(t, "the one found, not looked for again", "tail", dir)
 	p.job.pid = 0
-	if name, in, again := p.Foreground(); name != "" || in != "" || again <= 0 || again > lookRest {
+	if name, in, _, again := p.Foreground(); name != "" || in != "" || again <= 0 || again > lookRest {
 		t.Errorf("looked for too soon it is told as %q in %q, and to ask again in %v", name, in, again)
 	}
 	p.job.next = time.Time{}
@@ -416,13 +460,13 @@ func TestTheForegroundIsToldAsItChanges(t *testing.T) {
 	p.tells(t, "a directory removed", "sh", "")
 
 	alone, _ := start(t, 80, 24, "cat") // with no shell, which on FreeBSD alterm's own process leads
-	if _, dir, _ = alone.Foreground(); dir == "" {
+	if _, dir, _, _ = alone.Foreground(); dir == "" {
 		t.Error("a program run alone has no directory")
 	}
 	alone.tells(t, "a program run alone", "cat", dir)
 	alone.Close()
 	alone.Wait()
-	if name, dir, _ := alone.Foreground(); name != "" || dir != "" {
+	if name, dir, _, _ := alone.Foreground(); name != "" || dir != "" {
 		t.Errorf("a program that ended is told as %q in %q", name, dir)
 	}
 }
@@ -472,7 +516,7 @@ func BenchmarkForeground(b *testing.B) {
 				if c.look {
 					p.job.pid, p.job.next = 0, time.Time{}
 				}
-				if name, _, _ := p.Foreground(); name != c.tells {
+				if name, _, _, _ := p.Foreground(); name != c.tells {
 					b.Fatalf("told as %q", name)
 				}
 			}

@@ -161,7 +161,7 @@ type server struct {
 	grace time.Duration // endGrace
 	ln    *net.UnixListener
 	lock  *os.File // the socket's directory
-	start func(argv []string, dir string, cols, rows int) (program, error)
+	start func(id uint32, argv []string, dir string, cols, rows int) (program, error)
 
 	gate      gate        // which a hand-over shuts
 	replacing atomic.Bool // one is under way
@@ -573,6 +573,18 @@ func (c *conn) handle(kind wire.Type, payload []byte) bool {
 		if c.look(m); m.Text != "" && c.session(m.Session) == nil {
 			c.refuse("no session %s", m.Session)
 		}
+	case *wire.Mark:
+		if ss := c.session(m.Session); ss != nil {
+			c.send(ss.mark(m))
+		} else {
+			c.refuse("no session %s", m.Session)
+		}
+	case *wire.Look:
+		if ss := c.session(m.Session); ss != nil {
+			c.send(ss.asked())
+		} else {
+			c.refuse("no session %s", m.Session)
+		}
 	case *wire.List:
 		c.send(c.s.list())
 	default:
@@ -587,7 +599,7 @@ func (c *conn) attach(a *wire.Attach) {
 	c.hear(true)
 	ss, made, err := c.s.session(a.Session), a.Session == 0, error(nil)
 	if made {
-		ss, err = c.s.open(a)
+		ss, err = c.s.open(a, c)
 	} else if ss == nil {
 		err = gone("session", a.Session)
 	}
@@ -603,6 +615,9 @@ func (c *conn) attach(a *wire.Attach) {
 		c.hear(false)
 		return
 	}
+	if made { // ahead of the answer: who types there from then on has typed last
+		c.fits(ss.id)
+	}
 	// The view is the session's, marked and counted, before the client hears of
 	// it, and its writer's after: its every row then follows the Attached, and the tree
 	c.send(&wire.Attached{Session: ss.id, Cols: cols, Rows: rows})
@@ -614,9 +629,7 @@ func (c *conn) attach(a *wire.Attach) {
 	if old != nil {
 		c.drop(old)
 	}
-	if c.wake(); made { // which changes the tab it is in, as typing there does
-		c.types(ss.id)
-	}
+	c.wake()
 }
 
 // hear has the client told of the tree no more until an answer went, or again
@@ -672,6 +685,20 @@ func (c *conn) types(id uint32) {
 	s.mu.Lock()
 	if _, tb := s.tree.pane(id); tb != nil { // one killed is in none
 		tb.typist, ids = c, tb.panes()
+	}
+	s.mu.Unlock()
+	c.fit(ids)
+}
+
+// fits gives the sessions beside id, which the client started, its sizes, unless another
+// typed in their tab since
+func (c *conn) fits(id uint32) {
+	s, ids := c.s, []uint32(nil)
+	s.sizing.Lock()
+	defer s.sizing.Unlock()
+	s.mu.Lock()
+	if _, tb := s.tree.pane(id); tb != nil && tb.typist == c {
+		ids = tb.panes()
 	}
 	s.mu.Unlock()
 	c.fit(ids)

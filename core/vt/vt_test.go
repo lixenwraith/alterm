@@ -3,6 +3,7 @@ package vt
 import (
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -22,6 +23,20 @@ func TestTheCoreConforms(t *testing.T) { coretest.Run(t, coretest.Tier2, newCore
 // suite checks of any input
 func FuzzAnyBytesLeaveASoundScreen(f *testing.F) { coretest.FuzzCheck(f, coretest.Tier2, newCore) }
 
+// parts is a core saved, those below 0 with it, and the empty part that ends it
+func parts(v *VT) (all [][]byte) {
+	for _, step := range []int{1, -1} {
+		for n := min(step, 0); ; n += step {
+			p := v.Save(nil, n)
+			if len(p) == 0 {
+				break
+			}
+			all = append(all, p)
+		}
+	}
+	return append(all, nil)
+}
+
 // Every field of a core is saved but those made anew of others: each is set by the
 // programs here, and is the same in the cores made of the ones saved
 func TestEveryFieldOfACoreIsSaved(t *testing.T) {
@@ -31,15 +46,15 @@ func TestEveryFieldOfACoreIsSaved(t *testing.T) {
 	set := map[string]bool{}
 	for _, in := range []string{
 		"\x1b[?1049h\x1b[4h\x1b[20h\x1b[?7l\x1b[?45;1045;69;1004h\x1b[?1004;45s\x1bV\x1b[2*x\x1b[3;9s\x1b[2;3r\x1b[?6h\x1b[3 q\x1b[>5u\a",
-		"\r\n\r\n\x1b]8;id=a;u\a\x1b[4;58:5:3;1me\u0301\x1b7\x1b]0;t\a\x1b]4;1;#123\a\x1b]52;c;aGk=\a\x1b[c\x1b[H",
+		"\x1b]7;file://h/d\a\x1b]133;C\a\r\n\x1b]133;D;3\a\r\n\x1b]8;id=a;u\a\x1b[4;58:5:3;1me\u0301\x1b7\x1b]0;t\a\x1b]4;1;#123\a\x1b]52;c;aGk=\a\x1b[c\x1b[H",
 	} {
 		v := New(12, 5, 4)
 		v.Feed([]byte("\r\n\r\n\r\n\r\n\r\n\x1b[2J\x1b[H"))
 		v.Resize(12, 3) // rows below the cursor's lost
 		v.Feed([]byte(in))
 		w := New(1, 1, 0)
-		for n, p := 0, []byte{0}; len(p) > 0; n++ {
-			if p = v.Save(nil, n); !w.Load(p) {
+		for n, p := range parts(v) {
+			if !w.Load(p) {
 				t.Fatalf("%q: part %d is refused", in, n)
 			}
 		}
@@ -83,15 +98,26 @@ func TestACoreNoProgramLeavesIsRefused(t *testing.T) {
 		"a selection too long":     func(v *VT) { v.clip[1] = make([]byte, clipMax+1) },
 		"a link's id too long":     func(v *VT) { v.links[1].id = make([]byte, idMax+1) },
 		"a link's URI too long":    func(v *VT) { v.links[1].uri = make([]byte, uriMax+1) },
+		"a mark of no kind":        func(v *VT) { v.marksOf[0][0].what = 5 },
+		"a status that no D gave":  func(v *VT) { v.marksOf[0][0].what |= 1 << kindBits },
+		"a mark past its row":      func(v *VT) { v.marksOf[0][0].x = 13 },
+		"a mark below the screen":  func(v *VT) { v.marksOf[0][1].line = uint32(v.lines) + 5 },
+		"marks out of their order": func(v *VT) { slices.Reverse(v.marksOf[0]) },
+		"a mark twice":             func(v *VT) { v.marksOf[0][1] = v.marksOf[0][0] },
+		"a mark on no alternate":   func(v *VT) { v.marksOf[1] = v.marksOf[0] },
+		"a last mark of no kind":   func(v *VT) { v.lastMark = 5 },
+		"a row of too many marks": func(v *VT) {
+			v.Resize(100, 5)
+			v.marksOf[0] = v.marksOf[0][:0]
+			for i := range core.MarkMost + 1 {
+				v.marksOf[0] = append(v.marksOf[0], mark{uint32(v.lines), uint16(i / 4), uint16(i%4 + 1)})
+			}
+		},
 	} {
 		v, w := New(12, 5, 4), New(1, 1, 0)
-		v.Feed([]byte("\x1b]8;;u\ae\u0301\r\nab"))
+		v.Feed([]byte("\x1b]8;;u\ae\u0301\r\n\x1b]133;A\aab\x1b]133;B\a"))
 		breaks(v)
-		took := true
-		for n, p := 0, []byte{0}; took && len(p) > 0; n++ {
-			p = v.Save(nil, n)
-			took = w.Load(p)
-		}
+		took := !slices.ContainsFunc(parts(v), func(p []byte) bool { return !w.Load(p) })
 		if took != (name == "none broken" || name == once) {
 			t.Errorf("a core with %s is taken: %v", name, took)
 		}
@@ -158,6 +184,7 @@ func TestAWarmCoreAllocatesNothing(t *testing.T) {
 		"\x1b[?69h\x1b[3;40s\x1b[2;9r\x1b[9;5Hab\n\x1bM\x1b[3S\x1b[2T\x1b[L\x1b[M\x1b['}\x1b['~\x1b6\x1b9\x1b[?45h\x1b[99D\x1b[?69;45l\x1b[r"+
 		"\x1b[1\"qkept\x1b[0\"q\x1b[1;1;5;40;;8;9$v\x1b[88;3;3;4;50$x\x1b[2;2;6;6$z\x1b[1;1;9;9${\x1b[1;1;9;9;1;4$r\x1b[1;1;9;9;0$t\x1b[?2J\x1b[1;1;9;9#|"+
 		"\x1b[?1;1049s\x1b[?1;1049r\x1b[?47halt\x1b[?47l\x1b[?6;15n\x1bP$qs\x1b\\\x1bP+q436f\x1b\\\x1b]12;#123;?\a\x1b]5;0;?\a\x1b]105\a\x1b#8"+
+		"\x1b]7;file://host/dir\a\x1b]133;D;1\a\x1b]133;A\a$ \x1b]133;B\als\x1b[3G\x1b[@\x1b[K\r\n\x1b]133;C\a\r\n"+
 		"e\u0301👨\u200d👩\u200d👧\u2764\ufe0f👍\U0001f3fd"...)
 	in = append(in, lines(16<<10, true, plainWords)...)
 	v := New(80, 24, 100)

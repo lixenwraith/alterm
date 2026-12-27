@@ -39,13 +39,15 @@ const (
 	fnClipboard
 	fnSave
 	fnLoad
+	fnMark
+	fnDir
 	functions
 )
 
 var names = [functions]string{fnABI: "core_abi", fnNew: "core_new", fnFree: "core_free", fnFeed: "core_feed", fnResize: "core_resize",
 	fnRows: "core_rows", fnExtras: "core_extras", fnWraps: "core_wraps", fnPlanes: "core_planes", fnDamage: "core_damage",
 	fnState: "core_state", fnPalette: "core_palette", fnLink: "core_link", fnCluster: "core_cluster", fnReplies: "core_replies",
-	fnTitle: "core_title", fnClipboard: "core_clipboard", fnSave: "core_save", fnLoad: "core_load"}
+	fnTitle: "core_title", fnClipboard: "core_clipboard", fnSave: "core_save", fnLoad: "core_load", fnMark: "core_mark", fnDir: "core_dir"}
 
 // Library is a library's functions, by their addresses
 type Library struct{ fn [functions]uintptr }
@@ -96,9 +98,10 @@ func (l *Library) New(cols, rows, history int) core.Core {
 // call, and allocates each time.
 type handle struct {
 	fn         *[functions]uintptr
-	args       [5]uintptr // the core first
+	args       [6]uintptr // the core first
 	lent       unsafe.Pointer
 	state      core.State
+	mark       core.Mark
 	copies     uint32
 	cols, rows int
 }
@@ -203,6 +206,19 @@ func (h *handle) Replies(dst []byte) []byte {
 
 func (h *handle) Title(dst []byte) []byte {
 	return h.bytes(dst, func(buf, size uintptr) uintptr { return h.call(fnTitle, buf, size) })
+}
+
+func (h *handle) Dir(dst []byte) []byte {
+	return h.bytes(dst, func(buf, size uintptr) uintptr { return h.call(fnDir, buf, size) })
+}
+
+func (h *handle) Mark(kind uint8, y, x int, back bool) (core.Mark, bool) {
+	way := 0
+	if back {
+		way = 1
+	}
+	ok := h.call(fnMark, uintptr(kind), number(y), number(x), number(way), uintptr(unsafe.Pointer(&h.mark)))
+	return h.mark, int32(ok) != 0
 }
 
 func (h *handle) Clipboard(dst []byte, sel int) ([]byte, uint32) {

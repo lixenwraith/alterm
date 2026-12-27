@@ -27,7 +27,8 @@ says.
   terminal as its controlling one, nothing else open, its signals at their
   default though the server ignores some (as under `nohup`),
   `TERM=xterm-256color` and `COLORTERM=truecolor`, and none of what named the
-  terminal the server was started in (`TMUX`, `TERM_PROGRAM`).
+  terminal the server was started in (`TMUX`, `TERM_PROGRAM`). `ALTERM_SESSION` is the session's
+  number, for a program run in it to ask of that ([wire.md](wire.md#a-pane)).
 - On Linux the program leads its session. FreeBSD drops what a terminal holds
   unread as its session's leader exits, so there the server's binary, run again,
   leads it, and the program is its child, in its group: the leader leaves once
@@ -44,6 +45,7 @@ says.
 - The sessions of a tab take the sizes of the client that typed last in any of them, whose
   key, paste or pointer reached the program, or that changed the tab since. One that joins
   keeps them until it does either; one that did takes them again as it joins a pane later.
+  One that starts a session has given its tab those before it is answered.
 - Its program's end, by its exit or a `Kill`'s hang-up, is sent each client once
   what it is owed is, as an `Exited` with the status a shell reports. The session
   leaves the server's list at the end, and its core is kept by the clients attached
@@ -102,10 +104,34 @@ selections it did, and whether a row changed or its bell rang with no client att
   (`kern.proc.pgrp`). After a search that took more than a millisecond there is none for 5 s,
   and the session is told of as it was until then. On FreeBSD a program started with no shell
   is searched for once, as alterm's leader leads its group.
-- What the kernel does not tell stays as it was told last: the directory of a program of
+- What the kernel does not tell stays as it was known last: the directory of a program of
   another user's, as under `sudo`, or one that was removed. Where FreeBSD is set to
   `security.bsd.unprivileged_proc_debug=0` it tells of no directory at all, and each session
-  is told of in the one it started in.
+  is told of in the one it started in, or in the one its shell says.
+- A shell says its directory by OSC 7, and its machine with it. On this machine the kernel's word
+  goes before it: that holds for any program, asks nothing of a shell and is taken in by no file
+  that `cat` writes. The shell's is taken here only where the kernel has none. Of another machine
+  the kernel knows but where `ssh` runs, so there the shell's word is told, with the machine's name
+  (`Host`). It holds while the process group is in front that was as it came, which the terminal is
+  asked for then: so it ends with the `ssh`, and comes back with one suspended.
+- A machine is this one by its host name, whole or up to a dot where one of the two has no more, by
+  `localhost` and by none. A URI of no `file://`, or a path of more than 1,024 bytes, tells nothing.
+- No program is started in a directory of another machine: a split beside such a shell starts where
+  its `ssh` runs.
+- Of [what its shell said](core.md#a-shells-marks) it tells the last mark and the last command: its
+  status, when it began and how long it took. The server reads its clocks once a read has moved a
+  mark, and at no other time: a command so took what lay between the reads that brought its `C` and
+  its `D`, whatever the shell did between, or the `A` of a shell that said no `D`. Both in one read
+  come to 0. How long it took is by a clock that nothing sets and that stands still while the
+  machine is suspended, and when it began by the machine's. One command a session is kept, the last
+  begun, for as long as the session is.
+- A shell in a session's shell, over SSH as well, that has marks of its own is told of as the one
+  shell: its commands are the session's, and the time of the `ssh` that brought it is lost.
+- A client that sends a `Look` is told all this as it is then: the kernel is asked anew, and what the
+  program wrote before is fed first. `Settled` says so: a poll of the terminal finds nothing more, and
+  the session's reader waits. With eight processes spinning on four cores 3 asks in 400 were ahead
+  of the `D` before them, and with that none of 1,900. A program that writes on without end holds an
+  answer 100 ms.
 - A session whose program set a selection and ended is kept 10 s where a client reads the tree,
   which may fetch that yet, and is told of once more where it had not told of the selection.
 
@@ -148,11 +174,15 @@ bound of history it was made with. In order:
   terminal read again, and whoever asked is answered.
 
 Between versions hold the words, a saved core's form, the list, of which `testdata` keeps one
-of each version, and the leader's end. The list is of version 2:
+of each version, and the leader's end. The list is of version 3:
 
 - It has the tree, whose walk (`tree.walk`) hangs on nothing else of it, what that tells of each
   session, and beside those each one's program as it was started, its arguments and all, and
   the directory it was started in, which nothing here reads yet.
+- Version 2, of an alterm of v0.26.0 to v0.31.0, had nothing of a shell's marks. It is written for
+  an alterm whose messages are of version 7, and each core's parts below 0
+  ([core.md](core.md#a-saved-core)) are left out for it: so `alterm replace` goes back to such a
+  one, its sessions kept, and only their marks, and the last command's status and time, are gone.
 - Version 1, of an alterm as far as v0.25.0, had none of this. It is read, each session then in
   a tab of its own in the group `main`, and written for an alterm whose messages are of version
   6: that one keeps the sessions, and the tree is gone.
@@ -322,6 +352,30 @@ an update of one row, ns                   174       173       175
 throughput, no client, MB/s               79.1      85.3     115.8
             one acknowledging each        72.1      73.4      93.8
 ```
+
+With a shell's marks and each read asking for more by a flag (`Settled`), against the build before
+(v0.31.0) and a copy of it, in turn on another machine: `BenchmarkUpdate` in fourteen rounds on one
+core and `BenchmarkThroughput` in six on three; `bench`'s rows in eight of 64 MiB, each process on a
+core of its own, and `plain` in twenty of 128; medians:
+
+```
+                                        before      copy      this
+an update of one row, ns                   248       249       247
+             every row, ns               7,851     7,835     8,022
+             a line scrolled, ns           246       244       258
+throughput, no client, MB/s               64.9      67.9      69.2
+            one acknowledging each        56.5      59.4      58.9
+plain, MB/s                              100.8     100.9     100.9
+styled                                    98.2      96.1      97.8
+scroll                                    18.6      18.3      19.0
+frames                                     111       112       109
+a key to the screen, ms                   0.95      0.96      0.93
+idle, wakeups/s                              0         0         0
+```
+
+- A mark is found among a million lines with a prompt every twenty, 166,000 marks, in 0.08 us where it
+  is the last, 0.17 half a million lines back, and 280 where there is none of its kind.
+- A program that asks for its session's facts, started for that, has them in 3.5 ms.
 
 What the kernel is asked at a look, `BenchmarkForeground` in `pty`, on a machine of 1,000 processes
 beside the session's own; FreeBSD is 15.1 in qemu, which emulates its processors:

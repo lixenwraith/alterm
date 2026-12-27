@@ -34,7 +34,8 @@ var tree = &Tree{N: 1 << 31, Last: 2, Order: []uint32{2, 1},
 	Groups: []Group{{ID: 2, Shown: 3, Before: 1, Name: "dév", Tabs: []uint32{1, 3}}, {ID: 1, Shown: 2, Name: "main", Tabs: []uint32{2}}},
 	Tabs: []Tab{{ID: 1, Focus: 8, Fill: true, Name: "logs", Parts: []Part{{ID: 1, Of: 3}, {ID: 7, Share: 1}, {ID: 8, Share: Whole / 2},
 		{ID: 2, Share: Whole/2 - 1, Of: 2, Down: true}, {ID: 5, Share: 9}, {ID: 6, Share: Whole - 9}}}, {ID: 3, Focus: 9, Parts: []Part{{ID: 9}}}, {ID: 2, Focus: 4, Parts: []Part{{ID: 4}}}},
-	Panes: []Pane{{ID: 7, Copies: 3, Wrote: true, Program: "vim", Title: "é", Dir: "/a\n\xff"}, {ID: 8, Rang: true}, {ID: 5}, {ID: 6}, {ID: 9}, {ID: 4}}}
+	Panes: []Pane{{ID: 7, Copies: 3, Wrote: true, Program: "vim", Title: "é", Dir: "/a\n\xff", Host: "far.lan",
+		Command: Command{Mark: core.MarkEnd, Status: 255, Began: 1<<62 + 1, Took: 1<<40 + 3}}, {ID: 8, Rang: true, Command: Command{Status: -1}}, {ID: 5}, {ID: 6}, {ID: 9}, {ID: 4}}}
 
 // A message parses back as it was sent, and no part of its frame is a frame
 func TestAMessageParsesBackAsItWasSent(t *testing.T) {
@@ -64,7 +65,9 @@ func TestAMessageParsesBackAsItWasSent(t *testing.T) {
 		&Fetched{Session: 9, Kind: FetchSelection, N: 1, Set: 7, Data: "héllo\x00"},
 		&Search{Session: 9, N: 1 << 31, Back: true, Lines: 1<<32 + 5, From: Spot{-7, -1}, Text: strings.Repeat("ё ", MaxText/3) + "x"},
 		&Search{Session: 9},
-		&Found{Session: 9, N: 3, Found: true, Lines: 1<<40 + 5, First: Spot{-1 << 31, 0}, Last: Spot{23, 1<<31 - 1}},
+		&Found{Session: 9, N: 3, Found: true, Lines: 1<<40 + 5, First: Spot{-1 << 31, 0}, Last: Spot{23, 1<<31 - 1}, Status: -1},
+		&Mark{Session: 9, N: 4, Kind: core.MarkLine, Back: true, Lines: 1<<40 + 5, From: Spot{-7, 1<<31 - 1}}, &Look{Session: 9},
+		&Facts{Pane{ID: 9, Copies: 2, Rang: true, Program: "sh", Title: "t", Dir: "/", Host: "h", Command: Command{Mark: 3, Status: -1, Began: 5}}},
 		&Watch{},
 		&Change{N: 1, Do: SplitShare, ID: 1 << 31, Shares: []uint16{Whole - 9, 9}},
 		&Change{N: 2, Do: PaneSend, ID: 4, Place: Place{Name: "new"}},
@@ -137,6 +140,7 @@ func TestATextNoLineHoldsIsRefused(t *testing.T) {
 			func(s string) Message { return &Tree{Tabs: []Tab{{Name: s, Focus: 1, Parts: []Part{{ID: 1}}}}} },
 			func(s string) Message { return &Tree{Panes: []Pane{{Program: s}}} },
 			func(s string) Message { return &Tree{Panes: []Pane{{Title: s}}} },
+			func(s string) Message { return &Tree{Panes: []Pane{{Host: s}}} },
 		},
 	} {
 		for _, message := range with {
@@ -192,7 +196,7 @@ func TestTheLongestTreeIsAFrame(t *testing.T) {
 		all.Order = append(all.Order, id)
 		all.Groups = append(all.Groups, Group{ID: id, Name: name, Tabs: []uint32{id}})
 		all.Tabs = append(all.Tabs, Tab{ID: id, Focus: id, Name: name, Parts: []Part{{ID: id}}})
-		all.Panes = append(all.Panes, Pane{ID: id, Program: name, Title: name, Dir: strings.Repeat("d", MaxDir)})
+		all.Panes = append(all.Panes, Pane{ID: id, Program: name, Title: name, Host: name, Dir: strings.Repeat("d", MaxDir)})
 	}
 	frame := Append(nil, all)
 	if len(frame)-4 != treeMost {
@@ -250,7 +254,7 @@ func TestAnUpdateAppliedIsTheSendersScreen(t *testing.T) {
 					planes[y>>6] |= dirty[y>>6] & (1 << (y & 63))
 				}
 			}
-			st := core.State{Cols: int32(cols), Rows: int32(rows), CursorX: int32(rng.IntN(cols)), Lines: uint64(seq), Keys: 5, Copies: seq}
+			st := core.State{Cols: int32(cols), Rows: int32(rows), CursorX: int32(rng.IntN(cols)), Lines: uint64(seq), Keys: 5, Copies: seq, Commands: seq, Dirs: 2, Status: -1, Mark: 3}
 			frame := Append(nil, &Update{Session: 1, Seq: seq, Scrolled: scrolled, State: st, Dirty: dirty, Wraps: dirty, Planes: planes,
 				Row: func(y int) []core.Cell { return sender[y*cols:] }, Extra: func(y int) []core.Extra { return inks[y*cols:] }})
 			u := parsed(t, frame).(*Update)
@@ -359,6 +363,7 @@ func FuzzAnyBytesAreMessagesOrRefused(f *testing.F) {
 		&Input{Event: terminal.Event{Type: terminal.EventKey, Key: terminal.KeyRune, Rune: 'x', Text: "x", Report: terminal.KeyReportFull}},
 		&Fetch{Kind: FetchClusters, N: 3}, &Fetched{Kind: FetchLink, Data: "u"},
 		&Search{N: 1, Back: true, Lines: 1 << 33, From: Spot{-9, -1}, Text: "ё x"}, &Found{N: 1, Found: true, First: Spot{-9, 2}, Last: Spot{-8, 0}},
+		&Mark{N: 2, Kind: 4, From: Spot{-9, -1}}, &Look{Session: 1}, &Facts{Pane{ID: 1, Host: "h", Command: Command{Status: -1}}},
 		&Update{State: core.State{Cols: 3, Rows: 2}, Dirty: []uint64{3}, Planes: []uint64{1}, Row: func(int) []core.Cell { return cells },
 			Extra: func(int) []core.Extra { return extras }},
 		&Attach{N: 3, Place: Place{Side: SideRight, To: 1}}, &Kill{Session: 1, N: 4}, &Error{Text: "no pane 1", N: 4}, &Watch{},

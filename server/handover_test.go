@@ -80,14 +80,18 @@ func faulty(more ...[2]string) [][2]string {
 }
 
 // The binaries of the hand-over's tests, each alterm's own but for lines of its files: one
-// whose saved form is of the next version, one whose messages are, one of before there was a
-// tree in either, one that fails where it is told to, and that with short bounds
+// whose saved form is of the next version, one whose messages are, one of before a shell's marks
+// were in either, whose core takes no part of them, one of before there was a tree, one that
+// fails where it is told to, and that with short bounds
 var variants = map[string]map[string][][2]string{
 	"alterm": nil,
-	"before": {"wire/wire.go": {{"const Version = 7\n", "const Version = 6\n"}},
-		"server/handover.go": {{"const listVersion, listLeast = 2, 1\n", "const listVersion, listLeast = 1, 1\n"}}},
+	"unmarked": {"wire/wire.go": {{"const Version = 8\n", "const Version = 7\n"}},
+		"server/handover.go": {{"const listVersion, listLeast = 3, 1\n", "const listVersion, listLeast = 2, 1\n"}},
+		"core/vt/save.go":    {{"= core.Selections, l.shown+history, 1\n", "= core.Selections, l.shown+history, 0\n"}}},
+	"before": {"wire/wire.go": {{"const Version = 8\n", "const Version = 6\n"}},
+		"server/handover.go": {{"const listVersion, listLeast = 3, 1\n", "const listVersion, listLeast = 1, 1\n"}}},
 	"form":   {"core/core.go": {{"	Form      = 1\n	FormLeast = 1\n", "	Form      = 2\n	FormLeast = 2\n"}}},
-	"wire":   {"wire/wire.go": {{"const Version = 7\n", "const Version = 8\n"}}},
+	"wire":   {"wire/wire.go": {{"const Version = 8\n", "const Version = 9\n"}}},
 	"faulty": {"server/handover.go": faulty()},
 	"hasty": {"server/handover.go": faulty([2]string{"	hereWait  = 5 * time.Second\n", "	hereWait  = 2 * time.Second\n"},
 		[2]string{"	loadWait  = 10 * time.Second\n", "	loadWait  = time.Second\n"}),
@@ -495,6 +499,54 @@ func TestABinaryOfAnotherVersionTakesTheServersPlaceOrIsRefused(t *testing.T) {
 	b := dial(t, s.socket(), true)
 	b.attach(id, 30, 6)
 	b.shows(id, "still")
+}
+
+// What a shell said is handed on with its session: where its marks stand, and the time of the
+// command that runs. An alterm of before there were marks has the sessions less that, as the one
+// that comes after it finds them.
+func TestAShellsMarksAreHandedOnOrLeftOut(t *testing.T) {
+	t.Parallel()
+	s := onStage(t, "alterm", "")
+	a := dial(t, s.socket(), true)
+	id := a.attach(0, 30, 6, "sh", "-c", `printf '\033]133;D;7\007\033]133;A\007$ \033]133;B\007ls\n\033]133;C\007out'; read x; printf '\033]133;D;5\007done'; read x`)
+	a.shows(id, "out")
+	facts := func(c *client) wire.Command {
+		c.send(&wire.Look{Session: id})
+		return c.until("the facts", func(m wire.Message) bool { _, ok := m.(*wire.Facts); return ok }).(*wire.Facts).Command
+	}
+	marks := func(c *client) (all string) {
+		for kind := core.MarkPrompt; kind <= core.MarkEnd; kind++ {
+			c.send(&wire.Mark{Session: id, Kind: kind, Lines: c.states[id].Lines, From: wire.Spot{X: -1}})
+			f := c.until("a mark's answer", isFound).(*wire.Found)
+			all += fmt.Sprintf("%v %v %d, ", f.Found, f.First, f.Status)
+		}
+		return all
+	}
+	was, at := facts(a), marks(a)
+	if was.Mark != core.MarkOutput || was.Status != -1 || was.Began == 0 || at != "true {0 0} -1, true {0 2} -1, true {1 0} -1, true {0 0} 7, " {
+		t.Fatalf("the session's command is %+v, and its marks %s", was, at)
+	}
+	s.replaced("alterm")
+	if got, now := facts(a), marks(a); got != was || now != at {
+		t.Errorf("handed on the command is %+v, for %+v, and the marks %s, for %s", got, was, now, at)
+	}
+	a.send(&wire.Input{Session: id, Event: terminal.Event{Type: terminal.EventPaste, Text: "x\n"}})
+	a.shows(id, "done")
+	took := time.Duration(time.Now().UnixNano() - was.Began)
+	if got := facts(a); got.Mark != core.MarkEnd || got.Status != 5 || got.Began != was.Began || time.Duration(got.Took) > took || time.Duration(got.Took) < took-time.Second {
+		t.Errorf("ended %v after it began, the command is %+v", took, got)
+	}
+	s.replaced("unmarked")
+	if got := s.sessions("unmarked"); len(got) != 1 {
+		t.Fatalf("an alterm of before the marks has the sessions %v", got)
+	}
+	s.replaced("alterm")
+	b := dial(t, s.socket(), true)
+	b.attach(id, 30, 6)
+	b.shows(id, "done")
+	if got, now := facts(b), marks(b); got != (wire.Command{Status: -1}) || strings.Contains(now, "true") {
+		t.Errorf("back from it the command is %+v, and the marks %s", got, now)
+	}
 }
 
 // Whatever becomes of the new binary, no session is lost and no client let go of: refused,
@@ -1104,13 +1156,14 @@ func TestASessionIsHandedOnAsItWasStarted(t *testing.T) {
 	s := newServer(config.Config{History: 10}, nil, nil)
 	s.start = start
 	for _, a := range []*wire.Attach{{Cols: 9, Rows: 3, Dir: "/usr", Argv: []string{"/bin/vim", "a b", ""}}, {Cols: 9, Rows: 3}} {
-		ss, err := s.open(a)
+		ss, err := s.open(a, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
 		f := <-programs
 		f.state = pty.State{Terminal: 9, Pid: 9}
 		ss.wrote = true // since it was looked at
+		ss.said, ss.group = said{"/far", "far.lan", 3}, 3
 	}
 	k, err := newChest()
 	if err != nil {
@@ -1150,7 +1203,7 @@ func TestASessionIsHandedOnAsItWasStarted(t *testing.T) {
 	if !slices.Equal(one.argv, []string{"/bin/vim", "a b", ""}) || one.dir != "/usr" || !slices.Equal(two.argv, []string{shell}) || two.dir != home {
 		t.Errorf("handed on they are %q in %q, and %q in %q", one.argv, one.dir, two.argv, two.dir)
 	}
-	if one.pane != (wire.Pane{ID: 1, Wrote: true, Program: "vim", Dir: "/usr"}) || !one.wrote || made.tree.String() != s.tree.String() || made.tree.Rev != s.tree.Rev {
+	if one.pane != (wire.Pane{ID: 1, Wrote: true, Program: "vim", Dir: "/far", Host: "far.lan", Command: wire.Command{Status: -1}}) || !one.wrote || one.said != s.sessions[1].said || one.group != 3 || one.local != "/usr" || made.tree.String() != s.tree.String() || made.tree.Rev != s.tree.Rev {
 		t.Errorf("the tree has them as %+v in %v", one.pane, &made.tree)
 	}
 	l.Sessions[1].Program = pty.State{Terminal: -1, Ended: true}
@@ -1183,7 +1236,7 @@ func TestAClientThatCannotBeTakenIsToldWhy(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer k.Close()
-	parts, err := k.save(vt.New(10, 3, 0))
+	parts, err := k.save(vt.New(10, 3, 0), true)
 	if err != nil {
 		t.Fatal(err)
 	}

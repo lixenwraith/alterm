@@ -71,7 +71,7 @@ func (v *VT) pack(b []byte, r int32, cols int) []byte {
 		b = append(b, s.packed(v.room(r))...)
 	} else {
 		n := 0
-		b, n = packCells(append(b, s.marks(), 0, 0), v.cells[int(r)*v.stride:][:min(s.n, cellMost)])
+		b, n = packCells(append(b, s.ends, 0, 0), v.cells[int(r)*v.stride:][:min(s.n, cellMost)])
 		binary.LittleEndian.PutUint16(b[at+1:], uint16(n))
 	}
 	if s.plane != 0 {

@@ -93,7 +93,7 @@ func (v *VT) keep(r int32) {
 // unkeep makes row r of the pool of p, a line of history
 func (v *VT) unkeep(r int32, p []byte) {
 	ext := unpack(v.cells[int(r)*v.stride:][:v.stride], p)
-	v.slots[r] = slot{n: int32(packedCells(p)), pairs: true, wraps: p[0]&markWraps != 0, padded: p[0]&markPadded != 0}
+	v.slots[r] = slot{n: int32(packedCells(p)), pairs: true, ends: p[0] & (markWraps | markPadded)}
 	if p[0]&markPlaned != 0 {
 		unpackExtras(v.extraRow(r)[:v.cols], ext)
 	}
@@ -129,6 +129,11 @@ func (v *VT) scrollUp(top, bot, n int, keep bool) {
 	if !keep { // rows sent to history go on in those left
 		v.unwrap(top)
 	}
+	if v.marked && keep { // the rows below are other lines now
+		v.remark(0, bot+1-n, v.rows-1-n, func(y, x int) (int, int, bool) { return y + n, x, true })
+	} else if v.marked {
+		v.scrollMarks(top, bot, -n)
+	}
 }
 
 // scrollDown moves rows top to bot-n down n and brings in n erased rows at top
@@ -147,13 +152,16 @@ func (v *VT) scrollDown(top, bot, n int) {
 	}
 	v.touch(top, bot)
 	v.unwrap(top)
+	if v.marked {
+		v.scrollMarks(top, bot, n)
+	}
 }
 
 // unwrap ends the wrap of the row above row y, history's newest above the main
 // screen's first: the row its text went on in was erased whole, or is another now
 func (v *VT) unwrap(y int) {
 	if y > 0 {
-		v.slots[v.scr[y-1]].wraps = false
+		v.slots[v.scr[y-1]].ends = 0
 	} else if n := v.hist.n; n > 0 && v.alt == 0 {
 		v.hist.row(n - 1)[0] &^= markWraps
 	} else if v.past != nil && v.alt == 0 {
@@ -181,12 +189,20 @@ func (v *VT) end() int {
 // rows, or down where n is negative, and erases the rows' left behind. No row it
 // moves a part of wraps any longer.
 func (v *VT) shiftRows(top, bot, n int) {
+	if v.marked { // ahead of the erases, which would take those that move
+		v.remark(v.alt, top, bot, func(y, x int) (int, int, bool) {
+			if !v.between(x) {
+				return y, x, true
+			}
+			return y - n, x, y-n >= top && y-n <= bot
+		})
+	}
 	first, last, step := top, bot, 1
 	if n < 0 {
 		first, last, step = bot, top, -1
 	}
 	for y := first; y != last+step; y += step {
-		v.slots[v.scr[y]].wraps = false
+		v.slots[v.scr[y]].ends = 0
 		if from := y + n; from >= top && from <= bot {
 			v.copyCells(y, v.lft, from, v.lft, v.rgt-v.lft)
 		} else {
@@ -269,7 +285,7 @@ func (v *VT) back(n int) {
 		n--
 	}
 	for v.wrapNext = false; over && v.x-n < lft; {
-		if !v.rewrapTo && (v.y == 0 || !v.slots[v.scr[v.y-1]].wraps) {
+		if !v.rewrapTo && (v.y == 0 || v.slots[v.scr[v.y-1]].ends == 0) {
 			break
 		}
 		n -= v.x - lft + 1
@@ -284,10 +300,15 @@ func (v *VT) back(n int) {
 }
 
 // wrap takes the cursor to the left margin of the next row, the row it leaves
-// wrapping where text took the screen's width, padded where a wide rune did not fit
-func (v *VT) wrap(padded bool) {
+// wrapping where text took the screen's width: ends is markWraps, and markPadded with it where a
+// wide rune did not fit
+func (v *VT) wrap(ends uint8) {
 	if s := &v.slots[v.scr[v.y]]; v.x == v.cols-1 && !v.narrow() {
-		s.wraps, s.padded = true, padded
+		s.ends = ends
+	}
+	if v.marked {
+		v.wrapMarked()
+		return
 	}
 	v.lineFeed()
 	v.x = v.lft
@@ -310,7 +331,7 @@ func mend(row []core.Cell, x int, e core.Cell) {
 func text[T byte | rune](v *VT, p []T) {
 	for len(p) > 0 {
 		if v.wrapNext {
-			v.wrap(false)
+			v.wrap(markWraps)
 		}
 		x, end, now, r := v.x, v.end(), p, v.scr[v.y]
 		if x+len(p) > end {
@@ -396,7 +417,7 @@ func (v *VT) wide(r rune) {
 		return
 	}
 	if v.wrapNext {
-		v.wrap(false)
+		v.wrap(markWraps)
 	}
 	end := v.end()
 	if v.x == end-1 {
@@ -408,7 +429,11 @@ func (v *VT) wide(r rune) {
 			last := v.read(v.y)[v.x]
 			padded = last.Rune == 0 && last.Attrs&terminal.AttrSpacer == 0
 		}
-		v.wrap(padded)
+		ends := uint8(markWraps)
+		if padded {
+			ends |= markPadded
+		}
+		v.wrap(ends)
 		end = v.rgt
 	}
 	at, x := v.scr[v.y], v.x
@@ -491,6 +516,9 @@ func (v *VT) insertCells(y, x, n int) {
 	v.split(y, v.rgt)
 	row := v.row(y)
 	n = min(n, v.rgt-x)
+	if v.marked {
+		v.moveMarks(y, x, n)
+	}
 	copy(row[x+n:v.rgt], row[x:])
 	copy(row[x:x+n], v.blank(x, x+n))
 	e := v.erased()
@@ -520,6 +548,9 @@ func (v *VT) deleteCells(y, x, n int) {
 		return
 	}
 	v.split(y, v.rgt)
+	if v.marked {
+		v.moveMarks(y, x, -n)
+	}
 	row, e := v.row(y), v.erased()
 	// Asked ahead of the move: the half of a pair before x and that of another come to x would pass for one
 	head, tail := row[x].Attrs&terminal.AttrSpacer != 0, x+n < v.rgt && row[x+n].Attrs&terminal.AttrSpacer != 0
@@ -562,7 +593,9 @@ func (v *VT) erase(y, from, to int) {
 	r, e := v.scr[y], v.erased()
 	s := &v.slots[r]
 	if from == 0 && to == v.cols {
-		v.recycle(r)
+		if v.recycle(r); v.marked {
+			v.unmark(y, from, to)
+		}
 	} else if s.text == 0 || !v.eraseText(r, s, from, to, &e) {
 		row := v.read(y)
 		copy(row[from:to], v.blank(from, to))
@@ -573,11 +606,13 @@ func (v *VT) erase(y, from, to int) {
 		} else if to >= int(s.n) {
 			s.n = min(s.n, int32(from))
 		}
-		v.unpaint(r, row, from, to)
+		if v.unpaint(r, row, from, to); v.marked {
+			v.unmark(y, from, to)
+		}
 	}
 	s.changed = true
 	if to == v.cols {
-		s.wraps = false
+		s.ends = 0
 		if from == 0 {
 			v.unwrap(y)
 		}
@@ -588,6 +623,9 @@ func (v *VT) erase(y, from, to int) {
 func (v *VT) eraseRows(first, last int) {
 	for y := first; y <= last; y++ {
 		v.erase(y, 0, v.cols)
+	}
+	if v.marked {
+		v.unmarkRows(v.alt, first, last)
 	}
 }
 
@@ -609,11 +647,18 @@ func (v *VT) eraseDisplay(what int, selective bool) {
 	default:
 		return
 	}
-	if v.alt == 0 && (what == 2 || what == 0 && v.x == 0 && v.y == 0) {
+	whole := what == 2 || what == 0 && v.x == 0 && v.y == 0
+	if v.alt == 0 && whole {
 		v.part()
 	}
 	for y := first; y <= last; y++ {
 		v.wipe(y, 0, v.cols, selective)
+	}
+	if v.marked && !selective && !v.shield { // where cells are protected, so are their marks
+		if whole {
+			first = 0
+		}
+		v.unmarkRows(v.alt, first, last)
 	}
 }
 
@@ -704,7 +749,7 @@ func (v *VT) fullReset() {
 	for _, r := range v.screens[1] {
 		v.release(r)
 	}
-	v.screens[1] = v.screens[1][:0]
+	v.screens[1], v.marksOf[1] = v.screens[1][:0], v.marksOf[1][:0]
 	v.reset()
 	v.eraseRows(0, v.rows-1)
 }
@@ -723,4 +768,5 @@ func (v *VT) eraseHistory() {
 	if v.past != nil {
 		v.past.clear()
 	}
+	v.shed()
 }

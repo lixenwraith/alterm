@@ -14,15 +14,16 @@ const textMost = 1<<16 - 1
 // place of its cells, and stays so while each write goes on where the last ended; it is made
 // cells by the first that does not, and as it is read a second time.
 type slot struct {
-	style                  uint64 // the last run's of its text
-	n                      int32  // the cells that may hold anything, all of its text's: those past them are empty
-	plane                  int32  // its row of extras plus one, 0 for none
-	text                   uint16 // the bytes of its text, 0 for a row of cells
-	run, from              uint16 // where the last run's head lies, whose length is written once it is asked for, and its first column
-	size                   uint8  // the bytes each of the last run's runes takes, 0 for no run
-	pairs                  bool   // it may hold a pair
-	seen                   bool   // it was read once as text
-	wraps, padded, changed bool   // padded where it wrapped at a wide rune that did not fit
+	style     uint64 // the last run's of its text
+	n         int32  // the cells that may hold anything, all of its text's: those past them are empty
+	plane     int32  // its row of extras plus one, 0 for none
+	text      uint16 // the bytes of its text, 0 for a row of cells
+	run, from uint16 // where the last run's head lies, whose length is written once it is asked for, and its first column
+	size      uint8  // the bytes each of the last run's runes takes, 0 for no run
+	pairs     bool   // it may hold a pair
+	seen      bool   // it was read once as text
+	changed   bool
+	ends      uint8 // markWraps where it does, and with it markPadded where a wide rune did not fit
 }
 
 // blankText is a row of text with none yet, whose style no pen has: the first run is so begun as
@@ -38,20 +39,9 @@ func (v *VT) room(r int32) []byte {
 // written here alone
 func (s *slot) packed(b []byte) []byte {
 	binary.LittleEndian.PutUint16(b[s.run:], uint16(s.n)-s.from)
-	b[0] = s.marks()
+	b[0] = s.ends
 	binary.LittleEndian.PutUint16(b[1:], uint16(s.n))
 	return b[:s.text]
-}
-
-// marks are the row's as a line of history has them
-func (s *slot) marks() byte {
-	switch {
-	case !s.wraps:
-		return 0
-	case s.padded:
-		return markWraps | markPadded
-	}
-	return markWraps
 }
 
 // open ends the last run and begins one of style st, its runes of size bytes, and returns where
@@ -96,9 +86,9 @@ func (v *VT) reach(r int32, s *slot, x, k int) bool {
 	case x == int(s.n):
 		return true
 	case x == 0 && k >= int(s.n) && !v.insert:
-		plane, wraps, padded := s.plane, s.wraps, s.padded
+		plane, ends := s.plane, s.ends
 		*s = blankText
-		s.plane, s.wraps, s.padded, s.changed = plane, wraps, padded, true
+		s.plane, s.ends, s.changed = plane, ends, true
 		return true
 	}
 	return false

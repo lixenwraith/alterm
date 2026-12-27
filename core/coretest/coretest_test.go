@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -17,10 +18,11 @@ import (
 
 var keep = flag.Bool("keep", false, "keep a core saved in core.Form under testdata, where none is yet")
 
-// One core of each version of the form is kept, saved the day that was new: -keep saves
-// one of a new version, and none is ever saved again
+// One core of each version of the form is kept, saved the day that was new, and one with what
+// a shell said, which came to form 1 later: -keep saves one of a new name, and none is ever
+// saved again
 func TestACoreOfEachFormIsKept(t *testing.T) {
-	name := filepath.Join("testdata", fmt.Sprint("form", core.Form))
+	name := filepath.Join("testdata", "shell"+strconv.Itoa(core.Form))
 	if _, err := os.Stat(name + ".core"); err == nil {
 		return
 	} else if !*keep {

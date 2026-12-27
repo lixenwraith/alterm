@@ -388,6 +388,59 @@ reports it. Alacritty reports none, so there:
 - the arrows, with Ctrl too, `home`, `end`, the paging keys, `space`, `enter`, `escape`
   and `f3` do all the rest, and `0`, `_`, `?` and `/` where the layout types them
 
+### A shell's lines
+
+A shell that says where its prompt stands, where a command begins and how it ended has alterm keep
+those places in the session's lines, as they scroll into history and as the window changes width, each
+command's status with them, and the last one's status, when it began and how long it took. It says so
+by OSC 133, and by OSC 7 the directory it is in, which alterm asks of it only for a shell on another
+machine. Without the lines a session is as it was: its program and its directory are the kernel's to
+tell. No command of alterm's shows any of this yet.
+
+bash, from 5.1 on, at the end of `~/.bashrc`, behind whatever sets the prompt, starship's line among
+them:
+
+```bash
+__alterm_end() { local s=$?; printf '\e]133;D;%s\a\e]7;file://%s%s\a' "$s" "$HOSTNAME" "${PWD//%/%25}"; return "$s"; }
+__alterm_prompt() { [[ $PS1 == *'133;A'* ]] || PS1='\[\e]133;A\a\]'$PS1'\[\e]133;B\a\]'; }
+PROMPT_COMMAND=(__alterm_end "${PROMPT_COMMAND[@]}" __alterm_prompt)
+PS0+='\e]133;C\a'
+```
+
+zsh, at the end of `~/.zshrc`:
+
+```zsh
+__alterm_end() { local s=$?; print -n "\e]133;D;$s\a\e]7;file://$HOST${PWD//\%/%25}\a"; }
+__alterm_prompt() { [[ $PS1 == *'133;A'* ]] || PS1=$'%{\e]133;A\a%}'$PS1$'%{\e]133;B\a%}'; }
+__alterm_begin() { print -n '\e]133;C\a'; }
+precmd_functions=(__alterm_end $precmd_functions __alterm_prompt)
+preexec_functions+=(__alterm_begin)
+```
+
+fish says all of it by itself from 4.3 on. One before that takes these at the end of
+`~/.config/fish/config.fish`:
+
+```fish
+functions -c fish_prompt __alterm_prompt
+function __alterm_status; return $argv[1]; end
+function fish_prompt
+    set -l s $status
+    printf '\e]7;file://%s%s\a\e]133;A\a' $hostname (string escape --style=url -- $PWD)
+    __alterm_status $s; __alterm_prompt
+    printf '\e]133;B\a'
+end
+function __alterm_begin --on-event fish_preexec; printf '\e]133;C\a'; end
+function __alterm_end --on-event fish_postexec; printf '\e]133;D;%s\a' $status; end
+```
+
+- The first line of each says how the command ended before anything else runs for the prompt, so its
+  time is its own and not the prompt's too.
+- zsh puts its sign for output that ends in no newline (`PROMPT_EOL_MARK`, a `%`) ahead of its hooks,
+  and so into the command's output.
+- On another machine they go in the files there: what that shell says comes over ssh. A terminal
+  multiplexer between, as tmux, keeps them to itself.
+- A program that a shell runs has its session's number in `ALTERM_SESSION`.
+
 ## Settings
 
 One file, `alterm/alterm.toml` in the user's configuration directory

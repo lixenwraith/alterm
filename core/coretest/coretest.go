@@ -77,6 +77,8 @@ func Run(t *testing.T, tier Tier, new New) {
 	t.Run("no part of a saved core is past PartMost", func(t *testing.T) { largest(t, tier, new) })
 	if tier >= Tier2 {
 		t.Run("a core saved by a version before", func(t *testing.T) { kept(t, new) })
+		t.Run("each mark stands where its text does", func(t *testing.T) { stands(t, new) })
+		t.Run("a row and a directory have their bounds", func(t *testing.T) { bounds(t, new) })
 	}
 }
 
@@ -229,6 +231,8 @@ func FuzzCheck(f *testing.F, tier Tier, new New) {
 		"漢字ab\x1b[1\"q仮\x1b]8;;u\ac\x1b[1;2;2;4;1;2;3;1$v\x1b[?2J\x1bV\x1b[2J", "漢字ab\x1b[4m\x1b[88;1;2;2;3$x\x1b[1;2;1;4$z\x1b[;;2;3;0$t\x1b[#|",
 		"abcdefghijklmnopqrstuvwxyz\x1b[2;1H\x1b[1K\x1b[2;2H\x1b[K\x1b[3;1H\x1b[2K\x1b[M", "abcdefghijk字mn\x1b[2;1Hx\x1b[1;4H\x1b[8X\x1b[L",
 		"\x1b[?47h漢a\x1b[?47l\x1b[?47h\x1b[?1049s\x1b[?1047l\x1b[?1049r", "\x1b]12;#123;?\a\x1b]5;0;?\a\x1b[?6n\x1b[?63;1048575n\x1bP$qt\x1b\\\x1b#8",
+		"\x1b]133;A\a$ \x1b]133;B\als\r\n\x1b]133;C\aabcdefghijkl\x1b]133;D;2\a漢\x1b[1;3H\x1b[2@\x1b[K\x1b[L\x1b[2;1H\x1b[P\x1b[J\x1b]7;file://h/d\a",
+		"\x1b[?69h\x1b[2;5s\x1b[2;4rabcd\x1b]133;D\ae\x1b]133;A;k=s\a\x1b[S\x1b[T\x1b['}\x1b[?47h\x1b]133;C\a\r\n\n\n\n",
 		"e\u0301👨\u200d👩x\u2764\ufe0f\x1b[1;1H\u0301👍\U0001f3fd\x1b[2b漢\u0301\x1b[4h\u200d字\r\n\U0001f3fd\u200da"} {
 		f.Add([]byte(s), len(s)/2)
 	}
@@ -251,7 +255,8 @@ func (s snapshot) sound(t testing.TB, in []byte) {
 	t.Helper()
 	cols, n, named := int(s.state.Cols), len(s.cells)/int(s.state.Cols), map[string]bool{}
 	if s.state.Modes >= core.ModeReverseScreen<<1 || s.state.Keys > 31 || s.state.Cursor > 6 ||
-		slices.ContainsFunc(s.palette, func(w uint32) bool { return w != 0 && w>>24 != 1 }) {
+		slices.ContainsFunc(s.palette, func(w uint32) bool { return w != 0 && w>>24 != 1 }) ||
+		s.state.Mark > core.MarkEnd || s.state.Status < -1 || s.state.Status > 255 {
 		t.Fatalf("%q leaves the state %+v and the colors %x", in, s.state, s.palette)
 	}
 	for i, name := range s.clusters {
@@ -259,6 +264,12 @@ func (s snapshot) sound(t testing.TB, in []byte) {
 			t.Fatalf("%q makes cluster %d of %q: two to 32 runes, once and %d of them at most", in, i, name, core.ClusterMost)
 		}
 		named[name] = true
+	}
+	for i, m := range s.marks {
+		if m.Y < -s.state.History || m.Y >= s.state.Rows || m.X < 0 || int(m.X) > cols || m.Status < -1 || m.Status > 255 ||
+			m.kind != core.MarkEnd && m.Status >= 0 || !slices.Equal(s.marks, s.back) || i >= core.MarkMost && s.marks[i-core.MarkMost].Y == m.Y {
+			t.Fatalf("%q leaves the marks %v, and found from the last up %v", in, s.marks, s.back)
+		}
 	}
 	for i, c := range s.cells {
 		if c.Rune < 0 || c.Rune > utf8.MaxRune && int(c.Rune-core.ClusterFirst) >= len(s.clusters) {
@@ -347,6 +358,10 @@ func undone(t testing.TB, in []byte, before, was, now snapshot, limit int) {
 				same = same && got.Rune == 0 && got.Attrs&terminal.AttrSpacer == 0
 			} else {
 				same = same && got == c && now.extras[to+x] == before.extras[from+x]
+				for _, m := range before.signed(y+n-m, x, x+1) { // its row and column are now's
+					m.Y = int32(y) - now.state.History
+					same = same && slices.Contains(now.marks, m)
+				}
 			}
 		}
 	}
@@ -388,6 +403,11 @@ func heights(t testing.TB, in []byte, before, was, now snapshot, limit int) {
 		from := was.first(lost + y)
 		same = slices.Equal(now.cells[to:to+cols], was.cells[from:from+cols]) && now.wrap(y) == was.wrap(lost+y) &&
 			slices.Equal(now.extras[to:to+cols], was.extras[from:from+cols])
+		marks := was.signed(lost+y, 0, cols)
+		for i := range marks {
+			marks[i].Y = int32(y) - st.History
+		}
+		same = same && slices.Equal(now.signed(y, 0, cols), marks)
 	}
 	if !same {
 		t.Fatalf("%q at %d rows, the cursor on row %d, then %d leaves\n%s\nand then at %d\n%s", in, before.state.Rows, before.state.CursorY,
@@ -414,6 +434,8 @@ type snapshot struct {
 	palette        []uint32
 	selections     string
 	links          string
+	marks, back    []signed // a shell's, found forth and back
+	dir            string
 	clusters       []string // each cluster's runes, by its number less core.ClusterFirst
 }
 
@@ -421,7 +443,7 @@ func snap(k core.Core) snapshot {
 	st := k.State()
 	cols, rows, hist := int(st.Cols), int(st.Rows), int(st.History)
 	s := snapshot{cells: make([]core.Cell, (rows+hist)*cols), extras: make([]core.Extra, (rows+hist)*cols), state: st,
-		title: string(k.Title(nil)), replies: string(k.Replies(nil)), palette: k.Palette(nil)}
+		title: string(k.Title(nil)), marks: signs(k, false), back: signs(k, true), dir: string(k.Dir(nil)), replies: string(k.Replies(nil)), palette: k.Palette(nil)}
 	k.Rows(s.cells, 0, rows)
 	k.Rows(s.cells[rows*cols:], -hist, hist)
 	k.Extras(s.extras, 0, rows)
@@ -523,6 +545,16 @@ func (s snapshot) stay(next snapshot) int {
 	return int(s.state.History + min(s.state.Rows, max(next.state.Rows, s.state.CursorY+1)))
 }
 
+// signed is the marks at columns from to to, that one too, of row y of history's and then the screen's
+func (s snapshot) signed(y, from, to int) (at []signed) {
+	for _, m := range s.marks {
+		if int(m.Y) == y-int(s.state.History) && int(m.X) >= from && int(m.X) <= to {
+			at = append(at, m)
+		}
+	}
+	return at
+}
+
 // wrap is whether row y of history's and then the screen's wraps
 func (s snapshot) wrap(y int) bool { return s.wraps[y>>6]>>(y&63)&1 != 0 }
 
@@ -562,14 +594,14 @@ func (s snapshot) under() (core.Cell, bool) {
 
 func (s snapshot) equal(o snapshot) bool {
 	return s.state == o.state && s.title == o.title && s.replies == o.replies && s.selections == o.selections &&
-		s.links == o.links && slices.Equal(s.clusters, o.clusters) && slices.Equal(s.cells, o.cells) && slices.Equal(s.extras, o.extras) &&
+		s.links == o.links && slices.Equal(s.marks, o.marks) && s.dir == o.dir && slices.Equal(s.clusters, o.clusters) && slices.Equal(s.cells, o.cells) && slices.Equal(s.extras, o.extras) &&
 		slices.Equal(s.wraps, o.wraps) && slices.Equal(s.planes, o.planes) && slices.Equal(s.palette, o.palette)
 }
 
 func (s snapshot) String() string {
 	cols := int(s.state.Cols)
-	return fmt.Sprintf("%s\nstate %+v, title %q, answers %q, wraps %b, planes %b, links %s, selections %s",
-		show(text(s.cells[:int(s.state.Rows)*cols], cols, s.name)), s.state, s.title, s.replies, s.wraps, s.planes, s.links, s.selections)
+	return fmt.Sprintf("%s\nstate %+v, title %q, answers %q, wraps %b, planes %b, links %s, selections %s, marks %v, directory %q",
+		show(text(s.cells[:int(s.state.Rows)*cols], cols, s.name)), s.state, s.title, s.replies, s.wraps, s.planes, s.links, s.selections, s.marks, s.dir)
 }
 
 // screen is a core's screen as rows of text, a cluster as its runes, the blanks

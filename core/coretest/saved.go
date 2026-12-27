@@ -27,19 +27,36 @@ const told = "\x1bP$qm\x1b\\\x1bP$qr\x1b\\\x1bP$qs\x1b\\\x1bP$q\"q\x1b\\\x1bP$q*
 	"\x1b[?6n\x1b[?u\x1b[<u\x1b[?ulq\x0el\x0fq\x1b7\r\t1\t2\t3\x1b8\x1b[1K" +
 	"\x1b8\x1b[?6nq\x1b[2b\x1bP$qm\x1b\\\x1b[?2K\x1b[3;1H\n\n"
 
-// save is k saved, a part after another, none past what a caller has room for
+// save is k saved, a part after another and those below 0 last, none past what a caller has
+// room for
 func save(t testing.TB, k core.Core, in []byte) (parts [][]byte) {
 	t.Helper()
-	for {
-		p := k.Save([]byte("kept"), len(parts))
+	for n := 0; ; {
+		p := k.Save([]byte("kept"), n)
 		if string(p[:min(4, len(p))]) != "kept" || len(p) > 4+core.PartMost {
 			t.Fatalf("%q: part %d of the core saved is %d bytes behind %q, of %d at most", in, len(parts), len(p)-4, p[:min(4, len(p))], core.PartMost)
 		}
-		if len(p) == 4 {
+		switch {
+		case len(p) > 4 && n >= 0:
+			n++
+		case len(p) > 4 || n > 0:
+			n = min(n, 0) - 1
+		default:
 			return parts
 		}
-		parts = append(parts, p[4:])
+		if len(p) > 4 {
+			parts = append(parts, p[4:])
+		}
 	}
+}
+
+// rowsEnd is how many of parts, k's as save has them, are not below 0: those after them, which
+// may be left out, are what a shell said
+func rowsEnd(k core.Core) (n int) {
+	for len(k.Save(nil, n)) > 0 {
+		n++
+	}
+	return n
 }
 
 // load gives k the parts of a saved core and the empty one that ends them, and reports
@@ -84,10 +101,8 @@ func FuzzLoad(f *testing.F, new New) {
 			f.Add([]byte(s), 7*at, []byte{byte(at)})
 		}
 	}
-	for form := 1; form <= core.Form; form++ {
-		if file, err := forms.ReadFile(fmt.Sprintf("testdata/form%d.core", form)); err == nil {
-			f.Add([]byte(nil), -1, file)
-		}
+	for _, file := range keptCores() {
+		f.Add([]byte(nil), -1, join(file.parts))
 	}
 	f.Fuzz(func(t *testing.T, in []byte, at int, put []byte) { CheckLoad(t, new, in, at, put) })
 }
@@ -180,9 +195,15 @@ func join(parts [][]byte) (b []byte) {
 // one of a form it does not know
 func ends(t *testing.T, new New) {
 	in := []byte(wealth)
-	parts := save(t, wealthy(new, in), in)
+	k, less := wealthy(new, in), new(1, 1, 0)
+	parts, end := save(t, k, in), rowsEnd(k)
 	if !load(new(80, 24, 1000), parts) {
 		t.Fatal("the core saved is refused")
+	}
+	if a, b := snap(k), snap(less); !load(less, parts[:end]) {
+		t.Error("a core saved less what a shell said is refused")
+	} else if b = snap(less); len(a.marks) == 0 || len(b.marks) > 0 || b.dir != "" || b.state.Commands > 0 || b.state.Mark > 0 || !slices.Equal(a.cells, b.cells) {
+		t.Errorf("a core made of one saved, less what a shell said, is\n%s\nfor\n%s", b, a)
 	}
 	refused := func(what string, parts [][]byte) {
 		t.Helper()
@@ -191,13 +212,15 @@ func ends(t *testing.T, new New) {
 		}
 	}
 	for n := range parts {
-		refused(fmt.Sprintf("that ends after %d of %d parts", n, len(parts)), parts[:n])
+		if n != end {
+			refused(fmt.Sprintf("that ends after %d of %d parts", n, len(parts)), parts[:n])
+		}
 		refused(fmt.Sprintf("whose part %d is cut short", n), slices.Concat(parts[:n], [][]byte{parts[n][:len(parts[n])-1]}, parts[n+1:]))
 		refused(fmt.Sprintf("whose part %d has a byte left over", n), slices.Concat(parts[:n], [][]byte{append(slices.Clone(parts[n]), 0)}, parts[n+1:]))
 	}
 	refused("of a part too many", append(slices.Clip(parts), parts[len(parts)-1]))
 	// What another version of the form may mean by a bit this one has no use of
-	for what, at := range map[string]int{"mode": 86, "setting": 90, "mark of a cursor": 124, "mark of a row": len(bytes.Join(parts[:len(parts)-1], nil))} {
+	for what, at := range map[string]int{"mode": 86, "setting": 90, "mark of a cursor": 124, "mark of a row": len(bytes.Join(parts[:end-1], nil))} {
 		all := bytes.Join(parts, nil)
 		refused("with a "+what+" it does not know", alter(parts, at, []byte{all[at], all[at+1], all[at+2], 0x80}[map[bool]int{true: 3}[at >= 124]:]))
 	}
@@ -255,12 +278,14 @@ func largest(t *testing.T, tier Tier, new New) {
 // wealth is a program that leaves something in everything a saved core has: lines from
 // before an erase and rows lost to a shorter screen, both screens, history, pairs and one's
 // padding, clusters, links, selections, colors, cursors saved, margins, tab stops, modes,
-// those kept, key flags on both screens, a title, answers and a sequence half read
+// those kept, key flags on both screens, a title, a shell's marks on both and its directory, answers
+// and a sequence half read
 const wealth = "\n\n\n\n\n\n\n\n\n\n\x1b[2J\x1b[Hfirst\r\n\r\n\r\n\r\n\r\n\r\nlost\x1b[2;1H\x00" +
 	"\x1b[?1000;2004h\x1b[?1000;1006;2004s\x1b[>5u\x1b[>1u\x1b]0;a title\a\x1b]4;1;#102030;200;rgb:4/5/6\a\x1b]10;#a0b0c0\a\x1b]12;#010203\a\x1b]5;0;#040506\a" +
 	"\x1b]52;c;aGVsbG8=\a\x1b]52;p;d29ybGQ=\aplain text that wraps over rows\r\n\x1b[1;31mred \x1b[4:3;58;2;9;8;7mcurly\x1b[0m\r\n" +
 	"\x1b]8;id=1;https://example.org/\x1b\\link\x1b]8;;\x1b\\ e\u0301👨\u200d👩 漢字漢字漢字漢\r\n\x1b[1\"qkept\x1b[0\"q\x1b[44m\x1b[K\r\n" +
-	"\x1b[3g\x1b[1;4H\x1bH\x1b[1;9H\x1bH\x1b[4;2H\x1b[32m\x1b7\x1b[?47h\x1b[=9;1ualternate\x1b[2;3H\x1b[7m\x1b)0\x0e\x1b7\x1b[?69h\x1b[2;11s\x1b[2;4r\x1b[?6h" +
+	markA + "$ " + markB + "sh\r\n" + markC + "\x1b]7;file://host/dir\a" + "\x1b]133;D;130\a\r\n" + markA + markB +
+	"\x1b[3g\x1b[1;4H\x1bH\x1b[1;9H\x1bH\x1b[4;2H\x1b[32m\x1b7\x1b[?47h" + markC + "\x1b[=9;1ualternate\x1b[2;3H\x1b[7m\x1b)0\x0e\x1b7\x1b[?69h\x1b[2;11s\x1b[2;4r\x1b[?6h" +
 	"\x1b[3;3Hlqk\x1b[c\x1b[6 q\x1b[4h\x1b[?45h\x1b[2*x\x1b[38;2;1;2"
 
 // wealthy is a core of 12 by 8 fed in, wealth or a program kept, to its NUL, where the
@@ -280,23 +305,45 @@ func wealthy(new New, in []byte) core.Core {
 //go:embed testdata
 var forms embed.FS
 
-// kept holds a core to every version of the form there was: it takes the one kept from
-// each it says it takes, as the core it was, and refuses the others by their version
+// kept holds a core to every version of the form there was, one kept of each and more where parts
+// came to it since: it takes those of each it says it takes, as the core it was, and refuses the
+// others by their version
 func kept(t *testing.T, new New) {
-	for form := 1; form <= core.Form; form++ {
-		name := "testdata/form" + strconv.Itoa(form)
-		file, err := forms.ReadFile(name + ".core")
-		in, err2 := forms.ReadFile(name + ".in")
-		if err != nil || err2 != nil {
-			t.Fatalf("no core of form %d is kept: %v, %v", form, err, err2)
+	least := 0
+	for _, file := range keptCores() {
+		in, err := forms.ReadFile("testdata/" + file.name + ".in")
+		if err != nil {
+			t.Fatal(err)
 		}
+		form := int(binary.LittleEndian.Uint16(file.parts[0][4:]))
+		least = max(least, form)
 		k := new(1, 1, 0)
-		if took := load(k, split(file)); took != (form >= core.FormLeast) {
+		if took := load(k, file.parts); took != (form >= core.FormLeast) {
 			t.Errorf("a core of form %d is taken: %v; core.FormLeast is %d", form, took, core.FormLeast)
 		} else if took {
-			alike(t, wealthy(new, in), k, "its program leaves and a core of form "+strconv.Itoa(form))
+			alike(t, wealthy(new, in), k, "its program leaves and the core kept as "+file.name)
 		}
 	}
+	if least != core.Form {
+		t.Fatalf("no core of form %d is kept", core.Form)
+	}
+}
+
+// keptCore is a core of testdata by its file's name
+type keptCore struct {
+	name  string
+	parts [][]byte
+}
+
+func keptCores() (all []keptCore) {
+	files, _ := forms.ReadDir("testdata")
+	for _, f := range files {
+		if name, ok := strings.CutSuffix(f.Name(), ".core"); ok {
+			b, _ := forms.ReadFile("testdata/" + f.Name())
+			all = append(all, keptCore{name, split(b)})
+		}
+	}
+	return all
 }
 
 // Swap holds two cores to the one form they save themselves in: what either saves the

@@ -95,6 +95,74 @@ func TestASearchIsOfTheLinesItsClientHas(t *testing.T) {
 	}
 }
 
+// A shell's mark is found from where the client has it, back and forth, as a search's match is, with
+// a D's status; none past either end, none of the main screen from the alternate one, and none of
+// lines numbered anew since
+func TestAMarkIsFoundAsASearchFinds(t *testing.T) {
+	start, programs := fakes(1)
+	a := dial(t, serve(t, config.Default(), start), true)
+	id := a.attach(0, 20, 5)
+	f := <-programs
+	command := func(n int) {
+		f.write(fmt.Sprintf("\x1b]133;D;%d\a\x1b]133;A\a$ \x1b]133;B\ac%d\r\n\x1b]133;C\aline\r\nline\r\n", n, n))
+		a.shows(id, "c"+strconv.Itoa(n))
+	}
+	for n := range 100 {
+		command(n)
+	}
+	st, n := a.states[id], uint32(0) // as the client has them from here on: the cursor's row is line 300
+	find := func(kind uint8, back bool, row, x int) string {
+		t.Helper()
+		n++
+		a.send(&wire.Mark{Session: id, N: n, Kind: kind, Back: back, Lines: st.Lines, From: wire.Spot{Row: row, X: x}})
+		f := a.until("a mark's answer", isFound).(*wire.Found)
+		if f.Session != id || f.N != n || f.Last != f.First {
+			t.Errorf("mark %d is answered by %+v", n, f)
+		}
+		if !f.Found {
+			return "none"
+		}
+		return fmt.Sprintf("line %d, %d, status %d", int(f.Lines)+f.First.Row, f.First.X, f.Status)
+	}
+	oldest := -int(st.History)
+	for _, c := range []struct {
+		kind   uint8
+		back   bool
+		row, x int
+		want   string
+	}{
+		{core.MarkPrompt, true, 4, 0, "line 297, 0, status -1"}, {core.MarkPrompt, true, 1, 0, "line 294, 0, status -1"}, {core.MarkPrompt, true, 1, 1, "line 297, 0, status -1"},
+		{core.MarkLine, true, 4, 0, "line 297, 2, status -1"}, {core.MarkEnd, true, 1, 0, "line 294, 0, status 98"}, {core.MarkOutput, false, oldest, 0, "line 1, 0, status -1"},
+		{core.MarkEnd, false, oldest, -1, "line 0, 0, status 0"}, {core.MarkEnd, false, oldest, 0, "line 3, 0, status 1"}, {core.MarkEnd, true, oldest, 0, "none"},
+		{core.MarkOutput, false, 2, 0, "none"}, {core.MarkOutput, false, 2, -1, "line 298, 0, status -1"}, {9, true, 4, 0, "none"},
+		{core.MarkPrompt, true, 1<<31 - 1, 0, "line 297, 0, status -1"}, {core.MarkPrompt, false, -1 << 31, 0, "line 0, 0, status -1"},
+	} {
+		if got := find(c.kind, c.back, c.row, c.x); got != c.want {
+			t.Errorf("mark %d, back %v, from row %d, %d: %s, want %s", c.kind, c.back, c.row, c.x, got, c.want)
+		}
+	}
+	command(100) // which the client's rows do not count
+	if got := find(core.MarkPrompt, false, 1, 0); got != "line 300, 0, status -1" {
+		t.Errorf("behind the last prompt the client had is %s", got)
+	}
+	f.write("\x1b[?1049h\x1b[2;3H\x1b]133;A\aalone")
+	if in, above, below := find(core.MarkPrompt, true, 9, 0), find(core.MarkEnd, true, 9, 0), find(core.MarkPrompt, false, oldest, 0); in == "none" || above != "none" || below != in {
+		t.Errorf("on the alternate screen its mark is found on %s and %s, and the main one's on %s", in, below, above)
+	}
+	f.write("\x1b[?1049l")
+	a.send(key(id, terminal.KeyRune, 'x'))
+	a.send(&wire.Resize{Session: id, Cols: 30, Rows: 5})
+	if got := find(core.MarkPrompt, true, 4, 0); got != "none" {
+		t.Errorf("of lines numbered anew since: %s", got)
+	}
+	for _, m := range []wire.Message{&wire.Mark{Session: 9}, &wire.Look{Session: 9}} {
+		a.send(m)
+		if e := a.until("a refusal", func(m wire.Message) bool { _, ok := m.(*wire.Error); return ok }).(*wire.Error); e.Text != "no session 9" {
+			t.Errorf("%T of no session is answered %q", m, e.Text)
+		}
+	}
+}
+
 // stepped is a core a search reads as a test lets it: each step says it reads, its session
 // held, and waits to go on
 type stepped struct {

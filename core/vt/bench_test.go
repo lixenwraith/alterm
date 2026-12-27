@@ -1,6 +1,7 @@
 package vt
 
 import (
+	"bytes"
 	"math"
 	"math/rand/v2"
 	"runtime"
@@ -20,7 +21,8 @@ const benchCols, benchRows, benchHistory, benchBytes = 120, 40, 10000, 4 << 20
 // Feed's throughput, a workload fed 64 KiB at a time and its damage taken after
 // each, as a server reads a program and sends an update, on a core warmed by one
 // pass: lines of words as cat shows them, plain, styled as ls and compilers color
-// them, and past ASCII; and what terminal writes for full-screen programs
+// them, and past ASCII; plain ones with a shell's marks every twenty; and what terminal writes
+// for full-screen programs
 func BenchmarkFeed(b *testing.B) {
 	for _, w := range []struct {
 		name string
@@ -29,6 +31,7 @@ func BenchmarkFeed(b *testing.B) {
 		{"plain", func() []byte { return lines(benchBytes, false, plainWords) }},
 		{"styled", func() []byte { return lines(benchBytes, true, plainWords) }},
 		{"utf8", func() []byte { return lines(benchBytes, false, utf8Words) }},
+		{"marked", func() []byte { return prompts(lines(benchBytes, false, plainWords)) }},
 		{"frames-plasma", func() []byte { return frames(benchBytes, plasma) }},
 		{"frames-scroll", func() []byte { return frames(benchBytes/4, scroll) }},
 	} {
@@ -137,6 +140,17 @@ func lines(n int, styled bool, words []string) []byte {
 			b = append(b, "\x1b[K"...)
 		}
 		b = append(b, '\r', '\n')
+	}
+	return b
+}
+
+// prompts puts a prompt, a command line and their marks ahead of every twentieth line of in
+func prompts(in []byte) (b []byte) {
+	for i, line := range bytes.SplitAfter(in, []byte{'\n'}) {
+		if i%20 == 0 {
+			b = append(b, "\x1b]133;D;0\a\x1b]133;A\a$ \x1b]133;B\als\r\n\x1b]133;C\a"...)
+		}
+		b = append(b, line...)
 	}
 	return b
 }

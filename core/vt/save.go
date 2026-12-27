@@ -38,7 +38,7 @@ func (c *codec) take(n int) []byte {
 func (c *codec) need(ok bool) { c.bad = c.bad || !ok }
 
 // num is a number of size bytes, its lowest first
-func num[T ~int | ~int32 | ~uint8 | ~uint32 | ~uint64](c *codec, size int, p *T) {
+func num[T ~int | ~int32 | ~uint8 | ~uint16 | ~uint32 | ~uint64](c *codec, size int, p *T) {
 	if !c.load {
 		for i := range size {
 			c.b = append(c.b, byte(uint64(*p)>>(8*i)))
@@ -93,7 +93,9 @@ const (
 	listSelections = iota
 	listLinks
 	listClusters
-	listRows // the main screen's, the alternate one's where it holds any, history's from the oldest
+	listRows  // the main screen's, the alternate one's where it holds any, history's from the oldest
+	listShell // from here on the parts below 0: what a shell said, where it said anything,
+	listMarks // and its marks, the main screen's and history's and then the alternate screen's
 	nlists
 )
 
@@ -101,6 +103,7 @@ const (
 type loading struct {
 	count    [nlists]int // the entries of each list, as the head has them
 	shown    int         // the first of the rows that are the screens'
+	marks    int         // and of the marks that are the main one's
 	list, at int         // the entry that comes next
 	begun    []byte      // the sequence or the rune half read, fed last
 	cells    []core.Cell // those of a row whose extras are looked at
@@ -117,11 +120,17 @@ var lists = [nlists]struct {
 	listLinks:      {linkMax, (*VT).saveLink},
 	listClusters:   {8 << 10, (*VT).saveCluster},
 	listRows:       {0, (*VT).saveRow},
+	listShell:      {1, (*VT).saveShell},
+	listMarks:      {64 << 10, (*VT).saveMark},
 }
 
 // counts is how many entries of each of lists there are
 func (v *VT) counts() [nlists]int {
-	return [...]int{listSelections: core.Selections, listLinks: int(min(v.lastLink, linkMax)), listClusters: len(v.names),
+	said, marks := 0, len(v.marksOf[0])-v.seek(0, -v.hist.n, 0)+len(v.marksOf[1])
+	if marks > 0 || v.commands > 0 || v.dirs > 0 || v.lastMark > 0 {
+		said = 1
+	}
+	return [...]int{listShell: said, listMarks: marks, listSelections: core.Selections, listLinks: int(min(v.lastLink, linkMax)), listClusters: len(v.names),
 		listRows: len(v.screens[0]) + len(v.screens[1]) + v.hist.n}
 }
 
@@ -131,9 +140,16 @@ func (v *VT) Save(dst []byte, n int) []byte {
 		v.saveHead(c, &loading{count: v.counts(), begun: v.begun()})
 		return c.b
 	}
+	first, last := 0, listShell
+	if n < 0 {
+		n, first, last = -n, listShell, nlists
+	}
 	n--
 	for l, count := range v.counts() {
 		most := lists[l].most
+		if l < first || l >= last {
+			continue
+		}
 		if most == 0 {
 			most = max(partCells/v.cols, 1)
 		}
@@ -162,7 +178,7 @@ func (v *VT) Load(p []byte) bool {
 		for l.list < len(lists) && l.at == l.count[l.list] {
 			l.list, l.at = l.list+1, 0
 		}
-		if len(p) == 0 && l.list == len(lists) {
+		if len(p) == 0 && (l.list == len(lists) || l.list == listShell) { // which may be left out
 			v.loaded()
 			return true
 		}
@@ -253,7 +269,7 @@ func (v *VT) saveHead(c *codec, l *loading) {
 	if alternate {
 		l.shown *= 2
 	}
-	l.count[listSelections], l.count[listRows] = core.Selections, l.shown+history
+	l.count[listSelections], l.count[listRows], l.count[listShell] = core.Selections, l.shown+history, 1
 	// What a core would step out of its rows by, count lines twice or lose
 	c.need(uint64(history) <= v.lines && uint64(v.scrolled) <= v.lines && v.lines < lineMost && v.cleared <= v.lines)
 	v.lost = min(v.lost, v.lines) // past it, as a core once left it that took back lines from before
@@ -412,6 +428,63 @@ func (v *VT) loadRow(c *codec, i int) {
 	v.slots[r].changed = p[0]&markChanged != 0
 	s := i / v.rows
 	v.screens[s] = append(v.screens[s], r)
+}
+
+// saveShell is what a shell said but for where its marks stand, and how many there are
+func (v *VT) saveShell(c *codec, _ int) {
+	num(c, 4, &v.commands)
+	num(c, 4, &v.dirs)
+	num(c, 2, &v.status)
+	num(c, 1, &v.lastMark)
+	c.str(&v.dir, stringMax)
+	of := [2]int{len(v.marksOf[0]) - v.seek(0, -v.hist.n, 0), len(v.marksOf[1])}
+	num(c, 4, &of[0])
+	num(c, 4, &of[1])
+	c.need(v.status <= 1<<8 && v.lastMark <= core.MarkEnd && (of[1] == 0 || len(v.screens[1]) > 0))
+	if c.load {
+		v.loading.marks, v.loading.count[listMarks] = of[0], of[0]+of[1]
+	}
+}
+
+// saveMark is mark i of those a core holds: its row, the screen's top one 0, its column, and
+// its kind with the status. Each stands behind the one before it.
+func (v *VT) saveMark(c *codec, i int) {
+	s, first := 0, v.seek(0, -v.hist.n, 0)
+	if c.load {
+		if i >= v.loading.marks {
+			s = 1
+		}
+	} else if i += first; i >= len(v.marksOf[0]) {
+		s, i = 1, i-len(v.marksOf[0])
+	}
+	var y, x, what int
+	if !c.load {
+		m := v.marksOf[s][i]
+		y, x, what = int(int32(m.line-v.base(s))), int(m.x), int(m.what)
+	}
+	num(c, 4, &y)
+	num(c, 2, &x)
+	num(c, 2, &what)
+	if !c.load {
+		return
+	}
+	y = int(int32(y))
+	m, all := mark{v.base(s) + uint32(y), uint16(x), uint16(what)}, v.marksOf[s]
+	status, least := what>>kindBits, 0
+	if s == 0 {
+		least = -v.hist.n
+	}
+	c.need(y >= least && y < v.rows && x <= v.cols && m.kind() >= core.MarkPrompt && m.kind() <= core.MarkEnd)
+	c.need(status == 0 || m.kind() == core.MarkEnd && status <= 1<<8)
+	if n := len(all); n > 0 && !c.bad {
+		was := all[n-1]
+		at := int(int32(was.line - v.base(s)))
+		c.need(at < y || at == y && (was.x < m.x || was.x == m.x && was.kind() < m.kind()))
+		c.need(n < core.MarkMost || all[n-core.MarkMost].line != m.line)
+	}
+	if !c.bad {
+		v.marksOf[s], v.marked = append(all, m), true
+	}
 }
 
 // rowSize is how many bytes of p the packed row at its start takes, 0 where this core may hold no

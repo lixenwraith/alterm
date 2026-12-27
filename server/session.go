@@ -3,11 +3,14 @@
 package server
 
 import (
+	"cmp"
 	"encoding/binary"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -19,6 +22,7 @@ import (
 	"github.com/lixenwraith/alterm/core"
 	"github.com/lixenwraith/alterm/core/vt"
 	"github.com/lixenwraith/alterm/pty"
+	lines "github.com/lixenwraith/alterm/view" // the server's own view is a client's place in a session
 	"github.com/lixenwraith/alterm/wire"
 	"github.com/lixenwraith/terminal"
 )
@@ -30,6 +34,8 @@ const (
 	endGrace = 10 * time.Second       // how long a session is kept past its program's end for a client that has not taken that
 	lookSoon = 100 * time.Millisecond // how long after a session at rest writes what the tree tells of it is looked at
 	lookNext = time.Second            // and how long from one look to the next at least
+	feedMost = 100 * time.Millisecond // how long a client that asks for a session's facts waits for what its program wrote to be fed
+	feedStep = 50 * time.Microsecond  // and from one look whether it was to the next
 	shedMost = 1 << 12                // the lines of history a session lets go of for their memory to be handed back
 )
 
@@ -52,11 +58,14 @@ type program interface {
 	Hold()
 	Release()
 	State() pty.State
-	Foreground() (name, dir string, again time.Duration)
+	Settled() bool
+	Foreground() (name, dir string, group int, again time.Duration)
+	Group() int
 }
 
-func startProgram(argv []string, dir string, cols, rows int) (program, error) {
-	p, err := pty.Start(argv, dir, cols, rows)
+// startProgram runs argv as session id's program, which is told that number
+func startProgram(id uint32, argv []string, dir string, cols, rows int) (program, error) {
+	p, err := pty.Start(argv, dir, cols, rows, "ALTERM_SESSION="+strconv.FormatUint(uint64(id), 10))
 	if err != nil {
 		return nil, err
 	}
@@ -72,7 +81,7 @@ type session struct {
 	dir  string        // and where
 	done chan struct{} // the program ended
 
-	pane wire.Pane // what the tree tells of it, under the server's mu,
+	pane wire.Pane // what the tree told of it last, under the server's mu,
 	rev  uint64    // and the last change of the tree that it was part of
 
 	mu      sync.Mutex
@@ -87,13 +96,18 @@ type session struct {
 	syncGen uint32 // the one open, which the timer of an earlier one does not end
 	ended   bool
 	status  int
-	wrote   bool        // it changed a row,
-	rang    bool        // or its bell rang, since a client was last attached
-	look    *time.Timer // has the tree tell of it anew, once it wrote: none goes off while it rests
-	looks   bool        // that one is to come
-	looked  time.Time   // when the last did,
-	seen    uint64      // and fed as it was then
-	shed    int         // the lines its core let go of since their memory was last handed back
+	wrote   bool         // it changed a row,
+	rang    bool         // or its bell rang, since a client was last attached
+	look    *time.Timer  // has the tree tell of it anew, once it wrote: none goes off while it rests
+	looks   bool         // that one is to come
+	looked  time.Time    // when the last did,
+	seen    uint64       // and fed as it was then
+	shed    int          // the lines its core let go of since their memory was last handed back
+	command wire.Command // the one its shell began last, as its marks came,
+	began   time.Time    // and when that was, by a clock that nothing sets
+	said    said         // the directory its shell told last,
+	group   int          // the process group the kernel had in the foreground last,
+	local   string       // and the directory on this machine that a program there was in last
 	dmg     []uint64
 	wraps   []uint64
 	planes  []uint64 // the rows that may hold an extra, and of them those an update sends
@@ -110,6 +124,13 @@ type session struct {
 	inMu   sync.Mutex
 	in     []byte // input the program has not taken
 	inKick chan struct{}
+}
+
+// said is a directory that a shell told by OSC 7, the machine it is on, "" for this one, and the
+// process group that had the terminal then: with that gone from it the word holds no more
+type said struct {
+	Dir, Host string
+	Group     int
 }
 
 // view is a client's place in a session: what it is owed
@@ -139,10 +160,14 @@ func clamp(cols, rows int) (int, int) {
 
 // open starts a session, its pane at a's place: a's program, the user's shell where it
 // names none, in a's directory, else that of the program it goes beside or the user's
-// home, at a's size. run reads it.
-func (s *server) open(a *wire.Attach) (*session, error) {
+// home, at a's size. run reads it. by, who asks, is the one that typed last in its tab.
+func (s *server) open(a *wire.Attach, by *conn) (*session, error) {
 	s.mu.Lock()
 	err, beside := s.takes(a.Place), s.sessions[a.To]
+	if err == nil {
+		s.last++ // the number is the session's from here on, and no other's where none comes of it
+	}
+	id := s.last
 	s.mu.Unlock()
 	if err != nil {
 		return nil, err
@@ -166,15 +191,15 @@ func (s *server) open(a *wire.Attach) (*session, error) {
 		}
 	}
 	cols, rows := clamp(a.Cols, a.Rows)
-	prog, err := s.start(argv, dir, cols, rows)
+	prog, err := s.start(id, argv, dir, cols, rows)
 	if err != nil {
 		return nil, err
 	}
 	ss := s.newSession(prog, vt.New(cols, rows, s.cfg.History))
 	ss.argv, ss.dir = argv, dir
-	ss.pane = wire.Pane{Program: clean(filepath.Base(argv[0]), wire.MaxName)}
+	ss.pane = wire.Pane{Program: clean(filepath.Base(argv[0]), wire.MaxName), Command: ss.command}
 	if len(dir) <= wire.MaxDir {
-		ss.pane.Dir = dir
+		ss.pane.Dir, ss.local = dir, dir
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -182,10 +207,11 @@ func (s *server) open(a *wire.Attach) (*session, error) {
 		prog.Close()
 		return nil, err
 	}
-	s.last++
-	s.tree.plant(s.last, a.Place)
-	ss.id, ss.pane.ID, ss.rev = s.last, s.last, s.tree.Rev
-	s.sessions[ss.id] = ss
+	s.tree.plant(id, a.Place)
+	_, tb := s.tree.pane(id)
+	tb.typist = by
+	ss.id, ss.pane.ID, ss.rev = id, id, s.tree.Rev
+	s.sessions[id] = ss
 	s.changed()
 	return ss, nil
 }
@@ -198,15 +224,14 @@ func (s *server) takes(p wire.Place) error {
 	return s.tree.takes(p)
 }
 
-// where is the directory the session's program is in, as the kernel has it now or else as
-// it was told last, "" where there is none
+// where is the directory on this machine that the session's program is in, as the kernel has it
+// now or else as it was known last, "" where there is none
 func (ss *session) where() string {
-	_, dir, _ := ss.prog.Foreground()
-	if dir == "" {
-		ss.srv.mu.Lock()
-		dir = ss.pane.Dir
-		ss.srv.mu.Unlock()
-	}
+	_, dir, group, _ := ss.prog.Foreground()
+	ss.mu.Lock()
+	ss.dirOf(dir, group)
+	dir = ss.local
+	ss.mu.Unlock()
 	if st, err := os.Stat(dir); err != nil || !st.IsDir() {
 		return ""
 	}
@@ -215,7 +240,7 @@ func (ss *session) where() string {
 
 // newSession is prog and the core that reads it, of no number yet
 func (s *server) newSession(prog program, k core.Core) *session {
-	ss := &session{srv: s, prog: prog, done: make(chan struct{}), core: k, inKick: make(chan struct{}, 1)}
+	ss := &session{srv: s, prog: prog, done: make(chan struct{}), core: k, inKick: make(chan struct{}, 1), command: wire.Command{Status: -1}}
 	ss.u.Row, ss.u.Extra = ss.rowAt, ss.extraAt
 	ss.collect()
 	return ss
@@ -228,9 +253,8 @@ func (ss *session) run() {
 }
 
 // join attaches c as a asks, and returns the session's size, or no view of one that
-// ended. What c is sent first is every row and the state as they are now; the client
-// that made the session is its typist, and its program is read from here on, so all
-// it does is news to that client.
+// ended. What c is sent first is every row and the state as they are now. The program
+// of a session just made is read from here on, so all it does is news to c, which made it.
 func (ss *session) join(c *conn, a *wire.Attach, made bool) (*view, int, int) {
 	ss.mu.Lock()
 	defer ss.mu.Unlock()
@@ -239,7 +263,7 @@ func (ss *session) join(c *conn, a *wire.Attach, made bool) (*view, int, int) {
 	}
 	v := &view{c: c, ss: ss}
 	v.cols, v.rows = clamp(a.Cols, a.Rows)
-	if typed := ss.shown(c, a.N); typed || made {
+	if ss.shown(c, a.N) {
 		ss.typist.Store(v)
 		ss.fit(v)
 	}
@@ -557,8 +581,11 @@ func (ss *session) feed(p []byte) {
 	ss.fed.Add(1)
 	ss.core.Feed(p)
 	ss.replies = ss.core.Replies(ss.replies[:0])
-	bells := ss.state.Bells
-	ss.collect()
+	bells, dirs := ss.state.Bells, ss.state.Dirs
+	if ss.collect(); ss.state.Dirs != dirs {
+		ss.said = heard(string(ss.core.Dir(nil)))
+		ss.said.Group = ss.prog.Group() // which asks of the terminal alone, and waits for nothing
+	}
 	if len(ss.views) == 0 { // no one sees it
 		ss.wrote = ss.wrote || slices.ContainsFunc(ss.dmg, func(w uint64) bool { return w != 0 })
 		ss.rang = ss.rang || ss.state.Bells != bells
@@ -591,13 +618,13 @@ func (ss *session) tally() {
 	ss.mu.Lock()
 	ss.looks, ss.looked = false, time.Now()
 	ss.mu.Unlock()
-	name, dir, again := ss.prog.Foreground()
+	name, dir, group, again := ss.prog.Foreground()
 	ss.mu.Lock()
 	defer ss.mu.Unlock()
 	if again > 0 && !ss.looks {
 		ss.lookIn(again)
 	}
-	ss.tells(name, dir)
+	ss.tells(name, dir, group)
 	ss.settle()
 }
 
@@ -616,23 +643,142 @@ func (ss *session) settle() {
 	}
 }
 
-// tells has the tree tell of the session as it is, name and dir its program's, or as they
-// were told last where they are not known; under the lock
-func (ss *session) tells(name, dir string) {
-	p := wire.Pane{ID: ss.id, Copies: ss.state.Copies, Wrote: ss.wrote, Rang: ss.rang,
-		Program: clean(name, wire.MaxName), Title: clean(string(ss.title), wire.MaxName), Dir: dir}
+// tells has the tree tell of the session as it is, name, dir and group its program's; under the
+// lock
+func (ss *session) tells(name, dir string, group int) {
 	s := ss.srv
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if p := ss.facts(name, dir, group); s.sessions[ss.id] == ss { // neither killed meanwhile nor ended
+		s.tell(ss, p)
+	}
+}
+
+// facts is what there is to tell of the session, name, dir and group its program's, or as they
+// were known last where they are not; under the lock and the server's mu
+func (ss *session) facts(name, dir string, group int) wire.Pane {
+	p := wire.Pane{ID: ss.id, Copies: ss.state.Copies, Wrote: ss.wrote, Rang: ss.rang, Command: ss.command,
+		Program: clean(name, wire.MaxName), Title: clean(string(ss.title), wire.MaxName)}
 	if p.Program == "" {
 		p.Program = ss.pane.Program
 	}
-	if p.Dir == "" || len(p.Dir) > wire.MaxDir {
-		p.Dir = ss.pane.Dir
+	p.Dir, p.Host = ss.dirOf(dir, group)
+	return p
+}
+
+// dirOf is the directory of the program of process group group, 0 for the one known last, and the
+// machine that is on, "" for this one. On this one it is dir, the kernel's word, which holds for
+// any program; that knows of another machine only where its ssh runs, so there it is the shell's,
+// and here as well where the kernel says nothing. Under the lock.
+func (ss *session) dirOf(dir string, group int) (path, host string) {
+	if group > 0 {
+		ss.group = group
 	}
-	if s.sessions[ss.id] == ss { // neither killed meanwhile nor ended
-		s.tell(ss, p)
+	word := said{}
+	if ss.said.Group == ss.group {
+		word = ss.said
 	}
+	if dir != "" && len(dir) <= wire.MaxDir {
+		ss.local = dir
+	} else if dir == "" && word.Dir != "" && word.Host == "" {
+		ss.local = word.Dir
+	}
+	if word.Host != "" {
+		return word.Dir, word.Host
+	}
+	return ss.local, ""
+}
+
+// heard is the directory an OSC 7 tells, and its machine: a file's URI, whose path is its bytes
+// as they are or by %XX. Any other tells none, nor does one longer than is told.
+func heard(uri string) (w said) {
+	rest, ok := strings.CutPrefix(uri, "file://")
+	at := strings.IndexByte(rest, '/')
+	if !ok || at < 0 {
+		return w
+	}
+	var path []byte
+	for b := []byte(rest[at:]); len(b) > 0; b = b[1:] {
+		if b[0] == '%' && len(b) > 2 {
+			if n, err := strconv.ParseUint(string(b[1:3]), 16, 8); err == nil {
+				b, path = b[2:], append(path, byte(n))
+				continue
+			}
+		}
+		path = append(path, b[0])
+	}
+	if len(path) > wire.MaxDir || slices.Contains(path, 0) {
+		return w
+	}
+	name, _ := os.Hostname()
+	if w.Dir = string(path); !sameHost(rest[:at], name) {
+		w.Host = cmp.Or(clean(rest[:at], wire.MaxName), "?")
+	}
+	return w
+}
+
+// sameHost is whether host is this machine, name: a shell gives a machine's name whole or as far
+// as its first dot, and none, or localhost, for its own
+func sameHost(host, name string) bool {
+	if host == "" || strings.EqualFold(host, "localhost") || strings.EqualFold(host, name) {
+		return true
+	}
+	a, _, whole := strings.Cut(host, ".")
+	b, _, too := strings.Cut(name, ".")
+	return whole != too && strings.EqualFold(a, b)
+}
+
+// asked is the session's facts as they are now, for the client alone that asked, with all that its
+// program wrote before: a prompt's program asks as soon as its shell has said how a command ended,
+// and may be here ahead of that
+func (ss *session) asked() *wire.Facts {
+	for end := time.Now().Add(feedMost); !ss.prog.Settled() && time.Now().Before(end); {
+		time.Sleep(feedStep)
+	}
+	name, dir, group, _ := ss.prog.Foreground()
+	ss.mu.Lock()
+	defer ss.mu.Unlock()
+	ss.srv.mu.Lock()
+	defer ss.srv.mu.Unlock()
+	return &wire.Facts{Pane: ss.facts(name, dir, group)}
+}
+
+// timed has the command that the session's shell began last by its marks, now that they moved
+// from what the state had to those of st: a command is timed from its C's coming to its D's, or to
+// that of any mark there is in a D's place. Both in one read, it took 0. Under the lock.
+func (ss *session) timed(st core.State) {
+	c := &ss.command
+	switch {
+	case st.Commands != ss.state.Commands:
+		ss.began = time.Now()
+		c.Began, c.Took = ss.began.UnixNano(), 0
+	case ss.state.Mark == core.MarkOutput && st.Mark != core.MarkOutput:
+		c.Took = int64(time.Since(ss.began))
+	}
+	c.Mark, c.Status = st.Mark, int(st.Status)
+}
+
+// mark finds the shell's mark m asks for among the lines a client may read now
+func (ss *session) mark(m *wire.Mark) *wire.Found {
+	ss.mu.Lock()
+	defer ss.mu.Unlock()
+	st := ss.state
+	f := &wire.Found{Session: ss.id, N: m.N, Lines: st.Lines, Status: -1}
+	top, anew := lines.Since(m.Lines, st.Lines)
+	if anew != 0 {
+		return f
+	}
+	y, x, alone := max(int64(m.From.Row)-top, math.MinInt32), m.From.X, st.Modes&core.ModeAltScreen != 0
+	if alone && y < 0 { // the alternate screen, whose program draws every row
+		y, x = 0, -1
+	}
+	at, ok := ss.core.Mark(m.Kind, int(y), x, m.Back)
+	if !ok || alone && at.Y < 0 {
+		return f
+	}
+	f.Found, f.First, f.Status = true, wire.Spot{Row: int(at.Y), X: int(at.X)}, int(at.Status)
+	f.Last = f.First
+	return f
 }
 
 // clean is text as a line may hold it, most bytes at most
@@ -672,6 +818,9 @@ func (ss *session) collect() {
 	for n := rune(len(ss.names)); n < rune(st.Clusters); n++ {
 		ss.name = ss.core.Cluster(ss.name[:0], core.ClusterFirst+n)
 		ss.names = append(ss.names, string(ss.name))
+	}
+	if st.Commands != ss.state.Commands || st.Mark != ss.state.Mark {
+		ss.timed(st)
 	}
 	ss.state = st
 	ss.modes.Store(uint64(st.Modes) | uint64(st.Keys)<<32)

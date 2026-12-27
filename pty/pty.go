@@ -15,6 +15,7 @@ import (
 	"os/signal"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -31,6 +32,14 @@ type PTY struct {
 	status  int
 	left    int // what may still be read once the program ended
 	job     job
+
+	// A read's: take, which the poller calls, what it is to fill and what came of it; and whether
+	// the reader waits, all that was read before done with
+	take  func(fd uintptr) bool
+	b     []byte
+	n     int
+	err   error
+	waits atomic.Bool
 }
 
 // ErrHeld is what a read or a write returns that Hold kept from waiting
@@ -48,8 +57,8 @@ type State struct {
 // held is far less, and more is another program writing to the terminal it left
 const drainMax = 1 << 20
 
-// Start runs argv in dir on a pseudo-terminal of cols by rows
-func Start(argv []string, dir string, cols, rows int) (*PTY, error) {
+// Start runs argv in dir on a pseudo-terminal of cols by rows, with vars in its environment
+func Start(argv []string, dir string, cols, rows int, vars ...string) (*PTY, error) {
 	if len(argv) == 0 {
 		return nil, errors.New("pty: no program to run")
 	}
@@ -74,7 +83,7 @@ func Start(argv []string, dir string, cols, rows int) (*PTY, error) {
 		return nil, err
 	}
 	watch()
-	if err = p.start(path, argv, &os.ProcAttr{Dir: dir, Env: env(os.Environ()), Files: []*os.File{slave, slave, slave},
+	if err = p.start(path, argv, &os.ProcAttr{Dir: dir, Env: append(env(os.Environ()), vars...), Files: []*os.File{slave, slave, slave},
 		Sys: &syscall.SysProcAttr{Setsid: true, Setctty: true}}); err != nil {
 		master.Close()
 		return nil, err
@@ -100,7 +109,10 @@ func (p *PTY) run(exe string, args []string, attr *os.ProcAttr) error {
 // Read reads what the program wrote: io.EOF once every holder of the terminal
 // let it go, or the program ended and what it wrote is read
 func (p *PTY) Read(b []byte) (int, error) {
-	n, err := p.master.Read(b)
+	n, err := p.read(b)
+	if err != nil { // nothing more is on its way to who reads
+		p.waits.Store(true)
+	}
 	switch {
 	case errors.Is(err, os.ErrDeadlineExceeded) && !p.over():
 		err = ErrHeld
@@ -119,6 +131,50 @@ func (p *PTY) Read(b []byte) (int, error) {
 		err = io.EOF
 	}
 	return n, err
+}
+
+// read is a read of the terminal through the poller
+func (p *PTY) read(b []byte) (int, error) {
+	if p.conn == nil {
+		return 0, os.ErrClosed
+	}
+	if p.take == nil {
+		p.take = p.taken
+	}
+	p.b, p.n, p.err = b, 0, nil
+	if err := p.conn.Read(p.take); err != nil {
+		return 0, err
+	}
+	if p.n == 0 && p.err == nil {
+		return 0, io.EOF
+	}
+	return max(p.n, 0), p.err
+}
+
+// taken reads what there is, and has the poller wait where that is nothing
+func (p *PTY) taken(fd uintptr) bool {
+	p.waits.Store(false) // ahead of the read, for Settled to miss none
+	for p.err = unix.EINTR; p.err == unix.EINTR; {
+		p.n, p.err = unix.Read(int(fd), p.b)
+	}
+	if p.err != unix.EAGAIN {
+		return true
+	}
+	p.waits.Store(true)
+	return false
+}
+
+// Settled is whether all that the program has written by now was read, and is done with: who reads
+// has come for more, and there is none
+func (p *PTY) Settled() bool {
+	unread := false
+	waits := p.waits.Load()
+	p.control(func(fd uintptr) { // a poll has the kernel hand on what it holds yet, as a read has
+		of := []unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}
+		n, _ := unix.Poll(of, 0)
+		unread = n > 0 && of[0].Revents&unix.POLLIN != 0
+	})
+	return waits && !unread && p.waits.Load()
 }
 
 // Write sends the program b as typed, waiting in the poller while its input is full
@@ -339,7 +395,7 @@ func reap() {
 var parentTerminal = [...]string{"TERM", "COLORTERM", "TERM_", "TERMINFO", "TERMCAP", "COLUMNS", "LINES",
 	"WINDOWID", "VTE_VERSION", "TMUX", "TMUX_PANE", "STY", "ZELLIJ", "ZELLIJ_", "NVIM", "VIM_TERMINAL",
 	"INSIDE_EMACS", "KITTY_", "ALACRITTY_", "WEZTERM_", "GHOSTTY_", "KONSOLE_", "ITERM_", "LC_TERMINAL",
-	"LC_TERMINAL_VERSION", "WT_SESSION", "WT_PROFILE_ID"}
+	"LC_TERMINAL_VERSION", "WT_SESSION", "WT_PROFILE_ID", "ALTERM_SESSION"}
 
 // env is environ without what named the parent's terminal, naming this one
 func env(environ []string) []string {
