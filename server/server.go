@@ -16,6 +16,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"slices"
 	"strconv"
 	"sync"
@@ -165,6 +166,9 @@ type server struct {
 	gate      gate        // which a hand-over shuts
 	replacing atomic.Bool // one is under way
 
+	collect    func()      // debug.FreeOSMemory
+	collecting atomic.Bool // it is to run
+
 	sizing sync.Mutex // held as a client's sizes are given to a tab's sessions, ahead of any other
 
 	mu       sync.Mutex
@@ -177,7 +181,7 @@ type server struct {
 }
 
 func newServer(cfg config.Config, ln *net.UnixListener, lock *os.File) *server {
-	return &server{cfg: cfg, uid: os.Getuid(), grace: endGrace, ln: ln, lock: lock, start: startProgram,
+	return &server{cfg: cfg, uid: os.Getuid(), grace: endGrace, ln: ln, lock: lock, start: startProgram, collect: debug.FreeOSMemory,
 		sessions: make(map[uint32]*session), past: make(map[uint32]*session), conns: make(map[*conn]bool)}
 }
 
@@ -200,6 +204,18 @@ func (s *server) serve(path string) error {
 			s.gate.join()
 			go s.serveConn(nc)
 		}
+	}
+}
+
+// handBack hands the memory that sessions let go of back to the system, which Go would do minutes
+// later: in one collection for all that ask within lookNext, by when no timer holds a session that
+// ended. It holds none of the server's locks.
+func (s *server) handBack() {
+	if s.collecting.CompareAndSwap(false, true) {
+		time.AfterFunc(lookNext, func() {
+			s.collecting.Store(false)
+			s.collect()
+		})
 	}
 }
 

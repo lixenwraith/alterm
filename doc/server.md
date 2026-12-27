@@ -51,6 +51,10 @@ says.
   answers until each is sent its `Exited`, detaches or leaves, ten seconds at most. A
   client's writer holds no session while it waits on the socket, so one that reads
   nothing keeps none longer, and one with no client goes at once.
+- The memory of history's lines let go of, Go would keep for some minutes. Where a session let
+  go of 4,096 or more, at history's far end, cleared (ED 3) or as it ended, the server collects
+  once and hands it all back to the system, within some two seconds of that session's rest. It
+  does so neither while the session writes on nor while all rest.
 
 ## Groups, tabs and panes
 
@@ -356,6 +360,12 @@ forth to the newest line, marked         -      -    390
   instructions back for 1,694, and allocates and holds the session as before.
 - The dearest text there is, a kilobyte of marked letters over rows of the same one, costs
   34 ns a cell.
+
+The collection that hands memory back, `BenchmarkHandBack`: with thirty sessions of 100,000 lines
+at 161 columns, and one that cleared as many, it takes 3.2 ms, and one of the thirty waits at the
+longest 0.12 ms for a line to be fed meanwhile, for 0.02 in as long without it. A server whose one
+session holds a million lines of 150 characters, 169 MiB, is at 10 three seconds after that is
+cleared, and at 9 as soon after it ends beside another. Left to Go it was at 169 past four minutes.
 
 The server replaced by itself, whole, `bench -measure replace` ([bench.md](bench.md)): the
 longest one of its programs waited for its terminal's answer, from the ask to the server's,

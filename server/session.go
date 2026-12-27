@@ -30,6 +30,7 @@ const (
 	endGrace = 10 * time.Second       // how long a session is kept past its program's end for a client that has not taken that
 	lookSoon = 100 * time.Millisecond // how long after a session at rest writes what the tree tells of it is looked at
 	lookNext = time.Second            // and how long from one look to the next at least
+	shedMost = 1 << 12                // the lines of history a session lets go of for their memory to be handed back
 )
 
 // rounds is how many updates a client acknowledges, from the one that counts a
@@ -90,7 +91,9 @@ type session struct {
 	rang    bool        // or its bell rang, since a client was last attached
 	look    *time.Timer // has the tree tell of it anew, once it wrote: none goes off while it rests
 	looks   bool        // that one is to come
-	looked  time.Time   // when the last did
+	looked  time.Time   // when the last did,
+	seen    uint64      // and fed as it was then
+	shed    int         // the lines its core let go of since their memory was last handed back
 	dmg     []uint64
 	wraps   []uint64
 	planes  []uint64 // the rows that may hold an extra, and of them those an update sends
@@ -294,6 +297,7 @@ func (ss *session) leave(v *view) {
 		v.late.Stop()
 		v.late = nil // it holds the session
 	}
+	ss.spent()
 }
 
 // resize is v's client at a new size, which the session takes where that
@@ -594,6 +598,22 @@ func (ss *session) tally() {
 		ss.lookIn(again)
 	}
 	ss.tells(name, dir)
+	ss.settle()
+}
+
+// settle has the memory of the lines its core let go of handed back, where they are as many as
+// shedMost: once a look finds nothing came since the one before; under the lock
+func (ss *session) settle() {
+	was := ss.seen
+	ss.seen = ss.fed.Load()
+	switch {
+	case ss.shed < shedMost:
+	case ss.seen == was:
+		ss.shed = 0
+		ss.srv.handBack()
+	case !ss.looks:
+		ss.lookIn(lookSoon)
+	}
 }
 
 // tells has the tree tell of the session as it is, name and dir its program's, or as they
@@ -645,6 +665,9 @@ func (ss *session) collect() {
 	}
 	if resized {
 		ss.row, ss.extras = make([]core.Cell, st.Cols), make([]core.Extra, st.Cols)
+	}
+	if st.Cols == ss.state.Cols { // the lines that left the screen and are not held: of a new width none is told
+		ss.shed += int(int32(st.Lines-ss.state.Lines)) + int(ss.state.History-st.History)
 	}
 	for n := rune(len(ss.names)); n < rune(st.Clusters); n++ {
 		ss.name = ss.core.Cluster(ss.name[:0], core.ClusterFirst+n)
@@ -701,8 +724,25 @@ func (ss *session) end(status int) {
 		v.late = time.AfterFunc(srv.grace, func() { ss.expire(v) })
 		v.c.wake()
 	}
+	ss.spent()
 	ss.mu.Unlock()
 	srv.idle()
+}
+
+// spent is settle for a session that ended: all its lines go once the server keeps it for no
+// client. Called as each of those lets it go, under the lock.
+func (ss *session) spent() {
+	if !ss.ended || len(ss.views) > 0 || ss.shed+int(ss.state.History) < shedMost {
+		return
+	}
+	s := ss.srv
+	s.mu.Lock()
+	kept := s.past[ss.id] == ss // for one that reads the tree
+	s.mu.Unlock()
+	if !kept {
+		ss.shed = 0
+		s.handBack()
+	}
 }
 
 // part takes ss, whose program ended, off the server, and its pane out of the tree. Where it
@@ -727,8 +767,11 @@ func (s *server) part(ss *session) {
 	s.past[ss.id] = ss
 	time.AfterFunc(s.grace, func() {
 		s.mu.Lock()
-		defer s.mu.Unlock()
 		delete(s.past, ss.id)
+		s.mu.Unlock()
+		ss.mu.Lock()
+		defer ss.mu.Unlock()
+		ss.spent()
 	})
 	p := ss.pane
 	p.Copies = ss.state.Copies

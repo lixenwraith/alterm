@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -862,6 +863,128 @@ func TestASessionIsLookedAtOnlyAsItWrites(t *testing.T) {
 			}
 		}
 		f.Close()
+	})
+}
+
+// The memory of the lines that sessions let go of is handed back once, soon after one that let go of
+// shedMost comes to rest or ends with no client left to it, and never while all rest
+func TestMemoryIsHandedBackAsASessionComesToRest(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		start, programs := fakes(5)
+		s, times := newServer(config.Config{History: 2 * shedMost}, nil, nil), new(atomic.Int32)
+		s.start, s.collect = start, func() { times.Add(1) }
+		none := func(while string) {
+			t.Helper()
+			if synctest.Wait(); times.Load() != 0 {
+				t.Errorf("handed back while %s", while)
+			}
+		}
+		lines := func(f *fake, n int) {
+			for ; n > 0; n -= 1 << 10 {
+				f.write(strings.Repeat("x\r\n", min(n, 1<<10)))
+			}
+		}
+		open := func(n int) (*session, *fake) { // one that holds n lines
+			ss, err := s.open(&wire.Attach{Cols: 20, Rows: 5})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ss.run()
+			f := <-programs
+			t.Cleanup(func() { f.Close() })
+			lines(f, n+4)
+			return ss, f
+		}
+		size := func(ss *session, cols, rows int) {
+			ss.mu.Lock()
+			ss.fit(&view{cols: cols, rows: rows})
+			ss.mu.Unlock()
+		}
+		join := func(ss *session) *view {
+			v, _, _ := ss.join(s.newConn(nil), &wire.Attach{Cols: 20, Rows: 5}, false)
+			return v
+		}
+		ss, f := open(2 * shedMost)
+		clears := func(n int) {
+			for range n / 4 {
+				lines(f, 4)
+				f.write("\x1b[3J")
+			}
+		}
+		for _, c := range []struct {
+			what string
+			does func()
+			want int32
+		}{
+			{"its history is full", func() {}, 0},
+			{"one line fewer than counts goes at the far end", func() { lines(f, shedMost-1) }, 0},
+			{"one more does", func() { lines(f, 1) }, 1},
+			{"it is cleared", func() { f.write("\x1b[3J") }, 1},
+			{"it is cleared with nothing there", func() { f.write("\x1b[3J") }, 0},
+			{"a few lines are, over and over", func() { clears(shedMost / 2) }, 0},
+			{"they come to as many", func() { clears(shedMost / 2) }, 1},
+			{"its screen is made shorter, then taller", func() {
+				lines(f, shedMost)
+				for range shedMost {
+					size(ss, 20, 3)
+					size(ss, 20, 5)
+				}
+			}, 0},
+			{"it is cleared, and writes on for a minute", func() {
+				for range 600 {
+					f.write("y\x1b[3J")
+					time.Sleep(time.Second / 10)
+					none("it writes")
+				}
+			}, 1},
+			{"it is made wider, which joins its rows", func() {
+				for range 2*shedMost/3 - 4 {
+					f.write(strings.Repeat("a line of three rows ", 2) + "\r\n")
+				}
+				size(ss, 60, 5)
+				f.write("y")
+			}, 0},
+			{"a client leaves it", func() {
+				v := join(ss)
+				lines(f, shedMost)
+				ss.drop(v)
+			}, 0},
+			{"another is cleared as it is", func() {
+				_, g := open(shedMost)
+				f.write("\x1b[3J")
+				g.write("\x1b[3J")
+			}, 1},
+			{"it ends with few lines", func() { f.Close() }, 0},
+			{"one ends that no client shows", func() {
+				_, g := open(shedMost)
+				g.Close()
+			}, 1},
+			{"one ends that a client shows", func() {
+				ss, g := open(shedMost)
+				v := join(ss)
+				g.Close()
+				time.Sleep(s.grace / 2)
+				none("a client is to be told of the end")
+				ss.drop(v)
+			}, 1},
+			{"one ends whose selection a client may fetch", func() {
+				c := s.newConn(nil)
+				c.watches, s.conns[c] = true, true
+				_, g := open(shedMost)
+				g.write("\x1b]52;c;aGVsbG8=\a")
+				g.Close()
+				time.Sleep(s.grace)
+				none("it may")
+			}, 1},
+		} {
+			times.Store(0)
+			c.does()
+			time.Sleep(24 * time.Hour)
+			synctest.Wait()
+			if got := times.Load(); got != c.want {
+				t.Errorf("%s: the memory is handed back %d times in a day, want %d", c.what, got, c.want)
+			}
+		}
 	})
 }
 
