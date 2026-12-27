@@ -419,6 +419,13 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   in the machine terminal's notes describe, given `GO=` for Go's release
   tarball: the Makefile names `go127`, the package's binary.
 
+- `make install` is tried with `bmake` on Linux, FreeBSD's own make. `FOR_USER=yes` has root lay out a
+  user's install, `HOME` a directory of the try's own.
+- That a desktop takes alterm for its entry is seen under Xvfb with `XDG_DATA_DIRS` at the `share` of an
+  install: `rofi -show drun` finds it by its name, and `plank`, whose bamf is asked on D-Bus for the
+  `ApplicationForXid` of the window, names the entry's file.
+- bash's `compgen -W` expands the words it is given: a group's name goes to it never.
+
 ## The server
 
 - A goroutine that takes a session's lock over and over starves it, however short it holds

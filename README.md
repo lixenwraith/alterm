@@ -1,4 +1,4 @@
-# alterm
+# alterm: Alternative Terminal
 
 A terminal emulator in Go, fast above all and small in settings. A server owns
 the shells and their screens, in groups of tabs of panes; a window, or the terminal
@@ -94,8 +94,8 @@ A client draws in one of two places and is the same program in both:
   and for a maximized window, and one that has neither leaves the window as it is.
 - On X11 the window's class is `alterm`, both parts of its `WM_CLASS`, whatever name its
   binary has. A window manager's rules match it, and a desktop finds the window's entry by
-  it: the file `alterm.desktop`, or one of another name that says `StartupWMClass=alterm`.
-  The entry's `Exec` is `alterm -window`.
+  it: the file `alterm.desktop`, which [`make install`](#installing) puts, or one of another name
+  that says `StartupWMClass=alterm`.
 - Nested, colors are the terminal's own, and the window's (`[colors]`) are nothing to it.
 - A cursor a program asks to blink is the terminal's to blink nested; in the
   window it blinks for 15 s after it last moved, then rests shown.
@@ -873,7 +873,8 @@ did before, and it says what it did by the lines the file has then, or with `-n`
 ```
 
 - Each value and each comment of the file's stays, though its lines end in LF from then on, and a key that
-  has another name by now has that in its place. What alterm has no setting for is left as it is, to be taken out by hand.
+  has another name by now has that in its place. What alterm has no setting for is left as it is, to be
+  taken out by hand.
 - A command comes with the keys it has in that file: where `split_down = "-"` has taken `zoom_out`'s that
   is added as `zoom_out = ""`.
 - A file refused for anything else is left as it is, and what is wrong is told by its line.
@@ -975,12 +976,51 @@ make release   bin/alterm           both front ends
 make gui       bin/alterm-gui       the window wherever it is started
 make nested    bin/alterm-nested    the terminal alone: no window, no purego
 make core      bin/libaltcore.so    the core in Go as a C library: takes a C compiler
+make install                        what release built, put where it is found: below
 make verify    the gates: every build, vet, the tests, what each build links,
                and where there is a C compiler the core's suite on its library
 ```
 
 `SIMD=0` leaves out `GOEXPERIMENT=simd`, under which terminal compares cells as
 vectors.
+
+## Installing
+
+For the machine, on Linux and FreeBSD, by GNU make or FreeBSD's:
+
+```bash
+make release
+```
+
+```bash
+sudo make install
+```
+
+`make install` compiles nothing, and puts `bin/alterm` and what goes with it under `PREFIX`, which is
+`/usr/local`; `DESTDIR=<directory>` has it under that, for a package. Then, or after any update:
+
+- `alterm settings`, by each user, has their settings file made, or
+  [brought up to date](#a-settings-file-brought-up-to-date): an install as root touches no user's.
+- `alterm replace` puts the alterm installed in the place of one's server that runs, its sessions kept.
+
+`make install` by a user who is not root is for that user alone: `PREFIX` is `~/.local` then, and their
+settings file is seen to as well. zsh looks for a completion in no directory of a user's own: the install
+says what `~/.zshrc` takes. Under `PREFIX`:
+
+```
+bin/alterm
+share/applications/alterm.desktop                    the entry that a desktop starts alterm by, in a window
+share/icons/hicolor/scalable/apps/alterm.svg         its icon
+share/bash-completion/completions/alterm
+share/zsh/site-functions/_alterm
+share/fish/vendor_completions.d/alterm.fish
+share/man/man1/alterm.1
+share/licenses/alterm/                               alterm's license, and that of the window's fonts
+```
+
+`make uninstall`, with the same `PREFIX` and `DESTDIR` and by the same user, takes away all of that and
+leaves every settings file. On Windows there is no install: `alterm settings` makes the settings file there
+too.
 
 ## Layout
 
@@ -994,5 +1034,6 @@ vectors.
 - `config`: the settings, `alterm.toml` with every one at its default, and the paths
 - `cmd/alterm`: the command
 - `bench`: the whole path's measurements
+- `package`: what an install puts beside the binary
 
 [AGENTS.md](AGENTS.md) holds the rules a change keeps to.

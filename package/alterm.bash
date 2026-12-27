@@ -1,0 +1,33 @@
+# bash completion for alterm
+_alterm() {
+	local cur=${COMP_WORDS[COMP_CWORD]} prev=${COMP_WORDS[COMP_CWORD-1]} verb='' at name
+	COMPREPLY=()
+	for ((at = 1; at < COMP_CWORD; at++)); do
+		case ${COMP_WORDS[at]} in
+		-config) ((at++)) ;;
+		-*) ;;
+		*) verb=${COMP_WORDS[at]}; break ;;
+		esac
+	done
+	case $verb:$prev in
+	:-config) compopt -o default; return ;;
+	:*) mapfile -t COMPREPLY < <(compgen -W '-config -nested -server -window attach new ls kill replace settings' -- "$cur"); return ;;
+	attach:attach|kill:kill|new:-group) ;;
+	settings:settings) mapfile -t COMPREPLY < <(compgen -W '-n' -- "$cur"); return ;;
+	new:*)
+		((at++))
+		[[ ${COMP_WORDS[at]} != -group ]] || ((at += 2))
+		if ((COMP_CWORD > at)); then
+			compopt -o default
+		else
+			mapfile -t COMPREPLY < <(compgen -c -- "$cur"; ((at > COMP_CWORD)) || [[ $prev != new ]] || compgen -W '-group' -- "$cur")
+		fi
+		return ;;
+	*) return ;;
+	esac
+	# a group by its name, which may hold a space or what a shell would act on, and compgen too
+	while IFS= read -r name; do
+		[[ $name == ' '* || $name != "$cur"* ]] || COMPREPLY+=("$(printf %q "$name")")
+	done < <(alterm ls 2>/dev/null)
+}
+complete -F _alterm alterm

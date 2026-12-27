@@ -1,0 +1,88 @@
+.TH ALTERM 1 "" alterm
+.SH NAME
+alterm \- a terminal emulator whose sessions outlive its window
+.SH SYNOPSIS
+.B alterm
+.RB [ \-config
+.IR file ]
+.RB [ \-window " | " \-nested ]
+.RI [ command ]
+.SH DESCRIPTION
+A server owns the shells and their screens, in groups of tabs of panes.
+A window, or the terminal alterm was started from, is a client of it and shows
+one group:
+what one showed is found again, as it was left, from another.
+The first client starts the server, which ends with its last session.
+.SH COMMANDS
+.TP
+.B alterm
+Show the group shown last, or a new one, main, where there is none.
+.TP
+.BI "alterm attach " "group" " | " "id"
+Show a group, by its name, or a session, by its id, which every number is.
+.TP
+.BI "alterm new \fR[\fB\-group " name "\fR] [\fIcommand\fR]"
+Show a new tab running a command, the shell with none, in the group shown last,
+or in the one named, made where there is none.
+.TP
+.B alterm ls
+List the groups, their tabs and the sessions in those.
+.TP
+.BI "alterm kill " "group" " | " "id"
+End every session of a group, by its name, or the session of an id.
+.TP
+.B alterm replace
+Put this alterm in the running server's place, its sessions kept.
+.TP
+.BR "alterm settings " [ \-n ]
+Make the settings file where there is none, and else add to it the keys it
+lacks, with their comments, and say what was done, by its lines.
+With
+.B \-n
+say it alone, and write nothing.
+.SH OPTIONS
+.TP
+.BI \-config " file"
+Read the settings from
+.IR file .
+.TP
+.B \-window
+Open a window.
+.TP
+.B \-nested
+Draw in the terminal alterm was started from.
+.TP
+.B \-server
+Be the server, which a client starts where none runs.
+.PP
+With neither
+.B \-window
+nor
+.B \-nested
+alterm is nested where it is started from a terminal, and a window from a
+desktop.
+.SH KEYS
+Commands follow a prefix, Ctrl+b, by default:
+.B c
+a new tab,
+.B n
+and
+.B p
+the next and the one before,
+.B s
+the list of groups, tabs and panes,
+.B &
+the end of the session shown,
+.B [
+a selection by keys, and
+.B d
+detaches: the client ends, and all it showed goes on.
+The settings file has every command and its keys.
+.SH FILES
+.TP
+.I ~/.config/alterm/alterm.toml
+The settings, under
+.B XDG_CONFIG_HOME
+where that is set:
+.B alterm settings
+writes every key there is, with its default and what it does.
