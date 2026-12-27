@@ -220,7 +220,7 @@ type listed struct {
 	Dir     string    // and where
 	Pane    wire.Pane // what the tree told of it, and the last change that it was part of
 	Rev     uint64
-	Began   int64 // when its shell's last command did, by the clock both read
+	Began   int64 // when its shell's last command did, by the clock both read, 0 for none
 	Said    said  // the directory that told last, and what the session has beside that
 	Group   int
 	Local   string
@@ -846,8 +846,11 @@ func (s *server) save(l *list, k *chest) error {
 		ss.mu.Lock()
 		ss.tells("", "", 0) // what it did since it was looked at last
 		ss.mu.Unlock()
-		st := ss.prog.State()
-		l.Sessions = append(l.Sessions, listed{ID: ss.id, Program: st, Argv: ss.argv, Dir: ss.dir, Pane: ss.pane, Rev: ss.rev, Began: clock() - int64(time.Since(ss.began)),
+		st, began := ss.prog.State(), int64(0)
+		if ss.command.Began != 0 {
+			began = clock() - int64(time.Since(ss.began))
+		}
+		l.Sessions = append(l.Sessions, listed{ID: ss.id, Program: st, Argv: ss.argv, Dir: ss.dir, Pane: ss.pane, Rev: ss.rev, Began: began,
 			Said: ss.said, Group: ss.group, Local: ss.local, ss: ss})
 		l.Rest = slices.DeleteFunc(l.Rest, func(pid int) bool { return pid == st.Pid && !st.Ended })
 	}

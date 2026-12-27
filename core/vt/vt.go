@@ -351,7 +351,7 @@ type flow struct {
 	placed        bool
 	padding       bool   // the row ends at a wide rune that does not fit
 	marks, moved  []mark // those of the rows not read yet, and those of the rows written
-	due           []mark // those read and not written: x is the cells of the line ahead of each
+	due           []mark // those read and not written: line is the cells of its line ahead of each
 }
 
 // walk cuts every line into rows: it counts them and finds the cursor's place, or writes the

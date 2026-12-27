@@ -107,6 +107,8 @@ type fake struct {
 	state pty.State
 	job   func() (name, dir string, again time.Duration) // where set, what the kernel says of its foreground
 	group atomic.Int32                                   // and the process group in it
+	// where set, whether all the program wrote was read
+	settled func() bool
 }
 
 // fakes is a start that hands each session's fake program out on the channel,
@@ -161,7 +163,13 @@ func (f *fake) Close() error {
 func (f *fake) Hold()            {}
 func (f *fake) Release()         {}
 func (f *fake) State() pty.State { return f.state }
-func (f *fake) Settled() bool    { return true }
+
+func (f *fake) Settled() bool {
+	f.mu.Lock()
+	settled := f.settled
+	f.mu.Unlock()
+	return settled == nil || settled()
+}
 
 func (f *fake) Foreground() (name, dir string, group int, again time.Duration) {
 	f.mu.Lock()
@@ -1149,6 +1157,22 @@ func TestACommandIsTimedByItsMarks(t *testing.T) {
 		f.write("\x1b]133;D;9\a") // as the tree has been told just now
 		if tree, asks := ss.pane.Status, ss.asked().Status; tree != -1 || asks != 9 {
 			t.Errorf("right behind a D the tree has the status %d, and who asks is told %d", tree, asks)
+		}
+		writes := c + "\x1b]133;D;7\a" // still in the terminal as a client asks
+		f.settled = func() bool {
+			if writes != "" {
+				f.write(writes)
+				writes = ""
+				return false
+			}
+			return true
+		}
+		if got := ss.asked().Status; got != 7 {
+			t.Errorf("who asks ahead of what the program wrote before is told the status %d", got)
+		}
+		began, f.settled = at(0), func() bool { return false }
+		if ss.asked(); at(0)-began != int64(feedMost) {
+			t.Errorf("a program that writes on holds an answer %v", time.Duration(at(0)-began))
 		}
 		f.Close()
 	})

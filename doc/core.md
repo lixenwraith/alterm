@@ -521,6 +521,8 @@ where any cell has a link or an underline's color:
   each run of cells alike in that, of none too             10
 ```
 
+- A shell's mark takes eight bytes beside the rows, so a prompt and its command 32: 160 KB for
+  100,000 lines with one every twenty.
 - A cell left blank between runes takes a byte as a space does. Those behind the last rune take
   none, but where they were erased in a color.
 - A cell with a mark holds a cluster's number, past a byte, and the cells behind it in its run
@@ -624,6 +626,28 @@ frames, scroll      45.9    45.9    42.6              458     467     475
   session feeds at a time, it takes 25 % less.
 - An update of one row takes 3,403 instructions for 3,497, one of all 66 takes 57,381 for 56,618:
   some ten a row to ask whether it is text (`BenchmarkUpdate`).
+
+With a shell's marks, against the build before (v0.31.0) and a copy of it, medians of eleven rounds
+in turn on another such machine; `marked` is `plain` with a prompt, a command line and their four
+marks ahead of every twentieth line, which the build before read past:
+
+```
+                      instructions                     MB a second
+                  before    copy    this           before    copy    this
+plain               96.9    96.9    96.7              516     517     511
+styled             243.8   243.8   243.4              170     167     172
+utf8               530.9   530.9   529.2               90      89      90
+marked             109.8   109.8   117.9              466     476     446
+frames, plasma     189.1   189.1   189.0              337     335     338
+frames, scroll     42.69   42.69   42.66              333     340     344
+```
+
+- No workload without marks takes more: a row that scrolls off is told by its own byte whether it
+  wraps, which saves what the one test for marks costs. `plain` reads 1 % slower at that, its
+  functions 32 bytes from where they lay in a cache line.
+- A mark takes some 500 instructions, beside the 800 that its bytes are read in.
+- An update carries 13 bytes more, 3,002 for 2,989 of one row, and takes 3,430 instructions for
+  3,395.
 
 ## A core in another language
 

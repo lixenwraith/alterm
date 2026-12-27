@@ -68,16 +68,31 @@ func (v *VT) base(s int) uint32 {
 	return 0
 }
 
-// seek is the place among screen s's marks of the first at cell x of row y or behind it
+// ahead is whether m stands ahead of cell x of row y, base being the number of row 0
+func (m *mark) ahead(base uint32, y, x int) bool {
+	at := int(int32(m.line - base))
+	return at < y || at == y && int(m.x) < x
+}
+
+// seek is the place among screen s's marks of the first at cell x of row y or behind it: most
+// often of the last few, looked at one after another, or else found by halving
 func (v *VT) seek(s, y, x int) int {
-	base := v.base(s)
-	i, _ := slices.BinarySearchFunc(v.marksOf[s], 0, func(m mark, _ int) int {
-		if at := int(int32(m.line - base)); at < y || at == y && int(m.x) < x {
-			return -1
+	all, base := v.marksOf[s], v.base(s)
+	hi := len(all)
+	for last := max(hi-8, 0); hi > last; hi-- {
+		if all[hi-1].ahead(base, y, x) {
+			return hi
 		}
-		return 1
-	})
-	return i
+	}
+	lo := 0
+	for lo < hi {
+		if m := (lo + hi) / 2; all[m].ahead(base, y, x) {
+			lo = m + 1
+		} else {
+			hi = m
+		}
+	}
+	return lo
 }
 
 // lays puts a mark where the next rune goes: past the row's last cell where that wraps first.
@@ -103,7 +118,7 @@ func (v *VT) lays(what uint16) {
 	switch {
 	case i < len(all) && all[i].line == m.line && all[i].x == m.x && all[i].kind() == m.kind():
 		all[i] = m
-	case v.seek(s, v.y+1, 0)-v.seek(s, v.y, 0) < core.MarkMost:
+	case len(all) < core.MarkMost || v.seek(s, v.y+1, 0)-v.seek(s, v.y, 0) < core.MarkMost:
 		v.marksOf[s], v.marked = slices.Insert(all, i, m), true
 	}
 }
@@ -116,10 +131,11 @@ func (v *VT) wrapMarked() {
 	if v.wrapNext {
 		x++
 	}
+	from, to := v.seek(v.alt, y, x), v.seek(v.alt, y, x+1)
 	var over []mark
-	if x == v.cols || v.read(y)[x].Rune == 0 && v.read(y)[x].Attrs&terminal.AttrSpacer == 0 {
-		over = slices.Clone(v.marksOf[v.alt][v.seek(v.alt, y, x):v.seek(v.alt, y, x+1)])
-		v.remark(v.alt, y, y, func(y, at int) (int, int, bool) { return y, at, at != x })
+	if from < to && (x == v.cols || v.read(y)[x].Rune == 0 && v.read(y)[x].Attrs&terminal.AttrSpacer == 0) {
+		over = slices.Clone(v.marksOf[v.alt][from:to])
+		v.marksOf[v.alt] = slices.Delete(v.marksOf[v.alt], from, to)
 	}
 	v.lineFeed()
 	v.x = v.lft

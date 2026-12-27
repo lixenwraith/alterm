@@ -110,6 +110,11 @@ techniques, a bullet each. Delete a note the code has since made impossible.
 - `for i := range in` over a string steps by runes: a harness that fed `in[i:i+1]` so wrote no
   wide rune at all, and found nothing.
 
+- What says where a shell's mark belongs, whatever moves it, is a rune behind it under a link of its
+  own: a link goes with its cell by code the marks have none of (`stands`). It found in seconds what
+  the core of cells cannot, which edits a screen by the code it is held to: text that wraps between
+  side margins, or from a last column too narrow, past a mark that is another text's.
+
 ## The suite's conformance runs
 
 - esctest takes eight seconds: `ESCTEST=<ThomasDickey/esctest2>/esctest/esctest.py go
@@ -166,6 +171,11 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   half a cache line, and terminal's frames then feed 3 to 6 % slower on the same
   instructions. Where `go tool nm` gives `Feed` another address modulo 64 in the
   two builds, pad one with a function of a file named to sort first.
+
+- A field of `slot` is written once a line, and a test of one read there shows in `BenchmarkFeed`:
+  what a row's packed form begins with is kept as that byte (`ends`), and paid for the marks' test.
+- A list that is asked for its end nearly always is looked at from there, a few entries one after
+  another: a search by halving, four a mark, took 2,000 instructions where that takes 500.
 
 ## A core from a library
 
@@ -432,6 +442,17 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   an overlay of the test. Their races are seen where a copy builds them with `-race`, by
   `GORACE=log_path=<file>`: a server's standard error is `/dev/null`, and `go test -race`
   watches the tests alone.
+- The hand-over's tests build alterm of the tree they run in, as they come to it: edited meanwhile, it
+  fails them in ways that name no build. A fault that shows once in ten runs is hunted in a copy
+  (`git archive`), two builds at once.
+- What a client asks by the socket may overtake what a program wrote before: 3 times in 400 with
+  eight processes spinning on four cores. A `poll` of the master has the kernel hand on what it holds.
+- A shell takes a line's end in a paste as text (bracketed paste): Enter is a key of its own.
+- `TestAShellsLinesTellOfItsCommands` takes the shells on the path, so newer ones are put first on
+  it: fish 4 from the archive its PPA has, bash from ftp.gnu.org, both reached from a cloud session.
+  What each prints around a prompt is read by a recorder on a pseudo-terminal, a line a read.
+- A test that puts an entry of its own among `s.past` or `s.sessions` gives it a number no session
+  had: one's end takes out its own, late.
 - A test that ends by its timeout, as a mutant's does, leaves its servers and what they run,
   one of which may write without end: `pgrep -f alterm-builds` before any timing.
 - `encoding/json` adds 0.8 MB to the binary, a sixth of it: the list a server hands on is
@@ -477,6 +498,7 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   main thread's alone.
 - tmux 3.4 holds a synchronized update around a whole redraw alone, and writes
   each line as it parses it: its frames cannot be counted from its output.
+- Its lines for benchstat go to `-o` alone.
 - SIGUSR1 ends a process that has not asked for it: bench signals for a
   profile only its own processes, which register before they announce.
 

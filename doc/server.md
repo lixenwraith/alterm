@@ -107,7 +107,7 @@ selections it did, and whether a row changed or its bell rang with no client att
 - What the kernel does not tell stays as it was known last: the directory of a program of
   another user's, as under `sudo`, or one that was removed. Where FreeBSD is set to
   `security.bsd.unprivileged_proc_debug=0` it tells of no directory at all, and each session
-  is told of in the one it started in, or that its shell says.
+  is told of in the one it started in, or in the one its shell says.
 - A shell says its directory by OSC 7, and its machine with it. On this machine the kernel's word
   goes before it: that holds for any program, asks nothing of a shell and is taken in by no file
   that `cat` writes. The shell's is taken here only where the kernel has none. Of another machine
@@ -352,6 +352,30 @@ an update of one row, ns                   174       173       175
 throughput, no client, MB/s               79.1      85.3     115.8
             one acknowledging each        72.1      73.4      93.8
 ```
+
+With a shell's marks and each read asking for more by a flag (`Settled`), against the build before
+(v0.31.0) and a copy of it, in turn on another machine: `BenchmarkUpdate` in fourteen rounds on one
+core and `BenchmarkThroughput` in six on three; `bench`'s rows in eight of 64 MiB, each process on a
+core of its own, and `plain` in twenty of 128; medians:
+
+```
+                                        before      copy      this
+an update of one row, ns                   248       249       247
+             every row, ns               7,851     7,835     8,022
+             a line scrolled, ns           246       244       258
+throughput, no client, MB/s               64.9      67.9      69.2
+            one acknowledging each        56.5      59.4      58.9
+plain, MB/s                              100.8     100.9     100.9
+styled                                    98.2      96.1      97.8
+scroll                                    18.6      18.3      19.0
+frames                                     111       112       109
+a key to the screen, ms                   0.95      0.96      0.93
+idle, wakeups/s                              0         0         0
+```
+
+- A mark is found among a million lines with a prompt every twenty, 166,000 marks, in 0.08 us where it
+  is the last, 0.17 half a million lines back, and 280 where there is none of its kind.
+- A program that asks for its session's facts, started for that, has them in 3.5 ms.
 
 What the kernel is asked at a look, `BenchmarkForeground` in `pty`, on a machine of 1,000 processes
 beside the session's own; FreeBSD is 15.1 in qemu, which emulates its processors:
