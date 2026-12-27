@@ -520,10 +520,17 @@ func (v *VT) deleteCells(y, x, n int) {
 		return
 	}
 	v.split(y, v.rgt)
-	row := v.row(y)
+	row, e := v.row(y), v.erased()
+	// Asked ahead of the move: the half of a pair before x and that of another come to x would pass for one
+	head, tail := row[x].Attrs&terminal.AttrSpacer != 0, x+n < v.rgt && row[x+n].Attrs&terminal.AttrSpacer != 0
 	copy(row[x:v.rgt], row[x+n:])
 	copy(row[v.rgt-n:v.rgt], v.blank(v.rgt-n, v.rgt))
-	mend(row, x, v.erased())
+	if head {
+		row[x-1] = e
+	}
+	if tail {
+		row[x] = e
+	}
 	r := v.scr[y]
 	if v.planed(r) {
 		ext := v.extraRow(r)[:v.cols]
