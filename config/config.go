@@ -259,6 +259,7 @@ func TextSizes(density float64) []int {
 type Config struct {
 	Frontend        Frontend
 	Maximized       bool              // the window opens filling its screen
+	VSync           bool              // each frame of the window's waits for the screen's refresh
 	TextSize        int               // the pixels a line is tall as the window opens, on Windows times its display's scale
 	FallbackFonts   []string          // the window's fonts for what Hack lacks: whole paths, some with a # and a face's number
 	Strip           Strip             // when the strip of tabs has a row of its own, and what stands on it
@@ -335,6 +336,7 @@ type Keys [][]Chord
 type file struct {
 	Frontend        string   `toml:"frontend"`
 	Maximized       bool     `toml:"maximized"`
+	VSync           bool     `toml:"vsync"`
 	TextSize        int      `toml:"text_size"`
 	FallbackFonts   []string `toml:"fallback_fonts"`
 	Pointer         string   `toml:"pointer"`
@@ -378,7 +380,7 @@ const onWindows = runtime.GOOS == "windows"
 // defaults is every key as a file setting none reads, on Windows or elsewhere. Only
 // there has full screen chords: an X window's manager has its own, and programs read F11.
 func defaults(windows bool) file {
-	f := file{Frontend: frontends[FrontendAuto], TextSize: 24, Pointer: pointers[PointerTerminal], PointerModifier: "shift",
+	f := file{Frontend: frontends[FrontendAuto], VSync: true, TextSize: 24, Pointer: pointers[PointerTerminal], PointerModifier: "shift",
 		ZoomModifier: "ctrl", KeyForm: keyForms[KeysFull], History: 10000, ProgramCopy: true, Prefix: "ctrl_b"}
 	for i, keys := range f.keys() {
 		*keys = make(spelled)
@@ -474,6 +476,7 @@ func (cfg *Config) Keep(was *Config) (own, servers []string) {
 		of   *[]string
 	}{
 		{"frontend", cfg.Frontend == was.Frontend, &own}, {"maximized", cfg.Maximized == was.Maximized, &own},
+		{"vsync", cfg.VSync == was.VSync, &own},
 		{"fallback_fonts", slices.Equal(cfg.FallbackFonts, was.FallbackFonts), &own},
 		{"shell", cfg.Shell == was.Shell, &servers}, {"history", cfg.History == was.History, &servers},
 	} {
@@ -481,7 +484,7 @@ func (cfg *Config) Keep(was *Config) (own, servers []string) {
 			*s.of = append(*s.of, s.name)
 		}
 	}
-	cfg.Frontend, cfg.Maximized, cfg.FallbackFonts, cfg.Shell, cfg.History = was.Frontend, was.Maximized, was.FallbackFonts, was.Shell, was.History
+	cfg.Frontend, cfg.Maximized, cfg.VSync, cfg.FallbackFonts, cfg.Shell, cfg.History = was.Frontend, was.Maximized, was.VSync, was.FallbackFonts, was.Shell, was.History
 	return own, servers
 }
 
@@ -688,7 +691,7 @@ func (f file) config() (Config, []fault) {
 			refuse(key, "%d is not from %d to %d", v, least, most)
 		}
 	}
-	cfg := Config{Shell: f.Shell, History: f.History, ProgramCopy: f.ProgramCopy, Maximized: f.Maximized, TextSize: f.TextSize, FallbackFonts: f.FallbackFonts, NestedChords: f.NestedChords,
+	cfg := Config{Shell: f.Shell, History: f.History, ProgramCopy: f.ProgramCopy, Maximized: f.Maximized, VSync: f.VSync, TextSize: f.TextSize, FallbackFonts: f.FallbackFonts, NestedChords: f.NestedChords,
 		Frontend: Frontend(pick("frontend", f.Frontend, frontends[:])), Pointer: Pointer(pick("pointer", f.Pointer, pointers[:])),
 		KeyForm: KeyForm(pick("key_form", f.KeyForm, keyForms[:])), Strip: f.Strip.read(refuse, pick, within)}
 	within("history", f.History, 0, MaxHistory)

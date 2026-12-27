@@ -45,6 +45,7 @@ func anySettings(r *rand.Rand) string {
 
 	set("frontend", `"auto"`, `"nested"`)
 	set("maximized", "true", "false")
+	set("vsync", "true", "false")
 	set("text_size", "12", "20", "24", "36", "48")
 	set("fallback_fonts", `[]`, `["/a.ttf"]`, `["/a.ttf", "/b.ttc#2"]`)
 	set("pointer", `"terminal"`, `"alterm"`)
@@ -387,7 +388,7 @@ func TestTheStripSaysWhatWaitsAndWhatIsRefused(t *testing.T) {
 	for _, of := range []struct{ text, says string }{
 		{"text_size = 20\nzoom_modifier = \"\"\n", "settings read"},
 		{"text_size = 20\nfallback_fonts = [\"/a.ttf\"]\nhistory = 5\n", "settings read; at alterm's next start: fallback_fonts; at the server's: history"},
-		{"text_size = 20\nfrontend = \"window\"\nmaximized = true\n", "settings read; at alterm's next start: frontend, maximized"},
+		{"text_size = 20\nfrontend = \"window\"\nmaximized = true\nvsync = false\n", "settings read; at alterm's next start: frontend, maximized, vsync"},
 		{"text_size = 20\nhistory = 5\nshell = \"/bin/sh\"\n", "settings read; at the server's next start: shell, history"},
 		{"text_size = 20\n\n[chords]\nnew = \"ctrl_tab\"\nnwe = \"x\"\n", "settings refused, line 5: unknown key \"chords.nwe\""},
 		{"text_size = 20\n\n[chords]\nlist = \"ctrl_tab\"\ncopy = \"x\"\n", "settings refused, line 4: chords.list: ctrl_tab is next's key"},

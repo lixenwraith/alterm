@@ -39,7 +39,7 @@ func TestAKeyNotSetKeepsItsDefault(t *testing.T) {
 	}
 	root := filepath.VolumeName(t.TempDir()) + "/" // which a whole path starts with on Windows
 	empty := settings(t, "")
-	some := settings(t, "history = 5\nprogram_copy = false\nmaximized = true\ntext_size = 20\nzoom_modifier = \"\"\nkey_form = \"legacy\"\nnested_chords = true\n"+
+	some := settings(t, "history = 5\nprogram_copy = false\nmaximized = true\nvsync = false\ntext_size = 20\nzoom_modifier = \"\"\nkey_form = \"legacy\"\nnested_chords = true\n"+
 		"fallback_fonts = [\""+root+"a.otf\", \""+root+"b.ttc#2\"]\n\n"+
 		"[bindings]\nnext = \"alt_n\"\nprev = [\"alt_p\", \"b\"]\n\n[chords]\ncopy = \"\"\npaste = []\n\n[select]\nleave = [\"q\", \"i\"]\n\n"+
 		"[links]\nschemes = [\"gemini\"]\n\n[colors]\nforeground = \"#a9B1d6\"\n"+sixteen("#0a0B0c")+
@@ -54,7 +54,7 @@ func TestAKeyNotSetKeepsItsDefault(t *testing.T) {
 			cfg.Bindings[CommandPrev] = []Chord{{char, 'p', alt}, {char, 'b', 0}}
 			cfg.Select[CommandLeave] = []Chord{{char, 'q', 0}, {char, 'i', 0}}
 			cfg.ProgramCopy, cfg.Chords[CommandCopy], cfg.Chords[CommandPaste], cfg.Links.Schemes = false, nil, nil, []string{"gemini"}
-			cfg.Maximized, cfg.TextSize, cfg.ZoomModifier, cfg.KeyForm, cfg.NestedChords = true, 20, 0, KeysLegacy, true
+			cfg.Maximized, cfg.VSync, cfg.TextSize, cfg.ZoomModifier, cfg.KeyForm, cfg.NestedChords = true, false, 20, 0, KeysLegacy, true
 			cfg.Strip.Row, cfg.Strip.Top, cfg.Strip.Style = RowTabs, true, Style{Bg: color.RGB{R: 0x26, G: 0x26, B: 0x26}, Attrs: terminal.AttrFgDefault}
 			cfg.Strip.Left = []Piece{{Text: Text{{Name: NameHost}, {Before: ": "}}, Style: Plain}, {Text: Text{{Before: " PREFIX "}}, Style: Plain, Waits: true}}
 			cfg.Strip.Tab.Style.Attrs |= terminal.AttrBold // its text as it was
