@@ -396,6 +396,13 @@ Package `core/coretest` is the contract as tests:
 - A new case goes in a file of `core/coretest`, at the lowest tier a terminal
   needs it for.
 
+What `vt` packs is held to a core of its tests that keeps every row as cells, a screen's
+and history's, and resizes them cell by cell by this file's rules (`cellCore`):
+`TestPackedRowsReadAsRowsOfCells` feeds both six thousand random programs, of lines and of
+all that edits a screen, with resizes, rows read and cores saved and made anew between, and
+history's blocks at their size and at 200 bytes, and compares every row, its wraps, extras
+and links, the state, the damage and the answers.
+
 ## The core in Go
 
 `core/vt` passes tier 2, and 522 of esctest's 640 tests where the core before

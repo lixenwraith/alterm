@@ -74,6 +74,9 @@ func (v *VT) pool(m int) {
 func (v *VT) keep(r int32) {
 	v.lines++
 	if v.limit == 0 {
+		if v.past != nil {
+			v.past.keep(r)
+		}
 		return
 	}
 	if v.hist.n == v.limit {
@@ -153,6 +156,8 @@ func (v *VT) unwrap(y int) {
 		v.slots[v.scr[y-1]].wraps = false
 	} else if n := v.hist.n; n > 0 && v.alt == 0 {
 		v.hist.row(n - 1)[0] &^= markWraps
+	} else if v.past != nil && v.alt == 0 {
+		v.past.unwrap()
 	}
 }
 
@@ -708,4 +713,7 @@ func (v *VT) part() {
 // their numbers
 func (v *VT) eraseHistory() {
 	v.hist.clear()
+	if v.past != nil {
+		v.past.clear()
+	}
 }

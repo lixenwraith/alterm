@@ -33,6 +33,7 @@ type VT struct {
 	hist     history
 	limit    int    // the lines it holds at most
 	packed   []byte // a row on its way there
+	past     past   // nil but in a core of the tests, whose limit is 0
 
 	// What a taller main screen takes back from history, by line number: nothing from
 	// before cleared, its top row as it was last erased whole; and nothing from before
@@ -93,6 +94,14 @@ type VT struct {
 
 	parser
 	loading *loading // while Load is given its parts
+}
+
+// past keeps every line that leaves the main screen as cells, in the place of history: the
+// tests' own, for what is packed to be held to
+type past interface {
+	keep(r int32) // row r of the pool leaves, as the newest line,
+	unwrap()      // that goes on in the screen no longer,
+	clear()       // and none is held any more
 }
 
 // cursor is where the next rune goes and how it is drawn: all DECSC keeps

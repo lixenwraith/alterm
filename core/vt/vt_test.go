@@ -27,7 +27,7 @@ func FuzzAnyBytesLeaveASoundScreen(f *testing.F) { coretest.FuzzCheck(f, coretes
 func TestEveryFieldOfACoreIsSaved(t *testing.T) {
 	anew := map[string]string{"cells": "the pool, whose rows Check compares", "slots": "", "stride": "", "textRoom": "", "free": "",
 		"screens": "", "scr": "", "hist": "", "extras": "", "spares": "", "spare": "of the screen's size", "packed": "a row's storage",
-		"blanks": "", "joined": "a rune's storage", "buf": "", "parser": "what the half of a sequence fed last leaves", "loading": "nil but in a load"}
+		"blanks": "", "joined": "a rune's storage", "buf": "", "past": "nil but in the tests' core of cells", "parser": "what the half of a sequence fed last leaves", "loading": "nil but in a load"}
 	set := map[string]bool{}
 	for _, in := range []string{
 		"\x1b[?1049h\x1b[4h\x1b[20h\x1b[?7l\x1b[?45;1045;69;1004h\x1b[?1004;45s\x1bV\x1b[2*x\x1b[3;9s\x1b[2;3r\x1b[?6h\x1b[3 q\x1b[>5u\a",
