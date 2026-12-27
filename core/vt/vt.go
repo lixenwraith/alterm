@@ -545,7 +545,7 @@ func (v *VT) relayout(stride int) {
 }
 
 func (v *VT) setStride(stride int) {
-	v.stride, v.textRoom = stride, min(int(unsafe.Sizeof(core.Cell{}))*stride, textMost)
+	v.stride, v.textRoom = stride, min(cellSize*stride, textMost)
 }
 
 // setTabs puts a stop at every eighth column, and none elsewhere

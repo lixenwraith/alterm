@@ -160,10 +160,9 @@ func add[T byte | rune](v *VT, r int32, s *slot, x int, p []T) bool {
 	if s.size == 1 {
 		at += copy(b[at:], unsafe.Slice((*byte)(unsafe.Pointer(&p[0])), len(p)))
 	} else {
-		q := unsafe.Pointer(&b[at : at+4*len(p)][0])
-		for _, c := range p {
-			*(*uint32)(q) = uint32(c)
-			q = unsafe.Add(q, 4)
+		out := unsafe.Slice((*uint32)(unsafe.Pointer(&b[at])), len(p))
+		for i, c := range p {
+			out[i] = uint32(c)
 		}
 		at += 4 * len(p)
 	}

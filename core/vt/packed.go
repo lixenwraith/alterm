@@ -41,8 +41,10 @@ type laid struct {
 	st [2]uint32 // the colors and the attributes, eight bytes aligned to four
 }
 
-// A cell is twelve bytes with no padding, as the boundary has it, for lies
-var _ [12]byte = [unsafe.Sizeof(core.Cell{})]byte{}
+// cellSize is a cell's bytes, with no padding, as the boundary has it, for lies
+const cellSize = 12
+
+var _ [cellSize]byte = [unsafe.Sizeof(core.Cell{})]byte{}
 
 func lies(cells []core.Cell) []laid {
 	return unsafe.Slice((*laid)(unsafe.Pointer(unsafe.SliceData(cells))), len(cells))
@@ -106,12 +108,12 @@ func packCells(b []byte, row []core.Cell) ([]byte, int) {
 }
 
 // packBytes puts the runes of cells in b, a byte each, up to the first that fits none or is of
-// another style than st, and returns how many it put: eight at a time, by a pointer to either,
-// which a slice moved along costs twice the instructions of
+// another style than st, and returns how many it put: eight at a time, by their place from a
+// pointer to either, which a slice moved along costs twice the instructions of
 func packBytes(b []byte, cells []laid, st uint64) int {
-	i, p, q := 0, unsafe.Pointer(unsafe.SliceData(cells)), unsafe.Pointer(unsafe.SliceData(b[:len(cells)]))
-	for ; i+8 <= len(cells); i += 8 {
-		c, d := (*[8]laid)(p), (*[8]byte)(q)
+	i, at, p, q := 0, 0, unsafe.Pointer(unsafe.SliceData(cells)), unsafe.Pointer(unsafe.SliceData(b[:len(cells)]))
+	for ; i+8 <= len(cells); i, at = i+8, at+8*cellSize {
+		c, d := (*[8]laid)(unsafe.Add(p, at)), (*[8]byte)(unsafe.Add(q, i))
 		if c[0].style() != st || c[1].style() != st || c[2].style() != st || c[3].style() != st ||
 			c[4].style() != st || c[5].style() != st || c[6].style() != st || c[7].style() != st ||
 			c[0].r|c[1].r|c[2].r|c[3].r|c[4].r|c[5].r|c[6].r|c[7].r > 0xff {
@@ -119,7 +121,6 @@ func packBytes(b []byte, cells []laid, st uint64) int {
 		}
 		d[0], d[1], d[2], d[3] = byte(c[0].r), byte(c[1].r), byte(c[2].r), byte(c[3].r)
 		d[4], d[5], d[6], d[7] = byte(c[4].r), byte(c[5].r), byte(c[6].r), byte(c[7].r)
-		p, q = unsafe.Add(p, unsafe.Sizeof(*c)), unsafe.Add(q, len(d))
 	}
 	for ; i < len(cells) && cells[i].style() == st && cells[i].r <= 0xff; i++ {
 		b[i] = byte(cells[i].r)
@@ -212,18 +213,18 @@ func unpackBytes(out []laid, p []byte, st uint64) {
 	}
 }
 
-// unpackRunes is unpackBytes of runes in four bytes, by a pointer to either as packBytes, second
-// making a pair of its cell and the one before it: a run has none where no rune has the highest bit
+// unpackRunes is unpackBytes of runes in four bytes, by pointers as packBytes, second making a
+// pair of its cell and the one before it: a run has none where no rune has the highest bit
 func unpackRunes(out []laid, p []byte, st uint64) {
-	i, all, c, q := 0, uint32(0), unsafe.Pointer(unsafe.SliceData(out)), unsafe.Pointer(unsafe.SliceData(p[:4*len(out)]))
-	for ; i+4 <= len(out); i += 4 {
-		o, r := (*[4]laid)(c), (*[4]uint32)(q)
+	i, at, c, q := 0, 0, unsafe.Pointer(unsafe.SliceData(out)), unsafe.Pointer(unsafe.SliceData(p[:4*len(out)]))
+	all := uint32(0)
+	for ; i+4 <= len(out); i, at = i+4, at+4*cellSize {
+		o, r := (*[4]laid)(unsafe.Add(c, at)), (*[4]uint32)(unsafe.Add(q, 4*i))
 		o[0].set(r[0], st)
 		o[1].set(r[1], st)
 		o[2].set(r[2], st)
 		o[3].set(r[3], st)
 		all |= r[0] | r[1] | r[2] | r[3]
-		c, q = unsafe.Add(c, unsafe.Sizeof(*o)), unsafe.Add(q, unsafe.Sizeof(*r))
 	}
 	for ; i < len(out); i++ {
 		r := binary.LittleEndian.Uint32(p[4*i:])
