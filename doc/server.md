@@ -309,6 +309,20 @@ idle, wakeups/s                              0         0         0
   a second for 31, and takes 1.35 ms of CPU a second for 1.0: that is the one look a second, a
   timer that wakes Go's runtime, and not what the kernel is asked.
 
+With a row kept as text and history packed ([core.md](core.md#the-core-in-go)), against the
+build before (v0.28.0) and a copy of it, at 2.3 GHz, in turn: `BenchmarkUpdate` in fourteen rounds
+on one core and `BenchmarkThroughput` in twelve on three; medians, and `bench`'s rows in
+[bench.md](bench.md):
+
+```
+                                        before      copy      this
+an update of one row, ns                   174       173       175
+             every row, ns               5,546     5,552     5,592
+             a line scrolled, ns           173       173       174
+throughput, no client, MB/s               79.1      85.3     115.8
+            one acknowledging each        72.1      73.4      93.8
+```
+
 What the kernel is asked at a look, `BenchmarkForeground` in `pty`, on a machine of 1,000 processes
 beside the session's own; FreeBSD is 15.1 in qemu, which emulates its processors:
 
@@ -323,41 +337,33 @@ the same where the 1,000 processes are the session's own       11,000           
   once for a pipeline, as the program it finds is told of until that ends; one of more than a
   millisecond so costs at most 11 ms in five seconds, on a goroutine that holds nothing.
 
-A search of a million lines of 80 columns, `BenchmarkSearch`: its steps alone, on one
-core of a Xeon at 2.3 GHz, go1.27.5 with `GOEXPERIMENT=simd`, medians of six runs; and how
-long a step holds the session, the median, what 999 in 1,000 are within, and the longest:
+A search of a million lines of 80 columns, `BenchmarkSearch`: its steps alone, on one core, and
+how long a step holds the session, the median. The lines are words of 1 to 9 letters, and then
+words that begin with a marked letter each, the text sought with one too. The build before
+(v0.28.0), a copy of it and this one, medians of five rounds in turn on a quiet machine:
 
 ```
-                            ms   Mrows/s   allocs        held, us
-back to the oldest line    194      5.2        29    23    116   1,231
-back to none               205      4.9        20    25    122   1,168
-forth to the newest line   181      5.5        24    23    118   1,311
+                                             ms                  held, us
+                                   before  copy  this      before  copy  this
+back to the oldest line               179   181   135        20.0  20.7  10.8
+back to none                          178   194   135        19.5  21.2  10.9
+forth to the newest line              163   169   122        19.2  20.1  10.2
+back to the oldest line, marked       343   369   326        19.8  22.6  18.7
+back to none, marked                  355   367   340        20.0  24.2  19.6
+forth to the newest line, marked      375   405   349        23.7  27.6  22.6
 ```
 
-- A row costs 200 ns and allocates nothing: the allocations are the text's tables and one
-  step's cells, which the next takes over. The longest hold is the VM's, which takes the
-  core away for a millisecond.
+- A step unpacks the rows it reads, so a pass takes a third more instructions than over rows kept
+  as cells, and a quarter more where they are marked. It takes less time over a long history, a
+  tenth of whose bytes it reads. Over one of 10,000 lines it takes what it did, 1.4 ms and 3.1
+  marked, and a step holds the session 9 us, and 12 marked, for 9. Where another's thread keeps
+  the core busy too, which a copy of cells minds little, that is as much as 13, and 21.
+- A row allocates nothing: the allocations are the text's tables and one step's cells, which the
+  next takes over.
 - While one ran back over a million lines a program wrote a line each time its last was on
   a client's screen: 57,000 to 74,000 of them, each there within 1.2 to 2.8 ms, and the
   search took 1.6 s. With no rest between the steps they were 186 to 276, within 3.6.
 - What a program and a key lose to searches without end is in [bench.md](bench.md).
-
-With a cluster's runes matched, against the build before and a copy of it, six rounds in
-turn; and lines whose every word begins with a marked letter, each text with one marked too,
-which the build before finds nowhere but where there is none to find. Medians, ms:
-
-```
-                                    before   copy   this
-back to the oldest line                203    203    201
-back to none                           204    207    203
-forth to the newest line               189    203    181
-back to the oldest line, marked          -      -    399
-back to none, marked                   357    363    370
-forth to the newest line, marked         -      -    390
-```
-
-- benchstat finds no change in a row both have (p ≥ 0.18). A plain row takes 1,706
-  instructions back for 1,694, and allocates and holds the session as before.
 - The dearest text there is, a kilobyte of marked letters over rows of the same one, costs
   34 ns a cell.
 
@@ -369,31 +375,30 @@ cleared, and at 9 as soon after it ends beside another. Left to Go it was at 169
 
 The server replaced by itself, whole, `bench -measure replace` ([bench.md](bench.md)): the
 longest one of its programs waited for its terminal's answer, from the ask to the server's,
-and the memory. Medians of twelve runs on Linux, and of three on FreeBSD 15.1 in qemu, which
-emulates its processors:
+and the memory. The build before (v0.28.0) and this one, medians of six rounds in turn with a
+copy of the one before, which is within 4 % of it:
 
 ```
-                                     ms                    MiB
-                             a program  asked to   the server  both at    what
-                             waits      answered   before it   the peak   crosses
-Linux
-  10 of 10,000 lines at 240      162        165          523        861      18.5
-  1 of 1,000,000 at 80         1,584      1,589        1,916      3,048      84.8
-FreeBSD, emulated
-  10 of 10,000 lines at 240    3,619      3,868          488        829      18.5
-  1 of 1,000,000 at 80        41,431     41,492        1,924      3,049      84.8
+                                 ms                     MiB
+                         a program  asked to   the server  both at    what
+                         waits      answered   before it   the peak   crosses
+10 of 10,000 lines at 240
+  before                     218        220          530        872      18.5
+  this                        32         34           29         75      18.5
+1 of 1,000,000 at 80
+  before                   2,006      2,010        1,916      3,048      84.8
+  this                       215        217           94        273      84.8
 ```
 
-- Of Linux's 162 ms a quarter is the saving, a third the stand-in's making of the cores, a
-  tenth the exec and the new binary's start, and the rest that one's making of them. The
-  sessions are saved, and made, side by side, and each one's own rows one after another.
-- To make a core is to fill fresh memory, which costs Linux here 0.25 s a GiB and the
-  emulated guest 7.4, where a loop of sums takes the guest 1.6 times as long.
-- A core's pool of rows is made by `make`, whose memory comes zero. `slices.Grow`, which
-  clears it once more, had the two wait 315 and 2,770 ms.
-- A server that is not replaced pays nothing. `BenchmarkFeed` and `BenchmarkUpdate` take the
-  instructions they took before within 0.3 % (callgrind); `BenchmarkThroughput` and bench's
-  workloads, keys and idle runs show no change from the build before it (p ≥ 0.08).
+- To make the core of a million such lines, each found sound and copied, takes 67 ms by itself,
+  and it is done twice, by the stand-in and by the new server; the rest is the bytes written and
+  read and the binary's start. The sessions are saved, and made, side by side, and each one's own
+  rows one after another.
+- The build before had to fill 12 bytes a column with a core made anew. On FreeBSD 15.1 in qemu,
+  which emulates its processors, that took it 3,619 and 41,431 ms; this one is not measured there.
+- A server that is not replaced pays nothing: as the hand-over came, `BenchmarkFeed` and
+  `BenchmarkUpdate` took the instructions they had within 0.3 % (callgrind), and
+  `BenchmarkThroughput` and bench's workloads, keys and idle runs showed no change (p ≥ 0.08).
 
 A session's start, from an `Attach` to the update that first shows `/bin/sh`'s
 prompt, the median of four rounds of 60 with the two builds in turn: on FreeBSD

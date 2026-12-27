@@ -362,10 +362,10 @@ Package `core/coretest` is the contract as tests:
 - `coretest.Check(t, tier, new, in, cut)`, from a core's fuzz target, holds any
   bytes to: the same end, extras and selections among it, however they are cut;
   rows not marked unchanged; nothing reported twice; a cursor on the screen;
-  bounded answers and history; no pair split and no erased cell holding an
-  extra; the same again, through every size and on both screens, by a core made at the cut
-  of the one saved there, and made anew at each size; any size taken after, every row
-  marked. At tier 2 a resize, of a side or of both, and its undoing double no line of the
+  bounded answers and history; every pair whole, its spacer in its style and with its extra; no
+  erased cell holding an extra; the same again, through every size and on both screens, by a core
+  made at the cut of the one saved there, and made anew at each size; any size taken after, every
+  row marked. At tier 2 a resize, of a side or of both, and its undoing double no line of the
   main screen and history and lose none but a full history's oldest and those that follow
   the cursor's row off the screen; bring in no blank row that a line of history could fill, but
   on a screen the bytes may have erased whole; keep the cursor on what it stood
@@ -418,14 +418,14 @@ side margins, rectangles and protection passed 260, both under one harness;
 - Every row of either screen is a row of one pool, a screen the list of its rows'
   numbers: a scroll moves numbers. The pool holds those rows alone, and one that a
   reflow writes, as wide as the widest screen yet, 12 bytes a cell.
-- A row begins as text: the packed row that history would keep of it, in the place
-  of its cells, which each write adds to while it goes on where the last ended, a
-  mark that joins the last cell among them, and erases of what is past it leave.
-  It is made cells by the first write elsewhere, or as it is read a second time:
-  most rows of a program's output are read once, by the update that has them, or
-  never. So a line of text is written as bytes, once, and copied as it scrolls
-  off; a row of cells is packed then, up to the last that holds anything. Links
-  and an underline's color lie in the plane meanwhile, for either.
+- A row begins as text: the packed row that history would keep of it, laid where
+  its cells would be. It stays so while each write goes on where the last ended, a
+  mark that joins the last cell too, and while an erase is of what is past it. The
+  first write elsewhere makes it cells, and so does a second read: most rows of a
+  program's output are read once, by the update that has them, or never. A line of
+  text is so written once, as bytes, and copied as it scrolls off; a row of cells
+  is packed then, up to the last that holds anything. Links and the colors of
+  underlines lie in the plane meanwhile, for either.
 - A line that scrolls off leaves the pool: history keeps it packed, as [a saved
   core](#a-saved-core) has a row, so it takes what it holds. The lines lie one
   behind another in blocks of 64 KiB, the first of a history of 4, and from a
@@ -455,48 +455,120 @@ side margins, rectangles and protection passed 260, both under one harness;
   links has held one, `Feed`, `Rows`, `Wraps`, `Extras`, `Planes` and `Damage`
   allocate nothing (`TestAWarmCoreAllocatesNothing`).
 
-`BenchmarkFeed` feeds each workload 64 KiB at a time to a screen of 120 by 40
-with 10,000 lines of history, taking the damage after each: lines of words,
-plain, styled as ls and compilers color them, and past ASCII; and what terminal
-v0.27.0 writes for a full-screen effect and for a pager scrolling three rows a
-frame. One cloud VM of four cores, the test binary of the core before side
-margins, a copy of it as a control and this core's, in turn twelve rounds,
-pinned to one core: benchstat's medians, MiB a second, and the millions of
-instructions a pass takes under callgrind.
+### What a line of history takes
+
+Its packed row and the two bytes that say where it starts, however wide the screen
+(`TestALineOfHistoryTakesWhatItHolds`), where rows of cells took 12 bytes a column:
 
 ```
-                 MiB a second                      instructions
-                 before   control   this core      before   this core
-plain             271.4     273.7       258.4       131.0       131.0
-styled            102.6     100.8        99.2       259.6       260.0
-utf8               55.8      54.0        52.7       570.4       574.7
-frames, plasma    253.3     250.0       257.3       193.8       193.9
-frames, scroll    240.2     249.4       226.8        45.9        45.9
+                                                        bytes
+a blank line                                                5
+n cells of one style, each rune of a byte              16 + n
+each further run, of another style                         11
+a run with a rune past a byte in it          4 a cell, not 1
+a wide rune, both its columns                               8
+where any cell has a link or an underline's color:
+  each run of cells alike in that, of none too             10
 ```
 
-Time cannot tell the builds apart: every row reads p ≥ 0.07, a row's rounds
-spread 5 to 45 % about its median, and in another fourteen rounds the control
-read 29 % from the binary it copies. Instructions can: none moves by more than
-the 0.8 % of utf8, whose short runs each test DECLRMM's bit. With both margins
-compared where that bit alone is read now, plain took 2.3 % more.
+- A cell left blank between runes takes a byte as a space does. Those behind the last rune take
+  none, but where they were erased in a color.
+- A cell with a mark holds a cluster's number, past a byte, and the cells behind it in its run
+  take four bytes with it till sixteen follow that fit one: those begin a run of their own.
+- A line whose every cell has a style of its own takes 12 bytes a cell, as it did, and 15 where
+  the runes are past a byte: a picture drawn in half blocks. No other kind takes more than its
+  cells did, and the blocks waste less than one line in each.
 
-Clusters against the build before them, on the same terminal: instructions a
-pass of each of `BenchmarkFeed`'s workloads under callgrind, five passes less
-one, and a copy of the build before as the control:
+### What a session holds
+
+The server's resident size, MiB, with one session of 50 rows that `cat`s 300,000 lines and keeps
+200,000, or 1,100,000 and keeps 1,000,000: of six characters, of 150, and `ls --color`'s in
+columns. The build before (v0.28.0), this one and tmux 3.4's server, as the program falls quiet;
+a minute on each is as it was, within 2:
 
 ```
-                      before      control        after
-plain            131,243,175  130,766,023  130,809,983
-styled           259,900,371  259,897,445  259,878,632
-utf8             574,718,443  574,715,605  575,298,704
-frames-plasma    193,735,508  193,710,966  193,887,348
-frames-scroll     45,976,857   45,934,259   45,851,084
+                          161 columns                240 columns
+                      before    this    tmux      before    this    tmux
+200,000 lines
+  of six characters      757      13      81       1,124      13     103
+  of 150                 757      41     839       1,124      41     983
+  of ls --color          757      49     726       1,124      70   1,078
+1,000,000 lines
+  of six characters    4,877      30     393       7,265      30     500
+  of 150               4,877     169   4,177       7,265     169   4,916
+  of ls --color        4,877     210   3,611       7,265     313   5,371
 ```
 
-- A run of runes past ASCII tests once whether its core has made a cluster: 0.1
-  % of utf8 and of plasma's frames, and nothing a rune. A rune of no column is
-  joined apart from that path, and a core that has named its clusters allocates
-  for none again.
+- The server has 7 MiB before its first session. A history makes no garbage as it fills, so what
+  else there is stays at a few MiB.
+- With 100,000 lines kept, at 161 columns, one session of each kind has the server at 11, 25 and
+  29 MiB, where 10,000 had the build before at 52. Ten filled by `ls` have it at 213 and at 281.
+
+### What reads it back
+
+A million lines at 240 columns, of words, of words some of them styled, and of 150 letters, on
+one core: the build before (v0.28.0) and this one, medians of three rounds in turn.
+
+```
+                                     words          styled      150 letters
+                               before   this   before   this   before   this
+a row fetched, ns                 258     76      256    167      258     86
+a new width, ms   240 to 120    1,186     44    1,192     67    1,102    385
+                  120 to 240      874     45      900     68      499    264
+ED 3, ms                          3.0   0.01      3.3   0.01      2.4   0.01
+```
+
+And 10,000 lines at 240 columns, `BenchmarkReflow` and `BenchmarkSave`, a copy of the build before
+as the control; medians of eight rounds in turn, and callgrind's count:
+
+```
+                                   ms                 millions of instructions
+                          before   copy   this           before   copy   this
+a new width                 4.29   4.30   0.44             61.3   61.3    7.5
+saved       plain           2.70   2.66   0.15             46.1   44.9    2.3
+            styled          3.51   3.44   0.16             52.0   52.0    2.4
+            utf8            3.22   3.15   0.19             49.9   50.5    2.5
+made anew   plain           8.49   8.16   0.35             35.8   35.8    5.0
+            styled          9.40  10.14   0.70             41.4   41.7    8.6
+            utf8            8.84   9.26   1.27             44.3   44.2   15.0
+```
+
+- A row is found by its block, most often the one looked in last, and unpacked: what a view
+  scrolled back fetches, and a selection's text. A search reads every row so
+  ([server.md](server.md#measured)).
+- The lines a new width leaves whole are copied, and the others cut as cells: hence the 150
+  letters, in two rows at 120 columns.
+- A row that a shorter screen sends to history is packed, 0.2 to 0.4 us, where its number was
+  moved. A taller screen takes one back in the microsecond it took.
+
+### What `Feed` takes
+
+`BenchmarkFeed` feeds each workload 64 KiB at a time to a screen of 120 by 40 with 10,000 lines
+of history, taking the damage after each: lines of words, plain, styled as ls and compilers
+color them, and past ASCII; and what terminal v0.27.0 writes for a full-screen effect and for a
+pager scrolling three rows a frame. The build before, a copy of it as a control and this one:
+millions of instructions a pass under callgrind, five passes less one, and MB a second, medians
+of ten rounds in turn on one core of a cloud VM.
+
+```
+                      instructions                     MB a second
+                  before    copy    this           before    copy    this
+plain              130.8   130.9    96.9              498     505     718
+styled             260.1   260.0   243.7              220     219     236
+utf8               580.9   580.9   531.0              107     108     127
+frames, plasma     194.5   194.5   189.1              500     500     505
+frames, scroll      45.9    45.9    42.6              458     467     475
+```
+
+- What those have not, by instructions, a pass of 1 MiB: a line written over after a carriage
+  return takes 19 % fewer, one with a tab 27, one with a mark 10. A line with a link or emoji takes
+  1 % more, Devanagari 4 and a mark in every word 8: a cluster's cell has its text written as
+  numbers, and each mark puts its last one right.
+- Where the rows changed are read as each kilobyte of a stream comes, it takes 7 % more: a row half
+  written is read as text, then made cells and written on so. Read each 64 KiB, the most that a
+  session feeds at a time, it takes 25 % less.
+- An update of one row takes 3,403 instructions for 3,497, one of all 66 takes 57,381 for 56,618:
+  some ten a row to ask whether it is text (`BenchmarkUpdate`).
 
 ## A core in another language
 
