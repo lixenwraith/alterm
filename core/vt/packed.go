@@ -194,36 +194,33 @@ func unpack(dst []core.Cell, p []byte) []byte {
 	return p
 }
 
-// unpackBytes writes a cell of style st for each byte of p, its rune, to out, which is as long
+// unpackBytes writes a cell of style st for each byte of p, its rune, to out, which is as long. Two
+// cells at a time are three words, the first's rune and half its style, the rest of that and the
+// second's rune, and the second's style: a row waits on its stores, which are four cell by cell.
 func unpackBytes(out []laid, p []byte, st uint64) {
-	for len(p) >= 8 && len(out) >= 8 {
-		o, q := (*[8]laid)(out), (*[8]byte)(p)
-		o[0].set(uint32(q[0]), st)
-		o[1].set(uint32(q[1]), st)
-		o[2].set(uint32(q[2]), st)
-		o[3].set(uint32(q[3]), st)
-		o[4].set(uint32(q[4]), st)
-		o[5].set(uint32(q[5]), st)
-		o[6].set(uint32(q[6]), st)
-		o[7].set(uint32(q[7]), st)
-		out, p = out[8:], p[8:]
+	i, at, c, q := 0, 0, unsafe.Pointer(unsafe.SliceData(out)), unsafe.Pointer(unsafe.SliceData(p[:len(out)]))
+	lo, hi := st<<32, st>>32
+	for ; i+8 <= len(out); i, at = i+8, at+8*cellSize {
+		o, r := (*[12]uint64)(unsafe.Add(c, at)), (*[8]byte)(unsafe.Add(q, i))
+		o[0], o[1], o[2] = lo|uint64(r[0]), hi|uint64(r[1])<<32, st
+		o[3], o[4], o[5] = lo|uint64(r[2]), hi|uint64(r[3])<<32, st
+		o[6], o[7], o[8] = lo|uint64(r[4]), hi|uint64(r[5])<<32, st
+		o[9], o[10], o[11] = lo|uint64(r[6]), hi|uint64(r[7])<<32, st
 	}
-	for i := range out {
+	for ; i < len(out); i++ {
 		out[i].set(uint32(p[i]), st)
 	}
 }
 
-// unpackRunes is unpackBytes of runes in four bytes, by pointers as packBytes, second making a
-// pair of its cell and the one before it: a run has none where no rune has the highest bit
+// unpackRunes is unpackBytes of runes in four bytes, second making a pair of its cell and the one
+// before it: a run has none where no rune has the highest bit
 func unpackRunes(out []laid, p []byte, st uint64) {
 	i, at, c, q := 0, 0, unsafe.Pointer(unsafe.SliceData(out)), unsafe.Pointer(unsafe.SliceData(p[:4*len(out)]))
-	all := uint32(0)
+	lo, hi, all := st<<32, st>>32, uint32(0)
 	for ; i+4 <= len(out); i, at = i+4, at+4*cellSize {
-		o, r := (*[4]laid)(unsafe.Add(c, at)), (*[4]uint32)(unsafe.Add(q, 4*i))
-		o[0].set(r[0], st)
-		o[1].set(r[1], st)
-		o[2].set(r[2], st)
-		o[3].set(r[3], st)
+		o, r := (*[6]uint64)(unsafe.Add(c, at)), (*[4]uint32)(unsafe.Add(q, 4*i))
+		o[0], o[1], o[2] = lo|uint64(r[0]), hi|uint64(r[1])<<32, st
+		o[3], o[4], o[5] = lo|uint64(r[2]), hi|uint64(r[3])<<32, st
 		all |= r[0] | r[1] | r[2] | r[3]
 	}
 	for ; i < len(out); i++ {
