@@ -33,11 +33,16 @@ var (
 	windowByDefault bool
 )
 
-// asked is the front end a flag asks for, ahead of the settings', FrontendAuto for none
-var asked config.Frontend
+// asked is the front end a flag asks for, ahead of the settings', FrontendAuto for none, and dry
+// whether settings writes nothing
+var (
+	asked config.Frontend
+	dry   bool
+)
 
 // verb is a command of alterm's, after its flags: the arguments it takes as
-// usage shows them, what it does, how it reads them and what it runs
+// usage shows them, what it does, how it reads them and what it runs, nil for settings, which
+// is run with none read
 type verb struct {
 	name, args, does string
 	parse            func(ask *client.Ask, args []string) error
@@ -64,6 +69,12 @@ var verbs = [...]verb{
 		}
 		return err
 	}},
+	{"settings", "[-n]", "make the settings file, or add to it the keys it lacks, and say what was done; with -n say it alone", func(_ *client.Ask, args []string) error {
+		if dry = len(args) > 0 && args[0] == "-n"; dry {
+			args = args[1:]
+		}
+		return none(nil, args)
+	}, nil},
 }
 
 func main() {
@@ -85,6 +96,12 @@ func main() {
 		os.Exit(2)
 	case *window && *nested:
 		fail(errors.New("-window and -nested are one or the other"))
+	}
+	if v.run == nil {
+		if err := settle(*file); err != nil {
+			fail(err)
+		}
+		return
 	}
 	cfg, err := config.Load(*file)
 	if err != nil {
@@ -170,6 +187,26 @@ func fresh(ask *client.Ask, args []string) error {
 	}
 	if ask.New = true; len(args) > 0 {
 		ask.Argv = args
+	}
+	return nil
+}
+
+// settle brings the settings file named, or with "" the user's own, up to this alterm's, and says
+// what that did, line by line
+func settle(file string) error {
+	file, made, did, err := config.Upgrade(file, dry)
+	switch {
+	case err != nil:
+		return err
+	case made:
+		fmt.Println(file + ": made, every key at its default")
+	case len(did) == 0:
+		fmt.Println(file + ": it has every key")
+	default:
+		fmt.Println(file + ":")
+		for _, c := range did {
+			fmt.Println("  " + c.String())
+		}
 	}
 	return nil
 }

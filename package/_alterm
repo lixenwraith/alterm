@@ -1,0 +1,38 @@
+#compdef alterm
+# zsh completion for alterm
+
+_alterm_groups() {
+	local -a groups
+	groups=(${(f)"$(alterm ls 2>/dev/null | grep -v '^ ')"})
+	compadd -a groups
+}
+
+local -a verbs
+verbs=(
+	'attach:show a group, by its name, or session id'
+	'new:show a new tab running a command, or the shell'
+	'ls:list the groups, their tabs and the sessions in those'
+	'kill:end every session of a group, by its name, or session id'
+	"replace:put this alterm in the running server's place, its sessions kept"
+	'settings:make the settings file, or add to it the keys it lacks'
+)
+
+local curcontext=$curcontext state line
+typeset -A opt_args
+_arguments -C \
+	'-config[read the settings from a file]:file:_files' \
+	'(-window)-nested[draw in the terminal alterm was started from]' \
+	'(-nested)-window[open a window]' \
+	'-server[be the server]' \
+	'1:command:->verb' \
+	'*::argument:->argument' && return
+
+case $state in
+verb) _describe command verbs ;;
+argument)
+	case $words[1] in
+	attach|kill) ((CURRENT != 2)) || _alterm_groups ;;
+	new) _arguments '-group[the group it is in]:group:_alterm_groups' '*::command:_normal' ;;
+	settings) _arguments '-n[say what would be done, and write nothing]' ;;
+	esac ;;
+esac

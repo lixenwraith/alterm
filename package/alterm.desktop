@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=alterm
+GenericName=Terminal
+Comment=A terminal emulator whose sessions outlive its window
+TryExec=@BINARY@
+Exec=@BINARY@ -window
+Icon=alterm
+Terminal=false
+Categories=System;TerminalEmulator;
+Keywords=shell;prompt;command;commandline;
+StartupWMClass=alterm

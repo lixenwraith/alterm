@@ -19,10 +19,31 @@ GUI_GCFLAGS != goos=$$($(GO) env GOOS 2>/dev/null || uname -s | tr '[:upper:]' '
 	[ "$$goos" != freebsd ] || echo '-gcflags=github.com/ebitengine/purego/internal/fakecgo=-std'
 FREEBSD_GCFLAGS := -gcflags=github.com/ebitengine/purego/internal/fakecgo=-std
 
+# As root, and into a package's DESTDIR, an install is the machine's; else it is the user's alone
+DESTDIR ?=
+FOR_USER != [ -z '$(DESTDIR)' ] && [ "$$(id -u)" != 0 ] && echo yes || echo no
+PREFIX_DEFAULT != [ '$(FOR_USER)' = yes ] && echo "$$HOME/.local" || echo /usr/local
+PREFIX ?= $(PREFIX_DEFAULT)
+# What an install puts under PREFIX: each file's mode, itself and where it goes
+INSTALLED := 0755:$(BIN_DIR)/$(BINARY):bin/$(BINARY) \
+	0644:package/alterm.desktop:share/applications/alterm.desktop \
+	0644:package/alterm.svg:share/icons/hicolor/scalable/apps/alterm.svg \
+	0644:package/alterm.bash:share/bash-completion/completions/alterm \
+	0644:package/_alterm:share/zsh/site-functions/_alterm \
+	0644:package/alterm.fish:share/fish/vendor_completions.d/alterm.fish \
+	0644:package/alterm.1:share/man/man1/alterm.1 \
+	0644:LICENSE:share/licenses/alterm/LICENSE \
+	0644:$(BIN_DIR)/LICENSE.font:share/licenses/alterm/LICENSE.font
+# Where that is, with no slash at the end of either
+DEST = stage='$(DESTDIR)'; stage="$${stage%/}"; prefix='$(PREFIX)'; prefix="$${prefix%/}"; dest="$$stage$$prefix"
+# A desktop reads an icon cache and not the directory it is in, until the directory is the newer
+ICON_CACHE = icons="$$dest/share/icons/hicolor"; [ -n '$(DESTDIR)' ] || [ ! -f "$$icons/icon-theme.cache" ] || \
+	gtk-update-icon-cache -q -t -f "$$icons" 2>/dev/null || touch "$$icons"
+
 .DEFAULT_GOAL := help
 .NOTPARALLEL:
 
-.PHONY: help release gui nested dev core test verify clean
+.PHONY: help release gui nested dev core install uninstall test verify clean
 
 help:
 	@echo "Usage: make [target]"
@@ -33,12 +54,15 @@ help:
 	@echo "  nested   Build bin/alterm-nested, the terminal alone: no window, no purego (alterm_nogui)"
 	@echo "  dev      Build bin/alterm with the race detector and debug symbols"
 	@echo "  core     Build bin/libaltcore.so, the core in Go as a C library, by cgo (alterm_capi), and its header altcore.h"
+	@echo "  install  Put what release built under $(PREFIX), with a desktop entry, an icon, completions,"
+	@echo "           a manual and licenses: as root for the machine, else for you, and your settings file with it"
+	@echo "  uninstall Take away what install put there, and leave every settings file"
 	@echo "  test     Run the tests"
 	@echo "  verify   Run the gates: every build tag and target, vet, the tests, what each build links,"
 	@echo "           and with a C compiler the core's suite on bin/libaltcore.so"
 	@echo "  clean    Remove bin/"
 	@echo ""
-	@echo "Variables: TAGS, SIMD (auto, 1, 0), GO, GO_BUILDFLAGS, GO_LDFLAGS"
+	@echo "Variables: TAGS, SIMD (auto, 1, 0), GO, GO_BUILDFLAGS, GO_LDFLAGS, PREFIX, DESTDIR"
 
 $(BIN_DIR):
 	mkdir -p $(BIN_DIR)
@@ -49,6 +73,8 @@ $(BIN_DIR):
 # machine with no X to load.
 release: $(BIN_DIR)
 	CGO_ENABLED=0 $(GOEXP) $(GO) build $(GO_BUILDFLAGS) $(GUI_GCFLAGS) -tags "$(TAGS)" -ldflags="$(GO_LDFLAGS)" -o $(BIN_DIR)/$(BINARY) $(SRC)
+	@dir=$$($(GO) list -m -f '{{.Dir}}' github.com/lixenwraith/terminal); \
+	install -m 0644 "$${dir:-vendor/github.com/lixenwraith/terminal}/atlas/LICENSE" $(BIN_DIR)/LICENSE.font
 
 gui: $(BIN_DIR)
 	CGO_ENABLED=0 $(GOEXP) $(GO) build $(GO_BUILDFLAGS) $(GUI_GCFLAGS) -tags "alterm_gui $(TAGS)" -ldflags="$(GO_LDFLAGS)" -o $(BIN_DIR)/$(BINARY)-gui $(SRC)
@@ -64,6 +90,47 @@ dev: $(BIN_DIR)
 core: $(BIN_DIR)
 	CGO_ENABLED=1 $(GO) build $(GO_BUILDFLAGS) -buildmode=c-shared -tags alterm_capi -ldflags="$(GO_LDFLAGS) -extldflags=-Wl,-soname,libaltcore.so" -o $(BIN_DIR)/libaltcore.so ./core/capi
 	cp core/altcore.h $(BIN_DIR)/
+
+# install compiles nothing and asks for no Go, which sudo may leave off PATH. The entry has the
+# binary by its whole path, as a desktop's PATH may lack PREFIX's.
+install:
+	@set -eu; umask 022; $(DEST); \
+	[ -x $(BIN_DIR)/$(BINARY) ] && [ -f $(BIN_DIR)/LICENSE.font ] || { echo "$(BIN_DIR)/$(BINARY) is not built: make release first" >&2; exit 1; }; \
+	case '$(PREFIX)' in /*) ;; *) echo "PREFIX is '$(PREFIX)', and no whole path" >&2; exit 1 ;; esac; \
+	case '$(PREFIX)' in *[[:space:]\"\\%\`\|\&\$$]*) echo "PREFIX is '$(PREFIX)', which no desktop entry has as it is" >&2; exit 1 ;; esac; \
+	d="$$dest"; while [ ! -e "$$d" ]; do d=$$(dirname "$$d"); done; \
+	[ -w "$$d" ] || { echo "$$d is not yours to write: sudo make install, or another PREFIX" >&2; exit 1; }; \
+	for f in $(INSTALLED); do \
+		mode=$${f%%:*}; from=$${f#*:}; from=$${from%:*}; to="$$dest/$${f##*:}"; \
+		[ -d "$${to%/*}" ] || install -d -m 0755 "$${to%/*}"; \
+		install -m "$$mode" "$$from" "$$to"; \
+		case "$$to" in *.desktop) sed "s|@BINARY@|$$prefix/bin/$(BINARY)|" "$$from" >"$$to" ;; esac; \
+		echo "install $$to"; \
+	done; \
+	$(ICON_CACHE); \
+	[ -z '$(DESTDIR)' ] || exit 0; \
+	if [ '$(FOR_USER)' = yes ]; then \
+		"$$dest/bin/$(BINARY)" settings || echo "note:   the settings file is as it was"; \
+		case ":$$PATH:" in *":$$dest/bin:"*) ;; *) echo "note:   $$dest/bin is not on PATH" ;; esac; \
+		! command -v zsh >/dev/null || echo "note:   zsh completes alterm with fpath=($$dest/share/zsh/site-functions \$$fpath) ahead of compinit in ~/.zshrc"; \
+	else \
+		echo "note:   alterm settings, run by each user, makes their settings file or brings it up to date"; \
+	fi; \
+	echo "note:   a server that runs goes on as it was: alterm replace puts this one in its place"
+
+# uninstall takes the directories it empties too, but those a machine has whatever is installed
+uninstall:
+	@set -eu; $(DEST); top="$${stage:-$$dest}"; \
+	for f in $(INSTALLED); do \
+		to="$$dest/$${f##*:}"; [ -f "$$to" ] || continue; \
+		rm -f "$$to"; echo "remove  $$to"; \
+		d="$${to%/*}"; while [ -n "$$d" ] && [ "$$d" != "$$top" ]; do \
+			case "$(DESTDIR)$(FOR_USER) $${d#"$$dest"/}" in 'no bin'|'no share'|'no share/man'|'no share/man/man1') break ;; esac; \
+			rmdir "$$d" 2>/dev/null || break; d="$${d%/*}"; \
+		done; \
+	done; \
+	$(ICON_CACHE); \
+	echo "keep    every settings file, alterm/alterm.toml in its user's configuration directory"
 
 test:
 	$(GO) test ./...
