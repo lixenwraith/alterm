@@ -7,7 +7,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"net"
 	"os"
 	"os/signal"
 	"runtime"
@@ -15,7 +14,6 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
-	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -48,24 +46,17 @@ type verb struct {
 
 // verbs are alterm's commands; the first, of no name, is alterm alone
 var verbs = [...]verb{
-	{"", "", "show the newest session, or a new one where none runs", none, show},
-	{"attach", "<id>", "show session id", session, show},
-	{"new", "[command]", "show a new session running command, the shell with none", func(ask *client.Ask, args []string) error {
-		if ask.New = true; len(args) > 0 {
-			ask.Argv = args
-		}
-		return nil
-	}, show},
+	{"", "", "show the group shown last, or a new one, main, where there is none", none, show},
+	{"attach", "<group | id>", "show a group, by its name, or session id", named, show},
+	{"new", "[-group name] [command]", "show a new tab running command, the shell with none, in the group shown last, or in the one named, made where there is none", fresh, show},
 	{"ls", "", "list the groups, their tabs and the sessions in those", none, func(cfg config.Config, _ client.Ask) error {
-		lines, err := list(cfg)
+		lines, err := client.List(cfg)
 		for _, l := range lines {
 			fmt.Println(l)
 		}
 		return err
 	}},
-	{"kill", "<id>", "end session id", session, func(cfg config.Config, ask client.Ask) error {
-		return client.Kill(cfg, ask.Session)
-	}},
+	{"kill", "<group | id>", "end every session of a group, by its name, or session id", named, client.Kill},
 	{"replace", "", "put this alterm in the running server's place, its sessions kept", none, func(cfg config.Config, _ client.Ask) error {
 		said, err := client.Replace(cfg)
 		if err == nil {
@@ -122,7 +113,7 @@ func usage() {
 	w := flag.CommandLine.Output()
 	fmt.Fprintln(w, "usage: alterm [-config file] [-window | -nested] [command]")
 	for _, v := range verbs {
-		fmt.Fprintf(w, "  %-22s %s\n", strings.Join(strings.Fields("alterm "+v.name+" "+v.args), " "), v.does)
+		fmt.Fprintf(w, "  %-36s %s\n", strings.Join(strings.Fields("alterm "+v.name+" "+v.args), " "), v.does)
 	}
 	flag.PrintDefaults()
 }
@@ -152,120 +143,35 @@ func none(_ *client.Ask, args []string) error {
 	return nil
 }
 
-// session takes a session's id, a number from 1
-func session(ask *client.Ask, args []string) error {
-	if len(args) != 1 {
-		return errors.New("it takes a session's id")
+// named takes a group's name, or a session's id, which every number is
+func named(ask *client.Ask, args []string) error {
+	if len(args) != 1 || args[0] == "" {
+		return errors.New("it takes a group's name or a session's id")
+	}
+	if strings.Trim(args[0], "0123456789") != "" {
+		ask.Group = args[0]
+		return nil
 	}
 	id, err := strconv.ParseUint(args[0], 10, 32)
 	if err != nil || id == 0 {
-		return fmt.Errorf("%q is no session's id", args[0])
+		return fmt.Errorf("%s is no session's id", args[0])
 	}
 	ask.Session = uint32(id)
 	return nil
 }
 
-// listWait bounds how long the server takes to tell of its sessions
-const listWait = 5 * time.Second
-
-// list is a line for each of the server's groups, tabs and sessions, as alterm ls prints them
-func list(cfg config.Config) ([]string, error) {
-	if _, err := client.List(cfg); err != nil { // in whose words it is said that the server cannot be asked
-		return nil, err
-	}
-	conn, err := net.Dial("unix", config.Socket())
-	if err != nil {
-		return nil, err
-	}
-	defer conn.Close()
-	conn.SetDeadline(time.Now().Add(listWait))
-	var buf []byte
-	for _, m := range []wire.Message{&wire.Hello{}, &wire.Watch{}, &wire.List{}} {
-		buf = wire.Append(buf, m)
-	}
-	if _, err := conn.Write(buf); err != nil {
-		return nil, err
-	}
-	var tree *wire.Tree
-	var sessions *wire.Sessions
-	for buf = buf[:0]; tree == nil || sessions == nil; {
-		kind, payload, rest, err := wire.Next(buf)
-		if kind == 0 && err == nil {
-			read := make([]byte, 64<<10)
-			n, err := conn.Read(read)
-			if buf = append(buf, read[:n]...); err != nil {
-				return nil, fmt.Errorf("the server's sessions: %w", err)
-			}
-			continue
+// fresh takes a group's name behind -group, and a command
+func fresh(ask *client.Ask, args []string) error {
+	if len(args) > 0 && (args[0] == "-group" || args[0] == "--group") {
+		if len(args) < 2 || args[1] == "" || len(args[1]) > wire.MaxName || !utf8.ValidString(args[1]) || strings.ContainsFunc(args[1], unicode.IsControl) {
+			return errors.New("-group takes a group's name")
 		}
-		if err != nil {
-			return nil, err
-		}
-		m, err := wire.Parse(kind, payload)
-		if err != nil {
-			return nil, err
-		}
-		switch m := m.(type) {
-		case *wire.Tree:
-			tree = m
-		case *wire.Sessions:
-			sessions = m
-		}
-		buf = rest
+		ask.Group, args = args[1], args[2:]
 	}
-	return lines(tree, sessions.List), nil
-}
-
-// lines are those of ls: a group's its name, a tab's its place in that and its name, and a
-// session's its number first, as attach and kill take it
-func lines(all *wire.Tree, sessions []wire.Session) (out []string) {
-	var tree wire.Tree
-	all.Apply(&tree) // each group's tabs behind one another then, and each tab's panes
-	for _, g := range tree.Groups {
-		out = append(out, g.Name)
-		for i, t := range tree.Tabs[:len(g.Tabs)] {
-			says := []string{strings.TrimRight(fmt.Sprintf("  %d %s", i+1, t.Name), " ")}
-			if t.ID == g.Shown {
-				says = append(says, "shown")
-			}
-			out = append(out, strings.Join(says, ", "))
-			for _, part := range t.Parts {
-				if part.Of == 0 {
-					out = append(out, entry(&tree.Panes[0], &t, sessions))
-					tree.Panes = tree.Panes[1:]
-				}
-			}
-		}
-		tree.Tabs = tree.Tabs[len(g.Tabs):]
+	if ask.New = true; len(args) > 0 {
+		ask.Argv = args
 	}
-	return out
-}
-
-// entry is the line of session p of tab t
-func entry(p *wire.Pane, t *wire.Tab, sessions []wire.Session) string {
-	dir := strings.Map(func(r rune) rune { // a path may hold what a terminal would act on
-		if r == utf8.RuneError || unicode.IsControl(r) {
-			return '?'
-		}
-		return r
-	}, p.Dir)
-	says, title := []string{fmt.Sprintf("    %d: %s in %s", p.ID, p.Program, dir)}, ""
-	if i := slices.IndexFunc(sessions, func(s wire.Session) bool { return s.ID == p.ID }); i >= 0 { // it has not ended since
-		s := sessions[i]
-		says = append(says, fmt.Sprintf("%dx%d", s.Cols, s.Rows), fmt.Sprintf("%d attached", s.Clients))
-		if s.Title != "" {
-			title = ": " + s.Title
-		}
-	}
-	for _, mark := range [...]struct {
-		is   bool
-		says string
-	}{{t.Focus == p.ID && len(t.Parts) > 1, "focused"}, {t.Focus == p.ID && t.Fill, "filling its tab"}, {p.Wrote, "output unseen"}, {p.Rang, "its bell rang"}} {
-		if mark.is {
-			says = append(says, mark.says)
-		}
-	}
-	return strings.Join(says, ", ") + title
+	return nil
 }
 
 // show is a client in the front end the settings, the flags, this build and

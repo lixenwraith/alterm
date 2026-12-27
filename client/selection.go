@@ -40,7 +40,7 @@ const (
 // units are what a selection grows by after one, two and three presses
 var units = [...]view.Unit{1: view.ByCell, 2: view.ByWord, 3: view.ByLine}
 
-// selection is the cells selected on the shown session's lines: by the pointer, from a
+// selection is the cells selected on a session's lines: by the pointer, from a
 // press's cell to its drag's, grown by the unit its presses ask, or by keys, from where one
 // began it to the mode's cursor; or the match a search found
 type selection struct {
@@ -76,7 +76,7 @@ type press struct {
 	count int
 }
 
-// programs reports whether ev is the shown program's: the live screen is shown, and not in
+// programs reports whether ev is the program's: the live screen is shown, and not in
 // the mode, its modes ask for the pointer, for every move where it is a bare one, and the
 // modifier that gives alterm the pointer is not held
 func (c *client) programs(s *session, ev terminal.Event) bool {
@@ -84,7 +84,7 @@ func (c *client) programs(s *session, ev terminal.Event) bool {
 	if ev.MouseAction == terminal.MouseActionMove {
 		asks = core.ModeMouseMotion
 	}
-	return c.mode == nil && s.screen.Back == 0 && s.screen.State.Modes&asks != 0 && ev.Modifiers&c.cfg.PointerModifier == 0
+	return s.mode == nil && s.screen.Back == 0 && s.screen.State.Modes&asks != 0 && ev.Modifiers&c.cfg.PointerModifier == 0
 }
 
 // holds reports whether the modifier the settings give a gesture is held with ev, 0 for
@@ -115,16 +115,16 @@ func (c *client) point(s *session, ev terminal.Event) {
 	case press && ev.MouseBtn == terminal.MouseBtnWheelDown:
 		c.wheel(s, ev, -1)
 	case press && ev.MouseBtn == terminal.MouseBtnLeft && c.opens(s, ev):
-		c.open(s.uris[c.frame.Link])
+		c.open(s.uris[s.pane.Link])
 	case press && ev.MouseBtn == terminal.MouseBtnLeft:
 		c.begin(s, ev.MouseX, ev.MouseY)
 	case press && ev.MouseBtn == terminal.MouseBtnMiddle && c.desktop != nil:
 		c.desktop.Paste(terminal.SelectionPrimary)
-	case ev.MouseAction == terminal.MouseActionDrag && c.sel != nil && c.sel.drag:
-		c.sel.at = [2]int{ev.MouseX, ev.MouseY}
+	case ev.MouseAction == terminal.MouseActionDrag && s.sel != nil && s.sel.drag:
+		s.sel.at = [2]int{ev.MouseX, ev.MouseY}
 		c.extend(s)
-	case ev.MouseAction == terminal.MouseActionRelease && ev.MouseBtn == terminal.MouseBtnLeft && c.sel != nil && c.sel.drag:
-		c.made()
+	case ev.MouseAction == terminal.MouseActionRelease && ev.MouseBtn == terminal.MouseBtnLeft && s.sel != nil && s.sel.drag:
+		c.made(s)
 	}
 }
 
@@ -134,11 +134,11 @@ func (c *client) spot(s *session, x, y int) view.Spot {
 	cols, rows := max(int(s.screen.State.Cols), 1), c.height(s)
 	switch y -= c.above(s); {
 	case y >= rows:
-		x, y = cols-1, rows-1
+		x, y = s.pane.Place.X+cols-1, rows-1
 	case y < 0:
 		x, y = 0, 0
 	}
-	return view.Spot{Line: c.first(s) + int64(y), X: min(max(x, 0), cols-1)}
+	return view.Spot{Line: c.first(s) + int64(y), X: min(max(x-s.pane.Place.X, 0), cols-1)}
 }
 
 // begin starts a selection at the pointer's cell, by the unit its presses ask
@@ -151,7 +151,7 @@ func (c *client) begin(s *session, x, y int) {
 	}
 	p.at, p.spot = now, spot
 	by := units[p.count]
-	c.sel = &selection{anchor: spot, extent: spot, by: by, from: view.Selection{Start: spot, End: spot}, at: [2]int{x, y},
+	s.sel = &selection{anchor: spot, extent: spot, by: by, from: view.Selection{Start: spot, End: spot}, at: [2]int{x, y},
 		some: by != view.ByCell, drag: true, making: true}
 	c.reselect(s)
 }
@@ -159,33 +159,42 @@ func (c *client) begin(s *session, x, y int) {
 // extend selects to the pointer's cell; held at the view's top with lines above, or scrolled
 // back at the strip below it, or at its last row where that is above, the view scrolls on under it
 func (c *client) extend(s *session) {
-	sel := c.sel
+	sel := s.sel
 	sel.extent = c.spot(s, sel.at[0], sel.at[1])
 	sel.some = sel.some || sel.extent != sel.anchor
 	c.reselect(s)
-	if y := sel.at[1]; y <= 0 && s.screen.Back < held(s) || y >= c.height(s) && s.screen.Back > 0 {
+	if to := c.beyond(s, sel.at[1]); to > 0 && s.screen.Back < held(s) || to < 0 && s.screen.Back > 0 {
 		c.edge.Reset(edgeEvery)
 	} else {
 		c.edge.Stop()
 	}
 }
 
-// creep scrolls a drag held at the view's top a line back, or one held below
+// beyond is which way a drag held at the frame's row y scrolls s's view: back, 1, above its first row,
+// forth, -1, below its last, and at either where the frame ends with that; 0 nowhere
+func (c *client) beyond(s *session, y int) int {
+	first := c.above(s)
+	switch last := first + c.height(s) - 1; {
+	case y < first, y == 0 && first == 0:
+		return 1
+	case y > last, y == last && last == c.view.H-1:
+		return -1
+	}
+	return 0
+}
+
+// creep scrolls a drag held above the view a line back, or one held below
 // it a line forth
 func (c *client) creep() {
-	if s, sel := c.shown(), c.sel; s != nil && sel != nil && sel.drag {
-		if sel.at[1] <= 0 {
-			c.scroll(s, 1)
-		} else {
-			c.scroll(s, -1)
-		}
+	if s := c.focus; s != nil && s.sel != nil && s.sel.drag {
+		c.scroll(s, c.beyond(s, s.sel.at[1]))
 	}
 }
 
 // reselect takes the cells selected anew from the lines kept now, and wants those its line
 // or word goes on over; the mode's cursor is on the pointer's cell while that selects
 func (c *client) reselect(s *session) {
-	sel := c.sel
+	sel := s.sel
 	sel.short, c.owed = false, true
 	takes := func(p view.Spot) view.Selection {
 		cells, lacks, short := s.screen.Unit(p, sel.by)
@@ -199,18 +208,18 @@ func (c *client) reselect(s *session) {
 	if sel.cells = sel.from.Join(takes(sel.extent)); !sel.short {
 		sel.reach = span{}
 	}
-	if c.mode != nil && sel.drag {
-		c.mode.row, c.mode.x, c.mode.col = int(sel.extent.Line-c.first(s)), sel.extent.X, sel.extent.X
+	if s.mode != nil && sel.drag {
+		s.mode.row, s.mode.x, s.mode.col = int(sel.extent.Line-c.first(s)), sel.extent.X, sel.extent.X
 	}
 }
 
 // made ends a drag: a press that selected nothing drops the selection, and any
 // other's text is taken, at once where the history it spans is kept
-func (c *client) made() {
+func (c *client) made(s *session) {
 	c.edge.Stop()
-	sel, s := c.sel, c.shown()
+	sel := s.sel
 	if sel.drag, sel.making, sel.taking, c.owed = false, false, sel.some, true; !sel.some {
-		c.sel = nil
+		s.sel = nil
 		return
 	}
 	sel.taken, sel.long, s.asked = nil, false, false
@@ -222,7 +231,7 @@ func (c *client) made() {
 // It is for the primary selection, silent where that takes none of it, and the clipboard
 // where a copy waited for it, which done leaves the mode if it began there.
 func (c *client) take(s *session, first int64, came []view.Line) {
-	sel := c.sel
+	sel := s.sel
 	if sel == nil || !sel.taking || sel.short {
 		return
 	}
@@ -248,7 +257,7 @@ func (c *client) take(s *session, first int64, came []view.Line) {
 		c.copy(terminal.SelectionPrimary, sel.text)
 	}
 	if sel.taken = nil; sel.clip && c.clip(sel) && sel.leaves {
-		c.leaveMode()
+		c.leaveMode(s)
 		return
 	}
 	c.trim(s)
@@ -262,8 +271,8 @@ const (
 )
 
 // copied hands the selection's text to the clipboard, once it is taken
-func (c *client) copied() {
-	switch sel := c.sel; {
+func (c *client) copied(s *session) {
+	switch sel := s.sel; {
 	case sel == nil || !sel.some:
 	case sel.making || sel.taking:
 		sel.clip = true
@@ -287,7 +296,9 @@ func (c *client) copy(sel terminal.Selection, text string) bool {
 	if !c.term.Copy(sel, text) {
 		return false
 	}
-	c.owed = c.owed || c.setBy[sel] != 0
+	if c.setBy[sel] != 0 {
+		c.owed, c.untold = true, true
+	}
 	c.offered[sel], c.setBy[sel] = offered{}, 0
 	return true
 }

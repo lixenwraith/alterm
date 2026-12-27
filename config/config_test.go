@@ -164,18 +164,17 @@ func TestSettingsAreReadAgainWhereTheyWereRead(t *testing.T) {
 }
 
 // What is wrong in a file is told by its line, the first first: a value by its key's, or where a
-// default is refused for it by that; one of a list by its own; and what does not parse by the line
-// at fault, though the parser names another or none
+// default is refused for no prefix by that; one of a list by its own; and what does not parse by the
+// line at fault, though the parser names another or none
 func TestARefusalNamesItsLines(t *testing.T) {
 	for text, want := range map[string]Refusal{
-		"[colors]\nforeground = \"red\"\n[bindings]\nlist = \"p\"\nkill = \"c\"\n": {{2, `colors.foreground: "red" is no color as "#rrggbb" is`},
+		"[colors]\nforeground = \"red\"\n[bindings]\nlist = \"p\"\nkill = \"c\"\nprev = \"p\"\nnew = \"c\"\n": {{2, `colors.foreground: "red" is no color as "#rrggbb" is`},
 			{4, "bindings.list: p is prev's key"}, {5, "bindings.kill: c is new's key"}},
 		"history = 5 # so few\n\n[strip]\nleft = [\n  { text = \"[,]\" }, # {one\n\n  { time = \"%Q\" },\n]\n": {{7, `strip.left[1].time: "%Q" is no letter of a clock's`}},
 		"[[strip.right]]\ntext = \"a\"\n[[strip.right]]\nstyle = \"\"\ntxt = 1\n":                              {{5, `unknown key "strip.right.txt"`}},
 		"[strip]\nright = [{ text = \"\" },\n{ run = [\"a\"] }]\n":                                             {{3, "strip.right[1].every: a command has the seconds from one run to the next, from 1 to 86400"}},
 		"history = 5\n\nstrip.tab.txt = 1\nnwe = 1\n":                                                          {{3, `unknown key "strip.tab.txt"`}, {4, `unknown key "nwe"`}},
-		"[bindings]\n\nlist_choose = \"up\"\n":                                                                 {{3, "bindings.line_up: up is list_choose's key"}},
-		"history = 5\nprefix = \"c\"\n":                                                                        {{2, "bindings.new: c is the prefix, which pressed twice is sent to the program"}},
+		"[chords]\ncopy = \"\"\n[select]\ncopy = \"y\"\ndrop = \"y\"\n":                                        {{5, "select.drop: y is copy's key"}},
 		"[bindings]\nnew = [\"c\",\n  3]\n":                                                                    {{3, "bindings.new[1]: cannot convert int64 to string"}},
 		"strip = \"tabs\"\n":                                                                                   {{1, `strip: it is a table now, [strip], and in that row = "tabs"`}},
 		"shell = \"\"\n[bindings\nnew = \"c\"\n":                                                               {{2, "expected closing bracket for table"}},
@@ -195,50 +194,51 @@ func TestARefusalNamesItsLines(t *testing.T) {
 // window's or with no prefix any, is a chord
 func TestAValueAltermCannotUseIsRefusedByItsKey(t *testing.T) {
 	for text, key := range map[string]string{
-		`frontend = "tab"`:                  "frontend: ",
-		`key_form = "kitty"`:                "key_form: \"kitty\" is not full or legacy",
-		`pointer = "window"`:                "pointer: \"window\" is not terminal or alterm",
-		`history = -1`:                      "history: ",
-		`history = "many"`:                  "history: ",
-		`maximized = "yes"`:                 "maximized: ",
-		`text_size = 11`:                    "text_size: 11 is not from 12 to 96",
-		`text_size = 97`:                    "text_size: 97 is not from 12 to 96",
-		`zoom_modifier = "super"`:           "zoom_modifier: \"super\" is not ctrl, alt or shift",
-		`fallback_fonts = "/a.ttf"`:         "fallback_fonts: ",
-		`fallback_fonts = ["b.ttf"]`:        "fallback_fonts: \"b.ttf\" is not a file's whole path",
-		`prefix = "alt_alt_b"`:              "prefix: ",
-		`prefix = "fn_b"`:                   "prefix: ",
-		`prefix = "left_super"`:             "prefix: \"left_super\" is a modifier",
-		"[bindings]\nkill = \"c\"":          "bindings.kill: c is new's key",
-		"[bindings]\nkill = [\"&\", \"p\"]": "bindings.kill: p is prev's key",
-		"[bindings]\nnew = [\"c\", 3]":      "bindings.new[1]: ",
-		"[bindings]\nnew = \"ctrl_b\"":      "bindings.new: ctrl_b is the prefix",
-		`prefix = ""`:                       "bindings.new: c types",
-		"[bindings]\nlist = 3":              "bindings.list: ",
-		"[links]\nmodifier = \"super\"":     "links.modifier: \"super\" is not ctrl, alt or shift",
-		"[links]\nschemes = [\"http://\"]":  "links.schemes: \"http://\" is no scheme",
-		"[links]\nschemes = [\"-x\"]":       "links.schemes: \"-x\" is no scheme",
-		"[links]\nopener = []":              "links.opener: it names no program",
-		"[colors]\nforeground = \"red\"":    "colors.foreground: \"red\" is no color",
-		"[colors]\nforeground = \"#fff\"":   "colors.foreground: \"#fff\" is no color",
-		"[colors]\nbackground = \"\"":       "colors.background: \"\" is no color",
-		"[colors]\nbackground = \"00ff00\"": "colors.background: \"00ff00\" is no color",
-		"[colors]\nbackground = 0":          "colors.background: ",
-		"[colors]\npalette = []":            "colors.palette: it has 0 colors, not 16",
-		"[colors]\npalette = \"#000000\"":   "colors.palette: ",
-		"[colors]\n" + sixteen("#00000g"):   "colors.palette: \"#00000g\" is no color",
+		`frontend = "tab"`:                                "frontend: ",
+		`key_form = "kitty"`:                              "key_form: \"kitty\" is not full or legacy",
+		`pointer = "window"`:                              "pointer: \"window\" is not terminal or alterm",
+		`history = -1`:                                    "history: ",
+		`history = "many"`:                                "history: ",
+		`maximized = "yes"`:                               "maximized: ",
+		`text_size = 11`:                                  "text_size: 11 is not from 12 to 96",
+		`text_size = 97`:                                  "text_size: 97 is not from 12 to 96",
+		`zoom_modifier = "super"`:                         "zoom_modifier: \"super\" is not ctrl, alt or shift",
+		`fallback_fonts = "/a.ttf"`:                       "fallback_fonts: ",
+		`fallback_fonts = ["b.ttf"]`:                      "fallback_fonts: \"b.ttf\" is not a file's whole path",
+		`prefix = "alt_alt_b"`:                            "prefix: ",
+		`prefix = "fn_b"`:                                 "prefix: ",
+		`prefix = "left_super"`:                           "prefix: \"left_super\" is a modifier",
+		"[bindings]\nkill = \"c\"\nnew = \"c\"":           "bindings.kill: c is new's key",
+		"[bindings]\nkill = [\"&\", \"p\"]\nprev = \"p\"": "bindings.kill: p is prev's key",
+		"[bindings]\nnew = [\"c\", 3]":                    "bindings.new[1]: ",
+		"[bindings]\nnew = \"ctrl_b\"":                    "bindings.new: ctrl_b is the prefix",
+		`prefix = ""`:                                     "bindings.new: c types",
+		"[bindings]\nlist = 3":                            "bindings.list: ",
+		"[links]\nmodifier = \"super\"":                   "links.modifier: \"super\" is not ctrl, alt or shift",
+		"[links]\nschemes = [\"http://\"]":                "links.schemes: \"http://\" is no scheme",
+		"[links]\nschemes = [\"-x\"]":                     "links.schemes: \"-x\" is no scheme",
+		"[links]\nopener = []":                            "links.opener: it names no program",
+		"[colors]\nforeground = \"red\"":                  "colors.foreground: \"red\" is no color",
+		"[colors]\nforeground = \"#fff\"":                 "colors.foreground: \"#fff\" is no color",
+		"[colors]\nbackground = \"\"":                     "colors.background: \"\" is no color",
+		"[colors]\nbackground = \"00ff00\"":               "colors.background: \"00ff00\" is no color",
+		"[colors]\nbackground = 0":                        "colors.background: ",
+		"[colors]\npalette = []":                          "colors.palette: it has 0 colors, not 16",
+		"[colors]\npalette = \"#000000\"":                 "colors.palette: ",
+		"[colors]\n" + sixteen("#00000g"):                 "colors.palette: \"#00000g\" is no color",
 		"[colors]\n" + strings.Replace(sixteen("#000000"), "]", ", \"#000000\"]", 1): "colors.palette: it has 17 colors, not 16",
-		"[chords]\nlist = \"L\"":                                                "chords.list: shift_l types",
-		"[chords]\nlist = \"ctrl_tab\"":                                         "chords.list: ctrl_tab is next's key",
-		"[chords]\nlist = [\"f2\", \"ctrl_+\"]":                                 "chords.zoom_in: ctrl_+ is list's key",
-		`prefix = "ctrl_tab"`:                                                   "chords.next: ctrl_tab is the prefix",
-		"[bindings]\nsearch_take = \"ctrl_b\"":                                  "bindings.search_take: ctrl_b is the prefix",
-		"[bindings]\nsearch_erase = \"x\"":                                      "bindings.search_erase: x types, which over a search's text is that text",
-		"[chords]\nsearch_leave = \"space\"":                                    "chords.search_leave: space types",
-		"prefix = ":                                                             "",
-		"prefix = \"\"\n[bindings]\n" + alone:                                   "-",
-		"prefix = \"\"\n[bindings]\n" + alone + "[chords]\nlist = \"alt_c\"":    "chords.list: alt_c is new's key",
-		"prefix = \"\"\n[bindings]\n" + alone + "[chords]\nlist = \"ctrl_tab\"": "chords.list: ctrl_tab is next's key",
+		"[chords]\nlist = \"L\"":                                             "chords.list: shift_l types",
+		"[chords]\nlist = \"ctrl_tab\"\nnext = \"ctrl_tab\"":                 "chords.list: ctrl_tab is next's key",
+		"prefix = \"ctrl_tab\"\n[chords]\nnext = \"ctrl_tab\"":               "chords.next: ctrl_tab is the prefix",
+		"[bindings]\ntext_take = \"ctrl_b\"":                                 "bindings.text_take: ctrl_b is the prefix",
+		"[bindings]\ntext_erase = \"x\"":                                     "bindings.text_erase: x types, which over a text typed is that text",
+		"[chords]\ntext_leave = \"space\"":                                   "chords.text_leave: space types",
+		"prefix = ":                                                          "",
+		"prefix = \"\"\n[bindings]\n" + alone:                                "-",
+		"prefix = \"\"\n[bindings]\n" + alone + "[chords]\nlist = \"alt_c\"": "chords.list: alt_c is new's key",
+		"prefix = \"\"\n[bindings]\n" + alone + "[panes]\nstep = 0":          "panes.step: 0 is not from 1 to 100",
+		"[panes]\nfocused = { style = \"green\" }":                           "panes.focused.style: \"green\" is no style",
+		"[panes]\nline = \"#000000\"":                                        "panes.line: ",
 	} {
 		_, err := Load(settings(t, text))
 		switch {
@@ -254,38 +254,77 @@ func TestAValueAltermCannotUseIsRefusedByItsKey(t *testing.T) {
 // after the prefix, over the list, over a search's text, in the mode, alone in the window
 func TestAKeyIsOneCommandsInEachPlace(t *testing.T) {
 	for text, refused := range map[string]string{
-		"":                                  "", // enter and escape are the list's and a search's text's both
-		"[bindings]\nkill = \"enter\"":      "",
-		"[bindings]\nsearch_erase = \"up\"": "",
-		"[select]\nselect_lines = [\"V\", \"ctrl_shift_t\", \"c\"]":   "",
-		"[select]\nleave = \"ctrl_b\"\npage_up = \"page_up\"":         "", // the prefix, pressed twice
-		"[chords]\nlist_choose = \"ctrl_tab\"":                        "",
-		"[bindings]\nlist_choose = \"up\"":                            "bindings.line_up: up is list_choose's key",
-		"[bindings]\nlist_leave = \"s\"":                              "bindings.list_leave: s is list's key",
-		"[bindings]\nsearch_erase = \"enter\"":                        "bindings.search_erase: enter is search_take's key",
-		"[bindings]\nsearch_back = \"c\"":                             "bindings.search_back: c is new's key",
-		"[select]\ndrop = \"q\"":                                      "select.leave: q is drop's key",
-		"[chords]\nlist_choose = \"down\"":                            "chords.list_choose: down is line_down's key", // over the list both tables are read
-		"[chords]\nselect = \"ctrl_tab\"":                             "chords.select: ctrl_tab is next's key",
-		"prefix = \"\"\n[bindings]\n" + alone + "kill = \"escape\"\n": "",
+		"":                                "", // enter and escape are the list's and a search's text's both
+		"[bindings]\nkill = \"enter\"":    "",
+		"[bindings]\ntext_erase = \"up\"": "",
+		"[select]\nselect_lines = [\"V\", \"ctrl_shift_t\", \"c\"]":      "",
+		"[select]\nleave = \"ctrl_b\"\npage_up = \"page_up\"":            "", // the prefix, pressed twice
+		"[chords]\nlist_choose = \"ctrl_tab\"":                           "",
+		"[bindings]\nlist_choose = \"up\"\nline_up = \"up\"":             "bindings.line_up: up is list_choose's key",
+		"[bindings]\nlist_leave = \"s\"\nlist = \"s\"":                   "bindings.list_leave: s is list's key",
+		"[bindings]\ntext_erase = \"f2\"\ntext_take = \"f2\"":            "bindings.text_erase: f2 is text_take's key",
+		"[bindings]\nsearch_back = \"c\"\nnew = [\"a\", \"c\"]":          "bindings.search_back: c is new's key",
+		"[select]\ndrop = \"q\"\nleave = \"q\"":                          "select.leave: q is drop's key",
+		"[chords]\nlist_choose = \"f3\"\n[bindings]\nline_down = \"f3\"": "chords.list_choose: f3 is line_down's key", // over the list both tables are read
+		"prefix = \"\"\n[bindings]\n" + alone + "kill = \"escape\"\n":    "",
 	} {
 		cfg, err := Load(settings(t, strings.Replace(text, "kill = \"\"\n", "", 1)))
 		switch {
 		case refused == "" && err != nil, refused != "" && (err == nil || !strings.Contains(err.Error(), refused)):
 			t.Errorf("%q: %v, want %q", text, err, refused)
-		case refused == "" && len(cfg.Bindings[CommandSearchTake]) == 0:
+		case refused == "" && len(cfg.Bindings[CommandTextTake]) == 0:
 			t.Errorf("%q: taken with no key", text)
 		}
 	}
 	cfg := Default()
 	enter := event(terminal.KeyEnter, 0, 0, 0, "", 0)
-	for at, want := range map[Place]Command{AfterPrefix: Commands, Alone: Commands, OverList: CommandListChoose, OverText: CommandSearchTake} {
+	for at, want := range map[Place]Command{AfterPrefix: Commands, Alone: Commands, OverList: CommandListChoose, OverText: CommandTextTake} {
 		if got, bound := cfg.Bindings.Command(enter, at); bound != (want < Commands) || bound && got != want {
 			t.Errorf("at %v enter runs %v, %v", at, got, bound)
 		}
 	}
 	if got, bound := cfg.Select.Command(enter, InMode); !bound || got != CommandCopy {
 		t.Errorf("in the mode enter runs %v, %v", got, bound)
+	}
+}
+
+// A key the file gives, to a command, to a program or as the prefix, is no other command's by
+// default: one that has it so keeps the rest of its keys, and nothing is said
+func TestTheFileWinsOverADefault(t *testing.T) {
+	is := func(spelled ...string) (keys []Chord) {
+		for _, s := range spelled {
+			k, _ := ParseChord(s)
+			keys = append(keys, k)
+		}
+		return keys
+	}
+	for text, set := range map[string]func(cfg *Config){
+		"[bindings]\nsplit_down = \"-\"": func(cfg *Config) { cfg.Bindings[CommandSplitDown], cfg.Bindings[CommandZoomOut] = is("-"), nil },
+		"[bindings]\nkill = [\"shift_n\", \"c\"]\n[chords]\nlist = [\"f2\", \"ctrl_+\"]": func(cfg *Config) {
+			cfg.Bindings[CommandKill], cfg.Bindings[CommandNew] = is("N", "c"), nil
+			cfg.Chords[CommandList], cfg.Chords[CommandZoomIn] = is("f2", "ctrl_+"), is("ctrl_=")
+		},
+		"[bindings]\nlist_choose = \"up\"": func(cfg *Config) { cfg.Bindings[CommandListChoose], cfg.Bindings[CommandLineUp] = is("up"), nil },
+		"[chords]\nlist_choose = \"down\"": func(cfg *Config) { cfg.Chords[CommandListChoose], cfg.Bindings[CommandLineDown] = is("down"), nil },
+		"[select]\ndrop = \"y\"":           func(cfg *Config) { cfg.Select[CommandDrop], cfg.Select[CommandCopy] = is("y"), is("enter") },
+		"prefix = \"c\"":                   func(cfg *Config) { cfg.Prefix, cfg.Bindings[CommandNew] = is("c")[0], nil },
+		"[programs]\nlock = { run = [\"a\"] }\n[bindings]\nlock = \"c\"\n[chords]\nlock = \"ctrl_tab\"": func(cfg *Config) {
+			cfg.Programs = []Program{{"lock", []string{"a"}, true}}
+			for _, keys := range cfg.keys() {
+				*keys = append(*keys, nil)
+			}
+			cfg.Bindings[Commands], cfg.Bindings[CommandNew] = is("c"), nil
+			cfg.Chords[Commands], cfg.Chords[CommandNext] = is("ctrl_tab"), nil
+		},
+	} {
+		want := Default()
+		set(&want)
+		cfg, err := Load(settings(t, text))
+		for i, keys := range cfg.keys() {
+			if got, want := *keys, *want.keys()[i]; err != nil || !reflect.DeepEqual(got, want) {
+				t.Errorf("%q: %v, and the keys of %s are\n%v\nwant\n%v", text, err, tables[i].name, got, want)
+			}
+		}
 	}
 }
 
@@ -325,8 +364,7 @@ func TestAProgramIsBoundByItsName(t *testing.T) {
 		"[programs.lock]\nrun = \"cmatrix\"\n":                                                "line 2: programs.lock.run: ",
 		"[bindings]\nlock = \"x\"\n":                                                          "line 2: unknown key \"bindings.lock\"",
 		lock + "[select]\nlock = \"x\"\n":                                                     "line 4: unknown key \"select.lock\"",
-		lock + "[bindings]\nlock = \"c\"\n":                                                   "line 4: bindings.lock: c is new's key",
-		lock + "[chords]\nlock = \"ctrl_tab\"\n":                                              "line 4: chords.lock: ctrl_tab is next's key",
+		lock + "[bindings]\nlock = \"c\"\nnew = \"c\"\n":                                      "line 4: bindings.lock: c is new's key",
 		lock + "[chords]\nlock = \"x\"\n":                                                     "line 4: chords.lock: x types",
 		lock + "top_ = { run = [\"a\"] }\n[bindings]\ntop_ = \"x\"\nlock = [\"f1\", \"x\"]\n": "line 5: bindings.top_: x is lock's key",
 	} {
@@ -348,7 +386,7 @@ const alone = "new = \"alt_c\"\nnext = \"alt_n\"\nprev = \"alt_p\"\ndetach = \"a
 // the screen there alone
 func TestAChordFillsTheScreenOnWindowsAlone(t *testing.T) {
 	for windows, want := range map[bool][]Chord{true: {{Key: terminal.KeyF11}, {Key: terminal.KeyEnter, Mods: alt}}, false: nil} {
-		cfg, faults := defaults(windows).config()
+		cfg, faults := defaults(windows).config([len(tables)]spelled{})
 		if got := cfg.Chords[CommandFullscreen]; len(faults) > 0 || !slices.Equal(got, want) {
 			t.Errorf("on Windows %v: %v, and full screen by %q, want %q", windows, faults, got, want)
 		}
@@ -389,9 +427,10 @@ func TestEachKeyOfAListRunsItsCommand(t *testing.T) {
 func FuzzAnySettingsAreTakenOrRefused(f *testing.F) {
 	for _, text := range []string{"", "prefix = \"\"\n[bindings]\n" + alone, "text_size = 12\nhistory = 0\nzoom_modifier = \"\"\nnested_chords = true\n",
 		"[bindings]\nnew = [\"c\", \"ctrl_c\", \"\"]\nkill = []\n[chords]\nzoom_in = \"ctrl_+\"\nfullscreen = [\"f11\", \"alt_enter\"]\n", "fallback_fonts = [\"/a.ttc#2\", \"/b\"]\n",
+		"[bindings]\nsplit_down = \"-\"\ntext_leave = \"s\"\n[panes]\nline = { style = \"#262626\" }\nfocused = {}\nstep = 9\n",
 		"[bindings]\nreload = \"r\"\nkill = \"c\"\n[chords]\nreload = [\"f5\", \"ctrl_shift_r\"]\n", "a.b = 1\n[[strip.left]]\n[a\n",
 		"[programs]\nlock = { run = [\"cmatrix\", \"-s\"] }\n\"a b\" = { run = [\"b\"], place = \"background\" }\n[bindings]\nlock = \"x\"\n[chords]\n\"a b\" = [\"alt_x\", \"f5\"]\nlock = \"\"\n",
-		"[programs]\nnew = { run = [] }\n[select]\nnew = \"x\"\n", "[select]\nleave = [\"q\", \"ctrl_b\"]\npage_up = []\nword_end = \"\"\n[bindings]\nsearch_take = \"enter\"\nlist_choose = [\"enter\", \"x\"]\n", "prefix = \"f12\"\n[links]\nopener = [\"a\", \"b\"]\nschemes = []\n",
+		"[programs]\nnew = { run = [] }\n[select]\nnew = \"x\"\n", "[select]\nleave = [\"q\", \"ctrl_b\"]\npage_up = []\nword_end = \"\"\n[bindings]\ntext_take = \"enter\"\nlist_choose = [\"enter\", \"x\"]\n", "prefix = \"f12\"\n[links]\nopener = [\"a\", \"b\"]\nschemes = []\n",
 		"maximized = true\n[colors]\nforeground = \"#c0CAf5\"\nbackground = \"#1a1b26\"\n" + sixteen("#f7768e"), "[colors]\npalette = [\"#000000\", \"#fff\"]\n",
 		"[strip]\nrow = \"tabs\"\nat = \"top\"\nalign = \"center\"\nstyle = \"on #262626\"\nleft = [{ text = \" {group}\", style = \"bold #87d787\" }, { text = \"{{{ host}: }}\" }, { text = \" PREFIX \", style = \"#000000 on #87d787\", when = \"prefix\" }]\n" +
 			"tab = { text = \" {number}:{name}{ marks} \", style = \"#87d7d7\" }\nshown = { text = \"[{number}{(title)}]\" }\nbell = { style = \"bold\" }\nunseen = { style = \"bold #ff8787\" }\n",
@@ -472,11 +511,12 @@ func FuzzAnySettingsAreTakenOrRefused(f *testing.F) {
 		if f.Strip = spelledStrip(&cfg.Strip); !sound(&cfg.Strip) {
 			t.Fatalf("taken with the strip %+v", cfg.Strip)
 		}
+		f.Panes.Line.Style, f.Panes.Focused.Style, f.Panes.Step = spelledStyle(cfg.Panes.Line), spelledStyle(cfg.Panes.Focused), cfg.Panes.Step
 		text, err := toml.Marshal(f)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if back, err := defaults(false).read(text); err != nil || back.Prefix != cfg.Prefix || back.Colors != cfg.Colors || !reflect.DeepEqual(back.Strip, cfg.Strip) ||
+		if back, err := defaults(false).read(text); err != nil || back.Prefix != cfg.Prefix || back.Colors != cfg.Colors || !reflect.DeepEqual(back.Strip, cfg.Strip) || back.Panes != cfg.Panes ||
 			!reflect.DeepEqual(back.Bindings, cfg.Bindings) || !reflect.DeepEqual(back.Chords, cfg.Chords) || !reflect.DeepEqual(back.Select, cfg.Select) || !reflect.DeepEqual(back.Programs, cfg.Programs) {
 			t.Fatalf("written as\n%s\nthe keys read back as %v, %v, %v, the strip as %+v, %v", text, back.Prefix, back.Bindings, back.Chords, back.Strip, err)
 		}

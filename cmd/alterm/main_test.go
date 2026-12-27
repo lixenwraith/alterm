@@ -76,16 +76,20 @@ func TestTheArgumentsNameACommand(t *testing.T) {
 	}{
 		{nil, "", client.Ask{}},
 		{[]string{"attach", "12"}, "attach", client.Ask{Session: 12}},
+		{[]string{"attach", "dev 2"}, "attach", client.Ask{Group: "dev 2"}},
 		{[]string{"new"}, "new", client.Ask{New: true}},
+		{[]string{"new", "-group", "dev"}, "new", client.Ask{New: true, Group: "dev"}},
+		{[]string{"new", "--group", "dev", "vim", "-group"}, "new", client.Ask{New: true, Group: "dev", Argv: []string{"vim", "-group"}}},
 		{[]string{"new", "vim", "-u", "NONE"}, "new", client.Ask{New: true, Argv: []string{"vim", "-u", "NONE"}}},
 		{[]string{"ls"}, "ls", client.Ask{}},
 		{[]string{"kill", "3"}, "kill", client.Ask{Session: 3}},
+		{[]string{"kill", "dev"}, "kill", client.Ask{Group: "dev"}},
 	} {
 		if v, ask, err := parse(c.args); err != nil || v.name != c.verb || !reflect.DeepEqual(ask, c.ask) {
 			t.Errorf("%q: %q, %+v, %v; want %q, %+v", c.args, v.name, ask, err, c.verb, c.ask)
 		}
 	}
-	for _, args := range [][]string{{"attach"}, {"attach", "x"}, {"attach", "0"}, {"kill", "1", "2"}, {"ls", "-l"}, {"run"}} {
+	for _, args := range [][]string{{"attach"}, {"attach", ""}, {"attach", "0"}, {"kill", "4294967296"}, {"kill", "1", "2"}, {"new", "-group"}, {"new", "-group", "a\n"}, {"ls", "-l"}, {"run"}} {
 		if v, _, err := parse(args); err == nil {
 			t.Errorf("%q: read as %q", args, v.name)
 		}
@@ -100,8 +104,8 @@ func TestLsPrintsTheTree(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	run := func(arg string) string {
-		out, _ := exec.Command(self, "-config", cfg.File, arg).CombinedOutput()
+	run := func(args ...string) string {
+		out, _ := exec.Command(self, append([]string{"-config", cfg.File}, args...)...).CombinedOutput()
 		return strings.TrimSpace(string(out))
 	}
 	if got := run("ls"); !strings.HasPrefix(got, "alterm: no sessions: no server answers at ") {
@@ -149,10 +153,23 @@ two
 	got := ""
 	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
 		if got = run("ls"); got == want {
-			return
+			break
 		}
 	}
-	t.Errorf("ls prints\n%s\nwant\n%s", got, want)
+	if got != want {
+		t.Errorf("ls prints\n%s\nwant\n%s", got, want)
+	}
+	for _, c := range []struct{ of, says, left string }{{"three", "alterm: no group three", "one two"}, {"9", "alterm: no session 9", "one two"}, {"4", "", "one"}, {"one", "", ""}} {
+		says, left := run("kill", c.of), ""
+		for _, l := range strings.Split(run("ls"), "\n") {
+			if l != "" && !strings.HasPrefix(l, " ") {
+				left = strings.TrimSpace(left + " " + l)
+			}
+		}
+		if says != c.says || left != c.left {
+			t.Errorf("kill %s says %q and leaves the groups %q, want %q and %q", c.of, says, left, c.says, c.left)
+		}
+	}
 }
 
 // own is settings of the test's own, whose server listens in a directory of its own, where
@@ -179,14 +196,24 @@ func own(t *testing.T, script, text string) config.Config {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		lines, _ := client.List(cfg)
-		for _, l := range lines {
+		for _, l := range sessions(cfg) {
 			if id, err := strconv.ParseUint(l[:strings.IndexByte(l, ':')], 10, 32); err == nil {
-				client.Kill(cfg, uint32(id))
+				client.Kill(cfg, client.Ask{Session: uint32(id)})
 			}
 		}
 	})
 	return cfg
+}
+
+// sessions is the lines ls has of the server's sessions
+func sessions(cfg config.Config) (of []string) {
+	lines, _ := client.List(cfg)
+	for _, l := range lines {
+		if l, ok := strings.CutPrefix(l, "    "); ok {
+			of = append(of, l)
+		}
+	}
+	return of
 }
 
 // outer is the terminal alterm is nested in: what it is written is fed to a
@@ -396,9 +423,9 @@ func TestAProgramIsToldItsSizeAsTabsComeAndGo(t *testing.T) {
 	keys("q")
 	has("nothing said", "", "24 80")
 	keys("\x02c")
-	has("another tab", " 1  2", "23 80")
+	has("another tab", " 1-  2", "23 80")
 	keys("\x02p")
-	has("the first beside it", " 1  2", "24 80", "23 80")
+	has("the first beside it, told as it is shown", " 1  2-", "24 80", "23 80")
 	keys("\x02n\x02&")
 	has("the first alone", "", "24 80", "23 80", "24 80")
 	keys("\x02d")
@@ -454,7 +481,7 @@ func (s shown) String() string {
 
 // A client whose server is replaced shows what any other does, whatever it is in the
 // middle of: a view scrolled back, a selection held by keys or by a button, a search and
-// its match, another session's tab, a program that writes and one that ends
+// its match, another session's tab and two panes of one, a program that writes and one that ends
 func TestAClientWhoseServerIsReplacedShowsWhatAnyOtherDoes(t *testing.T) {
 	if runtime.GOOS != "linux" && runtime.GOOS != "freebsd" {
 		t.Skip("the server runs on Linux and FreeBSD")
@@ -471,11 +498,13 @@ link) printf '\033]8;;https://example.org/\033\\a link\033]8;;\033\\ \033[4:3;58
 		{"a program that writes", "more\r", "more of them"}, {"a link", "link\r", "curly"},
 		{"the pointer pressed and dragged", "\x1b[<0;6;3M\x1b[<32;20;7M", ""}, {"and dragged on", "\x1b[<32;30;5M", ""},
 		{"and let go", "\x1b[<0;30;5m", ""}, {"the wheel", "\x1b[<64;5;5M\x1b[<64;5;5M", ""},
-		{"another session", "\x02c", "ready"}, {"the first again", "\x02n", ""}, {"its program ended", "end\r", "ready"},
+		{"another session", "\x02c", "ready"}, {"a pane beside it", "\x02|", "│"}, {"a page back in that", "\x02\x1b[5~", ""}, {"the other pane", "\x02o", ""},
+		{"a program that writes there", "more\r", "more of them"}, {"which ended", "end\r", ""}, {"and the other", "end\r", ""},
+		{"a session once more", "\x02c", "ready"}, {"the first again", "\x02n", ""}, {"its program ended", "end\r", "ready"},
 	}
 	var want []shown
 	run := func(t *testing.T, moves bool) {
-		cfg := own(t, script, "pointer = \"alterm\"\n")
+		cfg := own(t, script, "pointer = \"alterm\"\n[bindings]\nsplit_right = \"|\"\nfocus_right = \"o\"\n")
 		o, ended := nest(cfg, client.Ask{New: true})
 		last := o.shown()
 		o.shows(t, "ready") // from here on there is a server to replace

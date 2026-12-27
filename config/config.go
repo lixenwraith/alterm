@@ -66,10 +66,11 @@ var keyForms = [...]string{KeysFull: "full", KeysLegacy: "legacy"}
 type Command int
 
 const (
-	CommandNew  Command = iota // start a session and show it
-	CommandNext                // show the next session
-	CommandPrev                // show the one before
-	CommandTab1                // show the first tab by its place on the strip, and so on
+	CommandNew     Command = iota // start a session in a tab of its own
+	CommandNext                   // show the next tab
+	CommandPrev                   // show the one before
+	CommandTabLast                // show the one its group showed before
+	CommandTab1                   // show the first tab by its place on the strip, and so on
 	CommandTab2
 	CommandTab3
 	CommandTab4
@@ -79,9 +80,44 @@ const (
 	CommandTab8
 	CommandTab9
 	CommandTab10
-	CommandDetach       // leave the session shown, which goes on
-	CommandKill         // end the session shown
-	CommandList         // list the server's sessions, to show one
+	CommandTabName     // type the tab's name
+	CommandTabClose    // end every session of the tab, once that is typed
+	CommandMoveNext    // move the tab a place on along the strip
+	CommandMovePrev    // or back
+	CommandSplitRight  // start a session in a pane at the right of the one with the focus
+	CommandSplitDown   // or below it
+	CommandFocusLeft   // give the focus to the pane at the left
+	CommandFocusRight  // at the right
+	CommandFocusUp     // above
+	CommandFocusDown   // below
+	CommandBorderLeft  // move the pane's border a step to the left
+	CommandBorderRight // to the right
+	CommandBorderUp    // up
+	CommandBorderDown  // down
+	CommandFill        // have the pane fill its tab, or no more
+	CommandRotate      // have each pane take the place of the one before
+	CommandSend1       // send the pane to the first tab, the view staying, and so on
+	CommandSend2
+	CommandSend3
+	CommandSend4
+	CommandSend5
+	CommandSend6
+	CommandSend7
+	CommandSend8
+	CommandSend9
+	CommandSend10
+	CommandSendNext     // to the next tab, the view following
+	CommandSendPrev     // to the one before
+	CommandSendNew      // to a tab of its own
+	CommandGroupNew     // type a new group's name, and start a session there
+	CommandGroupName    // type the group's name
+	CommandGroupEnd     // end every session of the group, once that is typed
+	CommandGroupNext    // show the next group
+	CommandGroupPrev    // the one before
+	CommandGroupLast    // the one shown before this
+	CommandDetach       // end the client: every session goes on
+	CommandKill         // end the session of the pane with the focus
+	CommandList         // list the groups, their tabs and panes, to show one
 	CommandListChoose   // show the one chosen, over the list alone
 	CommandListLeave    // leave the list, over it alone
 	CommandPageUp       // scroll history back a page
@@ -100,9 +136,9 @@ const (
 	CommandSelect       // enter the mode that selects by keys, or leave it
 	CommandSearchBack   // type a text to search back for, in the mode
 	CommandSearchForth  // or forth
-	CommandSearchTake   // search for the text typed, over it alone
-	CommandSearchLeave  // leave it, over it alone
-	CommandSearchErase  // erase its last character, over it alone
+	CommandTextTake     // take the text typed on the strip, over it alone
+	CommandTextLeave    // leave it, over it alone
+	CommandTextErase    // erase its last character, over it alone
 	CommandReload       // read the settings again
 
 	CommandLeft         // the mode's cursor back a cell; from here on, the mode's alone
@@ -133,8 +169,8 @@ type Place uint8
 const (
 	AfterPrefix Place = 1 << iota // after the prefix, or with none set alone
 	Alone                         // alone, in the window, and nested where the settings have it so
-	OverList                      // over the list of sessions
-	OverText                      // over a search's text as it is typed
+	OverList                      // over the list of groups, tabs and panes
+	OverText                      // over a text as it is typed on the strip
 	InMode                        // in the mode that selects by keys
 
 	pressed = AfterPrefix | Alone
@@ -159,6 +195,7 @@ var commands = [Commands]struct {
 	CommandNew:          {"new", pressed, "c", "ctrl_shift_t", ""},
 	CommandNext:         {"next", pressed, "n", "ctrl_tab", ""},
 	CommandPrev:         {"prev", pressed, "p", "ctrl_shift_tab", ""},
+	CommandTabLast:      {"tab_last", pressed, "", "", ""},
 	CommandTab1:         {"tab_1", pressed, "", "", ""},
 	CommandTab2:         {"tab_2", pressed, "", "", ""},
 	CommandTab3:         {"tab_3", pressed, "", "", ""},
@@ -169,7 +206,42 @@ var commands = [Commands]struct {
 	CommandTab8:         {"tab_8", pressed, "", "", ""},
 	CommandTab9:         {"tab_9", pressed, "", "", ""},
 	CommandTab10:        {"tab_10", pressed, "", "", ""},
-	CommandDetach:       {"detach", pressed, "d", "ctrl_shift_w", ""},
+	CommandTabName:      {"tab_name", pressed, "", "", ""},
+	CommandTabClose:     {"tab_close", pressed, "", "", ""},
+	CommandMoveNext:     {"move_next", pressed, "", "", ""},
+	CommandMovePrev:     {"move_prev", pressed, "", "", ""},
+	CommandSplitRight:   {"split_right", pressed, "", "", ""},
+	CommandSplitDown:    {"split_down", pressed, "", "", ""},
+	CommandFocusLeft:    {"focus_left", pressed, "", "", ""},
+	CommandFocusRight:   {"focus_right", pressed, "", "", ""},
+	CommandFocusUp:      {"focus_up", pressed, "", "", ""},
+	CommandFocusDown:    {"focus_down", pressed, "", "", ""},
+	CommandBorderLeft:   {"border_left", pressed, "", "", ""},
+	CommandBorderRight:  {"border_right", pressed, "", "", ""},
+	CommandBorderUp:     {"border_up", pressed, "", "", ""},
+	CommandBorderDown:   {"border_down", pressed, "", "", ""},
+	CommandFill:         {"fill", pressed, "", "", ""},
+	CommandRotate:       {"rotate", pressed, "", "", ""},
+	CommandSend1:        {"send_1", pressed, "", "", ""},
+	CommandSend2:        {"send_2", pressed, "", "", ""},
+	CommandSend3:        {"send_3", pressed, "", "", ""},
+	CommandSend4:        {"send_4", pressed, "", "", ""},
+	CommandSend5:        {"send_5", pressed, "", "", ""},
+	CommandSend6:        {"send_6", pressed, "", "", ""},
+	CommandSend7:        {"send_7", pressed, "", "", ""},
+	CommandSend8:        {"send_8", pressed, "", "", ""},
+	CommandSend9:        {"send_9", pressed, "", "", ""},
+	CommandSend10:       {"send_10", pressed, "", "", ""},
+	CommandSendNext:     {"send_next", pressed, "", "", ""},
+	CommandSendPrev:     {"send_prev", pressed, "", "", ""},
+	CommandSendNew:      {"send_new", pressed, "", "", ""},
+	CommandGroupNew:     {"group_new", pressed, "", "", ""},
+	CommandGroupName:    {"group_name", pressed, "", "", ""},
+	CommandGroupEnd:     {"group_end", pressed, "", "", ""},
+	CommandGroupNext:    {"group_next", pressed, "", "", ""},
+	CommandGroupPrev:    {"group_prev", pressed, "", "", ""},
+	CommandGroupLast:    {"group_last", pressed, "", "", ""},
+	CommandDetach:       {"detach", pressed, "d", "", ""},
 	CommandKill:         {"kill", pressed, "&", "", ""},
 	CommandList:         {"list", pressed | OverList, "s", "", ""},
 	CommandListChoose:   {"list_choose", OverList, "enter", "", ""},
@@ -190,9 +262,9 @@ var commands = [Commands]struct {
 	CommandSelect:       {"select", pressed, "[ space", "ctrl_shift_space", ""},
 	CommandSearchBack:   {"search_back", pressed | InMode, "?", "ctrl_shift_f", "?"},
 	CommandSearchForth:  {"search_forth", pressed | InMode, "/", "", "/"},
-	CommandSearchTake:   {"search_take", OverText, "enter", "", ""},
-	CommandSearchLeave:  {"search_leave", OverText, "escape", "", ""},
-	CommandSearchErase:  {"search_erase", OverText, "backspace", "", ""},
+	CommandTextTake:     {"text_take", OverText, "enter", "", ""},
+	CommandTextLeave:    {"text_leave", OverText, "escape", "", ""},
+	CommandTextErase:    {"text_erase", OverText, "backspace", "", ""},
 	CommandReload:       {"reload", pressed, "", "", ""},
 	CommandLeft:         {"left", InMode, "", "", "h left"},
 	CommandRight:        {"right", InMode, "", "", "l right"},
@@ -263,6 +335,7 @@ type Config struct {
 	TextSize        int               // the pixels a line is tall as the window opens, on Windows times its display's scale
 	FallbackFonts   []string          // the window's fonts for what Hack lacks: whole paths, some with a # and a face's number
 	Strip           Strip             // when the strip of tabs has a row of its own, and what stands on it
+	Panes           Panes             // how the lines between a tab's panes are drawn, and how far one moves
 	Pointer         Pointer           // who takes the pointer nested
 	PointerModifier terminal.Modifier // held, gives alterm the pointer a program takes
 	ZoomModifier    terminal.Modifier // held, has the wheel zoom the window; 0, it never does
@@ -281,6 +354,16 @@ type Config struct {
 	Colors          Colors
 	File            string // the settings file read, its whole path, "" for none
 }
+
+// Panes are the lines between a tab's panes: their style, that over it of those at the pane with
+// the focus, and the cells a border moves by
+type Panes struct {
+	Line, Focused Style
+	Step          int
+}
+
+// stepMost bounds the cells a border moves by
+const stepMost = 100
 
 // Colors are the window's own, under those a program sets: its foreground and background, and
 // the first sixteen of its palette
@@ -356,6 +439,11 @@ type file struct {
 		Place *string  `toml:"place"`
 	} `toml:"programs"`
 	Strip strip `toml:"strip"`
+	Panes struct {
+		Line    styled `toml:"line"`
+		Focused styled `toml:"focused"`
+		Step    int    `toml:"step"`
+	} `toml:"panes"`
 	Links struct {
 		Modifier string   `toml:"modifier"`
 		Schemes  []string `toml:"schemes"`
@@ -391,6 +479,7 @@ func defaults(windows bool) file {
 		}
 	}
 	f.Strip.Row, f.Strip.At, f.Strip.Align, f.Strip.Tab.Text = stripRows[RowAlways], stripAts[0], aligns[0], " {number}{ title}{marks} "
+	f.Panes.Focused.Style, f.Panes.Step = "#00cd00", 5
 	f.Links.Modifier, f.Links.Schemes, f.Links.Opener = "ctrl", []string{"http", "https"}, []string{"xdg-open"}
 	own := drawn()
 	f.Colors.Foreground, f.Colors.Background = own.Foreground.Hex(), own.Background.Hex()
@@ -406,7 +495,7 @@ func defaults(windows bool) file {
 
 // Default is alterm with no settings file
 func Default() Config {
-	cfg, faults := defaults(onWindows).config()
+	cfg, faults := defaults(onWindows).config([len(tables)]spelled{})
 	if len(faults) > 0 {
 		panic("config: a default is refused: " + faults[0].why)
 	}
@@ -644,7 +733,7 @@ func (f file) read(data []byte) (Config, error) {
 		key, _, _ := strings.Cut(err.Error(), ": ")
 		return Config{}, refusal(data, []fault{{key: key, why: err.Error()}})
 	}
-	unknown, chords := toml.Unmapped(tree, &f), f.Chords // as the file has them, with no default beside
+	unknown, given := toml.Unmapped(tree, &f), [len(tables)]spelled{f.Bindings, f.Chords, f.Select} // as the file has them, with no default beside
 	for i, keys := range was.keys() {
 		set := f.keys()[i]
 		for name := range *set {
@@ -664,16 +753,17 @@ func (f file) read(data []byte) (Config, error) {
 		}
 		return Config{}, refusal(data, faults)
 	}
-	cfg, faults := f.config()
+	cfg, faults := f.config(given)
 	if len(faults) > 0 {
 		return Config{}, refusal(data, faults)
 	}
-	cfg.Unsent = cfg.unsent(chords)
+	cfg.Unsent = cfg.unsent(given[1])
 	return cfg, nil
 }
 
-// config is the Config f spells, and each value it cannot be
-func (f file) config() (Config, []fault) {
+// config is the Config f spells, and each value it cannot be. Of its keys those given are a
+// file's, which come ahead of any that a command has by default.
+func (f file) config(given [len(tables)]spelled) (Config, []fault) {
 	var faults []fault
 	clash := func(key, beside, format string, v ...any) {
 		faults = append(faults, fault{key, beside, key + ": " + fmt.Sprintf(format, v...)})
@@ -729,6 +819,8 @@ func (f file) config() (Config, []fault) {
 	for i, spelled := range f.Colors.Palette[:min(len(f.Colors.Palette), len(cfg.Colors.Palette))] {
 		cfg.Colors.Palette[i] = colored("colors.palette", spelled)
 	}
+	within("panes.step", f.Panes.Step, 1, stepMost)
+	cfg.Panes = Panes{styleOf(refuse, "panes.line", f.Panes.Line), styleOf(refuse, "panes.focused", f.Panes.Focused), f.Panes.Step}
 programs:
 	for _, name := range slices.Sorted(maps.Keys(f.Programs)) {
 		p, key, place := f.Programs[name], toml.Key{"programs", name}.String(), 0
@@ -754,46 +846,53 @@ programs:
 		Chord
 		at Place
 	}
-	type owned struct {
-		Command
-		name string
-	}
-	owner := make(map[key]owned)
-	for i, keys := range cfg.keys() {
+	owner := make(map[key]Command)
+	for _, keys := range cfg.keys() {
 		*keys = make(Keys, int(Commands)+len(cfg.Programs))
-		for c := range Command(len(*keys)) {
-			name, at := toml.Key{tables[i].name, cfg.name(c)}.String(), c.at()&tables[i].at
-			if at&AfterPrefix != 0 && f.Prefix == "" { // pressed alone, as the window's chords are
-				at |= Alone
+	}
+	bind := func(i int, c Command, given bool) {
+		name, at := toml.Key{tables[i].name, cfg.name(c)}.String(), c.at()&tables[i].at
+		if at&AfterPrefix != 0 && f.Prefix == "" { // pressed alone, as the window's chords are
+			at |= Alone
+		}
+		for _, spelled := range (*f.keys()[i])[cfg.name(c)] {
+			k, err := ParseChord(spelled)
+			if err == nil && k == (Chord{}) {
+				continue
 			}
-			for _, spelled := range (*f.keys()[i])[cfg.name(c)] {
-				k, err := ParseChord(spelled)
-				if err == nil && k == (Chord{}) {
-					continue
-				}
-				taken := slices.IndexFunc(places[:], func(p Place) bool {
-					o, ok := owner[key{k, p}]
-					return at&p != 0 && ok && o.Command != c
-				})
-				switch {
-				case err != nil:
-					refuse(name, "%v", err)
-				case k == cfg.Prefix && at != InMode: // there, pressed twice it is the mode's
-					clash(name, "prefix", "%s is the prefix, which pressed twice is sent to the program", k)
-				case at&Alone != 0 && k.Types():
-					clash(name, "prefix", "%s types, which a key pressed alone must not", k)
-				case at&OverText != 0 && k.Types():
-					refuse(name, "%s types, which over a search's text is that text", k)
-				case taken >= 0:
-					o := owner[key{k, places[taken]}]
-					clash(name, o.name, "%s is %s's key", k, cfg.name(o.Command))
-				default:
-					(*keys)[c] = append((*keys)[c], k)
-					for _, p := range places {
-						if at&p != 0 {
-							owner[key{k, p}] = owned{c, name}
-						}
+			taken := slices.IndexFunc(places[:], func(p Place) bool {
+				o, ok := owner[key{k, p}]
+				return at&p != 0 && ok && o != c
+			})
+			leads := k == cfg.Prefix && at != InMode // there, pressed twice it is the mode's
+			switch {
+			case err != nil:
+				refuse(name, "%v", err)
+			case !given && (leads || taken >= 0): // the file has it for something else
+			case leads:
+				clash(name, "prefix", "%s is the prefix, which pressed twice is sent to the program", k)
+			case at&Alone != 0 && k.Types():
+				clash(name, "prefix", "%s types, which a key pressed alone must not", k)
+			case at&OverText != 0 && k.Types():
+				refuse(name, "%s types, which over a text typed is that text", k)
+			case taken >= 0:
+				refuse(name, "%s is %s's key", k, cfg.name(owner[key{k, places[taken]}]))
+			default:
+				keys := *cfg.keys()[i]
+				keys[c] = append(keys[c], k)
+				for _, p := range places {
+					if at&p != 0 {
+						owner[key{k, p}] = c
 					}
+				}
+			}
+		}
+	}
+	for _, byFile := range [...]bool{true, false} {
+		for i := range tables {
+			for c := range Commands + Command(len(cfg.Programs)) {
+				if _, set := given[i][cfg.name(c)]; set == byFile {
+					bind(i, c, byFile)
 				}
 			}
 		}

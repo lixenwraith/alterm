@@ -1,0 +1,696 @@
+package client
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/lixenwraith/alterm/config"
+	"github.com/lixenwraith/alterm/core"
+	"github.com/lixenwraith/alterm/view"
+	"github.com/lixenwraith/alterm/wire"
+	"github.com/lixenwraith/terminal"
+)
+
+// record is what a client knows of a pane beside the tree, whether it shows that or not
+type record struct {
+	joins int    // the Attaches of it not answered yet
+	used  uint64 // when it had the focus last, by the client's count
+
+	// The selections its program sets: how many as was told last and as they were last asked for,
+	// those not answered yet, and the count each was put at as it was taken; and whether none told
+	// of is new yet, as the client has just started
+	count, copies uint32
+	asks          int
+	copied        [core.Selections]uint32
+	old           bool
+}
+
+// ask is a change of the tree asked for and not answered yet, by the client's number for it
+type ask struct {
+	n     uint32
+	size  size                       // of the session it starts, none where it starts none
+	id    uint32                     // that session, once that is joined
+	leads string                     // what the strip says ahead of why it was refused
+	then  func(c *client, id uint32) // what follows once the tree has that
+}
+
+// entry is the one of all that is id's, nil for none
+func entry[T any](all []T, id uint32, of func(*T) uint32) *T {
+	for i := range all {
+		if of(&all[i]) == id {
+			return &all[i]
+		}
+	}
+	return nil
+}
+
+func (c *client) groupOf(id uint32) *wire.Group {
+	return entry(c.tree.Groups, id, func(g *wire.Group) uint32 { return g.ID })
+}
+
+func (c *client) tabOf(id uint32) *wire.Tab {
+	return entry(c.tree.Tabs, id, func(t *wire.Tab) uint32 { return t.ID })
+}
+
+func (c *client) paneOf(id uint32) *wire.Pane {
+	return entry(c.tree.Panes, id, func(p *wire.Pane) uint32 { return p.ID })
+}
+
+// placeOf is the group and the tab of t that have pane id, nil where none do
+func placeOf(t *wire.Tree, id uint32) (*wire.Group, *wire.Tab) {
+	for i := range t.Tabs {
+		if tab := &t.Tabs[i]; slices.ContainsFunc(tab.Parts, func(p wire.Part) bool { return p.Of == 0 && p.ID == id }) {
+			for j := range t.Groups {
+				if slices.Contains(t.Groups[j].Tabs, tab.ID) {
+					return &t.Groups[j], tab
+				}
+			}
+		}
+	}
+	return nil, nil
+}
+
+// sound reports whether each group of a tree has a tab and shows one of its own, and there is each
+// group, tab and pane that is named, once
+func sound(t *wire.Tree) bool {
+	once := map[[2]uint32]bool{}
+	is := func(kind, id uint32) bool {
+		at := [2]uint32{kind, id}
+		if id == 0 || once[at] {
+			return false
+		}
+		once[at] = true
+		return true
+	}
+	tabs, panes := 0, 0
+	for _, g := range t.Groups {
+		if tabs += len(g.Tabs); !is(0, g.ID) || !slices.Contains(g.Tabs, g.Shown) {
+			return false
+		}
+		for _, id := range g.Tabs {
+			if !is(1, id) {
+				return false
+			}
+		}
+	}
+	for _, tab := range t.Tabs {
+		for _, p := range tab.Parts {
+			if p.Of == 0 {
+				if panes++; !is(2, p.ID) {
+					return false
+				}
+			}
+		}
+	}
+	return len(t.Order) == len(t.Groups) && len(t.Tabs) == tabs && len(t.Panes) == panes
+}
+
+// keep takes what the tree is by now, and lets go of what is known of panes that are gone
+func (c *client) keep(t *wire.Tree) error {
+	for i := range t.Panes { // one whose program ended with a selection set is told of here alone
+		c.counted(t.Panes[i].ID, t.Panes[i].Copies)
+	}
+	if t.Apply(&c.tree); !sound(&c.tree) {
+		return fmt.Errorf("the server sent what no alterm server sends: %w", wire.ErrPayload)
+	}
+	c.begun, c.untold = true, true
+	c.sessions = slices.DeleteFunc(c.sessions, func(s *session) bool { return !s.attached && !s.shown && c.paneOf(s.id) == nil })
+	if t := c.typing; t != nil && t.of != nil && c.find(t.of.id) != t.of {
+		c.typing = nil
+	}
+	for id, r := range c.records {
+		if r.asks == 0 && r.count == r.copies && c.paneOf(id) == nil && c.find(id) == nil {
+			delete(c.records, id)
+		}
+	}
+	return nil
+}
+
+// treed takes a change of the tree, and with it what the client asked for that is done: then it
+// shows what the tree has it show, and does what was typed meanwhile
+func (c *client) treed(m wire.Message) error {
+	t := m.(*wire.Tree)
+	if err := c.keep(t); err != nil {
+		return err
+	}
+	for len(c.asks) > 0 && c.asks[0].n <= t.N {
+		a := c.asks[0]
+		if c.asks = c.asks[1:]; a.then != nil {
+			a.then(c, a.id)
+		}
+	}
+	if c.list != nil {
+		c.relist()
+	}
+	c.heed()
+	c.owed = c.retab() || c.owed
+	c.catchUp()
+	return nil
+}
+
+// change asks for a change of the tree, by a number of the client's: what is typed behind it waits
+// until the server has done it, or refused
+func (c *client) change(m *wire.Change) {
+	c.untyped()
+	c.numbers++
+	m.N = c.numbers
+	c.asks = append(c.asks, ask{n: m.N})
+	c.put(m)
+}
+
+// start asks for a new session at p, running argv, the server's shell with none, and has then done
+// once the tree has it. Its size is the one it is to have here. It starts where the pane beside it
+// is, and in a tab of its own where alterm was started.
+func (c *client) start(argv []string, p wire.Place, leads string, then func(c *client, id uint32)) {
+	c.untyped()
+	c.numbers++
+	tabs, dir, at := 1, c.dir, view.Rect{}
+	if g := c.groupOf(p.To); p.Side == 0 && g != nil {
+		tabs += len(g.Tabs)
+	}
+	if at = c.area(tabs); p.Side != 0 {
+		dir, at = "", c.area(c.tabs)
+		if l, fits := lay(split(c.tab.Parts, p.To, p.Side == wire.SideBelow), at); fits && l.find(0) >= 0 {
+			at = l.panes[l.find(0)].at
+		}
+	}
+	c.asks = append(c.asks, ask{n: c.numbers, size: size{at.W, at.H}, leads: leads, then: then})
+	c.put(&wire.Attach{Cols: at.W, Rows: at.H, Dir: dir, Argv: argv, N: c.numbers, Place: p})
+}
+
+// refused says why the server refused what the client asked, or with no pane shown, as the start
+// was refused, ends the client with it. What has no number it refuses only of a session that ended
+// meanwhile, and the tree says so.
+func (c *client) refused(m wire.Message) error {
+	e := m.(*wire.Error)
+	i := slices.IndexFunc(c.asks, func(a ask) bool { return a.n == e.N })
+	if e.N == 0 || i < 0 {
+		return nil
+	}
+	a := c.asks[i]
+	c.asks = slices.Delete(c.asks, i, i+1)
+	if c.focus == nil {
+		return errors.New(a.leads + e.Text)
+	}
+	c.message, c.owed = a.leads+e.Text, true
+	c.heed()
+	c.catchUp()
+	return nil
+}
+
+// attached takes the answer to an Attach: of a session that was started, which the tree has next,
+// or of one there was, whose first update is to come
+func (c *client) attached(m wire.Message) error {
+	id := m.(*wire.Attached).Session
+	if r := c.records[id]; r != nil && r.joins > 0 {
+		r.joins--
+		return nil
+	}
+	if i := slices.IndexFunc(c.asks, func(a ask) bool { return a.size != size{} && a.id == 0 }); i >= 0 && c.find(id) == nil {
+		s := c.session(id)
+		s.attached, s.joined, s.told, c.asks[i].id = true, time.Now(), c.asks[i].size, id
+	}
+	return nil
+}
+
+// session is what the client has of pane id, made where it has nothing
+func (c *client) session(id uint32) *session {
+	s := c.find(id)
+	if s == nil {
+		s = &session{id: id, of: c.record(id)}
+		s.pane.Screen = &s.screen
+		c.sessions = append(c.sessions, s)
+	}
+	return s
+}
+
+func (c *client) record(id uint32) *record {
+	r := c.records[id]
+	if r == nil {
+		r = &record{old: !c.begun}
+		c.records[id] = r
+	}
+	return r
+}
+
+// heed has the client show its group as the tree has that, once all that it asked for is done or
+// refused: with the group gone, the one it showed before, or else the one that takes its place, and
+// with the last it ends.
+func (c *client) heed() {
+	if len(c.asks) > 0 || !c.begun {
+		return
+	}
+	g := c.groupOf(c.group)
+	if g == nil {
+		if len(c.tree.Groups) == 0 {
+			c.done = true
+			return
+		}
+		if g = c.groupOf(c.before); g == nil {
+			g = &c.tree.Groups[min(c.order, len(c.tree.Groups)-1)]
+		}
+		c.group, c.before = g.ID, 0
+		c.lead(g)
+	}
+	c.order = slices.Index(c.tree.Order, g.ID)
+	c.tab, c.tabs, c.untold = *c.tabOf(g.Shown), len(g.Tabs), true
+	c.arrange()
+	for _, r := range c.records {
+		r.old = r.old && r.joins > 0
+	}
+}
+
+// lead has the panes of the tab that g shows take this client's sizes, which are those of who
+// typed there last or changed the tab: to show it is a change, though it is shown
+func (c *client) lead(g *wire.Group) { c.put(&wire.Change{Do: wire.TabShow, ID: g.Shown}) }
+
+// showGroup has the client show another group, which no other client is told of
+func (c *client) showGroup(id uint32) {
+	if g := c.groupOf(id); g != nil && id != c.group {
+		c.untyped()
+		c.before, c.group = c.group, id
+		c.lead(g)
+		c.heed()
+	}
+}
+
+// goTo shows a group, of that a tab, and has the pane there have the focus, 0 for the ones that are
+func (c *client) goTo(group, tab, pane uint32) {
+	if tab == 0 {
+		c.showGroup(group)
+		return
+	}
+	if pane != 0 {
+		c.change(&wire.Change{Do: wire.PaneFocus, ID: pane})
+	}
+	if c.change(&wire.Change{Do: wire.TabShow, ID: tab}); group != c.group {
+		c.before, c.group = c.group, group
+	}
+}
+
+// area is the panes' cells in the frame with so many tabs in the group: all but a row of the strip's
+func (c *client) area(tabs int) view.Rect {
+	at := view.Rect{W: max(c.view.W, 1), H: c.view.H}
+	if !c.bare(tabs) {
+		if at.H--; c.cfg.Strip.Top {
+			at.Y = 1
+		}
+	}
+	at.H = max(at.H, 1)
+	return at
+}
+
+// arrange lays the tab shown in the frame and has the client be attached to the panes that are shown
+// and to no other, each told its size here where that is not what it was told last. A pane that
+// fills its tab is shown alone, and so is the one with the focus where there is no cell for each.
+func (c *client) arrange() {
+	if len(c.tab.Parts) == 0 {
+		return
+	}
+	at := c.area(c.tabs)
+	l, fits := lay(c.tab.Parts, at)
+	if c.tab.Fill || !fits {
+		l = layout{panes: []placed{{c.tab.Focus, at}}}
+	}
+	c.alone = len(c.tab.Parts) > 1 && len(l.panes) == 1
+	was, focus, same := c.focus, (*session)(nil), len(l.panes) == len(c.panes)
+	for _, s := range c.panes {
+		s.shown = false
+	}
+	panes := make([]*session, 0, len(l.panes))
+	for i, p := range l.panes {
+		s := c.session(p.id)
+		if same = same && s == c.panes[i] && s.pane.Place == p.at; p.id == c.tab.Focus {
+			focus = s
+		}
+		s.shown, s.pane.Place = true, p.at
+		panes = append(panes, s)
+	}
+	if was != nil && was != focus && c.focused && was.attached && c.paneOf(was.id) != nil { // as a terminal tells its program
+		c.put(&wire.Input{Session: was.id, Event: terminal.Event{Type: terminal.EventFocus}})
+	}
+	c.panes, c.focus = panes, focus
+	c.sessions = slices.DeleteFunc(c.sessions, func(s *session) bool { return !s.shown && !c.hidden(s) })
+	for _, s := range panes {
+		c.meet(s)
+	}
+	if was != focus {
+		c.uses++
+		focus.of.used = c.uses
+		if c.focused {
+			c.put(&wire.Input{Session: focus.id, Event: terminal.Event{Type: terminal.EventFocus, Focused: true}})
+		}
+	}
+	if !same || was != focus {
+		c.frame.Panes, c.frame.Borders, c.renames, c.owed = make([]*view.Pane, 0, len(panes)), l.borders, true, true
+		for i, s := range panes {
+			if c.frame.Panes = append(c.frame.Panes, &s.pane); s == focus {
+				c.frame.Focus = i
+			}
+		}
+		if was != focus { // the strip may be over a row of one alone, and no update says so
+			for _, s := range panes {
+				c.reheight(s)
+			}
+		}
+	}
+	c.follow()
+}
+
+// meet has the client be attached to a pane that is shown, at the size it has here
+func (c *client) meet(s *session) {
+	is := size{s.pane.Place.W, s.pane.Place.H}
+	if is == s.told && s.attached {
+		return
+	}
+	if s.told, s.asked = is, false; s.attached { // its view shows other lines
+		c.put(&wire.Resize{Session: s.id, Cols: is[0], Rows: is[1]})
+		return
+	}
+	s.attached, s.applied, s.joined = true, false, time.Now()
+	s.of.joins++
+	c.put(&wire.Attach{Session: s.id, Cols: is[0], Rows: is[1]})
+}
+
+// hidden has the client leave a pane that is shown no more, and reports whether it keeps what it has
+// of that: a view of its own, scrolled back, in the mode that selects or with cells selected, or
+// one whose program ended, for what is yet to come of it
+func (c *client) hidden(s *session) (kept bool) {
+	if c.unsearch(s); c.paneOf(s.id) == nil {
+		if c.typing != nil && c.typing.of == s {
+			c.typing = nil
+		}
+		return s.attached && s.of.joins == 0 // else the server, which tells of that first, refuses it
+	}
+	if s.attached {
+		if s.mode != nil {
+			s.mode.goes, s.mode.then = nil, nil
+		}
+		s.attached, s.owes, s.asking, s.coloring, s.naming, s.told = false, false, false, false, false, size{}
+		c.put(&wire.Detach{Session: s.id})
+	}
+	return s.mode != nil || s.screen.Back > 0 || s.sel != nil
+}
+
+// exited lets go of a session whose program ended
+func (c *client) exited(m wire.Message) error {
+	if s := c.find(m.(*wire.Exited).Session); s != nil {
+		if s.attached = false; !s.shown { // else the tree says so, which waits for what was asked
+			c.sessions = slices.DeleteFunc(c.sessions, func(of *session) bool { return of == s })
+		}
+	}
+	return nil
+}
+
+// step shows the tab d places on, round the strip's ends
+func (c *client) step(d int) { c.showTab(c.around(d)) }
+
+// around is the tab of the group shown that is d places on from its own, round the strip's ends
+func (c *client) around(d int) uint32 {
+	g := c.groupOf(c.group)
+	return g.Tabs[(slices.Index(g.Tabs, g.Shown)+d+len(g.Tabs))%len(g.Tabs)]
+}
+
+func (c *client) showTab(id uint32) {
+	if id != c.tab.ID && id != 0 {
+		c.change(&wire.Change{Do: wire.TabShow, ID: id})
+	}
+}
+
+// tab is the command that shows the nth tab on the strip, where there is one
+func tab(n int) func(*client, *session) {
+	return func(c *client, _ *session) {
+		if g := c.groupOf(c.group); n <= len(g.Tabs) {
+			c.showTab(g.Tabs[n-1])
+		}
+	}
+}
+
+// send is the command that sends the pane to the nth tab, which stays hidden
+func send(n int) func(*client, *session) {
+	return func(c *client, s *session) {
+		if g := c.groupOf(c.group); n <= len(g.Tabs) && g.Tabs[n-1] != c.tab.ID {
+			c.sendTo(s, g.Tabs[n-1])
+			if len(c.tab.Parts) > 1 { // else its tab goes with it
+				c.change(&wire.Change{Do: wire.TabShow, ID: c.tab.ID})
+			}
+		}
+	}
+}
+
+// sendTo sends s's pane to another tab, below the one with the focus there. The server shows it.
+func (c *client) sendTo(s *session, tab uint32) {
+	if tab != c.tab.ID {
+		c.change(&wire.Change{Do: wire.PaneSend, ID: s.id, Place: wire.Place{Side: wire.SideBelow, To: c.tabOf(tab).Focus}})
+	}
+}
+
+// sendNew sends s's pane to a tab of its own, the last on the strip, where it is not alone in one
+func (c *client) sendNew(s *session) {
+	if len(c.tab.Parts) > 1 {
+		c.change(&wire.Change{Do: wire.PaneSend, ID: s.id, Place: wire.Place{To: c.group}})
+	}
+}
+
+// moveTab moves the tab d places on along the strip, round its ends
+func (c *client) moveTab(d int) {
+	if g := c.groupOf(c.group); len(g.Tabs) > 1 {
+		at := (slices.Index(g.Tabs, c.tab.ID)+d+len(g.Tabs))%len(g.Tabs) + 1
+		c.change(&wire.Change{Do: wire.TabMove, ID: c.tab.ID, Place: wire.Place{To: c.group, At: at}})
+	}
+}
+
+// splits is the command that starts a session on a side of the pane
+func splits(side uint8) func(*client, *session) {
+	return func(c *client, s *session) { c.start(nil, wire.Place{Side: side, To: s.id}, "", nil) }
+}
+
+// focuses is the command that gives the focus to the pane on a side, of several the one that had it
+// last, or else the first
+func focuses(side int) func(*client, *session) {
+	return func(c *client, s *session) {
+		l := whole(c.tab.Parts, c.area(c.tabs))
+		to, used := uint32(0), uint64(0)
+		for _, id := range l.beside(s.id, side) {
+			if r := c.record(id); to == 0 || r.used > used {
+				to, used = id, r.used
+			}
+		}
+		if to != 0 {
+			c.change(&wire.Change{Do: wire.PaneFocus, ID: to})
+		}
+	}
+}
+
+// borders is the command that moves the pane's border a step to a side, where the borders show
+func borders(side int) func(*client, *session) {
+	return func(c *client, s *session) {
+		if len(c.panes) > 1 {
+			if of, shares := moved(c.tab.Parts, c.area(c.tabs), s.id, side, c.cfg.Panes.Step); shares != nil {
+				c.change(&wire.Change{Do: wire.SplitShare, ID: of, Shares: shares})
+			}
+		}
+	}
+}
+
+// fillTab has the pane fill its tab, or no more
+func (c *client) fillTab(s *session) {
+	if m := (&wire.Change{Do: wire.PaneFill, ID: s.id}); len(c.tab.Parts) > 1 {
+		if !c.tab.Fill {
+			m.At = 1
+		}
+		c.change(m)
+	}
+}
+
+func (c *client) rotate(*session) {
+	if len(c.tab.Parts) > 1 {
+		c.change(&wire.Change{Do: wire.TabRotate, ID: c.tab.ID, Place: wire.Place{At: 1}}) // back, each to the place before
+	}
+}
+
+// stepGroup shows the group d places on, round the last
+func (c *client) stepGroup(d int) {
+	n := len(c.tree.Order)
+	c.showGroup(c.tree.Order[(slices.Index(c.tree.Order, c.group)+d+n)%n])
+}
+
+// nameTab types a name for the tab, none for its program's again
+func (c *client) nameTab(*session) {
+	id := c.tab.ID
+	c.asksFor("tab's name", func(c *client, name string) {
+		c.change(&wire.Change{Do: wire.TabName, ID: id, Place: wire.Place{Name: name}})
+	})
+}
+
+func (c *client) nameGroup(*session) {
+	id := c.group
+	c.asksFor("group's name", func(c *client, name string) {
+		if name != "" {
+			c.change(&wire.Change{Do: wire.GroupName, ID: id, Place: wire.Place{Name: name}})
+		}
+	})
+}
+
+// newGroup types the name of a new group, and shows it with a session started there, or the one
+// there is of that name
+func (c *client) newGroup(*session) {
+	c.asksFor("new group", func(c *client, name string) {
+		if i := slices.IndexFunc(c.tree.Groups, func(g wire.Group) bool { return g.Name == name }); i >= 0 {
+			c.showGroup(c.tree.Groups[i].ID)
+		} else if name != "" {
+			c.start(nil, wire.Place{Name: name}, "", (*client).showStarted)
+		}
+	})
+}
+
+// showStarted has the group shown be that of the session id, just started
+func (c *client) showStarted(id uint32) {
+	if g, _ := placeOf(&c.tree, id); g != nil && g.ID != c.group {
+		c.before, c.group = c.group, g.ID
+	}
+}
+
+// yes is what is typed for what ends every program of a tab or a group
+const yes = "y"
+
+// closeTab ends every program in the tab, and endGroup in the group, once that is typed
+func (c *client) closeTab(*session) {
+	id, g := c.tab.ID, c.groupOf(c.group)
+	c.asksFor(fmt.Sprintf("close tab %d, %s for yes", slices.Index(g.Tabs, id)+1, yes), func(c *client, text string) {
+		if text == yes {
+			c.change(&wire.Change{Do: wire.TabClose, ID: id})
+		}
+	})
+}
+
+func (c *client) endGroup(*session) {
+	id, name := c.group, c.groupOf(c.group).Name
+	c.asksFor(fmt.Sprintf("end group %s, %s for yes", name, yes), func(c *client, text string) {
+		if text == yes {
+			c.change(&wire.Change{Do: wire.GroupEnd, ID: id})
+		}
+	})
+}
+
+// launch runs one of the settings' programs over the tab shown: with no terminal, as often as its
+// key is pressed, or in a tab of the group's, which has its name and is shown where it is there
+func (c *client) launch(p *config.Program) {
+	if !p.Tab {
+		c.spawn(p.Run, ofProgram(p.Name))
+		return
+	}
+	for _, id := range c.groupOf(c.group).Tabs {
+		if c.tabOf(id).Name == p.Name {
+			c.showTab(id)
+			return
+		}
+	}
+	c.start(p.Run, wire.Place{To: c.group}, ofProgram(p.Name), func(c *client, id uint32) {
+		if _, tab := placeOf(&c.tree, id); tab != nil { // it has not ended since
+			c.change(&wire.Change{Do: wire.TabName, ID: tab.ID, Place: wire.Place{Name: p.Name}})
+		}
+	})
+}
+
+// target is a line of the list: a group, or of that a tab, or of that a pane
+type target struct{ group, tab, pane uint32 }
+
+// listing is the groups, their tabs and their panes listed for the user to choose one
+type listing struct {
+	to   []target
+	view view.List
+}
+
+// listed lists the tree, the pane with the focus chosen
+func (c *client) listed(*session) {
+	c.list, c.owed = &listing{}, true
+	c.relist()
+	if i := slices.Index(c.list.to, target{c.group, c.tab.ID, c.tab.Focus}); i >= 0 {
+		c.list.view.Selected = i
+	}
+}
+
+// relist has the list be of the tree as it is by now, the same line of it chosen
+func (c *client) relist() {
+	keys, was := c.cfg.Bindings, target{}
+	first := func(of ...config.Command) (k config.Chord) {
+		for _, cmd := range of {
+			if len(keys[cmd]) > 0 && k == (config.Chord{}) {
+				k = keys[cmd][0]
+			}
+		}
+		return k
+	}
+	l := c.list
+	if len(l.to) > 0 {
+		was = l.to[l.view.Selected]
+	}
+	l.to, l.view = nil, view.List{Selected: l.view.Selected, Title: fmt.Sprintf("groups, tabs and panes: %v shows one, %v leaves",
+		first(config.CommandListChoose), first(config.CommandListLeave, config.CommandList))}
+	lines(&c.tree, func(to target, line string) {
+		l.to, l.view.Lines = append(l.to, to), append(l.view.Lines, line)
+	}, func(p *wire.Pane) []string { return nil })
+	if i := slices.Index(l.to, was); i >= 0 {
+		l.view.Selected = i
+	}
+	l.view.Selected, c.owed = max(min(l.view.Selected, len(l.to)-1), 0), true
+}
+
+// chosen shows what is chosen of the list
+func (c *client) chosen(l *listing) {
+	if c.list = nil; len(l.to) > 0 {
+		to := l.to[l.view.Selected]
+		c.goTo(to.group, to.tab, to.pane)
+	}
+}
+
+// lines has do take a line for each group of a tree, each tab and each pane, in their order: a group's
+// its name, a tab's its place and its name, and a pane's its session's number, its program and where
+// that is, what more says of it, and its title last
+func lines(t *wire.Tree, do func(to target, line string), more func(p *wire.Pane) []string) {
+	tabs, panes := t.Tabs, t.Panes // as a copy has them: each group's behind one another, and each tab's
+	for _, g := range t.Groups {
+		do(target{group: g.ID}, g.Name)
+		for i, tab := range tabs[:len(g.Tabs)] {
+			says := []string{strings.TrimRight(fmt.Sprintf("  %d %s", i+1, tab.Name), " ")}
+			if tab.ID == g.Shown {
+				says = append(says, "shown")
+			}
+			do(target{group: g.ID, tab: tab.ID}, strings.Join(says, ", "))
+			for _, part := range tab.Parts {
+				if part.Of > 0 {
+					continue
+				}
+				p := &panes[0]
+				panes = panes[1:]
+				dir := strings.Map(func(r rune) rune { // a path may hold what a terminal would act on
+					if r == utf8.RuneError || unicode.IsControl(r) {
+						return '?'
+					}
+					return r
+				}, p.Dir)
+				says := append([]string{fmt.Sprintf("    %d: %s in %s", p.ID, p.Program, dir)}, more(p)...)
+				for _, mark := range [...]struct {
+					is   bool
+					says string
+				}{{tab.Focus == p.ID && len(tab.Parts) > 1, "focused"}, {tab.Focus == p.ID && tab.Fill, "filling its tab"}, {p.Wrote, "output unseen"}, {p.Rang, "its bell rang"}} {
+					if mark.is {
+						says = append(says, mark.says)
+					}
+				}
+				line := strings.Join(says, ", ")
+				if p.Title != "" {
+					line += ": " + p.Title
+				}
+				do(target{g.ID, tab.ID, p.ID}, line)
+			}
+		}
+		tabs = tabs[len(g.Tabs):]
+	}
+}

@@ -1,7 +1,7 @@
-// Package view lays sessions out as a client shows them: a session's screen and, below or above
-// it, a strip of tabs and what stands beside those, drawn in cells, with lines such as the
-// server's sessions shown in the screen's place. Tabs, windows and sessions differ in how they
-// look here and in nothing they do. doc/todo.md has what is owed.
+// Package view lays sessions out as a client shows them: the screens of a tab's panes, a line
+// between each two, and below or above them a strip of tabs and what stands beside those, drawn in
+// cells, with a list such as the server's groups shown in the panes' place. Which panes there are
+// and where is the client's to say. doc/todo.md has what is owed.
 package view
 
 import (
@@ -19,7 +19,8 @@ import (
 // cells, a bit for each row that wraps and the state beside them, its view
 // scrolled Back lines into the History kept above it. Extras are the cells', none
 // where no cell holds one, Palette the colors its program set, nil for none, and
-// Names its clusters' runes, by their number less core.ClusterFirst.
+// Names its clusters' runes, by their number less core.ClusterFirst. Numbers, where another
+// session in the frame numbers clusters too, is what each has there, and Links that of its links.
 type Screen struct {
 	State   core.State
 	Cells   []core.Cell
@@ -27,6 +28,8 @@ type Screen struct {
 	Wraps   []uint64
 	Palette *Palette
 	Names   []string
+	Numbers []rune
+	Links   map[uint32]uint32
 	Back    int // below 0 where Held, by as many rows as a view shorter than the screen has gone down it
 	History History
 	Held    bool // the view shows the lines History keeps, the screen's own among them as they were
@@ -223,91 +226,136 @@ func (s *Screen) Link(p Spot) uint32 {
 	return 0
 }
 
-// List is lines shown in the screen's place under a title, Selected marked
+// List is lines shown in the panes' place under a title, Selected marked
 type List struct {
 	Title    string
 	Lines    []string
 	Selected int
 }
 
-// Frame is what a frame shows: a session's screen, nil for none, the cells
-// Selected and those of Link, and its tab, Current, among Tabs; on the strip the pieces at its
-// sides, the prefix's name, and a message in the tabs' place. Bare, the strip has no row of its
-// own, and is over one of the screen's while it has more to say, as that the prefix Leads.
+// Rect is cells of a frame, W by H of them from column X and row Y on
+type Rect struct{ X, Y, W, H int }
+
+// Border is the line between two parts of a tab: a cell wide and Upright between two side by side,
+// or else a cell high
+type Border struct {
+	Rect
+	Upright bool
+}
+
+// Frame is what a frame shows: a tab's panes and the lines between them, of the panes the one with
+// the focus; the tab, Current, among Tabs; on the strip the pieces at its sides, the prefix's name,
+// and in the tabs' place a message, or a text as it is typed and what that is. Bare, the strip has
+// no row of its own, and is over one of the panes' while it has more to say, as that the prefix Leads.
 type Frame struct {
-	Screen      *Screen
-	Selected    *Selection
-	Link        uint32  // the link whose cells are marked, 0 for none
+	Panes       []*Pane // nor do these change once a frame had them, nor their places
+	Borders     []Border
+	Focus       int
 	Left, Right []Piece // neither these nor Tabs change once a frame had them: a change is another list
 	Tabs        []Tab
 	Current     int
 	Leads       bool
 	Prefix      string // "" too where a piece shows that it leads a command
 	Message     string
+	Asks, Text  string // what is typed on the strip, "" for nothing, and what of it is
 	List        *List
-	Mode        *Mode // the mode that selects by keys, nil where it is off
 	Bare        bool
 }
 
-// room is how many of a frame's h rows are its screen's or its list's: all but the strip's
-func (f *Frame) room(h int) int {
-	if f.Bare && !f.Leads && f.Message == "" && (f.List != nil || f.Mode == nil && (f.Screen == nil || f.Screen.Back <= 0)) {
-		return h
+// focused is the pane with the focus, nil where there is none
+func (f *Frame) focused() *Pane {
+	if f.Focus < len(f.Panes) {
+		return f.Panes[f.Focus]
+	}
+	return nil
+}
+
+// room is how many of a frame's h rows are its panes' or its list's: all but the strip's, which
+// says nothing of a pane but p, the one with the focus
+func (f *Frame) room(h int, p *Pane) int {
+	if f.Bare && !f.Leads && f.Message == "" {
+		if f.List != nil || f.Asks == "" && (p == nil || p.Mode == nil && p.Screen.Back <= 0) {
+			return h
+		}
 	}
 	return max(h-1, 0)
 }
 
 // Mode is what a frame shows of the mode that selects by keys: its cursor, the terminal's
-// in the place of the program's, which line that is on, and a text as it is typed
+// in the place of the program's, and which line that is on
 type Mode struct {
-	Row, X      int    // the cursor's cell in the view
-	Line, Lines int    // its line, from the oldest on, 1, of as many
-	Asks, Text  string // what is typed on the strip, "" for nothing, and what of it is
+	Row, X      int // the cursor's cell in the view
+	Line, Lines int // its line, from the oldest on, 1, of as many
 }
 
-// View is a frame W by H cells and what drawing the next one needs: the rows of
-// the screen shown that changed since the last
+// Pane is a session's screen at its Place in a frame, what is marked on it, and what drawing the
+// next needs: the rows of it that changed since the last
+type Pane struct {
+	Screen   *Screen
+	Selected *Selection // the cells selected, nil for none
+	Link     uint32     // the link whose cells are marked, 0 for none
+
+	whole      bool            // every cell is drawn at the next Draw
+	over       bool            // the strip is over a row of its
+	selected   bool            // cells were, sel
+	body       []terminal.Cell // the frame's cells from the pane's first on,
+	stride     int             // as many to a row,
+	w, h       int             // the pane's, but for a row that the strip is over
+	damaged    []uint64        // screen rows changed since the last Draw, a bit each
+	cols, rows int             // the size of the screen it showed
+	lead       int             // how many of its first rows the strip is over
+	back       int             // the lines it was scrolled back by
+	held       bool            // it held its lines, from line first on
+	turned     bool            // its program had the screen reversed
+	numbered   bool            // its clusters were by Numbers
+	link       uint32          // the link marked
+	first      int64           // which is 0 where it held none
+	shown      *Screen
+	sel        Selection
+	set        *Palette       // the colors its program set
+	palette    *Palette       // those its cells were drawn in, its program's over the window's own
+	under      [][]core.Extra // a row's extras where an underline's index is read otherwise by those two, else none
+	x, y       int            // the frame's cell its first is
+
+	Mode   *Mode // the mode that selects by keys, nil where it is off
+	Place  Rect
+	Planes []uint64 // the screen's rows that may hold an extra, a bit each
+	mixed  Palette  // where there are colors of its program's and the window's
+}
+
+// View is a frame W by H cells and what drawing the next one needs
 type View struct {
 	W, H  int
 	Cells []terminal.Cell
-	body  []terminal.Cell // of those the rows of the screen or the list, all but the strip's
+	body  []terminal.Cell // of those the rows of the panes or the list, all but the strip's
 	// Name tells the terminal what runes a number in a cell stands for, "" for none, for the
 	// clusters in the texts a view writes itself; nil, each of those is drawn as its first rune
 	Name func(n rune, runes string)
 	// Own is the colors of a window's own, nil for none: under those a program sets, and alone
-	// where no program draws, on the strip, in a list and past a screen
+	// where no program draws, on the strip, in a list, on a line and past a screen
 	Own *Palette
 	// Bar is the strip's own style and Lit that of what is lit on it, nil for this package's;
 	// with Center the tabs stand in its middle, and else behind what is at its left; Top has it
 	// be the frame's first row, and else its last
 	Bar, Lit    *terminal.Cell
 	Center, Top bool
+	// Line is the style of the lines between panes, and Focused that of those at the one with the
+	// focus, nil for the terminal's own colors
+	Line, Focused *terminal.Cell
 
-	damaged    []uint64 // screen rows changed since the last Draw, a bit each
-	whole      bool     // every cell is drawn at the next Draw
-	room       int      // the rows the last Draw had but for the strip's,
-	above      int      // how many lie above them, the strip's at the top,
-	lead       int      // and how many of the live screen's first the strip is over
-	shown      *Screen  // the screen it showed, and its size
-	cols, rows int
-	listed     bool
-	held       bool      // it held its lines, from line first on
-	first      int64     // which is 0 where it did not
-	back       int       // the lines it was scrolled back by
-	sel        Selection // the cells selected, where selected is set
-	selected   bool
-	link       uint32         // the link marked
-	set        *Palette       // the colors its program set
-	palette    *Palette       // those its cells were drawn in, its program's over the window's own
-	mixed      Palette        // where there are both
-	turned     bool           // its program had the screen reversed
-	under      [][]core.Extra // a row's extras where an underline's index is read otherwise by those two, else none
-	stripped   stripped       // what the strip shows, drawn at the next Draw where restrip is set
-	restrip    bool
-	inks       []core.Extra         // its cells' underlines, none where none has a color
-	typed      int                  // the strip's cell a text typed on it goes on at
-	own        map[string]*owned    // the clusters in the strip and a list, by their runes
-	taken      [ownMost / 64]uint64 // a bit for each number they have
+	whole    bool    // every cell is drawn at the next Draw
+	listed   bool    // the last Draw had a list,
+	room     int     // these rows but for the strip's,
+	above    int     // as many of the strip's above them,
+	focus    int     // the focus here,
+	panes    []*Pane // and these
+	planes   [][]core.Extra
+	stripped stripped // what the strip shows, drawn at the next Draw where restrip is set
+	restrip  bool
+	inks     []core.Extra         // its cells' underlines, none where none has a color
+	typed    int                  // the strip's cell a text typed on it goes on at
+	own      map[string]*owned    // the clusters in the strip and a list, by their runes
+	taken    [ownMost / 64]uint64 // a bit for each number they have
 }
 
 // owned is a cluster in a text the view writes itself: its number, and whether what was
@@ -336,87 +384,213 @@ func (v *View) Resize(w, h int) {
 	} else {
 		v.Cells = make([]terminal.Cell, n)
 	}
-	v.damaged = make([]uint64, (v.H+63)>>6)
 	v.whole, v.restrip = true, true
 }
 
-// Damage marks the rows of the screen shown that changed, as an update marks
-// them: after a scroll every row moved, so each is drawn at the next Draw
-func (v *View) Damage(rows []uint64, scrolled int) {
-	for i := range v.damaged {
+// Damage marks the rows of the screen that changed, as an update marks them: after a scroll
+// every row moved, so each is drawn at the next Draw
+func (p *Pane) Damage(rows []uint64, scrolled int) {
+	for i := range p.damaged {
 		switch {
 		case scrolled != 0:
-			v.damaged[i] = ^uint64(0)
+			p.damaged[i] = ^uint64(0)
 		case i < len(rows):
-			v.damaged[i] |= rows[i]
+			p.damaged[i] |= rows[i]
 		}
 	}
 }
 
-// Draw makes Cells the frame f shows and returns its cursor. A screen is drawn whole when it
-// is not the one drawn last, or its size, the rows it has, its palette or what is marked
-// changed, a selection or a link, or its program reversed it or put it back, and else only
-// its rows damaged since; scrolled back, every row is drawn, each line from the screen or
-// the history kept, but where those are held and none was damaged.
+// Draw makes Cells the frame f shows and returns its cursor. The panes are drawn whole where
+// they, their places, the focus or the rows they have are others than at the last, and else each
+// as it changed.
 func (v *View) Draw(f *Frame) terminal.Cursor {
-	rows := f.room(v.H)
-	s, listed := f.Screen, f.List != nil
-	cols, srows, back, palette, turned := 0, 0, 0, (*Palette)(nil), false
-	if s != nil {
-		cols, srows, back, palette = int(s.State.Cols), int(s.State.Rows), max(s.Back, 0), s.Palette
-		turned = s.State.Modes&core.ModeReverseScreen != 0
+	p, listed := f.focused(), f.List != nil
+	rows := f.room(v.H, p)
+	if v.whole || listed || v.listed || rows != v.room || f.Focus != v.focus || !same(f.Panes, v.panes) {
+		v.arrange(f, rows)
 	}
-	moved := back != v.back
-	held := s != nil && s.Held
-	if held || v.held {
-		moved = held != v.held || s.first() != v.first
-	}
-	lead := 0
-	if v.Top && f.Bare && rows < v.H && !held && back == 0 { // the strip is over the first, and nothing moves
-		lead = 1
-	}
-	remarked := (f.Selected != nil || v.selected) && v.reselect(f.Selected) || f.Link != v.link || palette != v.set || turned != v.turned
-	if v.whole || listed || listed != v.listed || rows != v.room || s != v.shown || cols != v.cols || srows != v.rows || lead != v.lead || moved || remarked {
-		v.anew(f, rows, lead)
-	}
-	w, h := min(cols, v.W), min(srows-lead, rows)
-	switch {
-	case listed:
+	if listed {
 		v.list(f.List, rows)
 		v.inOwn(v.body)
-	case held:
-		if len(s.Cells) == cols*srows && marked(v.damaged) {
-			v.scrolled(s, s.first(), w, h)
+	} else {
+		for _, of := range f.Panes {
+			of.draw(v, of == p)
 		}
-	case s != nil && len(s.Cells) == cols*srows && back == 0 && lead == 0:
-		for i, word := range v.damaged {
+	}
+	return v.finish(f, p)
+}
+
+// arrange blanks the frame's rows but the strip's, draws the lines there and has each pane be
+// drawn whole at its place
+func (v *View) arrange(f *Frame, rows int) {
+	v.restrip = v.restrip || f.List != nil || v.listed || rows != v.room // with a list, which holds numbers too
+	v.whole, v.listed, v.room, v.focus, v.panes = false, f.List != nil, rows, f.Focus, f.Panes
+	if v.above = 0; v.Top && rows < v.H {
+		v.above = 1
+	}
+	v.body = v.Cells[v.above*v.W:][:rows*v.W]
+	fill(v.body, v.blank())
+	if v.listed {
+		return
+	}
+	for _, p := range f.Panes {
+		p.put(v)
+	}
+	v.rule(f)
+}
+
+// blank is a cell past a screen
+func (v *View) blank() terminal.Cell {
+	c := [1]terminal.Cell{{Attrs: plain}}
+	v.inOwn(c[:])
+	return c[0]
+}
+
+// put has the pane be drawn whole at its place in v's frame, but for a row the strip is over
+func (p *Pane) put(v *View) {
+	x, y := min(max(p.Place.X, 0), v.W), min(max(p.Place.Y, 0), v.H)
+	w, h := max(min(p.Place.X+p.Place.W, v.W)-x, 0), max(min(p.Place.Y+p.Place.H, v.H)-y, 0)
+	if bar := v.barred(); v.room < v.H && y <= bar && bar < y+h {
+		h--
+		p.over = true
+		if v.Top {
+			y++
+		}
+	} else {
+		p.over = false
+	}
+	if w == 0 || h == 0 {
+		w, h = 0, 0
+	}
+	p.x, p.y, p.w, p.h, p.stride, p.whole = x, y, w, h, v.W, true
+	p.body = v.Cells[min(y*v.W+x, len(v.Cells)):]
+	p.damaged = slices.Grow(p.damaged[:0], (h+64)>>6)[:(h+64)>>6]
+}
+
+// The runes of a line between panes, by where it goes on from the cell
+const (
+	joinsUp = 1 << iota
+	joinsDown
+	joinsLeft
+	joinsRight
+)
+
+var joints = [...]rune{joinsUp | joinsDown: '│', joinsLeft | joinsRight: '─', joinsUp | joinsDown | joinsLeft: '┤', joinsUp | joinsDown | joinsRight: '├',
+	joinsLeft | joinsRight | joinsUp: '┴', joinsLeft | joinsRight | joinsDown: '┬', joinsUp | joinsDown | joinsLeft | joinsRight: '┼'}
+
+// rule draws the lines between f's panes, joined where they meet, those at the pane with the
+// focus in their own style. The one line between two is at both: its first half is the first's.
+func (v *View) rule(f *Frame) {
+	if len(f.Borders) == 0 {
+		return
+	}
+	at, on := v.Cells, make([]bool, len(v.Cells))
+	each := func(l Border, do func(x, y, i int)) {
+		for y := max(l.Y, 0); y < min(l.Y+l.H, v.H); y++ {
+			for x := max(l.X, 0); x < min(l.X+l.W, v.W); x++ {
+				do(x, y, y*v.W+x)
+			}
+		}
+	}
+	for _, l := range f.Borders {
+		each(l, func(_, _, i int) { on[i] = true })
+	}
+	styles := [2]terminal.Cell{{Attrs: plain}, {Attrs: plain}}
+	for i, style := range [...]*terminal.Cell{v.Line, v.Focused} {
+		if style != nil {
+			styles[i] = *style
+		}
+	}
+	v.inOwn(styles[:])
+	of, bar := f.focused(), -1
+	if v.room < v.H {
+		bar = v.barred()
+	}
+	for _, l := range f.Borders {
+		lit := func(x, y int) bool {
+			q := of.Place
+			return x >= q.X-1 && x <= q.X+q.W && y >= q.Y-1 && y <= q.Y+q.H
+		}
+		if len(f.Panes) == 2 {
+			lit = func(x, y int) bool { return (2*(x-l.X+y-l.Y) < l.W*l.H) == (f.Focus == 0) }
+		}
+		each(l, func(x, y, i int) {
+			if y == bar {
+				return
+			}
+			joins := joinsLeft | joinsRight
+			if l.Upright {
+				joins = joinsUp | joinsDown
+			}
+			for j, beside := range [...]struct{ x, y int }{{x, y - 1}, {x, y + 1}, {x - 1, y}, {x + 1, y}} {
+				if (j < 2) != l.Upright && beside.x >= 0 && beside.x < v.W && beside.y >= 0 && beside.y < v.H && on[beside.y*v.W+beside.x] {
+					joins |= 1 << j
+				}
+			}
+			style := 0
+			if of != nil && lit(x, y) {
+				style = 1
+			}
+			at[i] = styles[style]
+			at[i].Rune = joints[joins]
+		})
+	}
+}
+
+// draw draws the pane as its screen changed: whole where that is not the one drawn last, or its
+// size, its palette, its clusters' numbers or what is marked changed, a selection or a link, or its
+// program reversed it or put it back, and else only its rows damaged since; scrolled back, every
+// row is drawn, each line from the screen or the history kept, but where those are held and none
+// was damaged.
+func (p *Pane) draw(v *View, focused bool) {
+	s := p.Screen
+	cols, rows, back, turned := int(s.State.Cols), int(s.State.Rows), max(s.Back, 0), s.State.Modes&core.ModeReverseScreen != 0
+	moved, held := back != p.back, s.Held
+	if held || p.held {
+		moved = held != p.held || s.first() != p.first
+	}
+	lead := 0
+	if p.over && v.Top && (!focused || !held && back == 0) { // the strip is over the first, and nothing moves
+		lead = 1
+	}
+	remarked := (p.Selected != nil || p.selected) && p.reselect() || p.Link != p.link || s.Palette != p.set || turned != p.turned || (s.Numbers != nil) != p.numbered
+	if p.whole || s != p.shown || cols != p.cols || rows != p.rows || lead != p.lead || moved || remarked {
+		p.anew(v, lead)
+	}
+	w, h := min(cols, p.w), min(rows-lead, p.h)
+	switch {
+	case len(s.Cells) != cols*rows || w <= 0:
+	case held:
+		if marked(p.damaged) {
+			p.scrolled(s.first()+int64(lead), w, h)
+		}
+	case back == 0 && lead == 0:
+		for i, word := range p.damaged {
 			for ; word != 0; word &= word - 1 {
 				if y := i<<6 | bits.TrailingZeros64(word); y < h {
-					copy(v.body[y*v.W:y*v.W+w], s.Cells[y*cols:y*cols+w])
+					copy(p.body[y*p.stride:y*p.stride+w], s.Cells[y*cols:y*cols+w])
 				}
 			}
 		}
-		if v.dressed() {
-			v.dress(s, s.Top(), w, h)
+		if p.dressed() {
+			p.dress(s.Top(), w, h)
 		}
-	case s != nil && len(s.Cells) == cols*srows:
-		v.scrolled(s, s.Top()-int64(back-lead), w, h)
+	default:
+		p.scrolled(s.Top()-int64(back-lead), w, h)
 	}
-	clear(v.damaged)
-	return v.finish(f)
+	clear(p.damaged)
 }
 
 // Extras is, in dst's storage, the extras of each row of the frame the last Draw
 // made, as the terminal takes a plane beside its cells, an underline's index read as
-// its cells' are: nil for a row that holds none. may marks the screen's rows that may hold
-// one, a bit each: of the live screen no other row is read.
-func (v *View) Extras(dst [][]core.Extra, may []uint64) [][]core.Extra {
-	dst = v.kept(dst, may)
-	if v.palette != nil || v.turned {
-		for y, e := range dst[min(v.above, v.H):] {
-			if e != nil && y < len(v.under) && len(v.under[y]) > 0 {
-				dst[v.above+y] = v.under[y]
-			}
+// its cells' are: nil for a row that holds none. Of a live screen no row is read but those
+// its pane's Planes mark.
+func (v *View) Extras(dst [][]core.Extra) [][]core.Extra {
+	dst = slices.Grow(dst[:0], v.H)[:v.H]
+	clear(dst)
+	if !v.listed {
+		for _, p := range v.panes {
+			p.extras(v, dst)
 		}
 	}
 	if v.Inked() {
@@ -425,62 +599,94 @@ func (v *View) Extras(dst [][]core.Extra, may []uint64) [][]core.Extra {
 	return dst
 }
 
-// kept is Extras as the session keeps them
-func (v *View) kept(dst [][]core.Extra, may []uint64) [][]core.Extra {
-	dst = slices.Grow(dst[:0], v.H)[:v.H]
-	clear(dst)
-	s := v.shown
-	if s == nil || v.listed {
-		return dst
+// extras puts the pane's into dst, the frame's rows
+func (p *Pane) extras(v *View, dst [][]core.Extra) {
+	s, n := p.shown, min(p.rows-p.lead, p.h)
+	if s == nil {
+		return
 	}
-	n, w := min(v.rows, v.room), min(v.cols, v.W)
-	if !v.held && v.back == 0 && v.lead == 0 {
-		if len(s.Extras) != v.cols*v.rows {
-			return dst
+	if p.held || p.back > 0 || p.lead > 0 {
+		top := s.Top() - int64(p.back-p.lead)
+		if p.held {
+			top = p.first + int64(p.lead)
 		}
 		for y := range n {
-			if y>>6 < len(may) && may[y>>6]>>(y&63)&1 != 0 {
-				dst[v.above+y] = s.Extras[y*v.cols:][:w]
+			if e := s.extras(top + int64(y)); e != nil {
+				p.extra(v, dst, y, e)
 			}
 		}
-		return dst
+		return
 	}
-	top := s.Top() - int64(v.back-v.lead)
-	if v.held {
-		top = v.first
+	if len(s.Extras) != p.cols*p.rows {
+		return
 	}
-	for y := range n {
-		if e := s.extras(top + int64(y)); e != nil {
-			dst[v.above+y] = e[:min(len(e), w)]
+	for i, word := range p.Planes {
+		for ; word != 0; word &= word - 1 {
+			if y := i<<6 | bits.TrailingZeros64(word); y < n {
+				p.extra(v, dst, y, s.Extras[y*p.cols:])
+			}
 		}
 	}
-	return dst
 }
 
-// anew blanks the frame's rows but the strip's, has every one drawn and takes how f shows
-// its screen, which a later frame is drawn whole for a change of
-func (v *View) anew(f *Frame, rows, lead int) {
-	if v.above, v.lead = 0, lead; v.Top && rows < v.H {
-		v.above = 1
+// extra puts those of the pane's row y into dst: as they lie where it has the whole of the frame's
+// row and its session's links their own numbers
+func (p *Pane) extra(v *View, dst [][]core.Extra, y int, e []core.Extra) {
+	if (p.palette != nil || p.turned) && y < len(p.under) && len(p.under[y]) > 0 {
+		e = p.under[y]
 	}
-	v.body = v.Cells[v.above*v.W:][:rows*v.W]
-	blank := []terminal.Cell{{Attrs: plain}}
-	v.inOwn(blank)
-	fill(v.body, blank[0])
-	for i := range v.damaged {
-		v.damaged[i] = ^uint64(0)
+	if w := min(p.cols, p.w, len(e)); p.w == v.W && p.shown.Links == nil {
+		dst[p.y+y] = e[:w]
+	} else {
+		v.beside(dst, p.x, p.y+y, e[:w], p.shown.Links)
 	}
-	s := f.Screen
-	v.restrip = v.restrip || f.List != nil || v.listed || rows != v.room // with a list, which holds numbers too
-	v.whole, v.listed, v.room, v.shown, v.link = false, f.List != nil, rows, s, f.Link
-	v.cols, v.rows, v.back, v.set, v.palette, v.turned, v.held, v.first = 0, 0, 0, nil, nil, false, false, 0
-	if s != nil {
-		v.cols, v.rows, v.back, v.set = int(s.State.Cols), int(s.State.Rows), max(s.Back, 0), s.Palette
-		v.palette = v.set.over(v.Own, &v.mixed)
-		v.turned = s.State.Modes&core.ModeReverseScreen != 0
-		if v.held = s.Held; v.held {
-			v.first = s.first()
+}
+
+// beside puts extras from column x on into row y of a plane, beside those of the other panes
+// there, their links by the numbers they have in the frame
+func (v *View) beside(dst [][]core.Extra, x, y int, extras []core.Extra, links map[uint32]uint32) {
+	if len(v.planes) != v.H {
+		v.planes = make([][]core.Extra, v.H)
+	}
+	row := v.planes[y]
+	if len(row) != v.W {
+		row = make([]core.Extra, v.W)
+		v.planes[y] = row
+	} else if dst[y] == nil {
+		clear(row)
+	}
+	dst[y] = row
+	copy(row[x:], extras)
+	if links == nil {
+		return
+	}
+	for i := range extras {
+		if e := &row[x+i]; e.Link != 0 {
+			e.Link = links[e.Link]
 		}
+	}
+}
+
+// anew blanks the pane, has every row drawn and takes how it shows its screen, which a later
+// frame is drawn whole for a change of
+func (p *Pane) anew(v *View, lead int) {
+	s, blank := p.Screen, v.blank()
+	if p.w == p.stride {
+		fill(p.body[:p.h*p.stride], blank)
+	} else {
+		for y := range p.h {
+			fill(p.body[y*p.stride:][:p.w], blank)
+		}
+	}
+	for i := range p.damaged {
+		p.damaged[i] = ^uint64(0)
+	}
+	p.whole, p.lead, p.shown, p.link, p.numbered = false, lead, s, p.Link, s.Numbers != nil
+	p.cols, p.rows, p.back, p.set, p.first = int(s.State.Cols), int(s.State.Rows), max(s.Back, 0), s.Palette, 0
+	p.palette = p.set.over(v.Own, &p.mixed)
+	p.turned = s.State.Modes&core.ModeReverseScreen != 0
+	if p.held = s.Held; p.held {
+		p.first = s.first()
 	}
 }
 
@@ -498,86 +704,91 @@ func (v *View) barred() int {
 	return v.room
 }
 
-// finish draws the strip of the frame f shows where it differs from the one
+// finish draws the strip of the frame f shows, p with the focus, where it differs from the one
 // drawn last, and returns its cursor: apart from Draw, so no more than the view
 // and the frame are held across the copies of its rows
-func (v *View) finish(f *Frame) terminal.Cursor {
-	rows := v.room
-	if v.H > 0 && v.restripped(f) {
-		if rows < v.H {
+func (v *View) finish(f *Frame, p *Pane) terminal.Cursor {
+	if v.H > 0 && v.restripped(f, p) {
+		if v.room < v.H {
 			row := v.Cells[v.barred()*v.W:][:v.W]
 			v.strip(row)
 			v.inOwn(row)
 		}
 		v.takeBack()
 	}
-	s, m := f.Screen, f.Mode
-	if s == nil || f.List != nil || v.H == 0 || m == nil && s.State.Modes&core.ModeCursorVisible == 0 {
+	switch {
+	case f.List != nil || v.H == 0:
+		return terminal.Cursor{}
+	case f.Asks != "":
+		return terminal.Cursor{X: v.typed, Y: v.barred(), Shape: terminal.CursorBlock, Visible: v.typed < v.W}
+	case p == nil || p.Mode == nil && p.Screen.State.Modes&core.ModeCursorVisible == 0:
 		return terminal.Cursor{}
 	}
-	x, y, shape := int(s.State.CursorX), int(s.State.CursorY)+v.back-v.lead, terminal.CursorShape(s.State.Cursor)
-	switch {
-	case m != nil && m.Asks != "":
-		return terminal.Cursor{X: v.typed, Y: v.barred(), Shape: terminal.CursorBlock, Visible: v.typed < v.W}
-	case m != nil:
+	st, m := &p.Screen.State, p.Mode
+	x, y, shape := int(st.CursorX), int(st.CursorY)+p.back-p.lead, terminal.CursorShape(st.Cursor)
+	if m != nil {
 		x, y, shape = m.X, m.Row, terminal.CursorBlock
-		if at := (Spot{v.first + int64(y), x}); v.selected && !at.before(v.sel.Start) && !v.sel.End.before(at) {
+		if at := (Spot{p.first + int64(y), x}); p.selected && !at.before(p.sel.Start) && !p.sel.End.before(at) {
 			shape = terminal.CursorUnderline // a block would show a reversed cell as any other
 		}
 	}
-	return terminal.Cursor{X: x, Y: v.above + y, Shape: shape,
-		Visible: x >= 0 && y >= 0 && x < min(v.cols, v.W) && y < min(v.rows-v.lead, rows)}
+	return terminal.Cursor{X: p.x + x, Y: p.y + y, Shape: shape,
+		Visible: x >= 0 && y >= 0 && x < min(p.cols, p.w) && y < min(p.rows-p.lead, p.h)}
 }
 
-// reselect takes sel as the cells selected, nil for none, and reports whether
-// they changed
-func (v *View) reselect(sel *Selection) bool {
-	was, wasSelected := v.sel, v.selected
-	if v.selected = sel != nil; v.selected {
-		v.sel = *sel
+// reselect takes the cells selected as those drawn, and reports whether they changed
+func (p *Pane) reselect() bool {
+	was, wasSelected := p.sel, p.selected
+	if p.selected = p.Selected != nil; p.selected {
+		p.sel = *p.Selected
 	}
-	return v.selected != wasSelected || v.selected && v.sel != was
+	return p.selected != wasSelected || p.selected && p.sel != was
 }
 
-// scrolled draws every row of a screen w by h scrolled back to line top: the
-// lines kept above it, then its own, the cells selected and a link's marked
-func (v *View) scrolled(s *Screen, top int64, w, h int) {
+// scrolled draws every row of the pane, w by h, from line top on: the lines kept above its
+// screen, then that one's own, the cells selected and a link's marked
+func (p *Pane) scrolled(top int64, w, h int) {
+	s := p.Screen
 	for y := range h {
-		out := v.body[y*v.W : y*v.W+w]
+		out := p.body[y*p.stride : y*p.stride+w]
 		if cells, _, ok := s.Row(top + int64(y)); ok && len(cells) >= w {
 			copy(out, cells)
 		} else {
 			fill(out, terminal.Cell{Attrs: plain})
 		}
 	}
-	if v.dressed() {
-		for i := range v.damaged {
-			v.damaged[i] = ^uint64(0)
+	if p.dressed() {
+		for i := range p.damaged {
+			p.damaged[i] = ^uint64(0)
 		}
-		v.dress(s, top, w, h)
+		p.dress(top, w, h)
 	}
 }
 
 // dressed reports whether a row is drawn otherwise than as its cells lie
-func (v *View) dressed() bool { return v.selected || v.link != 0 || v.palette != nil || v.turned }
+func (p *Pane) dressed() bool {
+	return p.selected || p.link != 0 || p.palette != nil || p.turned || p.numbered || p.cols > p.w
+}
 
-// dress turns the rows damaged, w by h of screen s from line top on, where its program
-// reversed it, and marks them
-func (v *View) dress(s *Screen, top int64, w, h int) {
-	reads := (v.palette != nil || v.turned) && (len(s.Extras) > 0 || len(s.History.Lines) > 0)
-	if reads && len(v.under) < h {
-		v.under = append(v.under, make([][]core.Extra, h-len(v.under))...)
+// dress turns the rows damaged, w by h from line top on, where the screen's program reversed it,
+// and marks them
+func (p *Pane) dress(top int64, w, h int) {
+	s := p.Screen
+	reads := (p.palette != nil || p.turned) && (len(s.Extras) > 0 || len(s.History.Lines) > 0)
+	if reads && len(p.under) < h {
+		p.under = append(p.under, make([][]core.Extra, h-len(p.under))...)
 	}
-	for i, word := range v.damaged {
+	for i, word := range p.damaged {
 		for ; word != 0; word &= word - 1 {
 			if y := i<<6 | bits.TrailingZeros64(word); y < h {
-				if v.turned {
-					turn(v.body[y*v.W : y*v.W+w])
+				row := p.body[y*p.stride : y*p.stride+w]
+				if p.turned {
+					turn(row)
 				}
-				v.mark(s, y, top+int64(y), w)
+				p.mark(row, top+int64(y))
 				if reads {
 					e := s.extras(top + int64(y))
-					v.under[y] = v.indexed(v.under[y][:0], e[:min(len(e), w)])
+					p.under[y] = p.indexed(p.under[y][:0], e[:min(len(e), w)])
 				}
 			}
 		}
@@ -587,7 +798,7 @@ func (v *View) dress(s *Screen, top int64, w, h int) {
 // indexed is extras, in dst's storage, with the index of each underline's color read as a
 // cell's is: turned where the screen is, and the color its program set in its place; none
 // where no color is by index
-func (v *View) indexed(dst, extras []core.Extra) []core.Extra {
+func (p *Pane) indexed(dst, extras []core.Extra) []core.Extra {
 	for x := range extras {
 		if extras[x].Kind != core.UnderIndex {
 			continue
@@ -596,10 +807,10 @@ func (v *View) indexed(dst, extras []core.Extra) []core.Extra {
 			dst = append(dst, extras...)
 		}
 		e := &dst[x]
-		if v.turned {
+		if p.turned {
 			e.Under.R = opposite(e.Under.R)
 		}
-		v.palette.under(e)
+		p.palette.under(e)
 	}
 	return dst
 }
@@ -680,49 +891,66 @@ func rgb(set uint32) color.RGB {
 	return color.RGB{R: uint8(set >> 16), G: uint8(set >> 8), B: uint8(set)}
 }
 
-// mark shows the cells of frame row y, which shows line of s, as far as w columns,
-// as the frame has them beside what lies in them: in the colors their program and the
-// window set, the link's underlined, but where its program does, and those selected
-func (v *View) mark(s *Screen, y int, line int64, w int) {
-	if v.palette != nil {
-		v.palette.paint(v.body[y*v.W : y*v.W+w])
+// mark shows the cells of a row, which shows line, as the pane has them beside what lies in them:
+// their clusters by the frame's numbers, half a wide rune at its edge as a blank; in the colors
+// their program and the window set, the link's underlined, but where its program does, and those
+// selected reversed
+func (p *Pane) mark(row []terminal.Cell, line int64) {
+	if p.numbered {
+		renumber(row, p.Screen.Numbers)
 	}
-	if v.link != 0 {
-		for x, e := range s.extras(line) {
-			if e.Link == v.link && x < w {
-				v.body[y*v.W+x].Attrs ^= terminal.AttrUnderline
+	if last := &row[len(row)-1]; p.cols > p.w && last.Attrs&terminal.AttrWide != 0 {
+		last.Rune, last.Attrs = 0, last.Attrs&^terminal.AttrWide
+	}
+	if p.palette != nil {
+		p.palette.paint(row)
+	}
+	if p.link != 0 {
+		for x, e := range p.Screen.extras(line) {
+			if e.Link == p.link && x < len(row) {
+				row[x].Attrs ^= terminal.AttrUnderline
 			}
 		}
 	}
-	if v.selected {
-		v.reverse(y, line, w)
+	if p.selected {
+		p.reverse(row, line)
 	}
 }
 
-// reverse shows the cells selected of frame row y, which shows line, in reverse
-// video, as far as w columns
-func (v *View) reverse(y int, line int64, w int) {
-	sel := v.sel
-	if line < sel.Start.Line || line > sel.End.Line {
+// renumber gives each cluster in cells the number it has in the frame, and one that has none yet
+// that of none
+func renumber(cells []terminal.Cell, numbers []rune) {
+	for i := range cells {
+		if n := cells[i].Rune - core.ClusterFirst; n >= 0 {
+			if cells[i].Rune = utf8.RuneError; int(n) < len(numbers) {
+				cells[i].Rune = numbers[n]
+			}
+		}
+	}
+}
+
+// reverse shows the cells selected of a row, which shows line, in reverse video
+func (p *Pane) reverse(row []terminal.Cell, line int64) {
+	if line < p.sel.Start.Line || line > p.sel.End.Line {
 		return
 	}
-	x0, x1 := 0, w-1
-	if line == sel.Start.Line {
-		x0 = max(sel.Start.X, 0)
+	x0, x1 := 0, len(row)-1
+	if line == p.sel.Start.Line {
+		x0 = max(p.sel.Start.X, 0)
 	}
-	if line == sel.End.Line {
-		x1 = min(sel.End.X, w-1)
+	if line == p.sel.End.Line {
+		x1 = min(p.sel.End.X, x1)
 	}
 	if x0 > x1 {
 		return
 	}
-	row := v.body[y*v.W+x0 : y*v.W+x1+1]
+	row = row[x0 : x1+1]
 	for i := range row {
 		row[i].Attrs ^= terminal.AttrReverse
 	}
 }
 
-// list draws l in the screen's rows: its title, then its lines from one that
+// list draws l in the panes' rows: its title, then its lines from one that
 // keeps Selected in view, Selected marked
 func (v *View) list(l *List, rows int) {
 	if v.W == 0 {

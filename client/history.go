@@ -64,12 +64,16 @@ func (c *client) wants(s *session, r *span, from, lacks int64) bool {
 // have let go of those lacking, and that says so.
 func (s *session) coming() bool { return s.asking || s.past || s.screen.Held && s.ahead > 0 }
 
-// scrolled reports whether the session shown is scrolled back from its live screen
-func (c *client) scrolled() bool { s := c.shown(); return s != nil && s.screen.Back > 0 }
+// scrolled reports whether the pane with the focus is scrolled back from its live screen
+func (c *client) scrolled() bool { return c.focus != nil && c.focus.screen.Back > 0 }
 
 // page is the lines a page scrolls by: the screen's rows shown scrolled back, less one kept
 func (c *client) page(s *session) int {
-	return max(min(int(s.screen.State.Rows), c.view.H-1)-1, 1)
+	rows := s.pane.Place.H
+	if c.under(s) {
+		rows--
+	}
+	return max(min(int(s.screen.State.Rows), rows)-1, 1)
 }
 
 // held is the lines of history s's view may be scrolled back through: none on
@@ -82,7 +86,7 @@ func held(s *session) int {
 // scroll moves s's view back n lines, forth for n below 0, between the live
 // screen and the oldest line held; a drag selecting follows its pointer's cell
 func (c *client) scroll(s *session, n int) {
-	if c.mode != nil {
+	if s.mode != nil {
 		c.wind(s, n)
 		return
 	}
@@ -91,7 +95,7 @@ func (c *client) scroll(s *session, n int) {
 		return
 	}
 	s.screen.Back, s.asked, s.sought, c.owed = back, false, sought{}, true
-	if sel := c.sel; sel != nil && sel.drag {
+	if sel := s.sel; sel != nil && sel.drag {
 		c.extend(s)
 	}
 	c.trim(s)
@@ -121,14 +125,14 @@ func (c *client) leave(s *session, lines uint64) {
 func (c *client) arrived(s *session, cols int32, modes core.Mode, lines uint64, dirty []uint64) {
 	st := s.screen.State
 	s.asked, s.past = false, false
-	shown, holds := s == c.shown(), s.screen.Held
+	holds := s.screen.Held
 	up, anew := view.Since(lines, st.Lines)
 	flipped := (st.Modes^modes)&core.ModeAltScreen != 0
 	if flipped {
 		s.screen.Back, s.sought = 0, sought{}
 	}
-	if shown && (flipped || anew != 0) {
-		c.sel = nil
+	if flipped || anew != 0 {
+		s.sel = nil
 	}
 	switch {
 	case holds && !flipped && anew == 0:
@@ -140,7 +144,7 @@ func (c *client) arrived(s *session, cols int32, modes core.Mode, lines uint64, 
 		}
 		s.screen.Back = int(min(max(back, min(m.reach, 1)), int64(held(s))))
 	}
-	if holds && (anew != 0 || c.mode.over != [2]int{c.height(s), int(st.Rows)}) {
+	if holds && (anew != 0 || s.mode.over != [2]int{c.height(s), int(st.Rows)}) {
 		c.raise(s)
 	}
 	if s.screen.Back == 0 && !holds {
@@ -150,16 +154,16 @@ func (c *client) arrived(s *session, cols int32, modes core.Mode, lines uint64, 
 		c.renewed(s, flipped || anew != 0)
 		return
 	}
-	if sel := c.sel; shown && sel != nil && !sel.making && !sel.taking {
+	if sel := s.sel; sel != nil && !sel.making && !sel.taking {
 		top := s.screen.Top()
 		lo, hi := max(sel.cells.Start.Line-top, 0), min(sel.cells.End.Line-top, int64(st.Rows)-1)
-		for y := lo; y <= hi && c.sel != nil; y++ {
+		for y := lo; y <= hi && s.sel != nil; y++ {
 			if int(y>>6) < len(dirty) && dirty[y>>6]>>(y&63)&1 != 0 {
-				c.sel = nil
+				s.sel = nil
 			}
 		}
 		if sel.cells.Start.Line < top-int64(max(st.History, 0)) {
-			c.sel = nil
+			s.sel = nil
 		}
 	}
 	c.trim(s)
@@ -178,7 +182,7 @@ func (c *client) shows(s *session) (lo, hi int64) {
 // spans is the lines from lo up to hi with those the selection being made or taken spans,
 // where an answer brings them all
 func (c *client) spans(s *session, lo, hi int64) (int64, int64) {
-	if sel := c.sel; sel != nil && (sel.making || sel.taking) && s == c.shown() {
+	if sel := s.sel; sel != nil && (sel.making || sel.taking) {
 		if a, b := min(lo, sel.cells.Start.Line), max(hi, sel.cells.End.Line+1); b-a <= askRows {
 			return a, b
 		}
@@ -197,12 +201,12 @@ func (c *client) wanted(s *session) (lo, hi int64) {
 	if by := s.sought.reach; by > 0 {
 		lo, hi = lo-by, hi+by
 	}
-	if m := c.mode; m != nil && s.screen.Held {
+	if m := s.mode; m != nil && s.screen.Held {
 		page := int64(c.page(s))
 		lo, hi = m.reach.with(lo-page, hi+page)
 	}
-	if lo, hi = c.spans(s, lo, hi); c.sel != nil && s == c.shown() {
-		lo, hi = c.sel.reach.with(lo, hi)
+	if lo, hi = c.spans(s, lo, hi); s.sel != nil {
+		lo, hi = s.sel.reach.with(lo, hi)
 	}
 	lo, hi = max(lo, oldest), min(hi, top)
 	return lo, max(lo, hi)
@@ -214,10 +218,10 @@ func (c *client) wanted(s *session) (lo, hi int64) {
 // a selection's text taken, once those lines are kept, or once no answer can bring more.
 func (c *client) waits(s *session) bool {
 	for again := true; again; {
-		if c.mode != nil {
+		if s.mode != nil {
 			c.goOn(s)
 		}
-		if c.sel != nil && c.sel.short {
+		if s.sel != nil && s.sel.short {
 			c.reselect(s)
 		}
 		lo, hi := c.wanted(s)
@@ -232,17 +236,17 @@ func (c *client) waits(s *session) bool {
 	}
 	if s.screen.Held {
 		c.hold(s)
-		if c.mode.anew && (s.sought.reach == 0 || !s.coming()) { // its view is found, or is not to be
-			c.mode.anew = false
-			c.search(s, c.cursor(s), c.mode.back)
+		if s.mode.anew && (s.sought.reach == 0 || !s.coming()) { // its view is found, or is not to be
+			s.mode.anew = false
+			c.search(s, c.cursor(s), s.mode.back)
 		}
 	}
-	if sel := c.sel; sel != nil && sel.taking && !s.asking && !s.asked {
+	if sel := s.sel; sel != nil && sel.taking && !s.asking && !s.asked {
 		c.fetch(s, sel.next, min(sel.cells.End.Line+1, sel.next+askRows))
 	}
 	lo, hi := c.shows(s)
 	return (s.screen.History.Lacks(lo, hi) > 0 || s.sought.reach > 0) && s.coming() && time.Since(s.since) < rowsWait ||
-		c.mode != nil && c.mode.goes != nil
+		s.mode != nil && s.mode.goes != nil
 }
 
 // seek puts s's view where the lines kept show what it did before they were numbered anew,
@@ -306,8 +310,7 @@ func (c *client) fetch(s *session, lo, hi int64) {
 	top, page := s.screen.Top(), int64(c.page(s))
 	more := min(max(page, 2*s.ahead), max(askRows-page-(hi-lo), page))
 	lo, hi = lo-more, min(hi+page, top)
-	_, rows := c.area(len(c.sessions))
-	ahead := int64(rows) - int64(s.screen.State.Rows)
+	ahead := int64(s.pane.Place.H) - int64(s.screen.State.Rows)
 	lo, hi = lo+min(ahead, 0), hi+max(ahead, 0)
 	s.asking, s.asked, s.since = true, true, time.Now()
 	c.put(&wire.History{Session: s.id, Row: int(lo - top), N: int(min(max(hi-lo, 1), askRows))})
@@ -319,12 +322,11 @@ func (c *client) fetch(s *session, lo, hi int64) {
 // update that says so waits for the last one's Ack, whose frame would show rows gone since.
 func (c *client) rows(m wire.Message) error {
 	r := m.(*wire.Rows)
-	i := c.find(r.Session)
-	if i < 0 {
-		return nil
+	s := c.find(r.Session)
+	if s == nil || !s.attached || s.of.joins > 0 {
+		return nil // left, with this on its way
 	}
-	s := c.sessions[i]
-	s.asking, c.owed = false, c.owed || i == c.current
+	s.asking, c.owed = false, c.owed || s.shown
 	up, anew := view.Since(s.screen.State.Lines, r.Lines)
 	cols, first, n := int(s.screen.State.Cols), s.screen.Top()+up+int64(r.Row), min(r.N(), -r.Row)
 	if s.past = r.Cols != cols || anew > 0; (s.past || s.screen.Held && up > 0) && s.owes {
@@ -351,7 +353,7 @@ func (c *client) rows(m wire.Message) error {
 			held[y].Extras = extras[at:end:end]
 		}
 	}
-	if sel := c.sel; i == c.current && sel != nil && sel.taking {
+	if sel := s.sel; sel != nil && sel.taking {
 		if next := sel.next; !sel.short {
 			c.take(s, first, held)
 			s.asked = s.asked && sel.next == next
@@ -366,9 +368,9 @@ func (c *client) rows(m wire.Message) error {
 	}
 	if h.Lacks(lo, hi) < before {
 		if s.asked = false; s.screen.Held { // whose rows are drawn as they come alone
-			c.view.Damage(nil, 1)
+			s.pane.Damage(nil, 1)
 		}
-		if c.sel != nil && c.sel.making && i == c.current {
+		if s.sel != nil && s.sel.making {
 			c.reselect(s)
 		}
 	}

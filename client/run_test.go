@@ -1,6 +1,7 @@
 package client
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -40,11 +41,11 @@ func runs(t *testing.T, cols int, text string) *ran {
 	return r
 }
 
-// joins has it show session id too
-func (r *ran) joins(id uint32) {
-	cols, rows := r.area(len(r.sessions) + 1)
-	r.handle(&wire.Attached{Session: id, Cols: cols, Rows: rows})
-	r.handle(arrives(update(id, 0, cols, rows, make([]core.Cell, cols*rows), 0)))
+// joins has it show the last of these sessions, each in a tab
+func (r *ran) joins(ids ...uint32) {
+	joins(r.client, ids...)
+	at := r.focus.pane.Place
+	r.handle(arrives(update(r.focus.id, 0, at.W, at.H, make([]core.Cell, at.W*at.H), 0)))
 }
 
 // goesOn has it take what wakes it as run does, for d or until done is
@@ -224,12 +225,12 @@ right = [{ run = ["says", "said"], every = 1 }]
 			t.Errorf("over the last row the strip shows %q", got)
 		}
 		r.event(keyOf(terminal.KeyRune, 'z'))
-		r.joins(2)
+		r.joins(1, 2)
 		r.passes(time.Second / 2)
 		if got := r.shows(); got != "ever 1  2"+strings.Repeat(" ", 27)+"said" {
 			t.Errorf("over two tabs the strip shows %q", got)
 		}
-		r.handle(&wire.Exited{Session: 2})
+		r.joins(1)
 		said := &r.strip.sides[1][0]
 		r.goesOn(0, func() bool { return true })
 		r.takes(printed{by: said, run: said.run, line: []view.Piece{{Text: "told as the row went"}}})
@@ -242,12 +243,12 @@ right = [{ run = ["says", "said"], every = 1 }]
 		}
 		r.message = ""
 		for n := range 2 { // and each time the row comes, though the command's own is far off
-			r.joins(uint32(3 + n))
+			r.joins(1, uint32(3+n))
 			r.passes(time.Millisecond)
-			if got := len(starts()["floods ever"]); got != 2+n || !strings.HasPrefix(r.shows(), fmt.Sprintf("ever 1  %d", 3+n)) {
+			if got := len(starts()["floods ever"]); got != 2+n || !strings.HasPrefix(r.shows(), "ever 1  2") {
 				t.Errorf("as the row comes again it was started %d times, want %d, and the strip shows %q", got, 2+n, r.shows())
 			}
-			r.handle(&wire.Exited{Session: uint32(3 + n)})
+			r.joins(1)
 			r.passes(time.Second)
 		}
 		r.strip.rest()
@@ -403,29 +404,31 @@ func TestAProgramThatNeverEndsIsEnded(t *testing.T) {
 	}
 }
 
-// A program's key opens a tab for it, or shows the one it has or has asked for, and does nothing
-// over that. As the program ends, or its tab is left, which ends it, the tab its key was pressed
-// over last comes back, or where that is gone what that was opened over; one that does not start
-// is said why. So it is behind the prefix nested and by a chord in the window.
-func TestAProgramHasOneTabOverTheOneItsKeyWasPressedIn(t *testing.T) {
+// A program's key opens a tab for it in the group shown, which has its name in the settings, and shows
+// that where it is there, though another client opened it, and does nothing over it. As the program
+// ends the tab shown before comes back; one that does not start is said why; and it stays as the client
+// ends. So it is behind the prefix nested and by a chord in the window.
+func TestAProgramHasOneTabOfItsNameInTheGroup(t *testing.T) {
 	cfg := set(t, "[programs]\nlock = { run = [\"cmatrix\", \"-s\"] }\nnotes = { run = [\"vi\"], place = \"tab\" }\n[bindings]\nlock = \"x\"\nnotes = \"e\"\n[chords]\nlock = \"alt_x\"\nnotes = \"alt_e\"\n")
-	for window, keys := range map[bool]map[string]string{false: {"lock": "ctrl_b x", "notes": "ctrl_b e", "detach": "ctrl_b d", "kill": "ctrl_b &"},
-		true: {"lock": "alt_x", "notes": "alt_e", "detach": "ctrl_shift_w", "kill": "ctrl_b &"}} {
+	for window, keys := range map[bool]map[string]string{false: {"lock": "ctrl_b x", "notes": "ctrl_b e"}, true: {"lock": "alt_x", "notes": "alt_e"}} {
 		synctest.Test(t, func(t *testing.T) {
 			p := play(cfg, window)
-			for id := range uint32(3) {
-				p.joins(id + 1)
-			}
-			p.show(0)
-			p.serve()
-			does := func(what string, shown uint32, told []string, act func()) {
+			p.opens(1)
+			does := func(what, tabs string, begun int, act func()) {
 				t.Helper()
-				p.told = nil
+				p.hub.begun = nil
 				act()
 				p.serve()
-				p.told = slices.DeleteFunc(p.told, func(m string) bool { return strings.Contains(m, "wire.Input") }) // the focus
-				if got := p.client.shown().id; got != shown || !slices.Equal(p.told, told) {
-					t.Errorf("in a window %v, %s: session %d is shown and the server was asked %q; want %d and %q", window, what, got, p.told, shown, told)
+				got := ""
+				for _, tab := range p.hub.groups[0].tabs {
+					if name := cmp.Or(tab.name, "-") + " "; tab.id == p.tab.ID {
+						got += "*" + name
+					} else {
+						got += name
+					}
+				}
+				if strings.TrimSpace(got) != tabs || len(p.hub.begun) != begun {
+					t.Errorf("in a window %v, %s: the tabs are %q and %q was started; want %q and %d", window, what, got, p.hub.begun, tabs, begun)
 				}
 			}
 			press := func(names ...string) func() {
@@ -437,82 +440,41 @@ func TestAProgramHasOneTabOverTheOneItsKeyWasPressedIn(t *testing.T) {
 					}
 				}
 			}
-			ends := func(id uint32) func() { return func() { p.handle(&wire.Exited{Session: id}) } }
-			lock, notes := `a session 0, ["cmatrix" "-s"]`, `a session 0, ["vi"]`
-			does("the key twice at once", 4, []string{lock}, press("lock", "lock"))
-			does("the key over its tab", 4, nil, press("lock"))
-			does("the program's end", 1, nil, ends(4))
-			does("the key again", 5, []string{lock}, press("lock"))
-			does("another tab", 2, nil, func() { p.show(1) })
-			does("the key there", 5, nil, press("lock"))
-			does("the tab left", 2, []string{"session 5 ended"}, press("detach"))
-			does("its end told", 2, nil, ends(5))
-			does("one over another", 7, []string{lock, notes}, func() { press("lock")(); p.serve(); press("notes")() })
-			does("the first shown from the second", 6, nil, press("lock"))
-			does("the first's end", 7, nil, ends(6))
-			does("the second's end", 2, nil, ends(7))
-			does("two again", 9, []string{lock, notes}, func() { press("lock")(); p.serve(); press("notes")() })
-			does("the first's end beneath the second", 9, nil, ends(8))
-			does("the second killed", 2, []string{"session 9 ended"}, press("kill"))
-			does("the tab beneath gone too", 3, []string{lock}, func() { press("lock")(); p.serve(); ends(2)(); ends(10)() })
-			does("a tab of no program's left", 1, []string{"session 3 left"}, press("detach"))
-			press("lock")()
-			said(p.client)
-			if p.handle(&wire.Error{Text: "exec: \"cmatrix\": executable file not found in $PATH"}); p.message != "programs.lock.run: exec: \"cmatrix\": executable file not found in $PATH" || p.client.shown().id != 1 {
-				t.Errorf("one that does not start is said to be %q, session %d shown", p.message, p.client.shown().id)
+			ends := func(name string) func() {
+				_, i := p.hub.tab(func(t *hubTab) bool { return t.name == name })
+				id := p.hub.groups[0].tabs[i].focus
+				return func() { p.hands(p.hub.ends(0, id)) }
 			}
-			does("the key once more", 11, []string{lock}, press("lock"))
+			does("the key twice at once", "- - *lock", 1, press("lock", "lock"))
+			if want := [][]string{{"cmatrix", "-s"}}; !reflect.DeepEqual(p.hub.begun, want) {
+				t.Errorf("the key started %q, want %q", p.hub.begun, want)
+			}
+			does("the key over its tab", "- - *lock", 0, press("lock"))
+			does("the program's end", "- *-", 0, ends("lock"))
+			does("one over another", "- - lock *notes", 2, press("lock", "notes"))
+			does("the first shown from the second", "- - *lock notes", 0, press("lock"))
+			does("the first's end", "- - *notes", 0, ends("lock"))
+			q := newClient(newFake(80, 25), io.Discard, cfg)
+			q.keep(arrives(p.hub.tells(0)).(*wire.Tree)) // another client
+			q.group = p.group
+			q.heed()
+			q.launch(&cfg.Programs[1])
+			if len(q.asks) > 0 {
+				t.Error("another client starts one that has its tab shown")
+			}
+			p.hub.refuses = "exec: \"cmatrix\": executable file not found in $PATH"
+			does("one that does not start", "- - *notes", 0, press("lock"))
+			if want := "programs.lock.run: " + p.hub.refuses; p.message != want {
+				t.Errorf("the strip says %q, want %q", p.message, want)
+			}
+			p.told = nil
+			for _, k := range []string{"ctrl_b", "d"} {
+				p.event(stroke(t, k))
+			}
+			if ms := said(p.client); !p.done || len(ms) > 0 {
+				t.Errorf("told to end the client ends %v and sends %v", p.done, ms)
+			}
 		})
-	}
-}
-
-// The programs that have tabs are ended as the client is, however that ends, and so is one whose
-// tab the server has yet to tell of; no other session is
-func TestTheProgramsInTabsEndWithTheClient(t *testing.T) {
-	const cols, rows = 30, 3
-	cfg := set(t, "[programs]\nlock = { run = [\"cmatrix\"] }\n[bindings]\nlock = \"x\"\n")
-	dir, _ := os.Getwd()
-	for _, end := range []struct {
-		ev   terminal.Event
-		want error
-	}{{terminal.Event{Type: terminal.EventClosed}, nil}, {terminal.Event{Type: terminal.EventError, Err: io.EOF}, ErrGone}} {
-		for _, late := range []bool{false, true} {
-			term := newFake(cols, rows+1)
-			cells := make([]core.Cell, cols*rows)
-			played := listen(t, func(s *script) {
-				s.start(1, cols, rows, cells)
-				for _, k := range []string{"ctrl_b", "x"} {
-					term.events <- stroke(t, k)
-				}
-				s.expect(&wire.Attach{Cols: cols, Rows: rows, Dir: dir, Argv: []string{"cmatrix"}})
-				if late {
-					term.events <- end.ev
-					s.conn.SetReadDeadline(time.Now().Add(50 * time.Millisecond))
-					if m, err := s.r.next(); !errors.Is(err, os.ErrDeadlineExceeded) {
-						t.Errorf("ended ahead of the answer, the client goes on with %+v, %v", m, err)
-					}
-					s.send(&wire.Title{Session: 1, Text: "meanwhile"}, &wire.Attached{Session: 2, Cols: cols, Rows: rows})
-				} else {
-					s.send(&wire.Attached{Session: 2, Cols: cols, Rows: rows}, update(2, 0, cols, rows, cells, 0))
-					for range 3 { // the focus left and gained, and the ack
-						s.r.next()
-					}
-					term.events <- end.ev
-				}
-				s.expect(&wire.Kill{Session: 2})
-				if m, err := s.r.next(); err != io.EOF {
-					t.Errorf("the client's last words are followed by %+v, %v", m, err)
-				}
-			})
-			select {
-			case err := <-runningOn(t, term, term.open, cfg, played):
-				if !errors.Is(err, end.want) || end.want == nil && err != nil {
-					t.Errorf("the client ended with %v, want %v", err, end.want)
-				}
-			case <-time.After(10 * time.Second):
-				t.Fatal("the client did not end")
-			}
-		}
 	}
 }
 
@@ -588,7 +550,7 @@ func BenchmarkStrip(b *testing.B) {
 			term := newFake(w, h)
 			term.keep = false
 			c := newClient(term, io.Discard, cfg)
-			c.handle(&wire.Attached{Session: 1, Cols: w, Rows: h - 1})
+			joins(c, 1)
 			c.handle(arrives(update(1, 0, w, h-1, make([]core.Cell, w*(h-1)), core.ModeCursorVisible)))
 			c.draw()
 			b.ReportAllocs()

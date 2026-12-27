@@ -3,6 +3,7 @@ package client
 import (
 	"fmt"
 	"io"
+	"maps"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
@@ -99,6 +100,10 @@ func anySettings(r *rand.Rand) string {
 	b.WriteString("[colors]\n")
 	set("foreground", fmt.Sprintf("%q", color()))
 	set("background", fmt.Sprintf("%q", color()))
+	b.WriteString("[panes]\n")
+	set("line", fmt.Sprintf("{ style = %q }", style()))
+	set("focused", fmt.Sprintf("{ style = %q }", style()))
+	set("step", "1", "9")
 	b.WriteString("[strip]\n")
 	set("row", `"always"`, `"tabs"`)
 	set("at", `"foot"`, `"top"`)
@@ -118,20 +123,19 @@ func anySettings(r *rand.Rand) string {
 	return b.String()
 }
 
-// played is a client, nested or in a window, with a server's part played for it by what a session
-// is numbered and sized alone
+// played is a client, nested or in a window, over a hub whose sessions' lines are numbered
 type played struct {
 	*client
+	hub  *hub
 	term *fake
 	desk *desk // nil nested
-	last uint32
 	seqs map[uint32]uint32
 	told []string // what the client asked and what its programs were sent, in order
 }
 
-// play is one with cfg, whose window has the pixels of 80 by 25 cells of 24
+// play is one with cfg and a tab, whose window has the pixels of 80 by 25 cells of 24
 func play(cfg config.Config, window bool) *played {
-	p := &played{seqs: map[uint32]uint32{}}
+	p := &played{hub: newHub(), seqs: map[uint32]uint32{}}
 	var on terminal.Terminal
 	if window {
 		p.desk = newDesk(80, 25)
@@ -146,33 +150,42 @@ func play(cfg config.Config, window bool) *played {
 	}
 	p.client = newClient(on, io.Discard, cfg)
 	p.strip.execute = func(argv []string, _ *run, tell func([]byte, error)) { tell([]byte(argv[1]), nil) }
+	p.hub.first = p.shows
+	p.hub.serves(p.client, Ask{})
 	return p
 }
 
-// joins has the server tell it that it joined session id, new or again
-func (p *played) joins(id uint32) {
-	cols, rows := p.area(len(p.sessions) + 1)
-	p.last = max(p.last, id)
-	p.handle(&wire.Attached{Session: id, Cols: cols, Rows: rows})
-	p.shows(id, cols, rows)
+// opens has it show n tabs more, the last of them
+func (p *played) opens(n int) {
+	for range n {
+		p.start(nil, wire.Place{To: p.group}, "", nil)
+		p.serve()
+	}
 }
 
-// shows has the session's program draw a screen of cols by rows
-func (p *played) shows(id uint32, cols, rows int) {
-	n := numbered{cols: cols, rows: rows, lines: 100 * int(id), held: 100}
+// hands has it take what the hub says
+func (p *played) hands(ms []wire.Message) {
+	for _, m := range ms {
+		p.handle(arrives(m))
+	}
+}
+
+// shows is the session's program's screen at a size
+func (p *played) shows(id uint32, at size) *wire.Update {
+	n := numbered{cols: at[0], rows: at[1], lines: 100 * int(id), held: 100}
 	u := n.update(p.seqs[id], 0)
 	u.Session, u.State.Modes, u.State.CursorX = id, core.ModeCursorVisible, 3
-	if id == 2 {
+	if id == 4 { // the second tab's
 		u.State.Modes |= core.ModeMouseClick
 	}
 	p.seqs[id]++
-	p.handle(arrives(u))
+	return u
 }
 
 // serve answers all the client asks, and has it take what its terminal and its strip's commands
 // tell, until there is nothing more
 func (p *played) serve() {
-	for more := true; more; {
+	for more := true; more && !p.done; {
 		synctest.Wait() // what was run has printed
 		more = false
 		for len(p.term.events)+len(p.strip.prints)+len(p.failed) > 0 {
@@ -186,39 +199,30 @@ func (p *played) serve() {
 			}
 			more = true
 		}
+		if p.done {
+			return
+		}
 		p.tend()
 		p.draw()
 		for _, m := range said(p.client) {
 			more = more || m.Type() != wire.TypeAck
 			switch m := m.(type) {
 			case *wire.Attach:
-				p.told = append(p.told, fmt.Sprintf("a session %d, %q", m.Session, m.Argv))
-				if m.Session == 0 {
-					m.Session = p.last + 1
-				}
-				p.last = max(p.last, m.Session)
-				p.handle(&wire.Attached{Session: m.Session, Cols: m.Cols, Rows: m.Rows})
-				p.shows(m.Session, m.Cols, m.Rows)
-			case *wire.Resize:
-				p.shows(m.Session, m.Cols, m.Rows)
+				p.told = append(p.told, fmt.Sprintf("session %d, %q", m.Session, m.Argv))
 			case *wire.History:
-				s := p.sessions[p.find(m.Session)].screen.State
+				s := p.find(m.Session).screen.State
 				n := numbered{cols: int(s.Cols), rows: int(s.Rows), lines: int(s.Lines), held: int(s.History)}
 				p.handle(arrives(n.answer(m, n.lines)))
-			case *wire.List:
-				p.told = append(p.told, "the sessions")
-				p.handle(&wire.Sessions{List: []wire.Session{{ID: 1}, {ID: 7, Title: "another"}}})
 			case *wire.Search:
 				p.told = append(p.told, fmt.Sprintf("a search for %q", m.Text))
 				p.handle(&wire.Found{Session: m.Session, N: m.N, Lines: m.Lines})
 			case *wire.Kill:
 				p.told = append(p.told, fmt.Sprintf("session %d ended", m.Session))
-			case *wire.Detach:
-				p.told = append(p.told, fmt.Sprintf("session %d left", m.Session))
-			case *wire.Ack:
+			case *wire.Ack, *wire.Resize:
 			default:
 				p.told = append(p.told, fmt.Sprintf("%T %+v", m, m))
 			}
+			p.hands(p.hub.takes(m))
 		}
 	}
 }
@@ -241,10 +245,8 @@ func (p *played) like(q *played) string {
 	case p.desk != nil && p.desk.cell != q.desk.cell:
 		return fmt.Sprintf("the text is %v high, not %v", p.desk.cell, q.desk.cell)
 	}
-	for i, s := range p.sessions {
-		if s.told != q.sessions[i].told {
-			return fmt.Sprintf("session %d was told %v last, not %v", s.id, s.told, q.sessions[i].told)
-		}
+	if !maps.Equal(p.hub.attached, q.hub.attached) {
+		return fmt.Sprintf("the sessions were told %v last, not %v", p.hub.attached, q.hub.attached)
 	}
 	return ""
 }
@@ -282,16 +284,20 @@ func TestSettingsReadAgainAreAsTheLastFileHasThem(t *testing.T) {
 
 			window := r.IntN(2) == 0
 			p, q := play(first, window), play(want, window)
-			tabs, shown, title := 1+r.IntN(3), r.IntN(3), r.IntN(2) == 0
+			tabs, shown, title, split := 1+r.IntN(3), r.IntN(3), r.IntN(2) == 0, r.IntN(2) == 0
 			for _, c := range []*played{p, q} {
-				for id := range uint32(tabs) {
-					c.joins(id + 1)
+				c.opens(tabs - 1)
+				if split {
+					c.start(nil, wire.Place{Side: wire.SideRight, To: c.focus.id}, "", nil)
+					c.serve()
 				}
-				if title {
-					c.handle(&wire.Title{Session: 1, Text: "a title"})
+				c.hub.marks[1] = func(p *wire.Pane) {
+					if p.Rang = true; title {
+						p.Title = "a title"
+					}
 				}
-				c.show(min(shown, tabs-1))
-				c.sessions[0].bell = tabs > 1 && c.current > 0
+				c.showTab(c.tree.Groups[0].Tabs[min(shown, tabs-1)])
+				c.handle(arrives(c.hub.tells(0)))
 				c.serve()
 				c.told = nil
 			}
@@ -337,7 +343,7 @@ func TestSettingsReadAgainAreAsTheLastFileHasThem(t *testing.T) {
 				case 1:
 					ev = pointer(r.IntN(30), r.IntN(20), terminal.MouseBtnWheelUp, terminal.MouseActionPress, terminal.Modifier(r.IntN(8)))
 				}
-				if len(p.sessions) == 0 || len(p.sessions) > 5 {
+				if p.done || p.tabs > 5 {
 					break
 				}
 				for _, c := range []*played{p, q} {
@@ -391,7 +397,7 @@ func TestTheStripSaysWhatWaitsAndWhatIsRefused(t *testing.T) {
 		{"text_size = 20\nfrontend = \"window\"\nmaximized = true\nvsync = false\n", "settings read; at alterm's next start: frontend, maximized, vsync"},
 		{"text_size = 20\nhistory = 5\nshell = \"/bin/sh\"\n", "settings read; at the server's next start: shell, history"},
 		{"text_size = 20\n\n[chords]\nnew = \"ctrl_tab\"\nnwe = \"x\"\n", "settings refused, line 5: unknown key \"chords.nwe\""},
-		{"text_size = 20\n\n[chords]\nlist = \"ctrl_tab\"\ncopy = \"x\"\n", "settings refused, line 4: chords.list: ctrl_tab is next's key"},
+		{"text_size = 20\n\n[chords]\nlist = \"ctrl_tab\"\ncopy = \"x\"\nnext = \"ctrl_tab\"\n", "settings refused, line 4: chords.list: ctrl_tab is next's key"},
 		{"text_size = 20\ntext_size = 20\n", "settings refused, line 2: duplicate key \"text_size\""},
 	} {
 		write(of.text)
@@ -411,16 +417,14 @@ func TestTheStripSaysWhatWaitsAndWhatIsRefused(t *testing.T) {
 // Nested with nested_chords, each chord does what it does in a window, wherever that is: over a
 // session, live and scrolled back, in the mode, over a search's text and over the list
 func TestChordsNestedDoAsInAWindow(t *testing.T) {
-	const text = "[chords]\nlist = \"alt_s\"\nline_down = \"alt_down\"\nlist_choose = \"alt_c\"\nlist_leave = \"alt_q\"\nsearch_take = \"alt_c\"\nsearch_leave = \"alt_q\"\nsearch_erase = \"alt_h\"\n"
+	const text = "[chords]\nlist = \"alt_s\"\nline_down = \"alt_down\"\nlist_choose = \"alt_c\"\nlist_leave = \"alt_q\"\ntext_take = \"alt_c\"\ntext_leave = \"alt_q\"\ntext_erase = \"alt_h\"\n"
 	cfg, nested := set(t, text), set(t, "nested_chords = true\n"+text)
 	over := map[string]int{}
 	for seed := range uint64(60) {
 		synctest.Test(t, func(t *testing.T) {
 			r, p, q := rand.New(rand.NewPCG(seed, 27)), play(cfg, true), play(nested, false)
 			for _, c := range []*played{p, q} {
-				c.joins(1)
-				c.joins(2)
-				c.serve()
+				c.opens(1)
 				c.told = nil
 			}
 			keys := strings.Fields("alt_s alt_down alt_c alt_q alt_h a b x shift_page_up shift_page_down shift_home shift_end ctrl_shift_up ctrl_tab ctrl_shift_tab ctrl_shift_space ctrl_shift_f k y ctrl_shift_c escape")
@@ -429,9 +433,9 @@ func TestChordsNestedDoAsInAWindow(t *testing.T) {
 				switch {
 				case p.list != nil:
 					over["the list"]++
-				case p.mode != nil && p.mode.text != nil:
+				case p.typing != nil:
 					over["a text"]++
-				case p.mode != nil:
+				case p.focus.mode != nil:
 					over["the mode"]++
 				case p.scrolled():
 					over["history"]++
@@ -502,7 +506,7 @@ func TestAChordThatDoesNotArriveIsSaidOnce(t *testing.T) {
 		if starts != of.says {
 			t.Errorf("%s, it says %q first", of.what, starts)
 		}
-		c.handle(&wire.Attached{Session: 1, Cols: 80, Rows: 3})
+		joins(c, 1)
 		c.handle(arrives(update(1, 0, 80, 3, make([]core.Cell, 240), 0)))
 		c.event(keyOf(terminal.KeyRune, 'x'))
 		if cfg.KeyForm == config.KeysFull {
@@ -555,12 +559,11 @@ func TestADragEndsAsThePointerIsTheTerminalsAgain(t *testing.T) {
 	cfg := config.Default()
 	cfg.Pointer = config.PointerAlterm
 	p := play(cfg, false)
-	p.joins(1)
 	p.event(pointer(0, 1, terminal.MouseBtnLeft, terminal.MouseActionPress, 0))
 	p.event(pointer(6, 1, terminal.MouseBtnLeft, terminal.MouseActionDrag, 0))
 	p.use(config.Default())
 	p.term.awaitCopy(t, terminal.SelectionPrimary, "line 10")
-	if p.sel.drag || p.grab != grabNone || p.term.mouse != terminal.MouseModeNone {
-		t.Errorf("the drag goes on %v, the pointer is held by %d and reported as %v", p.sel.drag, p.grab, p.term.mouse)
+	if p.focus.sel.drag || p.grab != grabNone || p.term.mouse != terminal.MouseModeNone {
+		t.Errorf("the drag goes on %v, the pointer is held by %d and reported as %v", p.focus.sel.drag, p.grab, p.term.mouse)
 	}
 }

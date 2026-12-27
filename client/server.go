@@ -21,39 +21,60 @@ import (
 // startWait bounds how long a server started takes to answer at its socket
 const startWait = 5 * time.Second
 
-// List is a line for each of the server's sessions, as alterm ls prints them
+// List is a line for each of the server's groups, their tabs and the sessions in those, as alterm ls
+// prints them
 func List(cfg config.Config) ([]string, error) {
-	conn, r, err := connect(false, cfg)
+	conn, _, tree, sessions, err := survey(cfg)
 	if err != nil {
 		return nil, err
 	}
-	defer conn.Close()
-	m, err := request(conn, r, wire.TypeSessions, &wire.List{})
-	if err != nil {
-		return nil, err
-	}
-	var lines []string
-	for _, s := range m.(*wire.Sessions).List {
-		lines = append(lines, line(s))
-	}
-	return lines, nil
+	conn.Close()
+	var out []string
+	lines(tree, func(_ target, line string) { out = append(out, line) }, func(p *wire.Pane) []string {
+		s := entry(sessions, p.ID, func(s *wire.Session) uint32 { return s.ID })
+		if s == nil {
+			return nil // it ended since
+		}
+		p.Title = s.Title
+		return []string{fmt.Sprintf("%dx%d", s.Cols, s.Rows), fmt.Sprintf("%d attached", s.Clients)}
+	})
+	return out, nil
 }
 
-// Kill ends session id
-func Kill(cfg config.Config, id uint32) error {
+// survey is a connection to the server that runs, the tree it has and its sessions
+func survey(cfg config.Config) (net.Conn, *reader, *wire.Tree, []wire.Session, error) {
 	conn, r, err := connect(false, cfg)
+	if err != nil {
+		return nil, nil, nil, nil, err
+	}
+	tree := new(wire.Tree)
+	first, err := request(conn, r, wire.TypeTree, &wire.Watch{})
+	if err == nil {
+		first.(*wire.Tree).Apply(tree)
+		var list wire.Message
+		if list, err = request(conn, r, wire.TypeSessions, &wire.List{}); err == nil {
+			return conn, r, tree, list.(*wire.Sessions).List, nil
+		}
+	}
+	conn.Close()
+	return nil, nil, nil, nil, err
+}
+
+// Kill ends session a names, or every one of its group, once the server says so
+func Kill(cfg config.Config, a Ask) error {
+	conn, r, tree, _, err := survey(cfg)
 	if err != nil {
 		return err
 	}
 	defer conn.Close()
-	m, err := request(conn, r, wire.TypeSessions, &wire.List{})
-	if err != nil {
+	if err := a.within(tree); err != nil {
 		return err
 	}
-	if !slices.ContainsFunc(m.(*wire.Sessions).List, func(s wire.Session) bool { return s.ID == id }) {
-		return fmt.Errorf("no session %d", id)
+	var ends wire.Message = &wire.Kill{Session: a.Session}
+	if i := slices.IndexFunc(tree.Groups, func(g wire.Group) bool { return g.Name == a.Group }); a.Session == 0 {
+		ends = &wire.Change{Do: wire.GroupEnd, ID: tree.Groups[i].ID}
 	}
-	_, err = request(conn, r, wire.TypeSessions, &wire.Kill{Session: id}, &wire.List{})
+	_, err = request(conn, r, wire.TypeSessions, ends, &wire.List{})
 	return err
 }
 

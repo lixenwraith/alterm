@@ -391,10 +391,86 @@ func TestAWindowHasNoGuard(t *testing.T) {
 			t.Error("the client in a window has a guard")
 		}
 	}
-	client.Kill(cfg, 1)
+	client.Kill(cfg, client.Ask{Session: 1})
 	if err := <-ended; err != nil {
 		t.Errorf("the client ended with %v", err)
 	}
+}
+
+// A window and a terminal alterm is nested in, of a size and on one group, show the same whichever of the
+// two did it: a pane beside another, what is typed there, a border moved, a pane alone and a tab
+func TestAWindowAndATerminalShowOneGroup(t *testing.T) {
+	xvfb(t)
+	cfg := own(t, "stty -echo; echo ready; while read -r x; do echo $x $x; done\n", tabKeys)
+	o, _ := nest(cfg, client.Ask{New: true})
+	o.shows(t, "ready")
+	drawn, opened := make(chan []terminal.Cell, 1), make(chan terminal.Terminal, 1)
+	go client.Run(func() (terminal.Terminal, error) {
+		term, err := openWindow(cfg)
+		if err != nil {
+			opened <- nil
+			return nil, err
+		}
+		w := &watched{term.(windowed), drawn}
+		opened <- w
+		return w, nil
+	}, cfg, client.Ask{})
+	win := <-opened
+	if win == nil {
+		t.Skip("no window opens")
+	}
+	read := func(cells []terminal.Cell) string {
+		var b strings.Builder
+		for i, c := range cells {
+			if b.WriteRune(max(c.Rune, ' ')); i%80 == 79 {
+				b.WriteByte('\n')
+			}
+		}
+		return b.String()
+	}
+	var last string
+	alike := func(what, text string) {
+		t.Helper()
+		var other string
+		for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+			select {
+			case cells := <-drawn:
+				last = read(cells)
+			default:
+			}
+			if other = read(o.shown().cells); last == other && strings.Contains(last, text) {
+				return
+			}
+		}
+		t.Fatalf("%s: the window shows\n%s\nand the terminal\n%s\nwant %q in both", what, last, other, text)
+	}
+	alt := func(r rune) terminal.Event {
+		return terminal.Event{Key: terminal.KeyRune, Rune: r, Modifiers: terminal.ModAlt}
+	}
+	typed := func(text string) {
+		for _, r := range text {
+			ev := terminal.Event{Key: terminal.KeyRune, Rune: r, Text: string(r)}
+			if r == '\r' {
+				ev = terminal.Event{Key: terminal.KeyEnter}
+			}
+			press(win, ev)
+		}
+	}
+	alike("as it opens", "main 1:sh")
+	o.keys <- []byte("\x02\\nested\r")
+	alike("a pane beside, by the terminal", "│nested nested")
+	press(win, alt('h'))
+	typed("window\r")
+	alike("typed in the first, by the window", "window window")
+	o.keys <- []byte("\x1bL")
+	alike("the border moved, by the terminal", strings.Repeat(" ", 40)+"    │")
+	press(win, terminal.Event{Key: terminal.KeyRune, Rune: 'b', Modifiers: terminal.ModCtrl})
+	typed("z")
+	alike("the pane alone, by the window", "1:shZ")
+	o.keys <- []byte("\x02c")
+	alike("a tab, by the terminal", "2:sh")
+	press(win, terminal.Event{Key: terminal.KeyLeft, Modifiers: terminal.ModAlt})
+	alike("the first again, by the window", "2:sh-")
 }
 
 // The window is drawn in the settings' colors: a program's text and an index of it, the cells
@@ -560,9 +636,9 @@ func TestTheWindowZoomsFillsTheScreenAndLeavesItsSessions(t *testing.T) {
 	}
 }
 
-// A program in a tab goes with the window, whatever asks alterm to end, a signal or the X server
-// as it goes, and the shell goes on
-func TestAProgramInATabGoesWithItsWindow(t *testing.T) {
+// Whatever asks alterm to end, a signal or the X server as it goes, ends it in order, and a program in a
+// tab goes on, which the next window shows
+func TestAWindowAskedToEndLeavesItsTabs(t *testing.T) {
 	tools(t, "xdotool")
 	end := xvfb(t)
 	cfg, pid := programs(t)
@@ -573,7 +649,7 @@ func TestAProgramInATabGoesWithItsWindow(t *testing.T) {
 		{"SIGTERM", func(p *os.Process) { p.Signal(syscall.SIGTERM) }}, {"SIGHUP", func(p *os.Process) { p.Signal(syscall.SIGHUP) }},
 		{"SIGINT", func(p *os.Process) { p.Signal(syscall.SIGINT) }}, {"the X server's end", func(*os.Process) { end() }},
 	} {
-		alterm := exec.Command(os.Args[0], "-window", "-config", cfg.File) // the newest session, or a new one at first
+		alterm := exec.Command(os.Args[0], "-window", "-config", cfg.File) // the group there is, or a new one at first
 		if err := alterm.Start(); err != nil {
 			t.Fatal(err)
 		}
@@ -589,13 +665,18 @@ func TestAProgramInATabGoesWithItsWindow(t *testing.T) {
 				}
 			}
 		}()
-		never := pid(n + 1)
+		never := pid(1)
+		if n > 0 {
+			time.Sleep(500 * time.Millisecond) // for its key to be pressed over it
+		}
 		close(pressed)
 		ends.do(alterm.Process)
 		if err := alterm.Wait(); err != nil {
 			t.Errorf("asked to end by %s, alterm ends with %v", ends.how, err)
 		}
-		ended(t, cfg, "alterm asked to end by "+ends.how, never)
+		if left := sessions(cfg); len(left) != 2 || syscall.Kill(never, 0) != nil {
+			t.Fatalf("alterm asked to end by %s, there is %q", ends.how, left)
+		}
 	}
 }
 
@@ -626,8 +707,8 @@ func TestAnXServerThatEndsAsAWindowClosesEndsNothingElse(t *testing.T) {
 			}
 		}
 	}
-	if left, err := client.List(cfg); len(left) != servers*windows {
-		t.Errorf("of %d sessions %d go on, %v", servers*windows, len(left), err)
+	if left := sessions(cfg); len(left) != servers*windows {
+		t.Errorf("of %d sessions %d go on", servers*windows, len(left))
 	}
 }
 
