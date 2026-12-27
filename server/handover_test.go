@@ -1104,7 +1104,7 @@ func TestASessionIsHandedOnAsItWasStarted(t *testing.T) {
 	s := newServer(config.Config{History: 10}, nil, nil)
 	s.start = start
 	for _, a := range []*wire.Attach{{Cols: 9, Rows: 3, Dir: "/usr", Argv: []string{"/bin/vim", "a b", ""}}, {Cols: 9, Rows: 3}} {
-		ss, err := s.open(a)
+		ss, err := s.open(a, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

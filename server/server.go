@@ -587,7 +587,7 @@ func (c *conn) attach(a *wire.Attach) {
 	c.hear(true)
 	ss, made, err := c.s.session(a.Session), a.Session == 0, error(nil)
 	if made {
-		ss, err = c.s.open(a)
+		ss, err = c.s.open(a, c)
 	} else if ss == nil {
 		err = gone("session", a.Session)
 	}
@@ -603,6 +603,9 @@ func (c *conn) attach(a *wire.Attach) {
 		c.hear(false)
 		return
 	}
+	if made { // ahead of the answer: who types there from then on has typed last
+		c.fits(ss.id)
+	}
 	// The view is the session's, marked and counted, before the client hears of
 	// it, and its writer's after: its every row then follows the Attached, and the tree
 	c.send(&wire.Attached{Session: ss.id, Cols: cols, Rows: rows})
@@ -614,9 +617,7 @@ func (c *conn) attach(a *wire.Attach) {
 	if old != nil {
 		c.drop(old)
 	}
-	if c.wake(); made { // which changes the tab it is in, as typing there does
-		c.types(ss.id)
-	}
+	c.wake()
 }
 
 // hear has the client told of the tree no more until an answer went, or again
@@ -672,6 +673,20 @@ func (c *conn) types(id uint32) {
 	s.mu.Lock()
 	if _, tb := s.tree.pane(id); tb != nil { // one killed is in none
 		tb.typist, ids = c, tb.panes()
+	}
+	s.mu.Unlock()
+	c.fit(ids)
+}
+
+// fits gives the sessions beside id, which the client started, its sizes, unless another
+// typed in their tab since
+func (c *conn) fits(id uint32) {
+	s, ids := c.s, []uint32(nil)
+	s.sizing.Lock()
+	defer s.sizing.Unlock()
+	s.mu.Lock()
+	if _, tb := s.tree.pane(id); tb != nil && tb.typist == c {
+		ids = tb.panes()
 	}
 	s.mu.Unlock()
 	c.fit(ids)

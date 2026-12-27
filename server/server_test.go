@@ -560,6 +560,37 @@ func TestASessionTakesTheSizeOfTheClientThatTypedLast(t *testing.T) {
 	}
 }
 
+// A client that starts a session has given it its size by the answer: one that types there while
+// the answer waits, as the first reads nothing, is not undone as that goes
+func TestAStartedSessionHasItsSizeAheadOfItsClientsAnswer(t *testing.T) {
+	start, programs := fakes(2)
+	var s *server
+	path := serve(t, config.Default(), start, func(is *server) { s = is })
+	a, b := dial(t, path, true), dial(t, path, true)
+	large := a.attach(0, 1000, 400)
+	f := <-programs
+	a.update()
+	f.write("\x1b[31m" + strings.Repeat("x", 400*1000))
+	if _, err := io.ReadFull(a.nc, make([]byte, 1)); err != nil { // the update has begun, and is more than the socket holds
+		t.Fatal(err)
+	}
+	b.send(&wire.Watch{})
+	a.send(&wire.Attach{Cols: 80, Rows: 24, Place: wire.Place{Side: wire.SideRight, To: large}})
+	b.until("the pane started", func(m wire.Message) bool { return len(b.tree.Panes) == 2 })
+	id := b.tree.Panes[1].ID
+	b.attach(id, 100, 30)
+	b.send(key(id, terminal.KeyRune, 'x'))
+	b.until("the session at 100x30", func(wire.Message) bool { return b.states[id].Cols == 100 && b.states[id].Rows == 30 })
+	go io.Copy(io.Discard, a.nc)
+	a.send(&wire.Detach{Session: large}) // read once the attach is done
+	for s.session(large).entry().Clients != 0 {
+		time.Sleep(time.Millisecond)
+	}
+	if l := b.list(); l[1].Cols != 100 || l[1].Rows != 30 {
+		t.Errorf("the session is %dx%d once its first client is answered, where another typed at 100x30", l[1].Cols, l[1].Rows)
+	}
+}
+
 // History is sent as asked: rows numbered as the core numbers them, held from
 // the oldest line on, with the lines sent to history they are numbered against
 func TestHistoryIsSentAsAsked(t *testing.T) {
@@ -821,7 +852,7 @@ func alone(t *testing.T) (*session, *fake) {
 	start, programs := fakes(1)
 	s := newServer(config.Config{History: 10}, nil, nil)
 	s.start = start
-	ss, err := s.open(&wire.Attach{Cols: 20, Rows: 5})
+	ss, err := s.open(&wire.Attach{Cols: 20, Rows: 5}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -885,7 +916,7 @@ func TestMemoryIsHandedBackAsASessionComesToRest(t *testing.T) {
 			}
 		}
 		open := func(n int) (*session, *fake) { // one that holds n lines
-			ss, err := s.open(&wire.Attach{Cols: 20, Rows: 5})
+			ss, err := s.open(&wire.Attach{Cols: 20, Rows: 5}, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1042,7 +1073,7 @@ func TestWhatTheTreeTellsOfASession(t *testing.T) {
 	start, _ := fakes(1)
 	s := newServer(config.Config{History: 10}, nil, nil)
 	s.start = start
-	if ss, err := s.open(&wire.Attach{Dir: strings.Repeat("/d", wire.MaxDir/2+1), Argv: []string{"/bin/a\x1bb"}}); err != nil || ss.pane != (wire.Pane{ID: 1, Program: "ab"}) {
+	if ss, err := s.open(&wire.Attach{Dir: strings.Repeat("/d", wire.MaxDir/2+1), Argv: []string{"/bin/a\x1bb"}}, nil); err != nil || ss.pane != (wire.Pane{ID: 1, Program: "ab"}) {
 		t.Errorf("one started in a directory too long to tell is told of as %+v, %v", ss.pane, err)
 	}
 }

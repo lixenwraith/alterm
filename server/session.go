@@ -139,8 +139,8 @@ func clamp(cols, rows int) (int, int) {
 
 // open starts a session, its pane at a's place: a's program, the user's shell where it
 // names none, in a's directory, else that of the program it goes beside or the user's
-// home, at a's size. run reads it.
-func (s *server) open(a *wire.Attach) (*session, error) {
+// home, at a's size. run reads it. by, who asks, is the one that typed last in its tab.
+func (s *server) open(a *wire.Attach, by *conn) (*session, error) {
 	s.mu.Lock()
 	err, beside := s.takes(a.Place), s.sessions[a.To]
 	s.mu.Unlock()
@@ -184,6 +184,8 @@ func (s *server) open(a *wire.Attach) (*session, error) {
 	}
 	s.last++
 	s.tree.plant(s.last, a.Place)
+	_, tb := s.tree.pane(s.last)
+	tb.typist = by
 	ss.id, ss.pane.ID, ss.rev = s.last, s.last, s.tree.Rev
 	s.sessions[ss.id] = ss
 	s.changed()
@@ -228,9 +230,8 @@ func (ss *session) run() {
 }
 
 // join attaches c as a asks, and returns the session's size, or no view of one that
-// ended. What c is sent first is every row and the state as they are now; the client
-// that made the session is its typist, and its program is read from here on, so all
-// it does is news to that client.
+// ended. What c is sent first is every row and the state as they are now. The program
+// of a session just made is read from here on, so all it does is news to c, which made it.
 func (ss *session) join(c *conn, a *wire.Attach, made bool) (*view, int, int) {
 	ss.mu.Lock()
 	defer ss.mu.Unlock()
@@ -239,7 +240,7 @@ func (ss *session) join(c *conn, a *wire.Attach, made bool) (*view, int, int) {
 	}
 	v := &view{c: c, ss: ss}
 	v.cols, v.rows = clamp(a.Cols, a.Rows)
-	if typed := ss.shown(c, a.N); typed || made {
+	if ss.shown(c, a.N) {
 		ss.typist.Store(v)
 		ss.fit(v)
 	}

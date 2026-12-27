@@ -44,6 +44,7 @@ says.
 - The sessions of a tab take the sizes of the client that typed last in any of them, whose
   key, paste or pointer reached the program, or that changed the tab since. One that joins
   keeps them until it does either; one that did takes them again as it joins a pane later.
+  One that starts a session has given its tab those before it is answered.
 - Its program's end, by its exit or a `Kill`'s hang-up, is sent each client once
   what it is owed is, as an `Exited` with the status a shell reports. The session
   leaves the server's list at the end, and its core is kept by the clients attached
