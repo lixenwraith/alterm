@@ -483,26 +483,31 @@ where any cell has a link or an underline's color:
 
 The server's resident size, MiB, with one session of 50 rows that `cat`s 300,000 lines and keeps
 200,000, or 1,100,000 and keeps 1,000,000: of six characters, of 150, and `ls --color`'s in
-columns. The build before (v0.28.0), this one and tmux 3.4's server, as the program falls quiet;
+columns. The build before (v0.28.0), this one and tmux 3.8a's server, as the program falls quiet;
 a minute on each is as it was, within 2:
 
 ```
                           161 columns                240 columns
                       before    this    tmux      before    this    tmux
 200,000 lines
-  of six characters      757      13      81       1,124      13     103
-  of 150                 757      41     839       1,124      41     983
-  of ls --color          757      49     726       1,124      70   1,078
+  of six characters      757      13      51       1,124      13      72
+  of 150                 757      41     167       1,124      41     243
+  of ls --color          757      49     162       1,124      70     235
 1,000,000 lines
-  of six characters    4,877      30     393       7,265      30     500
-  of 150               4,877     169   4,177       7,265     169   4,916
-  of ls --color        4,877     210   3,611       7,265     313   5,371
+  of six characters    4,877      30     240       7,265      30     347
+  of 150               4,877     169     820       7,265     169   1,201
+  of ls --color        4,877     210     798       7,265     313   1,161
 ```
 
 - The server has 7 MiB before its first session. A history makes no garbage as it fills, so what
   else there is stays at a few MiB.
-- With 100,000 lines kept, at 161 columns, one session of each kind has the server at 11, 25 and
-  29 MiB, where 10,000 had the build before at 52. Ten filled by `ls` have it at 213 and at 281.
+- tmux 3.4 took 393 MiB for the million short lines at 161 columns, and 4,177 and 3,611 for the
+  others.
+- With 100,000 lines kept, the default, at 161 columns, one session of each kind has the server at
+  11, 25 and 29 MiB, where the 10,000 that were the default had the build before at 52. Ten filled
+  by `ls` have it at 213 and at 281. A session that wrote nothing takes 0.3 for any `history`.
+- Of 100,000 lines at 240 columns a new width takes 4 to 18 ms where most lines are one row, and
+  25 to 63 where they are two.
 
 ### What reads it back
 

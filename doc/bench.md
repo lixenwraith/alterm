@@ -26,9 +26,9 @@ The rows:
   and acknowledges none, so it costs the server its searches alone. It never idles, and
   `idle` leaves it out.
 - `tmux`: its server with the program in a session of the screen's size, and its
-  client nested on the screen; `history-limit 10000`, as alterm keeps, and `RGB`
-  in `terminal-features`, so it sends colors as alterm does. Left out where no
-  tmux is installed.
+  client nested on the screen; a `history-limit` of as many lines as alterm keeps
+  by default, and `RGB` in `terminal-features`, so it sends colors as alterm does.
+  The tmux on the path; left out where there is none.
 
 The measures:
 
@@ -92,67 +92,71 @@ bare metal.
 
 ## Measured
 
-On Linux, 4 vCPUs of a Xeon at 2.3 GHz in a cloud VM; go1.27.5 with
-`GOEXPERIMENT=simd`, as `make release` builds; this version, and tmux 3.4.
-Every process pinned to a core of its own (the screen 0, the program 1, the
-server 2, the client 3), the rows in turn six rounds, each round one row later;
-medians of the six. A frame's figure is `-` where the row sends none:
+On Linux, 4 vCPUs of a Xeon at 2.1 GHz in a cloud VM; go1.27.5 with
+`GOEXPERIMENT=simd`, as `make release` builds; this version, and tmux 3.8a, each
+with 100,000 lines of history. Every process pinned to a core of its own (the
+screen 0, the program 1, the server 2, the client 3), the rows in turn six
+rounds, each round one row later; medians of the six. A frame's figure is `-`
+where the row sends none:
 
 ```
                                                               CPU, % of a core
                MB/s in    out frames/s  B/read  program  server its sys client
-plain  pty         128    129        -   2,196     98.6
-       alterm      149   4.70      502   3,832     90.4    63.3    47.6    6.7
-       control     147   5.14      549   3,768     89.9    63.0    46.7    8.0
-       tmux       10.2   10.7        -   4,092     10.6    99.9     8.5    0.0
-styled pty         114    115        -   2,212     99.2
-       alterm      150   2.29      204   5,008     91.7    83.1    39.2    3.3
-       control     146   2.44      216   5,125     92.1    82.0    38.1    3.8
-       tmux       9.47   10.3        -   4,091     10.4    99.9     7.1    0.0
-scroll pty        22.3   25.0        -     164     99.9
-       alterm     31.7   0.55      793     488     99.8    54.9    30.1    8.0
-       control    32.2   0.54      780     531     99.9    54.7    29.6    8.0
-       tmux       10.2   2.33        -   4,068     60.1    99.9     8.8    0.0
-frames pty         169    169      342   5,300     36.4
-       alterm      144   26.3     58.5   6,186     30.3    95.0    56.8    5.9
-       control     145   25.3     56.1   6,082     29.8    95.4    54.0    6.0
-       tmux       20.6   21.6        -   4,093      4.6    99.8    11.8    0.0
+plain  pty        97.1   98.0        -   2,341     97.0
+       alterm      114   4.42      471   3,679     86.0    66.5    50.8   11.8
+       control     118   4.74      506   3,813     87.9    67.7    48.5   12.5
+       tmux       27.4   28.4        -   4,089     25.5    99.3    19.8    0.0
+styled pty        95.0   95.7        -   2,378     98.2
+       alterm      111   2.60      232   4,384     88.9    85.0    36.3    6.9
+       control     108   2.64      234   4,157     88.2    83.3    37.5    6.8
+       tmux       18.2   19.5        -   4,092     22.2    99.6    12.4    0.0
+scroll pty        17.7   19.9        -     186     99.5
+       alterm     23.4   0.57      824     377     99.3    59.8    34.8   13.9
+       control    24.3   0.53      770     405     99.1    60.8    34.8   14.2
+       tmux       12.8   3.24        -   3,756     73.8    99.6     9.3    0.0
+frames pty         142    142      288   6,615     38.5
+       alterm      120   27.7     64.0   5,335     31.1    94.7    55.5    9.9
+       control     116   25.6     59.3   5,580     32.5    94.6    52.8    9.8
+       tmux       18.4   2.45        -   4,093      7.5    98.3    10.1    0.0
 ```
 
-The control's median is within 2.8 % of alterm's in MB/s in, 9 % in frames a second and in
-bytes a read, and 5 % in the server's system time: a difference within those is none. Runs apart
-differ by more than rows in turn: the machine is not the one of this page's other tables, at 2.1
-GHz, where a build of before took `plain` at 102 MB/s and has it at 139 here.
+The control's median is within 4 % of alterm's in MB/s in, 8 % in frames a second and in bytes a
+read, and 5 % in the server's system time: a difference within those is none. Runs apart differ
+by more than rows in turn: on one at 2.3 GHz alterm's rows read a fifth to a third higher.
 
 A key to the screen, in milliseconds:
 
 ```
           p50    p90    p99    max
-pty      0.17   0.26   0.47   0.51
-alterm   0.49   0.68   1.10   1.59
-control  0.49   0.68   0.99   1.30
-tmux     0.31   0.45   0.71   0.77
+pty      0.41   0.53   1.02   1.35
+alterm   1.04   1.25   2.44   3.80
+control  1.04   1.24   2.28   4.03
+tmux     0.85   1.06   2.60   3.44
 ```
 
-The control's median is within 1 % of alterm's, and its 99th percentile within 10.
+The control's median is within 1 % of alterm's, and its 99th percentile and most within 7 %.
 
 Idle, over 20 s each round: neither alterm's server nor its client woke once,
 nor the control's, nor spent a tick of `/proc`'s 10 ms (500 µs a second);
 tmux's server woke twice, for its status line, and its client never.
 
-- alterm takes text at the speed of the terminal it reads: 149 and 150 MB/s, 15
-  times tmux's, whose server is a whole core on every workload, as it writes
-  every line it is sent on to the screen. The program alone runs slower than
-  under alterm's server: a reader that takes the terminal's bytes as they come,
-  the screen here, gets 2.2 KB of text a read and wakes its writer the more often.
-- A key reaches the screen 0.3 ms later than on the terminal alone, 0.2 ms
+- alterm takes text at the speed of the terminal it reads: 111 to 114 MB/s, 4 times
+  tmux's where it is plain and 6 where it is styled, and 1.8 times its short lines.
+  tmux's server is a whole core on every workload, and writes every long line it is
+  sent on to the screen. The program alone runs slower than under alterm's server: a
+  reader that takes the terminal's bytes as they come, the screen here, gets 2.3 KB of
+  text a read and wakes its writer the more often.
+- tmux 3.4, which this page had until then, took them at 10.2 MB/s, 9.5, 10.2 and 20.6
+  on the machine at 2.3 GHz.
+- A key reaches the screen 0.6 ms later than on the terminal alone, 0.2 ms
   later than through tmux, whose server writes to the outer terminal itself:
   alterm's goes client, server, program, server, client.
 
 ### With a row kept as text and history packed
 
-The build before (v0.28.0), a copy of it and this one ([core.md](core.md#the-core-in-go)), in
-turn, pinned: ten rounds of 64 MiB, eight of keys and two idle; medians:
+The build before (v0.28.0), a copy of it and this one ([core.md](core.md#the-core-in-go)), each
+with 10,000 lines of history, in turn, pinned, at 2.3 GHz: ten rounds of 64 MiB, eight of keys and
+two idle; medians:
 
 ```
                                  before      copy      this
@@ -175,6 +179,21 @@ idle, wakeups/s                       0         0         0
   server has a fifth to two fifths of its own to spare: more of its updates find the client
   ready, so the screen is drawn two to four times as often.
 - A key costs what it did: fourteen rounds more had 0.75 ms, 0.72 and 0.70.
+
+And this one with 10,000 lines of history, a copy, and with 100,000, the default since; eight
+rounds in turn, in a slower hour:
+
+```
+                                 10,000      copy   100,000
+plain, MB/s in                      113       114       118
+       server, % of a core         66.0      68.2      69.2
+styled, MB/s in                     106       108       108
+       server, % of a core         80.2      80.0      80.6
+scroll, MB/s in                    22.4      22.5      22.8
+       server, % of a core         60.7      59.1      61.2
+frames, MB/s in                     117       113       118
+a key to the screen, ms            1.01      1.01      1.03
+```
 
 ### The client under its guard
 
@@ -251,7 +270,8 @@ a key, ms     0.50   0.42     0.63   0.49     0.60   0.47     0.62   0.47
 ## Where the time goes
 
 CPU profiles of alterm's processes over three more timed rounds of each
-workload (`-profile`), as shares of each process's samples:
+workload (`-profile`), as shares of each process's samples, at 2.3 GHz with
+10,000 lines of history:
 
 - The program writes every workload in `write(2)` alone: the line discipline
   turning each LF into CR LF and waking the reader. It holds a core on text

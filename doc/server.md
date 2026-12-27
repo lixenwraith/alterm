@@ -390,6 +390,8 @@ copy of the one before, which is within 4 % of it:
   this                       215        217           94        273      84.8
 ```
 
+- Ten sessions of 100,000 lines at 240 columns, filled by the same words, wait 332 ms: the server
+  has 198 MiB before it and both 583 at the peak, and 185 cross.
 - To make the core of a million such lines, each found sound and copied, takes 67 ms by itself,
   and it is done twice, by the stand-in and by the new server; the rest is the bytes written and
   read and the binary's start. The sessions are saved, and made, side by side, and each one's own

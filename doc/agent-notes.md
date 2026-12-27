@@ -57,9 +57,13 @@ techniques, a bullet each. Delete a note the code has since made impossible.
 - tmux 3.4 reads of DA1 its first number, and a 4 for sixels: 64 turns on side
   margins and DECFRA, 65 does not, as VTE claims it without them; of DA2 41, 61
   and 64 turn on both. `list-clients -F '#{client_termfeatures}'` shows it.
-- The cases are checked against tmux 3.4. 3.7c, FreeBSD 15.1's package, captures a tab as
-  it was sent and wraps a pair another way, six cases apart: a guest that has it for work by
-  hand has it off the path for `make verify`.
+- The cases and vttest's walk are checked against tmux 3.8a, and pass on 3.4 as well. Take a
+  figure of tmux from 3.8a or newer: 3.4 holds a history of long lines in five times as much.
+  Ubuntu 24.04 has 3.4, and Debian's pool the source of 3.8a, which builds with libevent-dev,
+  autoconf and automake. A tmux first on the path is the one that the tests and `bench` take.
+- 3.7c, FreeBSD 15.1's package, wraps a pair another way, a case apart: a guest that has it for
+  work by hand has it off the path for `make verify`. From it on a tab is captured as it was
+  sent, which `captured` puts back at the pane's stops.
 - DEC STD 070 says what each number of DA1 commits a terminal to: EL-00070-04
   lists them by level, EL-00070-05 marks each control with its extension.
 - Random screens resized in tmux and in the core side by side, a session each,
