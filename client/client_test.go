@@ -2218,6 +2218,8 @@ func (d *driven) settle(r *rand.Rand) {
 			case *wire.Mark:
 				d.marks = append(d.marks, m)
 				d.mark(m)
+			case *wire.Look:
+				d.send(&wire.Facts{Pane: wire.Pane{ID: 1, Command: d.last()}})
 			case *wire.Input:
 				if m.Event.Type == terminal.EventKey {
 					d.typed = append(d.typed, m.Event)

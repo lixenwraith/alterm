@@ -198,9 +198,9 @@ func (c *client) tells(g *wire.Group, t *wire.Tab, at int) view.Tab {
 	return view.Tab{Piece: view.Piece{Text: p.Text.Fill(&values), Style: style, Blank: p.When == config.WhenPrefix && !c.leading}, Short: short}
 }
 
-// retell has the pieces that tell of the last command of the pane with the focus tell of it as it is
-// now, and reports whether any shows another text. How long one runs is counted while the strip has a
-// row of its own.
+// retell has the pieces that tell of the last command of the pane with the focus, or of the one its view
+// stands at, tell of it as it is now, and reports whether any shows another text. How long one runs is
+// counted while the strip has a row of its own.
 func (c *client) retell(now time.Time) (another bool) {
 	st, of := &c.strip, wire.Command{}
 	if !st.told {
@@ -210,11 +210,14 @@ func (c *client) retell(now time.Time) (another bool) {
 		if p := c.paneOf(c.focus.id); p != nil {
 			of = p.Command
 		}
+		if h := c.focus.there; h != nil && !h.last {
+			of = h.of
+		}
 	}
 	began, when, status, took := time.Unix(0, of.Began), config.Always, "", ""
 	st.counts = time.Time{}
 	switch {
-	case of.Began == 0:
+	case of.Mark == 0, of.Began == 0 && of.Status < 0: // none yet
 	case of.Mark == core.MarkOutput:
 		if when = config.WhenRuns; st.on {
 			var next time.Duration
@@ -222,7 +225,10 @@ func (c *client) retell(now time.Time) (another bool) {
 			st.counts = began.Add(next)
 		}
 	default:
-		if took = tookFor(time.Duration(of.Took)); of.Status >= 0 {
+		if of.Began != 0 { // else one from before what the server knows of
+			took = tookFor(time.Duration(of.Took))
+		}
+		if of.Status >= 0 {
 			status = strconv.Itoa(of.Status)
 		}
 		switch {
@@ -304,6 +310,11 @@ func runsFor(d time.Duration) (text string, next time.Duration) {
 // and of one that ended it asks for the facts
 func (c *client) looksUp(s *session, u *wire.Update) {
 	p, st, was := c.paneOf(s.id), &u.State, &s.screen.State
+	if _, anew := view.Since(was.Lines, st.Lines); anew != 0 || (st.Modes^was.Modes)&core.ModeAltScreen != 0 {
+		if s.finds = nil; s.there != nil { // told of until another is found
+			s.there.gone = true
+		}
+	}
 	if p == nil || !s.shown {
 		return
 	}

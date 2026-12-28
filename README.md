@@ -1262,7 +1262,8 @@ right = [{ time = "%F %T ", utc = true, style = "#afd7d7" }]
 
 #### The last command on the strip
 
-Where the shell has [its lines](#a-shells-lines) these tell of the last command in the pane with the focus:
+Where the shell has [its lines](#a-shells-lines) these tell of the last command in the pane with the focus, or of
+the one that is scrolled back to:
 
 ```toml
 [strip]
@@ -1282,7 +1283,9 @@ failed = { mark = "x", style = "#ff8787" }
   number by itself, and git does with 129.
 - `{took}` reads `340ms`, `3.4s`, `37s`, `1m02s`, `2h05m` and `3d04h`, cut and not rounded. While a command runs it
   counts in whole seconds, and from an hour on in minutes, and alterm wakes for that and no more.
-- One that runs shows so in the frame that has its start, and no wake-up is spent on that.
+- One that runs shows so in the frame that has its start.
+- Scrolled back they tell of the command that the view's first line is of, and in the mode of the one its cursor is
+  at: how it ended, how long it took and when it began, as far back as history goes. Live they are the last one's.
 - `ended` is for a tab in which a command ended while no client showed it, before this one started among them, and
   `failed` over that where one failed: a style over the tab's, under `bell`'s, and a mark behind the `#`, any text,
   of which there is none until it is set. Both go as any client shows the tab.

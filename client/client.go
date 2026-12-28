@@ -172,6 +172,8 @@ type session struct {
 
 	fails *fails // the commands that failed among its lines, nil where the settings show none
 	began int64  // when its last command did, as an update that said so came, in nanoseconds since 1970
+	there *there // the command that its view stands at, nil live and where none is known yet,
+	finds *there // and the one that is asked for
 
 	// Its links: whether any cell sent held an extra, and each link's URI once asked for, ""
 	// until it is here
@@ -369,7 +371,7 @@ func (c *client) use(cfg config.Config) {
 	c.caret.set = c.styles() || c.caret.color.Set // which the next frame gives back
 	c.view.Idle, c.view.Found = idle(cfg.Cursor.Pane), [2]color.RGB{cfg.Cursor.Find.Pane, cfg.Cursor.Find.Lines}
 	for _, s := range c.sessions {
-		s.fails, s.pane.Failed = nil, nil
+		s.fails, s.pane.Failed, s.there, s.finds = nil, nil, nil, nil
 	}
 	c.retell(time.Now())
 	c.lay()
@@ -579,6 +581,9 @@ func (c *client) draw() {
 	}
 	if c.untold {
 		c.retab()
+	}
+	if c.strip.told && c.focus != nil {
+		c.asksThere(c.focus)
 	}
 	f.Bare, f.Prefix, f.Message, f.List, f.Asks = c.bare(c.tabs), "", c.message, nil, ""
 	if t := c.typing; t != nil {

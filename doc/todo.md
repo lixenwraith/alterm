@@ -39,15 +39,6 @@ The server puts the session that an `Attach` names in `Over` in the environment 
 one run in the background neither. Closes with the client naming the pane its key was pressed over, and giving
 the program that it runs in the background both.
 
-## No client shows a command's time in history
-
-- Priority: P2
-- Affected files: `client/`
-
-A `Found` tells of a mark when its command began and how long it took (`Began`, `Took`), and `failed_prev` alone
-says so: the strip's pieces tell of the last command whatever is shown. Closes with the pieces, scrolled back or
-in the mode, telling of the command there.
-
 ## A command line is taken as the screen has it
 
 - Priority: P3

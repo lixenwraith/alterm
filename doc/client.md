@@ -122,6 +122,10 @@ lays out its frames and `config` reads its settings.
   the client's keys, for a tenth of a second; and nothing is waited for, so a client at rest wakes for none of it.
 - What was told ahead of the update, by a tree or by facts on their way, is of the command before
   (`client.isPast`), and changes nothing.
+- Scrolled back or in the mode, the command is that of the view's first line or the cursor's (`client.asksThere`),
+  found by four to six marks, whose answers have its status and times. It is the one of every cell from its prompt
+  up to the next, so nothing is asked until the view or the cursor leaves those; one walk is out at a time, no
+  frame waits for it, and what was told stays until it is done. One that runs is the last, told of as live.
 - One that runs is counted by the timer of the strip's clocks, from when it began by the machine's clock. While the
   strip has no row of its own nothing is, and its time shows nowhere.
 - A tab tells of a command that ended, and of one that failed, as the server says of its panes (`wire.Pane`'s

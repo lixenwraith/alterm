@@ -42,6 +42,18 @@ func timeOf(n uint32) (began, took int64) {
 	return int64(n) * int64(time.Hour), int64(n) * int64(1100*time.Millisecond)
 }
 
+// last is the last command as the server tells of it
+func (d *driven) last() (of wire.Command) {
+	st := d.core.State()
+	if of.Mark, of.Status = st.Mark, int(st.Status); st.Commands > 0 {
+		of.Began, of.Took = timeOf(st.Commands)
+	}
+	if st.Mark == core.MarkOutput {
+		of.Took = 0
+	}
+	return of
+}
+
 // markKeys bind the commands of a shell's marks, alone
 const markKeys = "nested_chords = true\n[chords]\nprompt_prev = \"alt_a\"\nprompt_next = \"alt_b\"\nfailed_prev = \"alt_c\"\noutput_select = \"alt_d\"\noutput_copy = \"alt_e\"\ncommand_select = \"alt_f\"\ncommand_copy = \"alt_g\"\n"
 
@@ -611,6 +623,139 @@ func TestTheCommandsThatFailedHaveAGround(t *testing.T) {
 		t.Errorf("%d cells had a ground: too few to tell", grounds)
 	}
 	t.Logf("%d marks asked for", asked)
+}
+
+// Scrolled back the strip's pieces tell of the command of the view's first line, and in the mode of the one its
+// cursor is at, as a model that reads the prompts as text has it: its status, its time and whether it runs;
+// live, and over the other screen, of the last. So it is once all that was asked is answered, whatever comes
+// meanwhile, and a view that stands still asks for nothing more. With no piece that tells of a command no
+// mark is asked for.
+func TestTheStripTellsOfTheCommandTheViewStandsAt(t *testing.T) {
+	did, none := map[string]int{}, 0
+	for seed := range uint64(400) {
+		synctest.Test(t, func(t *testing.T) {
+			r := rand.New(rand.NewPCG(seed, 46))
+			all, runs := enteredBy(r), r.IntN(4) == 0
+			if n := len(all) - 1; all[n].line == "" {
+				runs = false
+			}
+			unset := seed%8 == 7
+			cfg, either := set(t, "[strip]\nright = [{ text = \"{status}|{took}\" }, { text = \"RUNS\", when = \"runs\" }]\n"), eitherStrip(seed)
+			if unset {
+				cfg = config.Default()
+			}
+			cfg.Strip.Row, cfg.Strip.Top = either.Strip.Row, either.Strip.Top
+			d := drive(t, cfg, shell(24+r.IntN(30), 3+r.IntN(9), all, runs), 0)
+			c := d.client
+			defer func() { c.strip.rest() }()
+			tree := ofTabs(0, 0, 1)
+			tree.Panes[0].Command = d.last()
+			d.draw(c.handle(arrives(tree)))
+			d.settle(r)
+			alt := false
+			holds := func(what string) {
+				t.Helper()
+				if unset {
+					return
+				}
+				s, whole := c.focus, d.whole(c.focus.screen.State)
+				in, where := len(all)-1, "live"
+				if at := (view.Spot{Line: c.first(s), X: int(s.screen.State.Cols)}); !alt && (s.mode != nil || s.screen.Back > 0) {
+					if where = "scrolled back"; s.mode != nil {
+						at, where = c.cursor(s), "in the mode"
+					}
+					for in = 0; in < len(all)-1; in++ {
+						if next, ok := spotOf(whole, promptOf(in+1)); ok && behind(next, at) {
+							break
+						}
+					}
+					if last, ok := spotOf(whole, promptOf(len(all))); ok && !behind(last, at) {
+						in = len(all) - 1
+					}
+				}
+				for in >= 0 && all[in].line == "" {
+					in--
+				}
+				n, want := uint32(0), "|"
+				for i := range in + 1 {
+					if all[i].line != "" {
+						n++
+					}
+				}
+				if _, took := timeOf(n); in >= 0 {
+					want = fmt.Sprintf("%d|%s", all[in].status, tookFor(time.Duration(took)))
+				}
+				if in == len(all)-1 && runs {
+					want = "RUNS"
+				}
+				got := ""
+				for _, p := range c.frame.Right {
+					got += p.Text
+				}
+				if did[where]++; in < 0 {
+					none++
+				}
+				if want == "RUNS" && !strings.HasSuffix(got, want) || want != "RUNS" && got != want {
+					t.Fatalf("seed %d, %s, %s, %d lines back: the strip tells %q, want %q of command %d, the frame\n%s\nof, the last running %v,\n%+v", seed, what, where, s.screen.Back, got, want, in, strings.Join(d.shown(), "\n"), runs, all)
+				}
+				asked := len(d.marks)
+				c.owed = true
+				d.draw(nil)
+				if d.settle(r); len(d.marks) > asked {
+					t.Fatalf("seed %d, %s, %s: a view that stands still asks for %d marks", seed, what, where, len(d.marks)-asked)
+				}
+			}
+			holds("as it begins")
+			for range 12 {
+				what := ""
+				switch n := r.IntN(8); {
+				case n < 2 && !alt:
+					what = "commands more"
+					if runs {
+						last := &all[len(all)-1]
+						last.out += "and on"
+						d.writes = append(d.writes, "and on"+fmt.Sprintf("\x1b]133;D;%d\a", last.status)+asPrompt(len(all)))
+					}
+					for range 1 + r.IntN(3) {
+						e := entered{line: fmt.Sprintf("more %d", len(all)), status: max(r.IntN(6)-3, 0)}
+						for j := range r.IntN(3) * r.IntN(6) {
+							e.out += fmt.Sprintf("out %d\n", j)
+						}
+						all = append(all, e)
+						d.writes = append(d.writes, e.written()+asPrompt(len(all)))
+					}
+					if runs = r.IntN(4) == 0; runs {
+						all = append(all, entered{line: "runs", out: "yet\n", status: 1})
+						d.writes = append(d.writes, "runs\r\n\x1b]133;C\ayet\r\n")
+					}
+				case n == 2:
+					what, alt = "the other screen", !alt
+					d.writes = append(d.writes, map[bool]string{true: "\x1b[?1049h\x1b[Hfull", false: "\x1b[?1049l"}[alt])
+				case n == 3:
+					what = "a new size"
+					d.sizes = append(d.sizes, [2]int{24 + r.IntN(30), 3 + r.IntN(9)})
+				case n < 6 && !alt:
+					what = "the mode"
+					d.keys(r, []string{"ctrl_b [", "q", "ctrl_b [ g", "ctrl_b [ k k", "ctrl_b [ ctrl_b ctrl_b k"}[r.IntN(5)])
+				default:
+					what = "scrolled"
+					c.scroll(c.focus, r.IntN(40)-20)
+					d.draw(nil)
+				}
+				d.settle(r)
+				if c.focus.mode != nil && what != "scrolled" && what != "the mode" { // whose lines are as they were
+					d.keys(r, "q")
+				}
+				holds(what)
+			}
+			if unset && len(d.marks) > 0 {
+				t.Fatalf("seed %d: with no piece that tells of a command %d marks are asked for", seed, len(d.marks))
+			}
+		})
+	}
+	if did["scrolled back"] < 400 || did["in the mode"] < 400 || none < 10 {
+		t.Errorf("%v, and %d times none: too few to tell", did, none)
+	}
 }
 
 // A motion that comes ahead of the last lines of an output being copied, a moment after its key, is of
