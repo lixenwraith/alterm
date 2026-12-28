@@ -142,10 +142,10 @@ func (c *cellCore) Mark(kind uint8, y, x int, back bool) (at core.Mark, ok bool)
 	}
 	for r, k := range c.past.rows {
 		for _, m := range k.marks {
-			f := core.Mark{Y: int32(r - len(c.past.rows)), X: int32(m.x), Status: int32(m.what>>kindBits) - 1}
+			f := m.at(int32(r - len(c.past.rows)))
 			ahead, here := int(f.Y) < y || int(f.Y) == y && int(f.X) < x, int(f.Y) == y && int(f.X) == x
 			nearer := !ok || (f.Y > at.Y || f.Y == at.Y && f.X > at.X) == back
-			if m.kind() == kind && !here && ahead == back && nearer {
+			if m.is(kind) && !here && ahead == back && nearer {
 				at, ok = f, true
 			}
 		}

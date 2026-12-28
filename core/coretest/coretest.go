@@ -34,6 +34,15 @@ const (
 // New makes a core of cols by rows that keeps up to history lines
 type New func(cols, rows, history int) core.Core
 
+// shown is new's cores, each told of a terminal of colors and of what a program may there
+func (new New) shown(colors []uint32, may uint8) New {
+	return func(cols, rows, history int) core.Core {
+		k := new(cols, rows, history)
+		k.Own(colors, may)
+		return k
+	}
+}
+
 // Run holds the cores new makes to every case up to tier, to Check on each
 // case's bytes however they are cut, and to a terminal program's frames
 func Run(t *testing.T, tier Tier, new New) {
@@ -41,6 +50,7 @@ func Run(t *testing.T, tier Tier, new New) {
 		if c.tier > tier {
 			continue
 		}
+		new := new.shown(c.colors, c.may)
 		cols, rows := c.cols, c.rows
 		if cols == 0 {
 			cols, rows = 10, 4
@@ -71,6 +81,7 @@ func Run(t *testing.T, tier Tier, new New) {
 			}
 		})
 	}
+	new = new.shown(nil, core.MayPaste)
 	t.Run("a terminal program's frames", func(t *testing.T) { frames(t, new) })
 	t.Run("a saved core that is not whole is refused", func(t *testing.T) { ends(t, new) })
 	t.Run("a saved core any byte of which is another", func(t *testing.T) { altered(t, new) })
@@ -90,7 +101,9 @@ func Run(t *testing.T, tier Tier, new New) {
 func Check(t testing.TB, tier Tier, new New, in []byte, cut int) {
 	t.Helper()
 	const cols, rows, history = 12, 5, 4
-	cut = max(min(cut, len(in)), 0)
+	if cut = max(min(cut, len(in)), 0); cut&1 != 0 {
+		new = new.shown([]uint32{1: 1<<24 | 0x010203, 257: 1<<24 | 0x040506, 258: 1<<24 | 0x070809}, core.MayCopy|core.MayPaste)
+	}
 	whole, parts := new(cols, rows, history), new(cols, rows, history)
 	whole.Damage(nil)
 	parts.Damage(nil)
@@ -145,8 +158,8 @@ func Check(t testing.TB, tier Tier, new New, in []byte, cut int) {
 			t.Fatalf("%q makes cluster %d of %q, whose first rune takes no column", in, i, name)
 		}
 	}
-	whole.Feed([]byte(tells))
-	moved.Feed([]byte(tells))
+	tell(whole)
+	tell(moved)
 	if a, b := snap(whole), snap(moved); !a.equal(b) {
 		t.Fatalf("%q whole, and by a core saved and made anew at %d, tell of themselves apart:\n%s\nand\n%s", in, cut, a, b)
 	}
@@ -211,8 +224,8 @@ func Check(t testing.TB, tier Tier, new New, in []byte, cut int) {
 				t.Fatalf("%q resized behind the alternate screen, and once it is left, differ:\n%s\nand\n%s", in, a, b)
 			}
 		}
-		whole.Feed([]byte(tells))
-		moved.Feed([]byte(tells))
+		tell(whole)
+		tell(moved)
 		if a, b := snap(whole), snap(moved); !a.equal(b) {
 			t.Fatalf("%q resized, whole and by a core saved and made anew at %d, tell of themselves apart:\n%s\nand\n%s", in, cut, a, b)
 		}
@@ -253,7 +266,7 @@ func ones(m []uint64) (n int) {
 // of, each named once; and to colors, modes, key flags and a cursor's shape there are
 func (s snapshot) sound(t testing.TB, in []byte) {
 	t.Helper()
-	cols, n, named := int(s.state.Cols), len(s.cells)/int(s.state.Cols), map[string]bool{}
+	cols, high, named := int(s.state.Cols), len(s.cells)/int(s.state.Cols), map[string]bool{}
 	if s.state.Modes >= core.ModeReverseScreen<<1 || s.state.Keys > 31 || s.state.Cursor > 6 ||
 		slices.ContainsFunc(s.palette, func(w uint32) bool { return w != 0 && w>>24 != 1 }) ||
 		s.state.Mark > core.MarkEnd || s.state.Status < -1 || s.state.Status > 255 {
@@ -267,9 +280,21 @@ func (s snapshot) sound(t testing.TB, in []byte) {
 	}
 	for i, m := range s.marks {
 		if m.Y < -s.state.History || m.Y >= s.state.Rows || m.X < 0 || int(m.X) > cols || m.Status < -1 || m.Status > 255 ||
-			m.kind != core.MarkEnd && m.Status >= 0 || !slices.Equal(s.marks, s.back) || i >= core.MarkMost && s.marks[i-core.MarkMost].Y == m.Y {
+			m.kind != core.MarkEnd && m.Status >= 0 || m.Command > s.state.Commands || m.kind < core.MarkOutput && m.Command != 0 || !slices.Equal(s.marks, s.back) || i >= core.MarkMost && s.marks[i-core.MarkMost].Y == m.Y {
 			t.Fatalf("%q leaves the marks %v, and found from the last up %v", in, s.marks, s.back)
 		}
+	}
+	n, failed := 0, len(s.failed)/2 // those with a command's number, and any of a core saved with none
+	for _, m := range s.marks {
+		if m.kind == core.MarkEnd && m.Status > 0 && n < failed && s.failed[n].Mark == m.Mark {
+			n++
+		} else if m.kind == core.MarkEnd && m.Status > 0 && m.Command != 0 {
+			n = -1
+			break
+		}
+	}
+	if n != failed || !slices.Equal(s.failed[:failed], s.failed[failed:]) {
+		t.Fatalf("%q leaves the marks %v, and of commands that failed, forth and back, %v", in, s.marks, s.failed)
 	}
 	for i, c := range s.cells {
 		if c.Rune < 0 || c.Rune > utf8.MaxRune && int(c.Rune-core.ClusterFirst) >= len(s.clusters) {
@@ -290,7 +315,7 @@ func (s snapshot) sound(t testing.TB, in []byte) {
 			t.Fatalf("%q leaves at %d columns the cell %+v at %d of row %d holding %+v", in, cols, c, i%cols, s.row(i/cols), s.extras[i])
 		}
 	}
-	for y := range n {
+	for y := range high {
 		held := slices.ContainsFunc(s.extras[y*cols:(y+1)*cols], func(e core.Extra) bool { return e != core.Extra{} })
 		if held && s.planes[y>>6]>>(y&63)&1 == 0 {
 			t.Fatalf("%q leaves row %d holding an extra, marked as one that holds none", in, s.row(y))
@@ -434,7 +459,8 @@ type snapshot struct {
 	palette        []uint32
 	selections     string
 	links          string
-	marks, back    []signed // a shell's, found forth and back
+	marks, back    []signed // a shell's, found forth and back,
+	failed         []signed // and those of commands that failed, forth and then back
 	dir            string
 	clusters       []string // each cluster's runes, by its number less core.ClusterFirst
 }
@@ -443,7 +469,7 @@ func snap(k core.Core) snapshot {
 	st := k.State()
 	cols, rows, hist := int(st.Cols), int(st.Rows), int(st.History)
 	s := snapshot{cells: make([]core.Cell, (rows+hist)*cols), extras: make([]core.Extra, (rows+hist)*cols), state: st,
-		title: string(k.Title(nil)), marks: signs(k, false), back: signs(k, true), dir: string(k.Dir(nil)), replies: string(k.Replies(nil)), palette: k.Palette(nil)}
+		title: string(k.Title(nil)), marks: signs(k, false), back: signs(k, true), failed: append(signsOf(k, core.MarkFailed, false), signsOf(k, core.MarkFailed, true)...), dir: string(k.Dir(nil)), replies: string(k.Replies(nil)), palette: k.Palette(nil)}
 	k.Rows(s.cells, 0, rows)
 	k.Rows(s.cells[rows*cols:], -hist, hist)
 	k.Extras(s.extras, 0, rows)
@@ -594,7 +620,7 @@ func (s snapshot) under() (core.Cell, bool) {
 
 func (s snapshot) equal(o snapshot) bool {
 	return s.state == o.state && s.title == o.title && s.replies == o.replies && s.selections == o.selections &&
-		s.links == o.links && slices.Equal(s.marks, o.marks) && s.dir == o.dir && slices.Equal(s.clusters, o.clusters) && slices.Equal(s.cells, o.cells) && slices.Equal(s.extras, o.extras) &&
+		s.links == o.links && slices.Equal(s.marks, o.marks) && slices.Equal(s.failed, o.failed) && s.dir == o.dir && slices.Equal(s.clusters, o.clusters) && slices.Equal(s.cells, o.cells) && slices.Equal(s.extras, o.extras) &&
 		slices.Equal(s.wraps, o.wraps) && slices.Equal(s.planes, o.planes) && slices.Equal(s.palette, o.palette)
 }
 

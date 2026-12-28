@@ -133,7 +133,7 @@ func structure(spec *ast.TypeSpec, s *types.Struct) string {
 }
 
 // prototype is the C function of a method of Core, its parameters' names left out: p is
-// bytes the core reads; dst the caller's memory, last where it is bytes, which may be more
+// what the core reads, behind it how much; dst the caller's memory, last where it is bytes, which may be more
 // than it has room for; a State, or what comes beside a length, goes where a pointer says
 func prototype(m *types.Func) string {
 	params, last, result := []string{"struct core *"}, []string(nil), ""
@@ -142,10 +142,10 @@ func prototype(m *types.Func) string {
 		switch {
 		case !ok:
 			params = append(params, ctype(p.Type()))
+		case p.Name() == "p":
+			params = append(params, "const "+ctype(s.Elem())+" *", "size_t")
 		case ctype(s.Elem()) != "uint8_t":
 			params = append(params, ctype(s.Elem())+" *")
-		case p.Name() == "p":
-			params = append(params, "const uint8_t *", "size_t")
 		default:
 			last, result = []string{"uint8_t *", "size_t"}, "size_t"
 		}

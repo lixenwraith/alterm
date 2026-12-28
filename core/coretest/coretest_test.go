@@ -18,17 +18,17 @@ import (
 
 var keep = flag.Bool("keep", false, "keep a core saved in core.Form under testdata, where none is yet")
 
-// One core of each version of the form is kept, saved the day that was new, and one with what
-// a shell said, which came to form 1 later: -keep saves one of a new name, and none is ever
-// saved again
+// One core of each version of the form is kept, saved the day that was new, one with what a
+// shell said and one with which commands its marks are of, which came to form 1 later: -keep
+// saves one of a new name, and none is ever saved again
 func TestACoreOfEachFormIsKept(t *testing.T) {
-	name := filepath.Join("testdata", "shell"+strconv.Itoa(core.Form))
+	name := filepath.Join("testdata", "asked"+strconv.Itoa(core.Form))
 	if _, err := os.Stat(name + ".core"); err == nil {
 		return
 	} else if !*keep {
 		t.Fatalf("%v: go test -run %s -keep saves one", err, t.Name())
 	}
-	new := func(cols, rows, history int) core.Core { return vt.New(cols, rows, history) }
+	new := New(func(cols, rows, history int) core.Core { return vt.New(cols, rows, history) }).shown(nil, core.MayPaste)
 	for ext, b := range map[string][]byte{".in": []byte(wealth), ".core": join(save(t, wealthy(new, []byte(wealth)), []byte(wealth)))} {
 		if err := os.WriteFile(name+ext, b, 0o644); err != nil {
 			t.Fatal(err)

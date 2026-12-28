@@ -87,11 +87,18 @@ type VT struct {
 
 	// The colors the program set: as Palette has them, then those of OSC 12 to 19
 	// and of OSC 5, which it has not; and the selections it put
-	colors  [shades + 5]uint32
+	colors  [core.ColorsLen]uint32
 	colorsN uint32
 	clip    [core.Selections][]byte
 	clipAt  [core.Selections]uint32
 	copies  uint32
+
+	// What Own told, and the questions for a selection: how many, and each of the last eight by
+	// its number, 0 once it is answered
+	owns  [core.ColorsLen]uint32
+	may   uint8
+	asks  uint32
+	asked [asksHeld]question
 
 	parser
 	loading *loading // while Load is given its parts
@@ -450,7 +457,7 @@ func (f *flow) writeMarks(at, n int) {
 	for ; len(f.due) > 0 && int(f.due[0].line)-at < n; f.due = f.due[1:] {
 		m := f.due[0]
 		if x := f.col + max(int(m.line)-at, 0); f.k >= f.from && f.k < f.to {
-			f.moved = append(f.moved, mark{uint32(f.v.lines) + uint32(f.k-f.top), uint16(min(x, f.cols, cellMost)), m.what})
+			f.moved = append(f.moved, mark{uint32(f.v.lines) + uint32(f.k-f.top), m.n, uint16(min(x, f.cols, cellMost)), m.what})
 		}
 	}
 }
@@ -696,7 +703,13 @@ func (v *VT) Replies(dst []byte) []byte {
 func (v *VT) Waiting() int { return len(v.replies) }
 
 func (v *VT) State() core.State {
-	return core.State{Cols: int32(v.cols), Rows: int32(v.rows), CursorX: int32(v.x), CursorY: int32(v.y),
+	asked := uint8(0)
+	for i := range min(v.asks, asksHeld) {
+		if v.asked[(v.asks-i)%asksHeld].selection() == core.SelPrimary {
+			asked |= 1 << i
+		}
+	}
+	return core.State{Asks: v.asks, Asked: asked, Cols: int32(v.cols), Rows: int32(v.rows), CursorX: int32(v.x), CursorY: int32(v.y),
 		History: int32(v.hist.n), Modes: v.modes, Lines: v.lines, Titles: v.titles, Bells: v.bells,
 		Colors: v.colorsN, Copies: v.copies, Clusters: uint32(len(v.names)),
 		Commands: v.commands, Dirs: v.dirs, Status: int32(v.status) - 1, Mark: v.lastMark,

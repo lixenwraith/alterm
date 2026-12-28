@@ -3,6 +3,8 @@ package vt
 import (
 	"bytes"
 	"encoding/base64"
+	"encoding/hex"
+	"runtime"
 	"runtime/debug"
 	"slices"
 	"strconv"
@@ -90,7 +92,9 @@ func (v *VT) oscEnd(st string) {
 	case 133:
 		v.shell(arg)
 	case 52:
-		if sels, data, ok := cut(arg); ok && !v.long && string(data) != "?" {
+		if sels, data, ok := cut(arg); ok && !v.long && string(data) == "?" {
+			v.ask(sels, st)
+		} else if ok && !v.long {
 			v.setSelections(sels, data)
 		}
 	}
@@ -141,9 +145,9 @@ func (v *VT) setColor(osc, i int, spec []byte, st string) {
 		}
 		return
 	}
-	c := own(i)
+	c := v.own(i)
 	if w := v.colors[i]; w != 0 {
-		c = color.RGB{R: uint8(w >> 16), G: uint8(w >> 8), B: uint8(w)}
+		c = rgb(w)
 	}
 	at := len(v.replies)
 	v.replies = append(v.replies, "\x1b]"...)
@@ -183,18 +187,34 @@ func (v *VT) unset(from, to int) {
 // ownFg and ownBg are the terminal's own colors as terminal draws them
 var ownFg, ownBg = terminal.CellColors(core.Cell{Attrs: terminal.AttrFgDefault | terminal.AttrBgDefault})
 
-// own is color i as the terminal has it where the program set none: xterm's
-// palette, the background terminal draws for its own, the pointer's (OSC 14),
-// Tektronix's (16) and selected text (19), and the foreground for the rest
-func own(i int) color.RGB {
-	switch i - 256 + 10 {
-	case 11, 14, 16, 19:
-		return ownBg
+// rgb is a color as Palette has it
+func rgb(w uint32) color.RGB { return color.RGB{R: uint8(w >> 16), G: uint8(w >> 8), B: uint8(w)} }
+
+// own is color i as the terminal has it where the program set none: the one Own told, or else
+// xterm's palette, terminal's own foreground and background, and for the rest either of the two
+// as the terminal has it: the background for the pointer's (OSC 14), Tektronix's (16) and
+// selected text (19)
+func (v *VT) own(i int) color.RGB {
+	if w := v.owns[i]; w != 0 {
+		return rgb(w)
 	}
-	if i >= 256 {
+	switch osc := i - 256 + 10; {
+	case osc < 10:
+		return color.Xterm256(uint8(i))
+	case osc == 10:
 		return ownFg
+	case osc == 11:
+		return ownBg
+	case osc == 14, osc == 16, osc == 19:
+		return v.own(257)
 	}
-	return color.Xterm256(uint8(i))
+	return v.own(256)
+}
+
+// Own keeps the terminal's colors, and what the program may do with its selections
+func (v *VT) Own(p []uint32, may uint8) {
+	clear(v.owns[copy(v.owns[:], p):])
+	v.may = may
 }
 
 // index is where colors has the color OSC osc, 4 or 5, numbers b, one to three
@@ -226,7 +246,7 @@ func parseColor(s []byte) (color.RGB, bool) {
 		s = s[4:]
 		for k := range c {
 			p, rest, found := bytes.Cut(s, []byte{'/'})
-			h, ok := hex(p)
+			h, ok := digits(p)
 			if !ok || found == (k == 2) {
 				return color.RGB{}, false
 			}
@@ -236,7 +256,7 @@ func parseColor(s []byte) (color.RGB, bool) {
 	case len(s) > 1 && s[0] == '#' && (len(s)-1)%3 == 0 && len(s) <= 13:
 		n := (len(s) - 1) / 3
 		for k := range c {
-			h, ok := hex(s[1+k*n : 1+(k+1)*n])
+			h, ok := digits(s[1+k*n : 1+(k+1)*n])
 			if !ok {
 				return color.RGB{}, false
 			}
@@ -252,8 +272,8 @@ func parseColor(s []byte) (color.RGB, bool) {
 	return color.RGB{R: c[0], G: c[1], B: c[2]}, true
 }
 
-// hex is one to four hex digits' value
-func hex(b []byte) (int, bool) {
+// digits is one to four hex digits' value
+func digits(b []byte) (int, bool) {
 	n := 0
 	for _, c := range b {
 		switch {
@@ -301,6 +321,68 @@ func (v *VT) setSelections(sels, data []byte) {
 	}
 }
 
+// question is one for a selection by the letter that named it, a place in letters and one, over
+// a bit for a string that BEL ended: its answer takes both. 0 is none.
+type question uint8
+
+const letters = "cps"
+
+func (q question) selection() int {
+	if q>>1 > 1 {
+		return core.SelPrimary
+	}
+	return core.SelClipboard
+}
+
+// asksHeld is how many questions are held to be answered, the last ones
+const asksHeld = 8
+
+// ask takes OSC 52's question for the first selection of sels there is here, the clipboard where
+// it names none. A program that may not ask is told at once that nothing is there, as kitty tells
+// one the user refuses: it would wait for an answer, Neovim ten seconds.
+func (v *VT) ask(sels []byte, st string) {
+	i := 0
+	if len(sels) > 0 {
+		at := bytes.IndexAny(sels, letters)
+		if at < 0 {
+			return
+		}
+		i = strings.IndexByte(letters, sels[at])
+	}
+	q := question(i+1) << 1
+	if st == "\a" {
+		q |= 1
+	}
+	if v.may&core.MayPaste == 0 {
+		v.answer(q, nil)
+		return
+	}
+	v.asks++
+	v.asked[v.asks%asksHeld] = q
+}
+
+// Answer answers question n where it is held still
+func (v *VT) Answer(n uint32, p []byte) {
+	if q := &v.asked[n%asksHeld]; n != 0 && v.asks-n < asksHeld && *q != 0 {
+		v.answer(*q, p)
+		*q = 0
+	}
+}
+
+// answer answers q with p, or with nothing where that is past clipMax
+func (v *VT) answer(q question, p []byte) {
+	if len(p) > clipMax {
+		p = nil
+	}
+	at, st := len(v.replies), "\x1b\\"
+	if q&1 != 0 {
+		st = "\a"
+	}
+	v.replies = append(append(v.replies, "\x1b]52;"...), letters[q>>1-1], ';')
+	v.replies = base64.StdEncoding.AppendEncode(v.replies, p)
+	v.reply(at, st)
+}
+
 // numbers appends ns to the answer begun, semicolons between them
 func (v *VT) numbers(ns ...int) {
 	for i, n := range ns {
@@ -344,20 +426,55 @@ func (v *VT) reportDevice(ask int) {
 	}
 }
 
+// capabilities are those XTGETTCAP is answered, by their names in terminfo or termcap, as a
+// terminfo source spells them: how many colors the palette has, that RGB has eight bits each and
+// how it is set, how the screen scrolls up, how a selection is set, and as fish asks it
+// what uname(1) calls the system
+var capabilities = [...]struct {
+	name, value string
+	may         uint8 // what the program must be allowed for it to be known
+}{
+	{"Co", "256", 0}, {"RGB", "8", 0}, {"Tc", "", 0},
+	{"setrgbf", `\E[38;2;%p1%d;%p2%d;%p3%dm`, 0}, {"setrgbb", `\E[48;2;%p1%d;%p2%d;%p3%dm`, 0},
+	{"indn", `\E[%p1%dS`, 0}, {"Ms", `\E]52;%p1%s;%p2%s\007`, core.MayCopy},
+	{"query-os-name", map[string]string{"linux": "Linux", "freebsd": "FreeBSD", "windows": "Windows"}[runtime.GOOS], 0},
+}
+
+// tell answers XTGETTCAP's question for a capability by its name in hex, one not known so
+func (v *VT) tell(name []byte) {
+	at := len(v.replies)
+	var plain [dcsMax]byte
+	n, err := hex.Decode(plain[:], name)
+	if err != nil { // what is no name is not said again
+		n, name = 0, nil
+	}
+	for _, c := range capabilities {
+		if string(plain[:n]) != c.name || c.may&^v.may != 0 {
+			continue
+		}
+		v.replies = append(append(v.replies, "\x1bP1+r"...), name...)
+		if c.value != "" {
+			v.replies = hex.AppendEncode(append(v.replies, '='), []byte(c.value))
+		}
+		v.reply(at, "\x1b\\")
+		return
+	}
+	v.replies = append(append(v.replies, "\x1bP0+r"...), name...)
+	v.reply(at, "\x1b\\")
+}
+
 // dcsEnd answers a DCS that is DECRQSS's question for a setting by the final
-// bytes that set it, or XTGETTCAP's for a capability by its name in hex, of
-// which a core knows the palette's colors, Co, alone; what a core does not have
-// is answered so
+// bytes that set it, a setting a core does not have so, or XTGETTCAP's for
+// capabilities, one after another
 func (v *VT) dcsEnd() {
 	at, t := len(v.replies), v.osc
 	switch {
 	case bytes.HasPrefix(t, []byte("+q")):
-		known, value := "\x1bP0+r", ""
-		if bytes.EqualFold(t[2:], []byte("436f")) {
-			known, value = "\x1bP1+r", "=323536"
+		for name := range bytes.SplitSeq(t[2:], []byte{';'}) {
+			if len(name) > 0 {
+				v.tell(name)
+			}
 		}
-		v.replies = append(append(append(v.replies, known...), t[2:]...), value...)
-		v.reply(at, "\x1b\\")
 		return
 	case !bytes.HasPrefix(t, []byte("$q")):
 		return

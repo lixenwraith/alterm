@@ -2,7 +2,9 @@ package coretest
 
 import (
 	"encoding/base64"
+	"encoding/hex"
 	"fmt"
+	"os/exec"
 	"regexp"
 	"slices"
 	"strings"
@@ -121,6 +123,14 @@ func unseen(t *testing.T, k core.Core) {
 	}
 }
 
+// asks checks how many questions for a selection wait, and which of the last eight are for the
+// primary
+func asks(n uint32, primary uint8) func(*testing.T, core.Core) {
+	return state(core.State{Asks: n, Asked: primary}, func(s *core.State) { *s = core.State{Asks: s.Asks, Asked: s.Asked} })
+}
+
+func hexed(s string) string { return hex.EncodeToString([]byte(s)) }
+
 // ownColor is the terminal's own color of OSC 10 (256) or 11 (257) as terminal draws it
 func ownColor(i int) color.RGB {
 	fg, bg := terminal.CellColors(core.Cell{Attrs: terminal.AttrFgDefault | terminal.AttrBgDefault})
@@ -162,8 +172,22 @@ var tier2Cases = []kase{
 		replies: "\x1bP1$r3;6s\x1b\\\x1bP1$r1\"q\x1b\\\x1bP1$r0\"q\x1b\\\x1bP1$r2*x\x1b\\\x1bP1$r0*x\x1b\\" +
 			"\x1bP1$r4t\x1b\\\x1bP1$r4*|\x1b\\\x1bP1$r10$|\x1b\\\x1bP1$r64;1\"p\x1b\\\x1bP1$r0$}\x1b\\\x1bP1$r0$~\x1b\\",
 		apart: "tmux moves its cursor down as it reads DECRQSS"},
-	{name: "the palette's colors are counted for XTGETTCAP, and another capability is one a core does not have", tier: Tier2,
-		in: "\x1bP+q436F\x1b\\\x1bP+q436f\x1b\\\x1bP+q524742\x1b\\", replies: "\x1bP1+r436F=323536\x1b\\\x1bP1+r436f=323536\x1b\\\x1bP0+r524742\x1b\\"},
+	{name: "a capability is answered by its name in hex as it came, and one a core does not have so", tier: Tier2,
+		in:      "\x1bP+q436F\x1b\\\x1bP+q436f\x1b\\\x1bP+q696e646e\x1b\\\x1bP+q4d73\x1b\\\x1bP+q6b75\x1b\\",
+		replies: "\x1bP1+r436F=323536\x1b\\\x1bP1+r436f=323536\x1b\\\x1bP1+r696e646e=" + hexed(`\E[%p1%dS`) + "\x1b\\\x1bP0+r4d73\x1b\\\x1bP0+r6b75\x1b\\"},
+	{name: "capabilities asked at once are answered one by one, what is no name unsaid", tier: Tier2,
+		in: "\x1bP+q5463;524742;73657472676266;73657472676262\x1b\\\x1bP+q;4;zz;; rm;436f\x1b\\\x1bP+q\x1b\\",
+		replies: "\x1bP1+r5463\x1b\\\x1bP1+r524742=38\x1b\\\x1bP1+r73657472676266=" + hexed(`\E[38;2;%p1%d;%p2%d;%p3%dm`) + "\x1b\\" +
+			"\x1bP1+r73657472676262=" + hexed(`\E[48;2;%p1%d;%p2%d;%p3%dm`) + "\x1b\\\x1bP0+r\x1b\\\x1bP0+r\x1b\\\x1bP0+r\x1b\\\x1bP1+r436f=323536\x1b\\"},
+	{name: "what a selection is set by is told, and named by DA1, where a program may set one", tier: Tier2, may: core.MayCopy,
+		in: "\x1bP+q4d73\x1b\\\x1b[c", replies: "\x1bP1+r4d73=" + hexed(`\E]52;%p1%s;%p2%s\007`) + "\x1b\\\x1b[?64;6;21;22;28;52c", apart: "each terminal names itself"},
+	{name: "what the system is called is told as fish asks it", tier: Tier2,
+		in: "\x1bP+q71756572792d6f732d6e616d65\x1b\\", check: func(t *testing.T, k core.Core) {
+			name, err := exec.Command("uname", "-s").Output()
+			if got := string(k.Replies(nil)); err == nil && got != "\x1bP1+r71756572792d6f732d6e616d65="+hexed(strings.TrimSpace(string(name)))+"\x1b\\" {
+				t.Errorf("the system %s is told as %q", name, got)
+			}
+		}},
 	{name: "DECDSR reports the cursor and each device a core does not have", tier: Tier2,
 		in: "\x1b[2;3r\x1b[?6h\x1b[2;4H\x1b[?6n\x1b[?15n\x1b[?25n\x1b[?26n\x1b[?53n\x1b[?55n\x1b[?56n\x1b[?62n\x1b[?63;7n\x1b[?63n\x1b[?75n\x1b[?85n\x1b[?5n",
 		replies: "\x1b[?2;4R\x1b[?13n\x1b[?20n\x1b[?27;1n\x1b[?53n\x1b[?53n\x1b[?57;0n\x1b[0*{\x1bP7!~0000\x1b\\\x1bP0!~0000\x1b\\" +
@@ -235,6 +259,22 @@ var tier2Cases = []kase{
 		in:    "\x1b]4;261;#fff;1;red;2;rgb:1/2;3;#12345;4;?x;0012;#fff;5;rgb:12345/0/0;6;rgb:1/2/3/4\a\x1b]10;#fffff\a\x1b]11;\a",
 		check: all(replied(""), state(core.State{}, func(s *core.State) { *s = core.State{Colors: s.Colors} }))},
 
+	{name: "a color unset is answered as the terminal's own, by what the core was told of those", tier: Tier2,
+		colors: []uint32{1: 1<<24 | 0x112233, 256: 1<<24 | 0x445566, 257: 1<<24 | 0x778899, 258: 1<<24 | 0xaabbcc},
+		in:     "\x1b]4;1;?;2;?\a\x1b]10;?;?;?;?;?\a\x1b]19;?\a\x1b]5;0;?\a\x1b]4;1;#010203\a\x1b]4;1;?\a\x1bc\x1b]4;1;?\a",
+		replies: "\x1b]4;1;rgb:1111/2222/3333\a\x1b]4;2;" + rgb(color.Xterm256(2)) + "\a\x1b]10;rgb:4444/5555/6666\a\x1b]11;rgb:7777/8888/9999\a" +
+			"\x1b]12;rgb:aaaa/bbbb/cccc\a\x1b]13;rgb:4444/5555/6666\a\x1b]14;rgb:7777/8888/9999\a\x1b]19;rgb:7777/8888/9999\a\x1b]5;0;rgb:4444/5555/6666\a" +
+			"\x1b]4;1;rgb:0101/0202/0303\a\x1b]4;1;rgb:1111/2222/3333\a"},
+	{name: "colors told anew are all there are, and none the program set is another", tier: Tier2,
+		colors: []uint32{1: 1<<24 | 0x112233, 257: 1<<24 | 0x778899}, in: "\x1b]4;1;?\a\x1b]10;#010203\a", check: func(t *testing.T, k core.Core) {
+			k.Own([]uint32{1<<24 | 0xaabbcc}, 0)
+			k.Feed([]byte("\x1b]4;0;?;1;?\a\x1b]10;?;?\a"))
+			replied("\x1b]4;1;rgb:1111/2222/3333\a\x1b]4;0;rgb:aaaa/bbbb/cccc\a\x1b]4;1;"+rgb(color.Xterm256(1))+"\a\x1b]10;rgb:0101/0202/0303\a\x1b]11;"+rgb(ownColor(257))+"\a")(t, k)
+			if p := k.Palette(nil); p[256] != 1<<24|0x010203 || p[0] != 0 || k.State().Colors != 1 {
+				t.Errorf("the program set 1 color, and the core has %d set, %#x and %#x", k.State().Colors, p[256], p[0])
+			}
+		}},
+
 	// Selections
 	{name: "a selection is set: the clipboard by c or none named, the primary by p or s", tier: Tier2,
 		in: "\x1b]52;c;aGVsbG8=\a\x1b]52;p;d29ybGQ\a\x1b]52;;Ym90aA==\x1b\\\x1b]52;s;c2VsZWN0\a\x1b]52;cp;dHdv\a\x1b]52;q0;eA==\a",
@@ -249,9 +289,30 @@ var tier2Cases = []kase{
 				t.Errorf("the clipboard holds %d bytes put at %d, %d set in all; want %d at 1, once", len(got), at, k.State().Copies, len(text))
 			}
 		}},
-	{name: "a question for a selection is never answered, and data that is no base64 empties one", tier: Tier2,
-		in:    "\x1b]52;c;aGVsbG8=\a\x1b]52;c;?\a\x1b]52;p;?\x1b\\\x1b]52;p;aGk=\a\x1b]52;p;aGVsbG8!\a",
-		check: all(replied(""), selected(core.SelClipboard, "hello", 1), selected(core.SelPrimary, "", 3))},
+	{name: "a question for a selection is answered at once by nothing, and data that is no base64 empties one", tier: Tier2,
+		in:    "\x1b]52;c;aGVsbG8=\a\x1b]52;c;?\a\x1b[5n\x1b]52;p;?\x1b\\\x1b]52;s0;?\a\x1b]52;;?\a\x1b]52;7;?\a\x1b]52;p;aGk=\a\x1b]52;p;aGVsbG8!\a",
+		check: all(replied("\x1b]52;c;\a\x1b[0n\x1b]52;p;\x1b\\\x1b]52;s;\a\x1b]52;c;\a"), selected(core.SelClipboard, "hello", 1), selected(core.SelPrimary, "", 3), asks(0, 0))},
+	{name: "a program that may ask for a selection is answered what the core is given for its question, once", tier: Tier2, may: core.MayPaste,
+		in: "\x1b]52;c;?\a\x1b]52;q;?\a\x1b]52;ps;?\x1b\\\x1b]52;0s;?\a", check: func(t *testing.T, k core.Core) {
+			all(replied(""), asks(3, 0b011))(t, k)
+			for _, a := range []struct {
+				n    uint32
+				with string
+			}{{2, "hello"}, {2, "again"}, {0, "none"}, {4, "none"}, {3, ""}, {1, "\x1b\r"}} {
+				k.Answer(a.n, []byte(a.with))
+			}
+			replied("\x1b]52;p;aGVsbG8=\x1b\\\x1b]52;s;\a\x1b]52;c;Gw0=\a")(t, k)
+			k.Feed([]byte(strings.Repeat("\x1b]52;c;?\a", 7)))
+			for _, n := range []uint32{2, 3, 10} {
+				k.Answer(n, []byte("x"))
+			}
+			replied("\x1b]52;c;eA==\a")(t, k) // 3 was
+			k.Answer(9, make([]byte, 1<<20+1))
+			k.Answer(8, make([]byte, 1<<20))
+			if got := k.Replies(nil); !strings.HasPrefix(string(got), "\x1b]52;c;\a\x1b]52;c;AAAA") || len(got) != 16+(1<<20+2)/3*4 {
+				t.Errorf("what is past 1 MiB, and what is that long, are answered by %d bytes, %.40q", len(got), got)
+			}
+		}},
 
 	// Links and underline colors
 	{name: "a link covers the cells written while it is open", tier: Tier2,

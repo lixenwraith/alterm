@@ -44,36 +44,48 @@ struct core_extra {
 #define CORE_CLUSTER_MOST 64512
 
 /* Form is the version of the form Save gives a core in, which doc/core.md lays out,
- * FormLeast the oldest that Load takes, and PartMost the bytes a part has at most */
+ * FormLeast the oldest that Load takes, and PartMost the bytes a part has at most. From
+ * PartLate down are the parts that a core of before v0.37.0 does not take. */
 #define CORE_FORM 1
 #define CORE_FORM_LEAST 1
 #define CORE_PART_MOST 4194304
+#define CORE_PART_LATE -65536
 
 /* ABI is the version of the boundary in C, which a library answers with: any change to
  * altcore.h makes the next */
-#define CORE_ABI 2
+#define CORE_ABI 3
 
-/* PaletteLen is how many colors Palette gives */
+/* PaletteLen is how many colors Palette gives, and ColorsLen how many a terminal has, as Own
+ * numbers them: Palette's, those of OSC 12 to 19 from 258 on, the cursor's the first, and those
+ * of OSC 5 from 266 on */
 #define CORE_PALETTE_LEN 258
+#define CORE_COLORS_LEN 271
 
 /* The selections a program sets, as Clipboard numbers them */
 #define CORE_SEL_CLIPBOARD 0 /* OSC 52's c, and its selection named by none */
 #define CORE_SEL_PRIMARY 1 /* its p and s */
 #define CORE_SELECTIONS 2
 
+/* What a program may do with the system's selections, a bit each, as Own tells a core */
+#define CORE_MAY_COPY 1 /* put its own there */
+#define CORE_MAY_PASTE 2 /* ask for what is there */
+
 /* The marks a shell prints by OSC 133, as Core.Mark finds them and State has the last */
 #define CORE_MARK_PROMPT 1 /* A: its prompt begins */
 #define CORE_MARK_LINE 2 /* B: the command line begins */
 #define CORE_MARK_OUTPUT 3 /* C: a command begins, and what it prints */
 #define CORE_MARK_END 4 /* D: the command ended */
+#define CORE_MARK_FAILED 5 /* to Core.Mark alone, a MarkEnd that ended a command with a status but 0 */
 
 /* MarkMost is how many marks a row holds: one more is dropped */
 #define CORE_MARK_MOST 255
 
 /* Mark is where a shell's mark stands: before cell X of row Y, or with X the width past its
- * last; and the status that MarkEnd gave, -1 where it gave none */
+ * last; the status that MarkEnd gave, -1 where it gave none; and which command it began or
+ * ended, by State.Commands as that one began, 0 for none or one not known any more */
 struct core_mark {
 	int32_t y, x, status;
+	uint32_t command;
 };
 
 /* State is what a view and an input encoder read of a core beside its cells.
@@ -94,6 +106,8 @@ struct core_state {
 	uint8_t mark; /* MarkPrompt to MarkEnd, 0 for none yet */
 	uint8_t keys; /* the key protocol's flags in force */
 	uint8_t cursor; /* the cursor's shape as DECSCUSR numbers it, 0 the terminal's own */
+	uint8_t asked; /* which selection each of the last eight questions was for, the last's the lowest bit: set for the primary */
+	uint32_t asks; /* the questions for a selection so far, but those a program that may not is answered at once */
 };
 
 /* Mode is the set of modes a program has turned on */
@@ -195,6 +209,17 @@ int32_t core_mark(struct core *c, uint8_t kind, int32_t y, int32_t x, int32_t ba
  * foreground and background, each 1 << 24 | red << 16 | green << 8 | blue, 0 for none */
 void core_palette(struct core *c, uint32_t *words);
 
+/* Tells the core of the terminal it is shown in, for what a program asks of that: the first n
+ * of its CORE_COLORS_LEN colors as core_palette has them, n at most as many, 0 and the rest for
+ * ones not known; and what the program may do with the system's selections, CORE_MAY_* bits. It
+ * holds until the next call, whatever core_load makes of the core. */
+void core_own(struct core *c, const uint32_t *words, size_t n, uint8_t may);
+
+/* Gives the program the len bytes at p, what its question n for a selection asked for, where
+ * that is one of the last eight by the state's asks and not answered yet: with none that nothing
+ * is there. core_replies has the answer. */
+void core_answer(struct core *c, uint32_t n, const uint8_t *p, size_t len);
+
 /* Each call from here to core_save returns how many bytes it has, and writes them at buf
  * only where cap is as many: where it is fewer it writes none, to be called with room */
 
@@ -219,8 +244,9 @@ size_t core_dir(struct core *c, uint8_t *buf, size_t cap);
 size_t core_clipboard(struct core *c, int32_t sel, uint8_t *buf, size_t cap, uint32_t *set);
 
 /* Part n, from 0, of the core saved, none past the last: core_load makes of them a core
- * that goes on as this one does. Those from -1 down go behind the last, or are left out and
- * what a shell said with them. It changes nothing. */
+ * that goes on as this one does. Behind the last go those from -1 down, what a shell said, and
+ * behind these those from CORE_PART_LATE down, which commands its marks are of and what the
+ * program asked: the last of the three may be left out, or the last two. It changes nothing. */
 size_t core_save(struct core *c, int32_t n, uint8_t *buf, size_t cap);
 
 /* Takes a saved core's parts into one just made, in order, and then one of len 0, which

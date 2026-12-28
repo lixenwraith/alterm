@@ -8,6 +8,7 @@ package main
 // #cgo CFLAGS: -I${SRCDIR}/..
 // #include "altcore.h"
 // typedef const uint8_t core_in; // what a core reads: Go has no const
+// typedef const uint32_t core_words;
 import "C"
 
 import (
@@ -92,6 +93,16 @@ func core_state(c *C.struct_core, state *C.struct_core_state) {
 
 //export core_palette
 func core_palette(c *C.struct_core, w *C.uint32_t) { at(c).Palette(of[uint32](w, core.PaletteLen)) }
+
+//export core_own
+func core_own(c *C.struct_core, w *C.core_words, n C.size_t, may C.uint8_t) {
+	at(c).Own(of[uint32](w, int(n)), uint8(may))
+}
+
+//export core_answer
+func core_answer(c *C.struct_core, n C.uint32_t, p *C.core_in, size C.size_t) {
+	at(c).Answer(uint32(n), of[byte](p, int(size)))
+}
 
 //export core_link
 func core_link(c *C.struct_core, n C.uint32_t, buf *C.uint8_t, size C.size_t) C.size_t {

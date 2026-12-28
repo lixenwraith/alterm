@@ -2,6 +2,7 @@ package vt
 
 import (
 	"cmp"
+	"math"
 	"slices"
 	"strconv"
 
@@ -14,13 +15,31 @@ import (
 // history's: a line keeps its number as it scrolls off, so none is touched by that.
 type mark struct {
 	line uint32 // the low half of its line's number, and on the alternate screen its row
+	n    uint32 // the command that a C began or a D ended, 0 for none
 	x    uint16
 	what uint16 // its kind, and from kindBits up what a D said as status, 0 where it said none
 }
 
 const kindBits = 3
 
+// unnumbered is the command of a mark saved by a core that numbered none
+const unnumbered = math.MaxUint32
+
 func (m mark) kind() uint8 { return uint8(m.what & (1<<kindBits - 1)) }
+
+// is is whether m is a mark of kind, as Core.Mark is asked for one
+func (m mark) is(kind uint8) bool {
+	return m.kind() == kind || kind == core.MarkFailed && m.kind() == core.MarkEnd && m.n != 0 && m.what>>kindBits > 1
+}
+
+// at is m as Core.Mark gives it, on row y
+func (m mark) at(y int32) core.Mark {
+	f := core.Mark{Y: y, X: int32(m.x), Status: int32(m.what>>kindBits) - 1}
+	if m.n != unnumbered {
+		f.Command = m.n
+	}
+	return f
+}
 
 // statusOf is a D's status as a mark and VT.status have it: one more than it is, 0 for none
 func statusOf(status []byte) uint16 {
@@ -38,7 +57,7 @@ func (v *VT) shell(arg []byte) {
 	if len(what) != 1 || what[0] < 'A' || what[0] > 'D' {
 		return
 	}
-	kind, status := what[0]-'A'+core.MarkPrompt, uint16(0)
+	kind, status, n := what[0]-'A'+core.MarkPrompt, uint16(0), uint32(0)
 	switch kind {
 	case core.MarkPrompt:
 		for args {
@@ -49,15 +68,15 @@ func (v *VT) shell(arg []byte) {
 		}
 	case core.MarkOutput:
 		v.commands++
-		v.status = 0
+		v.status, n = 0, v.commands
 	case core.MarkEnd:
 		is, _, _ := cut(more)
 		if status = statusOf(is); v.lastMark == core.MarkOutput {
-			v.status = status
+			v.status, n = status, v.commands
 		}
 	}
 	v.lastMark = kind
-	v.lays(uint16(kind) | status<<kindBits)
+	v.lays(uint16(kind)|status<<kindBits, n)
 }
 
 // base is the number screen s's top row has among its marks
@@ -97,7 +116,7 @@ func (v *VT) seek(s, y, x int) int {
 
 // lays puts a mark where the next rune goes: past the row's last cell where that wraps first.
 // A row kept as text has none past its end, so what goes on there moves none.
-func (v *VT) lays(what uint16) {
+func (v *VT) lays(what uint16, n uint32) {
 	x, s := v.x, v.alt
 	if v.wrapNext {
 		x++
@@ -110,7 +129,7 @@ func (v *VT) lays(what uint16) {
 		v.marksOf[s] = slices.Grow(v.marksOf[s], len(v.marksOf[s])/2+16)
 	}
 	x = min(x, cellMost)
-	m, i := mark{v.base(s) + uint32(v.y), uint16(x), what}, v.seek(s, v.y, x)
+	m, i := mark{v.base(s) + uint32(v.y), n, uint16(x), what}, v.seek(s, v.y, x)
 	all := v.marksOf[s]
 	for i < len(all) && all[i].line == m.line && all[i].x == m.x && all[i].kind() < m.kind() {
 		i++
@@ -140,7 +159,7 @@ func (v *VT) wrapMarked() {
 	v.lineFeed()
 	v.x = v.lft
 	for _, m := range over {
-		v.lays(m.what)
+		v.lays(m.what, m.n)
 	}
 }
 
@@ -161,7 +180,7 @@ func (v *VT) remark(s, first, last int, to func(y, x int) (int, int, bool)) {
 	kept := all[lo:lo]
 	for _, m := range all[lo:hi] {
 		if y, x, ok := to(int(int32(m.line-base)), int(m.x)); ok {
-			kept = append(kept, mark{base + uint32(y), uint16(x), m.what})
+			kept = append(kept, mark{base + uint32(y), m.n, uint16(x), m.what})
 		}
 	}
 	v.marksOf[s] = slices.Delete(all, lo+len(tidy(kept, base)), hi)
@@ -241,12 +260,10 @@ func (v *VT) Mark(kind uint8, y, x int, back bool) (core.Mark, bool) {
 			at, step = min(v.seek(s, y, x), hi)-1, -1
 		}
 		for ; at >= lo && at < hi; at += step {
-			m := all[at]
-			if m.kind() != kind {
+			if !all[at].is(kind) {
 				continue
 			}
-			f := core.Mark{Y: int32(m.line - base), X: int32(m.x), Status: int32(m.what>>kindBits) - 1}
-			if int(f.Y) != y || int(f.X) != x {
+			if f := all[at].at(int32(all[at].line - base)); int(f.Y) != y || int(f.X) != x {
 				return f, true
 			}
 		}

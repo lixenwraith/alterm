@@ -25,8 +25,12 @@ func FuzzAnyBytesLeaveASoundScreen(f *testing.F) { coretest.FuzzCheck(f, coretes
 
 // parts is a core saved, those below 0 with it, and the empty part that ends it
 func parts(v *VT) (all [][]byte) {
-	for _, step := range []int{1, -1} {
-		for n := min(step, 0); ; n += step {
+	for _, from := range []int{0, -1, core.PartLate} {
+		step := 1
+		if from < 0 {
+			step = -1
+		}
+		for n := from; ; n += step {
 			p := v.Save(nil, n)
 			if len(p) == 0 {
 				break
@@ -42,13 +46,14 @@ func parts(v *VT) (all [][]byte) {
 func TestEveryFieldOfACoreIsSaved(t *testing.T) {
 	anew := map[string]string{"cells": "the pool, whose rows Check compares", "slots": "", "stride": "", "textRoom": "", "free": "",
 		"screens": "", "scr": "", "hist": "", "extras": "", "spares": "", "spare": "of the screen's size", "packed": "a row's storage",
-		"blanks": "", "joined": "a rune's storage", "buf": "", "past": "nil but in the tests' core of cells", "parser": "what the half of a sequence fed last leaves", "loading": "nil but in a load"}
+		"blanks": "", "joined": "a rune's storage", "buf": "", "past": "nil but in the tests' core of cells", "parser": "what the half of a sequence fed last leaves", "owns": "told, and no part of a core", "may": "", "loading": "nil but in a load"}
 	set := map[string]bool{}
 	for _, in := range []string{
 		"\x1b[?1049h\x1b[4h\x1b[20h\x1b[?7l\x1b[?45;1045;69;1004h\x1b[?1004;45s\x1bV\x1b[2*x\x1b[3;9s\x1b[2;3r\x1b[?6h\x1b[3 q\x1b[>5u\a",
-		"\x1b]7;file://h/d\a\x1b]133;C\a\r\n\x1b]133;D;3\a\r\n\x1b]8;id=a;u\a\x1b[4;58:5:3;1me\u0301\x1b7\x1b]0;t\a\x1b]4;1;#123\a\x1b]52;c;aGk=\a\x1b[c\x1b[H",
+		"\x1b]7;file://h/d\a\x1b]133;C\a\r\n\x1b]133;D;3\a\r\n\x1b]8;id=a;u\a\x1b[4;58:5:3;1me\u0301\x1b7\x1b]0;t\a\x1b]4;1;#123\a\x1b]52;c;aGk=\a\x1b]52;c;?\a\x1b[c\x1b[H",
 	} {
 		v := New(12, 5, 4)
+		v.Own(nil, core.MayPaste)
 		v.Feed([]byte("\r\n\r\n\r\n\r\n\r\n\x1b[2J\x1b[H"))
 		v.Resize(12, 3) // rows below the cursor's lost
 		v.Feed([]byte(in))
@@ -106,16 +111,21 @@ func TestACoreNoProgramLeavesIsRefused(t *testing.T) {
 		"a mark twice":             func(v *VT) { v.marksOf[0][1] = v.marksOf[0][0] },
 		"a mark on no alternate":   func(v *VT) { v.marksOf[1] = v.marksOf[0] },
 		"a last mark of no kind":   func(v *VT) { v.lastMark = 5 },
+		"a prompt of a command":    func(v *VT) { v.commands, v.marksOf[0][0].n = 1, 1 },
+		"a command that never was": func(v *VT) { v.marksOf[0][2].n = 2 },
+		"a question of no name":    func(v *VT) { v.asks, v.asked[1] = 1, 1 },
+		"a question past the last": func(v *VT) { v.asks, v.asked[1] = 1, 8 },
+		"a question not asked yet": func(v *VT) { v.asks, v.asked[2] = 1, 2 },
 		"a row of too many marks": func(v *VT) {
 			v.Resize(100, 5)
 			v.marksOf[0] = v.marksOf[0][:0]
 			for i := range core.MarkMost + 1 {
-				v.marksOf[0] = append(v.marksOf[0], mark{uint32(v.lines), uint16(i / 4), uint16(i%4 + 1)})
+				v.marksOf[0] = append(v.marksOf[0], mark{uint32(v.lines), 0, uint16(i / 4), uint16(i%4 + 1)})
 			}
 		},
 	} {
 		v, w := New(12, 5, 4), New(1, 1, 0)
-		v.Feed([]byte("\x1b]8;;u\ae\u0301\r\n\x1b]133;A\aab\x1b]133;B\a"))
+		v.Feed([]byte("\x1b]8;;u\ae\u0301\r\n\x1b]133;A\aab\x1b]133;B\a\x1b]133;C\a"))
 		breaks(v)
 		took := !slices.ContainsFunc(parts(v), func(p []byte) bool { return !w.Load(p) })
 		if took != (name == "none broken" || name == once) {
@@ -183,12 +193,13 @@ func TestAWarmCoreAllocatesNothing(t *testing.T) {
 		"\x1bP$qm\x1b\\\x1b[>q\x1b[>c\x1b]4;3;#102030;3;?\a\x1b]10;?\a\x1b]104\a\x1b]52;c;aGVsbG8=\a\x1b[3J"+
 		"\x1b[?69h\x1b[3;40s\x1b[2;9r\x1b[9;5Hab\n\x1bM\x1b[3S\x1b[2T\x1b[L\x1b[M\x1b['}\x1b['~\x1b6\x1b9\x1b[?45h\x1b[99D\x1b[?69;45l\x1b[r"+
 		"\x1b[1\"qkept\x1b[0\"q\x1b[1;1;5;40;;8;9$v\x1b[88;3;3;4;50$x\x1b[2;2;6;6$z\x1b[1;1;9;9${\x1b[1;1;9;9;1;4$r\x1b[1;1;9;9;0$t\x1b[?2J\x1b[1;1;9;9#|"+
-		"\x1b[?1;1049s\x1b[?1;1049r\x1b[?47halt\x1b[?47l\x1b[?6;15n\x1bP$qs\x1b\\\x1bP+q436f\x1b\\\x1b]12;#123;?\a\x1b]5;0;?\a\x1b]105\a\x1b#8"+
+		"\x1b[?1;1049s\x1b[?1;1049r\x1b[?47halt\x1b[?47l\x1b[?6;15n\x1bP$qs\x1b\\\x1bP+q436f;4d73;5463;zz\x1b\\\x1bP+q73657472676266;71756572792d6f732d6e616d65\x1b\\\x1b]52;c;?\a\x1b]12;#123;?\a\x1b]5;0;?\a\x1b]105\a\x1b#8"+
 		"\x1b]7;file://host/dir\a\x1b]133;D;1\a\x1b]133;A\a$ \x1b]133;B\als\x1b[3G\x1b[@\x1b[K\r\n\x1b]133;C\a\r\n"+
 		"e\u0301👨\u200d👩\u200d👧\u2764\ufe0f👍\U0001f3fd"...)
 	in = append(in, lines(16<<10, true, plainWords)...)
 	v := New(80, 24, 100)
-	cells, wraps, dirty, replies := make([]core.Cell, 80*124), make([]uint64, 2), make([]uint64, 1), make([]byte, 0, 256)
+	v.Own([]uint32{1 << 24}, core.MayCopy)
+	cells, wraps, dirty, replies := make([]core.Cell, 80*124), make([]uint64, 2), make([]uint64, 1), make([]byte, 0, 1024)
 	extras, planes := make([]core.Extra, 80*124), make([]uint64, 2)
 	pass := func() {
 		v.Feed(in)
