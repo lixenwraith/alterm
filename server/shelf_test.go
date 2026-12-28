@@ -1,0 +1,1311 @@
+//go:build linux || freebsd
+
+package server
+
+import (
+	"bytes"
+	"encoding/binary"
+	"fmt"
+	"math/rand/v2"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"regexp"
+	"runtime"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"testing"
+	"testing/synctest"
+	"time"
+	"unicode/utf8"
+
+	"github.com/lixenwraith/alterm/config"
+	"github.com/lixenwraith/alterm/core"
+	"github.com/lixenwraith/alterm/core/vt"
+	"github.com/lixenwraith/alterm/pty"
+	"github.com/lixenwraith/alterm/wire"
+	"github.com/lixenwraith/color"
+	"github.com/lixenwraith/terminal"
+)
+
+// anyLayout is a layout that a server may have, after any run of sessions put and of changes
+func anyLayout(rng *rand.Rand, steps int) *layout {
+	l := &layout{At: rng.Int64(), Over: rng.IntN(2) == 0}
+	word := func() string {
+		return []string{"", "sh", "nvim", "a b", "é", "x\\'y", strings.Repeat("n", wire.MaxName)}[rng.IntN(7)]
+	}
+	for range steps {
+		if rng.IntN(3) > 0 || len(l.Sessions) == 0 {
+			if l.Tree.plant(l.Last+1, l.Tree.anyPlace(rng)) == nil {
+				l.Last++
+				l.Sessions = append(l.Sessions, placed{l.Last, 1 + rng.IntN(300), 1 + rng.IntN(99), word(), []string{"", "/", "/usr", "/gone/for good\n"}[rng.IntN(4)]})
+			}
+			continue
+		}
+		ends, _ := l.Tree.change(l.Tree.anyChange(rng))
+		l.Sessions = slices.DeleteFunc(l.Sessions, func(p placed) bool { return slices.Contains(ends, p.ID) })
+	}
+	return l
+}
+
+func (l *layout) String() string {
+	return fmt.Sprintf("%v; %d last\n%+v", &l.Tree, l.Tree.Last, l.Sessions)
+}
+
+func (l *layout) sound() error {
+	var ids []uint32
+	for _, p := range l.Sessions {
+		ids = append(ids, p.ID)
+	}
+	return l.Tree.sound(ids)
+}
+
+// Any layout a server can have is read as it was kept. Cut at any byte, or with any byte another,
+// it is refused whole; and so it is with its sum made good, or it is a layout a server can have.
+func TestALayoutIsReadAsItWasKeptOrRefused(t *testing.T) {
+	for seed := range uint64(300) {
+		rng := rand.New(rand.NewPCG(seed, 29))
+		l := anyLayout(rng, int(seed)%60)
+		b := l.bytes()
+		got, err := parseLayout(b)
+		if err != nil || got.String() != l.String() || got.At != l.At || got.Over != l.Over || got.Last != l.Last {
+			t.Fatalf("seed %d: kept as\n%v\nit is read, %v, as\n%v", seed, l, err, got)
+		}
+		if at := time.Unix(5, 6); seed%2 == 0 {
+			if got, err := parseLayout(stamped(b, at, true)); err != nil || got.At != at.UnixNano() || !got.Over || got.String() != l.String() {
+				t.Fatalf("seed %d: stamped it is read, %v, as\n%v", seed, err, got)
+			}
+		}
+		if seed%20 != 7 {
+			continue
+		}
+		for n := range b {
+			if got, err := parseLayout(b[:n]); err == nil {
+				t.Fatalf("seed %d: %d of its %d bytes are read as\n%v", seed, n, len(b), got)
+			}
+			other := slices.Clone(b)
+			other[n] ^= byte(1 + rng.IntN(255))
+			if got, err := parseLayout(other); err == nil {
+				t.Fatalf("seed %d: with byte %d another it is read as\n%v", seed, n, got)
+			}
+			if got, err := parseLayout(summed(other[:len(other)-4])); err == nil && got.sound() != nil {
+				t.Fatalf("seed %d: with byte %d another it is read as\n%v\n%v", seed, n, got, got.sound())
+			}
+		}
+	}
+}
+
+// Every field of a layout is kept, and one kept by this version is read by the next, or refused
+// as a decision
+func TestAKeptLayoutHoldsBetweenVersions(t *testing.T) {
+	full := &layout{}
+	every(reflect.ValueOf(full).Elem(), new(int))
+	p, back := &pack{}, &layout{}
+	if full.walk(p); true {
+		p.read = true
+		back.walk(p)
+	}
+	if p.bad || len(p.b) > 0 || !reflect.DeepEqual(back, full) {
+		t.Errorf("a layout of every field is read as\n%+v\nand was\n%+v", back, full)
+	}
+	l := anyLayout(rand.New(rand.NewPCG(1, 29)), 40)
+	l.At = 1
+	b, name := l.bytes(), fmt.Sprintf("testdata/kept%d", keptVersion)
+	kept, err := os.ReadFile(name)
+	if err != nil && *keep {
+		kept, err = b, os.WriteFile(name, b, 0o644)
+	}
+	if err != nil {
+		t.Fatalf("no layout of version %d is there: %v", keptVersion, err)
+	}
+	if got, err := parseLayout(kept); err != nil || got.String() != l.String() || len(got.bytes()) != len(kept) {
+		t.Errorf("the layout of version %d is read, %v, as\n%v", keptVersion, err, got)
+	}
+	long, most := strings.Repeat("n", wire.MaxName), &layout{}
+	for id := range uint32(wire.MaxSessions) {
+		most.Tree.plant(id+1, wire.Place{Name: long[:250] + fmt.Sprintf("%06d", id)})
+		most.Tree.Groups[id].Tabs[0].Name = long
+		most.Sessions = append(most.Sessions, placed{id + 1, 9, 9, long, strings.Repeat("d", wire.MaxDir)})
+	}
+	if n := len(most.bytes()); n > layoutMost {
+		t.Errorf("a layout may have %d bytes, more than the %d that are read", n, layoutMost)
+	}
+	binary.LittleEndian.PutUint64(b[len(layoutMark):], keptVersion+1)
+	if _, err := parseLayout(summed(b[:len(b)-4])); err == nil || !strings.Contains(err.Error(), "of form 2, and this alterm reads 1") {
+		t.Errorf("one of the next version is refused with %v", err)
+	}
+}
+
+// shelved is a server by cfg that found files on its shelf, and brought back what they hold, each
+// session's program run by start; and that shelf's directory
+func shelved(t testing.TB, cfg config.Config, files map[string][]byte, start func(uint32, []string, string, int, int) (program, error)) (*server, string) {
+	t.Helper()
+	path := filepath.Join(shortDir(t), "alterm", "server.sock")
+	dir := config.State(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for name, b := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := newServer(cfg, nil, nil)
+	s.start, s.back = start, make(chan struct{})
+	s.bringBack(path)
+	t.Cleanup(func() {
+		s.mu.Lock()
+		for id, ss := range s.sessions {
+			ss.prog.Close()
+			delete(s.sessions, id)
+		}
+		s.mu.Unlock()
+		s.leave()
+		os.RemoveAll(dir)
+	})
+	return s, dir
+}
+
+// keeping is settings that keep sessions, with lines of each and nvim run again
+func keeping(lines int) config.Config {
+	cfg := config.Default()
+	cfg.Shell, cfg.History = "/bin/shell", 10_000
+	cfg.Restore = config.Restore{Every: time.Hour, History: lines, Programs: map[string][]config.Again{"nvim": {{File: "none/here", Run: []string{"no"}}, {Run: []string{"nvim", "-S"}}}}}
+	return cfg
+}
+
+// bringsBack holds a start to its word on any file: it is refused with nothing run, or its groups,
+// tabs and panes are ones that a server can have, change after change; and all that is run is the
+// shell, and what is typed there the settings' line for a program they name
+func bringsBack(t *testing.T, file []byte) bool {
+	var mu sync.Mutex
+	ran := map[uint32]*fake{}
+	start := func(id uint32, argv []string, dir string, cols, rows int) (program, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if st, err := os.Stat(dir); !slices.Equal(argv, []string{"/bin/shell"}) || err != nil || !st.IsDir() || ran[id] != nil || cols*rows > 1<<22 {
+			t.Errorf("session %d runs %q in %q at %dx%d", id, argv, dir, cols, rows)
+		}
+		f := &fake{state: pty.State{Terminal: -1}, out: make(chan []byte), ended: make(chan struct{})}
+		f.job = func() (string, string, time.Duration) { return "shell", "", 0 }
+		f.edits.Store(true)
+		ran[id] = f
+		return f, nil
+	}
+	l, err := parseLayout(file)
+	s, dir := shelved(t, keeping(0), map[string][]byte{keptNow: file}, start)
+	was, lost := os.ReadFile(filepath.Join(dir, keptWas))
+	if err != nil {
+		if len(ran) > 0 || len(s.tree.Groups) > 0 || !strings.Contains(strings.Join(s.says, "\n"), "what was kept is not brought back: "+err.Error()) || lost != nil || !bytes.Equal(was, file) {
+			t.Errorf("of a file refused with %v %d sessions run, the server tells %q, and the file is there: %v", err, len(ran), s.says, lost)
+		}
+		return false
+	}
+	if len(ran) != len(l.Sessions) || len(s.sessions) != len(ran) {
+		t.Errorf("of %d sessions %d run", len(l.Sessions), len(ran))
+	}
+	open := []uint32{}
+	for _, p := range l.Sessions {
+		open = append(open, p.ID)
+		f, want := ran[p.ID], ""
+		if _, err := os.Stat(p.Dir); p.Program == "nvim" && p.Dir != "" && err == nil {
+			want = "nvim -S\r"
+		}
+		if got := f.sent(t, len(want)); got != want {
+			t.Errorf("session %d, of %q in %q, is typed %q", p.ID, p.Program, p.Dir, got)
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rng := rand.New(rand.NewPCG(uint64(len(file)), 1))
+	for range 20 {
+		if err := s.tree.sound(open); err != nil {
+			t.Fatalf("it is brought back as\n%v\n%v", &s.tree, err)
+		}
+		if ends, _ := s.tree.change(s.tree.anyChange(rng)); len(ends) > 0 {
+			open = slices.DeleteFunc(open, func(id uint32) bool { return slices.Contains(ends, id) })
+		}
+	}
+	s.tree = tree{}
+	return true
+}
+
+func TestAStartBringsBackASoundTreeOrNone(t *testing.T) {
+	for seed := range uint64(40) {
+		if !bringsBack(t, anyLayout(rand.New(rand.NewPCG(seed, 30)), int(seed)).bytes()) {
+			t.Fatalf("the layout of seed %d is refused", seed)
+		}
+	}
+	if bringsBack(t, []byte("no file of alterm's")) {
+		t.Error("a file that is none is brought back")
+	}
+}
+
+func FuzzAnyFileIsRefusedOrBringsBackASoundTree(f *testing.F) {
+	for seed := range uint64(30) {
+		b := anyLayout(rand.New(rand.NewPCG(seed, 31)), int(seed)).bytes()
+		f.Add(b[:len(b)-4])
+	}
+	f.Fuzz(func(t *testing.T, b []byte) { bringsBack(t, summed(b)) }) // the sum made good
+}
+
+// shown is a core's lines, each its cells over all the rows it wraps on, those that hold nothing
+// at a row's end apart, and with no blank line behind the last
+func shownLines(k core.Core) (all [][]core.Cell) {
+	st := k.State()
+	from, to := -int(st.History), int(st.Rows)
+	if st.Modes&core.ModeAltScreen != 0 {
+		to = 0
+	}
+	row, line := make([]core.Cell, st.Cols), []core.Cell(nil)
+	for y := from; y < to; y++ {
+		k.Rows(row, y, 1)
+		n, wraps := len(row), k.Wraps(nil, y, 1)[0] != 0
+		if wraps && row[n-1].Rune == 0 && row[n-1].Attrs&terminal.AttrSpacer == 0 { // a wide rune's padding
+			n--
+		}
+		for n > 0 && row[n-1].Rune == 0 && row[n-1].Attrs == terminal.AttrFgDefault|terminal.AttrBgDefault {
+			n--
+		}
+		for _, c := range row[:n] {
+			if c.Rune == 0 && c.Attrs&terminal.AttrSpacer == 0 {
+				c.Rune = ' '
+			}
+			if c.Rune >= core.ClusterFirst { // by its first rune and its last, as each core numbers them by itself
+				first, _ := utf8.DecodeRune(k.Cluster(nil, c.Rune))
+				last, _ := utf8.DecodeLastRune(k.Cluster(nil, c.Rune))
+				c.Rune = -first<<8 - last
+			}
+			if c.Attrs&terminal.AttrFgDefault != 0 {
+				c.Fg = color.RGB{}
+			}
+			if c.Attrs&terminal.AttrBgDefault != 0 {
+				c.Bg = color.RGB{}
+			}
+			line = append(line, c)
+		}
+		if !wraps || y == to-1 {
+			all, line = append(all, line), nil
+		}
+	}
+	for len(all) > 0 && len(all[len(all)-1]) == 0 {
+		all = all[:len(all)-1]
+	}
+	return all
+}
+
+// anyText is what a program may write: text of runes of one column, of two and of several joined,
+// in any style, lines, moves and erases, and now and then the alternate screen
+func anyText(rng *rand.Rand, n int) []byte {
+	var b strings.Builder
+	for range n {
+		switch rng.IntN(14) {
+		case 0, 1, 2:
+			b.WriteString(strings.Repeat([]string{"word ", "漢字", "e\u0301", "👍🏽", "é"}[rng.IntN(5)], 1+rng.IntN(9)))
+		case 3, 4, 5:
+			b.WriteString("\r\n")
+		case 6:
+			fmt.Fprintf(&b, "\x1b[%dm", []int{1, 2, 3, 4, 5, 7, 9, 21, 22, 24, 31, 42, 95, 106, 39, 49}[rng.IntN(16)])
+		case 7:
+			fmt.Fprintf(&b, "\x1b[4:%d;38;5;%d;48;2;10;%d;1m", rng.IntN(5), rng.IntN(256), rng.IntN(256))
+		case 8, 9:
+			b.WriteString("\x1b[m")
+		case 10:
+			fmt.Fprintf(&b, "\x1b[%d;%dH", 1+rng.IntN(7), 1+rng.IntN(20))
+		case 11:
+			fmt.Fprintf(&b, "\x1b[%d%c", rng.IntN(3), "JKX@PLM"[rng.IntN(7)])
+		case 12:
+			b.WriteString("\x1b]8;;http://a\x1b\\link\x1b]8;;\x1b\\")
+		case 13:
+			if rng.IntN(20) == 0 {
+				b.WriteString([]string{"\x1b[?1049h", "\x1b[?1049l", "\x1b[3J"}[rng.IntN(3)])
+			}
+		}
+	}
+	return []byte(b.String())
+}
+
+// ofCore is a session of k alone, all its writing done
+func ofCore(k core.Core) *session {
+	s := newServer(config.Default(), nil, nil)
+	return s.newSession(nil, k)
+}
+
+// What a session's lines are kept as brings them back as they were, their styles and how they
+// wrap: what a program left on the main screen or, over that, the alternate one's history. No more
+// of them are kept than are asked for, and a file of them that is not as it was written is refused.
+func TestASessionsLinesComeBackAsTheyWere(t *testing.T) {
+	for seed := range uint64(2000) {
+		rng := rand.New(rand.NewPCG(seed, 32))
+		cols, rows := 2+rng.IntN(20), 1+rng.IntN(8)
+		k := vt.New(cols, rows, 1000)
+		in := anyText(rng, rng.IntN(120))
+		k.Feed(in)
+		w := &scribe{}
+		b := slices.Clone(w.lines(ofCore(k), 1000, seed%2 == 0))
+		back := vt.New(cols, rows, 1000)
+		if err := feedLines(back, b); err != nil {
+			t.Fatalf("seed %d: %q is kept as %q, and refused: %v", seed, in, b, err)
+		}
+		if got, want := shownLines(back), shownLines(k); !slices.EqualFunc(got, want, slices.Equal) {
+			i := 0
+			for i < min(len(got), len(want)) && slices.Equal(got[i], want[i]) {
+				i++
+			}
+			t.Fatalf("seed %d at %dx%d: of %d lines %d are back, and from line %d on they are\n%v\nand were\n%v\nof %q\nkept as %q", seed, cols, rows, len(want), len(got), i, got[i:], want[i:], in, b)
+		}
+		if st := back.State(); st.Copies+st.Titles+st.Bells+st.Colors != 0 || len(back.Replies(nil)) > 0 {
+			t.Fatalf("seed %d: what %q is fed does more than show: %+v", seed, b, st)
+		}
+		if most := rng.IntN(9); seed%4 == 0 {
+			some := w.lines(ofCore(k), most, true)
+			back := vt.New(cols, 1, 1000)
+			if err := feedLines(back, some); err != nil || int(back.State().History) > most {
+				t.Fatalf("seed %d: of %d lines asked for %d are back, %v", seed, most, back.State().History, err)
+			}
+		}
+		if other := slices.Clone(b); seed%4 == 1 {
+			if other[rng.IntN(len(other))] ^= byte(1 + rng.IntN(255)); feedLines(back, other) == nil {
+				t.Fatalf("seed %d: with a byte another %q is taken", seed, b)
+			}
+		}
+	}
+}
+
+// Whatever a file of lines holds, its sum made good, it is refused, or it does no more than show text
+func FuzzAnyLinesAreTextOrRefused(f *testing.F) {
+	for seed := range uint64(30) {
+		k := vt.New(20, 5, 100)
+		k.Feed(anyText(rand.New(rand.NewPCG(seed, 33)), 60))
+		b := (&scribe{}).lines(ofCore(k), 100, true)
+		f.Add(slices.Clone(b[:len(b)-4]))
+	}
+	f.Fuzz(func(t *testing.T, b []byte) {
+		k := vt.New(20, 5, 100)
+		was := k.State()
+		feedLines(k, summed(b))
+		st := k.State()
+		if st.Copies+st.Titles+st.Bells+st.Colors+st.Commands+st.Dirs != 0 || st.Modes != was.Modes || st.Keys != 0 || st.Mark != 0 || len(k.Replies(nil)) > 0 {
+			t.Errorf("%q does more than show: %+v", b, st)
+		}
+	})
+}
+
+// A session's lines are kept while its program writes on and its width changes: each once and in
+// order, up to the last there was as it began
+func TestLinesAreKeptWhileAProgramWrites(t *testing.T) {
+	ss := ofCore(vt.New(40, 10, 100_000))
+	var fed, stop = 0, make(chan struct{})
+	write := func() {
+		var b []byte
+		for range 20 {
+			fed++
+			b = fmt.Appendf(b, "%d\r\n", fed)
+		}
+		ss.mu.Lock()
+		ss.fed.Add(1)
+		ss.core.Feed(b)
+		if fed%50_000 == 0 {
+			ss.core.Resize(30+fed%40, 10)
+		}
+		ss.collect()
+		ss.mu.Unlock()
+	}
+	for range 2000 {
+		write()
+	}
+	began := fed
+	var all sync.WaitGroup
+	all.Go(func() {
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				write()
+				runtime.Gosched()
+			}
+		}
+	})
+	for range 5 {
+		b := (&scribe{}).lines(ss, 100_000, false)
+		lines := strings.Split(strings.TrimSuffix(string(b[len(linesMark)+4:len(b)-4]), "\n"), "\n")
+		last := 0
+		for i, l := range lines {
+			n, err := strconv.Atoi(l)
+			if err != nil || i > 0 && n != last+1 {
+				t.Fatalf("behind the line %d comes %q", last, l)
+			}
+			last = n
+		}
+		if last < began {
+			t.Fatalf("the lines are kept up to %d, and %d there were", last, began)
+		}
+	}
+	close(stop)
+	all.Wait()
+}
+
+// A change is kept a second after it, and those that follow no sooner than every after the last save;
+// a server at rest sets no timer, and one whose layout is as it was writes nothing
+func TestAServerAtRestKeepsNothingAnew(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		start, programs := fakes(2)
+		cfg := keeping(50)
+		cfg.Restore.Every = time.Minute
+		s, dir := shelved(t, cfg, nil, start)
+		if _, err := s.open(&wire.Attach{Cols: 20, Rows: 5}, nil); err != nil {
+			t.Fatal(err)
+		}
+		f := <-programs
+		s.sessions[1].run()
+		f.write("a line\r\n")
+		written := func() (at int64) {
+			if b, err := os.ReadFile(filepath.Join(dir, keptNow)); err == nil {
+				l, err := parseLayout(b)
+				if err != nil {
+					t.Fatal(err)
+				}
+				at = l.At
+			}
+			return at
+		}
+		began := time.Now()
+		var saves []time.Duration
+		for last, n := int64(0), 0; n < 300; n++ {
+			if n < 150 { // a change each second
+				s.mu.Lock()
+				s.tree.nameTab(s.tree.Groups[0], 0, &wire.Change{Place: wire.Place{Name: strconv.Itoa(n)}})
+				s.changed()
+				s.mu.Unlock()
+			}
+			time.Sleep(time.Second)
+			synctest.Wait()
+			if at := written(); at != last {
+				last, saves = at, append(saves, time.Unix(0, at).Sub(began))
+			}
+		}
+		if want := []time.Duration{time.Second, 61 * time.Second, 121 * time.Second, 181 * time.Second}; !slices.Equal(saves, want) {
+			t.Errorf("the layout is written at %v, want %v", saves, want)
+		}
+		time.Sleep(time.Hour)
+		synctest.Wait()
+		s.mu.Lock()
+		if s.kept.timer != nil {
+			t.Error("a server at rest has a save to come")
+		}
+		s.mu.Unlock()
+		if b, err := os.ReadFile(filepath.Join(dir, "1.lines")); err != nil || !strings.Contains(string(b), "a line\n") {
+			t.Errorf("a session that wrote has the lines %q, %v", b, err)
+		}
+		f.write("another")
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		if b, _ := os.ReadFile(filepath.Join(dir, "1.lines")); !strings.Contains(string(b), "another\n") {
+			t.Errorf("one that wrote again has the lines %q", b)
+		}
+		s.mu.Lock()
+		s.changed() // to nothing that is another
+		s.mu.Unlock()
+		last := written()
+		time.Sleep(time.Hour)
+		synctest.Wait()
+		if at := written(); at != last {
+			t.Errorf("a layout that is as it was is written again, at %v", time.Unix(0, at).Sub(began))
+		}
+	})
+}
+
+// A program that writes lines faster than they are read, as yes does, keeps no save going: of those its
+// session has the last are kept, one behind another
+func TestLinesOfAProgramFasterThanASaveAreKept(t *testing.T) {
+	ss := ofCore(vt.New(161, 50, 20_000))
+	stop, stopped, n := make(chan struct{}), make(chan struct{}), 0
+	go func() {
+		defer close(stopped)
+		for b := []byte(nil); ; b = b[:0] {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			for range 1000 {
+				n++
+				b = append(strconv.AppendInt(b, int64(n), 10), "\r\n"...)
+			}
+			ss.mu.Lock()
+			ss.fed.Add(1)
+			ss.core.Feed(b)
+			ss.collect()
+			ss.mu.Unlock()
+		}
+	}()
+	for ss.fed.Load() < 30 {
+		time.Sleep(time.Millisecond)
+	}
+	late := time.AfterFunc(20*time.Second, func() { panic("a save of what a program writes does not end") })
+	for _, over := range []bool{false, true, false} {
+		b := (&scribe{}).lines(ss, 20_000, over)
+		lines := strings.Split(strings.TrimSuffix(string(b[len(linesMark)+4:len(b)-4]), "\n"), "\n")
+		for i, l := range lines[1:] {
+			was, _ := strconv.Atoi(lines[i])
+			if is, err := strconv.Atoi(l); err != nil || is != was+1 {
+				t.Fatalf("behind the line %q comes %q", lines[i], l)
+			}
+		}
+		if len(lines) < 1000 {
+			t.Errorf("%d lines are kept", len(lines))
+		}
+	}
+	late.Stop()
+	close(stop)
+	<-stopped
+}
+
+// serves is the server in a process of the test's own, as the command that detaches it runs it,
+// under wrap where that is given; it is waited for as the test ends
+func (s *stage) serves(wrap ...string) *exec.Cmd {
+	s.t.Helper()
+	var ln *net.UnixListener
+	var lock *os.File
+	for end := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		var err error
+		if ln, lock, err = listen(s.socket()); err == nil {
+			break
+		} else if time.Now().After(end) {
+			s.t.Fatal(err)
+		}
+	}
+	defer lock.Close()
+	defer ln.Close()
+	ln.SetUnlinkOnClose(false)
+	sock, err := ln.File()
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	defer sock.Close()
+	argv := append(wrap, s.binary, "-server", "-config", s.settings)
+	cmd := exec.Command(argv[0], argv[1:]...)
+	cmd.Dir, cmd.Env, cmd.ExtraFiles, cmd.SysProcAttr = "/", s.env, []*os.File{sock, lock}, &syscall.SysProcAttr{Setsid: true}
+	if err := cmd.Start(); err != nil {
+		s.t.Fatal(err)
+	}
+	s.t.Cleanup(func() {
+		cmd.Process.Kill()
+		cmd.Wait()
+	})
+	return cmd
+}
+
+// ends waits for a server's process, and returns how long that took
+func (s *stage) ends(cmd *exec.Cmd) time.Duration {
+	s.t.Helper()
+	at := time.Now()
+	stuck := time.AfterFunc(20*time.Second, func() {
+		s.t.Error("the server does not end")
+		cmd.Process.Kill()
+	})
+	cmd.Wait()
+	stuck.Stop()
+	return time.Since(at)
+}
+
+func (s *stage) shelf(name string) string {
+	return filepath.Join(s.dir, "state", "alterm", filepath.Base(config.State(s.socket())), name)
+}
+
+// kept is the layout that lies on the shelf, nil for none
+func (s *stage) kept() *layout {
+	s.t.Helper()
+	b, err := os.ReadFile(s.shelf(keptNow))
+	if err != nil {
+		return nil
+	}
+	l, err := parseLayout(b)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	return l
+}
+
+// keeps waits until the layout on the shelf holds
+func (s *stage) keeps(what string, holds func(*layout) bool) *layout {
+	s.t.Helper()
+	for range 1000 {
+		if l := s.kept(); l != nil && holds(l) {
+			return l
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	s.t.Fatalf("the shelf never had %s, and has\n%v", what, s.kept())
+	return nil
+}
+
+// watcher is a client that reads the tree, which it has
+func (s *stage) watcher() *client {
+	s.t.Helper()
+	c := dial(s.t, s.socket(), true)
+	c.send(&wire.Watch{})
+	c.until("the tree", func(m wire.Message) bool { _, ok := m.(*wire.Tree); return ok })
+	return c
+}
+
+// opens starts a session, whose shell it returns once that is at its prompt
+func (c *client) opens(dir string, p wire.Place, argv ...string) (id uint32) {
+	c.t.Helper()
+	c.send(&wire.Attach{Cols: 60, Rows: 12, Dir: dir, Argv: argv, Place: p})
+	id = c.until("an Attached", func(m wire.Message) bool { _, ok := m.(*wire.Attached); return ok }).(*wire.Attached).Session
+	c.until("its pane", func(wire.Message) bool {
+		return slices.ContainsFunc(c.tree.Panes, func(p wire.Pane) bool { return p.ID == id })
+	})
+	return id
+}
+
+func (c *client) types(id uint32, text string) {
+	c.send(&wire.Input{Session: id, Event: terminal.Event{Type: terminal.EventPaste, Text: text}})
+}
+
+// holding is a tree as a client holds it: the groups, tabs and panes, and each pane's directory
+func (c *client) holding() string {
+	var dirs []string
+	for _, p := range c.tree.Panes {
+		dirs = append(dirs, fmt.Sprintf("%d in %s", p.ID, p.Dir))
+	}
+	slices.Sort(dirs)
+	var names []string
+	for _, tb := range c.tree.Tabs {
+		names = append(names, tb.Name)
+	}
+	return fmt.Sprintf("%v; %d last\n%q\n%v", grown(&c.tree), c.tree.Last, names, dirs)
+}
+
+// says is what the server tells once, as alterm ls asks it
+func (s *stage) says() string {
+	return reportOf(s.socket())
+}
+
+// four is the owner's layout: four groups of tabs with one to four panes, their names, shares and
+// focus, in directories of their own
+func (c *client) four(t testing.TB) {
+	for g := range 4 {
+		name := fmt.Sprintf("group %d", g)
+		for n := range 4 {
+			first := c.opens([]string{"/", "/usr", "/etc", "/tmp"}[n], wire.Place{Name: name})
+			tb, _ := grown(&c.tree).part(first, false)
+			for i := range n {
+				first = c.opens("/usr/bin", wire.Place{Side: []uint8{wire.SideRight, wire.SideBelow, wire.SideLeft}[i], To: first})
+			}
+			if n > 0 {
+				tb, _ = grown(&c.tree).part(first, false)
+				c.send(&wire.Change{Do: wire.SplitShare, ID: tb.Parts[0].ID, Shares: append([]uint16{1 << 14}, []uint16{3 << 14}...)})
+				c.send(&wire.Change{Do: wire.PaneFocus, ID: tb.panes()[0]})
+			}
+			c.send(&wire.Change{Do: wire.TabName, ID: tb.ID, Place: wire.Place{Name: fmt.Sprintf("tab %d", n)}})
+			if n == 2 {
+				c.send(&wire.Change{Do: wire.PaneFill, ID: tb.panes()[1], Place: wire.Place{At: 1}})
+			}
+		}
+		c.send(&wire.Change{Do: wire.TabShow, ID: c.tree.Groups[g].Tabs[g]})
+	}
+	c.send(&wire.Change{Do: wire.GroupMove, ID: c.tree.Groups[3].ID, Place: wire.Place{At: 1}, N: 9})
+	c.until("all of it", func(wire.Message) bool { return c.tree.N == 9 })
+}
+
+const eachSecond = "[restore]\nevery = 1\n"
+
+// A server told to end, by either signal, is brought back whole by the next: groups, tabs and panes,
+// their names, shares and focus, and each pane a shell where the program there was last, which its
+// first line says. One killed is back as of its last save. What came back is told once.
+func TestWhatAServerHeldComesBack(t *testing.T) {
+	t.Parallel()
+	for _, how := range []syscall.Signal{syscall.SIGTERM, syscall.SIGHUP, syscall.SIGKILL} {
+		t.Run(how.String(), func(t *testing.T) {
+			t.Parallel()
+			s := setStage(t, "alterm", eachSecond)
+			cmd := s.serves()
+			c := s.watcher()
+			c.four(t)
+			c.types(1, "cd /usr/lib; echo there\n")
+			c.until("its directory", func(wire.Message) bool { return strings.Contains(c.holding(), "1 in /usr/lib ") })
+			want, from := c.holding(), "as the server was ended"
+			if how == syscall.SIGKILL {
+				s.keeps("all of it", func(l *layout) bool {
+					return len(l.Sessions) == len(c.tree.Panes) && l.Sessions[0].Dir == "/usr/lib" && l.Tree.String() != "" && fmt.Sprintf("%v; %d last", &l.Tree, l.Tree.Last) == strings.SplitN(want, "\n", 2)[0]
+				})
+				from = "a save: the server was not ended"
+				c.send(&wire.Change{Do: wire.TabName, ID: 1, N: 10, Place: wire.Place{Name: "lost"}}) // ahead of the next save
+				c.until("that", func(wire.Message) bool { return c.tree.N == 10 })
+			}
+			cmd.Process.Signal(how)
+			s.ends(cmd)
+			if l := s.kept(); l == nil || l.Over != (how != syscall.SIGKILL) {
+				t.Fatalf("on the shelf is\n%v", l)
+			}
+			next := s.serves()
+			d := s.watcher()
+			if got := d.holding(); got != want {
+				t.Errorf("the server held\n%s\nand it is back as\n%s", want, got)
+			}
+			for _, p := range d.tree.Panes {
+				if d.send(&wire.Attach{Session: p.ID, Cols: 100, Rows: 12}); p.Program != "sh" || p.Wrote {
+					t.Errorf("pane %d is %+v", p.ID, p)
+				}
+				d.until(fmt.Sprintf("pane %d that says so", p.ID), func(wire.Message) bool {
+					text := strings.ReplaceAll(d.text(p.ID), "\n", "") // over as many rows as it takes
+					return strings.Contains(text, "[alterm: back from ") && strings.Contains(text, from+"]")
+				})
+			}
+			if says := s.says(); !strings.HasPrefix(says, "40 sessions are back of 40, from ") || !strings.HasSuffix(says, from) || s.says() != "" {
+				t.Errorf("the server tells %q", says)
+			}
+			if id := d.opens("/", wire.Place{}); id != 41 {
+				t.Errorf("the next session is %d", id)
+			}
+			next.Process.Signal(syscall.SIGTERM)
+			s.ends(next)
+			if l := s.kept(); l == nil || len(l.Sessions) != 41 {
+				t.Errorf("the next server leaves\n%v", l)
+			}
+		})
+	}
+}
+
+// pids is each session's shell
+func (c *client) pids(ids ...uint32) (all []int) {
+	c.t.Helper()
+	of := regexp.MustCompile(`pid=(\d+)\.`)
+	for _, id := range ids {
+		c.types(id, "echo pid=$$.\n")
+		c.until("its pid", func(wire.Message) bool {
+			m := of.FindStringSubmatch(c.text(id))
+			if m != nil {
+				pid, _ := strconv.Atoi(m[1])
+				all = append(all, pid)
+			}
+			return m != nil
+		})
+	}
+	return all
+}
+
+// A machine that goes down ends the server and the shells in any order: told ahead of them, with
+// them or up to five seconds behind the last of them, the server leaves every one to be brought
+// back. A user who ends the last shell, by its exit or by alterm kill, is brought back none.
+func TestAMachineThatGoesDownLeavesEverySession(t *testing.T) {
+	t.Parallel()
+	hangUp := func(pids []int) {
+		for _, pid := range pids {
+			syscall.Kill(pid, syscall.SIGHUP)
+		}
+	}
+	for name, end := range map[string]func(s *stage, cmd *exec.Cmd, c *client, pids []int){
+		"the server first": func(s *stage, cmd *exec.Cmd, c *client, pids []int) {
+			cmd.Process.Signal(syscall.SIGTERM)
+			hangUp(pids)
+		},
+		"the shells first": func(s *stage, cmd *exec.Cmd, c *client, pids []int) {
+			hangUp(pids)
+			time.Sleep(3 * time.Second) // longer than from one save to the next
+			cmd.Process.Signal(syscall.SIGTERM)
+		},
+		"the shells one by one": func(s *stage, cmd *exec.Cmd, c *client, pids []int) {
+			for _, pid := range pids {
+				hangUp([]int{pid})
+				time.Sleep(time.Second)
+			}
+			cmd.Process.Signal(syscall.SIGTERM)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := setStage(t, "alterm", eachSecond)
+			cmd := s.serves()
+			c := s.watcher()
+			c.opens("/usr", wire.Place{Name: "one"})
+			c.opens("/etc", wire.Place{Side: wire.SideRight, To: 1})
+			c.opens("/", wire.Place{Name: "two"})
+			want := c.holding()
+			s.keeps("three sessions", func(l *layout) bool { return len(l.Sessions) == 3 })
+			pids := c.pids(1, 2, 3)
+			c.nc.Close() // its own goes down too
+			end(s, cmd, c, pids)
+			s.ends(cmd)
+			s.serves()
+			if got := s.watcher().holding(); got != want {
+				t.Errorf("the server held\n%s\nand it is back as\n%s", want, got)
+			}
+		})
+	}
+	t.Run("a shell its user ended before", func(t *testing.T) {
+		t.Parallel()
+		s := setStage(t, "alterm", "") // whose next save is a minute away
+		cmd := s.serves()
+		c := s.watcher()
+		c.opens("/usr", wire.Place{})
+		c.opens("/etc", wire.Place{})
+		s.keeps("both", func(l *layout) bool { return len(l.Sessions) == 2 || len(l.Sessions) == 1 })
+		c.types(1, "exit\n")
+		c.until("one session", func(wire.Message) bool { return len(c.tree.Panes) == 1 })
+		time.Sleep(missMost + 500*time.Millisecond)
+		cmd.Process.Signal(syscall.SIGTERM)
+		s.ends(cmd)
+		if l := s.kept(); l == nil || len(l.Sessions) != 1 || l.Sessions[0].ID != 2 {
+			t.Errorf("told to end %v after a shell's own end the server keeps\n%v", missMost, l)
+		}
+	})
+	for name, end := range map[string]func(s *stage, c *client){
+		"by its exit":    func(s *stage, c *client) { c.types(2, "exit\n") },
+		"by alterm kill": func(s *stage, c *client) { s.run("alterm", "kill", "main") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := setStage(t, "alterm", eachSecond)
+			cmd := s.serves()
+			c := s.watcher()
+			c.opens("/usr", wire.Place{})
+			c.opens("/usr", wire.Place{})
+			s.keeps("two sessions", func(l *layout) bool { return len(l.Sessions) == 2 })
+			c.types(1, "exit\n")
+			c.until("one session", func(wire.Message) bool { return len(c.tree.Panes) == 1 })
+			s.keeps("one session, once it is no machine's end", func(l *layout) bool { return len(l.Sessions) == 1 })
+			end(s, c)
+			c.until("no session", func(wire.Message) bool { return len(c.tree.Panes) == 0 })
+			c.nc.Close()
+			if took := s.ends(cmd); took > missMost+2*time.Second {
+				t.Errorf("the server ends after %v", took)
+			}
+			if _, err := os.Stat(s.shelf("")); err == nil {
+				t.Errorf("a server that ended with its last session leaves its shelf, with %v", s.kept())
+			}
+			s.serves()
+			if got := s.watcher(); len(got.tree.Groups) > 0 || s.says() != "" {
+				t.Errorf("the next server has\n%s", got.holding())
+			}
+		})
+	}
+}
+
+// A cd is kept though no client shows its pane and the program says nothing of it: the server looks
+// at a session once it writes, as a shell does with its next prompt, and a save asks the kernel of each
+func TestADirectoryIsKeptWithNoClient(t *testing.T) {
+	t.Parallel()
+	s := setStage(t, "alterm", eachSecond)
+	cmd := s.serves()
+	c := s.watcher()
+	c.opens("/", wire.Place{}, "sh", "-c", "while [ ! -e "+s.dir+"/on ]; do sleep 0.1; done; cd /usr/lib; echo prompt; read x")
+	c.opens("/", wire.Place{}, "sh", "-c", "while [ ! -e "+s.dir+"/on ]; do sleep 0.1; done; cd /usr/bin; read x")
+	c.nc.Close()
+	s.keeps("both where they began", func(l *layout) bool { return len(l.Sessions) == 2 && l.Sessions[1].Dir == "/" })
+	os.WriteFile(filepath.Join(s.dir, "on"), nil, 0o600)
+	s.keeps("both where they went", func(l *layout) bool {
+		return l.Sessions[0].Dir == "/usr/lib" && l.Sessions[1].Dir == "/usr/bin" // which said nothing, asked with the other
+	})
+	c = s.watcher()
+	c.opens("/", wire.Place{}, "sh", "-c", "while [ -e "+s.dir+"/on ]; do sleep 0.1; done; cd /usr/bin; read x")
+	s.keeps("it where it began", func(l *layout) bool { return len(l.Sessions) == 3 })
+	os.Remove(filepath.Join(s.dir, "on"))
+	time.Sleep(time.Second)
+	if l := s.kept(); l.Sessions[2].Dir != "/" {
+		t.Errorf("with nothing written it is kept in %s", l.Sessions[2].Dir)
+	}
+	cmd.Process.Signal(syscall.SIGTERM)
+	s.ends(cmd)
+	if l := s.kept(); l.Sessions[2].Dir != "/usr/bin" {
+		t.Errorf("a server told to end keeps it in %s", l.Sessions[2].Dir)
+	}
+}
+
+// A save that there is no room for leaves the file from before whole, and is told of once; the next
+// that there is room for is written
+func TestASaveWithNoRoomKeepsTheFileBefore(t *testing.T) {
+	t.Parallel()
+	s := setStage(t, "alterm", eachSecond)
+	s.serves("sh", "-c", `ulimit -f 4; exec "$0" "$@"`)
+	c := s.watcher()
+	c.opens("/", wire.Place{})
+	s.keeps("a session", func(l *layout) bool { return len(l.Sessions) == 1 })
+	before, _ := os.ReadFile(s.shelf(keptNow))
+	for i := range 40 {
+		c.opens("/", wire.Place{Name: strings.Repeat("n", 250) + strconv.Itoa(i%5)})
+	}
+	said := ""
+	for range 500 {
+		if said = s.says(); said != "" {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !strings.Contains(said, "the sessions are not kept, and the file from before is as it was: ") {
+		t.Errorf("the server tells %q", said)
+	}
+	c.send(&wire.Change{Do: wire.TabName, ID: 1, Place: wire.Place{Name: "a"}})
+	time.Sleep(2500 * time.Millisecond)
+	if said = s.says(); said != "" {
+		t.Errorf("of the next save, as little of one, the server tells %q", said)
+	}
+	if now, _ := os.ReadFile(s.shelf(keptNow)); !bytes.Equal(now, before) {
+		t.Errorf("the file from before is %d bytes, and was %d", len(now), len(before))
+	}
+	if left, _ := filepath.Glob(s.shelf("*.tmp")); len(left) > 0 {
+		t.Errorf("%q are left", left)
+	}
+	for _, g := range slices.Clone(c.tree.Groups) {
+		if g.Name != wire.MainGroup {
+			c.send(&wire.Change{Do: wire.GroupEnd, ID: g.ID})
+		}
+	}
+	s.keeps("the one session that is left, renamed", func(l *layout) bool { return len(l.Sessions) == 1 && l.Tree.Groups[0].Tabs[0].Name == "a" })
+}
+
+// With every 0 nothing is kept, and what lies there goes as the server starts, or takes another's
+// place. Two servers keep nothing in one place: the second says so.
+func TestWithNoSavingNothingLies(t *testing.T) {
+	t.Parallel()
+	s := setStage(t, "alterm", eachSecond)
+	cmd := s.serves()
+	c := s.watcher()
+	c.opens("/", wire.Place{})
+	s.keeps("a session", func(*layout) bool { return true })
+	os.WriteFile(s.settings, []byte("[restore]\nevery = 0\n"), 0o600)
+	s.replaced("alterm")
+	if _, err := os.Stat(s.shelf("")); err == nil {
+		t.Error("replaced by one that saves nothing the server leaves its shelf")
+	}
+	os.WriteFile(s.settings, []byte(eachSecond), 0o600)
+	s.replaced("alterm")
+	s.keeps("the session again", func(l *layout) bool { return len(l.Sessions) == 1 })
+	cmd.Process.Kill()
+	s.ends(cmd)
+	os.WriteFile(s.settings, []byte("[restore]\nevery = 0\n"), 0o600)
+	cmd = s.serves()
+	if c := s.watcher(); len(c.tree.Groups) > 0 || s.says() != "" {
+		t.Errorf("a server that saves nothing brings back\n%s", c.holding())
+	}
+	if _, err := os.Stat(s.shelf("")); err == nil {
+		t.Error("a server that saves nothing leaves what another kept")
+	}
+	cmd.Process.Kill()
+	s.ends(cmd)
+	os.WriteFile(s.settings, []byte(eachSecond), 0o600)
+	if err := os.MkdirAll(s.shelf(""), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := own(strings.TrimSuffix(s.shelf(""), "/"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	s.serves()
+	c = s.watcher()
+	c.opens("/", wire.Place{})
+	if says := s.says(); !strings.HasPrefix(says, "the sessions are not kept: another server that runs keeps its own in ") {
+		t.Errorf("the second server tells %q", says)
+	}
+	time.Sleep(1500 * time.Millisecond)
+	if s.kept() != nil {
+		t.Error("the second server writes to the first's shelf")
+	}
+}
+
+// A file that ends the server as it is brought back, or is refused, is not tried again: the next
+// start has no session, says where the file is, and leaves it there. A file that another may read
+// is refused, and one whose shell does not start is for the next start.
+func TestAFileThatIsNotBroughtBackIsLeft(t *testing.T) {
+	t.Parallel()
+	good := anyLayout(rand.New(rand.NewPCG(3, 29)), 9).bytes()
+	refused := func(t *testing.T, s *stage, says string) {
+		t.Helper()
+		cmd := s.serves()
+		c := s.watcher()
+		if got := s.says(); len(c.tree.Groups) > 0 || !strings.Contains(got, says) || !strings.HasSuffix(got, s.shelf(keptWas)) {
+			t.Errorf("the server tells %q, and has\n%s", got, c.holding())
+		}
+		c.opens("/", wire.Place{})
+		s.run("alterm", "kill", "main")
+		c.nc.Close()
+		s.ends(cmd)
+		if b, err := os.ReadFile(s.shelf(keptWas)); err != nil || !bytes.Equal(b, good) && !strings.Contains(says, "not as it was written") {
+			t.Errorf("the file is gone, %v", err)
+		}
+	}
+	put := func(s *stage, b []byte, mode os.FileMode) {
+		os.MkdirAll(s.shelf(""), 0o700)
+		os.WriteFile(s.shelf(keptNow), b, 0o600)
+		os.Chmod(s.shelf(keptNow), mode)
+	}
+	t.Run("ends the server", func(t *testing.T) {
+		t.Parallel()
+		s := setStage(t, "frail", eachSecond)
+		put(s, good, 0o600)
+		s.ends(s.serves())
+		s.binary = build(t, "alterm")
+		refused(t, s, "what a start before could not bring back is not tried again: ")
+	})
+	t.Run("is cut", func(t *testing.T) {
+		t.Parallel()
+		s := setStage(t, "alterm", eachSecond)
+		put(s, good[:len(good)/2], 0o600)
+		refused(t, s, "what was kept is not brought back: it is not as it was written: ")
+	})
+	t.Run("another may read", func(t *testing.T) {
+		t.Parallel()
+		s := setStage(t, "alterm", eachSecond)
+		put(s, good, 0o640)
+		refused(t, s, "the file's group may read it")
+	})
+	t.Run("has no shell", func(t *testing.T) {
+		t.Parallel()
+		s := setStage(t, "alterm", "shell = \"/no/shell\"\n"+eachSecond)
+		put(s, good, 0o600)
+		cmd := s.serves()
+		if got := s.says(); !strings.HasPrefix(got, "what was kept is not brought back, and is for the next start: it is not back: ") {
+			t.Errorf("the server tells %q", got)
+		}
+		cmd.Process.Signal(syscall.SIGTERM)
+		s.ends(cmd)
+		os.WriteFile(s.settings, []byte(eachSecond), 0o600)
+		s.serves()
+		l, _ := parseLayout(good)
+		if c := s.watcher(); len(c.tree.Panes) != len(l.Sessions) {
+			t.Errorf("with a shell that starts there is\n%s", c.holding())
+		}
+	})
+}
+
+// A pane says what it lost, above its shell, and alterm ls all of it. A program the settings name is
+// typed to its shell, the first of its lines whose file is there and the user's own, once that reads
+// a line; one they do not name is not run. Lines kept stand above that.
+func TestAPaneComesBackWithItsProgramOrSaysWhatItLost(t *testing.T) {
+	t.Parallel()
+	shell, err := exec.LookPath("bash")
+	if err != nil {
+		if shell = "/bin/sh"; runtime.GOOS == "linux" {
+			t.Skip("no shell with a line editor")
+		}
+	}
+	s := setStage(t, "alterm", "")
+	nap, gone := filepath.Join(s.dir, "nap"), filepath.Join(s.dir, "gone")
+	os.WriteFile(filepath.Join(s.dir, ".inputrc"), []byte("set enable-bracketed-paste off\n"), 0o600)
+	sleep, _ := exec.LookPath("sleep")
+	os.Symlink(sleep, nap)
+	os.WriteFile(s.settings, []byte(fmt.Sprintf("shell = %q\n%shistory = 50\n[restore.programs]\nnap = [{ file = \"Session.vim\", run = [\"echo\", \"it's \\\\ $HOME\"] }, { run = [\"echo\", \"none\"] }]\n", shell, eachSecond)), 0o600)
+	dirs := map[string]string{}
+	for _, name := range []string{"with", "without", "others", "gone"} {
+		dirs[name] = filepath.Join(s.dir, name)
+		os.Mkdir(dirs[name], 0o700)
+	}
+	os.WriteFile(filepath.Join(dirs["with"], "Session.vim"), nil, 0o600)
+	os.WriteFile(filepath.Join(dirs["others"], "Session.vim"), nil, 0o644)
+	theirs := os.Chown(filepath.Join(dirs["others"], "Session.vim"), 1, 1) == nil
+	cmd := s.serves()
+	c := s.watcher()
+	for _, name := range []string{"with", "without", "others", "gone"} {
+		id := c.opens(dirs[name], wire.Place{})
+		c.types(id, "echo in "+name+"; "+nap+" 100\n")
+	}
+	id := c.opens("/", wire.Place{})
+	c.types(id, "echo in none; sleep 100\n")
+	c.until("their programs", func(wire.Message) bool {
+		n := 0
+		for _, p := range c.tree.Panes {
+			if p.Program == "nap" || p.Program == "sleep" {
+				n++
+			}
+		}
+		return n == 5
+	})
+	os.Remove(gone)
+	cmd.Process.Signal(syscall.SIGTERM)
+	s.ends(cmd)
+	s.serves()
+	d := s.watcher()
+	const back = "[alterm: back from "
+	home := s.dir
+	for i, wants := range [][]string{ // over as many rows as each takes
+		{"in with", back, "it's \\ $HOME"}, {"in without", back, "echo nonenone"}, {"in others", back, map[bool]string{true: "echo nonenone", false: ""}[theirs]},
+		{"in gone", back, "[" + gone + ": no such file or directory: its shell starts at home][nap ran in it]"}, {"in none", back, "[sleep ran in it]"},
+	} {
+		id := uint32(i + 1)
+		d.send(&wire.Attach{Session: id, Cols: 150, Rows: 12})
+		d.until(fmt.Sprintf("pane %d with %q", id, wants), func(wire.Message) bool {
+			text, ok := strings.ReplaceAll(d.text(id), "\n", ""), true
+			for _, want := range wants {
+				var found bool
+				_, text, found = strings.Cut(text, want)
+				ok = ok && found
+			}
+			return ok
+		})
+	}
+	if p := d.tree.Panes[3]; p.Dir != home {
+		t.Errorf("the pane whose directory is gone is in %s", p.Dir)
+	}
+	want := "5 sessions are back of 5, from "
+	if says := s.says(); !strings.HasPrefix(says, want) || !strings.HasSuffix(says, "\n  session 4: "+gone+": no such file or directory: its shell starts at home\n  session 4: nap ran in it\n  session 5: sleep ran in it") {
+		t.Errorf("the server tells %q", says)
+	}
+}
+
+// Lines are kept and shown while the settings ask for them: once they do not, none stay on the shelf;
+// and a pane none were kept of, as before they did, says nothing of that, where one whose file is not as
+// it was written does
+func TestLinesStayAsLongAsTheSettingsHaveThem(t *testing.T) {
+	file := (&layout{Last: 3, Sessions: []placed{{1, 40, 24, "shell", "/"}, {2, 40, 24, "shell", "/"}, {3, 40, 24, "shell", "/"}}, Tree: func() (t tree) {
+		for id := range uint32(3) {
+			t.plant(id+1, wire.Place{})
+		}
+		return t
+	}()}).bytes()
+	k := vt.New(40, 24, 100)
+	k.Feed([]byte("a secret\r\n"))
+	lines := (&scribe{}).lines(ofCore(k), 100, true)
+	for _, asked := range []int{50, 0} {
+		start, _ := fakes(3)
+		s, dir := shelved(t, keeping(asked), map[string][]byte{keptNow: file, "1.lines": lines, "2.lines": lines[1:], "9.lines": lines}, start)
+		var said []string
+		for id := range uint32(3) {
+			var text strings.Builder
+			for _, l := range shownLines(s.sessions[id+1].core) {
+				for _, c := range l {
+					text.WriteRune(max(c.Rune, ' '))
+				}
+				text.WriteByte('\n')
+			}
+			first, rest, _ := strings.Cut(text.String(), "\n")
+			if shown := id == 0 && asked > 0; shown != (first == "a secret") {
+				t.Errorf("with %d lines asked for session %d begins with %q", asked, id+1, first)
+			}
+			if strings.Contains(first+rest, "lines") {
+				said = append(said, fmt.Sprint(id+1))
+			}
+		}
+		if want := map[int][]string{50: {"2"}, 0: nil}[asked]; !slices.Equal(said, want) {
+			t.Errorf("with %d lines asked for the sessions %q say that theirs are not back", asked, said)
+		}
+		left, _ := filepath.Glob(filepath.Join(dir, "*.lines"))
+		if want := map[int]int{50: 2, 0: 0}[asked]; len(left) != want {
+			t.Errorf("with %d lines asked for %q are left", asked, left)
+		}
+	}
+}
+
+// What a shell reads of a line typed is the settings' words, whatever they hold
+func TestAWordIsTypedAsItIs(t *testing.T) {
+	words := []string{"nvim", "-S", "", "a b", "it's", `\`, `\\'\`, "$HOME", "~", "=ls", "%1", "!x", "*", "é", "{a,b}", "#", "a;b&c|d>e"}
+	for _, shell := range []string{"sh", "bash", "zsh", "fish"} {
+		if _, err := exec.LookPath(shell); err != nil {
+			continue
+		}
+		out, err := exec.Command(shell, "-c", quoted(append([]string{"printf", `%s\n`}, words...))).CombinedOutput()
+		if want := strings.Join(words, "\n") + "\n"; err != nil || string(out) != want {
+			t.Errorf("%s reads\n%s\nof\n%s", shell, out, want)
+		}
+	}
+	if got := quoted([]string{"nvim", "-S", "a/b.c_d"}); got != "nvim -S a/b.c_d" {
+		t.Errorf("plain words are typed as %s", got)
+	}
+}
+
+// A line waits for a shell that reads one, gives way to what a user types there first, and is told
+// of where it is not typed
+func TestAProgramIsRunAgainByAShellThatReadsALine(t *testing.T) {
+	file := (&layout{Last: 1, Sessions: []placed{{1, 80, 24, "nvim", "/"}}, Tree: tree{Rev: 1, Last: 1, Group: 1, Tab: 1, Groups: []*group{{ID: 1, Shown: 1, Name: "a", Rev: 1, Tabs: []*tab{{Tab: wire.Tab{ID: 1, Focus: 1, Parts: []wire.Part{{ID: 1}}}, Rev: 1}}}}}}).bytes()
+	for _, first := range []bool{false, true} {
+		f := &fake{state: pty.State{Terminal: -1}, out: make(chan []byte), ended: make(chan struct{})}
+		f.job = func() (string, string, time.Duration) { return "shell", "/", 0 }
+		s, _ := shelved(t, keeping(0), map[string][]byte{keptNow: file}, func(uint32, []string, string, int, int) (program, error) { return f, nil })
+		s.says = nil
+		time.Sleep(50 * time.Millisecond)
+		if f.sent(t, 0) != "" {
+			t.Error("a line is typed to a shell that does not read")
+		}
+		if ss := s.sessions[1]; first {
+			c := s.newConn(nil)
+			v, _, _ := ss.join(c, &wire.Attach{Cols: 80, Rows: 24}, false)
+			ss.input(v, &terminal.Event{Type: terminal.EventKey, Key: terminal.KeyRune, Rune: 'x', Text: "x"}, nil)
+		}
+		if f.edits.Store(true); !first {
+			if got := f.sent(t, 8); got != "nvim -S\r" {
+				t.Errorf("a shell that reads is typed %q", got)
+			}
+			continue
+		}
+		for range 100 {
+			s.mu.Lock()
+			n := len(s.says)
+			s.mu.Unlock()
+			if n > 0 {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		if got := f.sent(t, 1); got != "x" || !slices.Equal(s.says, []string{"  session 1: nvim ran in it, and is not run again: something else was typed first"}) {
+			t.Errorf("behind a key typed the shell is sent %q, and the server tells %q", got, s.says)
+		}
+	}
+}
+
+// A server that takes another's place keeps its sessions on, one that takes over from an alterm of
+// before there was a shelf begins to
+func TestAServerReplacedKeepsItsSessionsOn(t *testing.T) {
+	t.Parallel()
+	s := setStage(t, "alterm", eachSecond)
+	cmd := s.serves()
+	c := s.watcher()
+	c.opens("/usr", wire.Place{Name: "a"})
+	s.keeps("a session", func(l *layout) bool { return len(l.Sessions) == 1 })
+	s.replaced("alterm")
+	c.opens("/etc", wire.Place{Side: wire.SideRight, To: 1})
+	s.keeps("two", func(l *layout) bool { return len(l.Sessions) == 2 })
+	if _, err := own(strings.TrimSuffix(s.shelf(""), "/")); err != errServing {
+		t.Errorf("a server that took another's place holds no lock on its shelf: %v", err)
+	}
+	s.replaced("before") // whose form of the list has no tree, and lets its client go
+	os.RemoveAll(s.shelf(""))
+	s.replaced("alterm")
+	d := s.watcher()
+	d.until("where they are", func(wire.Message) bool { return strings.Contains(d.holding(), "[1 in /usr 2 in /etc]") })
+	want := d.holding()
+	s.keeps("both, of an older server", func(l *layout) bool { return len(l.Sessions) == 2 })
+	cmd.Process.Signal(syscall.SIGTERM)
+	s.ends(cmd)
+	s.serves()
+	if got := s.watcher().holding(); got != want {
+		t.Errorf("the server held\n%s\nand it is back as\n%s", want, got)
+	}
+}
+
+// An alterm of before there was the word that asks for it, as v0.34.0, answers that as any word it
+// does not know, and what asks takes it for nothing to tell
+func TestAnOlderServerHasNothingToTell(t *testing.T) {
+	t.Parallel()
+	s := onStage(t, "deaf", "")
+	c := s.watcher()
+	c.opens("/", wire.Place{})
+	answers := func(w wire.Word) string {
+		nc, err := net.Dial("unix", s.socket())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer nc.Close()
+		nc.Write(wire.AppendWord(nil, w, ""))
+		b, _ := os.ReadFile("/dev/null")
+		for buf := make([]byte, 4096); ; {
+			n, err := nc.Read(buf)
+			if b = append(b, buf[:n]...); err != nil {
+				return string(b)
+			}
+		}
+	}
+	if known, other := answers(wire.WordReport), answers(200); known != other || !strings.Contains(known, "does not know") {
+		t.Errorf("asked what it has to tell it answers %q, and to a word there is not %q", known, other)
+	}
+	if got := s.says(); got != "" {
+		t.Errorf("it is taken to tell %q", got)
+	}
+}

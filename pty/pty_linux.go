@@ -9,6 +9,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+const getTermios = unix.TCGETS // which a master answers for its terminal
+
 // open opens a pair: the master non-blocking, unlocked, and its slave by number
 func open() (master, slave *os.File, err error) {
 	m, err := unix.Open("/dev/ptmx", unix.O_RDWR|unix.O_NOCTTY|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)

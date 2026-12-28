@@ -13,6 +13,8 @@ import (
 // closeRangeCloexec is close_range(2)'s flag to mark rather than close
 const closeRangeCloexec = 1 << 2
 
+const getTermios = unix.TIOCGETA // which a master answers for its terminal
+
 // open opens a pair: the master by posix_openpt(2), a system call here with no
 // /dev/ptmx, made non-blocking, and its slave by the name the master's device has
 func open() (master, slave *os.File, err error) {

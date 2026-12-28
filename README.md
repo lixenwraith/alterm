@@ -30,8 +30,8 @@ and panes, and its client nested in a terminal or in the window:
 - `server`: the sessions, on a socket in a directory the user's alone, each
   client sent one update in flight and each program its input as its modes ask,
   and a session's lines searched for a client; `alterm -server` detaches it, it ends
-  with its last session, and a newer one takes its place and its sessions
-  ([doc/server.md](doc/server.md)).
+  with its last session, a newer one takes its place and its sessions, and one that
+  starts after it brings back its groups, tabs and panes ([doc/server.md](doc/server.md)).
 - `client`, `view`, `config`: a client that reaches or starts the server and
   shows a group, its tabs on a strip and the panes of one side by side, nested or in the
   window, each scrolled back through history, searched, and selected by the pointer or by
@@ -134,7 +134,8 @@ alterm                               show the group shown last, or a new one, ma
 alterm attach <group | id>           show a group, by its name, or session id
 alterm new [-group name] [command]   show a new tab running command, the shell with none, in the group shown
                                      last, or in the one named, made where there is none
-alterm ls                            list the groups, their tabs and the sessions in those
+alterm ls                            list the groups, their tabs and the sessions in those, and say once what a
+                                     start brought back
 alterm kill <group | id>             end every session of a group, by its name, or session id
 alterm replace                       put this alterm in the running server's place, its sessions kept
 alterm settings [-n]                 make the settings file, or add to it the keys it lacks, and say what was
@@ -204,6 +205,9 @@ two speak other versions of the messages do the clients end, and `alterm` shows 
 sessions again. A server of before v0.21.0 hands nothing on. A client that finds the
 server speaks an older version than its own says so and does no more, as the clients of
 that one would end with it.
+
+After a reboot, a logout or a crash the next server brings the groups, tabs and panes back, each pane a
+new shell in the directory it had ([below](#sessions-across-a-restart)).
 
 The prefix's name shows at the strip's end while it waits for a command's key, or a piece
 of the settings' does (`when`).
@@ -390,6 +394,55 @@ reports it. Alacritty reports none, so there:
 - with `key_form = "legacy"` `ctrl_u`, `ctrl_d`, `ctrl_b` and `ctrl_f` work, as bytes
 - the arrows, with Ctrl too, `home`, `end`, the paging keys, `space`, `enter`, `escape`
   and `f3` do all the rest, and `0`, `_`, `?` and `/` where the layout types them
+
+### Sessions across a restart
+
+The server keeps its groups, tabs and panes in a file, and one that starts where none runs brings them
+back as they were: their names, shares and focus, and in each pane a new shell, in the directory that the
+program in front there was in. That shell's first line says from when it is, and the next what the pane
+lost; `alterm ls` says all of it, once:
+
+```
+[alterm: back from 2026-12-28 14:05:10, as the server was ended]
+[ssh ran in it]
+```
+
+- It is saved a second after a change, but no sooner than `every` seconds after the save before, and as the
+  server is told to end, by a shutdown or a `kill`. A crash, or a machine that lost its power, so loses what
+  changed in those seconds, 60 by default, and the line says `a save: the server was not ended`.
+- Who ends the last session, by its shell's `exit` or by `alterm kill`, is brought back nothing. A machine
+  that goes down may end the shells ahead of the server: one told to end within five seconds of a shell's
+  end brings that back too. So the server and the file stay for five seconds behind the last shell's end.
+- Not kept are a program's arguments, its title, what a shell had set, and the lines, unless `history` in
+  `[restore]` says how many of each pane's last ones are. They then stand above the new shell with their
+  colors, links less where they lead. The file is the user's alone, but holds all that the panes showed,
+  a password printed among it, and so does every backup of it. With `history = 0` again they go.
+- With `every = 0` nothing is kept, and what was goes as the server starts.
+
+A program is run again only where `[restore.programs]` names it, by the line given there, typed to the
+pane's new shell once that reads one; so it has that shell's environment, and the shell is there as it ends:
+
+```toml
+[restore.programs]
+nvim = [{ file = "Session.vim", run = ["nvim", "-S"] }, { run = ["nvim"] }]
+htop = { run = ["htop"] }
+```
+
+- The name is that of the program in the pane's foreground, as `alterm ls` lists it. Of a list the first
+  counts that names no `file`, or one that is in the pane's directory and the user's own.
+- `run` is the program and its arguments, each typed as it is, whatever a shell would make of it.
+- It is not typed where the user typed something first, nor to a shell with no line editor, as dash is.
+
+The file is under `~/.local/state/alterm`, or `alterm` in `$XDG_STATE_HOME`, in a directory named for the
+server's socket: `%run%user%1000%alterm` on Linux, and where no runtime directory is set, as on
+FreeBSD, `%tmp%alterm-1001`. To start clean once, with no server running:
+
+```bash
+rm -r "${XDG_STATE_HOME:-$HOME/.local/state}/alterm"
+```
+
+A file that alterm does not take, or that ended the server as it was brought back, is left there as
+`sessions.last` and not tried again; `alterm ls` says so.
 
 ### A shell's lines
 
@@ -658,6 +711,15 @@ search_prev = ["N", "shift_f3"]
 # name = { run = ["a program", "its argument"], place = "tab" }
 [programs]
 
+[restore]            # the groups, tabs and panes, kept in a file and brought back by a server started where none runs
+every = 60           # the seconds from one save to the next, up to 86400; 0, nothing is saved nor brought back
+history = 0          # the last lines of each session kept with them, up to 1000000; 0, none
+
+# programs run again in their panes, by name: what is typed to the pane's new shell, or a list,
+# of which the first whose file is in the pane's directory:
+# nvim = [{ file = "Session.vim", run = ["nvim", "-S"] }, { run = ["nvim"] }]
+[restore.programs]
+
 [strip]              # the strip of tabs, and pieces of text beside them
 row = "always"       # its row: always, or tabs, while there are two or more
 at = "foot"          # where that is: foot, or top
@@ -844,8 +906,8 @@ So `x` after the prefix has cmatrix over the screen until any key is pressed.
 that has it by now: that client alone, and at once, but for these:
 
 - `frontend`, `maximized`, `vsync` and `fallback_fonts` wait for alterm's next start, and
-  `shell` and `history` for the server's, which `alterm replace` is too. The strip names those
-  the file has otherwise than what runs.
+  `shell`, `history` and `[restore]` for the server's, which `alterm replace` is too. The strip names
+  those the file has otherwise than what runs.
 - The window's pixels past its last whole cell keep their color until alterm's next start,
   where the rest of it takes a new `background` at once.
 - A `text_size` that is another is the text's at once; while it is the same a zoom stays.

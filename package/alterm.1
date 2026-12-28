@@ -13,6 +13,9 @@ A window, or the terminal alterm was started from, is a client of it and shows
 one group:
 what one showed is found again, as it was left, from another.
 The first client starts the server, which ends with its last session.
+One that starts after a reboot, a logout or a crash brings the groups, tabs and
+panes back, each pane a new shell in the directory it had, whose first line says
+from when it is and what was lost.
 .SH COMMANDS
 .TP
 .B alterm
@@ -26,7 +29,8 @@ Show a new tab running a command, the shell with none, in the group shown last,
 or in the one named, made where there is none.
 .TP
 .B alterm ls
-List the groups, their tabs and the sessions in those.
+List the groups, their tabs and the sessions in those, and say once what a start
+brought back, and what it could not.
 .TP
 .BI "alterm kill " "group" " | " "id"
 End every session of a group, by its name, or the session of an id.
@@ -86,3 +90,9 @@ The settings, under
 where that is set:
 .B alterm settings
 writes every key there is, with its default and what it does.
+.TP
+.I ~/.local/state/alterm
+What the next server brings back, under
+.B XDG_STATE_HOME
+where that is set.
+With no server running, to take it away is to start clean.

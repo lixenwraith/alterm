@@ -104,6 +104,8 @@ const (
 	WordYours   // it has all that the server hands on, and serves should the new server not
 	WordServing // the new server has it all too, and is to serve
 	WordServe   // it may: the stand-in leaves
+
+	WordReport // to a server: what it has to tell of the sessions kept across a start, once; a WordDone answers
 )
 
 // AppendWord appends to dst the frame that says w and text

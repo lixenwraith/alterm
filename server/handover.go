@@ -715,6 +715,10 @@ func (st *standIn) dismiss() {
 // the new one answers.
 func (c *conn) replace(payload []byte) {
 	w, path, err := wire.ParseWord(payload)
+	if err == nil && w == wire.WordReport {
+		c.report()
+		return
+	}
 	if err == nil && w != wire.WordReplace {
 		err = errors.New("the server does not know what it is asked")
 	}
@@ -1063,6 +1067,7 @@ func rebuild(cfg config.Config, l *list, k *chest) (*server, error) {
 		is.ss.pane, is.ss.rev, is.ss.wrote, is.ss.rang = is.Pane, is.Rev, is.Pane.Wrote, is.Pane.Rang
 		is.ss.said, is.ss.group, is.ss.local = is.Said, is.Group, is.Local
 		is.ss.command, is.ss.began = is.Pane.Command, time.Now().Add(-time.Duration(clock()-is.Began))
+		is.ss.place()
 		return nil
 	}); err != nil {
 		return nil, err
@@ -1080,13 +1085,8 @@ func rebuild(cfg config.Config, l *list, k *chest) (*server, error) {
 			s.past[is.ID] = is.ss
 		}
 	}
-	var panes []uint32
-	s.tree.tab(func(tb *tab) bool {
-		panes = append(panes, tb.panes()...)
-		return false
-	})
-	if _, err := wire.Parse(wire.TypeTree, wire.Append(nil, s.tree.since(0))[5:]); err != nil || !slices.Equal(slices.Sorted(slices.Values(panes)), slices.Sorted(maps.Keys(s.sessions))) {
-		return nil, errors.New("the panes of the list are not its sessions")
+	if err := s.tree.holds(slices.Collect(maps.Keys(s.sessions))); err != nil {
+		return nil, fmt.Errorf("the sessions' list: %w", err)
 	}
 	for i := range l.Clients {
 		j := &l.Clients[i]
@@ -1168,6 +1168,7 @@ func (s *server) goOn(path string, l *list, what string) error {
 		said = what + ": 1 session kept"
 	}
 	held := time.Duration(clock() - l.Held).Round(time.Millisecond)
+	s.keep(path)
 	for _, is := range l.Sessions { // as one was to be, or its server knew of none
 		is.ss.mu.Lock()
 		is.ss.lookIn(lookSoon)

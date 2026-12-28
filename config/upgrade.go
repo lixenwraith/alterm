@@ -148,12 +148,12 @@ func upgrade(was []byte, windows bool) (is []byte, did []Change, err error) {
 	if after, err := take(is, windows); err != nil || len(after.faults) > 0 || !slices.Equal(after.unknown, before.unknown) || !reflect.DeepEqual(after.cfg, before.cfg) {
 		return nil, nil, errors.New("with the keys it lacks it would read as other settings, and it is left as it was")
 	}
-	for name, v := range src.Tree() { // a table of no key of its own is no key added
-		if table, ok := v.(map[string]any); ok && len(table) == 0 && tree[name] == nil {
-			added = append(added, toml.Key{name})
+	at := lines(is)
+	for _, key := range [...]toml.Key{{"programs"}, {"restore", "programs"}} { // a table of no key of its own is no key added
+		if held(tree, key) == nil && at[key.String()].Line > 0 {
+			added = append(added, key)
 		}
 	}
-	at := lines(is)
 	for i := range did {
 		did[i].Line = at[did[i].To].Line
 	}

@@ -183,6 +183,7 @@ func own(t *testing.T, script, text string) config.Config {
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
 	t.Setenv("XDG_RUNTIME_DIR", dir)
+	t.Setenv("XDG_STATE_HOME", dir)
 	t.Setenv("TMPDIR", dir)
 	shell, settings := filepath.Join(dir, "shell"), filepath.Join(dir, "alterm.toml")
 	if err := os.WriteFile(shell, []byte("#!/bin/sh\n"+script), 0o700); err != nil {

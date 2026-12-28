@@ -99,6 +99,7 @@ func startAlterm(r *run) error {
 
 func startServer(r *run, argv []string) error {
 	os.Setenv("XDG_RUNTIME_DIR", r.dir)
+	os.Setenv("XDG_STATE_HOME", r.dir)
 	if out, err := exec.Command(argv[0], argv[1:]...).CombinedOutput(); err != nil {
 		return fmt.Errorf("the server: %v: %s", err, out)
 	}
