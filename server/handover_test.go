@@ -1247,7 +1247,7 @@ func TestAClientThatCannotBeTakenIsToldWhy(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer k.Close()
-	parts, err := k.save(vt.New(10, 3, 0), true)
+	parts, err := k.save(vt.New(10, 3, 0), listVersion)
 	if err != nil {
 		t.Fatal(err)
 	}

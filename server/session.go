@@ -109,6 +109,7 @@ type session struct {
 	shed    int          // the lines its core let go of since their memory was last handed back
 	command wire.Command // the one its shell began last, as its marks came,
 	began   time.Time    // and when that was, by a clock that nothing sets
+	colors  *wire.Colors // what a program is told of its terminal's, nil for the settings'
 	said    said         // the directory its shell told last,
 	group   int          // the process group the kernel had in the foreground last,
 	local   string       // and the directory on this machine that a program there was in last
@@ -193,6 +194,7 @@ func (s *server) open(a *wire.Attach, by *conn) (*session, error) {
 		return nil, err
 	}
 	ss := s.newSession(prog, vt.New(cols, rows, s.cfg.History))
+	ss.own(by)
 	ss.runs(id, argv, dir)
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -263,6 +265,7 @@ func (s *server) newSession(prog program, k core.Core) *session {
 	ss := &session{srv: s, prog: prog, done: make(chan struct{}), core: k, inKick: make(chan struct{}, 1), command: wire.Command{Status: -1}}
 	ss.u.Row, ss.u.Extra = ss.rowAt, ss.extraAt
 	ss.collect()
+	ss.own(nil)
 	return ss
 }
 
@@ -285,6 +288,7 @@ func (ss *session) join(c *conn, a *wire.Attach, made bool) (*view, int, int) {
 	v.cols, v.rows = clamp(a.Cols, a.Rows)
 	if ss.shown(c, a.N) {
 		ss.typist.Store(v)
+		ss.own(c)
 		ss.fit(v)
 	}
 	v.dirty = all(nil, int(ss.state.Rows))
@@ -818,6 +822,24 @@ func (ss *session) mark(m *wire.Mark) *wire.Found {
 	f.Found, f.First, f.Status = true, wire.Spot{Row: int(at.Y), X: int(at.X)}, int(at.Status)
 	f.Last = f.First
 	return f
+}
+
+// own has the core answer a program that asks for a color by those that c, the client that typed
+// last, says it draws in, or the settings' where it says nothing or there is none. Under the lock.
+func (ss *session) own(c *conn) {
+	if ss.colors = nil; c != nil {
+		ss.colors = c.colors.Load()
+	}
+	ss.owns()
+}
+
+// owns tells the core of the terminal the session is shown in
+func (ss *session) owns() {
+	colors := ss.srv.colors
+	if ss.colors != nil {
+		colors = ss.colors.Colors
+	}
+	ss.core.Own(colors, ss.srv.may)
 }
 
 // clean is text as a line may hold it, most bytes at most

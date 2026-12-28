@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
@@ -27,6 +28,7 @@ import (
 	"github.com/lixenwraith/alterm/config"
 	"github.com/lixenwraith/alterm/core"
 	"github.com/lixenwraith/alterm/wire"
+	"github.com/lixenwraith/color"
 	"golang.org/x/sys/unix"
 )
 
@@ -177,6 +179,9 @@ type server struct {
 	lock  *os.File // the socket's directory
 	start func(id uint32, argv []string, dir string, cols, rows int) (program, error)
 
+	colors []uint32 // the settings', as wire.Colors has a client's
+	may    uint8    // what the settings let a program do with the system's selections
+
 	gate      gate        // which a hand-over shuts
 	replacing atomic.Bool // one is under way
 
@@ -200,8 +205,18 @@ type server struct {
 }
 
 func newServer(cfg config.Config, ln *net.UnixListener, lock *os.File) *server {
-	return &server{cfg: cfg, uid: os.Getuid(), grace: endGrace, ln: ln, lock: lock, start: startProgram, ends: ends(), collect: debug.FreeOSMemory,
-		sessions: make(map[uint32]*session), past: make(map[uint32]*session), conns: make(map[*conn]bool)}
+	s := &server{cfg: cfg, uid: os.Getuid(), grace: endGrace, ln: ln, lock: lock, start: startProgram, ends: ends(), collect: debug.FreeOSMemory,
+		sessions: make(map[uint32]*session), past: make(map[uint32]*session), conns: make(map[*conn]bool), colors: make([]uint32, core.PaletteLen)}
+	own := func(i int, c color.RGB) { s.colors[i] = 1<<24 | uint32(c.R)<<16 | uint32(c.G)<<8 | uint32(c.B) }
+	for i, c := range cfg.Colors.Palette {
+		own(i, c)
+	}
+	own(256, cfg.Colors.Foreground)
+	own(257, cfg.Colors.Background)
+	if cfg.ProgramCopy {
+		s.may |= core.MayCopy
+	}
+	return s
 }
 
 // serve accepts clients until no session and no client is left
@@ -302,6 +317,8 @@ type conn struct {
 	did, said             uint32
 	group                 uint32
 	moved                 atomic.Bool
+
+	colors atomic.Pointer[wire.Colors] // those it draws in, nil where it told none
 
 	asked     atomic.Pointer[wire.Search] // the search asked for last, nil once answered or ended
 	searching bool                        // a goroutine looks for it; under mu
@@ -558,6 +575,8 @@ func (c *conn) handle(kind wire.Type, payload []byte) bool {
 		c.watches, c.whole, c.told = true, true, 0
 		c.owed(c.did)
 		c.s.mu.Unlock()
+	case *wire.Colors:
+		c.drawsIn(m)
 	case *wire.Change:
 		c.alter(m.N, func(t *tree) (ends []uint32, used []*tab, err error) {
 			was := t.of(m)
@@ -664,6 +683,27 @@ func (c *conn) attach(a *wire.Attach) {
 	c.wake()
 }
 
+// drawsIn takes the colors the client draws in, which the sessions it typed in last are told
+func (c *conn) drawsIn(m *wire.Colors) {
+	c.colors.Store(m)
+	c.mu.Lock()
+	views := slices.Collect(maps.Values(c.views))
+	c.mu.Unlock()
+	for _, v := range views {
+		c.mu.Lock()
+		ss := v.ss
+		c.mu.Unlock()
+		if ss == nil {
+			continue
+		}
+		ss.mu.Lock()
+		if ss.typist.Load() == v {
+			ss.own(c)
+		}
+		ss.mu.Unlock()
+	}
+}
+
 // hear has the client told of the tree no more until an answer went, or again
 func (c *conn) hear(first bool) {
 	c.s.mu.Lock()
@@ -742,6 +782,7 @@ func (c *conn) fit(ids []uint32) {
 		if ss, v := c.view(id); ss != nil {
 			ss.mu.Lock()
 			ss.typist.Store(v)
+			ss.own(c)
 			ss.fit(v)
 			ss.mu.Unlock()
 		}

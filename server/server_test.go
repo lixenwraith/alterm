@@ -30,6 +30,7 @@ import (
 	"github.com/lixenwraith/alterm/core"
 	"github.com/lixenwraith/alterm/pty"
 	"github.com/lixenwraith/alterm/wire"
+	"github.com/lixenwraith/color"
 	"github.com/lixenwraith/terminal"
 	"golang.org/x/sys/unix"
 )
@@ -387,6 +388,16 @@ func (c *client) text(id uint32) string {
 
 func key(id uint32, k terminal.Key, r rune) *wire.Input {
 	return &wire.Input{Session: id, Event: terminal.Event{Type: terminal.EventKey, Key: k, Rune: r}}
+}
+
+// within fails t of what unless holds comes to within five seconds
+func within(t *testing.T, what string, holds func() bool) {
+	t.Helper()
+	for end := time.Now().Add(5 * time.Second); !holds(); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal(what)
+		}
+	}
 }
 
 // Every client of a session ends with its screen: two attached to one, sent its
@@ -805,14 +816,6 @@ func TestNoClientKeepsAnEndedSessionPastItsGrace(t *testing.T) {
 		}
 		return runtime.NumGoroutine(), descriptors
 	}
-	within := func(t *testing.T, what string, holds func() bool) {
-		t.Helper()
-		for end := time.Now().Add(5 * time.Second); !holds(); time.Sleep(5 * time.Millisecond) {
-			if time.Now().After(end) {
-				t.Fatal(what)
-			}
-		}
-	}
 	told := func(a *client) {
 		a.t.Helper()
 		if m := a.until("its end", func(m wire.Message) bool { _, ok := m.(*wire.Exited); return ok }).(*wire.Exited); m.Status != 3 {
@@ -1208,6 +1211,61 @@ func TestAProgramKnowsItsSession(t *testing.T) {
 		id := a.attach(0, 40, 5, "sh", "-c", `echo "in $ALTERM_SESSION, $(env | grep -c ^ALTERM_SESSION=)"; read x`)
 		a.shows(id, fmt.Sprintf("in %d, 1", id))
 	}
+}
+
+// answered is what the program is sent past n bytes once a write of in is read, and what a client
+// that asks behind it was sent before; as many bytes of it as want at least
+func (f *fake) answered(t *testing.T, in, want string) {
+	t.Helper()
+	f.mu.Lock()
+	n := len(f.in)
+	f.mu.Unlock()
+	f.write(in)
+	if got := f.sent(t, n+len(want))[n:]; got != want {
+		t.Errorf("%q is answered %q, want %q", in, got, want)
+	}
+}
+
+// A program that asks for a color it did not set is told the one that the client which typed last
+// draws in: the settings' as long as no client said, and the terminal's own where one says that it
+// knows none. A client that leaves is the last yet, till another types.
+func TestAColorAskedForIsTheClientsThatTypedLast(t *testing.T) {
+	cfg := config.Default()
+	cfg.Colors.Background, cfg.Colors.Palette[1] = color.RGB{R: 0xfd, G: 0xf6, B: 0xe3}, color.RGB{R: 1}
+	start, programs := fakes(2)
+	path := serve(t, cfg, start)
+	a, b := dial(t, path, true), dial(t, path, true)
+	id := a.attach(0, 20, 5)
+	f := <-programs
+	const asks = "\x1b]11;?\a\x1b]4;1;?\a"
+	says := func(ground, red string) string { return "\x1b]11;rgb:" + ground + "\a\x1b]4;1;rgb:" + red + "\a" }
+	const xterms = "cdcd/0000/0000"
+	f.answered(t, asks, says("fdfd/f6f6/e3e3", "0101/0000/0000"))
+	tells := func(c *client, colors []uint32) {
+		c.send(&wire.Colors{Colors: colors})
+		c.list() // it is taken by then
+	}
+	tells(a, []uint32{257: 1<<24 | 0x102030})
+	f.answered(t, asks, says("1010/2020/3030", xterms))
+	tells(b, []uint32{1: 1<<24 | 0x040506, 257: 1<<24 | 0x070809})
+	b.attach(id, 20, 5)
+	f.answered(t, asks, says("1010/2020/3030", xterms))
+	types := func(c *client) {
+		c.send(&wire.Input{Session: id, Event: terminal.Event{Type: terminal.EventPaste, Text: "x"}})
+		c.list()
+		within(t, "nothing is typed", func() bool { f.mu.Lock(); defer f.mu.Unlock(); return f.in[len(f.in)-1] == 'x' })
+	}
+	types(b)
+	f.answered(t, asks, says("0707/0808/0909", "0404/0505/0606"))
+	b.nc.Close()
+	within(t, "the client is there yet", func() bool { return a.list()[0].Clients == 1 })
+	f.answered(t, asks, says("0707/0808/0909", "0404/0505/0606"))
+	types(a)
+	f.answered(t, asks, says("1010/2020/3030", xterms))
+	tells(a, nil)
+	_, ground := terminal.CellColors(core.Cell{Attrs: terminal.AttrFgDefault | terminal.AttrBgDefault})
+	f.answered(t, asks, says(fmt.Sprintf("%02[1]x%02[1]x/%02[2]x%02[2]x/%02[3]x%02[3]x", ground.R, ground.G, ground.B), xterms))
+	f.answered(t, "\x1b]11;#010203\a\x1b]11;?\a", "\x1b]11;rgb:0101/0202/0303\a")
 }
 
 // A selection that is set in a pane no client is attached to reaches one that reads the tree,
