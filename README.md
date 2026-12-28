@@ -1282,7 +1282,7 @@ failed = { mark = "x", style = "#ff8787" }
   number by itself, and git does with 129.
 - `{took}` reads `340ms`, `3.4s`, `37s`, `1m02s`, `2h05m` and `3d04h`, cut and not rounded. While a command runs it
   counts in whole seconds, and from an hour on in minutes, and alterm wakes for that and no more.
-- One that runs shows a tenth of a second behind its start at the soonest, so most commands never do.
+- One that runs shows so in the frame that has its start, and no wake-up is spent on that.
 - `ended` is for a tab in which a command ended while no client showed it, before this one started among them, and
   `failed` over that where one failed: a style over the tab's, under `bell`'s, and a mark behind the `#`, any text,
   of which there is none until it is set. Both go as any client shows the tab.

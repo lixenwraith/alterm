@@ -171,6 +171,7 @@ type session struct {
 	mode *mode      // the mode that selects by keys, nil where it is off
 
 	fails *fails // the commands that failed among its lines, nil where the settings show none
+	began int64  // when its last command did, as an update that said so came, in nanoseconds since 1970
 
 	// Its links: whether any cell sent held an extra, and each link's URI once asked for, ""
 	// until it is here

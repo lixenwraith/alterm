@@ -193,7 +193,7 @@ right = [{ text = "a" }, { text = " run {took}", when = "runs" }, { text = " FAI
 }
 
 // A command that ends in a pane shown is asked for at once, where the strip tells of it, and told of
-// ahead of the tree; one that begins is not, nor is anything where no piece tells of one.
+// ahead of the tree; nothing is asked where no piece tells of one.
 func TestACommandsEndIsLookedUp(t *testing.T) {
 	for text, want := range map[string]int{"[strip]\nright = [{ text = \"{status}{ took}\" }]\n": 1, "[strip]\nright = [{ time = \"%S\" }]\n": 0, "[strip]\nleft = [{ began = \"%H\" }]\n": 1} {
 		c, d := windowed(set(t, text), core.ModeCursorVisible)
@@ -226,6 +226,112 @@ func TestACommandsEndIsLookedUp(t *testing.T) {
 		}
 		c.strip.rest()
 	}
+}
+
+// A command that began shows as running in the frame of the update that says so, counted from then, with
+// nothing asked of the server for it; from when the server says it began once the tree tells, be that
+// ahead of the update or behind it; and what was told from before it changes nothing
+func TestACommandThatBeganRunsAtOnce(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const ms = time.Millisecond
+		c, d := windowed(set(t, "[strip]\nright = [{ text = \"RUN {took}\", when = \"runs\" }, { text = \"DONE {took}\", when = \"passed\" }]\n"), core.ModeCursorVisible)
+		n, seq := numbered{cols: 80, rows: 24, lines: 100, held: 100}, uint32(0)
+		draws := func() {
+			for more := true; more; {
+				select {
+				case <-c.strip.due.C:
+					c.tick()
+				default:
+					more = false
+				}
+			}
+			c.tend()
+			c.draw()
+		}
+		updates := func(mark uint8, commands uint32) {
+			seq++
+			u := n.update(seq, 0)
+			u.State.Mark, u.State.Commands = mark, commands
+			c.handle(arrives(u))
+		}
+		tells := func(of wire.Command) {
+			tree := ofTabs(0, 0, 1)
+			tree.Panes[0].Command = of
+			c.handle(arrives(tree))
+		}
+		looks := 0
+		shown := func(what, want string) {
+			t.Helper()
+			draws()
+			for _, m := range said(c) {
+				if m.Type() == wire.TypeLook {
+					looks++
+				}
+			}
+			if shows, _ := stripOf(d.fake); !strings.HasSuffix(strings.TrimRight(shows, " "), want) {
+				t.Errorf("%s: the strip shows %q, want %q", what, shows, want)
+			}
+		}
+		now := func() int64 { return time.Now().UnixNano() }
+		first := wire.Command{Mark: core.MarkLine, Began: now(), Took: int64(700 * ms)}
+		time.Sleep(time.Minute)
+		tells(first)
+		updates(core.MarkLine, 1)
+		shown("at a prompt", "DONE 700ms")
+		began := now()
+		looks = 0
+		time.Sleep(3 * ms)
+		updates(core.MarkOutput, 2)
+		shown("as one began", "RUN 0s")
+		tells(first)
+		c.handle(arrives(&wire.Facts{Pane: wire.Pane{ID: 1, Command: first}}))
+		shown("told of the one before", "RUN 0s")
+		time.Sleep(time.Second - ms)
+		shown("counted from the update", "RUN 0s")
+		tells(wire.Command{Mark: core.MarkOutput, Status: -1, Began: began})
+		shown("and from when the server says", "RUN 1s")
+		time.Sleep(4 * time.Second)
+		updates(core.MarkOutput, 3) // the end of that and the next one's beginning in one
+		shown("as another began", "RUN 0s")
+		time.Sleep(ms)
+		began = now()
+		time.Sleep(2 * time.Second)
+		tells(wire.Command{Mark: core.MarkOutput, Status: -1, Began: began}) // whose update a slow terminal holds
+		shown("told ahead of its update", "RUN 2s")
+		updates(core.MarkOutput, 4)
+		shown("the update behind", "RUN 2s")
+		if looks > 0 {
+			t.Errorf("as commands begin the facts are asked for %d times", looks)
+		}
+		updates(core.MarkLine, 4)
+		shown("as it ended", "RUN 2s")
+		c.handle(arrives(&wire.Facts{Pane: wire.Pane{ID: 1, Command: wire.Command{Mark: core.MarkLine, Began: began, Took: int64(2 * time.Second)}}}))
+		if shown("and its facts came", "DONE 2.0s"); looks != 1 {
+			t.Errorf("as one ended the facts are asked for %d times", looks)
+		}
+		c.strip.rest()
+	})
+	synctest.Test(t, func(t *testing.T) { // joined while one runs, which the tree told of or did not yet
+		for told, want := range map[bool]string{true: "RUN 1m00s", false: "RUN 0s"} {
+			tree, of := ofTabs(0, 0, 1), wire.Command{Mark: core.MarkOutput, Status: -1, Began: time.Now().UnixNano()}
+			time.Sleep(time.Minute)
+			if tree.Panes[0].Command = of; !told {
+				tree.Panes[0].Command = wire.Command{Mark: core.MarkLine, Status: -1}
+			}
+			term := newFake(60, 4)
+			c := newClient(term, io.Discard, set(t, "[strip]\nright = [{ text = \"RUN {took}\", when = \"runs\" }]\n"))
+			shows(c, tree)
+			u := update(1, 0, 60, 3, make([]core.Cell, 180), 0)
+			u.State.Mark, u.State.Commands = core.MarkOutput, 7
+			c.handle(arrives(u))
+			c.tend()
+			c.draw()
+			if shows, _ := stripOf(term); !strings.HasSuffix(strings.TrimRight(shows, " "), want) {
+				t.Errorf("joined while one runs, told of %v, the strip shows %q, want %q", told, shows, want)
+			}
+			c.strip.rest()
+		}
+	})
 }
 
 // A tab tells that a command ended in it while no client showed it, as its pane's facts say, by the

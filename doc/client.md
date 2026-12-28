@@ -116,8 +116,12 @@ lays out its frames and `config` reads its settings.
 - Its status, its time and when it began are those of the pane with the focus as the tree tells them, which is once
   a second at most. As an update says that a command ended in a pane shown the client asks for its facts (`Look`),
   where a piece tells of any: they come 0.3 ms behind the update, for 0.7 s, the tree's at the median.
-- As one begins nothing is asked, since a program that writes without end would hold that answer, and with it the
-  client's keys, for a tenth of a second. The tree tells of it by then, and of none that ended sooner.
+- That one began an update says too (`State.Commands` and `Mark`), so the frame that shows it has it run, from when
+  the update came (`client.looksUp`): the tree says by some 0.1 to 1 s later when that was by the server, a
+  millisecond before. Nothing is asked, as a program that writes without end would hold that answer, and with it
+  the client's keys, for a tenth of a second; and nothing is waited for, so a client at rest wakes for none of it.
+- What was told ahead of the update, by a tree or by facts on their way, is of the command before
+  (`client.isPast`), and changes nothing.
 - One that runs is counted by the timer of the strip's clocks, from when it began by the machine's clock. While the
   strip has no row of its own nothing is, and its time shows nowhere.
 - A tab tells of a command that ended, and of one that failed, as the server says of its panes (`wire.Pane`'s

@@ -299,23 +299,41 @@ func runsFor(d time.Duration) (text string, next time.Duration) {
 	return text, (d/unit + 1) * unit
 }
 
-// looksUp asks for the facts of s, a pane shown, where an update says that a command ended which the
-// tree has not told of: that tells once a second at most
+// looksUp takes of an update of s, a pane shown, what the tree has not told of its shell's last command,
+// as that tells once a second at most: one that began runs from now on, until the tree says since when;
+// and of one that ended it asks for the facts
 func (c *client) looksUp(s *session, u *wire.Update) {
-	ended := endsOf(&u.State) != endsOf(&s.screen.State)
-	if !s.applied {
-		p := c.paneOf(s.id)
-		ended = p != nil && p.Mark == core.MarkOutput
+	p, st, was := c.paneOf(s.id), &u.State, &s.screen.State
+	if p == nil || !s.shown {
+		return
 	}
-	if s.shown && ended && u.State.Mark != core.MarkOutput {
-		c.put(&wire.Look{Session: s.id})
+	switch runs := p.Mark == core.MarkOutput; {
+	case st.Mark != core.MarkOutput:
+		if s.applied && endsOf(st) != endsOf(was) || !s.applied && runs {
+			c.put(&wire.Look{Session: s.id})
+		}
+	case !s.applied || st.Commands != was.Commands:
+		told := runs && (!s.applied || p.Began > s.began) // of this one, by a tree that came ahead of the update
+		if s.began = time.Now().UnixNano(); !told {
+			p.Command = wire.Command{Mark: core.MarkOutput, Status: -1, Began: s.began}
+		}
+		if s == c.focus {
+			c.retold()
+		}
 	}
+}
+
+// isPast reports whether what the server told of pane id's last command is from before the one that its
+// updates say runs
+func (c *client) isPast(id uint32, of *wire.Command) bool {
+	s := c.find(id)
+	return s != nil && c.paneOf(id) != nil && s.shown && s.applied && s.screen.State.Mark == core.MarkOutput && of.Mark != core.MarkOutput && of.Began+of.Took <= s.began
 }
 
 // facts takes what a pane's shell said of its last command, ahead of the tree
 func (c *client) facts(m wire.Message) error {
 	f := m.(*wire.Facts)
-	if p := c.paneOf(f.ID); p != nil {
+	if p := c.paneOf(f.ID); p != nil && !c.isPast(f.ID, &f.Command) {
 		p.Command = f.Command
 		c.retold()
 	}

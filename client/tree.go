@@ -114,7 +114,10 @@ func sound(t *wire.Tree) bool {
 // keep takes what the tree is by now, and lets go of what is known of panes that are gone
 func (c *client) keep(t *wire.Tree) error {
 	for i := range t.Panes { // one whose program ended with a selection set is told of here alone
-		c.counted(t.Panes[i].ID, t.Panes[i].Copies)
+		of := &t.Panes[i]
+		if c.counted(of.ID, of.Copies); c.strip.told && c.isPast(of.ID, &of.Command) {
+			of.Command = c.paneOf(of.ID).Command
+		}
 	}
 	if t.Apply(&c.tree); !sound(&c.tree) {
 		return fmt.Errorf("the server sent what no alterm server sends: %w", wire.ErrPayload)
