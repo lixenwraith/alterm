@@ -44,20 +44,9 @@ the program that it runs in the background both.
 - Priority: P2
 - Affected files: `client/`
 
-A `Found` tells of a mark when its command began and how long it took (`Began`, `Took`), and the client reads
-neither: `failed_prev` says `exit 2` alone, and the strip's pieces tell of the last command whatever is shown.
-Closes with both said beside the status, and the pieces, scrolled back or in the mode, telling of the command there.
-
-## What failed is looked for one end after another
-
-- Priority: P2
-- Affected files: `client/marks.go`
-
-`failed_prev` asks for each end of a command in turn, 45 us each, and rests after a tenth of a second, some 2,000
-of the 40,000 a full history may hold. The grounds of `prompt_failed` ask 36 questions for a page of 21 commands
-and come 4 ms behind it. A `Mark` of kind `core.MarkFailed` finds the end of a command that failed alone, 40,000 back
-in 0.3 ms. Closes with that in the place of `client.failedAbove`, `judges` and `commandOf`, `lookMost` gone, and
-`client.walkOn` over those ends alone.
+A `Found` tells of a mark when its command began and how long it took (`Began`, `Took`), and `failed_prev` alone
+says so: the strip's pieces tell of the last command whatever is shown. Closes with the pieces, scrolled back or
+in the mode, telling of the command there.
 
 ## A tab tells of a command that ended by its own client's clock
 

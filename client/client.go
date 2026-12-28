@@ -1192,11 +1192,7 @@ func scrolls(cmd config.Command) bool { return cmd < config.Commands && commands
 // command does what cmd asks of the pane with the focus: in the mode what it does there. A text
 // typed for what is no search's is left for anything but its own keys.
 func (c *client) command(s *session, cmd config.Command) {
-	if l := c.look; l != nil && cmd == config.CommandFailedPrev && l.far && !l.rests && l.of == s {
-		return // it looks already
-	} else if l != nil && (cmd != config.CommandFailedPrev || !l.rests) {
-		c.look = nil
-	}
+	c.look = nil
 	c.unlift(s)
 	if cmd >= config.Commands {
 		if c.untypedName(); s != nil {

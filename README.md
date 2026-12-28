@@ -545,9 +545,8 @@ first two; elsewhere each has the keys that the settings give it, and none else:
   takes the view back to the live screen. In the mode they take the cursor to the prompt, and what is
   selected grows to it.
 - `failed_prev` goes to the prompt of the last command that failed, and pressed again to the one before it: in the
-  mode, which it enters as a search does. The strip says `exit 2`. It looks back for a tenth of a second and then
-  says over how many lines, and pressed again looks on from there; a key typed meanwhile ends it. Such a prompt
-  can have [a ground of its own](#the-panes) too.
+  mode, which it enters as a search does. The strip says how that ended, how long it took and when it began,
+  `exit 2 after 3.4s at 14:05:10`. Such a prompt can have [a ground of its own](#the-panes) too.
 - `output_select` selects in the mode what the last command printed, and `command_select` its command line;
   `output_copy` and `command_copy` hand them to the clipboard at once, and nothing moves. Of a command that runs
   yet it is what it has printed by then.

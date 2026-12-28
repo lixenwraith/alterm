@@ -30,9 +30,16 @@ func (d *driven) mark(m *wire.Mark) {
 	}
 	if at, ok := d.core.Mark(m.Kind, int(y), x, m.Back); ok && anew == 0 && !(alone && at.Y < 0) {
 		f.Found, f.First, f.Status = true, wire.Spot{Row: int(at.Y), X: int(at.X)}, int(at.Status)
-		f.Last = f.First
+		if f.Last = f.First; at.Command != 0 {
+			f.Began, f.Took = timeOf(at.Command)
+		}
 	}
 	d.send(f)
+}
+
+// timeOf is when the server says that a session's nth command began, and how long it took
+func timeOf(n uint32) (began, took int64) {
+	return int64(n) * int64(time.Hour), int64(n) * int64(1100*time.Millisecond)
 }
 
 // markKeys bind the commands of a shell's marks, alone
@@ -116,8 +123,9 @@ func spotOf(s *view.Screen, text string) (view.Spot, bool) {
 // Each command goes where a model that reads the prompts as text has it go, and takes what the shell
 // was given and printed, whatever comes meanwhile and in whichever order, a new width too: the view
 // begins with the prompt before its first line or the one after, or in the mode the cursor is on it;
-// that of the last command that failed, and not of an empty line; and the last command's text, or the
-// one's scrolled back to. Where there is none nothing moves, and the strip says so.
+// that of the last command that failed, and not of an empty line, whose status and time the strip says;
+// and the last command's text, or the one's scrolled back to. Where there is none nothing moves, and the
+// strip says so.
 func TestAShellsMarksAreGoneTo(t *testing.T) {
 	did := map[string]int{}
 	for seed := range uint64(400) {
@@ -210,7 +218,7 @@ func TestAShellsMarksAreGoneTo(t *testing.T) {
 				did[name]++
 				switch {
 				case sized && (moded || key == 2): // the mode's cursor then keeps its row and not its text, and the view ends elsewhere
-				case key > 2 && sized && !moded && back > 0 && s.screen.Back == 0: // the new width took it live, where the last is meant
+				case key > 2 && sized && !moded && back > 0 && s.screen.Back <= 0: // the new width took it live, or in the mode a row down its screen, where the last is meant
 				case want < 0:
 					did["none"]++
 					if says := noOther; key == 2 && moded {
@@ -232,7 +240,15 @@ func TestAShellsMarksAreGoneTo(t *testing.T) {
 					if s.mode == nil || c.cursor(s) != prompt(want) {
 						fails("the cursor is not on the prompt at %v", prompt(want))
 					}
-					if says := fmt.Sprintf("exit %d", all[max(min(want, len(all)-1), 0)].status); key == 2 && c.message != says {
+					n := uint32(0)
+					for i := range min(want+1, len(all)) {
+						if ran(i) {
+							n++
+						}
+					}
+					began, took := timeOf(n)
+					says := fmt.Sprintf("exit %d after %s at %s", all[max(min(want, len(all)-1), 0)].status, tookFor(time.Duration(took)), time.Unix(0, began).Format("Jan 2 15:04:05"))
+					if key == 2 && c.message != says {
 						fails("the strip says otherwise than %q", says)
 					}
 				default:
@@ -278,7 +294,8 @@ func TestAShellsMarksAreGoneTo(t *testing.T) {
 // or the cursor then stands by the last. On the alternate screen, whose marks alone are found, and
 // where no prompt is, nothing moves; and of a session with no marks nothing is asked.
 func TestEachCommandAsksForItsMarks(t *testing.T) {
-	const prompt, line, output, end = core.MarkPrompt, core.MarkLine, core.MarkOutput, core.MarkEnd
+	const prompt, line, output, end, failed = core.MarkPrompt, core.MarkLine, core.MarkOutput, core.MarkEnd, core.MarkFailed
+	began := time.Date(2020, 1, 2, 3, 4, 5, 0, time.Local).UnixNano()
 	type step struct {
 		kind   uint8
 		back   bool
@@ -286,6 +303,7 @@ func TestEachCommandAsksForItsMarks(t *testing.T) {
 		found  bool
 		at     wire.Spot
 		status int
+		n      int64 // the command that it began or ended, where that is known
 	}
 	at := func(y, x int) wire.Spot { return wire.Spot{Row: y, X: x} }
 	for _, c := range []struct {
@@ -298,32 +316,37 @@ func TestEachCommandAsksForItsMarks(t *testing.T) {
 		says       string
 		copied     string
 	}{
-		{"the prompt before", "alt_a", 0, 0, []step{{prompt, true, at(0, 0), true, at(-7, 0), -1}}, 7, "", "", ""},
-		{"and before that", "alt_a", 7, 0, []step{{prompt, true, at(-7, 0), true, at(-60, 9), -1}}, 60, "", "", ""},
-		{"with none", "alt_a", 7, 0, []step{{prompt, true, at(-7, 0), false, at(0, 0), -1}}, 7, "", "no prompt above", ""},
-		{"the one after", "alt_b", 7, 0, []step{{prompt, false, at(-7, 80), true, at(-3, 0), -1}}, 3, "", "", ""},
-		{"on the live screen", "alt_b", 3, 0, []step{{prompt, false, at(-3, 80), true, at(20, 0), -1}}, 0, "", "", ""},
-		{"which shows it", "alt_b", 0, 0, []step{{prompt, false, at(0, 80), true, at(20, 0), -1}}, 0, "", "no prompt below", ""},
-		{"let go of since", "alt_a", 7, 0, []step{{prompt, true, at(-7, 0), true, at(-101, 0), -1}}, 7, "", "no prompt above", ""},
-		{"on the alternate screen", "ctrl_b a", 0, core.ModeAltScreen, []step{{prompt, true, at(0, 0), false, at(0, 0), -1}}, 0, "", "no prompt above", ""},
-		{"by the mode's own key", "ctrl_b [ k k [", 0, 0, []step{{prompt, true, at(21, 0), true, at(12, 0), -1}}, 0, "12 0", "", ""},
-		{"out of its view", "ctrl_b [ H ]", 60, 0, []step{{prompt, false, at(-60, 0), true, at(-30, 2), -1}}, 30, "-30 2", "", ""},
-		{"what failed", "alt_c", 0, 0, []step{{end, false, at(23, 80), false, at(0, 0), -1}, {end, true, at(23, 81), true, at(20, 0), 0}, {end, true, at(20, 0), true, at(15, 0), 3},
-			{output, true, at(15, 1), true, at(5, 0), -1}, {prompt, false, at(5, -1), true, at(15, 0), -1}, {prompt, true, at(5, 0), true, at(4, 0), -1}}, 0, "4 0", "exit 3", ""},
-		{"and an empty line's end behind one that did not", "alt_c", 0, 0, []step{{end, false, at(23, 80), false, at(0, 0), -1}, {end, true, at(23, 81), true, at(15, 0), 130},
-			{output, true, at(15, 1), true, at(5, 0), -1}, {prompt, false, at(5, -1), true, at(9, 0), -1}, {end, true, at(15, 0), false, at(0, 0), -1}}, 0, "", "no command failed", ""},
-		{"the one the view ends in", "alt_c", 30, 0, []step{{end, false, at(-7, 80), true, at(9, 0), 1}, {output, true, at(9, 1), true, at(-49, 0), -1}, {prompt, false, at(-49, -1), true, at(9, 0), -1},
-			{prompt, true, at(-49, 0), true, at(-50, 0), -1}}, 50, "-50 0", "exit 1", ""},
-		{"the last output", "alt_e", 0, 0, []step{{output, true, at(23, 81), true, at(10, 0), -1}, {end, false, at(10, -1), true, at(12, 0), 0}, {prompt, false, at(10, -1), true, at(12, 0), -1}}, 0, "", "output copied: 2 lines", "line 110\nline 111"},
-		{"of a shell that marks no end", "alt_e", 0, 0, []step{{output, true, at(23, 81), true, at(10, 0), -1}, {end, false, at(10, -1), false, at(0, 0), -1}, {prompt, false, at(10, -1), true, at(11, 0), -1}}, 0, "", "output copied: 1 line", "line 110"},
-		{"of one that runs", "alt_e", 0, 0, []step{{output, true, at(23, 81), true, at(22, 0), -1}, {end, false, at(22, -1), false, at(0, 0), -1}, {prompt, false, at(22, -1), false, at(0, 0), -1}}, 0, "", "output copied: 2 lines", "line 122\nline 123"},
-		{"that printed nothing", "alt_d", 0, 0, []step{{output, true, at(23, 81), true, at(10, 0), -1}, {end, false, at(10, -1), true, at(10, 0), 0}, {prompt, false, at(10, -1), true, at(10, 0), -1}}, 0, "", "it printed nothing", ""},
-		{"of the one scrolled back to", "alt_e", 20, 0, []step{{output, true, at(-20, 81), true, at(-40, 0), -1}, {prompt, true, at(-20, 81), true, at(-20, 0), -1}, {output, false, at(-20, 0), true, at(-19, 0), -1},
-			{prompt, false, at(-20, 0), true, at(-18, 0), -1}, {end, false, at(-19, -1), true, at(-18, 0), 0}, {prompt, false, at(-19, -1), true, at(-18, 0), -1}}, 20, "", "output copied: 1 line", "line 81"},
-		{"of the one before an empty prompt", "alt_e", 20, 0, []step{{output, true, at(-20, 81), true, at(-40, 0), -1}, {prompt, true, at(-20, 81), true, at(-20, 0), -1}, {output, false, at(-20, 0), true, at(-9, 0), -1},
-			{prompt, false, at(-20, 0), true, at(-19, 0), -1}, {end, false, at(-40, -1), true, at(-39, 0), 0}, {prompt, false, at(-40, -1), true, at(-39, 0), -1}}, 20, "", "output copied: 1 line", "line 60"},
-		{"its command line", "alt_g", 0, 0, []step{{output, true, at(23, 81), true, at(10, 0), -1}, {line, true, at(10, 0), true, at(9, 5), -1}}, 0, "", "command copied: 109", "109"},
-		{"that is not marked", "alt_f", 0, 0, []step{{output, true, at(23, 81), true, at(10, 0), -1}, {line, true, at(10, 0), false, at(0, 0), -1}}, 0, "", "its command line is not marked", ""},
+		{"the prompt before", "alt_a", 0, 0, []step{{prompt, true, at(0, 0), true, at(-7, 0), -1, 0}}, 7, "", "", ""},
+		{"and before that", "alt_a", 7, 0, []step{{prompt, true, at(-7, 0), true, at(-60, 9), -1, 0}}, 60, "", "", ""},
+		{"with none", "alt_a", 7, 0, []step{{prompt, true, at(-7, 0), false, at(0, 0), -1, 0}}, 7, "", "no prompt above", ""},
+		{"the one after", "alt_b", 7, 0, []step{{prompt, false, at(-7, 80), true, at(-3, 0), -1, 0}}, 3, "", "", ""},
+		{"on the live screen", "alt_b", 3, 0, []step{{prompt, false, at(-3, 80), true, at(20, 0), -1, 0}}, 0, "", "", ""},
+		{"which shows it", "alt_b", 0, 0, []step{{prompt, false, at(0, 80), true, at(20, 0), -1, 0}}, 0, "", "no prompt below", ""},
+		{"let go of since", "alt_a", 7, 0, []step{{prompt, true, at(-7, 0), true, at(-101, 0), -1, 0}}, 7, "", "no prompt above", ""},
+		{"on the alternate screen", "ctrl_b a", 0, core.ModeAltScreen, []step{{prompt, true, at(0, 0), false, at(0, 0), -1, 0}}, 0, "", "no prompt above", ""},
+		{"by the mode's own key", "ctrl_b [ k k [", 0, 0, []step{{prompt, true, at(21, 0), true, at(12, 0), -1, 0}}, 0, "12 0", "", ""},
+		{"out of its view", "ctrl_b [ H ]", 60, 0, []step{{prompt, false, at(-60, 0), true, at(-30, 2), -1, 0}}, 30, "-30 2", "", ""},
+		{"what failed", "alt_c", 0, 0, []step{{failed, false, at(23, 80), false, at(0, 0), -1, 0}, {failed, true, at(23, 81), true, at(15, 0), 3, 2},
+			{output, true, at(15, 1), true, at(5, 0), -1, 2}, {prompt, true, at(5, 0), true, at(4, 0), -1, 0}}, 0, "4 0", "exit 3 after 2.4s at Jan 2 03:04:07", ""},
+		{"at a time that is not known", "alt_c", 0, 0, []step{{failed, false, at(23, 80), false, at(0, 0), -1, 0}, {failed, true, at(23, 81), true, at(15, 0), 3, 0},
+			{output, true, at(15, 1), true, at(5, 0), -1, 0}, {prompt, true, at(5, 0), true, at(4, 0), -1, 0}}, 0, "4 0", "exit 3", ""},
+		{"none", "alt_c", 0, 0, []step{{failed, false, at(23, 80), false, at(0, 0), -1, 0}, {failed, true, at(23, 81), false, at(0, 0), -1, 0}}, 0, "", "no command failed", ""},
+		{"the one before a clear that failed", "alt_c", 0, 0, []step{{failed, false, at(23, 80), false, at(0, 0), -1, 0}, {failed, true, at(23, 81), true, at(0, 0), 1, 3},
+			{output, true, at(0, 1), true, at(-9, 0), -1, 1}, {failed, true, at(0, 0), true, at(-5, 0), 2, 1}, {output, true, at(-5, 1), true, at(-9, 0), -1, 1}, {prompt, true, at(-9, 0), true, at(-10, 0), -1, 0}}, 10, "-10 0", "exit 2 after 1.2s at Jan 2 03:04:06", ""},
+		{"the one the view ends in", "alt_c", 30, 0, []step{{failed, false, at(-7, 80), true, at(9, 0), 1, 1}, {output, true, at(9, 1), true, at(-49, 0), -1, 1},
+			{prompt, true, at(-49, 0), true, at(-50, 0), -1, 0}}, 50, "-50 0", "exit 1 after 1.2s at Jan 2 03:04:06", ""},
+		{"and not one that begins below it", "alt_c", 30, 0, []step{{failed, false, at(-7, 80), true, at(9, 0), 1, 9}, {output, true, at(9, 1), true, at(5, 0), -1, 9}, {prompt, true, at(5, 0), true, at(4, 0), -1, 0},
+			{failed, true, at(-7, 81), true, at(-20, 0), 7, 1}, {output, true, at(-20, 1), true, at(-24, 0), -1, 1}, {prompt, true, at(-24, 0), true, at(-25, 0), -1, 0}}, 30, "-25 0", "exit 7 after 1.2s at Jan 2 03:04:06", ""},
+		{"the last output", "alt_e", 0, 0, []step{{output, true, at(23, 81), true, at(10, 0), -1, 0}, {end, false, at(10, -1), true, at(12, 0), 0, 0}, {prompt, false, at(10, -1), true, at(12, 0), -1, 0}}, 0, "", "output copied: 2 lines", "line 110\nline 111"},
+		{"of a shell that marks no end", "alt_e", 0, 0, []step{{output, true, at(23, 81), true, at(10, 0), -1, 0}, {end, false, at(10, -1), false, at(0, 0), -1, 0}, {prompt, false, at(10, -1), true, at(11, 0), -1, 0}}, 0, "", "output copied: 1 line", "line 110"},
+		{"of one that runs", "alt_e", 0, 0, []step{{output, true, at(23, 81), true, at(22, 0), -1, 0}, {end, false, at(22, -1), false, at(0, 0), -1, 0}, {prompt, false, at(22, -1), false, at(0, 0), -1, 0}}, 0, "", "output copied: 2 lines", "line 122\nline 123"},
+		{"that printed nothing", "alt_d", 0, 0, []step{{output, true, at(23, 81), true, at(10, 0), -1, 0}, {end, false, at(10, -1), true, at(10, 0), 0, 0}, {prompt, false, at(10, -1), true, at(10, 0), -1, 0}}, 0, "", "it printed nothing", ""},
+		{"of the one scrolled back to", "alt_e", 20, 0, []step{{output, true, at(-20, 81), true, at(-40, 0), -1, 0}, {prompt, true, at(-20, 81), true, at(-20, 0), -1, 0}, {output, false, at(-20, 0), true, at(-19, 0), -1, 0},
+			{prompt, false, at(-20, 0), true, at(-18, 0), -1, 0}, {end, false, at(-19, -1), true, at(-18, 0), 0, 0}, {prompt, false, at(-19, -1), true, at(-18, 0), -1, 0}}, 20, "", "output copied: 1 line", "line 81"},
+		{"of the one before an empty prompt", "alt_e", 20, 0, []step{{output, true, at(-20, 81), true, at(-40, 0), -1, 0}, {prompt, true, at(-20, 81), true, at(-20, 0), -1, 0}, {output, false, at(-20, 0), true, at(-9, 0), -1, 0},
+			{prompt, false, at(-20, 0), true, at(-19, 0), -1, 0}, {end, false, at(-40, -1), true, at(-39, 0), 0, 0}, {prompt, false, at(-40, -1), true, at(-39, 0), -1, 0}}, 20, "", "output copied: 1 line", "line 60"},
+		{"its command line", "alt_g", 0, 0, []step{{output, true, at(23, 81), true, at(10, 0), -1, 0}, {line, true, at(10, 0), true, at(9, 5), -1, 0}}, 0, "", "command copied: 109", "109"},
+		{"that is not marked", "alt_f", 0, 0, []step{{output, true, at(23, 81), true, at(10, 0), -1, 0}, {line, true, at(10, 0), false, at(0, 0), -1, 0}}, 0, "", "its command line is not marked", ""},
 	} {
 		cfg := set(t, markKeys+"[bindings]\nprompt_prev = \"a\"\n")
 		cl, d := windowed(cfg, c.mode|core.ModeCursorVisible)
@@ -341,7 +364,11 @@ func TestEachCommandAsksForItsMarks(t *testing.T) {
 			}
 			got = append(got, spelled(m))
 			by := c.steps[i]
-			cl.handle(arrives(&wire.Found{Session: 1, N: m.N, Found: by.found, Lines: 100, First: by.at, Last: by.at, Status: by.status}))
+			f := &wire.Found{Session: 1, N: m.N, Found: by.found, Lines: 100, First: by.at, Last: by.at, Status: by.status}
+			if by.n > 0 {
+				f.Began, f.Took = began+by.n*int64(time.Second), by.n*int64(1200*time.Millisecond)
+			}
+			cl.handle(arrives(f))
 			asks = served(cl)
 		}
 		for _, by := range c.steps {
@@ -378,42 +405,14 @@ func TestEachCommandAsksForItsMarks(t *testing.T) {
 	}
 }
 
-// The command that looks for what failed goes on for a tenth of a second and no longer: it says how
-// far that was, and asked again goes on from there. What is typed meanwhile is the program's at once,
-// and ends it; what is typed behind any other command waits until that is done, a moment at most.
+// What is typed behind a command that looks for marks waits until that is done, a moment at most, and a
+// command more takes the place of one that looks yet
 func TestALookHoldsNoKeyForLong(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c, _ := windowed(set(t, markKeys), core.ModeCursorVisible)
 		s := c.focus
 		s.screen.State.Mark, s.screen.State.Commands = core.MarkLine, 9
 		served(c)
-		row, asked := 23, []wire.Spot{}
-		answers := func(asks []wire.Message, d time.Duration) (rest []wire.Message) { // each end is a row above the last, of a command that did not fail
-			for len(asks) > 0 {
-				m, ok := asks[0].(*wire.Mark)
-				if asks = asks[1:]; !ok {
-					t.Fatalf("the server is asked %T", m)
-				}
-				time.Sleep(d)
-				asked = append(asked, m.From)
-				if m.Back {
-					row--
-				}
-				c.handle(arrives(&wire.Found{Session: 1, N: m.N, Found: m.Back, Lines: 100, First: wire.Spot{Row: row}, Last: wire.Spot{Row: row}}))
-				asks = append(asks, served(c)...)
-			}
-			return rest
-		}
-		began := time.Now()
-		answers(pressed(t, c, "alt_c"), 5*time.Millisecond)
-		if took := time.Since(began); took != lookMost || c.message != "none failed in 19 lines: again looks on" || s.mode != nil {
-			t.Errorf("it looks for %v, to row %d, and says %q", took, row, c.message)
-		}
-		n := len(asked)
-		answers(pressed(t, c, "alt_c"), 5*time.Millisecond)
-		if from := asked[n]; from != (wire.Spot{Row: 4}) || c.message != "none failed in 39 lines: again looks on" {
-			t.Errorf("asked again it goes on from %v, and says %q", from, c.message)
-		}
 		typed := func(keys string, want ...wire.Type) []wire.Message {
 			t.Helper()
 			ms := pressed(t, c, keys)
@@ -426,22 +425,33 @@ func TestALookHoldsNoKeyForLong(t *testing.T) {
 			}
 			return ms
 		}
-		first := typed("alt_c x", wire.TypeMark, wire.TypeInput)[0].(*wire.Mark)
-		c.handle(arrives(&wire.Found{Session: 1, N: first.N, Found: true, Lines: 100, Status: 1}))
-		if typed(""); c.look != nil || s.mode != nil {
-			t.Error("a key typed does not end it")
+		for _, key := range []string{"alt_a", "alt_c"} {
+			m := typed(key+" x", wire.TypeMark)[0].(*wire.Mark) // behind which x waits
+			c.handle(arrives(&wire.Found{Session: 1, N: m.N, Found: key == "alt_a", Lines: 100, First: wire.Spot{Row: -5}}))
+			if key == "alt_c" { // none behind the view's end, and none ahead of it
+				m = typed("", wire.TypeMark)[0].(*wire.Mark)
+				c.handle(arrives(&wire.Found{Session: 1, N: m.N, Lines: 100}))
+			}
+			if typed("", wire.TypeInput); s.screen.Back != 0 || c.look != nil {
+				t.Errorf("a key typed behind %s leaves the view %d lines back", key, s.screen.Back)
+			}
+			first := typed(key, wire.TypeMark)[0].(*wire.Mark)
+			time.Sleep(rowsWait)
+			if typed("x", wire.TypeInput); c.look != nil {
+				t.Errorf("a key that waited for %s for as long as one does has it look on", key)
+			}
+			typed(key, wire.TypeMark)
+			time.Sleep(rowsWait)
+			again := typed(key, wire.TypeMark)[0].(*wire.Mark)
+			if again.N == first.N || again.From != first.From || again.Kind != first.Kind {
+				t.Errorf("%s asked for again asks %+v, and did %+v", key, again, first)
+			}
+			c.handle(arrives(&wire.Found{Session: 1, N: first.N, Found: true, Lines: 100, Status: 1}))
+			if typed(""); s.mode != nil || s.screen.Back != 0 {
+				t.Errorf("an answer to %s that another took the place of moves the view", key)
+			}
+			c.look = nil
 		}
-		if again := typed("alt_c alt_c", wire.TypeMark)[0].(*wire.Mark); again.From != (wire.Spot{Row: 23, X: 80}) {
-			t.Errorf("behind another key it goes on from %v, and not from the view's end", again.From)
-		}
-		m := typed("alt_a x", wire.TypeMark)[0].(*wire.Mark) // a command in its place, behind which x waits
-		c.handle(arrives(&wire.Found{Session: 1, N: m.N, Found: true, Lines: 100, First: wire.Spot{Row: -5}}))
-		if typed("", wire.TypeInput); s.screen.Back != 0 {
-			t.Errorf("a key typed behind it leaves the view %d lines back", s.screen.Back)
-		}
-		typed("alt_a", wire.TypeMark)
-		time.Sleep(rowsWait)
-		typed("x", wire.TypeInput)
 	})
 }
 

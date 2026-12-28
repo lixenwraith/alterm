@@ -433,19 +433,19 @@ lays out its frames and `config` reads its settings.
 - What a command of the marks' looks for it asks of the server, one `Mark` behind another, each from where the
   one before was found (`client.look`): 45 us each, and three to seven for a command and what it printed. Nothing
   waits for it but what is typed behind, and that as behind a motion, 50 ms at most.
-- bash and zsh print a status on an empty line too, the last again, and on one left by Ctrl+C, 130. So an end
-  (`D`) tells of a command that failed only where no prompt (`A`) stands between it and the last output (`C`)
-  ahead of it.
-- The one that looks for what failed asks for one end after another, which are 40,000 in a full history. So it
-  rests as a tenth of a second is over (`lookMost`), nothing waits for it, and a key typed ends it.
+- What failed is asked for as such (`core.MarkFailed`): the server passes over the ends of commands that did not,
+  and over the status that bash and zsh print again on an empty line, or 130 on one left by Ctrl+C, 40,000 of
+  them in 0.3 ms. A command is then that of the last output (`C`) ahead of its end (`client.commandOf`), but where
+  the two tell of other times: a clear that failed takes its own output's mark, and the one before that is
+  another's.
 - Where the lines are numbered anew under a look, or a mark is on a line of an update still to come, it begins
   again behind that update, from the view as a new width has it.
 - A text is handed to the clipboard by a selection that no frame shows (`unshown`), so it is taken as any is: its
   lines as they come, 4,096 an answer, and none kept. The one there was is back behind it, or as another command
   comes first, some 50 ms on: nothing is copied then, and the strip says so.
 - With `prompt_failed` set the commands that failed on the lines a pane shows are asked for behind the frame that
-  shows them (`client.asksFailed`): each end there in turn and the first behind, whose prompt may be among them, and
-  three marks more for each that failed. What is known stays so for lines above, whatever comes: a page beside asks
+  shows them (`client.asksFailed`): each failed end there in turn and the first behind, whose prompt may be among
+  them, and two marks more for each. What is known stays so for lines above, whatever comes: a page beside asks
   for its own lines alone, and the screen's are asked for again as a command ends there. A prompt written on, lines
   numbered anew and the other screen are known no more.
 
