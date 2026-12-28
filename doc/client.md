@@ -63,8 +63,19 @@ lays out its frames and `config` reads its settings.
   extras, and its cells are those of a frame of its own. A wide rune cut by its edge, as by a program
   not told its new size yet, is a blank.
 - A line between two panes is drawn as the frame is laid, and its joints as the lines that meet there
-  (`view.View.rule`). It has the focused style where it touches that pane, but between two panes alone
-  half of it does, the upper or the left one for the first.
+  (`view.View.rule`). It has the focused style and kind where it touches that pane, corners among it, but
+  between two panes alone half of it does, the upper or the left one for the first, unless a mark or a half
+  block says whose it is.
+- What goes on from a cell each way is two bits of a number (`view.joints`), by which the rune is found: 109 of
+  the 256 there are. Light and heavy have all their joints, light and double 18 of 50, and heavy and double none.
+- A block is a blank cell in the line's color, which needs no rune of any font and leaves no seam.
+- A mark that leaves its line whole and does not touch the pane is in no font: at 16 pixels a cell is 8 wide, and
+  a tee's stem and `►` reach its edge, `▸` leaves 10 rows of the line empty, and `🭬` 8. So the window draws a wedge
+  (`wedgeFace`), as a face of its font asked for runes of a private plane (`view.DrawnWedge`): the font's own line at
+  that size, and on it a tip that ends a tenth of the cell's width from its edge. A block has it cut out, and a half
+  from behind. A double line at the pane's left leaves no room for one in a cell of 6 pixels, a text of
+  12 or 13. The face is there only where the settings ask for such a mark as the window opens, as with any the
+  window's GPU holds room for 8 MiB of glyphs.
 - Panes are dimmed, and the one with the focus given a ground of its own, as their rows are drawn
   (`view.Pane.dress`): a frame costs that for the rows an update marks and no more. The ground is one of the
   colors a pane is drawn in, the window's own with another background, under the program's. What stands on
@@ -246,6 +257,8 @@ lays out its frames and `config` reads its settings.
 - All that a client takes of its settings and may take anew it takes in one place, `client.use`: as
   it starts, and as they are read again. So one that read a file and then another is as one that
   read the second alone, which a test holds any two files to, in each front end.
+- A wedge is drawn by a face that the window opened with. In one that opened without, a tee with a light stem
+  stands in its place, and `panes.mark` is named as waiting.
 - What waits for a start stays in the client's settings as it started (`config.Config.Keep`), and is
   named each time they are read while the file has it otherwise. `shell` and `history` are the
   server's, and are set against what the client read as it started: a server that was there before

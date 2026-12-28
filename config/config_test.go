@@ -254,6 +254,14 @@ func TestAValueAltermCannotUseIsRefusedByItsKey(t *testing.T) {
 		"prefix = \"\"\n[bindings]\n" + alone + "[panes]\nstep = 0":          "panes.step: 0 is not from 1 to 100",
 		"[panes]\nfocused = { style = \"green\" }":                           "panes.focused.style: \"green\" is no style",
 		"[panes]\nline = \"#000000\"":                                        "panes.line: ",
+		"[panes]\nline = { kind = \"half\" }":                                "panes.line.kind: \"half\" is not light, heavy, double or block",
+		"[panes]\nfocused = { kind = \"thick\" }":                            "panes.focused.kind: \"thick\" is not light, heavy, double, block or half",
+		"[panes]\nfocused = { nested = \"thin\" }":                           "panes.focused.nested: \"thin\" is not light, heavy, double, block or half",
+		"[panes]\nmark = \"star\"":                                           "panes.mark: \"star\" is not none, tee, arrow or wedge",
+		"[panes]\narrows = { up = \"abcdef\" }":                              "panes.arrows.up: it has 6 characters, and an arrow 5 at most",
+		"[panes]\narrows = { down = \"中\" }":                                 "panes.arrows.down: \"中\" holds what takes no column, or two",
+		"[panes]\narrows = { left = \"e\u0301\" }":                           "panes.arrows.left: ",
+		"[panes]\narrows = { right = \"\\u0007\" }":                          "panes.arrows.right: ",
 		"[panes]\nground = \"blue\"":                                         "panes.ground: \"blue\" is no color",
 		"[panes]\nlabel = [\"title\"]":                                       "panes.label: \"title\" is not program or dir",
 		"[panes]\ndim = 1":                                                   "panes.dim: ",
@@ -486,7 +494,7 @@ func TestEachKeyOfAListRunsItsCommand(t *testing.T) {
 func FuzzAnySettingsAreTakenOrRefused(f *testing.F) {
 	for _, text := range []string{"", "prefix = \"\"\n[bindings]\n" + alone, "text_size = 12\nhistory = 0\nzoom_modifier = \"\"\nnested_chords = true\n",
 		"[bindings]\nnew = [\"c\", \"ctrl_c\", \"\"]\nkill = []\n[chords]\nzoom_in = \"ctrl_+\"\nfullscreen = [\"f11\", \"alt_enter\"]\n", "fallback_fonts = [\"/a.ttc#2\", \"/b\"]\n",
-		"[bindings]\nsplit_down = \"-\"\ntext_leave = \"s\"\n[panes]\nline = { style = \"#262626\" }\nfocused = {}\nstep = 9\n", "[panes]\ndim = true\nground = \"#14202c\"\nlabel = [\"program\", \"dir\"]\n",
+		"[bindings]\nsplit_down = \"-\"\ntext_leave = \"s\"\n[panes]\nline = { style = \"#262626\" }\nfocused = {}\nstep = 9\n", "[panes]\nline = { kind = \"double\" }\nfocused = { kind = \"half\", nested = \"double\", style = \"bold\" }\nmark = \"arrow\"\narrows = { up = \"╾▴╼\", left = \"\ue0b2\", down = \"^\" }\n", "[panes]\ndim = true\nground = \"#14202c\"\nlabel = [\"program\", \"dir\"]\n",
 		"[bindings]\nreload = \"r\"\nkill = \"c\"\n[chords]\nreload = [\"f5\", \"ctrl_shift_r\"]\n", "a.b = 1\n[[strip.left]]\n[a\n",
 		"[programs]\nlock = { run = [\"cmatrix\", \"-s\"] }\n\"a b\" = { run = [\"b\"], place = \"background\" }\n[bindings]\nlock = \"x\"\n[chords]\n\"a b\" = [\"alt_x\", \"f5\"]\nlock = \"\"\n",
 		"[programs]\nnew = { run = [] }\n[select]\nnew = \"x\"\n", "[select]\nleave = [\"q\", \"ctrl_b\"]\npage_up = []\nword_end = \"\"\n[bindings]\ntext_take = \"enter\"\nlist_choose = [\"enter\", \"x\"]\n", "tap_time = 300\nprefix = \"alt_alt\"\n[chords]\ncursor_find = [\"ctrl_ctrl\", \"super_super\"]\n[select]\nleave = \"shift_shift\"\n", "prefix = \"f12\"\n[links]\nopener = [\"a\", \"b\"]\nschemes = []\n",
@@ -572,7 +580,10 @@ func FuzzAnySettingsAreTakenOrRefused(f *testing.F) {
 		if f.Strip = spelledStrip(&cfg.Strip); !sound(&cfg.Strip) {
 			t.Fatalf("taken with the strip %+v", cfg.Strip)
 		}
-		f.Panes.Line.Style, f.Panes.Focused.Style, f.Panes.Step = spelledStyle(cfg.Panes.Line), spelledStyle(cfg.Panes.Focused), cfg.Panes.Step
+		f.Panes.Line = ruled{lineKinds[cfg.Panes.LineKind], spelledStyle(cfg.Panes.Line)}
+		f.Panes.Focused.Kind, f.Panes.Focused.Nested, f.Panes.Focused.Style = lineKinds[cfg.Panes.FocusedKind], lineKinds[cfg.Panes.NestedKind], spelledStyle(cfg.Panes.Focused)
+		f.Panes.Mark, f.Panes.Step = marks[cfg.Panes.Mark], cfg.Panes.Step
+		f.Panes.Arrows.Up, f.Panes.Arrows.Down, f.Panes.Arrows.Left, f.Panes.Arrows.Right = cfg.Panes.Arrows[0], cfg.Panes.Arrows[1], cfg.Panes.Arrows[2], cfg.Panes.Arrows[3]
 		f.Panes.Dim, f.Panes.Ground, f.Panes.Label = cfg.Panes.Dim, spelledInk(cfg.Panes.Ground), nil
 		for _, l := range cfg.Panes.Label {
 			f.Panes.Label = append(f.Panes.Label, paneLabels[l])

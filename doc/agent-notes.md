@@ -369,6 +369,12 @@ techniques, a bullet each. Delete a note the code has since made impossible.
 - What a cursor's settings draw is read as a frame against the one a client without them has, cell by cell
   (`newPointed`), over cells of every kind, wide ones among them.
 
+- Which fonts have a rune is asked by `fontTools` (`getBestCmap`), and what the window draws of it by a
+  `glyph.Raster` over `atlas.HackFamily()`, pixel for pixel, with no display: a scene of cells is a picture in
+  1 ms. Whether a mark touches the text beside it is counted there.
+- Debian's console fonts draw heavy and double lines as light ones, and have `▴` and `▸` and neither `►` nor
+  any half block: `psfgettable` lists what one has.
+
 ## Keys by hand
 
 - A real terminal's state is read from inside it: `CSI ? u` for its key flags,

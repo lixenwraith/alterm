@@ -187,13 +187,33 @@ func ownAs() (file, loose) {
 				Programs map[string][]Again "toml:\"programs\""
 			}{Every: 60, History: 0, Programs: map[string][]Again{}},
 			Strip: stripped[[]piece]{Row: "always", At: "foot", Align: "left", Style: "", Left: []piece{}, Tab: texted{Text: " {number}{ title}{marks} ", Style: "", When: ""}, Shown: texted{Text: "", Style: "", When: ""}, Bell: styled{Style: ""}, Unseen: styled{Style: ""}, Right: []piece{}}, Panes: struct {
-				Line    styled   "toml:\"line\""
-				Focused styled   "toml:\"focused\""
-				Dim     bool     "toml:\"dim\""
-				Ground  string   "toml:\"ground\""
-				Label   []string "toml:\"label\""
-				Step    int      "toml:\"step\""
-			}{Line: styled{Style: ""}, Focused: styled{Style: "#00cd00"}, Dim: false, Ground: "", Label: []string{}, Step: 5}, Cursor: struct {
+				Line    ruled "toml:\"line\""
+				Focused struct {
+					Kind   string "toml:\"kind\""
+					Nested string "toml:\"nested\""
+					Style  string "toml:\"style\""
+				} "toml:\"focused\""
+				Mark   string "toml:\"mark\""
+				Arrows struct {
+					Up    string "toml:\"up\""
+					Down  string "toml:\"down\""
+					Left  string "toml:\"left\""
+					Right string "toml:\"right\""
+				} "toml:\"arrows\""
+				Dim    bool     "toml:\"dim\""
+				Ground string   "toml:\"ground\""
+				Label  []string "toml:\"label\""
+				Step   int      "toml:\"step\""
+			}{Line: ruled{Kind: "light", Style: ""}, Focused: struct {
+				Kind   string "toml:\"kind\""
+				Nested string "toml:\"nested\""
+				Style  string "toml:\"style\""
+			}{Kind: "", Nested: "", Style: "#00cd00"}, Mark: "none", Arrows: struct {
+				Up    string "toml:\"up\""
+				Down  string "toml:\"down\""
+				Left  string "toml:\"left\""
+				Right string "toml:\"right\""
+			}{Up: "", Down: "", Left: "", Right: ""}, Dim: false, Ground: "", Label: []string{}, Step: 5}, Cursor: struct {
 				Color           string "toml:\"color\""
 				Block           drawn  "toml:\"block\""
 				Underline       drawn  "toml:\"underline\""
@@ -229,13 +249,33 @@ func ownAs() (file, loose) {
 				Programs any "toml:\"programs\""
 			}{Every: 60, History: 0, Programs: any(nil)},
 			Strip: stripped[any]{Row: "always", At: "foot", Align: "left", Style: "", Left: []any{}, Tab: texted{Text: " {number}{ title}{marks} ", Style: "", When: ""}, Shown: texted{Text: "", Style: "", When: ""}, Bell: styled{Style: ""}, Unseen: styled{Style: ""}, Right: []any{}}, Panes: struct {
-				Line    styled "toml:\"line\""
-				Focused styled "toml:\"focused\""
-				Dim     bool   "toml:\"dim\""
-				Ground  string "toml:\"ground\""
-				Label   any    "toml:\"label\""
-				Step    int    "toml:\"step\""
-			}{Line: styled{Style: ""}, Focused: styled{Style: "#00cd00"}, Dim: false, Ground: "", Label: []any{}, Step: 5}, Cursor: struct {
+				Line    ruled "toml:\"line\""
+				Focused struct {
+					Kind   string "toml:\"kind\""
+					Nested string "toml:\"nested\""
+					Style  string "toml:\"style\""
+				} "toml:\"focused\""
+				Mark   string "toml:\"mark\""
+				Arrows struct {
+					Up    string "toml:\"up\""
+					Down  string "toml:\"down\""
+					Left  string "toml:\"left\""
+					Right string "toml:\"right\""
+				} "toml:\"arrows\""
+				Dim    bool   "toml:\"dim\""
+				Ground string "toml:\"ground\""
+				Label  any    "toml:\"label\""
+				Step   int    "toml:\"step\""
+			}{Line: ruled{Kind: "light", Style: ""}, Focused: struct {
+				Kind   string "toml:\"kind\""
+				Nested string "toml:\"nested\""
+				Style  string "toml:\"style\""
+			}{Kind: "", Nested: "", Style: "#00cd00"}, Mark: "none", Arrows: struct {
+				Up    string "toml:\"up\""
+				Down  string "toml:\"down\""
+				Left  string "toml:\"left\""
+				Right string "toml:\"right\""
+			}{Up: "", Down: "", Left: "", Right: ""}, Dim: false, Ground: "", Label: []any{}, Step: 5}, Cursor: struct {
 				Color           string "toml:\"color\""
 				Block           drawn  "toml:\"block\""
 				Underline       drawn  "toml:\"underline\""

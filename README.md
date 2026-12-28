@@ -101,6 +101,8 @@ A client draws in one of two places and is the same program in both:
   window it blinks for 15 s after it last moved, then rests shown, or as [`[cursor]`](#the-cursor)
   has it. That gives it a color in the window alone, and a look of its own as the window loses the
   focus: nested the terminal has both.
+- The wedge that [`mark`](#the-panes) puts on the lines of the pane with the focus is drawn by the
+  window. Nested it is a tee with a light stem.
 - The window draws every style in Hack, blinking text steady, and signs and letters that
   Hack lacks, such as ❤ ☀ ✔ ➜, in DejaVu Sans Mono. What neither has, as CJK, a Nerd Font's
   icons and a letter with its marks, the files of [`fallback_fonts`](#settings) draw. Where
@@ -746,8 +748,16 @@ unseen = { style = "" } # over a tab's with output unseen, under the bell's
 right = []           # the pieces at its right
 
 [panes]              # the panes of a tab
-line = { style = "" } # the lines between them; empty, the window's or the terminal's own colors
-focused = { style = "#00cd00" } # over that, where one is at the pane with the focus
+# the lines between them: light, heavy, double or block; and with no style the window's or the terminal's own colors
+line = { kind = "light", style = "" }
+# over that, where one is at the pane with the focus: half too, of a cell, at its side; empty, as the others are; and
+# nested another kind, or empty that one
+focused = { kind = "", nested = "", style = "#00cd00" }
+# what points into that pane from the middle of each of its lines: none; wedge, drawn on the line in the window, and
+# nested a tee with a light stem; tee, of the line's own kind; or arrow, by the characters below
+mark = "none"
+# an arrow's characters by where it points, up to 5 along the line; empty, alterm's own
+arrows = { up = "", down = "", left = "", right = "" }
 dim = false          # whether the panes without the focus are dimmed
 ground = ""          # of several, the background of the one with the focus, "#rrggbb"; empty, as any other's
 label = []           # that one's program and dir, or either, on the line above it, or else on the one below
@@ -986,8 +996,41 @@ What a file with every key means:
 
 ### The panes
 
-The line at the pane with the focus is in a style of its own, `focused`. `[panes]` has more that tells that
-pane from the others, all of it off until it is set:
+The lines at the pane with the focus are in a style of their own, `focused`, and may be of another kind than
+the others, with a mark in the middle of each that points into that pane. A kind and a mark are told apart
+with no color at all:
+
+```toml
+[panes]
+line = { kind = "light", style = "#5a5a5a" }
+focused = { kind = "heavy", nested = "double", style = "#00ffff" }
+mark = "wedge" # or tee, or arrow
+```
+
+- The kinds are `light`, `heavy`, `double`, `block`, all of a cell, and at that pane `half`, the half of the cell
+  at its side. Lines of two kinds are joined where Unicode has a rune for both. Where it has none, as for most
+  joints of a light line and a double one, the lines of that pane close at its corner, and the other ends beside.
+- `nested` is a kind for that pane's lines nested alone: a console's font may draw a heavy line as a light one.
+- A mark stands in the middle of its line, or beside where another line joins it there or `label` stands. Of two
+  panes the line between is that pane's alone with a mark or a `half`, and else either's by its halves.
+- `tee` is a tee of the line's own kind, whose stem touches the pane.
+- `wedge` stands on the line and ends clear of the text beside it, at any size: the window draws it with the line,
+  as no character does both. Nested it is a tee with a light stem, `╧` on a double line, which any font has; and so
+  it is in a window that was open as the settings came to have it, until alterm's next start.
+- `arrow` is a character, by itself a small triangle, to which a heavy line thins. `arrows` has your own in its
+  place, one or up to 5 that lie along the line, from the left or from the top: `up` stands on the line below
+  the pane, `right` on the one at its left. The window has them where Hack, DejaVu or a file of
+  [`fallback_fonts`](#settings) does, and shows them in an editor as it does on the line.
+
+```toml
+arrows = { up = "^", down = "v", left = "<", right = ">" }          # any terminal at all
+arrows = { up = "▲", down = "▼", left = "◄", right = "►" }          # larger, at the text's edge
+arrows = { up = "┷", down = "┯", left = "┨", right = "┠" }          # a light stem on a heavy line
+arrows = { up = "◢◣", down = "◥◤", left = "\ue0b2", right = "\ue0b0" } # Powerline's at the sides, which Hack has
+arrows = { up = "🭯", down = "🭭", left = "🭮", right = "🭬" }          # half a cell: Noto Sans Symbols 2, or a terminal that draws them
+```
+
+`[panes]` has more that tells that pane from the others, off until it is set:
 
 ```toml
 [panes]

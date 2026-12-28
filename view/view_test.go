@@ -1166,6 +1166,9 @@ func TestAFrameOfPanesIsEachOnesOwnInItsPlace(t *testing.T) {
 		if v.Dim = rng.IntN(2) == 0; rng.IntN(2) == 0 {
 			v.Ground = v.Own.On(color.RGB{G: 77})
 		}
+		if rng.IntN(3) == 0 {
+			v.Lines = Lines{Kind: Kind(rng.IntN(int(Half))), Focused: Kind(rng.IntN(int(Kinds))), Mark: Mark(rng.IntN(int(Marks)))}
+		}
 		f := &Frame{Bare: rng.IntN(2) == 0, Tabs: []Tab{tab(1, "", "", true)}}
 		area := Rect{W: v.W, H: v.H}
 		if !f.Bare {
@@ -1241,7 +1244,7 @@ func TestAFrameOfPanesIsEachOnesOwnInItsPlace(t *testing.T) {
 			of.Screen.State.CursorX, of.Screen.State.CursorY = int32(rng.IntN(cols)), int32(rng.IntN(rows))
 			cursor := v.Draw(f)
 			plane := v.Extras(nil)
-			whole := &View{Line: v.Line, Focused: v.Focused, Top: v.Top, Own: v.Own, Dim: v.Dim, Ground: v.Ground}
+			whole := &View{Line: v.Line, Focused: v.Focused, Top: v.Top, Own: v.Own, Dim: v.Dim, Ground: v.Ground, Lines: v.Lines}
 			whole.Resize(v.W, v.H)
 			g := *f
 			g.Panes = nil
@@ -1349,6 +1352,9 @@ func TestAFrameOfPanesIsEachOnesOwnInItsPlace(t *testing.T) {
 					if goes(d[0], d[1]) {
 						joins |= 1 << j
 					}
+				}
+				if v.Lines != (Lines{}) {
+					continue
 				}
 				q := places[f.Focus]
 				near = x >= q.X-1 && x <= q.X+q.W && y >= q.Y-1 && y <= q.Y+q.H

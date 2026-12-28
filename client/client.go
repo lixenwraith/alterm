@@ -348,6 +348,12 @@ func (c *client) use(cfg config.Config) {
 	line := view.Over(cfg.Panes.Line, config.Plain)
 	focused := view.Over(cfg.Panes.Focused, line)
 	c.view.Line, c.view.Focused, c.view.Dim, c.view.Ground = &line, &focused, cfg.Panes.Dim, nil
+	kind := cfg.Panes.FocusedKind
+	if c.desktop == nil {
+		kind = cfg.Panes.NestedKind
+	}
+	c.view.Lines = view.Lines{Kind: view.Kind(cfg.Panes.LineKind), Focused: view.Kind(kind), Mark: view.Mark(cfg.Panes.Mark),
+		Arrows: cfg.Panes.Arrows, Drawn: c.desktop != nil && cfg.Panes.DrawnWedge}
 	if cfg.Panes.Ground.Set {
 		c.view.Ground = c.view.Own.On(cfg.Panes.Ground.RGB)
 	}
@@ -370,7 +376,12 @@ func (c *client) reload() {
 		return
 	}
 	size := c.cfg.TextSize
-	c.message = readAs(cfg.Keep(&c.cfg))
+	drawn := cfg.Panes.DrawnWedge
+	own, servers := cfg.Keep(&c.cfg)
+	if c.desktop != nil && drawn && !cfg.Panes.DrawnWedge { // a stem until then
+		own = append(own, "panes.mark")
+	}
+	c.message = readAs(own, servers)
 	if c.use(cfg); c.desktop != nil && cfg.TextSize != size { // a zoom stays else
 		c.desktop.SetCell(float64(cfg.TextSize))
 	}

@@ -356,6 +356,8 @@ type View struct {
 	// Line is the style of the lines between panes, and Focused that of those at the one with the
 	// focus, nil for the terminal's own colors
 	Line, Focused *terminal.Cell
+	// Lines is how those are drawn beside their styles
+	Lines Lines
 	// Dim has the panes without the focus dimmed, and Ground is the colors the one with it has in
 	// Own's place beside others, nil for those
 	Dim    bool
@@ -626,88 +628,6 @@ func (p *Pane) put(v *View) {
 	p.x, p.y, p.w, p.h, p.stride, p.whole = x, y, w, h, v.W, true
 	p.body = v.Cells[min(y*v.W+x, len(v.Cells)):]
 	p.damaged = slices.Grow(p.damaged[:0], (h+64)>>6)[:(h+64)>>6]
-}
-
-// The runes of a line between panes, by where it goes on from the cell
-const (
-	joinsUp = 1 << iota
-	joinsDown
-	joinsLeft
-	joinsRight
-)
-
-var joints = [...]rune{joinsUp | joinsDown: '│', joinsLeft | joinsRight: '─', joinsUp | joinsDown | joinsLeft: '┤', joinsUp | joinsDown | joinsRight: '├',
-	joinsLeft | joinsRight | joinsUp: '┴', joinsLeft | joinsRight | joinsDown: '┬', joinsUp | joinsDown | joinsLeft | joinsRight: '┼'}
-
-// rule draws the lines between f's panes, joined where they meet, those at the pane with the
-// focus in their own style, and what f says of that one on its line. The one line between two is at
-// both: its first half is the first's.
-func (v *View) rule(f *Frame) {
-	if v.label = f.Label; len(f.Borders) == 0 {
-		return
-	}
-	at, on := v.Cells, make([]bool, len(v.Cells))
-	each := func(l Border, do func(x, y, i int)) {
-		for y := max(l.Y, 0); y < min(l.Y+l.H, v.H); y++ {
-			for x := max(l.X, 0); x < min(l.X+l.W, v.W); x++ {
-				do(x, y, y*v.W+x)
-			}
-		}
-	}
-	for _, l := range f.Borders {
-		each(l, func(_, _, i int) { on[i] = true })
-	}
-	styles := [2]terminal.Cell{{Attrs: plain}, {Attrs: plain}}
-	for i, style := range [...]*terminal.Cell{v.Line, v.Focused} {
-		if style != nil {
-			styles[i] = *style
-		}
-	}
-	v.inOwn(styles[:])
-	of, bar := f.focused(), -1
-	if v.room < v.H {
-		bar = v.barred()
-	}
-	for _, l := range f.Borders {
-		lit := func(x, y int) bool {
-			q := of.Place
-			return x >= q.X-1 && x <= q.X+q.W && y >= q.Y-1 && y <= q.Y+q.H
-		}
-		if len(f.Panes) == 2 {
-			lit = func(x, y int) bool { return (2*(x-l.X+y-l.Y) < l.W*l.H) == (f.Focus == 0) }
-		}
-		each(l, func(x, y, i int) {
-			if y == bar {
-				return
-			}
-			joins := joinsLeft | joinsRight
-			if l.Upright {
-				joins = joinsUp | joinsDown
-			}
-			for j, beside := range [...]struct{ x, y int }{{x, y - 1}, {x, y + 1}, {x - 1, y}, {x + 1, y}} {
-				if (j < 2) != l.Upright && beside.x >= 0 && beside.x < v.W && beside.y >= 0 && beside.y < v.H && on[beside.y*v.W+beside.x] {
-					joins |= 1 << j
-				}
-			}
-			style := 0
-			if of != nil && lit(x, y) {
-				style = 1
-			}
-			at[i] = styles[style]
-			at[i].Rune = joints[joins]
-		})
-	}
-	if f.Label == "" || of == nil {
-		return
-	}
-	q, style := of.Place, styles[1]
-	style.Attrs = (style.Attrs | terminal.AttrBold) ^ terminal.AttrReverse
-	for _, y := range [...]int{q.Y - 1, q.Y + q.H} { // the line above it, or else below
-		if y >= 0 && y < v.H && y != bar && q.W > 2 && on[y*v.W+q.X] {
-			v.put(at[y*v.W+q.X+1:][:q.W-2], 0, f.Label, style)
-			return
-		}
-	}
 }
 
 // draw draws the pane as its screen changed: whole where that is not the one drawn last, or its

@@ -102,8 +102,10 @@ func anySettings(r *rand.Rand) string {
 	set("foreground", fmt.Sprintf("%q", color()))
 	set("background", fmt.Sprintf("%q", color()))
 	b.WriteString("[panes]\n")
-	set("line", fmt.Sprintf("{ style = %q }", style()))
-	set("focused", fmt.Sprintf("{ style = %q }", style()))
+	set("line", fmt.Sprintf("{ style = %q }", style()), `{ kind = "heavy" }`, `{ kind = "block" }`)
+	set("focused", fmt.Sprintf("{ style = %q }", style()), fmt.Sprintf(`{ kind = "double", style = %q }`, style()), `{ kind = "half", nested = "double" }`)
+	set("mark", `"tee"`, `"arrow"`, `"wedge"`)
+	set("arrows", `{ up = "^", left = "<-" }`, `{ up = "^", down = "v", left = "<", right = ">" }`)
 	set("step", "1", "9")
 	set("dim", "true", "false")
 	set("ground", fmt.Sprintf("%q", color()), `""`)
@@ -293,9 +295,13 @@ func TestSettingsReadAgainAreAsTheLastFileHasThem(t *testing.T) {
 				want = first
 				want.File = path
 			}
+			drawn := want.Panes.DrawnWedge
 			own, servers := want.Keep(&first)
 
 			window := r.IntN(2) == 0
+			if window && drawn && !want.Panes.DrawnWedge {
+				own = append(own, "panes.mark")
+			}
 			p, q := play(first, window), play(want, window)
 			tabs, shown, title, split := 1+r.IntN(3), r.IntN(3), r.IntN(2) == 0, r.IntN(2) == 0
 			for _, c := range []*played{p, q} {

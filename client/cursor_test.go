@@ -664,3 +664,28 @@ func TestALineSaysWhatItsPaneIs(t *testing.T) {
 		t.Errorf("of a pane alone it says %q", p.frame.Label)
 	}
 }
+
+// The lines at the pane with the focus are of the settings' kind in a window, whose own wedge is on them, and
+// nested of the kind they have for that, with a stem
+func TestTheLinesHaveAKindInAWindowAndNested(t *testing.T) {
+	for text, want := range map[string][2]string{
+		"":                             {"│", "│"},
+		`focused = { kind = "heavy" }`: {"┃", "┃"},
+		"focused = { kind = \"heavy\", nested = \"double\" }\nmark = \"wedge\"": {"┃\U000f0006", "║╢"},
+		"focused = { nested = \"double\" }\nmark = \"tee\"":                     {"│┤", "║╣"},
+	} {
+		for i, window := range []bool{true, false} {
+			p := newPointed(t, "[panes]\n"+text+"\n", window, 1) // the first pane has the focus, and one line at its right
+			at := p.focus.pane.Place
+			shown := ""
+			for y := range at.H {
+				shown += string(p.view.Cells[(at.Y+y)*p.term.w+at.X+at.W].Rune)
+			}
+			for _, r := range want[i] {
+				if !strings.ContainsRune(shown, r) {
+					t.Errorf("%q, in a window %v: the line is %q, with no %c", text, window, shown, r)
+				}
+			}
+		}
+	}
+}

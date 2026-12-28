@@ -382,16 +382,49 @@ type Again struct {
 // keepMost bounds the seconds from one save to the next
 const keepMost = 86400
 
-// Panes is how a tab's panes are told apart: the style of the lines between them, that over it of
-// those at the one with the focus, whether the others are dimmed, the background of that one, and what
-// stands on its line; and the cells a border moves by
+// Panes is how a tab's panes are told apart: the lines between them and those at the one with the focus,
+// their kinds and their styles, the second over the first; what points into that one; whether the others are
+// dimmed, the background of that one, and what stands on its line; and the cells a border moves by
 type Panes struct {
-	Line, Focused Style
-	Dim           bool
-	Ground        Ink
-	Label         []Label
-	Step          int
+	LineKind, FocusedKind LineKind
+	NestedKind            LineKind // FocusedKind's place, nested
+	Line, Focused         Style
+	Mark                  Mark
+	Arrows                [4]string // an arrow's characters, up, down, left and right; "" for alterm's own
+	DrawnWedge            bool      // a wedge is drawn on its line by a window opened so, and else is a stem
+	Dim                   bool
+	Ground                Ink
+	Label                 []Label
+	Step                  int
 }
+
+// LineKind is how a line between panes is drawn, in view's order
+type LineKind uint8
+
+const (
+	LineLight LineKind = iota
+	LineHeavy
+	LineDouble
+	LineBlock
+	LineHalf // for the pane with the focus alone, at whose side it is
+)
+
+var lineKinds = [...]string{LineLight: "light", LineHeavy: "heavy", LineDouble: "double", LineBlock: "block", LineHalf: "half"}
+
+// Mark is what points into the pane with the focus, in view's order
+type Mark uint8
+
+const (
+	MarkNone Mark = iota
+	MarkTee
+	MarkArrow
+	MarkWedge
+)
+
+var marks = [...]string{MarkNone: "none", MarkTee: "tee", MarkArrow: "arrow", MarkWedge: "wedge"}
+
+// arrowMost bounds the characters of an arrow, along its line
+const arrowMost = 5
 
 // Label is what a pane's line says of it
 type Label uint8
@@ -527,12 +560,23 @@ type document[list, keys, named, lines, pieces any] struct {
 	Strip stripped[pieces] `toml:"strip"`
 
 	Panes struct {
-		Line    styled `toml:"line"`
-		Focused styled `toml:"focused"`
-		Dim     bool   `toml:"dim"`
-		Ground  string `toml:"ground"`
-		Label   list   `toml:"label"`
-		Step    int    `toml:"step"`
+		Line    ruled `toml:"line"`
+		Focused struct {
+			Kind   string `toml:"kind"`
+			Nested string `toml:"nested"`
+			Style  string `toml:"style"`
+		} `toml:"focused"`
+		Mark   string `toml:"mark"`
+		Arrows struct {
+			Up    string `toml:"up"`
+			Down  string `toml:"down"`
+			Left  string `toml:"left"`
+			Right string `toml:"right"`
+		} `toml:"arrows"`
+		Dim    bool   `toml:"dim"`
+		Ground string `toml:"ground"`
+		Label  list   `toml:"label"`
+		Step   int    `toml:"step"`
 	} `toml:"panes"`
 	Cursor struct {
 		Color           string `toml:"color"`
@@ -570,9 +614,13 @@ type (
 	loose document[any, any, any, any, any]
 )
 
-// drawn is a cursor's shape as the settings file spells how that is drawn, and shaped a cursor
-// without the focus
+// ruled is a line between panes as the settings file spells it, drawn a cursor's shape, how that is
+// drawn, and shaped a cursor without the focus
 type (
+	ruled struct {
+		Kind  string `toml:"kind"`
+		Style string `toml:"style"`
+	}
 	drawn struct {
 		Color string `toml:"color"`
 		As    string `toml:"as"`
@@ -717,7 +765,8 @@ func (cfg *Config) Again() (Config, error) {
 }
 
 // Keep has cfg, read as a client runs, hold what waits for a start as was, which that runs with,
-// has it, and names what of it is another now: alterm's own settings, and the server's
+// has it, and names what of it is another now: alterm's own settings, and the server's. Whether a window
+// draws a mark it does not name, which is one either way.
 func (cfg *Config) Keep(was *Config) (own, servers []string) {
 	for _, s := range [...]struct {
 		name string
@@ -736,6 +785,7 @@ func (cfg *Config) Keep(was *Config) (own, servers []string) {
 	}
 	cfg.Frontend, cfg.Maximized, cfg.VSync, cfg.FallbackFonts = was.Frontend, was.Maximized, was.VSync, was.FallbackFonts
 	cfg.Shell, cfg.History, cfg.Restore = was.Shell, was.History, was.Restore
+	cfg.Panes.DrawnWedge = was.Panes.DrawnWedge // by the face its window opened with
 	return own, servers
 }
 
@@ -1028,8 +1078,27 @@ func (f file) config(given [len(tables)]spelled) (Config, []fault) {
 		return Ink{colored(key, spelled), true}
 	}
 	within("panes.step", f.Panes.Step, 1, stepMost)
-	cfg.Panes = Panes{Line: styleOf(refuse, "panes.line", f.Panes.Line), Focused: styleOf(refuse, "panes.focused", f.Panes.Focused),
-		Dim: f.Panes.Dim, Ground: inked("panes.ground", f.Panes.Ground), Step: f.Panes.Step}
+	cfg.Panes = Panes{LineKind: LineKind(pick("panes.line.kind", f.Panes.Line.Kind, lineKinds[:LineHalf])),
+		Line: styleOf(refuse, "panes.line", styled{f.Panes.Line.Style}), Focused: styleOf(refuse, "panes.focused", styled{f.Panes.Focused.Style}),
+		Mark: Mark(pick("panes.mark", f.Panes.Mark, marks[:])), Dim: f.Panes.Dim, Ground: inked("panes.ground", f.Panes.Ground), Step: f.Panes.Step}
+	cfg.Panes.DrawnWedge = cfg.Panes.Mark == MarkWedge
+	if cfg.Panes.FocusedKind = cfg.Panes.LineKind; f.Panes.Focused.Kind != "" {
+		cfg.Panes.FocusedKind = LineKind(pick("panes.focused.kind", f.Panes.Focused.Kind, lineKinds[:]))
+	}
+	if cfg.Panes.NestedKind = cfg.Panes.FocusedKind; f.Panes.Focused.Nested != "" {
+		cfg.Panes.NestedKind = LineKind(pick("panes.focused.nested", f.Panes.Focused.Nested, lineKinds[:]))
+	}
+	for i, text := range [...]string{f.Panes.Arrows.Up, f.Panes.Arrows.Down, f.Panes.Arrows.Left, f.Panes.Arrows.Right} {
+		key := "panes.arrows." + [...]string{"up", "down", "left", "right"}[i]
+		if n := utf8.RuneCountInString(text); n > arrowMost {
+			refuse(key, "it has %d characters, and an arrow %d at most", n, arrowMost)
+		} else if strings.ContainsFunc(text, func(r rune) bool {
+			return r == utf8.RuneError || !unicode.IsPrint(r) && !unicode.Is(unicode.Co, r) || terminal.RuneWidth(r) != 1
+		}) {
+			refuse(key, "%q holds what takes no column, or two", text)
+		}
+		cfg.Panes.Arrows[i] = text
+	}
 	for _, name := range f.Panes.Label {
 		cfg.Panes.Label = append(cfg.Panes.Label, Label(pick("panes.label", name, paneLabels[:])))
 	}
