@@ -1075,16 +1075,19 @@ every row, dimmed, of another               -         -      4948
   three windows of each at once; then neither wakes. With `blink_rest = 0` it goes on taking that.
 
 A page scrolled back through 4,000 commands of two lines each at 240x66, one in five of them failed, nested on a
-terminal that takes every byte at once, from its key to the page and to the last ground on it, 465 pages each, ms:
+terminal that takes every byte at once, from its key to the page and to the last ground on it, ms, 230 pages each,
+the build that asked for each end of a command (v0.38.0) and the one that asks for those that failed in turn:
 
 ```
-                                   the page       its grounds
-                                  p50    p90       p50    p90
-prompt_failed unset              1.21   2.73         -      -
-prompt_failed set                1.29   3.02      5.93   7.85
+                                      before                        this
+                               the page    its grounds     the page    its grounds
+                              p50   p90     p50   p90     p50   p90     p50   p90
+prompt_failed unset          0.67  1.29       -     -    0.67  1.23       -     -
+prompt_failed set            0.71  1.54    3.17  4.97    0.72  1.50    1.96  3.35
 ```
 
-- A page asks 36 questions, 110 us each in the client's loop. No frame waits for them.
+- No frame waits for the grounds. `failed_prev` to the first of 40,000 commands takes 2.0 ms from its key, for 2.1 s
+  and 21 presses before.
 
 With a shell's marks shown and nothing of it set, against the build before (v0.36.0) and a copy of that:
 `BenchmarkFrame`, ns, the median of thirty layouts of the linker's, three rounds each, and callgrind's
@@ -1103,3 +1106,28 @@ one row, of one of four panes   387     390     386       3,580   3,617   3,642
 - Of the 22 rows none is slower past the copy's spread: the view scrolled back, 5 % here, was 0.5 % faster and
   2.8 % slower as it was asked again.
 - A client at rest wakes for nothing, as before, with every piece and the grounds set too.
+
+On terminal v0.44.0 and with the wire's 9 used, against the build before (v0.38.0) and a copy of that, with nothing
+set: `BenchmarkFrame`, ns, medians over eight layouts of the linker's, four rounds each, and callgrind's
+instructions a frame. A client's start is from its exec to its first whole frame, ms, 200 rounds nested and 40 in
+the window on Xvfb:
+
+```
+                                       ns/op                   instructions
+                             before    copy    this      before    copy    this
+one row                         423     416     424       3,283   3,307   3,285
+every row                     15365   15261   15690      52,611  53,124  53,168
+one row, a selection            615     611     635       6,102   6,071   6,079
+one row, scrolled back         5415    5362    5349      30,553  30,538  30,537
+every row, a link             26367   25934   28185     188,267 188,246 188,233
+one row, of one of four panes   300     296     306       3,677   3,677   3,725
+
+a start nested                 5.78    5.99    5.80
+a start in the window         127.4   127.7   127.8
+```
+
+- What the rows differ by in time is the linker's layout: a link's was 2 % faster in the rounds before.
+- terminal's own `Cursor` has a color since v0.44.0, which had a frame hand it on in memory for 88 instructions
+  more: a view's (`view.Cursor`) has none.
+- A client at rest wakes for nothing, nested and in the window, with every piece, the grounds and `program_paste`
+  set too: what it is told comes with an update, or is asked for as a view moves.
