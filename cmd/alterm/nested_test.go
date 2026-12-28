@@ -507,6 +507,40 @@ func TestAKeysProgramRunsOverTheShell(t *testing.T) {
 	o.keys <- []byte(key + "d")
 }
 
+// A key's program is told the pane that its key was pressed over: one in a tab beside its own number, and one
+// in the background, which has none, in that one's place
+func TestAKeysProgramIsToldWhatItsKeyWasPressedOver(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "told")
+	says := func(who string) string {
+		return fmt.Sprintf(`["sh", "-c", "echo %s $ALTERM_SESSION over $ALTERM_OVER >> '%s'"]`, who, file)
+	}
+	cfg := own(t, "echo session $ALTERM_SESSION over ${ALTERM_OVER-none}\nexec cat\n", "[programs]\ntab = { run = "+says("tab")+" }\nback = { run = "+says("back")+", place = \"background\" }\n"+
+		"[bindings]\ntab = \"t\"\nback = \"b\"\nsplit_right = \"r\"\n")
+	t.Setenv("ALTERM_SESSION", "77") // of an alterm that this one is nested in
+	o, _ := nest(cfg, client.Ask{New: true})
+	o.shows(t, "session 1 over none")
+	told := func(key, want string) {
+		t.Helper()
+		o.keys <- []byte("\x02" + key)
+		var lines []string
+		for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+			data, _ := os.ReadFile(file)
+			if lines = strings.Split(strings.TrimSpace(string(data)), "\n"); lines[len(lines)-1] == want {
+				return
+			}
+		}
+		t.Errorf("by the key %s the programs were told %q, want %q last", key, lines, want)
+	}
+	told("t", "tab 2 over 1")
+	o.shows(t, "session 1")
+	told("b", "back 1 over 1")
+	o.keys <- []byte("\x02r")
+	o.shows(t, "session 3 over none")
+	told("b", "back 3 over 3")
+	told("t", "tab 4 over 3")
+	o.keys <- []byte("\x02d")
+}
+
 // A program in a tab stays as the client ends, asked to or its terminal gone, and is what the next one
 // shows, whose key for it starts no other
 func TestAProgramInATabOutlivesItsClient(t *testing.T) {

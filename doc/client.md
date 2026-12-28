@@ -254,6 +254,9 @@ lays out its frames and `config` reads its settings.
 - A key held down comes as press after press, but where the program shown asks for releases. So a
   program has one tab in a group, found by that name, and over it its key does nothing: passed on, the
   second press would end a `cmatrix -s` as it begins.
+- The pane that its key was pressed over is the `Attach`'s `Over`, which the server puts in the environment. One
+  with no terminal is given that by the client, for `ALTERM_SESSION` as well: it has no session, and the number
+  that alterm itself may have there, nested in another, is of none of this server's.
 - As it ends the server shows the tab its group showed before.
 - One with no terminal is run as a link's opener is (`client.spawn`), in a session of its own with
   nothing to read and nowhere to print, so nothing it does holds the client up. It is not ended with

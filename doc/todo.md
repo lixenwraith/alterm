@@ -29,16 +29,6 @@ typed.
 
 Each closes with a command, or the last two with messages of their own.
 
-## A client tells no session that its key was pressed over
-
-- Priority: P2
-- Affected files: `client/`
-
-The server puts the session that an `Attach` names in `Over` in the environment of the program started
-(`ALTERM_OVER`), and no client names one: a tab of the settings' `[programs]` so has its own number alone, and
-one run in the background neither. Closes with the client naming the pane its key was pressed over, and giving
-the program that it runs in the background both.
-
 ## A command line is taken as the screen has it
 
 - Priority: P3

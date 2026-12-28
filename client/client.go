@@ -1222,7 +1222,7 @@ func (c *client) command(s *session, cmd config.Command) {
 	c.unlift(s)
 	if cmd >= config.Commands {
 		if c.untypedName(); s != nil {
-			c.launch(&c.cfg.Programs[cmd-config.Commands])
+			c.launch(&c.cfg.Programs[cmd-config.Commands], s)
 		}
 		return
 	}

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -171,7 +172,7 @@ func (c *client) change(m *wire.Change) {
 
 // start asks for a new session at p, running argv, the server's shell with none, and has then done
 // once the tree has it. Its size is the one it is to have here. It starts where the pane beside it
-// is, and in a tab of its own where alterm was started.
+// is, and in a tab of its own where alterm was started. A program is told the pane its key was pressed over.
 func (c *client) start(argv []string, p wire.Place, leads string, then func(c *client, id uint32)) {
 	c.untyped()
 	c.numbers++
@@ -185,8 +186,12 @@ func (c *client) start(argv []string, p wire.Place, leads string, then func(c *c
 			at = l.panes[l.find(0)].at
 		}
 	}
+	over := uint32(0)
+	if argv != nil && c.focus != nil {
+		over = c.focus.id
+	}
 	c.asks = append(c.asks, ask{n: c.numbers, size: size{at.W, at.H}, leads: leads, then: then})
-	c.put(&wire.Attach{Cols: at.W, Rows: at.H, Dir: dir, Argv: argv, N: c.numbers, Place: p})
+	c.put(&wire.Attach{Cols: at.W, Rows: at.H, Dir: dir, Argv: argv, N: c.numbers, Place: p, Over: over})
 }
 
 // refused says why the server refused what the client asked, or with no pane shown, as the start
@@ -685,11 +690,13 @@ func (c *client) endGroup(*session) {
 	})
 }
 
-// launch runs one of the settings' programs over the tab shown: with no terminal, as often as its
-// key is pressed, or in a tab of the group's, which has its name and is shown where it is there
-func (c *client) launch(p *config.Program) {
+// launch runs one of the settings' programs over s's pane: with no terminal, as often as its key is
+// pressed, which having no session of its own is told that one's number for both, or in a tab of the
+// group's, which has its name and is shown where it is there
+func (c *client) launch(p *config.Program, s *session) {
 	if !p.Tab {
-		c.spawn(p.Run, ofProgram(p.Name))
+		over := strconv.FormatUint(uint64(s.id), 10)
+		c.spawn(p.Run, ofProgram(p.Name), "ALTERM_SESSION="+over, "ALTERM_OVER="+over)
 		return
 	}
 	for _, id := range c.groupOf(c.group).Tabs {

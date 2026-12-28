@@ -1039,8 +1039,8 @@ shot = "alt_s"
 - `place = "background"` runs it with no terminal, as a link's opener is run, and what it prints
   goes nowhere. Each press runs it once more, though the last run goes on, and none ends with
   alterm.
-- One in a tab has its session's number in `ALTERM_SESSION`. The number of the one its key was pressed over
-  the server puts in `ALTERM_OVER`, as soon as a client says it: none does yet.
+- One in a tab has its session's number in `ALTERM_SESSION`, and in `ALTERM_OVER` that of the pane its key was
+  pressed over. One in the background has no session, and that pane's number in both.
 - The strip says why one does not start, or in the background ends with an error, until a key:
   `programs.shot.run: exit status 1`.
 
