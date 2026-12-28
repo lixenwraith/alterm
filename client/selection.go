@@ -463,12 +463,17 @@ type reads struct {
 	due   *time.Timer
 }
 
-// questioned takes a program's question for a selection. It is told nothing at once where the pane, or the
-// window, has not the focus: what is copied elsewhere meanwhile is none of its; and nested, where no
-// terminal is asked for what it holds.
+// lets reports whether a program of session id may be told a selection: not where its pane, or the window,
+// has not the focus, as what is copied elsewhere meanwhile is none of its; nor nested, where no terminal
+// is asked for what it holds
+func (c *client) lets(id uint32) bool {
+	return c.desktop != nil && c.cfg.ProgramPaste && c.focused && c.focus != nil && c.focus.id == id
+}
+
+// questioned takes a program's question for a selection, which is told nothing at once where it may not be
 func (c *client) questioned(m wire.Message) error {
 	a := m.(*wire.Asked)
-	if s := c.focus; c.desktop == nil || !c.cfg.ProgramPaste || s == nil || s.id != a.Session || !c.focused || a.Sel >= core.Selections {
+	if !c.lets(a.Session) || a.Sel >= core.Selections {
 		c.put(&wire.Answer{Session: a.Session, N: a.N})
 		return nil
 	}
@@ -531,10 +536,10 @@ func (c *client) givesUp() {
 }
 
 // answers tells the program that asked first a selection's text: the whole of it, or nothing where that is
-// past what one is told
+// past what one is told, or it may not be by now
 func (c *client) answers(text string) {
 	r := &c.reads
-	if len(text) > answerMost {
+	if len(text) > answerMost || !c.lets(r.asked[0].Session) {
 		text = ""
 	}
 	c.put(&wire.Answer{Session: r.asked[0].Session, N: r.asked[0].N, Data: text})

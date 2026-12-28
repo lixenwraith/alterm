@@ -1146,12 +1146,11 @@ func carved(rng *rand.Rand, r Rect, depth int) (places []Rect, borders []Border)
 	return places, append(borders, line)
 }
 
-// Each pane of a frame is what a frame of its place's size and of it alone is: its cells, its
-// extras, its links by the numbers they have here, and of the one with the focus the cursor; but
-// for a row that the strip is over. Between them are the borders, joined where they meet, those at
-// the pane with the focus in their own style, with its label on the one above it, or else below; that
-// pane has a ground of its own beside others, and those are dimmed, where a view has it so. So it is drawn
-// whole, and from what changed since.
+// Each pane of a frame is what a frame of its place's size and of it alone is, drawn whole and from what changed
+// since: its cells, its extras, its links by the numbers they have here, and of the one with the focus the cursor,
+// but for a row that the strip is over. Between them are the borders, joined where they meet, those at the pane
+// with the focus in their own style, with its label on the one above it, or else below; that pane has a ground of
+// its own beside others, and those are dimmed, where a view has it so.
 func TestAFrameOfPanesIsEachOnesOwnInItsPlace(t *testing.T) {
 	rng := rand.New(rand.NewPCG(31, 32))
 	line, focused := terminal.Cell{Fg: color.RGB{R: 1}}, terminal.Cell{Fg: color.RGB{R: 2}, Attrs: terminal.AttrBold}

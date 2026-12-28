@@ -133,12 +133,11 @@ func spotOf(s *view.Screen, text string) (view.Spot, bool) {
 	return found.Start, ok
 }
 
-// Each command goes where a model that reads the prompts as text has it go, and takes what the shell
-// was given and printed, whatever comes meanwhile and in whichever order, a new width too: the view
-// begins with the prompt before its first line or the one after, or in the mode the cursor is on it;
-// that of the last command that failed, and not of an empty line, whose status and time the strip says;
-// and the last command's text, or the one's scrolled back to. Where there is none nothing moves, and the
-// strip says so.
+// Each command goes where a model that reads the prompts as text has it go, and takes what the shell was given
+// and printed, whatever comes meanwhile, a new width too: the view begins with the prompt before its first line
+// or the one after, or in the mode the cursor is on it; that of the last command that failed, whose status and
+// time the strip says; and the last command's text, or the one's scrolled back to. Where there is none nothing
+// moves, and the strip says so.
 func TestAShellsMarksAreGoneTo(t *testing.T) {
 	did := map[string]int{}
 	for seed := range uint64(400) {

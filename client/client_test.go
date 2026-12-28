@@ -468,6 +468,7 @@ func TestAProgramIsToldTheSelectionItAsksFor(t *testing.T) {
 		{what: "and the user pastes meanwhile", steps: "?1 p p =a =b =c", want: "< 1:a < < b c", sels: []terminal.Selection{clip, clip, clip}},
 		{what: "of a pane without the focus", steps: "?1 p =a", pane: true, want: "1: < a", sels: []terminal.Selection{clip}},
 		{what: "in a window without the focus", steps: "- ?1 + ?2 =a", want: "1: < 2:a", sels: []terminal.Selection{clip}},
+		{what: "the focus gone meanwhile", steps: "?1 ?2 - =a =b", want: "< 1: < 2:", sels: []terminal.Selection{clip, clip}},
 		{what: "with the setting off", steps: "?1 p =a", off: true, want: "1: < a", sels: []terminal.Selection{clip}},
 		{what: "nested", steps: "?1 =a", nested: true, want: "1: a"},
 	} {
@@ -1223,12 +1224,10 @@ func FuzzAnyBytesFromAServer(f *testing.F) {
 	})
 }
 
-// A frame's making at 240x66, as a client makes one for each update of the session shown: the
-// update parsed and applied and the frame composed, one row changed or every row, one row with
-// every row composed, with a selection over it being made or the view scrolled back half a
-// page, half of what it shows history kept; and either with a link marked, with colors set, by
-// the program or in the settings, underlines colored by index, and the screen reversed; and of a pane
-// beside three others, the one with the focus or another, dimmed or not
+// A frame's making at 240x66, as a client makes one for each update of the session shown: the update parsed
+// and applied and the frame composed, one row changed or every row, under a selection, scrolled back half a
+// page, with a link marked, with colors set by the program or the settings, underlines colored by index and
+// the screen reversed; and of a pane beside three others, the one with the focus or another, dimmed or not
 func BenchmarkFrame(b *testing.B) {
 	const w, h, lines = 240, 66, 1000
 	linked := func(cl *client, s *session) { // the pointer over a link on the first row

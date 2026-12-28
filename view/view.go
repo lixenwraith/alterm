@@ -16,12 +16,11 @@ import (
 	"github.com/lixenwraith/terminal"
 )
 
-// Screen is a session's screen as a client keeps it: State.Cols by State.Rows
-// cells, a bit for each row that wraps and the state beside them, its view
-// scrolled Back lines into the History kept above it. Extras are the cells', none
-// where no cell holds one, Palette the colors its program set, nil for none, and
-// Names its clusters' runes, by their number less core.ClusterFirst. Numbers, where another
-// session in the frame numbers clusters too, is what each has there, and Links that of its links.
+// Screen is a session's screen as a client keeps it: State.Cols by State.Rows cells, a bit for each row that
+// wraps and the state beside them, its view scrolled Back lines into the History kept above it. Extras are the
+// cells', none where no cell holds one, Palette the colors its program set, nil for none, and Names its
+// clusters' runes, by their number less core.ClusterFirst. Numbers, where another session in the frame numbers
+// clusters too, is what each has there, and Links that of its links.
 type Screen struct {
 	State   core.State
 	Cells   []core.Cell
