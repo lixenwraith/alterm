@@ -45,7 +45,7 @@ struct core_extra {
 
 /* Form is the version of the form Save gives a core in, which doc/core.md lays out,
  * FormLeast the oldest that Load takes, and PartMost the bytes a part has at most. From
- * PartLate down are the parts that a core of before v0.37.0 does not take. */
+ * PartLate down are the parts that a core of before there were any does not take. */
 #define CORE_FORM 1
 #define CORE_FORM_LEAST 1
 #define CORE_PART_MOST 4194304

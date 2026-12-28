@@ -79,12 +79,11 @@ func faulty(more ...[2]string) [][2]string {
 	return append(more, [2]string{last, failing + last})
 }
 
-// The binaries of the hand-over's tests, each alterm's own but for lines of its files: one
-// whose saved form is of the next version, one whose messages are, one of before a shell's marks
-// were in either, whose core takes no part of them, one of before its commands had their times and
-// numbers there, one of before there was a tree, one that
-// fails where it is told to, and that with short bounds; one that does not know the word by which
-// a server is asked what it has to tell, and one that ends as it brings back what was kept
+// The binaries of the hand-over's tests, each alterm's own but for lines of its files: one whose
+// saved form or whose messages are of the next version; those of before a shell's marks, their
+// commands' times and the tree, whose core takes no part of what they had not; one that fails where
+// told to, and that with short bounds; and one that knows no word for what a server has to tell, and
+// one that ends as it brings back what was kept
 var variants = map[string]map[string][][2]string{
 	"alterm": nil,
 	"unmarked": {"wire/wire.go": {{"const Version = 9\n", "const Version = 7\n"}},

@@ -232,7 +232,7 @@ of each version, and the leader's end. The list is of version 4:
 - It has each session's commands' times, the colors its core was told, and what there was to tell of
   the sessions kept; and of a client the colors it draws in, that it answers for a selection, the
   questions it was asked and did not answer yet, and how much of what is to tell it heard.
-- Version 3, of an alterm of v0.32.0 to v0.36.0, had none of that. It is written for an alterm whose
+- Version 3, of an alterm of v0.32.0 to v0.37.0, had none of that. It is written for an alterm whose
   messages are of version 8, and each core's parts from `PartLate` down are left out for it: so going
   back to such a one, and on again, loses the times of all commands but the last.
 - Version 2, of an alterm of v0.26.0 to v0.31.0, had nothing of a shell's marks. It is written for
@@ -553,11 +553,11 @@ idle, wakeups/s                              0         0         0
   is the last, 0.17 half a million lines back, and 280 where there is none of its kind.
 - A program that asks for its session's facts, started for that, has them in 3.5 ms.
 
-With what is told of a client's colors, a command's time and a selection asked for, against the build
-before (v0.36.0) and a copy of it: instructions under callgrind, those of `BenchmarkFeed` in millions a pass,
-of ten passes less one, forty for the last; those of an update and of a read of 3 KB fed to a session, plain
-and ahead of it a prompt and a command with their four marks, of 10,000; and `BenchmarkThroughput` in six rounds
-in turn, medians:
+With what is told of a client's colors, a command's time and a selection asked for, against v0.36.0,
+whose core and server are those of the build before, and a copy of it: instructions under callgrind,
+those of `BenchmarkFeed` in millions a pass, of ten passes less one, forty for the last; those of an
+update and of a read of 3 KB fed to a session, plain and ahead of it a prompt and a command with their
+four marks, of 10,000; and `BenchmarkThroughput` in six rounds in turn, medians:
 
 ```
                                         before        copy        this

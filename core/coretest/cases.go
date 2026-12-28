@@ -8,12 +8,11 @@ import (
 	"github.com/lixenwraith/terminal"
 )
 
-// kase is a program's bytes and what they leave on a screen of cols by rows, 10
-// by 4 where none is named, resized to resize where it names a size, fed then,
-// and where undone resized back: the rows' text, the cursor's column and row, the
-// answers, and whatever else check reads. Its core is told of colors and of what the
-// program may, where it names either. apart says why another terminal is not expected
-// to show the same.
+// kase is a program's bytes, to a core told of colors and of what it may, and what they leave on
+// a screen of cols by rows, 10 by 4 where none is named, resized to resize where it names a size,
+// fed then, and where undone resized back: the rows' text, the cursor's column and row, the
+// answers, and whatever else check reads. apart says why another terminal is not expected to show
+// the same.
 type kase struct {
 	name       string
 	tier       Tier

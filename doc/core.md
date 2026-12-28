@@ -256,7 +256,8 @@ it says its directory. The lines that have one say them are in the README.
   none of is answered by what `Own` told, or else as xterm's palette and terminal's own colors
   have it. `Own` numbers them all: the palette, OSC 10's to 19's from 256 on, OSC 5's from 266; of
   those past 257 one not told is the foreground or the background, as the terminal draws it.
-  Told, they are no color the program set, and no part of a saved core.
+  Told, they are no color the program set, and no part of a saved core. Set to the same colors, xterm 390
+  answers for each of them, and for `Co` and `RGB`, byte for byte as the core does.
   `Palette` gives what the program set, `State().Colors` counts the sets and
   resets.
 - OSC 5 and 12 to 19, bold text's colors and the cursor's among them, are set,
