@@ -51,7 +51,8 @@ func statusOf(status []byte) uint16 {
 }
 
 // shell acts on OSC 133: A as a prompt begins, B as the command line does, C as a command does
-// and D as it ends, with its status. A D with no C ahead of it ends none.
+// and D as it ends, with its status. A D with no C ahead of it ends none, but where it is one said
+// again, as zsh does: once ahead of its sign for output that ends in no line's end, and once by its hook.
 func (v *VT) shell(arg []byte) {
 	what, more, args := cut(arg)
 	if len(what) != 1 || what[0] < 'A' || what[0] > 'D' {
@@ -75,8 +76,9 @@ func (v *VT) shell(arg []byte) {
 			v.status, n = status, v.commands
 		}
 	}
+	again := kind == core.MarkEnd && v.lastMark == core.MarkEnd && status > 0
 	v.lastMark = kind
-	v.lays(uint16(kind)|status<<kindBits, n)
+	v.lays(uint16(kind)|status<<kindBits, n, again)
 }
 
 // base is the number screen s's top row has among its marks
@@ -115,8 +117,9 @@ func (v *VT) seek(s, y, x int) int {
 }
 
 // lays puts a mark where the next rune goes: past the row's last cell where that wraps first.
-// A row kept as text has none past its end, so what goes on there moves none.
-func (v *VT) lays(what uint16, n uint32) {
+// A row kept as text has none past its end, so what goes on there moves none. One said again is of the
+// command that the same one there is of.
+func (v *VT) lays(what uint16, n uint32, again bool) {
 	x, s := v.x, v.alt
 	if v.wrapNext {
 		x++
@@ -136,6 +139,9 @@ func (v *VT) lays(what uint16, n uint32) {
 	}
 	switch {
 	case i < len(all) && all[i].line == m.line && all[i].x == m.x && all[i].kind() == m.kind():
+		if again && all[i].what == what {
+			m.n = all[i].n
+		}
 		all[i] = m
 	case i == len(all) && (i < core.MarkMost || all[i-core.MarkMost].line != m.line) || // the last of all, as most are
 		v.seek(s, v.y+1, 0)-v.seek(s, v.y, 0) < core.MarkMost:
@@ -160,7 +166,7 @@ func (v *VT) wrapMarked() {
 	v.lineFeed()
 	v.x = v.lft
 	for _, m := range over {
-		v.lays(m.what, m.n)
+		v.lays(m.what, m.n, false)
 	}
 }
 

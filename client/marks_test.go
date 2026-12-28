@@ -100,16 +100,17 @@ func promptOf(i int) string { return fmt.Sprintf("P%d$ ", i) }
 func asPrompt(i int) string { return "\x1b]133;A\a" + promptOf(i) + "\x1b]133;B\a" }
 
 // lines entered of r's own: some that fail, some empty, which say the last status again, or 130 where one
-// was left by Ctrl+C, some that print nothing, and some whose output ends in no line's end
+// was left by Ctrl+C, some that print nothing, and some whose output ends in no line's end; and by turns in
+// a shell that says each end twice
 func enteredBy(r *rand.Rand) (all []entered) {
-	status := 0
+	status, twice := 0, r.IntN(3) == 0
 	for i := range 3 + r.IntN(12) {
-		e := entered{line: fmt.Sprintf("run %d", i)}
+		e := entered{line: fmt.Sprintf("run %d", i), twice: twice}
 		if r.IntN(5) == 0 {
 			if r.IntN(3) == 0 {
 				status = 130
 			}
-			all = append(all, entered{status: status})
+			all = append(all, entered{status: status, twice: twice})
 			continue
 		}
 		for j := range r.IntN(5) {
@@ -526,11 +527,16 @@ func TestTheCommandsThatFailedHaveAGround(t *testing.T) {
 				s, whole := c.focus, d.whole(c.focus.screen.State)
 				want, either := map[view.Spot]bool{}, map[view.Spot]bool{}
 				for i, e := range all {
-					from, ok := spotOf(whole, promptOf(i)+e.line)
+					text := promptOf(i) + e.line
+					from, ok := spotOf(whole, text)
+					if !ok && e.line != "" { // its last letter may be at the row's end, where the erase behind it takes that
+						text = text[:len(text)-1]
+						from, ok = spotOf(whole, text)
+					}
 					if !ok || e.line == "" || e.status == 0 {
 						continue
 					}
-					found, _ := scan(glyphs(whole), promptOf(i)+e.line, view.Spot{Line: math.MinInt64}, false)
+					found, _ := scan(glyphs(whole), text, view.Spot{Line: math.MinInt64}, false)
 					for at := from; at.Line <= found.End.Line; at.X++ {
 						if at.X == int(s.screen.State.Cols) {
 							at.Line, at.X = at.Line+1, -1
@@ -572,7 +578,7 @@ func TestTheCommandsThatFailedHaveAGround(t *testing.T) {
 						if r.IntN(4) == 0 {
 							d.writes, all = append(d.writes, entered{status: 130}.written()+asPrompt(len(all)+1)), append(all, entered{status: 130})
 						}
-						e := entered{line: fmt.Sprintf("more %d", len(all)), status: max(r.IntN(6)-3, 0)}
+						e := entered{line: fmt.Sprintf("more %d", len(all)), status: max(r.IntN(6)-3, 0), twice: all[0].twice}
 						for j := range r.IntN(3) * r.IntN(6) {
 							e.out += fmt.Sprintf("out %d\n", j)
 						}
@@ -635,10 +641,7 @@ func TestTheStripTellsOfTheCommandTheViewStandsAt(t *testing.T) {
 	for seed := range uint64(400) {
 		synctest.Test(t, func(t *testing.T) {
 			r := rand.New(rand.NewPCG(seed, 46))
-			all, runs, twice := enteredBy(r), r.IntN(4) == 0, r.IntN(3) == 0
-			for i := range all {
-				all[i].twice = twice
-			}
+			all, runs := enteredBy(r), r.IntN(4) == 0
 			if n := len(all) - 1; all[n].line == "" {
 				runs = false
 			}
@@ -720,7 +723,7 @@ func TestTheStripTellsOfTheCommandTheViewStandsAt(t *testing.T) {
 						d.writes = append(d.writes, "and on"+fmt.Sprintf("\x1b]133;D;%d\a", last.status)+asPrompt(len(all)))
 					}
 					for range 1 + r.IntN(3) {
-						e := entered{line: fmt.Sprintf("more %d", len(all)), status: max(r.IntN(6)-3, 0), twice: twice}
+						e := entered{line: fmt.Sprintf("more %d", len(all)), status: max(r.IntN(6)-3, 0), twice: all[0].twice}
 						for j := range r.IntN(3) * r.IntN(6) {
 							e.out += fmt.Sprintf("out %d\n", j)
 						}

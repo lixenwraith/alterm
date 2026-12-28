@@ -194,7 +194,9 @@ it says its directory. The lines that have one say them are in the README.
 - `State().Commands` counts the `C`s and `Mark` is the last mark's kind: `A` or `B`, the shell is at a
   prompt; `C`, a command runs. `Status` is the last command's, -1 while it runs and where none was
   told. A `D` ends the command that a `C` right ahead of it began. Any other, as bash and zsh print
-  on an empty line and on a Ctrl+C at the prompt, leaves its mark and changes no status.
+  on an empty line and on a Ctrl+C at the prompt, leaves its mark and changes no status. Where it is
+  the `D` right ahead of it said again, of the same status at the same cell, as zsh says every end with
+  the README's lines, the mark is still that of the command which ended.
 - What follows a letter behind a semicolon is read past, but for `D`'s status and `A;k=s` or `A;k=c`,
   the prompt of a line that goes on, which is no mark. Other letters are none.
 - `Dir` is OSC 7's URI as it came, one past 4,096 bytes dropped, and `State().Dirs` counts them.
