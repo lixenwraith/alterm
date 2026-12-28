@@ -412,7 +412,7 @@ lost; `alterm ls` says all of it, once:
   changed in those seconds, 60 by default, and the line says `a save: the server was not ended`.
 - Who ends the last session, by its shell's `exit` or by `alterm kill`, is brought back nothing. A machine
   that goes down may end the shells ahead of the server: one told to end within five seconds of a shell's
-  end brings that back too. So for those five seconds the server and the file stay, whoever ended it.
+  end brings that back too. So the server and the file stay for five seconds behind the last shell's end.
 - Not kept are a program's arguments, its title, what a shell had set, and the lines, unless `history` in
   `[restore]` says how many of each pane's last ones are. They then stand above the new shell with their
   colors, links less where they lead. The file is the user's alone, but holds all that the panes showed,
