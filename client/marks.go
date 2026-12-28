@@ -1,6 +1,7 @@
 package client
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strings"
@@ -255,39 +256,44 @@ func (c *client) failedAbove(l *look, from view.Spot) {
 }
 
 // judges goes to the prompt of the command that end ended, where it failed and that lies ahead of most,
-// and else goes on ahead of next. A shell says the last status again on an empty line, so that a
-// command began there is asked for too.
+// and else goes on ahead of next
 func (c *client) judges(l *look, end mark, most, next view.Spot) {
 	if end.status <= 0 {
 		c.failedAbove(l, next)
 		return
 	}
-	c.commandOf(l, end, func(prompt, output mark, status int) {
+	asks := func(kind uint8, from view.Spot, back bool, take func(m mark)) { c.seeks(l, kind, from, back, take) }
+	commandOf(asks, end, func(prompt, output mark) {
 		if !prompt.ok {
 			prompt = output
 		}
-		if s := l.of; !prompt.ok || status <= 0 || !behind(most, prompt.at) {
+		if s := l.of; !prompt.ok || !behind(most, prompt.at) {
 			c.failedAbove(l, next)
 		} else {
 			if s.mode == nil {
 				c.enter(s)
 			}
 			c.comesTo(s, prompt.at)
-			c.ends(fmt.Sprintf("exit %d", status))
+			c.ends(fmt.Sprintf("exit %d", end.status))
 		}
 	})
 }
 
-// commandOf finds the command that ran last as end was printed: its prompt, where its output begins,
-// and the status it ended with, that of the first end behind that
-func (c *client) commandOf(l *look, end mark, then func(prompt, output mark, status int)) {
-	c.seeks(l, core.MarkOutput, after(end.at), true, func(output mark) {
+// commandOf finds by asks the command that end ended: its prompt, and where its output begins. A shell
+// says a status on an empty line too, and on one left by Ctrl+C, which ends none: a prompt then stands
+// between the end and the last output ahead of it.
+func commandOf(asks func(kind uint8, from view.Spot, back bool, take func(m mark)), end mark, then func(prompt, output mark)) {
+	asks(core.MarkOutput, after(end.at), true, func(output mark) {
 		if !output.ok {
-			then(output, output, -1)
+			then(mark{}, mark{})
 			return
 		}
-		c.seeks(l, core.MarkEnd, ahead(output.at), false, func(first mark) {
-			c.seeks(l, core.MarkPrompt, output.at, true, func(prompt mark) { then(prompt, output, first.status) })
+		asks(core.MarkPrompt, ahead(output.at), false, func(next mark) {
+			if next.ok && behind(end.at, next.at) {
+				then(mark{}, mark{})
+				return
+			}
+			asks(core.MarkPrompt, output.at, true, func(prompt mark) { then(prompt, output) })
 		})
 	})
 }
@@ -374,10 +380,7 @@ func takes(line, copied bool) func(*client, *session) {
 					return
 				}
 				c.partOf(l, output, line, func(from, to view.Spot) {
-					end, whole := ahead(to), to.X == 0
-					if whole { // up to the end of the row above
-						end = view.Spot{Line: to.Line - 1, X: max(int(s.screen.State.Cols)-1, 0)}
-					}
+					end, whole := upTo(s, to)
 					switch {
 					case behind(from, end):
 						c.ends(noOutput)
@@ -456,4 +459,169 @@ func (c *client) handed(s *session, sel *selection, took bool) {
 	if c.owed = true; says != "" {
 		c.message = says
 	}
+}
+
+// fails is what a client knows of the commands that failed among a session's lines, the cells of each
+// one's prompt and command line: of those that ended on the lines from lo up to hi, and of the first
+// behind each part of them it asked for, whose prompt may be among them. With live there is none behind
+// hi yet, as no command ended since.
+type fails struct {
+	all    []view.Selection // by where they begin
+	lo, hi int64
+	live   bool
+	n      uint32     // of the walk over their ends that asks now, 0 for none
+	walks  uint32     // how many there were
+	seq    uint32     // the update a walk came to lines past, behind which there is another
+	late   bool       // and none is before
+	was    core.State // the session's ahead of an update
+}
+
+// endsOf is how many commands a session's shell said the end of, by what a state has of its marks
+func endsOf(st *core.State) uint32 {
+	if st.Mark == core.MarkOutput {
+		return st.Commands - 1
+	}
+	return st.Commands
+}
+
+// asksFailed asks for the commands that failed on the lines s's pane shows, but those known: no frame
+// waits for them, and each prompt has its ground in the one behind the answers
+func (c *client) asksFailed(s *session) {
+	f, st := s.fails, &s.screen.State
+	if f == nil {
+		f = new(fails)
+		s.fails, s.pane.Fails = f, c.cfg.Panes.PromptFailed.RGB
+	}
+	if f.n != 0 || f.late && f.seq == s.seq || !s.applied || st.Mark == 0 && st.Commands == 0 || st.Modes&core.ModeAltScreen != 0 || s.sought.reach > 0 {
+		return
+	}
+	oldest, end := s.screen.Lines()
+	lo := max(c.first(s), oldest)
+	hi := min(lo+int64(c.height(s)), end)
+	switch {
+	case f.hi <= f.lo || hi < f.lo || lo > f.hi && !f.live || f.hi-f.lo > seekRows: // none is known beside
+		f.all, f.lo, f.hi, f.live = nil, lo, lo, false
+		c.regrounds(s)
+	case lo < f.lo:
+		hi = f.lo
+	case hi > f.hi && !f.live:
+		lo = f.hi
+	default:
+		return
+	}
+	f.walks, f.late = f.walks+1, false
+	f.n = f.walks
+	w := &walk{of: s, f: f, n: f.n, lo: lo, hi: hi, all: hi == end}
+	c.walkOn(w, view.Spot{Line: lo, X: -1})
+}
+
+// walk goes from one end of a command to the next over the lines from lo up to hi, and to the first
+// behind them, all where those are the last there are, and has found what failed so far
+type walk struct {
+	of     *session
+	f      *fails
+	n      uint32
+	lo, hi int64
+	all    bool
+	found  []view.Selection
+}
+
+// asksOn asks w's next question, whose answer take has unless w is over by then
+func (c *client) asksOn(w *walk, kind uint8, from view.Spot, back bool, take func(m mark)) {
+	is := func() bool { return w.of.fails == w.f && w.f.n == w.n }
+	c.asksMark(w.of, kind, from, back, func(m mark) {
+		if is() {
+			take(m)
+		}
+	}, func() {
+		if is() {
+			w.f.n, w.f.late, w.f.seq = 0, true, w.of.seq
+		}
+	})
+}
+
+// walkOn goes on with w to the first end behind a cell, and with none there, or one behind hi, to its own
+func (c *client) walkOn(w *walk, from view.Spot) {
+	c.asksOn(w, core.MarkEnd, from, false, func(end mark) {
+		if !end.ok {
+			c.walked(w)
+			return
+		}
+		next := func() {
+			if end.at.Line >= w.hi {
+				c.walked(w)
+			} else {
+				c.walkOn(w, end.at)
+			}
+		}
+		if end.status <= 0 {
+			next()
+			return
+		}
+		asks := func(kind uint8, from view.Spot, back bool, take func(m mark)) { c.asksOn(w, kind, from, back, take) }
+		commandOf(asks, end, func(prompt, output mark) {
+			if prompt.ok {
+				last, _ := upTo(w.of, output.at)
+				w.found = append(w.found, view.Selection{Start: prompt.at, End: last})
+			}
+			next()
+		})
+	})
+}
+
+// upTo is the last cell of s's ahead of one, and whether that is the last of the row above
+func upTo(s *session, to view.Spot) (last view.Spot, above bool) {
+	if to.X > 0 {
+		return ahead(to), false
+	}
+	return view.Spot{Line: to.Line - 1, X: max(int(s.screen.State.Cols)-1, 0)}, true
+}
+
+// walked has w's session know what w found
+func (c *client) walked(w *walk) {
+	f, n := w.f, len(w.f.all)
+	for _, is := range w.found {
+		if i, known := slices.BinarySearchFunc(f.all, is, func(a, b view.Selection) int {
+			return cmp.Or(cmp.Compare(a.Start.Line, b.Start.Line), cmp.Compare(a.Start.X, b.Start.X))
+		}); !known {
+			f.all = slices.Insert(f.all, i, is)
+		}
+	}
+	f.n, f.lo, f.hi, f.live = 0, min(f.lo, w.lo), max(f.hi, w.hi), f.live || w.all
+	if len(f.all) > n {
+		c.regrounds(w.of)
+	}
+	c.asksFailed(w.of)
+}
+
+// regrounds has s's pane show the prompts of the commands that are known to have failed
+func (c *client) regrounds(s *session) {
+	s.pane.Failed, c.owed = slices.Clone(s.fails.all), true
+}
+
+// follows has what is known of s's commands be what holds behind an update u of it: of lines numbered
+// anew, or of the other screen, nothing, and else all but a prompt that was written on. With one, or a
+// command ended since, those that ended on the screen's lines are asked for again.
+func (c *client) follows(s *session, u *wire.Update) {
+	f, st, was, top := s.fails, &s.screen.State, &s.fails.was, s.screen.Top()
+	up, anew := view.Since(was.Lines, st.Lines)
+	if anew != 0 || (st.Modes^was.Modes)&core.ModeAltScreen != 0 {
+		s.fails, s.pane.Failed = nil, nil
+		return
+	}
+	n := len(f.all)
+	for i := n - 1; i >= 0 && f.all[i].End.Line >= top; i-- {
+		for line := max(f.all[i].Start.Line, top); line <= f.all[i].End.Line; line++ {
+			if marks(u.Dirty, int(line-top)) {
+				f.all = slices.Delete(f.all, i, i+1)
+				break
+			}
+		}
+	}
+	if len(f.all) < n {
+		c.regrounds(s)
+	} else if endsOf(st) == endsOf(was) {
+		return
+	}
+	f.n, f.live, f.hi = 0, false, max(min(f.hi, top-up), f.lo)
 }

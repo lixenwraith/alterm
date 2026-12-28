@@ -454,7 +454,7 @@ func (c *client) hidden(s *session) (kept bool) {
 			s.mode.goes, s.mode.then = nil, nil
 		}
 		s.attached, s.owes, s.asking, s.coloring, s.naming, s.told = false, false, false, false, false, size{}
-		s.of.left = time.Now().UnixNano()
+		s.of.left, s.fails, s.pane.Failed = time.Now().UnixNano(), nil, nil
 		c.put(&wire.Detach{Session: s.id})
 	}
 	return s.mode != nil || s.screen.Back > 0 || s.sel != nil

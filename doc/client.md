@@ -433,15 +433,20 @@ lays out its frames and `config` reads its settings.
 - What a command of the marks' looks for it asks of the server, one `Mark` behind another, each from where the
   one before was found (`client.look`): 45 us each, and three to seven for a command and what it printed. Nothing
   waits for it but what is typed behind, and that as behind a motion, 50 ms at most.
-- A command that ran is one from the last output's mark (`C`) ahead of an end's (`D`) to the first end behind it.
-  bash and zsh print the last status again on an empty line and on a Ctrl+C at the prompt, so a `D` alone tells of
-  no command, and that of a command that failed is held to its `C`.
+- bash and zsh print a status on an empty line too, the last again, and on one left by Ctrl+C, 130. So an end
+  (`D`) tells of a command that failed only where no prompt (`A`) stands between it and the last output (`C`)
+  ahead of it.
 - The one that looks for what failed asks for one end after another, which are 40,000 in a full history. So it
   rests as a tenth of a second is over (`lookMost`), nothing waits for it, and a key typed ends it.
 - Where the lines are numbered anew under a look, or a mark is on a line of an update still to come, it begins
   again behind that update, from the view as a new width has it.
 - A text is handed to the clipboard by a selection that no frame shows (`unshown`), so it is taken as any is: its
   lines as they come, 4,096 an answer, and none kept. The one there was is back behind it.
+- With `prompt_failed` set the commands that failed on the lines a pane shows are asked for behind the frame that
+  shows them (`client.asksFailed`): each end there in turn and the first behind, whose prompt may be among them, and
+  three marks more for each that failed. What is known stays so for lines above, whatever comes: a page beside asks
+  for its own lines alone, and the screen's are asked for again as a command ends there. A prompt written on, lines
+  numbered anew and the other screen are known no more.
 
 ## The window's size, and its text's
 
@@ -1038,3 +1043,15 @@ every row, dimmed, of another               -         -      4948
 - A pane dimmed costs 0.6 ns a cell of the rows an update marks, 3,808 cells in the last row.
 - A window whose cursor blinks takes 0.7 to 1.4 ms of CPU a second for its 15 s, the build before 0.9 to 1.1,
   three windows of each at once; then neither wakes. With `blink_rest = 0` it goes on taking that.
+
+A page scrolled back through 4,000 commands of two lines each at 240x66, one in five of them failed, nested on a
+terminal that takes every byte at once, from its key to the page and to the last ground on it, 465 pages each, ms:
+
+```
+                                   the page       its grounds
+                                  p50    p90       p50    p90
+prompt_failed unset              1.21   2.73         -      -
+prompt_failed set                1.29   3.02      5.93   7.85
+```
+
+- A page asks 36 questions, 110 us each in the client's loop. No frame waits for them.

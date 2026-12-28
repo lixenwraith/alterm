@@ -221,10 +221,13 @@ func ownAs() (file, loose) {
 					Left  string "toml:\"left\""
 					Right string "toml:\"right\""
 				} "toml:\"arrows\""
-				Dim    bool     "toml:\"dim\""
-				Ground string   "toml:\"ground\""
-				Label  []string "toml:\"label\""
-				Step   int      "toml:\"step\""
+				Dim          bool   "toml:\"dim\""
+				Ground       string "toml:\"ground\""
+				PromptFailed struct {
+					Ground string "toml:\"ground\""
+				} "toml:\"prompt_failed\""
+				Label []string "toml:\"label\""
+				Step  int      "toml:\"step\""
 			}{Line: ruled{Kind: "light", Style: ""}, Focused: struct {
 				Kind   string "toml:\"kind\""
 				Nested string "toml:\"nested\""
@@ -234,7 +237,9 @@ func ownAs() (file, loose) {
 				Down  string "toml:\"down\""
 				Left  string "toml:\"left\""
 				Right string "toml:\"right\""
-			}{Up: "", Down: "", Left: "", Right: ""}, Dim: false, Ground: "", Label: []string{}, Step: 5}, Cursor: struct {
+			}{Up: "", Down: "", Left: "", Right: ""}, Dim: false, Ground: "", PromptFailed: struct {
+				Ground string "toml:\"ground\""
+			}{Ground: ""}, Label: []string{}, Step: 5}, Cursor: struct {
 				Color           string "toml:\"color\""
 				Block           drawn  "toml:\"block\""
 				Underline       drawn  "toml:\"underline\""
@@ -283,10 +288,13 @@ func ownAs() (file, loose) {
 					Left  string "toml:\"left\""
 					Right string "toml:\"right\""
 				} "toml:\"arrows\""
-				Dim    bool   "toml:\"dim\""
-				Ground string "toml:\"ground\""
-				Label  any    "toml:\"label\""
-				Step   int    "toml:\"step\""
+				Dim          bool   "toml:\"dim\""
+				Ground       string "toml:\"ground\""
+				PromptFailed struct {
+					Ground string "toml:\"ground\""
+				} "toml:\"prompt_failed\""
+				Label any "toml:\"label\""
+				Step  int "toml:\"step\""
 			}{Line: ruled{Kind: "light", Style: ""}, Focused: struct {
 				Kind   string "toml:\"kind\""
 				Nested string "toml:\"nested\""
@@ -296,7 +304,9 @@ func ownAs() (file, loose) {
 				Down  string "toml:\"down\""
 				Left  string "toml:\"left\""
 				Right string "toml:\"right\""
-			}{Up: "", Down: "", Left: "", Right: ""}, Dim: false, Ground: "", Label: []any{}, Step: 5}, Cursor: struct {
+			}{Up: "", Down: "", Left: "", Right: ""}, Dim: false, Ground: "", PromptFailed: struct {
+				Ground string "toml:\"ground\""
+			}{Ground: ""}, Label: []any{}, Step: 5}, Cursor: struct {
 				Color           string "toml:\"color\""
 				Block           drawn  "toml:\"block\""
 				Underline       drawn  "toml:\"underline\""

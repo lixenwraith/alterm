@@ -934,6 +934,7 @@ func FuzzAnyBytesFromAServer(f *testing.F) {
 		&wire.Rows{Session: 1, Row: -8, Cols: 20, Lines: 31, Wraps: []uint64{0x3}, Cells: cells, Planes: []uint64{0x81}, Extras: links},
 		recut, &wire.Rows{Session: 1, Row: -60, Cols: 10, Lines: 1<<32 + 60, Wraps: []uint64{0x5555}, Cells: slices.Repeat(cells, 4)[:600]},
 		&wire.Title{Session: 1, Text: "a ti\u0301tle \U0001f469\u200d\U0001f680"}, ofFour(0, 1, false), &wire.Attached{Session: 2, Cols: 3, Rows: 2}, update(2, 0, 3, 2, cells, 0),
+		&wire.Facts{Pane: wire.Pane{ID: 1, Command: wire.Command{Mark: core.MarkOutput, Status: -1, Began: 1}}},
 		ofFour(1, 2, true), ofFour(2, 3, false), &wire.Attached{Session: 3}, &wire.Attached{Session: 4}, update(3, 0, 20, 8, cells, core.ModeReverseScreen), update(4, 0, 2, 9, cells, 0), ofTabs(3, 1, 1, 2, 3),
 		&wire.Found{Session: 1, N: 1, Found: true, Lines: 30, First: wire.Spot{Row: -9, X: 3}, Last: wire.Spot{Row: -7, X: 40}},
 		&wire.Found{Session: 1, N: 2, Lines: 31}, &wire.Found{Session: 1, N: 3, Found: true, Lines: 30, First: wire.Spot{Row: -9, X: 3}, Status: 1},
@@ -980,7 +981,7 @@ func FuzzAnyBytesFromAServer(f *testing.F) {
 		f.Add(stream, uint8(from*32))
 		f.Add(stream, uint8(from*32+1))
 	}
-	cfg, drawn := set(f, paneKeys), set(f, paneKeys+"[panes]\ndim = true\nground = \"#14202c\"\nlabel = [\"program\", \"dir\"]\n"+
+	cfg, drawn := set(f, paneKeys), set(f, paneKeys+"[panes]\ndim = true\nground = \"#14202c\"\nlabel = [\"program\", \"dir\"]\nprompt_failed = { ground = \"#4a1212\" }\n[strip]\nright = [{ text = \"{status}{ took}\" }, { began = \"%S\", when = \"runs\" }]\nended = { mark = \"*\" }\n"+
 		"[cursor]\ncolor = \"#ffb000\"\nblink = \"always\"\npane_unfocused = { shape = \"block\", color = \"#555555\" }\nwindow_unfocused = { shape = \"bar\" }\n")
 	cfg.Links.Schemes, drawn.Links.Schemes = nil, nil // no opener runs
 	f.Fuzz(func(t *testing.T, data []byte, at uint8) {

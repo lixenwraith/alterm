@@ -15,6 +15,8 @@ import (
 	"github.com/lixenwraith/alterm/core/vt"
 	"github.com/lixenwraith/alterm/view"
 	"github.com/lixenwraith/alterm/wire"
+	"github.com/lixenwraith/color"
+	"github.com/lixenwraith/terminal"
 )
 
 // mark answers m as the server does
@@ -55,30 +57,38 @@ type entered struct {
 func shell(cols, rows int, all []entered, runs bool) *vt.VT {
 	k := vt.New(cols, rows, 1000)
 	for i, e := range all {
-		k.Feed([]byte(asPrompt(i) + e.line + "\r\n"))
-		if e.line != "" {
-			k.Feed([]byte("\x1b]133;C\a" + strings.ReplaceAll(e.out, "\n", "\r\n")))
+		if k.Feed([]byte(asPrompt(i))); runs && i == len(all)-1 {
+			k.Feed([]byte(strings.Split(e.written(), "\x1b]133;D")[0]))
+			return k
 		}
-		if !runs || i < len(all)-1 {
-			k.Feed(fmt.Appendf(nil, "\x1b]133;D;%d\a", e.status))
-		}
+		k.Feed([]byte(e.written()))
 	}
-	if !runs {
-		k.Feed([]byte(asPrompt(len(all))))
-	}
+	k.Feed([]byte(asPrompt(len(all))))
 	return k
+}
+
+// written is what the terminal is sent of e behind its prompt
+func (e entered) written() string {
+	text := e.line + "\r\n"
+	if e.line != "" {
+		text += "\x1b]133;C\a" + strings.ReplaceAll(e.out, "\n", "\r\n")
+	}
+	return text + fmt.Sprintf("\x1b]133;D;%d\a", e.status)
 }
 
 func promptOf(i int) string { return fmt.Sprintf("P%d$ ", i) }
 func asPrompt(i int) string { return "\x1b]133;A\a" + promptOf(i) + "\x1b]133;B\a" }
 
-// lines entered of r's own: some that fail, some empty, which say the last status again, some that
-// print nothing, and some whose output ends in no line's end
+// lines entered of r's own: some that fail, some empty, which say the last status again, or 130 where one
+// was left by Ctrl+C, some that print nothing, and some whose output ends in no line's end
 func enteredBy(r *rand.Rand) (all []entered) {
 	status := 0
 	for i := range 3 + r.IntN(12) {
 		e := entered{line: fmt.Sprintf("run %d", i)}
 		if r.IntN(5) == 0 {
+			if r.IntN(3) == 0 {
+				status = 130
+			}
 			all = append(all, entered{status: status})
 			continue
 		}
@@ -213,7 +223,7 @@ func TestAShellsMarksAreGoneTo(t *testing.T) {
 					if !sized && (s.screen.Back != back || (s.mode != nil) != moded) {
 						fails("the view moved, to %d lines back", s.screen.Back)
 					}
-				case key < 2 && !moded && lost:
+				case key < 2 && !moded && (lost || sized && (s.screen.Back == 0 || back == 0)): // or the live screen, which it was or went to, begins elsewhere
 				case key < 2 && !moded:
 					if to := prompt(want); to.Line < s.screen.Top() && c.first(s) != to.Line || to.Line >= s.screen.Top() && s.screen.Back != 0 {
 						fails("the view begins at line %d, and the prompt is on %d of %d", c.first(s), to.Line, s.screen.Top())
@@ -299,10 +309,10 @@ func TestEachCommandAsksForItsMarks(t *testing.T) {
 		{"by the mode's own key", "ctrl_b [ k k [", 0, 0, []step{{prompt, true, at(21, 0), true, at(12, 0), -1}}, 0, "12 0", "", ""},
 		{"out of its view", "ctrl_b [ H ]", 60, 0, []step{{prompt, false, at(-60, 0), true, at(-30, 2), -1}}, 30, "-30 2", "", ""},
 		{"what failed", "alt_c", 0, 0, []step{{end, false, at(23, 80), false, at(0, 0), -1}, {end, true, at(23, 81), true, at(20, 0), 0}, {end, true, at(20, 0), true, at(15, 0), 3},
-			{output, true, at(15, 1), true, at(5, 0), -1}, {end, false, at(5, -1), true, at(15, 0), 3}, {prompt, true, at(5, 0), true, at(4, 0), -1}}, 0, "4 0", "exit 3", ""},
+			{output, true, at(15, 1), true, at(5, 0), -1}, {prompt, false, at(5, -1), true, at(15, 0), -1}, {prompt, true, at(5, 0), true, at(4, 0), -1}}, 0, "4 0", "exit 3", ""},
 		{"and an empty line's end behind one that did not", "alt_c", 0, 0, []step{{end, false, at(23, 80), false, at(0, 0), -1}, {end, true, at(23, 81), true, at(15, 0), 130},
-			{output, true, at(15, 1), true, at(5, 0), -1}, {end, false, at(5, -1), true, at(9, 0), 0}, {prompt, true, at(5, 0), true, at(4, 0), -1}, {end, true, at(15, 0), false, at(0, 0), -1}}, 0, "", "no command failed", ""},
-		{"the one the view ends in", "alt_c", 30, 0, []step{{end, false, at(-7, 80), true, at(9, 0), 1}, {output, true, at(9, 1), true, at(-49, 0), -1}, {end, false, at(-49, -1), true, at(9, 0), 1},
+			{output, true, at(15, 1), true, at(5, 0), -1}, {prompt, false, at(5, -1), true, at(9, 0), -1}, {end, true, at(15, 0), false, at(0, 0), -1}}, 0, "", "no command failed", ""},
+		{"the one the view ends in", "alt_c", 30, 0, []step{{end, false, at(-7, 80), true, at(9, 0), 1}, {output, true, at(9, 1), true, at(-49, 0), -1}, {prompt, false, at(-49, -1), true, at(9, 0), -1},
 			{prompt, true, at(-49, 0), true, at(-50, 0), -1}}, 50, "-50 0", "exit 1", ""},
 		{"the last output", "alt_e", 0, 0, []step{{output, true, at(23, 81), true, at(10, 0), -1}, {end, false, at(10, -1), true, at(12, 0), 0}, {prompt, false, at(10, -1), true, at(12, 0), -1}}, 0, "", "output copied: 2 lines", "line 110\nline 111"},
 		{"of a shell that marks no end", "alt_e", 0, 0, []step{{output, true, at(23, 81), true, at(10, 0), -1}, {end, false, at(10, -1), false, at(0, 0), -1}, {prompt, false, at(10, -1), true, at(11, 0), -1}}, 0, "", "output copied: 1 line", "line 110"},
@@ -471,4 +481,124 @@ func TestALongOutputIsCopiedWhole(t *testing.T) {
 			t.Errorf("%d lines are kept, and %d frames show other cells selected than were", n, seen)
 		}
 	})
+}
+
+// The prompt of each command that failed, with its command line, has the settings' ground on every line
+// shown, and no other cell has it, once all that was asked is answered: live and scrolled back, as more
+// commands end, as the screen is cleared, on new sizes, over the alternate screen and in the mode. A cell
+// that has a ground of its own keeps that. Unset, no mark is asked for.
+func TestTheCommandsThatFailedHaveAGround(t *testing.T) {
+	of, own, grounds, asked := color.RGB{R: 0x4a, G: 0x12, B: 0x12}, "\x1b[48;5;4m", 0, 0
+	for seed := range uint64(400) {
+		synctest.Test(t, func(t *testing.T) {
+			r := rand.New(rand.NewPCG(seed, 45))
+			all := enteredBy(r)
+			cfg := marking(t, seed)
+			unset := seed%8 == 7
+			cfg.Panes.PromptFailed = config.Ink{RGB: of, Set: !unset}
+			d := drive(t, cfg, shell(24+r.IntN(30), 3+r.IntN(9), all, false), 0)
+			c := d.client
+			lost := map[int]bool{} // the ends that a clear took, which a client that asked before knows of yet
+			holds := func(what string) {
+				t.Helper()
+				s, whole := c.focus, d.whole(c.focus.screen.State)
+				want, either := map[view.Spot]bool{}, map[view.Spot]bool{}
+				for i, e := range all {
+					from, ok := spotOf(whole, promptOf(i)+e.line)
+					if !ok || e.line == "" || e.status == 0 {
+						continue
+					}
+					found, _ := scan(glyphs(whole), promptOf(i)+e.line, view.Spot{Line: math.MinInt64}, false)
+					for at := from; at.Line <= found.End.Line; at.X++ {
+						if at.X == int(s.screen.State.Cols) {
+							at.Line, at.X = at.Line+1, -1
+							continue
+						}
+						want[at] = !lost[i]
+						either[at] = lost[i]
+					}
+				}
+				frame, _ := d.term.last()
+				at := s.pane.Place
+				for y := range at.H {
+					line, on := c.line(s, y+at.Y)
+					if !on || s.screen.State.Modes&core.ModeAltScreen != 0 {
+						line = math.MinInt64
+					}
+					cells, _, _ := whole.Row(line)
+					for x := range min(at.W, int(s.screen.State.Cols)) {
+						cell := frame[(y+at.Y)*d.term.w+at.X+x]
+						is := cell.Attrs&(terminal.AttrBgColor|terminal.AttrReverse) == 0 && cell.Bg == of
+						should := want[view.Spot{Line: line, X: x}] && !unset && x < len(cells) && cells[x].Attrs&terminal.AttrBgDefault != 0
+						if should {
+							grounds++
+						}
+						if is != should && !either[view.Spot{Line: line, X: x}] && !(s.screen.Held && s.sel != nil) {
+							t.Fatalf("seed %d, %s: cell %d of line %d has the ground: %v, want %v, %d lines back, the frame\n%s\nof\n%+v", seed, what, x, line, is, should, s.screen.Back, strings.Join(d.shown(), "\n"), all)
+						}
+					}
+				}
+			}
+			holds("as it begins")
+			alt := false
+			for range 12 {
+				what := ""
+				switch n := r.IntN(9); {
+				case n < 3 && !alt:
+					what = "commands more"
+					for range 1 + r.IntN(3) {
+						if r.IntN(4) == 0 {
+							d.writes, all = append(d.writes, entered{status: 130}.written()+asPrompt(len(all)+1)), append(all, entered{status: 130})
+						}
+						e := entered{line: fmt.Sprintf("more %d", len(all)), status: max(r.IntN(6)-3, 0)}
+						for j := range r.IntN(3) * r.IntN(6) {
+							e.out += fmt.Sprintf("out %d\n", j)
+						}
+						if all = append(all, e); r.IntN(4) == 0 {
+							d.writes = append(d.writes, own+e.line+"\x1b[m\x1b[K")
+							e.line = "\r\x1b[" + fmt.Sprint(len(promptOf(len(all)-1))+len(e.line)) + "C"
+						}
+						d.writes = append(d.writes, e.written()+asPrompt(len(all)))
+					}
+				case n == 3 && !alt:
+					what = "a screen cleared"
+					for whole, i := d.whole(d.core.State()), 0; i < len(all); i++ { // with the ends on it, and what they said
+						if next, ok := spotOf(whole, promptOf(i+1)); !ok || next.Line >= whole.Top() {
+							lost[i] = true
+						}
+					}
+					d.writes = append(d.writes, "\x1b[H\x1b[2J"+asPrompt(len(all)))
+				case n == 4:
+					what, alt = "the other screen", !alt
+					d.writes = append(d.writes, map[bool]string{true: "\x1b[?1049h\x1b[Hfull", false: "\x1b[?1049l"}[alt])
+				case n == 5:
+					what = "a new size"
+					d.sizes = append(d.sizes, [2]int{24 + r.IntN(30), 3 + r.IntN(9)})
+				case n == 6 && !alt:
+					what = "the mode"
+					keys := []string{"ctrl_b [", "q", "ctrl_b [ g", "ctrl_b [ ["}
+					if unset {
+						keys = keys[:3] // the last asks for a mark
+					}
+					d.keys(r, keys[r.IntN(len(keys))])
+				default:
+					what = "scrolled"
+					c.scroll(c.focus, r.IntN(40)-20)
+					d.draw(nil)
+				}
+				d.settle(r)
+				if c.focus.mode != nil && what != "scrolled" && what != "the mode" { // whose lines are as they were
+					d.keys(r, "q")
+				}
+				holds(what)
+			}
+			if asked += len(d.marks); unset && len(d.marks) > 0 {
+				t.Fatalf("seed %d: with the key unset %d marks are asked for", seed, len(d.marks))
+			}
+		})
+	}
+	if grounds < 10000 {
+		t.Errorf("%d cells had a ground: too few to tell", grounds)
+	}
+	t.Logf("%d marks asked for", asked)
 }

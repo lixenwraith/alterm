@@ -170,6 +170,8 @@ type session struct {
 	sel  *selection // the cells selected
 	mode *mode      // the mode that selects by keys, nil where it is off
 
+	fails *fails // the commands that failed among its lines, nil where the settings show none
+
 	// Its links: whether any cell sent held an extra, and each link's URI once asked for, ""
 	// until it is here
 	linked bool
@@ -365,6 +367,9 @@ func (c *client) use(cfg config.Config) {
 	}
 	c.caret.set = c.styles()
 	c.view.Idle, c.view.Found = idle(cfg.Cursor.Pane), [2]color.RGB{cfg.Cursor.Find.Pane, cfg.Cursor.Find.Lines}
+	for _, s := range c.sessions {
+		s.fails, s.pane.Failed = nil, nil
+	}
 	c.retell(time.Now())
 	c.lay()
 	c.untold = true
@@ -645,6 +650,11 @@ func (c *client) draw() {
 	if c.look != nil {
 		c.looksAgain()
 	}
+	if c.cfg.Panes.PromptFailed.Set {
+		for _, s := range c.panes {
+			c.asksFailed(s)
+		}
+	}
 }
 
 // awaits asks for what a pane shows and the client has not, and reports whether the frame waits for
@@ -919,6 +929,9 @@ func (c *client) update(m wire.Message) error {
 	if c.strip.told {
 		c.looksUp(s, u)
 	}
+	if s.fails != nil {
+		s.fails.was = s.screen.State
+	}
 	cols, modes, lines := s.screen.State.Cols, s.screen.State.Modes, s.screen.State.Lines
 	s.screen.State, s.seq, s.owes, s.applied = u.State, u.Seq, true, true
 	if len(s.screen.Wraps) != len(u.Wraps) {
@@ -936,6 +949,9 @@ func (c *client) update(m wire.Message) error {
 	}
 	if c.look != nil {
 		c.outrun(s, lines, (u.State.Modes^modes)&core.ModeAltScreen != 0)
+	}
+	if s.fails != nil {
+		c.follows(s, u)
 	}
 	if !s.shown {
 		c.ack(s)

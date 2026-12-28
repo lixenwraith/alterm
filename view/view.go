@@ -7,6 +7,7 @@ package view
 import (
 	"math/bits"
 	"slices"
+	"sort"
 	"unicode"
 	"unicode/utf8"
 
@@ -335,6 +336,10 @@ type Pane struct {
 	Place  Rect
 	Planes []uint64 // the screen's rows that may hold an extra, a bit each
 	mixed  Palette  // where there are colors of its program's and the window's
+	// Failed is the prompts of commands that failed, with their command lines, on the ground of their
+	// own Fails where their program gave a cell none: a change is another list, as failed was the last
+	Failed, failed []Selection
+	Fails          color.RGB
 }
 
 // View is a frame W by H cells and what drawing the next one needs
@@ -646,7 +651,8 @@ func (p *Pane) draw(v *View, focused bool) {
 	if p.over && v.Top && (!focused || !held && back == 0) { // the strip is over the first, and nothing moves
 		lead = 1
 	}
-	remarked := (p.Selected != nil || p.selected) && p.reselect() || p.Link != p.link || s.Palette != p.set || turned != p.turned || (s.Numbers != nil) != p.numbered
+	remarked := (p.Selected != nil || p.selected) && p.reselect() || p.Link != p.link || s.Palette != p.set || turned != p.turned || (s.Numbers != nil) != p.numbered ||
+		len(p.Failed)+len(p.failed) > 0 && !same(p.Failed, p.failed)
 	if p.whole || s != p.shown || cols != p.cols || rows != p.rows || lead != p.lead || moved || remarked {
 		p.anew(v, lead, focused)
 	}
@@ -780,7 +786,7 @@ func (p *Pane) anew(v *View, lead int, focused bool) {
 	}
 	p.whole, p.lead, p.shown, p.link, p.numbered = false, lead, s, p.Link, s.Numbers != nil
 	p.cols, p.rows, p.back, p.set, p.first = int(s.State.Cols), int(s.State.Rows), max(s.Back, 0), s.Palette, 0
-	p.palette = p.set.over(own, &p.mixed)
+	p.palette, p.failed = p.set.over(own, &p.mixed), p.Failed
 	p.turned = s.State.Modes&core.ModeReverseScreen != 0
 	if p.held = s.Held; p.held {
 		p.first = s.first()
@@ -875,7 +881,7 @@ func (p *Pane) scrolled(top int64, w, h int) {
 
 // dressed reports whether a row is drawn otherwise than as its cells lie
 func (p *Pane) dressed() bool {
-	return p.selected || p.link != 0 || p.palette != nil || p.turned || p.numbered || p.dim || p.cols > p.w
+	return p.selected || p.link != 0 || p.palette != nil || p.turned || p.numbered || p.dim || p.cols > p.w || len(p.failed) > 0
 }
 
 // dress turns the rows damaged, w by h from line top on, where the screen's program reversed it,
@@ -890,6 +896,9 @@ func (p *Pane) dress(top int64, w, h int) {
 		for ; word != 0; word &= word - 1 {
 			if y := i<<6 | bits.TrailingZeros64(word); y < h {
 				row := p.body[y*p.stride : y*p.stride+w]
+				if len(p.failed) > 0 {
+					p.fail(row, top+int64(y))
+				}
 				if p.turned {
 					turn(row)
 				}
@@ -1037,6 +1046,26 @@ func renumber(cells []terminal.Cell, numbers []rune) {
 		if n := cells[i].Rune - core.ClusterFirst; n >= 0 {
 			if cells[i].Rune = utf8.RuneError; int(n) < len(numbers) {
 				cells[i].Rune = numbers[n]
+			}
+		}
+	}
+}
+
+// fail has the cells of a row, which shows line, that are of the prompt of a command that failed be on
+// the ground of that, but those that have one of their own
+func (p *Pane) fail(row []terminal.Cell, line int64) {
+	i := sort.Search(len(p.failed), func(i int) bool { return p.failed[i].End.Line >= line })
+	for ; i < len(p.failed) && p.failed[i].Start.Line <= line; i++ {
+		x0, x1, of := 0, len(row), &p.failed[i]
+		if line == of.Start.Line {
+			x0 = min(max(of.Start.X, 0), x1)
+		}
+		if line == of.End.Line {
+			x1 = max(min(of.End.X+1, x1), x0)
+		}
+		for x := range row[x0:x1] {
+			if c := &row[x0+x]; c.Attrs&(terminal.AttrBgDefault|terminal.AttrReverse) == terminal.AttrBgDefault {
+				c.Bg, c.Attrs = p.Fails, c.Attrs&^terminal.AttrBgColor
 			}
 		}
 	}

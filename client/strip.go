@@ -305,14 +305,11 @@ func runsFor(d time.Duration) (text string, next time.Duration) {
 // looksUp asks for the facts of s, a pane shown, where an update says that a command ended which the
 // tree has not told of: that tells once a second at most
 func (c *client) looksUp(s *session, u *wire.Update) {
-	was, is := &s.screen.State, &u.State
-	ran := was.Mark == core.MarkOutput
+	ended := endsOf(&u.State) != endsOf(&s.screen.State)
 	if p := c.paneOf(s.id); !s.applied {
-		ran = p != nil && p.Mark == core.MarkOutput
-	} else {
-		ran = ran || is.Commands != was.Commands
+		ended = p != nil && p.Mark == core.MarkOutput
 	}
-	if s.shown && ran && is.Mark != core.MarkOutput {
+	if s.shown && ended && u.State.Mark != core.MarkOutput {
 		c.put(&wire.Look{Session: s.id})
 	}
 }

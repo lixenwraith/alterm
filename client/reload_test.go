@@ -110,6 +110,7 @@ func anySettings(r *rand.Rand) string {
 	set("dim", "true", "false")
 	set("ground", fmt.Sprintf("%q", color()), `""`)
 	set("label", `["program"]`, `["dir", "program"]`)
+	set("prompt_failed", fmt.Sprintf("{ ground = %q }", color()), `{}`)
 	b.WriteString("[cursor]\n")
 	set("color", fmt.Sprintf("%q", color()))
 	set("bar", fmt.Sprintf(`{ color = %q, as = "block" }`, color()), `{ as = "underline" }`)
@@ -127,13 +128,15 @@ func anySettings(r *rand.Rand) string {
 		var pieces []string
 		for range r.IntN(3) {
 			pieces = append(pieces, fmt.Sprintf(one(`{ text = "%s", style = %q }`, `{ text = " {prefix}%s", style = %q, when = "prefix" }`,
-				`{ run = ["says", "%s"], every = 1, style = %q }`, `{ time = "%%Y%s", utc = true, style = %q }`), one("a", "bc"), style()))
+				`{ run = ["says", "%s"], every = 1, style = %q }`, `{ time = "%%Y%s", utc = true, style = %q }`,
+				`{ text = "{status}%s", style = %q, when = "passed" }`, `{ began = "%%Y%s", utc = true, style = %q }`), one("a", "bc"), style()))
 		}
 		set(side, "["+strings.Join(pieces, ", ")+"]")
 	}
 	set("tab", `{ text = "{number}{marks} " }`, fmt.Sprintf("{ style = %q }", style()))
 	set("shown", `{ text = "[{number}{ title}]" }`, fmt.Sprintf("{ style = %q }", style()))
 	set("bell", fmt.Sprintf("{ style = %q }", style()))
+	set("failed", fmt.Sprintf("{ mark = \"x\", style = %q }", style()))
 	return b.String()
 }
 
@@ -311,6 +314,7 @@ func TestSettingsReadAgainAreAsTheLastFileHasThem(t *testing.T) {
 					c.serve()
 				}
 				c.hub.marks[1] = func(p *wire.Pane) {
+					p.Command = wire.Command{Mark: core.MarkLine, Status: int(seed % 2), Began: int64(time.Second), Took: int64(time.Minute)}
 					if p.Rang = true; title {
 						p.Title = "a title"
 					}

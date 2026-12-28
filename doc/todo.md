@@ -55,10 +55,10 @@ in the place of `exit 2` alone, and the strip's pieces, scrolled back or in the 
 - Priority: P2, once the wire has a `Mark` for it
 - Affected files: `client/marks.go`
 
-`failed_prev` asks for each end of a command in turn, 45 us each, and rests after a tenth of a second, some
-2,000 of the 40,000 a full history may hold; and it asks for each failed end's command, as a shell says the last
-status again on an empty line. Closes with a `Mark` for the end of a command that failed alone, in the place of
-`client.failedAbove`, `judges` and `commandOf`, and `lookMost` gone.
+`failed_prev` asks for each end of a command in turn, 45 us each, and rests after a tenth of a second, some 2,000
+of the 40,000 a full history may hold. The grounds of `prompt_failed` ask 36 questions for a page of 21 commands
+and come 4 ms behind it. Closes with a `Mark` for the end of a command that failed alone, in the place of
+`client.failedAbove`, `judges` and `commandOf`, `lookMost` gone, and `client.walkOn` over those ends alone.
 
 ## A tab tells of a command that ended by its own client's clock
 

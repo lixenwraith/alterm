@@ -515,7 +515,8 @@ first two; elsewhere each has the keys that the settings give it, and none else:
   first then. Scrolled back their keys need no prefix, as those that scroll, and a key the program reads
   takes the view back to the live screen. In the mode they take the cursor to the prompt, and what is
   selected grows to it.
-- `failed_prev` goes to the prompt of the last command that failed, and pressed again to the one before it:
+- `failed_prev` goes to the prompt of the last command that failed, which can have
+  [a ground of its own](#the-panes), and pressed again to the one before it:
   in the mode, which it enters as a search does. The strip says `exit 2`. It looks back for a tenth of a second
   and then says over how many lines, and pressed again looks on from there; a key typed meanwhile ends it.
 - `output_select` selects in the mode what the last command printed, and `command_select` its command line;
@@ -809,6 +810,8 @@ mark = "none"
 arrows = { up = "", down = "", left = "", right = "" }
 dim = false          # whether the panes without the focus are dimmed
 ground = ""          # of several, the background of the one with the focus, "#rrggbb"; empty, as any other's
+# the prompt of a command that failed, of a shell that marks its own: its lines' background, "#rrggbb"; empty, none
+prompt_failed = { ground = "" }
 label = []           # that one's program and dir, or either, on the line above it, or else on the one below
 step = 5             # the cells a border moves by, from 1 to 100
 
@@ -1093,6 +1096,19 @@ label = ["program", "dir"] # on its line, " vim ~/src "
 - `label` stands on the line above the pane, or else on the one below. A pane that has others at its sides
   alone has neither, and so no label.
 - A pane alone in its tab, or filling it, has none of the three.
+
+Of a shell that has [its lines](#a-shells-lines) the prompt of each command that failed can have a ground of its
+own, in every pane, live and scrolled back:
+
+```toml
+[panes]
+prompt_failed = { ground = "#4a1212" }
+```
+
+- It is that of the prompt's lines and the command line's, to the pane's edge. What the prompt gives a ground of its
+  own keeps that.
+- A line is shown as it is and has its ground some milliseconds later, as the server is asked for it.
+- A clear takes the ends of the commands on the screen with it, and so what is known of those above it.
 
 ### The cursor
 
