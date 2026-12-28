@@ -35,7 +35,7 @@ var tree = &Tree{N: 1 << 31, Last: 2, Order: []uint32{2, 1},
 	Tabs: []Tab{{ID: 1, Focus: 8, Fill: true, Name: "logs", Parts: []Part{{ID: 1, Of: 3}, {ID: 7, Share: 1}, {ID: 8, Share: Whole / 2},
 		{ID: 2, Share: Whole/2 - 1, Of: 2, Down: true}, {ID: 5, Share: 9}, {ID: 6, Share: Whole - 9}}}, {ID: 3, Focus: 9, Parts: []Part{{ID: 9}}}, {ID: 2, Focus: 4, Parts: []Part{{ID: 4}}}},
 	Panes: []Pane{{ID: 7, Copies: 3, Wrote: true, Program: "vim", Title: "é", Dir: "/a\n\xff", Host: "far.lan",
-		Command: Command{Mark: core.MarkEnd, Status: 255, Began: 1<<62 + 1, Took: 1<<40 + 3}}, {ID: 8, Rang: true, Command: Command{Status: -1}}, {ID: 5}, {ID: 6}, {ID: 9}, {ID: 4}}}
+		Command: Command{Mark: core.MarkEnd, Status: 255, Began: 1<<62 + 1, Took: 1<<40 + 3}}, {ID: 8, Rang: true, Ended: true, Command: Command{Status: -1}}, {ID: 5, Failed: true}, {ID: 6}, {ID: 9}, {ID: 4}}}
 
 // A message parses back as it was sent, and no part of its frame is a frame
 func TestAMessageParsesBackAsItWasSent(t *testing.T) {
@@ -43,7 +43,7 @@ func TestAMessageParsesBackAsItWasSent(t *testing.T) {
 		&Hello{},
 		&Attach{Session: 7, Cols: 120, Rows: 40, Dir: "/tmp/é", Argv: []string{"sh", "-c", "echo 'a b'"}},
 		&Attach{Cols: 1, Rows: 1},
-		&Attach{Cols: 1, Rows: 1, N: 1 << 31, Place: Place{Side: SideBelow, To: 9, At: 3, Name: "dév"}},
+		&Attach{Cols: 1, Rows: 1, N: 1 << 31, Place: Place{Side: SideBelow, To: 9, At: 3, Name: "dév"}, Over: 1<<31 + 1},
 		&Detach{Session: 3}, &Kill{Session: 4, N: 5},
 		&Resize{Session: 3, Cols: 80, Rows: 24},
 		&Input{Session: 1, Event: terminal.Event{Type: terminal.EventKey, Key: terminal.KeyRune, Rune: '€', Modifiers: terminal.ModAlt, Action: terminal.KeyRepeat}},
@@ -65,10 +65,12 @@ func TestAMessageParsesBackAsItWasSent(t *testing.T) {
 		&Fetched{Session: 9, Kind: FetchSelection, N: 1, Set: 7, Data: "héllo\x00"},
 		&Search{Session: 9, N: 1 << 31, Back: true, Lines: 1<<32 + 5, From: Spot{-7, -1}, Text: strings.Repeat("ё ", MaxText/3) + "x"},
 		&Search{Session: 9},
-		&Found{Session: 9, N: 3, Found: true, Lines: 1<<40 + 5, First: Spot{-1 << 31, 0}, Last: Spot{23, 1<<31 - 1}, Status: -1},
+		&Found{Session: 9, N: 3, Found: true, Lines: 1<<40 + 5, First: Spot{-1 << 31, 0}, Last: Spot{23, 1<<31 - 1}, Status: -1, Began: 1<<62 + 1, Took: 1<<40 + 3},
 		&Mark{Session: 9, N: 4, Kind: core.MarkLine, Back: true, Lines: 1<<40 + 5, From: Spot{-7, 1<<31 - 1}}, &Look{Session: 9},
 		&Facts{Pane{ID: 9, Copies: 2, Rang: true, Program: "sh", Title: "t", Dir: "/", Host: "h", Command: Command{Mark: 3, Status: -1, Began: 5}}},
-		&Watch{},
+		&Watch{}, &Watch{Reports: true}, &Watch{Answers: true},
+		&Colors{}, &Colors{Colors: []uint32{0, 1<<24 | 0x010203, core.ColorsLen - 1: 1<<25 - 1}},
+		&Report{Session: 1 << 31, At: 1<<62 + 1, Text: "é"}, &Asked{Session: 9, N: 1 << 31, Sel: core.SelPrimary}, &Answer{Session: 9, N: 2, Data: "a\x00\xff"},
 		&Change{N: 1, Do: SplitShare, ID: 1 << 31, Shares: []uint16{Whole - 9, 9}},
 		&Change{N: 2, Do: PaneSend, ID: 4, Place: Place{Name: "new"}},
 		&Tree{}, tree,
@@ -132,7 +134,8 @@ func TestTheWordsOfAHandOverHoldStill(t *testing.T) {
 // longer than its bound, no UTF-8, or no text of a line, for its control characters
 func TestATextNoLineHoldsIsRefused(t *testing.T) {
 	for most, with := range map[int][]func(string) Message{
-		MaxText: {func(s string) Message { return &Search{Text: s} }},
+		MaxText:   {func(s string) Message { return &Search{Text: s} }},
+		MaxReport: {func(s string) Message { return &Report{Text: s} }},
 		MaxName: {
 			func(s string) Message { return &Attach{Place: Place{Name: s}} },
 			func(s string) Message { return &Change{Do: TabName, Place: Place{Name: s}} },
@@ -186,6 +189,15 @@ func TestATabThatIsNoWholeIsRefused(t *testing.T) {
 	}
 	if _, err := Parse(TypeTree, Append(nil, &Tree{Panes: []Pane{{Dir: strings.Repeat("d", MaxDir+1)}}})[5:]); err != ErrPayload {
 		t.Errorf("a directory past its bound: %v, want %v", err, ErrPayload)
+	}
+}
+
+// Colors past the last there is, or a word that is none, are refused
+func TestColorsThereAreNoneOfAreRefused(t *testing.T) {
+	for _, colors := range [][]uint32{make([]uint32, core.ColorsLen+1), {0, 1}, {0, 1 << 25}} {
+		if _, err := Parse(TypeColors, Append(nil, &Colors{Colors: colors})[5:]); err != ErrPayload {
+			t.Errorf("%d colors, %#x: %v, want %v", len(colors), colors[:2], err, ErrPayload)
+		}
 	}
 }
 
@@ -366,7 +378,8 @@ func FuzzAnyBytesAreMessagesOrRefused(f *testing.F) {
 		&Mark{N: 2, Kind: 4, From: Spot{-9, -1}}, &Look{Session: 1}, &Facts{Pane{ID: 1, Host: "h", Command: Command{Status: -1}}},
 		&Update{State: core.State{Cols: 3, Rows: 2}, Dirty: []uint64{3}, Planes: []uint64{1}, Row: func(int) []core.Cell { return cells },
 			Extra: func(int) []core.Extra { return extras }},
-		&Attach{N: 3, Place: Place{Side: SideRight, To: 1}}, &Kill{Session: 1, N: 4}, &Error{Text: "no pane 1", N: 4}, &Watch{},
+		&Attach{N: 3, Place: Place{Side: SideRight, To: 1}}, &Kill{Session: 1, N: 4}, &Error{Text: "no pane 1", N: 4}, &Watch{Reports: true},
+		&Colors{Colors: []uint32{0, 1<<24 | 0x010203}}, &Report{Session: 1, At: 5, Text: "é"}, &Asked{Session: 1, N: 2, Sel: 1}, &Answer{Session: 1, N: 2, Data: "x"},
 		&Change{N: 5, Do: SplitShare, ID: 1, Shares: []uint16{1, 2}}, &Change{Do: GroupName, Place: Place{At: 2, Name: "é"}}, tree} {
 		f.Add(Append(nil, m))
 	}
@@ -396,6 +409,14 @@ func FuzzAnyBytesAreMessagesOrRefused(f *testing.F) {
 			case *Search:
 				if len(m.Text) > MaxText || !utf8.ValidString(m.Text) || strings.ContainsAny(m.Text, "\x00\n\x1b\u0085") {
 					t.Fatalf("a search for %q is taken", m.Text)
+				}
+			case *Colors:
+				if len(m.Colors) > core.ColorsLen || slices.ContainsFunc(m.Colors, func(w uint32) bool { return w>>25 != 0 }) {
+					t.Fatalf("the colors %#x are taken", m.Colors)
+				}
+			case *Report:
+				if len(m.Text) > MaxReport || !utf8.ValidString(m.Text) || strings.ContainsAny(m.Text, "\x00\n\x1b\u0085") {
+					t.Fatalf("a report of %q is taken", m.Text)
 				}
 			}
 		}

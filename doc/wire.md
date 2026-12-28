@@ -23,7 +23,7 @@ offset  size  field
 
 Every number in a payload is little-endian. Cells cross as they lie in memory,
 twelve bytes each, and their extras eight, which a `Hello` checks: it carries a
-known cell and a known extra beside the version, 8, and a peer that lays either
+known cell and a known extra beside the version, 9, and a peer that lays either
 out otherwise, or speaks another version, is refused. The version is told of one refused, so
 a client knows an older server from a newer.
 
@@ -45,7 +45,8 @@ To the server:
 - `Hello`: first, each way.
 - `Attach`: join a session, or with session 0 start one: a command in a
   directory, the user's shell with none, at a place in [the tree](#the-tree). It
-  carries the client's size.
+  carries the client's size, and for a program that a key starts the session that key was pressed
+  over, which the program finds in `ALTERM_OVER`.
 - `Detach`, `Kill`: leave a session, which goes on; end it, and close its pane.
 - `Resize`: the client's size, which the session takes once that client types.
 - `Input`: a key, a pointer event, a paste or a focus change, as an event. The
@@ -61,9 +62,13 @@ To the server:
   number: the text 1,024 bytes at most, the cell a `Spot`, its row numbered as with
   `Lines` sent to history.
 - `Mark`: the [shell's mark](core.md#a-shells-marks) of a kind nearest to a cell, ahead of it or
-  behind it, by the client's own number: a `Spot` as a `Search` has it.
+  behind it, by the client's own number: a `Spot` as a `Search` has it. One kind is the end of a
+  command that failed.
 - `Look`: a pane's facts, as they are then.
-- `Watch`: the tree asked for whole, and each change of it from then on.
+- `Watch`: the tree asked for whole, and each change of it from then on; and by a flag each what the
+  server has to tell, by a `Report`, and that the client answers an `Asked`.
+- `Colors`: the [colors](#colors-and-selections) the client draws in.
+- `Answer`: what a selection holds that an `Asked` was for.
 - `Change`: a change of the tree, one of [those there are](#a-change-of-the-tree).
 
 To the client:
@@ -85,11 +90,21 @@ To the client:
   client asks on from where an answer ends.
 - `Found`: the answer to a `Search` or a `Mark`, by its number: whether there is a match, and the
   `Spot`s of its first cell and its last, their rows numbered as with `Lines`. Of a mark both are
-  its cell, and `Status` what a `D` said, -1 for any other.
+  its cell, `Status` what a `D` said, -1 for any other, and `Began` and `Took` of the command that a
+  `C` began or a `D` ended, as a [`Pane`](#a-pane) has them, 0 where none is known.
 - `Facts`: the answer to a `Look`: a [`Pane`](#a-pane), as a `Tree` has one.
 - `Tree`: the groups, tabs and panes, to a client that sent a `Watch`: all there are, and
   after that those that changed. `Tree.Apply` brings a client's copy up to date.
+- `Report`: a thing the server has to tell, in a line, the session it is of, or 0, and when it came
+  to be so: what a start [brought back](server.md#as-one-starts) and what it could not, and since when
+  the sessions are not kept. A client that asked by its `Watch` is told each once, those from before
+  it came too, behind the first `Tree`; so it may pass over one by its time.
+- `Asked`: a program's question for a selection, by its number in the session, to a client that said
+  in its `Watch` that it answers one.
 - `Title`, `Sessions`, `Exited`, `Error`.
+
+A client ends where it is sent a message of a type it does not know, so `Report` and `Asked` go to
+those alone that asked for them.
 
 The state in an `Update` has what a shell said so far: the last mark's kind, the commands begun and
 the last one's status. So a client that shows a session knows with the rows whether its shell is
@@ -183,8 +198,9 @@ directory, `Copies`, two marks and its shell's last command, is told once a seco
 what the program had written when it came: a program that a shell runs for its prompt asks for
 its own, by the number in `ALTERM_SESSION`, right behind the `D` that ended the command.
 
-- `Wrote` and `Rang` say that it changed a row, and that its bell rang, with no client
-  attached. They go as one attaches.
+- `Wrote`, `Rang`, `Ended` and `Failed` say that it changed a row, that its bell rang, that a command
+  of its shell's ended, and that one of those did with a status but 0, with no client attached. They
+  go as one attaches.
 - `Copies` counts the selections its program set. As it moves a client fetches both, attached
   or not, and one put at a count past the last it took is new. What the first `Tree` counts
   was set before, and a pane that comes later began at 0.
@@ -201,6 +217,25 @@ its own, by the number in `ALTERM_SESSION`, right behind the `D` that ended the 
   is one here.
 - A name, a title and a machine's hold no control character. A directory is a path's bytes, whatever
   they are.
+
+## Colors and selections
+
+- A program that asks for a color that it did not set is told that of the client which typed last in
+  its pane's tab, until another types, though it left. `Colors` has them as [the core](core.md) numbers
+  them, behind a count: the palette's 256, OSC 10's to 19's from 256 on, the cursor's among them at
+  258, and OSC 5's from 266, 271 at most; each is `1<<24 | R<<16 | G<<8 | B`, or 0 where the client does
+  not know it, as any past the count is. A client sends it at any time, and again as they change.
+- Until a client says any the program is told the server's settings' `[colors]`; of one that says 0
+  the terminal's own.
+- A program's question for a selection (OSC 52) goes to the client that typed last in the pane, where
+  `program_paste` allows one and that client answers any: an `Asked`, `Sel` 0 for the clipboard and 1
+  for the primary. Its `Answer`, by the same `N`, goes to the program once, 1 MiB at most: more, as
+  none, is told as a selection with nothing in it. A client that will not say sends that.
+- Everywhere else it is answered at once, with nothing: where the setting is off, where that client
+  answers none, and as it leaves with a question open. So no program waits, but for a client that
+  says nothing and stays.
+- An answer that comes with another program in the terminal's foreground than the one that asked is
+  dropped, as that would read it as typed. Of questions that wait the last eight are held.
 
 ## A search
 
@@ -224,8 +259,9 @@ its own, by the number in `ALTERM_SESSION`, right behind the `D` that ended the 
 
 ## A shell's mark
 
-- `Kind` is 1 for a prompt, 2 for a command line, 3 for a command's output, 4 for its end. The mark
-  found stands strictly before the cell asked from, back, or behind it, forth. An X of -1 is before
+- `Kind` is 1 for a prompt, 2 for a command line, 3 for a command's output, 4 for its end, 5 for the
+  end of one alone that ended with a status but 0, which is found by one pass over the marks between.
+  The mark found stands strictly before the cell asked from, back, or behind it, forth. An X of -1 is before
   a row's first cell, so one at a row's first is found forth from there.
 - The last command's output is from the last 3 to the 4 after it. That is asked for forth from the
   column before the 3's own, as a command that printed nothing has both at one cell.
@@ -264,7 +300,8 @@ A frame of no length, of no type or past 16 MiB; a payload cut short or with
 bytes left over; an `Update` whose marks lie off its screen, whose extras are of
 rows it does not mark, or whose cells and extras are not its marked rows'; a
 `Rows` whose extras are of rows it does not hold; a `Search` whose text is past 1,024
-bytes, is not UTF-8 or holds a control character; a name of a group or a tab past 256
+bytes, is not UTF-8 or holds a control character, or a `Report` with one past 4,096, or else such a
+one; `Colors` past the last there is, or of a word that is no color; a name of a group or a tab past 256
 bytes, or else such a one; a `Tree` with a tab whose parts are not one whole, of 256 panes at
 most, with its focus among them. A peer that sends one is disconnected.
 

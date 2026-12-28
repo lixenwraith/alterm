@@ -176,11 +176,13 @@ func (s *server) cut(short bool) {
 
 // listVersion is the version of list, which another version of the server reads, and
 // listLeast the oldest this one does. Version 1 had no tree, nor what a session and a client
-// have for it, and up to 2 none had what a shell says, nor the cores beside it.
-const listVersion, listLeast = 3, 1
+// have for it, up to 2 none had what a shell says, nor the cores beside it, and up to 3 none what
+// version 9 of the messages tells of a pane.
+const listVersion, listLeast = 4, 1
 
 // listFor is the version of list an alterm reads that speaks a version of the messages: up to
-// 6 those had no tree, and up to 7 nothing of a shell's marks, and so has the list
+// 6 those had no tree, up to 7 nothing of a shell's marks, and at 8 less of a pane, and so has
+// the list
 func listFor(messages string) int {
 	n, err := strconv.Atoi(messages)
 	switch {
@@ -188,6 +190,8 @@ func listFor(messages string) int {
 		return 1
 	case err == nil && n == 7:
 		return 2
+	case err == nil && n == 8:
+		return 3
 	}
 	return listVersion
 }
@@ -353,6 +357,9 @@ func (l *list) walk(p *pack) {
 		} else if p.read {
 			c.Status, is.Local = -1, is.Pane.Dir
 		}
+		if l.Version > 3 {
+			p.flag(&is.Pane.Ended, &is.Pane.Failed)
+		}
 	})
 	several(p, &l.Clients, func(j *joined) {
 		num(p, &j.Socket)
@@ -381,6 +388,10 @@ func (l *list) walk(p *pack) {
 				num(p, &st.Commands, &st.Dirs)
 				num(p, &st.Status)
 				num(p, &st.Mark)
+			}
+			if l.Version > 3 { // none, as no program may ask
+				num(p, &st.Asked)
+				num(p, &st.Asks)
 			}
 		})
 		if l.Version > 1 {

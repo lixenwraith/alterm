@@ -21,14 +21,16 @@ import (
 )
 
 // Version is the protocol's, which a Hello carries: the two ends must agree
-const Version = 8
+const Version = 9
 
 // MaxFrame bounds a frame's type and payload, so no peer can ask for more memory, and
 // MaxText the bytes of the text a Search looks for. A Tree is held to a frame by the rest: the
 // bytes of a name, a program's and a title, those of a directory, and the sessions of a server.
+// MaxReport bounds a Report's text.
 const (
 	MaxFrame    = 16 << 20
 	MaxText     = 1 << 10
+	MaxReport   = 4 << 10
 	MaxName     = 256
 	MaxDir      = 1 << 10
 	MaxSessions = 1 << 12
@@ -69,7 +71,11 @@ const (
 	TypeTree // to the client, once it sent a Watch
 	TypeMark // to the server, as is the next
 	TypeLook
-	TypeFacts // to the client, only in answer to a Look
+	TypeFacts  // to the client, only in answer to a Look
+	TypeColors // to the server
+	TypeReport // to the client, as is the next, each only once a Watch asked for it
+	TypeAsked
+	TypeAnswer // to the server, only in answer to an Asked
 )
 
 // Errors a frame or a payload is refused with
@@ -138,7 +144,8 @@ type Hello struct{}
 
 // Attach joins this connection to a session, or with Session 0 starts one at its
 // Place: Argv in Dir, the user's shell with no Argv. Cols and Rows are the client's
-// screen, and N its number for what it asks, 0 for none.
+// screen, and N its number for what it asks, 0 for none. Over is the session that a key was
+// pressed over by which Argv is run, for that to be told, 0 for none.
 type Attach struct {
 	Session    uint32
 	Cols, Rows int
@@ -146,6 +153,7 @@ type Attach struct {
 	Argv       []string
 	N          uint32
 	Place
+	Over uint32
 }
 
 // Place is where a session's pane goes. With a Side it is there of pane To, and takes
@@ -317,18 +325,20 @@ type Search struct {
 // Found answers the Search N that no later one ended, and a Mark: where Found is set, with the
 // first cell and the last of the match, their rows numbered as with Lines sent to history, or
 // with a mark's cell as both and the Status a core.MarkEnd gave, -1 for any other. Where that
-// numbers the lines anew since the Search, none was looked for to the end.
+// numbers the lines anew since the Search, none was looked for to the end. Began and Took are of
+// the command that a mark began or ended, as Command has them, 0 where the server knows of none.
 type Found struct {
 	Session, N  uint32
 	Found       bool
 	Lines       uint64
 	First, Last Spot
 	Status      int
+	Began, Took int64
 }
 
 // Mark asks for the mark of Kind, as core numbers them, that a shell printed nearest to From: the
-// last that stands ahead of it, Back, else the first behind it. From and N are as a Search has
-// them, which this ends none of.
+// last that stands ahead of it, Back, else the first behind it. With core.MarkFailed that is the
+// end of a command that failed. From and N are as a Search has them, which this ends none of.
 type Mark struct {
 	Session, N uint32
 	Kind       uint8
@@ -344,8 +354,37 @@ type (
 	Facts struct{ Pane }
 )
 
-// Watch asks for the tree whole, and for each change of it from then on
-type Watch struct{}
+// Watch asks for the tree whole, and for each change of it from then on; with Reports for each
+// thing the server has to tell, by a Report; and with Answers the client says that it answers an
+// Asked. A client that says neither is sent neither.
+type Watch struct{ Reports, Answers bool }
+
+// Colors are those the client draws in, as core.Core.Own takes them: with them a program that
+// asks is answered while this client is the one that typed last
+type Colors struct{ Colors []uint32 }
+
+// Report is a thing the server has to tell, of a session or of none, 0, and when it came to be
+// so, in nanoseconds since 1970: what a start brought back and what it could not, and since when
+// nothing is kept. A client is told each once.
+type Report struct {
+	Session uint32
+	At      int64
+	Text    string
+}
+
+// Asked is a program's question for the system's selection Sel, as core numbers them, to the
+// client that typed last in its session; and Answer, by the question's N, what that selection
+// holds, nothing where the client does not say
+type (
+	Asked struct {
+		Session, N uint32
+		Sel        uint8
+	}
+	Answer struct {
+		Session, N uint32
+		Data       string
+	}
+)
 
 // Change asks for a change of the tree: what Do says, done to the group, the tab, the pane
 // or the split that ID numbers, with what of the rest that takes. N is the client's number
@@ -417,11 +456,12 @@ type Part struct {
 
 // Pane is what the server knows of a session: the program in its foreground, the title that
 // set, the directory it is in, and the machine that is on where a shell says that it is
-// another than the server's; how many selections were set, and whether it changed a row or
-// rang with no client attached
+// another than the server's; how many selections were set, and whether with no client attached
+// it changed a row, rang, or its shell's command ended, and one of those with a status but 0
 type Pane struct {
 	ID, Copies                uint32
 	Wrote, Rang               bool
+	Ended, Failed             bool
 	Program, Title, Dir, Host string
 	Command
 }
@@ -472,6 +512,10 @@ func (*Tree) Type() Type     { return TypeTree }
 func (*Mark) Type() Type     { return TypeMark }
 func (*Look) Type() Type     { return TypeLook }
 func (*Facts) Type() Type    { return TypeFacts }
+func (*Colors) Type() Type   { return TypeColors }
+func (*Report) Type() Type   { return TypeReport }
+func (*Asked) Type() Type    { return TypeAsked }
+func (*Answer) Type() Type   { return TypeAnswer }
 
 // news makes an empty message of each type
 var news = [...]func() Message{
@@ -488,6 +532,8 @@ var news = [...]func() Message{
 	TypeWatch: func() Message { return new(Watch) }, TypeChange: func() Message { return new(Change) },
 	TypeTree: func() Message { return new(Tree) }, TypeMark: func() Message { return new(Mark) },
 	TypeLook: func() Message { return new(Look) }, TypeFacts: func() Message { return new(Facts) },
+	TypeColors: func() Message { return new(Colors) }, TypeReport: func() Message { return new(Report) },
+	TypeAsked: func() Message { return new(Asked) }, TypeAnswer: func() Message { return new(Answer) },
 }
 
 // Append appends m's frame to dst
@@ -688,7 +734,7 @@ func (m *Attach) put(b []byte) []byte {
 	for _, a := range m.Argv {
 		b = str(b, a)
 	}
-	return place(u32(b, m.N), m.Place)
+	return u32(place(u32(b, m.N), m.Place), m.Over)
 }
 
 func (m *Attach) get(d *dec) {
@@ -696,7 +742,7 @@ func (m *Attach) get(d *dec) {
 	for n := d.u16(); n > 0 && d.err == nil; n-- {
 		m.Argv = append(m.Argv, d.str())
 	}
-	m.N, m.Place = d.u32(), d.place()
+	m.N, m.Place, m.Over = d.u32(), d.place(), d.u32()
 }
 
 func (m *Detach) put(b []byte) []byte { return u32(b, m.Session) }
@@ -786,11 +832,13 @@ func (m *Search) get(d *dec) {
 }
 
 func (m *Found) put(b []byte) []byte {
-	return i32(spot(spot(u64(flag(u32(u32(b, m.Session), m.N), m.Found), m.Lines), m.First), m.Last), m.Status)
+	b = i32(spot(spot(u64(flag(u32(u32(b, m.Session), m.N), m.Found), m.Lines), m.First), m.Last), m.Status)
+	return u64(u64(b, uint64(m.Began)), uint64(m.Took))
 }
 
 func (m *Found) get(d *dec) {
 	m.Session, m.N, m.Found, m.Lines, m.First, m.Last, m.Status = d.u32(), d.u32(), d.flag(), d.u64(), d.spot(), d.spot(), d.i32()
+	m.Began, m.Took = int64(d.u64()), int64(d.u64())
 }
 
 func (m *Mark) put(b []byte) []byte {
@@ -806,8 +854,28 @@ func (m *Look) get(d *dec)           { m.Session = d.u32() }
 func (m *Facts) put(b []byte) []byte { return pane(b, &m.Pane) }
 func (m *Facts) get(d *dec)          { m.Pane = d.pane() }
 
-func (*Watch) put(b []byte) []byte { return b }
-func (*Watch) get(*dec)            {}
+func (m *Watch) put(b []byte) []byte { return flag(flag(b, m.Reports), m.Answers) }
+func (m *Watch) get(d *dec)          { m.Reports, m.Answers = d.flag(), d.flag() }
+
+func (m *Colors) put(b []byte) []byte { return ids(b, m.Colors) }
+
+// A Colors is refused past the last there is, or with one that is no color
+func (m *Colors) get(d *dec) {
+	m.Colors = d.ids()
+	if len(m.Colors) > core.ColorsLen || slices.ContainsFunc(m.Colors, func(w uint32) bool { return w != 0 && w>>24 != 1 }) {
+		d.err = ErrPayload
+	}
+}
+
+func (m *Report) put(b []byte) []byte { return str(u64(u32(b, m.Session), uint64(m.At)), m.Text) }
+func (m *Report) get(d *dec) {
+	m.Session, m.At, m.Text = d.u32(), int64(d.u64()), d.line(MaxReport)
+}
+
+func (m *Asked) put(b []byte) []byte  { return append(u32(u32(b, m.Session), m.N), m.Sel) }
+func (m *Asked) get(d *dec)           { m.Session, m.N, m.Sel = d.u32(), d.u32(), d.u8() }
+func (m *Answer) put(b []byte) []byte { return str(u32(u32(b, m.Session), m.N), m.Data) }
+func (m *Answer) get(d *dec)          { m.Session, m.N, m.Data = d.u32(), d.u32(), d.str() }
 
 func (m *Change) put(b []byte) []byte {
 	b = u16(place(u32(append(u32(b, m.N), m.Do), m.ID), m.Place), len(m.Shares))
@@ -828,15 +896,16 @@ func (m *Change) get(d *dec) {
 const (
 	markWrote = 1 << iota
 	markRang
+	markEnded
+	markFailed
 )
 
 func pane(b []byte, p *Pane) []byte {
 	var marks uint8
-	if p.Wrote {
-		marks |= markWrote
-	}
-	if p.Rang {
-		marks |= markRang
+	for i, set := range [...]bool{p.Wrote, p.Rang, p.Ended, p.Failed} {
+		if set {
+			marks |= markWrote << i
+		}
 	}
 	b = str(str(str(append(u32(u32(b, p.ID), p.Copies), marks), p.Program), p.Title), p.Dir)
 	return u64(u64(i32(append(str(b, p.Host), p.Mark), p.Status), uint64(p.Began)), uint64(p.Took))
@@ -845,7 +914,7 @@ func pane(b []byte, p *Pane) []byte {
 func (d *dec) pane() Pane {
 	p := Pane{ID: d.u32(), Copies: d.u32()}
 	marks := d.u8()
-	p.Wrote, p.Rang = marks&markWrote != 0, marks&markRang != 0
+	p.Wrote, p.Rang, p.Ended, p.Failed = marks&markWrote != 0, marks&markRang != 0, marks&markEnded != 0, marks&markFailed != 0
 	if p.Program, p.Title, p.Dir, p.Host = d.line(MaxName), d.line(MaxName), d.str(), d.line(MaxName); len(p.Dir) > MaxDir {
 		d.err = ErrPayload
 	}
