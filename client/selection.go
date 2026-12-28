@@ -68,6 +68,7 @@ type selection struct {
 	leaves         bool           // and the mode left then
 	text           string         // the whole of what was taken
 	long           bool           // or it was longer than any terminal or window takes, and is not kept
+	under          *unshown       // it is no selection of the user's, but how a command takes a text
 }
 
 // textMost bounds the text of a selection taken, past what a terminal is sent and an X
@@ -135,7 +136,8 @@ func (c *client) pointed(ev terminal.Event) error {
 // grabs takes a button's press on pane s, or off any: whose it is. On a pane without the focus it gives
 // it that, and is not its program's; the left one on a line between two holds that, and on a tab shows it.
 func (c *client) grabs(s *session, ev terminal.Event) {
-	c.grab, c.held = grabLost, s
+	c.grab, c.held, c.look = grabLost, s, nil
+	c.unlift(s)
 	left := ev.MouseBtn == terminal.MouseBtnLeft && c.pointing
 	switch {
 	case s != nil && c.pointing && !c.programs(s, ev):
@@ -376,7 +378,10 @@ func (c *client) take(s *session, first int64, came []view.Line) {
 		sel.text = string(sel.taken)
 		c.copy(terminal.SelectionPrimary, sel.text)
 	}
-	if sel.taken = nil; sel.clip && c.clip(sel) && sel.leaves {
+	sel.taken = nil
+	if took := sel.clip && c.clip(sel); sel.under != nil {
+		c.handed(s, sel, took)
+	} else if took && sel.leaves {
 		c.leaveMode(s)
 		return
 	}

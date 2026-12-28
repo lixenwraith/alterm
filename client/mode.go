@@ -114,8 +114,10 @@ func (s *session) busy() bool {
 const queueMost = 1 << 10
 
 // waiting reports whether what the user does next waits for what was asked before it: of the server,
-// a change of the tree, after which the focus may be another pane's, or in the mode
-func (c *client) waiting() bool { return c.focus == nil || len(c.asks) > 0 || c.focus.busy() }
+// a change of the tree, after which the focus may be another pane's, in the mode, or of a shell's marks
+func (c *client) waiting() bool {
+	return c.focus == nil || len(c.asks) > 0 || c.focus.busy() || c.look.waited()
+}
 
 // later keeps an event of the user's for when what is under way is done, so that each does
 // what it would have had it been waited for. A search may be long: the key that drops or

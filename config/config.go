@@ -142,6 +142,13 @@ const (
 	CommandSelect       // enter the mode that selects by keys, or leave it
 	CommandSearchBack   // type a text to search back for, in the mode
 	CommandSearchForth  // or forth
+	CommandPromptPrev   // to the shell's prompt before
+	CommandPromptNext   // or to the one after
+	CommandFailedPrev   // to the last command that failed, in the mode, and then to the one before it
+	CommandOutputSelect // select there what the last command printed, or the one shown or at the cursor
+	CommandOutputCopy   // that to the clipboard
+	CommandLineSelect   // select its command line
+	CommandLineCopy     // that to the clipboard
 	CommandTextTake     // take the text typed on the strip, over it alone
 	CommandTextLeave    // leave it, over it alone
 	CommandTextErase    // erase its last character, over it alone
@@ -269,6 +276,13 @@ var commands = [Commands]struct {
 	CommandSelect:       {"select", pressed},
 	CommandSearchBack:   {"search_back", pressed | InMode},
 	CommandSearchForth:  {"search_forth", pressed | InMode},
+	CommandPromptPrev:   {"prompt_prev", pressed | InMode},
+	CommandPromptNext:   {"prompt_next", pressed | InMode},
+	CommandFailedPrev:   {"failed_prev", pressed | InMode},
+	CommandOutputSelect: {"output_select", pressed | InMode},
+	CommandOutputCopy:   {"output_copy", pressed | InMode},
+	CommandLineSelect:   {"command_select", pressed | InMode},
+	CommandLineCopy:     {"command_copy", pressed | InMode},
 	CommandTextTake:     {"text_take", OverText},
 	CommandTextLeave:    {"text_leave", OverText},
 	CommandTextErase:    {"text_erase", OverText},
@@ -394,6 +408,7 @@ type Panes struct {
 	DrawnWedge            bool      // a wedge is drawn on its line by a window opened so, and else is a stem
 	Dim                   bool
 	Ground                Ink
+	PromptFailed          Ink // the background of the prompt of a command that failed
 	Label                 []Label
 	Step                  int
 }
@@ -573,10 +588,13 @@ type document[list, keys, named, lines, pieces any] struct {
 			Left  string `toml:"left"`
 			Right string `toml:"right"`
 		} `toml:"arrows"`
-		Dim    bool   `toml:"dim"`
-		Ground string `toml:"ground"`
-		Label  list   `toml:"label"`
-		Step   int    `toml:"step"`
+		Dim          bool   `toml:"dim"`
+		Ground       string `toml:"ground"`
+		PromptFailed struct {
+			Ground string `toml:"ground"`
+		} `toml:"prompt_failed"`
+		Label list `toml:"label"`
+		Step  int  `toml:"step"`
 	} `toml:"panes"`
 	Cursor struct {
 		Color           string `toml:"color"`
@@ -1080,7 +1098,8 @@ func (f file) config(given [len(tables)]spelled) (Config, []fault) {
 	within("panes.step", f.Panes.Step, 1, stepMost)
 	cfg.Panes = Panes{LineKind: LineKind(pick("panes.line.kind", f.Panes.Line.Kind, lineKinds[:LineHalf])),
 		Line: styleOf(refuse, "panes.line", styled{f.Panes.Line.Style}), Focused: styleOf(refuse, "panes.focused", styled{f.Panes.Focused.Style}),
-		Mark: Mark(pick("panes.mark", f.Panes.Mark, marks[:])), Dim: f.Panes.Dim, Ground: inked("panes.ground", f.Panes.Ground), Step: f.Panes.Step}
+		Mark: Mark(pick("panes.mark", f.Panes.Mark, marks[:])), Dim: f.Panes.Dim, Ground: inked("panes.ground", f.Panes.Ground),
+		PromptFailed: inked("panes.prompt_failed.ground", f.Panes.PromptFailed.Ground), Step: f.Panes.Step}
 	cfg.Panes.DrawnWedge = cfg.Panes.Mark == MarkWedge
 	if cfg.Panes.FocusedKind = cfg.Panes.LineKind; f.Panes.Focused.Kind != "" {
 		cfg.Panes.FocusedKind = LineKind(pick("panes.focused.kind", f.Panes.Focused.Kind, lineKinds[:]))

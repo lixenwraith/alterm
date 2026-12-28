@@ -58,7 +58,7 @@ func TestAKeyNotSetKeepsItsDefault(t *testing.T) {
 			cfg.ProgramCopy, cfg.Chords[CommandCopy], cfg.Chords[CommandPaste], cfg.Links.Schemes = false, nil, nil, []string{"gemini"}
 			cfg.Maximized, cfg.VSync, cfg.TextSize, cfg.ZoomModifier, cfg.KeyForm, cfg.NestedChords = true, false, 20, 0, KeysLegacy, true
 			cfg.Strip.Row, cfg.Strip.Top, cfg.Strip.Style = RowTabs, true, Style{Bg: color.RGB{R: 0x26, G: 0x26, B: 0x26}, Attrs: terminal.AttrFgDefault}
-			cfg.Strip.Left = []Piece{{Text: Text{{Name: NameHost}, {Before: ": "}}, Style: Plain}, {Text: Text{{Before: " PREFIX "}}, Style: Plain, Waits: true}}
+			cfg.Strip.Left = []Piece{{Text: Text{{Name: NameHost}, {Before: ": "}}, Style: Plain}, {Text: Text{{Before: " PREFIX "}}, Style: Plain, When: WhenPrefix}}
 			cfg.Strip.Tab.Style.Attrs |= terminal.AttrBold // its text as it was
 			cfg.FallbackFonts = []string{root + "a.otf", root + "b.ttc#2"}
 			cfg.Colors.Foreground = color.RGB{R: 0xa9, G: 0xb1, B: 0xd6} // the background as it was
@@ -262,6 +262,7 @@ func TestAValueAltermCannotUseIsRefusedByItsKey(t *testing.T) {
 		"[panes]\narrows = { down = \"中\" }":                                 "panes.arrows.down: \"中\" holds what takes no column, or two",
 		"[panes]\narrows = { left = \"e\u0301\" }":                           "panes.arrows.left: ",
 		"[panes]\narrows = { right = \"\\u0007\" }":                          "panes.arrows.right: ",
+		"[panes]\nprompt_failed = { ground = \"red\" }":                      "panes.prompt_failed.ground: \"red\" is no color",
 		"[panes]\nground = \"blue\"":                                         "panes.ground: \"blue\" is no color",
 		"[panes]\nlabel = [\"title\"]":                                       "panes.label: \"title\" is not program or dir",
 		"[panes]\ndim = 1":                                                   "panes.dim: ",
@@ -494,7 +495,7 @@ func TestEachKeyOfAListRunsItsCommand(t *testing.T) {
 func FuzzAnySettingsAreTakenOrRefused(f *testing.F) {
 	for _, text := range []string{"", "prefix = \"\"\n[bindings]\n" + alone, "text_size = 12\nhistory = 0\nzoom_modifier = \"\"\nnested_chords = true\n",
 		"[bindings]\nnew = [\"c\", \"ctrl_c\", \"\"]\nkill = []\n[chords]\nzoom_in = \"ctrl_+\"\nfullscreen = [\"f11\", \"alt_enter\"]\n", "fallback_fonts = [\"/a.ttc#2\", \"/b\"]\n",
-		"[bindings]\nsplit_down = \"-\"\ntext_leave = \"s\"\n[panes]\nline = { style = \"#262626\" }\nfocused = {}\nstep = 9\n", "[panes]\nline = { kind = \"double\" }\nfocused = { kind = \"half\", nested = \"double\", style = \"bold\" }\nmark = \"arrow\"\narrows = { up = \"╾▴╼\", left = \"\ue0b2\", down = \"^\" }\n", "[panes]\ndim = true\nground = \"#14202c\"\nlabel = [\"program\", \"dir\"]\n",
+		"[bindings]\nsplit_down = \"-\"\ntext_leave = \"s\"\n[panes]\nline = { style = \"#262626\" }\nfocused = {}\nstep = 9\n", "[panes]\nline = { kind = \"double\" }\nfocused = { kind = \"half\", nested = \"double\", style = \"bold\" }\nmark = \"arrow\"\narrows = { up = \"╾▴╼\", left = \"\ue0b2\", down = \"^\" }\n", "[panes]\ndim = true\nground = \"#14202c\"\nlabel = [\"program\", \"dir\"]\nprompt_failed = { ground = \"#4a1212\" }\n",
 		"[bindings]\nreload = \"r\"\nkill = \"c\"\n[chords]\nreload = [\"f5\", \"ctrl_shift_r\"]\n", "a.b = 1\n[[strip.left]]\n[a\n",
 		"[programs]\nlock = { run = [\"cmatrix\", \"-s\"] }\n\"a b\" = { run = [\"b\"], place = \"background\" }\n[bindings]\nlock = \"x\"\n[chords]\n\"a b\" = [\"alt_x\", \"f5\"]\nlock = \"\"\n",
 		"[programs]\nnew = { run = [] }\n[select]\nnew = \"x\"\n", "[select]\nleave = [\"q\", \"ctrl_b\"]\npage_up = []\nword_end = \"\"\n[bindings]\ntext_take = \"enter\"\nlist_choose = [\"enter\", \"x\"]\n", "tap_time = 300\nprefix = \"alt_alt\"\n[chords]\ncursor_find = [\"ctrl_ctrl\", \"super_super\"]\n[select]\nleave = \"shift_shift\"\n", "prefix = \"f12\"\n[links]\nopener = [\"a\", \"b\"]\nschemes = []\n",
@@ -503,6 +504,8 @@ func FuzzAnySettingsAreTakenOrRefused(f *testing.F) {
 			"tab = { text = \" {number}:{name}{ marks} \", style = \"#87d7d7\" }\nshown = { text = \"[{number}{(title)}]\" }\nbell = { style = \"bold\" }\nunseen = { style = \"bold #ff8787\" }\n",
 		"[[strip.right]]\ntext = \"{prefix}\"\n[[strip.right]]\ntext = \"{\"\n",
 		"[strip]\nright = [{ run = [\"/a/status.sh\", \"-sgr\", \"\"], every = 1, style = \"#afd7d7\" }, { run = [\"b\"], every = 86400, when = \"prefix\" }, { time = \"%F %T+00:00 \", utc = true }, { time = \"%% %s\" }]\n", "strip = \"tabs\"\n",
+		"[strip]\nright = [{ text = \" {status}{ took}\", when = \"failed\" }, { began = \" %H:%M\", utc = true, when = \"passed\" }, { text = \"{took}\", when = \"runs\" }]\nended = { mark = \"*\" }\nfailed = { mark = \"\\u2717\", style = \"bold\" }\n",
+		"[bindings]\nprompt_prev = \"[\"\nselect = \"space\"\noutput_copy = \"o\"\n[chords]\nprompt_prev = \"alt_[\"\nfailed_prev = \"f9\"\n[select]\nprompt_next = [\"]\", \"}\"]\noutput_select = \"o\"\n",
 		"[cursor]\ncolor = \"#ffb000\"\nbar = { color = \"#2ee66b\", as = \"block\" }\nunderline = {}\nshape = \"bar\"\nblink = \"always\"\nblink_time = 100\nblink_rest = 0\n" +
 			"pane_unfocused = { shape = \"underline\", color = \"#555555\" }\nwindow_unfocused = { shape = \"none\" }\nfind = { lines = \"#d0b060\", time = 900 }\n[chords]\ncursor_find = \"f9\"\n"} {
 		f.Add([]byte(text))
@@ -585,6 +588,7 @@ func FuzzAnySettingsAreTakenOrRefused(f *testing.F) {
 		f.Panes.Mark, f.Panes.Step = marks[cfg.Panes.Mark], cfg.Panes.Step
 		f.Panes.Arrows.Up, f.Panes.Arrows.Down, f.Panes.Arrows.Left, f.Panes.Arrows.Right = cfg.Panes.Arrows[0], cfg.Panes.Arrows[1], cfg.Panes.Arrows[2], cfg.Panes.Arrows[3]
 		f.Panes.Dim, f.Panes.Ground, f.Panes.Label = cfg.Panes.Dim, spelledInk(cfg.Panes.Ground), nil
+		f.Panes.PromptFailed.Ground = spelledInk(cfg.Panes.PromptFailed)
 		for _, l := range cfg.Panes.Label {
 			f.Panes.Label = append(f.Panes.Label, paneLabels[l])
 		}

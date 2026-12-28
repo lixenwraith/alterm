@@ -8,8 +8,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lixenwraith/alterm/config"
+	"github.com/lixenwraith/alterm/core"
 	"github.com/lixenwraith/alterm/wire"
 )
 
@@ -145,5 +147,23 @@ func TestAServerAskedToBeReplacedIsBelieved(t *testing.T) {
 	}
 	if _, err := Replace(config.Default()); err == nil || !strings.Contains(err.Error(), "older than v0.21.0") {
 		t.Errorf("closed on: %v", err)
+	}
+}
+
+// ls says of a pane's last command its status, its time and its hour, with the day of one of another day,
+// or since when it runs, and nothing where no shell told of any
+func TestLsTellsOfTheLastCommand(t *testing.T) {
+	now := time.Date(2026, 12, 28, 14, 5, 13, 0, time.Local)
+	at := func(d time.Duration) int64 { return now.Add(-d).UnixNano() }
+	for want, c := range map[string]wire.Command{
+		"":                                      {Mark: core.MarkLine, Status: -1},
+		"exit 2 after 3.4s at 14:05:10":         {Mark: core.MarkLine, Status: 2, Began: at(3 * time.Second), Took: int64(3456 * time.Millisecond)},
+		"ended after 0ms at 14:05:13":           {Mark: core.MarkEnd, Status: -1, Began: at(0)},
+		"runs since 14:02:41":                   {Mark: core.MarkOutput, Status: -1, Began: at(152 * time.Second)},
+		"exit 0 after 2h05m at Dec 27 23:05:13": {Mark: core.MarkPrompt, Began: at(15 * time.Hour), Took: int64(125 * time.Minute)},
+	} {
+		if got := lastOf(&c, now); got != want {
+			t.Errorf("of %+v it says %q, want %q", c, got, want)
+		}
 	}
 }

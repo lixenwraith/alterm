@@ -139,7 +139,7 @@ func TestTheCursorGoesWhereEachKeyTakesIt(t *testing.T) {
 	}
 	slices.Sort(spelled)
 	for i, bound := range config.Default().Select {
-		if cmd := config.Command(i); cmd >= config.CommandLeft && cmd <= config.CommandViewBottom || commands[cmd].back {
+		if cmd := config.Command(i); cmd >= config.CommandLeft && cmd <= config.CommandViewBottom || commands[cmd].back && cmd < config.CommandPromptPrev {
 			keys -= len(bound)
 		}
 	}

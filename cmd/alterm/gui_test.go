@@ -553,6 +553,7 @@ func TestAWindowAndATerminalShowOneGroup(t *testing.T) {
 	alike("the pane alone, by the window", "1:shZ")
 	o.keys <- []byte("\x02c")
 	alike("a tab, by the terminal", "2:sh")
+	alike("what its program prints", "ready") // which behind it would mark the tab
 	press(win, terminal.Event{Key: terminal.KeyLeft, Modifiers: terminal.ModAlt})
 	alike("the first again, by the window", "2:sh-")
 }

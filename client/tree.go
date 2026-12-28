@@ -29,6 +29,8 @@ type record struct {
 	asks          int
 	copied        [core.Selections]uint32
 	old           bool
+
+	left int64 // when a frame showed it last, or the client came to know of it, in nanoseconds since 1970
 }
 
 // ask is a change of the tree asked for and not answered yet, by the client's number for it
@@ -151,6 +153,7 @@ func (c *client) treed(m wire.Message) error {
 	c.heed()
 	c.owed = c.retab() || c.owed || c.typing != nil // for what fits it
 	c.label()
+	c.retold()
 	c.catchUp()
 	return nil
 }
@@ -234,7 +237,7 @@ func (c *client) session(id uint32) *session {
 func (c *client) record(id uint32) *record {
 	r := c.records[id]
 	if r == nil {
-		r = &record{old: !c.begun}
+		r = &record{old: !c.begun, left: time.Now().UnixNano()}
 		c.records[id] = r
 	}
 	return r
@@ -429,6 +432,10 @@ func (c *client) meet(s *session) {
 // of that: a view of its own, scrolled back, in the mode that selects or with cells selected, or
 // one whose program ended, for what is yet to come of it
 func (c *client) hidden(s *session) (kept bool) {
+	if c.look != nil && c.look.of == s {
+		c.look = nil
+	}
+	c.unlift(s)
 	if c.held == s { // and what a button does there ends
 		if c.grab, c.held = grabLost, nil; s.sel != nil && s.sel.drag {
 			c.made(s)
@@ -445,6 +452,7 @@ func (c *client) hidden(s *session) (kept bool) {
 			s.mode.goes, s.mode.then = nil, nil
 		}
 		s.attached, s.owes, s.asking, s.coloring, s.naming, s.told = false, false, false, false, false, size{}
+		s.of.left, s.fails, s.pane.Failed = time.Now().UnixNano(), nil, nil
 		c.put(&wire.Detach{Session: s.id})
 	}
 	return s.mode != nil || s.screen.Back > 0 || s.sel != nil

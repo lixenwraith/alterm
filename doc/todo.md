@@ -47,7 +47,36 @@ one in the background the same.
 
 A `D`'s mark keeps its status, so a command that failed is found in history. When it began and how
 long it took are told of the last command alone. Closes with the server keeping both for each `D` that
-history holds, by its line's number, and `Found` telling them.
+history holds, by its line's number, and `Found` telling them: `failed_prev` then says them beside the status
+in the place of `exit 2` alone, and the strip's pieces, scrolled back or in the mode, tell of the command there.
+
+## What failed is looked for one end after another
+
+- Priority: P2, once the wire has a `Mark` for it
+- Affected files: `client/marks.go`
+
+`failed_prev` asks for each end of a command in turn, 45 us each, and rests after a tenth of a second, some 2,000
+of the 40,000 a full history may hold. The grounds of `prompt_failed` ask 36 questions for a page of 21 commands
+and come 4 ms behind it. Closes with a `Mark` for the end of a command that failed alone, in the place of
+`client.failedAbove`, `judges` and `commandOf`, `lookMost` gone, and `client.walkOn` over those ends alone.
+
+## A tab tells of a command that ended by its own client's clock
+
+- Priority: P2, once the tree has the fact
+- Affected files: `client/tree.go`, `client/strip.go`
+
+A client marks a tab by when it showed that last itself, so one that starts later marks nothing that ended before,
+and a tab another client showed since is marked all the same. Closes with a pane's fact that a command ended with
+no client attached, and one that failed, as `Wrote` and `Rang` are, in the place of `record.left`.
+
+## A command line is taken as the screen has it
+
+- Priority: P3
+- Affected files: `core/`, `wire/`, `server/`, `client/marks.go`
+
+`command_copy` takes the cells from the line's mark to the output's, with the `>` ahead of a line that goes on
+and a prompt at the right. fish from 4 on says the line itself behind its `C` (`cmdline_url=`), as kitty's lines
+for bash and zsh do, which the core reads past. Closes with that kept and told, and the README's lines saying it.
 
 ## The window's edge keeps its color as the settings are read again
 

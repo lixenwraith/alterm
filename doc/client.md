@@ -111,6 +111,18 @@ lays out its frames and `config` reads its settings.
   the left's, the other tabs' numbers and marks, the right's, and the names of the tabs. What
   alterm says has the tabs' place, and half the strip before the left gives way.
 
+### The last command
+
+- Its status, its time and when it began are those of the pane with the focus as the tree tells them, which is once
+  a second at most. As an update says that a command ended in a pane shown the client asks for its facts (`Look`),
+  where a piece tells of any: they come 0.3 ms behind the update, for 0.7 s, the tree's at the median.
+- As one begins nothing is asked, since a program that writes without end would hold that answer, and with it the
+  client's keys, for a tenth of a second. The tree tells of it by then, and of none that ended sooner.
+- One that runs is counted by the timer of the strip's clocks, from when it began by the machine's clock. While the
+  strip has no row of its own nothing is, and its time shows nowhere.
+- A tab tells of a command that ended behind the time a frame of this client's showed its pane last, by when the
+  command began and how long it took, both of the machine's one clock.
+
 ### Its commands and clocks
 
 - A command's first line is fed to a core of one row (`view.Read`), and the cells that lays are
@@ -415,6 +427,27 @@ lays out its frames and `config` reads its settings.
   back, and forth is asked for again from the cursor; of lines numbered anew, it is asked
   for again as the update that says so comes. The view reads its lines anew for a match,
   which is of the lines as they are.
+
+## A shell's marks
+
+- What a command of the marks' looks for it asks of the server, one `Mark` behind another, each from where the
+  one before was found (`client.look`): 45 us each, and three to seven for a command and what it printed. Nothing
+  waits for it but what is typed behind, and that as behind a motion, 50 ms at most.
+- bash and zsh print a status on an empty line too, the last again, and on one left by Ctrl+C, 130. So an end
+  (`D`) tells of a command that failed only where no prompt (`A`) stands between it and the last output (`C`)
+  ahead of it.
+- The one that looks for what failed asks for one end after another, which are 40,000 in a full history. So it
+  rests as a tenth of a second is over (`lookMost`), nothing waits for it, and a key typed ends it.
+- Where the lines are numbered anew under a look, or a mark is on a line of an update still to come, it begins
+  again behind that update, from the view as a new width has it.
+- A text is handed to the clipboard by a selection that no frame shows (`unshown`), so it is taken as any is: its
+  lines as they come, 4,096 an answer, and none kept. The one there was is back behind it, or as another command
+  comes first, some 50 ms on: nothing is copied then, and the strip says so.
+- With `prompt_failed` set the commands that failed on the lines a pane shows are asked for behind the frame that
+  shows them (`client.asksFailed`): each end there in turn and the first behind, whose prompt may be among them, and
+  three marks more for each that failed. What is known stays so for lines above, whatever comes: a page beside asks
+  for its own lines alone, and the screen's are asked for again as a command ends there. A prompt written on, lines
+  numbered anew and the other screen are known no more.
 
 ## The window's size, and its text's
 
@@ -1011,3 +1044,33 @@ every row, dimmed, of another               -         -      4948
 - A pane dimmed costs 0.6 ns a cell of the rows an update marks, 3,808 cells in the last row.
 - A window whose cursor blinks takes 0.7 to 1.4 ms of CPU a second for its 15 s, the build before 0.9 to 1.1,
   three windows of each at once; then neither wakes. With `blink_rest = 0` it goes on taking that.
+
+A page scrolled back through 4,000 commands of two lines each at 240x66, one in five of them failed, nested on a
+terminal that takes every byte at once, from its key to the page and to the last ground on it, 465 pages each, ms:
+
+```
+                                   the page       its grounds
+                                  p50    p90       p50    p90
+prompt_failed unset              1.21   2.73         -      -
+prompt_failed set                1.29   3.02      5.93   7.85
+```
+
+- A page asks 36 questions, 110 us each in the client's loop. No frame waits for them.
+
+With a shell's marks shown and nothing of it set, against the build before (v0.36.0) and a copy of that:
+`BenchmarkFrame`, ns, the median of thirty layouts of the linker's, three rounds each, and callgrind's
+instructions a frame:
+
+```
+                                       ns/op                   instructions
+                             before    copy    this      before    copy    this
+one row                         548     548     547       3,228   3,255   3,270
+every row                     15768   15728   15739      52,958  53,031  52,982
+one row, scrolled back         5232    5190    5502      30,393  30,432  30,492
+every row, a link             29328   30106   27764     187,852 187,816 187,983
+one row, of one of four panes   387     390     386       3,580   3,617   3,642
+```
+
+- Of the 22 rows none is slower past the copy's spread: the view scrolled back, 5 % here, was 0.5 % faster and
+  2.8 % slower as it was asked again.
+- A client at rest wakes for nothing, as before, with every piece and the grounds set too.

@@ -138,8 +138,8 @@ alterm                               show the group shown last, or a new one, ma
 alterm attach <group | id>           show a group, by its name, or session id
 alterm new [-group name] [command]   show a new tab running command, the shell with none, in the group shown
                                      last, or in the one named, made where there is none
-alterm ls                            list the groups, their tabs and the sessions in those, and say once what a
-                                     start brought back
+alterm ls                            list the groups, their tabs and the sessions in those, each with its shell's
+                                     last command, and say once what a start brought back
 alterm kill <group | id>             end every session of a group, by its name, or session id
 alterm replace                       put this alterm in the running server's place, its sessions kept
 alterm settings [-n]                 make the settings file, or add to it the keys it lacks, and say what was
@@ -160,8 +160,9 @@ strip by its place and the title that program set, the one shown lit, and behind
 - `Z` one pane of several is shown alone: it fills the tab
 - `+` its program, and not you, made the last copy to the clipboard or the primary selection
 
-The settings' [`[strip]`](#the-strip) has it at the top, and other texts and colors
-stand there.
+The settings add marks for a command that ended there and one that failed
+([below](#the-last-command-on-the-strip)), and [`[strip]`](#the-strip) has the strip at the top, and
+other texts and colors stand there.
 The window, or the terminal alterm is nested in, takes the title of the pane with the focus
 and its cursor's shape, and rings with the bell of any that is shown, five times a second at most;
 a terminal has its own title and shape back as the client ends. A visual bell,
@@ -345,6 +346,7 @@ writes on, the terminal's cursor is the mode's, and these keys need no prefix:
   `ctrl_d` half of one
 - `H`, `M` and `L` to the view's first, middle and last line
 - `g` or `ctrl_home` to history's oldest line, `G` or `ctrl_end` to the newest
+- `[` and `]` to the shell's prompt before and the one after ([below](#a-shells-commands))
 - `v` or `space` begins a selection by cells and `V` by lines, which every motion grows;
   the same key drops it, and the other has it go by the other
 - `y` or `enter` copies what is selected and leaves the mode
@@ -390,8 +392,8 @@ on the alternate screen of its rows alone:
 - It does not go round: the strip says the oldest or the newest line was reached.
 - The keys pressed as it goes on wait for it, but `escape` and `q`, which end it.
 
-Of the motions `e`, `ctrl_u`, `ctrl_d`, `H`, `M` and `L` have a letter alone, and so have
-`V` and `q`; every other command has a key that is none beside it. On a layout that is not
+Of the motions `e`, `ctrl_u`, `ctrl_d`, `H`, `M`, `L`, `[` and `]` have a character alone, and so
+have `V` and `q`; every other command has a key that is none beside it. On a layout that is not
 Latin a letter counts by its place in the US layout, in the window and in a terminal that
 reports it. Alacritty reports none, so there:
 
@@ -457,7 +459,8 @@ those places in the session's lines, as they scroll into history and as the wind
 command's status with them, and the last one's status, when it began and how long it took. It says so
 by OSC 133, and by OSC 7 the directory it is in, which alterm asks of it only for a shell on another
 machine. Without the lines a session is as it was: its program and its directory are the kernel's to
-tell. No command of alterm's shows any of this yet.
+tell. With them alterm goes from prompt to prompt and takes what a command printed
+([below](#a-shells-commands)).
 
 bash, from 5.1 on, at the end of `~/.bashrc`, behind whatever sets the prompt, starship's line among
 them:
@@ -477,6 +480,7 @@ __alterm_prompt() { [[ $PS1 == *'133;A'* ]] || PS1=$'%{\e]133;A\a%}'$PS1$'%{\e]1
 __alterm_begin() { print -n '\e]133;C\a'; }
 precmd_functions=(__alterm_end $precmd_functions __alterm_prompt)
 preexec_functions+=(__alterm_begin)
+PROMPT_EOL_MARK=$'%{\e]133;D;%?\a%}'${PROMPT_EOL_MARK-%B%S%#%s%b}
 ```
 
 fish says all of it by itself from 4.3 on. One before that takes these at the end of
@@ -497,11 +501,37 @@ function __alterm_end --on-event fish_postexec; printf '\e]133;D;%s\a' $status; 
 
 - The first line of each says how the command ended before anything else runs for the prompt, so its
   time is its own and not the prompt's too.
-- zsh puts its sign for output that ends in no newline (`PROMPT_EOL_MARK`, a `%`) ahead of its hooks,
-  and so into the command's output.
+- zsh's last line says it ahead of its sign for output that ends in no newline (`PROMPT_EOL_MARK`, a `%`),
+  which comes before its hooks: without that line the sign is taken for the command's output.
 - On another machine they go in the files there: what that shell says comes over ssh. A terminal
   multiplexer between, as tmux, keeps them to itself.
 - A program that a shell runs has its session's number in `ALTERM_SESSION`.
+
+### A shell's commands
+
+With those lines these commands go by the shell's prompts. In the mode that selects `[` and `]` are the
+first two; elsewhere each has the keys that the settings give it, and none else:
+
+- `prompt_prev` and `prompt_next` scroll to the prompt above the view's first line, or below it, which is the
+  first then. Scrolled back their keys need no prefix, as those that scroll, and a key the program reads
+  takes the view back to the live screen. In the mode they take the cursor to the prompt, and what is
+  selected grows to it.
+- `failed_prev` goes to the prompt of the last command that failed, and pressed again to the one before it: in the
+  mode, which it enters as a search does. The strip says `exit 2`. It looks back for a tenth of a second and then
+  says over how many lines, and pressed again looks on from there; a key typed meanwhile ends it. Such a prompt
+  can have [a ground of its own](#the-panes) too.
+- `output_select` selects in the mode what the last command printed, and `command_select` its command line;
+  `output_copy` and `command_copy` hand them to the clipboard at once, and nothing moves. Of a command that runs
+  yet it is what it has printed by then.
+- Scrolled back the command is not the last but that of the view's first line, and in the mode the one its cursor
+  is at. So `output_copy` behind `prompt_prev` takes the output that is shown.
+- What is taken has no last line's end, as a copy never has.
+- A command line is taken as the screen has it, with the `>` ahead of each line that goes on and a prompt that
+  the shell puts at the right.
+- `alterm ls` says of each pane how its last command ended, how long it took and when it began, `exit 2 after 3.4s
+  at 14:05:10`, or `runs since 14:02:41`.
+- Where there is nothing to go to or to take the strip says so until a key, and nothing moves: `this shell marks
+  no prompts` where it has none of those lines, or `no prompt above`, `no command failed`, `it printed nothing`.
 
 ## Settings
 
@@ -594,6 +624,13 @@ live = "end"
 select = ["[", "space"]
 search_back = "?"
 search_forth = "/"
+prompt_prev = ""     # to the prompt before, where the shell marks its own, and to the one after
+prompt_next = ""
+failed_prev = ""     # to the last command that failed, and then to the one before it
+output_select = ""   # what the last command printed selected, or the one scrolled back to
+output_copy = ""     # that to the clipboard
+command_select = ""  # its command line selected
+command_copy = ""    # that to the clipboard
 text_take = "enter"  # over a text typed on the strip alone, with no prefix
 text_leave = "escape" # over that alone too
 text_erase = "backspace" # over that alone too
@@ -673,6 +710,13 @@ live = "shift_end"
 select = "ctrl_shift_space"
 search_back = "ctrl_shift_f"
 search_forth = ""
+prompt_prev = ""
+prompt_next = ""
+failed_prev = ""
+output_select = ""
+output_copy = ""
+command_select = ""
+command_copy = ""
 text_take = ""
 text_leave = ""
 text_erase = ""
@@ -715,6 +759,13 @@ search_back = "?"
 search_forth = "/"
 search_next = ["n", "f3"]
 search_prev = ["N", "shift_f3"]
+prompt_prev = "["
+prompt_next = "]"
+failed_prev = ""
+output_select = ""
+output_copy = ""
+command_select = ""
+command_copy = ""
 
 # programs of your own, each by a name that [bindings] and [chords] then bind as a command's:
 # name = { run = ["a program", "its argument"], place = "tab" }
@@ -736,8 +787,8 @@ align = "left"       # the tabs: left, behind what is there, or center
 # its colors: "bold #rrggbb on #rrggbb" or any part of that; empty, the window's or the
 # terminal's own, swapped
 style = ""
-# the pieces at its left, each { text = "a text" }, { time = "%H:%M" } or
-# { run = ["a program", "its argument"], every = 1 }, a style and when beside
+# the pieces at its left, each { text = "a text" }, { time = "%H:%M" }, { began = "%H:%M" }, when the
+# last command did, or { run = ["a program", "its argument"], every = 1 }, a style and when beside
 left = []
 tab = { text = " {number}{ title}{marks} " } # a tab's piece
 # the shown one's: with no text tab's; with no style the window's or the terminal's own
@@ -745,6 +796,8 @@ tab = { text = " {number}{ title}{marks} " } # a tab's piece
 shown = {}
 bell = { style = "" } # over a tab's, where a bell rang
 unseen = { style = "" } # over a tab's with output unseen, under the bell's
+ended = { mark = "", style = "" } # over that, where a command ended unseen; the mark is among the tab's
+failed = { mark = "", style = "" } # over that, where one did that failed
 right = []           # the pieces at its right
 
 [panes]              # the panes of a tab
@@ -760,6 +813,8 @@ mark = "none"
 arrows = { up = "", down = "", left = "", right = "" }
 dim = false          # whether the panes without the focus are dimmed
 ground = ""          # of several, the background of the one with the focus, "#rrggbb"; empty, as any other's
+# the prompt of a command that failed, of a shell that marks its own: its lines' background, "#rrggbb"; empty, none
+prompt_failed = { ground = "" }
 label = []           # that one's program and dir, or either, on the line above it, or else on the one below
 step = 5             # the cells a border moves by, from 1 to 100
 
@@ -1045,6 +1100,19 @@ label = ["program", "dir"] # on its line, " vim ~/src "
   alone has neither, and so no label.
 - A pane alone in its tab, or filling it, has none of the three.
 
+Of a shell that has [its lines](#a-shells-lines) the prompt of each command that failed can have a ground of its
+own, in every pane, live and scrolled back:
+
+```toml
+[panes]
+prompt_failed = { ground = "#4a1212" }
+```
+
+- It is that of the prompt's lines and the command line's, to the pane's edge. What the prompt gives a ground of its
+  own keeps that.
+- A line is shown as it is and has its ground some milliseconds later, as the server is asked for it.
+- A clear takes the ends of the commands on the screen with it, and so what is known of those above it.
+
 ### The cursor
 
 A cursor is a block, a line under its cell or a bar at its left, as its program asks (DECSCUSR), and
@@ -1087,11 +1155,12 @@ it was. Hidden by its program, or above a view scrolled back, it has neither, an
 
 What stands on the strip is pieces, `left`'s from its first cell on, `right`'s up to its last,
 side by side with nothing between, and the tabs between them, each `tab`'s piece and the one
-shown `shown`'s. A piece is a table with one of `text`, `run` and `time`, and those of the tabs
+shown `shown`'s. A piece is a table with one of `text`, `run`, `time` and `began`, and those of the tabs
 have `text`:
 
 - `text`, which may hold names in braces: `{host}`, the machine's name up to its first dot,
-  `{prefix}`, the key that leads a command, and `{group}`, the name of the group shown. In `tab` and
+  `{prefix}`, the key that leads a command, `{group}`, the name of the group shown, and `{status}` and
+  `{took}`, of [the last command](#the-last-command-on-the-strip). In `tab` and
   `shown` they are `{number}`, the tab's place, by which `tab_1` shows it, `{title}`, the title set by the
   program of its pane with the focus, `{name}`, the name the tab was given or else that program's, each 24
   cells of it at most, and `{marks}`, the `!`, `#`, `-`, `Z` and `+` above.
@@ -1104,12 +1173,14 @@ have `text`:
   `%M`, `%S`, `%F` for `%Y-%m-%d`, `%T` for `%H:%M:%S`, `%R` for `%H:%M`, `%s` the seconds since
   1970, `%z` and `%Z` the zone, and `%%` a percent sign. No program is run for it, and alterm wakes
   for it as its text changes and no more.
+- `began`, when the last command did, in the same letters.
 - `style`, `"bold #rrggbb on #rrggbb"`, the text's color and then its ground's, or any part of
   that alone. A color it leaves out is the strip's own, and one that the strip's `style` leaves
   out the window's or the terminal's.
 - `when = "prefix"`: the piece shows while the prefix waits for a command's key, and is blank
   cells of its width otherwise, so that nothing beside it moves. With no such piece the
-  prefix's name shows then, before what is at the right.
+  prefix's name shows then, before what is at the right. `when = "failed"`, `"passed"` or `"runs"`: it
+  shows as the last command did or does, and otherwise takes no cell. A tab's has `prefix` alone.
 
 A blank or a sign beside a name in its braces shows only as the name has something to show:
 `{ title}` leaves no blank where a tab has no title, and `{ marks}` parts them from the text
@@ -1137,6 +1208,33 @@ right = [{ time = "%F %T ", utc = true, style = "#afd7d7" }]
 - A message or a text typed takes the tabs' place, and what it needs of the right's. Where the
   view stands, scrolled back or in the mode, is said before what is at the right, in the shown
   tab's style.
+
+#### The last command on the strip
+
+Where the shell has [its lines](#a-shells-lines) these tell of the last command in the pane with the focus:
+
+```toml
+[strip]
+right = [
+  { text = " {took} ", when = "runs", style = "#000000 on #d7af5f" },
+  { text = " {status} ", when = "failed", style = "bold #ffffff on #af0000" },
+  { text = " {took}", when = "failed", style = "#ff8787" },
+  { text = " {took}", when = "passed", style = "#87d787" },
+  { began = " from %H:%M ", style = "#808080" },
+]
+ended = { mark = "*", style = "#87d787" }
+failed = { mark = "x", style = "#ff8787" }
+```
+
+- `{status}` is the shell's number, 0 to 255, and nothing while a command runs. One that a signal ended has 128
+  and the signal's: 130 behind a Ctrl+C, 137 behind a `kill -9`. It has no name, as a program may end with such a
+  number by itself, and git does with 129.
+- `{took}` reads `340ms`, `3.4s`, `37s`, `1m02s`, `2h05m` and `3d04h`, cut and not rounded. While a command runs it
+  counts in whole seconds, and from an hour on in minutes, and alterm wakes for that and no more.
+- One that runs shows a tenth of a second behind its start at the soonest, so most commands never do.
+- `ended` is for a tab in which a command ended since this client showed it, and `failed` over that where one
+  failed: a style over the tab's, under `bell`'s, and a mark behind the `#`, any text, of which there is none until
+  it is set.
 
 #### Commands on the strip
 

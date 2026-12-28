@@ -139,6 +139,7 @@ func (c *client) enlist(t *wire.Tree, a Ask) error {
 		c.lead(g)
 		c.heed()
 	}
+	c.retold()
 	return nil
 }
 
@@ -168,6 +169,8 @@ type session struct {
 
 	sel  *selection // the cells selected
 	mode *mode      // the mode that selects by keys, nil where it is off
+
+	fails *fails // the commands that failed among its lines, nil where the settings show none
 
 	// Its links: whether any cell sent held an extra, and each link's URI once asked for, ""
 	// until it is here
@@ -287,6 +290,11 @@ type client struct {
 	searches uint32
 	last     searched
 
+	// What was asked of the shells' marks: each question not answered yet, in the order asked, and the
+	// command that asks for now, nil for none
+	questions []question
+	look      *look
+
 	guards int // those asked for past the first
 	caret  caret
 }
@@ -359,6 +367,10 @@ func (c *client) use(cfg config.Config) {
 	}
 	c.caret.set = c.styles()
 	c.view.Idle, c.view.Found = idle(cfg.Cursor.Pane), [2]color.RGB{cfg.Cursor.Find.Pane, cfg.Cursor.Find.Lines}
+	for _, s := range c.sessions {
+		s.fails, s.pane.Failed = nil, nil
+	}
+	c.retell(time.Now())
 	c.lay()
 	c.untold = true
 	c.view.Resize(c.view.W, c.view.H)
@@ -561,7 +573,7 @@ func (c *client) draw() {
 	}
 	f := &c.frame
 	if c.leading != c.strip.leading {
-		c.untold = c.untold || c.strip.tab.Waits || c.strip.shown.Waits
+		c.untold = c.untold || c.strip.tab.When != config.Always || c.strip.shown.When != config.Always
 		c.lay()
 	}
 	if c.untold {
@@ -576,8 +588,12 @@ func (c *client) draw() {
 	linked := false
 	for _, s := range c.panes {
 		if linked = linked || s.linked; s.sel != nil || s.pane.Selected != nil {
-			if s.pane.Selected = nil; s.sel != nil && s.sel.some {
-				s.pane.Selected = &s.sel.cells
+			sel := s.sel
+			if sel != nil && sel.under != nil {
+				sel = sel.under.was
+			}
+			if s.pane.Selected = nil; sel != nil && sel.some {
+				s.pane.Selected = &sel.cells
 			}
 		}
 		if s.mode != nil {
@@ -630,6 +646,14 @@ func (c *client) draw() {
 	}
 	if c.sets {
 		c.askCopies()
+	}
+	if c.look != nil {
+		c.looksAgain()
+	}
+	if c.cfg.Panes.PromptFailed.Set {
+		for _, s := range c.panes {
+			c.asksFailed(s)
+		}
 	}
 }
 
@@ -840,6 +864,7 @@ var handlers = [...]func(*client, wire.Message) error{
 	wire.TypeTitle: (*client).titled, wire.TypeTree: (*client).treed,
 	wire.TypeExited: (*client).exited, wire.TypeError: (*client).refused,
 	wire.TypeFetched: (*client).fetched, wire.TypeFound: (*client).found,
+	wire.TypeFacts: (*client).facts,
 }
 
 func (c *client) handle(m wire.Message) error {
@@ -901,6 +926,12 @@ func (c *client) update(m wire.Message) error {
 	if u.State.Copies != r.count {
 		c.counted(s.id, u.State.Copies)
 	}
+	if c.strip.told {
+		c.looksUp(s, u)
+	}
+	if s.fails != nil {
+		s.fails.was = s.screen.State
+	}
 	cols, modes, lines := s.screen.State.Cols, s.screen.State.Modes, s.screen.State.Lines
 	s.screen.State, s.seq, s.owes, s.applied = u.State, u.Seq, true, true
 	if len(s.screen.Wraps) != len(u.Wraps) {
@@ -915,6 +946,12 @@ func (c *client) update(m wire.Message) error {
 			dirty = s.changed(was, cols, lines)
 		}
 		c.arrived(s, cols, modes, lines, dirty)
+	}
+	if c.look != nil {
+		c.outrun(s, lines, (u.State.Modes^modes)&core.ModeAltScreen != 0)
+	}
+	if s.fails != nil {
+		c.follows(s, u)
 	}
 	if !s.shown {
 		c.ack(s)
@@ -1116,6 +1153,13 @@ var commands = [config.Commands]struct {
 	config.CommandSelect:       {run: (*client).enter, mode: (*client).leaveMode},
 	config.CommandSearchBack:   {run: searches(true), mode: searches(true)},
 	config.CommandSearchForth:  {run: searches(false), mode: searches(false)},
+	config.CommandPromptPrev:   {run: prompts(true), back: true},
+	config.CommandPromptNext:   {run: prompts(false), back: true},
+	config.CommandFailedPrev:   {run: (*client).failedPrev},
+	config.CommandOutputSelect: {run: takes(false, false)},
+	config.CommandOutputCopy:   {run: takes(false, true)},
+	config.CommandLineSelect:   {run: takes(true, false)},
+	config.CommandLineCopy:     {run: takes(true, true)},
 	config.CommandTextTake:     {text: (*client).takeText},
 	config.CommandTextLeave:    {text: (*client).untyped},
 	config.CommandTextErase:    {text: (*client).erase},
@@ -1148,6 +1192,12 @@ func scrolls(cmd config.Command) bool { return cmd < config.Commands && commands
 // command does what cmd asks of the pane with the focus: in the mode what it does there. A text
 // typed for what is no search's is left for anything but its own keys.
 func (c *client) command(s *session, cmd config.Command) {
+	if l := c.look; l != nil && cmd == config.CommandFailedPrev && l.far && !l.rests && l.of == s {
+		return // it looks already
+	} else if l != nil && (cmd != config.CommandFailedPrev || !l.rests) {
+		c.look = nil
+	}
+	c.unlift(s)
 	if cmd >= config.Commands {
 		if c.untypedName(); s != nil {
 			c.launch(&c.cfg.Programs[cmd-config.Commands])
@@ -1314,6 +1364,7 @@ func (c *client) unlist(*listing) { c.list = nil }
 func (c *client) input(ev terminal.Event) error {
 	if s := c.focus; s != nil && (c.list == nil && !c.modal() || ev.Action == terminal.KeyRelease || ev.Type == terminal.EventFocus) {
 		if ev.Type == terminal.EventPaste || ev.Type == terminal.EventKey && ev.Action == terminal.KeyPress && !terminal.LoneKey(ev.Key) {
+			c.look = nil
 			c.scroll(s, -s.screen.Back)
 		}
 		c.put(&wire.Input{Session: s.id, Event: ev})

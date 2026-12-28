@@ -79,6 +79,13 @@ live = "end"
 select = ["[", "space"]
 search_back = "?"
 search_forth = "/"
+prompt_prev = ""     # to the prompt before, where the shell marks its own, and to the one after
+prompt_next = ""
+failed_prev = ""     # to the last command that failed, and then to the one before it
+output_select = ""   # what the last command printed selected, or the one scrolled back to
+output_copy = ""     # that to the clipboard
+command_select = ""  # its command line selected
+command_copy = ""    # that to the clipboard
 text_take = "enter"  # over a text typed on the strip alone, with no prefix
 text_leave = "escape" # over that alone too
 text_erase = "backspace" # over that alone too
@@ -158,6 +165,13 @@ live = "shift_end"
 select = "ctrl_shift_space"
 search_back = "ctrl_shift_f"
 search_forth = ""
+prompt_prev = ""
+prompt_next = ""
+failed_prev = ""
+output_select = ""
+output_copy = ""
+command_select = ""
+command_copy = ""
 text_take = ""
 text_leave = ""
 text_erase = ""
@@ -200,6 +214,13 @@ search_back = "?"
 search_forth = "/"
 search_next = ["n", "f3"]
 search_prev = ["N", "shift_f3"]
+prompt_prev = "["
+prompt_next = "]"
+failed_prev = ""
+output_select = ""
+output_copy = ""
+command_select = ""
+command_copy = ""
 
 # programs of your own, each by a name that [bindings] and [chords] then bind as a command's:
 # name = { run = ["a program", "its argument"], place = "tab" }
@@ -221,8 +242,8 @@ align = "left"       # the tabs: left, behind what is there, or center
 # its colors: "bold #rrggbb on #rrggbb" or any part of that; empty, the window's or the
 # terminal's own, swapped
 style = ""
-# the pieces at its left, each { text = "a text" }, { time = "%H:%M" } or
-# { run = ["a program", "its argument"], every = 1 }, a style and when beside
+# the pieces at its left, each { text = "a text" }, { time = "%H:%M" }, { began = "%H:%M" }, when the
+# last command did, or { run = ["a program", "its argument"], every = 1 }, a style and when beside
 left = []
 tab = { text = " {number}{ title}{marks} " } # a tab's piece
 # the shown one's: with no text tab's; with no style the window's or the terminal's own
@@ -230,6 +251,8 @@ tab = { text = " {number}{ title}{marks} " } # a tab's piece
 shown = {}
 bell = { style = "" } # over a tab's, where a bell rang
 unseen = { style = "" } # over a tab's with output unseen, under the bell's
+ended = { mark = "", style = "" } # over that, where a command ended unseen; the mark is among the tab's
+failed = { mark = "", style = "" } # over that, where one did that failed
 right = []           # the pieces at its right
 
 [panes]              # the panes of a tab
@@ -245,6 +268,8 @@ mark = "none"
 arrows = { up = "", down = "", left = "", right = "" }
 dim = false          # whether the panes without the focus are dimmed
 ground = ""          # of several, the background of the one with the focus, "#rrggbb"; empty, as any other's
+# the prompt of a command that failed, of a shell that marks its own: its lines' background, "#rrggbb"; empty, none
+prompt_failed = { ground = "" }
 label = []           # that one's program and dir, or either, on the line above it, or else on the one below
 step = 5             # the cells a border moves by, from 1 to 100
 
