@@ -343,8 +343,9 @@ CRC-32 of it all. For the owner's four groups, of 70 panes, that is 9 KB.
 
 ### As a server ends
 
-- Told to end, it saves at once, the layout ahead of any lines, and marks it so. A program that is gone
-  from in front of its shell by then counts as there, as it was told to end too.
+- Told to end, it saves at once, the layout ahead of any lines, and marks it so. A shell that ends between
+  the two, and a program that is gone from in front of its shell by then, count as there, as they were told
+  to end too.
 - Killed, or lost with the machine, it leaves the last save, which has no such mark.
 - With its last session it takes the files away: the next server starts with none.
 

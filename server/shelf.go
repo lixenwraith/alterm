@@ -477,7 +477,9 @@ func (s *server) told() {
 	s.mu.Lock()
 	k, closing := s.kept, s.closing
 	if s.closing = true; k != nil && !closing {
-		k.missing() // lets go of what ended longer ago
+		if k.missing() == 0 { // and what ended longer ago is let go of
+			k.miss() // for what ends from here on till it is saved
+		}
 		k.over = true
 	}
 	s.mu.Unlock()
