@@ -341,7 +341,7 @@ type Config struct {
 	TextSize        int               // the pixels a line is tall as the window opens, on Windows times its display's scale
 	FallbackFonts   []string          // the window's fonts for what Hack lacks: whole paths, some with a # and a face's number
 	Strip           Strip             // when the strip of tabs has a row of its own, and what stands on it
-	Panes           Panes             // how the lines between a tab's panes are drawn, and how far one moves
+	Panes           Panes             // how a tab's panes are told apart, and how far a line between them moves
 	Cursor          Cursor            // how the cursor is drawn
 	Pointer         Pointer           // who takes the pointer nested
 	PointerModifier terminal.Modifier // held, gives alterm the pointer a program takes
@@ -382,12 +382,26 @@ type Again struct {
 // keepMost bounds the seconds from one save to the next
 const keepMost = 86400
 
-// Panes are the lines between a tab's panes: their style, that over it of those at the pane with
-// the focus, and the cells a border moves by
+// Panes is how a tab's panes are told apart: the style of the lines between them, that over it of
+// those at the one with the focus, whether the others are dimmed, the background of that one, and what
+// stands on its line; and the cells a border moves by
 type Panes struct {
 	Line, Focused Style
+	Dim           bool
+	Ground        Ink
+	Label         []Label
 	Step          int
 }
+
+// Label is what a pane's line says of it
+type Label uint8
+
+const (
+	LabelProgram Label = iota
+	LabelDir
+)
+
+var paneLabels = [...]string{LabelProgram: "program", LabelDir: "dir"}
 
 // Ink is a color a setting names, or none
 type Ink struct {
@@ -515,6 +529,9 @@ type document[list, keys, named, lines, pieces any] struct {
 	Panes struct {
 		Line    styled `toml:"line"`
 		Focused styled `toml:"focused"`
+		Dim     bool   `toml:"dim"`
+		Ground  string `toml:"ground"`
+		Label   list   `toml:"label"`
 		Step    int    `toml:"step"`
 	} `toml:"panes"`
 	Cursor struct {
@@ -1011,7 +1028,11 @@ func (f file) config(given [len(tables)]spelled) (Config, []fault) {
 		return Ink{colored(key, spelled), true}
 	}
 	within("panes.step", f.Panes.Step, 1, stepMost)
-	cfg.Panes = Panes{styleOf(refuse, "panes.line", f.Panes.Line), styleOf(refuse, "panes.focused", f.Panes.Focused), f.Panes.Step}
+	cfg.Panes = Panes{Line: styleOf(refuse, "panes.line", f.Panes.Line), Focused: styleOf(refuse, "panes.focused", f.Panes.Focused),
+		Dim: f.Panes.Dim, Ground: inked("panes.ground", f.Panes.Ground), Step: f.Panes.Step}
+	for _, name := range f.Panes.Label {
+		cfg.Panes.Label = append(cfg.Panes.Label, Label(pick("panes.label", name, paneLabels[:])))
+	}
 	cfg.Cursor = f.cursor(pick, within, colored, inked)
 	within("tap_time", f.TapTime, 100, 2000)
 	cfg.TapTime = time.Duration(f.TapTime) * time.Millisecond

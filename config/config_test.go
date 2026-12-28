@@ -254,6 +254,9 @@ func TestAValueAltermCannotUseIsRefusedByItsKey(t *testing.T) {
 		"prefix = \"\"\n[bindings]\n" + alone + "[panes]\nstep = 0":          "panes.step: 0 is not from 1 to 100",
 		"[panes]\nfocused = { style = \"green\" }":                           "panes.focused.style: \"green\" is no style",
 		"[panes]\nline = \"#000000\"":                                        "panes.line: ",
+		"[panes]\nground = \"blue\"":                                         "panes.ground: \"blue\" is no color",
+		"[panes]\nlabel = [\"title\"]":                                       "panes.label: \"title\" is not program or dir",
+		"[panes]\ndim = 1":                                                   "panes.dim: ",
 		"[cursor]\ncolor = \"amber\"":                                        "cursor.color: \"amber\" is no color",
 		"[cursor]\nbar = { as = \"none\" }":                                  "cursor.bar.as: \"none\" is not block, underline or bar",
 		"[cursor]\nblock = { color = \"#fff\" }":                             "cursor.block.color: \"#fff\" is no color",
@@ -483,7 +486,7 @@ func TestEachKeyOfAListRunsItsCommand(t *testing.T) {
 func FuzzAnySettingsAreTakenOrRefused(f *testing.F) {
 	for _, text := range []string{"", "prefix = \"\"\n[bindings]\n" + alone, "text_size = 12\nhistory = 0\nzoom_modifier = \"\"\nnested_chords = true\n",
 		"[bindings]\nnew = [\"c\", \"ctrl_c\", \"\"]\nkill = []\n[chords]\nzoom_in = \"ctrl_+\"\nfullscreen = [\"f11\", \"alt_enter\"]\n", "fallback_fonts = [\"/a.ttc#2\", \"/b\"]\n",
-		"[bindings]\nsplit_down = \"-\"\ntext_leave = \"s\"\n[panes]\nline = { style = \"#262626\" }\nfocused = {}\nstep = 9\n",
+		"[bindings]\nsplit_down = \"-\"\ntext_leave = \"s\"\n[panes]\nline = { style = \"#262626\" }\nfocused = {}\nstep = 9\n", "[panes]\ndim = true\nground = \"#14202c\"\nlabel = [\"program\", \"dir\"]\n",
 		"[bindings]\nreload = \"r\"\nkill = \"c\"\n[chords]\nreload = [\"f5\", \"ctrl_shift_r\"]\n", "a.b = 1\n[[strip.left]]\n[a\n",
 		"[programs]\nlock = { run = [\"cmatrix\", \"-s\"] }\n\"a b\" = { run = [\"b\"], place = \"background\" }\n[bindings]\nlock = \"x\"\n[chords]\n\"a b\" = [\"alt_x\", \"f5\"]\nlock = \"\"\n",
 		"[programs]\nnew = { run = [] }\n[select]\nnew = \"x\"\n", "[select]\nleave = [\"q\", \"ctrl_b\"]\npage_up = []\nword_end = \"\"\n[bindings]\ntext_take = \"enter\"\nlist_choose = [\"enter\", \"x\"]\n", "tap_time = 300\nprefix = \"alt_alt\"\n[chords]\ncursor_find = [\"ctrl_ctrl\", \"super_super\"]\n[select]\nleave = \"shift_shift\"\n", "prefix = \"f12\"\n[links]\nopener = [\"a\", \"b\"]\nschemes = []\n",
@@ -570,17 +573,28 @@ func FuzzAnySettingsAreTakenOrRefused(f *testing.F) {
 			t.Fatalf("taken with the strip %+v", cfg.Strip)
 		}
 		f.Panes.Line.Style, f.Panes.Focused.Style, f.Panes.Step = spelledStyle(cfg.Panes.Line), spelledStyle(cfg.Panes.Focused), cfg.Panes.Step
+		f.Panes.Dim, f.Panes.Ground, f.Panes.Label = cfg.Panes.Dim, spelledInk(cfg.Panes.Ground), nil
+		for _, l := range cfg.Panes.Label {
+			f.Panes.Label = append(f.Panes.Label, paneLabels[l])
+		}
 		spellCursor(&f, &cfg.Cursor)
 		f.TapTime = int(cfg.TapTime / time.Millisecond)
 		text, err := toml.Marshal(f)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if back, err := read(text, false); err != nil || back.Prefix != cfg.Prefix || back.TapTime != cfg.TapTime || back.Colors != cfg.Colors || !reflect.DeepEqual(back.Strip, cfg.Strip) || back.Panes != cfg.Panes || back.Cursor != cfg.Cursor ||
+		if back, err := read(text, false); err != nil || back.Prefix != cfg.Prefix || back.TapTime != cfg.TapTime || back.Colors != cfg.Colors || !reflect.DeepEqual(back.Strip, cfg.Strip) || !reflect.DeepEqual(back.Panes, cfg.Panes) || back.Cursor != cfg.Cursor ||
 			!reflect.DeepEqual(back.Bindings, cfg.Bindings) || !reflect.DeepEqual(back.Chords, cfg.Chords) || !reflect.DeepEqual(back.Select, cfg.Select) || !reflect.DeepEqual(back.Programs, cfg.Programs) {
 			t.Fatalf("written as\n%s\nthe keys read back as %v, %v, %v, the strip as %+v, %v", text, back.Prefix, back.Bindings, back.Chords, back.Strip, err)
 		}
 	})
+}
+
+func spelledInk(i Ink) string {
+	if i.Set {
+		return i.Hex()
+	}
+	return ""
 }
 
 // spellCursor has f spell the cursor c
@@ -591,13 +605,7 @@ func spellCursor(f *file, c *Cursor) {
 		}
 		return ""
 	}
-	ink := func(i Ink) string {
-		if i.Set {
-			return i.Hex()
-		}
-		return ""
-	}
-	set := &f.Cursor
+	set, ink := &f.Cursor, spelledInk
 	set.Shape, set.Blink, set.BlinkTime, set.BlinkRest = shape(c.Shape), blinks[c.Blink], int(c.BlinkTime/time.Millisecond), int(c.BlinkRest/time.Second)
 	set.Block, set.Underline, set.Bar = drawn{ink(c.Block.Color), shape(c.Block.As)}, drawn{ink(c.Underline.Color), shape(c.Underline.As)}, drawn{ink(c.Bar.Color), shape(c.Bar.As)}
 	set.Find.Pane, set.Find.Lines, set.Find.Time = c.Find.Pane.Hex(), c.Find.Lines.Hex(), int(c.Find.Time/time.Millisecond)

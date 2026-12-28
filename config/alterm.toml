@@ -235,6 +235,9 @@ right = []           # the pieces at its right
 [panes]              # the panes of a tab
 line = { style = "" } # the lines between them; empty, the window's or the terminal's own colors
 focused = { style = "#00cd00" } # over that, where one is at the pane with the focus
+dim = false          # whether the panes without the focus are dimmed
+ground = ""          # of several, the background of the one with the focus, "#rrggbb"; empty, as any other's
+label = []           # that one's program and dir, or either, on the line above it, or else on the one below
 step = 5             # the cells a border moves by, from 1 to 100
 
 [cursor]             # the cursor, as its program asks for it but for these

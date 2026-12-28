@@ -65,6 +65,10 @@ lays out its frames and `config` reads its settings.
 - A line between two panes is drawn as the frame is laid, and its joints as the lines that meet there
   (`view.View.rule`). It has the focused style where it touches that pane, but between two panes alone
   half of it does, the upper or the left one for the first.
+- Panes are dimmed, and the one with the focus given a ground of its own, as their rows are drawn
+  (`view.Pane.dress`): a frame costs that for the rows an update marks and no more. The ground is one of the
+  colors a pane is drawn in, the window's own with another background, under the program's. What stands on
+  its line is written with that, and again as the strip is, whose clusters it shares numbers with.
 - What a terminal has beside a frame's cells is that of the pane with the focus, by the
   `Terminal`'s own calls in both front ends; a terminal's own title and shape are
   given back by its `Fini`. The cursor goes ahead of the frame, which ends at it

@@ -748,6 +748,9 @@ right = []           # the pieces at its right
 [panes]              # the panes of a tab
 line = { style = "" } # the lines between them; empty, the window's or the terminal's own colors
 focused = { style = "#00cd00" } # over that, where one is at the pane with the focus
+dim = false          # whether the panes without the focus are dimmed
+ground = ""          # of several, the background of the one with the focus, "#rrggbb"; empty, as any other's
+label = []           # that one's program and dir, or either, on the line above it, or else on the one below
 step = 5             # the cells a border moves by, from 1 to 100
 
 [cursor]             # the cursor, as its program asks for it but for these
@@ -980,6 +983,24 @@ What a file with every key means:
   to say, as with `zoom_out = ""`.
 - So the bindings of [tabs, panes and groups](#tabs-panes-and-groups) go in the lines that are there, and
   not behind them in a table of their own, which the file has already.
+
+### The panes
+
+The line at the pane with the focus is in a style of its own, `focused`. `[panes]` has more that tells that
+pane from the others, all of it off until it is set:
+
+```toml
+[panes]
+dim = true                 # the text of the others at half its brightness, or as the terminal dims it
+ground = "#14202c"         # a background for the one
+label = ["program", "dir"] # on its line, " vim ~/src "
+```
+
+- `ground` is that of what a program gave no background of its own, and one a program sets for its screen
+  (OSC 11) is over it.
+- `label` stands on the line above the pane, or else on the one below. A pane that has others at its sides
+  alone has neither, and so no label.
+- A pane alone in its tab, or filling it, has none of the three.
 
 ### The cursor
 

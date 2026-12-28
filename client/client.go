@@ -347,7 +347,10 @@ func (c *client) use(cfg config.Config) {
 	c.strip.set(&c.cfg, &c.view)
 	line := view.Over(cfg.Panes.Line, config.Plain)
 	focused := view.Over(cfg.Panes.Focused, line)
-	c.view.Line, c.view.Focused = &line, &focused
+	c.view.Line, c.view.Focused, c.view.Dim, c.view.Ground = &line, &focused, cfg.Panes.Dim, nil
+	if cfg.Panes.Ground.Set {
+		c.view.Ground = c.view.Own.On(cfg.Panes.Ground.RGB)
+	}
 	c.view.Idle, c.view.Found = idle(cfg.Cursor.Pane), [2]color.RGB{cfg.Cursor.Find.Pane, cfg.Cursor.Find.Lines}
 	c.lay()
 	c.untold = true

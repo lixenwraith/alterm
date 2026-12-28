@@ -635,3 +635,29 @@ func TestAModifierTappedTwiceCountsWhereverItIsBound(t *testing.T) {
 		}
 	})
 }
+
+// The line of the pane with the focus says what the settings have of it: its program and where that is, by
+// ~ for the user's own directory and with another machine's name, as either comes to be another and as the
+// focus moves, and nothing of a pane alone
+func TestALineSaysWhatItsPaneIs(t *testing.T) {
+	t.Setenv("HOME", "/home/u")
+	t.Setenv("USERPROFILE", "/home/u")
+	p := newPointed(t, "[panes]\nlabel = [\"program\", \"dir\"]\n", false, 1)
+	for _, c := range []struct {
+		focus           uint32
+		prog, dir, host string
+		want            string
+	}{{2, "vim", "/home/u/src", "", " vim ~/src "}, {2, "sh", "/home/u", "", " sh ~ "}, {3, "sh", "/home/user", "", " sh /home/user "}, {4, "sh", "/a\x1b\u009b", "far", " sh far:/a?? "}} {
+		tree := ofFour(p.numbers, c.focus, false)
+		of := &tree.Panes[slices.IndexFunc(tree.Panes, func(p wire.Pane) bool { return p.ID == c.focus })]
+		of.Program, of.Dir, of.Host = c.prog, c.dir, c.host
+		p.handle(arrives(tree))
+		p.draw()
+		if rows := texts(p.view.Cells, p.term.w); p.frame.Label != c.want || !strings.Contains(strings.Join(rows, "\n"), c.want[:min(len(c.want), p.focus.pane.Place.W-2)]) {
+			t.Errorf("%+v: the line says %q, want %q, on\n%s", c, p.frame.Label, c.want, strings.Join(rows, "\n"))
+		}
+	}
+	if p.handle(arrives(ofFour(p.numbers, 4, true))); p.frame.Label != "" {
+		t.Errorf("of a pane alone it says %q", p.frame.Label)
+	}
+}

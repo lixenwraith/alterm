@@ -187,10 +187,13 @@ func ownAs() (file, loose) {
 				Programs map[string][]Again "toml:\"programs\""
 			}{Every: 60, History: 0, Programs: map[string][]Again{}},
 			Strip: stripped[[]piece]{Row: "always", At: "foot", Align: "left", Style: "", Left: []piece{}, Tab: texted{Text: " {number}{ title}{marks} ", Style: "", When: ""}, Shown: texted{Text: "", Style: "", When: ""}, Bell: styled{Style: ""}, Unseen: styled{Style: ""}, Right: []piece{}}, Panes: struct {
-				Line    styled "toml:\"line\""
-				Focused styled "toml:\"focused\""
-				Step    int    "toml:\"step\""
-			}{Line: styled{Style: ""}, Focused: styled{Style: "#00cd00"}, Step: 5}, Cursor: struct {
+				Line    styled   "toml:\"line\""
+				Focused styled   "toml:\"focused\""
+				Dim     bool     "toml:\"dim\""
+				Ground  string   "toml:\"ground\""
+				Label   []string "toml:\"label\""
+				Step    int      "toml:\"step\""
+			}{Line: styled{Style: ""}, Focused: styled{Style: "#00cd00"}, Dim: false, Ground: "", Label: []string{}, Step: 5}, Cursor: struct {
 				Color           string "toml:\"color\""
 				Block           drawn  "toml:\"block\""
 				Underline       drawn  "toml:\"underline\""
@@ -228,8 +231,11 @@ func ownAs() (file, loose) {
 			Strip: stripped[any]{Row: "always", At: "foot", Align: "left", Style: "", Left: []any{}, Tab: texted{Text: " {number}{ title}{marks} ", Style: "", When: ""}, Shown: texted{Text: "", Style: "", When: ""}, Bell: styled{Style: ""}, Unseen: styled{Style: ""}, Right: []any{}}, Panes: struct {
 				Line    styled "toml:\"line\""
 				Focused styled "toml:\"focused\""
+				Dim     bool   "toml:\"dim\""
+				Ground  string "toml:\"ground\""
+				Label   any    "toml:\"label\""
 				Step    int    "toml:\"step\""
-			}{Line: styled{Style: ""}, Focused: styled{Style: "#00cd00"}, Step: 5}, Cursor: struct {
+			}{Line: styled{Style: ""}, Focused: styled{Style: "#00cd00"}, Dim: false, Ground: "", Label: []any{}, Step: 5}, Cursor: struct {
 				Color           string "toml:\"color\""
 				Block           drawn  "toml:\"block\""
 				Underline       drawn  "toml:\"underline\""
