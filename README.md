@@ -160,8 +160,9 @@ strip by its place and the title that program set, the one shown lit, and behind
 - `Z` one pane of several is shown alone: it fills the tab
 - `+` its program, and not you, made the last copy to the clipboard or the primary selection
 
-The settings' [`[strip]`](#the-strip) has it at the top, and other texts and colors
-stand there.
+The settings add marks for a command that ended there and one that failed
+([below](#the-last-command-on-the-strip)), and [`[strip]`](#the-strip) has the strip at the top, and
+other texts and colors stand there.
 The window, or the terminal alterm is nested in, takes the title of the pane with the focus
 and its cursor's shape, and rings with the bell of any that is shown, five times a second at most;
 a terminal has its own title and shape back as the client ends. A visual bell,
@@ -782,8 +783,8 @@ align = "left"       # the tabs: left, behind what is there, or center
 # its colors: "bold #rrggbb on #rrggbb" or any part of that; empty, the window's or the
 # terminal's own, swapped
 style = ""
-# the pieces at its left, each { text = "a text" }, { time = "%H:%M" } or
-# { run = ["a program", "its argument"], every = 1 }, a style and when beside
+# the pieces at its left, each { text = "a text" }, { time = "%H:%M" }, { began = "%H:%M" }, when the
+# last command did, or { run = ["a program", "its argument"], every = 1 }, a style and when beside
 left = []
 tab = { text = " {number}{ title}{marks} " } # a tab's piece
 # the shown one's: with no text tab's; with no style the window's or the terminal's own
@@ -791,6 +792,8 @@ tab = { text = " {number}{ title}{marks} " } # a tab's piece
 shown = {}
 bell = { style = "" } # over a tab's, where a bell rang
 unseen = { style = "" } # over a tab's with output unseen, under the bell's
+ended = { mark = "", style = "" } # over that, where a command ended unseen; the mark is among the tab's
+failed = { mark = "", style = "" } # over that, where one did that failed
 right = []           # the pieces at its right
 
 [panes]              # the panes of a tab
@@ -1133,11 +1136,12 @@ it was. Hidden by its program, or above a view scrolled back, it has neither, an
 
 What stands on the strip is pieces, `left`'s from its first cell on, `right`'s up to its last,
 side by side with nothing between, and the tabs between them, each `tab`'s piece and the one
-shown `shown`'s. A piece is a table with one of `text`, `run` and `time`, and those of the tabs
+shown `shown`'s. A piece is a table with one of `text`, `run`, `time` and `began`, and those of the tabs
 have `text`:
 
 - `text`, which may hold names in braces: `{host}`, the machine's name up to its first dot,
-  `{prefix}`, the key that leads a command, and `{group}`, the name of the group shown. In `tab` and
+  `{prefix}`, the key that leads a command, `{group}`, the name of the group shown, and `{status}` and
+  `{took}`, of [the last command](#the-last-command-on-the-strip). In `tab` and
   `shown` they are `{number}`, the tab's place, by which `tab_1` shows it, `{title}`, the title set by the
   program of its pane with the focus, `{name}`, the name the tab was given or else that program's, each 24
   cells of it at most, and `{marks}`, the `!`, `#`, `-`, `Z` and `+` above.
@@ -1150,12 +1154,14 @@ have `text`:
   `%M`, `%S`, `%F` for `%Y-%m-%d`, `%T` for `%H:%M:%S`, `%R` for `%H:%M`, `%s` the seconds since
   1970, `%z` and `%Z` the zone, and `%%` a percent sign. No program is run for it, and alterm wakes
   for it as its text changes and no more.
+- `began`, when the last command did, in the same letters.
 - `style`, `"bold #rrggbb on #rrggbb"`, the text's color and then its ground's, or any part of
   that alone. A color it leaves out is the strip's own, and one that the strip's `style` leaves
   out the window's or the terminal's.
 - `when = "prefix"`: the piece shows while the prefix waits for a command's key, and is blank
   cells of its width otherwise, so that nothing beside it moves. With no such piece the
-  prefix's name shows then, before what is at the right.
+  prefix's name shows then, before what is at the right. `when = "failed"`, `"passed"` or `"runs"`: it
+  shows as the last command did or does, and otherwise takes no cell. A tab's has `prefix` alone.
 
 A blank or a sign beside a name in its braces shows only as the name has something to show:
 `{ title}` leaves no blank where a tab has no title, and `{ marks}` parts them from the text
@@ -1183,6 +1189,33 @@ right = [{ time = "%F %T ", utc = true, style = "#afd7d7" }]
 - A message or a text typed takes the tabs' place, and what it needs of the right's. Where the
   view stands, scrolled back or in the mode, is said before what is at the right, in the shown
   tab's style.
+
+#### The last command on the strip
+
+Where the shell has [its lines](#a-shells-lines) these tell of the last command in the pane with the focus:
+
+```toml
+[strip]
+right = [
+  { text = " {took} ", when = "runs", style = "#000000 on #d7af5f" },
+  { text = " {status} ", when = "failed", style = "bold #ffffff on #af0000" },
+  { text = " {took}", when = "failed", style = "#ff8787" },
+  { text = " {took}", when = "passed", style = "#87d787" },
+  { began = " from %H:%M ", style = "#808080" },
+]
+ended = { mark = "*", style = "#87d787" }
+failed = { mark = "x", style = "#ff8787" }
+```
+
+- `{status}` is the shell's number, 0 to 255, and nothing while a command runs. One that a signal ended has 128
+  and the signal's: 130 behind a Ctrl+C, 137 behind a `kill -9`. It has no name, as a program may end with such a
+  number by itself, and git does with 129.
+- `{took}` reads `340ms`, `3.4s`, `37s`, `1m02s`, `2h05m` and `3d04h`, cut and not rounded. While a command runs it
+  counts in whole seconds, and from an hour on in minutes, and alterm wakes for that and no more.
+- One that runs shows a tenth of a second behind its start at the soonest, so most commands never do.
+- `ended` is for a tab in which a command ended since this client showed it, and `failed` over that where one
+  failed: a style over the tab's, under `bell`'s, and a mark behind the `#`, any text, of which there is none until
+  it is set.
 
 #### Commands on the strip
 

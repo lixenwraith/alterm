@@ -242,8 +242,8 @@ align = "left"       # the tabs: left, behind what is there, or center
 # its colors: "bold #rrggbb on #rrggbb" or any part of that; empty, the window's or the
 # terminal's own, swapped
 style = ""
-# the pieces at its left, each { text = "a text" }, { time = "%H:%M" } or
-# { run = ["a program", "its argument"], every = 1 }, a style and when beside
+# the pieces at its left, each { text = "a text" }, { time = "%H:%M" }, { began = "%H:%M" }, when the
+# last command did, or { run = ["a program", "its argument"], every = 1 }, a style and when beside
 left = []
 tab = { text = " {number}{ title}{marks} " } # a tab's piece
 # the shown one's: with no text tab's; with no style the window's or the terminal's own
@@ -251,6 +251,8 @@ tab = { text = " {number}{ title}{marks} " } # a tab's piece
 shown = {}
 bell = { style = "" } # over a tab's, where a bell rang
 unseen = { style = "" } # over a tab's with output unseen, under the bell's
+ended = { mark = "", style = "" } # over that, where a command ended unseen; the mark is among the tab's
+failed = { mark = "", style = "" } # over that, where one did that failed
 right = []           # the pieces at its right
 
 [panes]              # the panes of a tab

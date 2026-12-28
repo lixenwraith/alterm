@@ -111,6 +111,18 @@ lays out its frames and `config` reads its settings.
   the left's, the other tabs' numbers and marks, the right's, and the names of the tabs. What
   alterm says has the tabs' place, and half the strip before the left gives way.
 
+### The last command
+
+- Its status, its time and when it began are those of the pane with the focus as the tree tells them, which is once
+  a second at most. As an update says that a command ended in a pane shown the client asks for its facts (`Look`),
+  where a piece tells of any: they come 0.3 ms behind the update, for 0.7 s, the tree's at the median.
+- As one begins nothing is asked, since a program that writes without end would hold that answer, and with it the
+  client's keys, for a tenth of a second. The tree tells of it by then, and of none that ended sooner.
+- One that runs is counted by the timer of the strip's clocks, from when it began by the machine's clock. While the
+  strip has no row of its own nothing is, and its time shows nowhere.
+- A tab tells of a command that ended behind the time a frame of this client's showed its pane last, by when the
+  command began and how long it took, both of the machine's one clock.
+
 ### Its commands and clocks
 
 - A command's first line is fed to a core of one row (`view.Read`), and the cells that lays are

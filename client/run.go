@@ -181,6 +181,7 @@ func (c *client) tend() {
 		c.tick()
 	default:
 		st.rest()
+		c.retell(time.Now())
 		c.lay()
 	}
 }
@@ -230,8 +231,19 @@ func (c *client) tick() {
 		}
 		next = min(next, p.due.Sub(now))
 	}
+	if st.told {
+		if c.retell(now) {
+			c.owed = true
+			c.lay()
+		}
+		if !st.counts.IsZero() {
+			next = min(next, max(st.counts.Sub(now), 0))
+		}
+	}
 	if next < math.MaxInt64 {
 		st.due.Reset(next)
+	} else {
+		st.due.Stop() // for a command counted that ended
 	}
 }
 

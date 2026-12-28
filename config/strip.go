@@ -22,7 +22,30 @@ type Strip struct {
 	Tab          Piece // a tab's
 	Shown        Piece // the one shown's: with no text a tab's, and Plain the terminal's own colors, bold
 	Bell, Unseen Style // over a tab's, where a bell rang and where it has output unseen
+	Ended        Badge // over those of output unseen, where a command ended unseen,
+	Failed       Badge // and over that, where one did that failed
 }
+
+// Badge is what tells a tab from the others: a text among its marks, "" for none, and a style
+type Badge struct {
+	Mark  string
+	Style Style
+}
+
+// When is when a piece shows: always, or while the prefix waits for a key, and else as blank cells of
+// its width; or by the last command, as it failed, as it runs or as it ended well, and else in no cell
+type When uint8
+
+const (
+	Always When = iota
+	WhenPrefix
+	WhenFailed
+	WhenRuns
+	WhenPassed
+)
+
+// whens are those the settings file names
+var whens = [...]string{WhenPrefix: "prefix", WhenFailed: "failed", WhenRuns: "runs", WhenPassed: "passed"}
 
 // Row is when the strip has a row of its own: always, or while there are two tabs or more
 type Row uint8
@@ -39,14 +62,16 @@ var (
 	aligns    = [...]string{"left", "center"}
 )
 
-// Piece is a part of the strip in a style: a text, the first line a command prints, or a clock
+// Piece is a part of the strip in a style: a text, the first line a program prints, or a clock, of the
+// time it is or of when the last command began
 type Piece struct {
 	Text  Text
 	Run   []string      // the command, nil for none, and its arguments
 	Every time.Duration // from one time it is run at to the next
 	Time  Clock
+	Began Clock
 	Style Style
-	Waits bool // it shows while the prefix waits for a key, and else is blank cells of its width
+	When  When
 }
 
 // everyMost bounds the seconds from one run of a command to the next, a day of them
@@ -97,7 +122,7 @@ type Part struct {
 	Before, After string
 }
 
-// Name is a name in a text: down to NameGroup a side's, and from NameNumber on a tab's
+// Name is a name in a text: down to NameTook a side's, and from NameNumber on a tab's
 type Name uint8
 
 const (
@@ -105,6 +130,8 @@ const (
 	NameHost         // the machine's name, up to its first dot
 	NamePrefix       // the key that leads a command
 	NameGroup        // the tabs' group, by its name
+	NameStatus       // the last command's status
+	NameTook         // and how long it took
 	NameNumber       // the tab's number
 	NameTitle        // the title its program set
 	NameProgram      // its program's name
@@ -113,11 +140,16 @@ const (
 )
 
 // names are the names as a text has them in its braces
-var names = [Names]string{NameHost: "host", NamePrefix: "prefix", NameGroup: "group",
+var names = [Names]string{NameHost: "host", NamePrefix: "prefix", NameGroup: "group", NameStatus: "status", NameTook: "took",
 	NameNumber: "number", NameTitle: "title", NameProgram: "name", NameMarks: "marks"}
 
 // Values are what each name of a text stands for, "" for nothing
 type Values [Names]string
+
+// Has reports whether t has a name among those from first to last
+func (t Text) Has(first, last Name) bool {
+	return slices.ContainsFunc(t, func(p Part) bool { return p.Name >= first && p.Name <= last })
+}
 
 // Fill is t with v's values in its names' places
 func (t Text) Fill(v *Values) string {
@@ -176,6 +208,9 @@ func parseText(s string, first, last Name) (Text, error) {
 
 // spoken is names as a sentence has them
 func spoken(names []string) string {
+	if len(names) == 1 {
+		return names[0]
+	}
 	return strings.Join(names[:len(names)-1], ", ") + " or " + names[len(names)-1]
 }
 
@@ -192,17 +227,20 @@ type stripped[pieces any] struct {
 	Shown  texted `toml:"shown"`
 	Bell   styled `toml:"bell"`
 	Unseen styled `toml:"unseen"`
+	Ended  marked `toml:"ended"`
+	Failed marked `toml:"failed"`
 	Right  pieces `toml:"right"`
 }
 
 // piece is a side's piece as the settings file spells it, texted a tab's, and styled what one
-// has over its own
+// has over its own, or marked with a mark beside
 type (
 	piece struct {
 		Text  *string  `toml:"text"`
 		Run   []string `toml:"run,omitempty"`
 		Every *int     `toml:"every"`
 		Time  *string  `toml:"time"`
+		Began *string  `toml:"began"`
 		UTC   *bool    `toml:"utc"`
 		Style string   `toml:"style"`
 		When  string   `toml:"when"`
@@ -213,6 +251,10 @@ type (
 		When  string `toml:"when"`
 	}
 	styled struct {
+		Style string `toml:"style"`
+	}
+	marked struct {
+		Mark  string `toml:"mark"`
 		Style string `toml:"style"`
 	}
 )
@@ -236,18 +278,28 @@ func readStrip(t *strip, refuse func(key, format string, v ...any), pick func(ke
 		}
 		return t
 	}
-	waits := func(key, when string) bool {
-		if when != "" && when != "prefix" {
-			refuse(key+".when", "%q is not prefix", when)
+	shows := func(key, when string, last When) When {
+		if when == "" {
+			return Always
 		}
-		return when != ""
+		i := slices.Index(whens[:last+1], when)
+		if i < 0 {
+			refuse(key+".when", "%q is not %s", when, spoken(whens[WhenPrefix:last+1]))
+		}
+		return When(max(i, 0))
+	}
+	badge := func(key string, m marked) Badge {
+		if strings.ContainsFunc(m.Mark, unicode.IsControl) {
+			refuse(key+".mark", "it holds a control character")
+		}
+		return Badge{m.Mark, style(key, m.Style)}
 	}
 	side := func(key string, pieces []piece) (side []Piece) {
 		for i, p := range pieces {
 			key := fmt.Sprintf("%s[%d]", key, i)
-			read, kinds := Piece{Style: style(key, p.Style), Waits: waits(key, p.When)}, 0
+			read, kinds := Piece{Style: style(key, p.Style), When: shows(key, p.When, WhenPassed)}, 0
 			if p.Text != nil {
-				read.Text = text(key, *p.Text, NameHost, NameGroup)
+				read.Text = text(key, *p.Text, NameHost, NameTook)
 				kinds++
 			}
 			if p.Run != nil {
@@ -256,18 +308,25 @@ func readStrip(t *strip, refuse func(key, format string, v ...any), pick func(ke
 				}
 				kinds++
 			}
-			if p.Time != nil {
-				if err := parseClock(*p.Time); err != nil {
-					refuse(key+".time", "%v", err)
+			for _, clock := range [...]struct {
+				name   string
+				format *string
+				read   *Clock
+			}{{".time", p.Time, &read.Time}, {".began", p.Began, &read.Began}} {
+				if clock.format != nil {
+					if err := parseClock(*clock.format); err != nil {
+						refuse(key+clock.name, "%v", err)
+					}
+					*clock.read = Clock{*clock.format, p.UTC != nil && *p.UTC}
+					kinds++
 				}
-				read.Time = Clock{*p.Time, p.UTC != nil && *p.UTC}
-				kinds++
-			} else if p.UTC != nil {
-				refuse(key+".utc", "it is a clock's, which time writes")
+			}
+			if p.UTC != nil && p.Time == nil && p.Began == nil {
+				refuse(key+".utc", "it is a clock's, which time or began writes")
 			}
 			switch {
 			case kinds != 1:
-				refuse(key, "it has %d of text, run and time, not one", kinds)
+				refuse(key, "it has %d of text, run, time and began, not one", kinds)
 			case p.Run == nil && p.Every != nil:
 				refuse(key+".every", "it is a command's, which run names")
 			case p.Run != nil && p.Every == nil:
@@ -281,9 +340,9 @@ func readStrip(t *strip, refuse func(key, format string, v ...any), pick func(ke
 		return side
 	}
 	tab := func(key string, p texted) Piece {
-		return Piece{Text: text(key, p.Text, NameNumber, NameMarks), Style: style(key, p.Style), Waits: waits(key, p.When)}
+		return Piece{Text: text(key, p.Text, NameNumber, NameMarks), Style: style(key, p.Style), When: shows(key, p.When, WhenPrefix)}
 	}
 	return Strip{Row: Row(pick("strip.row", t.Row, stripRows[:])), Top: pick("strip.at", t.At, stripAts[:]) == 1, Center: pick("strip.align", t.Align, aligns[:]) == 1, Style: style("strip", t.Style),
 		Left: side("strip.left", t.Left), Right: side("strip.right", t.Right), Tab: tab("strip.tab", t.Tab), Shown: tab("strip.shown", t.Shown),
-		Bell: style("strip.bell", t.Bell.Style), Unseen: style("strip.unseen", t.Unseen.Style)}
+		Bell: style("strip.bell", t.Bell.Style), Unseen: style("strip.unseen", t.Unseen.Style), Ended: badge("strip.ended", t.Ended), Failed: badge("strip.failed", t.Failed)}
 }

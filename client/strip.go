@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/lixenwraith/alterm/config"
+	"github.com/lixenwraith/alterm/core"
 	"github.com/lixenwraith/alterm/view"
 	"github.com/lixenwraith/alterm/wire"
 	"github.com/lixenwraith/terminal"
@@ -25,8 +26,8 @@ type strip struct {
 	marked     bool          // a piece shows while it does, for which the strip's end shows it else
 	tab, shown part          // a tab's piece, and the shown one's
 	values     config.Values // what the names of the sides' texts stand for
-	belled     terminal.Cell // a tab's style where its bell rang,
-	unseen     terminal.Cell // and where it has output unseen
+	told       bool          // a piece tells of the last command
+	counts     time.Time     // when one that runs has run for another time, as a text has that; zero for no such
 
 	// Its commands and clocks: whether it has a row for them, when one is due next, what the
 	// commands' runs come to, and what runs those
@@ -41,6 +42,7 @@ type part struct {
 	*config.Piece
 	style terminal.Cell
 	shows []view.Piece
+	tells bool // it is of the last command of the pane with the focus
 
 	// A command's or a clock's: when it is due next, and was last, by the machine's clock; and a
 	// command's settings' key, its last run, and whether the strip said why it did not start
@@ -70,21 +72,21 @@ func (st *strip) set(cfg *config.Config, v *view.View) {
 	}
 	v.Bar, v.Lit, v.Center, v.Top = &own, &lit, set.Center, set.Top
 	st.tab, st.shown = part{Piece: &set.Tab, style: view.Over(set.Tab.Style, own)}, part{Piece: &set.Shown, style: lit}
-	st.unseen = view.Over(set.Unseen, st.tab.style)
-	if st.belled = view.Over(set.Bell, st.unseen); len(set.Shown.Text) == 0 {
+	if len(set.Shown.Text) == 0 {
 		set.Shown.Text = set.Tab.Text
 	}
 	host, _ := os.Hostname()
 	host, _, _ = strings.Cut(host, ".")
 	st.values = config.Values{config.NameHost: host, config.NamePrefix: cfg.Prefix.String(), config.NameGroup: st.values[config.NameGroup]}
-	st.sides, st.marked = [2][]part{}, false
+	st.sides, st.marked, st.told = [2][]part{}, false, false
 	for i, side := range [...][]config.Piece{set.Left, set.Right} {
 		for j := range side {
 			p := part{Piece: &side[j], style: view.Over(side[j].Style, own), key: fmt.Sprintf("strip.%s[%d]", [...]string{"left", "right"}[i], j)}
-			if !p.isTimed() {
+			p.tells = p.When > config.WhenPrefix || p.Began.Format != "" || p.Text.Has(config.NameStatus, config.NameTook)
+			if !p.isTimed() && !p.tells {
 				p.shows = []view.Piece{{Text: p.Text.Fill(&st.values), Style: p.style}}
 			}
-			st.sides[i], st.marked = append(st.sides[i], p), st.marked || p.Waits
+			st.sides[i], st.marked, st.told = append(st.sides[i], p), st.marked || p.When == config.WhenPrefix, st.told || p.tells
 		}
 	}
 }
@@ -97,7 +99,7 @@ func (c *client) lay() {
 		*shows = nil // the view has the last to compare
 		for _, p := range c.strip.sides[i] {
 			for _, piece := range p.shows {
-				piece.Blank = p.Waits && !c.leading
+				piece.Blank = p.When == config.WhenPrefix && !c.leading
 				*shows = append(*shows, piece)
 			}
 		}
@@ -109,7 +111,7 @@ func (st *strip) grouped(name string) {
 	st.values[config.NameGroup] = name
 	for i := range st.sides {
 		for j := range st.sides[i] {
-			if p := &st.sides[i][j]; !p.isTimed() {
+			if p := &st.sides[i][j]; !p.isTimed() && !p.tells {
 				p.shows = []view.Piece{{Text: p.Text.Fill(&st.values), Style: p.style}}
 			}
 		}
@@ -127,6 +129,7 @@ func (c *client) retab() bool {
 	named := g.Name != c.strip.values[config.NameGroup]
 	if named {
 		c.strip.grouped(g.Name)
+		c.retell(time.Now())
 		c.lay()
 	}
 	tabs, f, was := make([]view.Tab, 0, len(g.Tabs)), &c.frame, c.frame.Current
@@ -144,7 +147,7 @@ func (c *client) retab() bool {
 // the title of that and its marks. What its panes shown here did is seen.
 func (c *client) tells(g *wire.Group, t *wire.Tab, at int) view.Tab {
 	p, name, title, style, marks := &c.strip.tab, t.Name, "", c.strip.tab.style, ""
-	rang, wrote, copied := false, false, false
+	rang, wrote, ended, failed, copied := false, false, false, false, false
 	for _, part := range t.Parts {
 		if part.Of > 0 {
 			continue
@@ -152,6 +155,9 @@ func (c *client) tells(g *wire.Group, t *wire.Tab, at int) view.Tab {
 		of, s := c.paneOf(part.ID), c.find(part.ID)
 		if s == nil || !s.shown {
 			rang, wrote = rang || of.Rang, wrote || of.Wrote
+			if of.Mark != core.MarkOutput && of.Began+of.Took > c.record(part.ID).left {
+				ended, failed = ended || of.Began > 0, failed || of.Status > 0
+			}
 		}
 		copied = copied || c.setBy[0] == part.ID || c.setBy[1] == part.ID
 		if part.ID == t.Focus {
@@ -162,24 +168,161 @@ func (c *client) tells(g *wire.Group, t *wire.Tab, at int) view.Tab {
 			}
 		}
 	}
+	set, ends := &c.cfg.Strip, ""
+	if ended {
+		ends = set.Ended.Mark
+	}
+	if failed {
+		ends = cmp.Or(set.Failed.Mark, ends)
+	}
 	for _, m := range [...]struct {
 		is   bool
 		mark string
-	}{{rang, "!"}, {wrote, "#"}, {t.ID == g.Before, "-"}, {t.Fill || t.ID == g.Shown && c.alone, "Z"}, {copied, "+"}} {
+	}{{rang, "!"}, {wrote, "#"}, {ended, ends}, {t.ID == g.Before, "-"}, {t.Fill || t.ID == g.Shown && c.alone, "Z"}, {copied, "+"}} {
 		if m.is {
 			marks += m.mark
 		}
 	}
-	switch {
-	case t.ID == g.Shown:
+	if t.ID == g.Shown {
 		p, style = &c.strip.shown, c.strip.shown.style
-	case rang:
-		style = c.strip.belled
-	case wrote:
-		style = c.strip.unseen
+	} else {
+		for _, over := range [...]struct {
+			is    bool
+			style config.Style
+		}{{rang || wrote, set.Unseen}, {ended, set.Ended.Style}, {failed, set.Failed.Style}, {rang, set.Bell}} {
+			if over.is {
+				style = view.Over(over.style, style)
+			}
+		}
 	}
 	values := config.Values{config.NameNumber: strconv.Itoa(at), config.NameMarks: marks}
 	short := p.Text.Fill(&values)
 	values[config.NameTitle], values[config.NameProgram] = view.Cut(title, titleCells), view.Cut(name, titleCells)
-	return view.Tab{Piece: view.Piece{Text: p.Text.Fill(&values), Style: style, Blank: p.Waits && !c.leading}, Short: short}
+	return view.Tab{Piece: view.Piece{Text: p.Text.Fill(&values), Style: style, Blank: p.When == config.WhenPrefix && !c.leading}, Short: short}
+}
+
+// retell has the pieces that tell of the last command of the pane with the focus tell of it as it is
+// now, and reports whether any shows another text. How long one runs is counted while the strip has a
+// row of its own.
+func (c *client) retell(now time.Time) (another bool) {
+	st, of := &c.strip, wire.Command{}
+	if !st.told {
+		return false
+	}
+	if c.focus != nil {
+		if p := c.paneOf(c.focus.id); p != nil {
+			of = p.Command
+		}
+	}
+	began, when, status, took := time.Unix(0, of.Began), config.Always, "", ""
+	st.counts = time.Time{}
+	switch {
+	case of.Began == 0:
+	case of.Mark == core.MarkOutput:
+		if when = config.WhenRuns; st.on {
+			var next time.Duration
+			took, next = runsFor(now.Sub(began))
+			st.counts = began.Add(next)
+		}
+	default:
+		if took = tookFor(time.Duration(of.Took)); of.Status >= 0 {
+			status = strconv.Itoa(of.Status)
+		}
+		switch {
+		case of.Status > 0:
+			when = config.WhenFailed
+		case of.Status == 0:
+			when = config.WhenPassed
+		}
+	}
+	st.values[config.NameStatus], st.values[config.NameTook] = status, took
+	for i := range st.sides {
+		for j := range st.sides[i] {
+			p := &st.sides[i][j]
+			if !p.tells {
+				continue
+			}
+			text := ""
+			switch {
+			case p.When > config.WhenPrefix && p.When != when:
+			case p.Began.Format == "":
+				text = p.Text.Fill(&st.values)
+			case of.Began != 0:
+				text = p.Began.At(began)
+			}
+			if was := p.shows; text == "" {
+				p.shows = nil
+				another = another || was != nil
+			} else if len(was) == 0 || was[0].Text != text {
+				p.shows, another = []view.Piece{{Text: text, Style: p.style}}, true
+			}
+		}
+	}
+	return another
+}
+
+// retold follows what may be news of that command: the pieces tell it, and one that runs is counted
+func (c *client) retold() {
+	switch st := &c.strip; {
+	case !st.told:
+	case st.on:
+		c.tick()
+	case c.retell(time.Now()):
+		c.lay()
+		c.owed = true
+	}
+}
+
+// tookFor is how long a command took as the strip has it: 340ms, 3.4s, 37s, 1m02s, 2h05m, 3d04h
+func tookFor(d time.Duration) string {
+	switch {
+	case d < time.Second:
+		return fmt.Sprintf("%dms", max(d, 0).Milliseconds())
+	case d < 10*time.Second:
+		return fmt.Sprintf("%d.%ds", d/time.Second, d%time.Second/(time.Second/10))
+	}
+	text, _ := runsFor(d)
+	return text
+}
+
+// runsFor is how long one has run by now, its seconds whole, and after how long that is another
+func runsFor(d time.Duration) (text string, next time.Duration) {
+	d = max(d, 0)
+	unit := time.Second
+	switch s, m, h := d/time.Second, d/time.Minute, d/time.Hour; {
+	case m == 0:
+		text = fmt.Sprintf("%ds", s)
+	case h == 0:
+		text = fmt.Sprintf("%dm%02ds", m, s%60)
+	case h < 24:
+		text, unit = fmt.Sprintf("%dh%02dm", h, m%60), time.Minute
+	default:
+		text, unit = fmt.Sprintf("%dd%02dh", h/24, h%24), time.Hour
+	}
+	return text, (d/unit + 1) * unit
+}
+
+// looksUp asks for the facts of s, a pane shown, where an update says that a command ended which the
+// tree has not told of: that tells once a second at most
+func (c *client) looksUp(s *session, u *wire.Update) {
+	was, is := &s.screen.State, &u.State
+	ran := was.Mark == core.MarkOutput
+	if p := c.paneOf(s.id); !s.applied {
+		ran = p != nil && p.Mark == core.MarkOutput
+	} else {
+		ran = ran || is.Commands != was.Commands
+	}
+	if s.shown && ran && is.Mark != core.MarkOutput {
+		c.put(&wire.Look{Session: s.id})
+	}
+}
+
+// facts takes what a pane's shell said of its last command, ahead of the tree
+func (c *client) facts(m wire.Message) error {
+	f := m.(*wire.Facts)
+	if p := c.paneOf(f.ID); p != nil {
+		p.Command = f.Command
+		c.retold()
+	}
+	return nil
 }

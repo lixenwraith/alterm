@@ -139,6 +139,7 @@ func (c *client) enlist(t *wire.Tree, a Ask) error {
 		c.lead(g)
 		c.heed()
 	}
+	c.retold()
 	return nil
 }
 
@@ -364,6 +365,7 @@ func (c *client) use(cfg config.Config) {
 	}
 	c.caret.set = c.styles()
 	c.view.Idle, c.view.Found = idle(cfg.Cursor.Pane), [2]color.RGB{cfg.Cursor.Find.Pane, cfg.Cursor.Find.Lines}
+	c.retell(time.Now())
 	c.lay()
 	c.untold = true
 	c.view.Resize(c.view.W, c.view.H)
@@ -566,7 +568,7 @@ func (c *client) draw() {
 	}
 	f := &c.frame
 	if c.leading != c.strip.leading {
-		c.untold = c.untold || c.strip.tab.Waits || c.strip.shown.Waits
+		c.untold = c.untold || c.strip.tab.When != config.Always || c.strip.shown.When != config.Always
 		c.lay()
 	}
 	if c.untold {
@@ -852,6 +854,7 @@ var handlers = [...]func(*client, wire.Message) error{
 	wire.TypeTitle: (*client).titled, wire.TypeTree: (*client).treed,
 	wire.TypeExited: (*client).exited, wire.TypeError: (*client).refused,
 	wire.TypeFetched: (*client).fetched, wire.TypeFound: (*client).found,
+	wire.TypeFacts: (*client).facts,
 }
 
 func (c *client) handle(m wire.Message) error {
@@ -912,6 +915,9 @@ func (c *client) update(m wire.Message) error {
 	}
 	if u.State.Copies != r.count {
 		c.counted(s.id, u.State.Copies)
+	}
+	if c.strip.told {
+		c.looksUp(s, u)
 	}
 	cols, modes, lines := s.screen.State.Cols, s.screen.State.Modes, s.screen.State.Lines
 	s.screen.State, s.seq, s.owes, s.applied = u.State, u.Seq, true, true
