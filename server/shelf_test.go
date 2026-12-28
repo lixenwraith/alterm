@@ -1151,6 +1151,49 @@ func TestAPaneComesBackWithItsProgramOrSaysWhatItLost(t *testing.T) {
 	}
 }
 
+// Lines are kept and shown while the settings ask for them: once they do not, none stay on the shelf;
+// and a pane none were kept of, as before they did, says nothing of that, where one whose file is not as
+// it was written does
+func TestLinesStayAsLongAsTheSettingsHaveThem(t *testing.T) {
+	file := (&layout{Last: 3, Sessions: []placed{{1, 40, 24, "shell", "/"}, {2, 40, 24, "shell", "/"}, {3, 40, 24, "shell", "/"}}, Tree: func() (t tree) {
+		for id := range uint32(3) {
+			t.plant(id+1, wire.Place{})
+		}
+		return t
+	}()}).bytes()
+	k := vt.New(40, 24, 100)
+	k.Feed([]byte("a secret\r\n"))
+	lines := (&scribe{}).lines(ofCore(k), 100, true)
+	for _, asked := range []int{50, 0} {
+		start, _ := fakes(3)
+		s, dir := shelved(t, keeping(asked), map[string][]byte{keptNow: file, "1.lines": lines, "2.lines": lines[1:], "9.lines": lines}, start)
+		var said []string
+		for id := range uint32(3) {
+			var text strings.Builder
+			for _, l := range shownLines(s.sessions[id+1].core) {
+				for _, c := range l {
+					text.WriteRune(max(c.Rune, ' '))
+				}
+				text.WriteByte('\n')
+			}
+			first, rest, _ := strings.Cut(text.String(), "\n")
+			if shown := id == 0 && asked > 0; shown != (first == "a secret") {
+				t.Errorf("with %d lines asked for session %d begins with %q", asked, id+1, first)
+			}
+			if strings.Contains(first+rest, "lines") {
+				said = append(said, fmt.Sprint(id+1))
+			}
+		}
+		if want := map[int][]string{50: {"2"}, 0: nil}[asked]; !slices.Equal(said, want) {
+			t.Errorf("with %d lines asked for the sessions %q say that theirs are not back", asked, said)
+		}
+		left, _ := filepath.Glob(filepath.Join(dir, "*.lines"))
+		if want := map[int]int{50: 2, 0: 0}[asked]; len(left) != want {
+			t.Errorf("with %d lines asked for %q are left", asked, left)
+		}
+	}
+}
+
 // What a shell reads of a line typed is the settings' words, whatever they hold
 func TestAWordIsTypedAsItIs(t *testing.T) {
 	words := []string{"nvim", "-S", "", "a b", "it's", `\`, `\\'\`, "$HOME", "~", "=ls", "%1", "!x", "*", "é", "{a,b}", "#", "a;b&c|d>e"}

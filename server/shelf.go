@@ -396,13 +396,14 @@ func (k *shelf) take(name string, most int64) ([]byte, error) {
 	return conf.FileStore{Path: filepath.Join(k.dir, name), Security: conf.SecurityOptions{EnforceFileOwnership: true, RefusePerm: 0o077, MaxFileSize: most}}.Load()
 }
 
-// sweep takes away the lines of sessions that are gone, and what a save cut short left
+// sweep takes away the lines of sessions that are gone, of all where none are to be kept, and what
+// a save cut short left
 func (k *shelf) sweep(kept []placed) {
 	files, _ := os.ReadDir(k.dir)
 	for _, f := range files {
 		of, lines := strings.CutSuffix(f.Name(), keptLines)
 		id, err := strconv.ParseUint(of, 10, 32)
-		gone := lines && err == nil && !slices.ContainsFunc(kept, func(p placed) bool { return uint64(p.ID) == id })
+		gone := lines && err == nil && (k.lines == 0 || !slices.ContainsFunc(kept, func(p placed) bool { return uint64(p.ID) == id }))
 		if gone || strings.HasSuffix(f.Name(), ".tmp") {
 			os.Remove(filepath.Join(k.dir, f.Name()))
 		}

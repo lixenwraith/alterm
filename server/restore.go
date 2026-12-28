@@ -18,6 +18,7 @@ import (
 	"github.com/lixenwraith/alterm/core"
 	"github.com/lixenwraith/alterm/core/vt"
 	"github.com/lixenwraith/alterm/wire"
+	conf "github.com/lixenwraith/config"
 	"golang.org/x/sys/unix"
 )
 
@@ -237,7 +238,7 @@ func (k *shelf) make(at *placed, from string) making {
 		if err == nil {
 			err = feedLines(m.core, b)
 		}
-		if err != nil {
+		if err != nil && !errors.Is(err, conf.ErrConfigNotFound) { // which one has that wrote nothing
 			m.core = vt.New(at.Cols, at.Rows, k.s.cfg.History)
 			m.lost = append(m.lost, fmt.Sprintf("its lines are not back: %v", err))
 		}

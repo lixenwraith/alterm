@@ -416,7 +416,7 @@ lost; `alterm ls` says all of it, once:
 - Not kept are a program's arguments, its title, what a shell had set, and the lines, unless `history` in
   `[restore]` says how many of each pane's last ones are. They then stand above the new shell with their
   colors, links less where they lead. The file is the user's alone, but holds all that the panes showed,
-  a password printed among it, and so does every backup of it.
+  a password printed among it, and so does every backup of it. With `history = 0` again they go.
 - With `every = 0` nothing is kept, and what was goes as the server starts.
 
 A program is run again only where `[restore.programs]` names it, by the line given there, typed to the

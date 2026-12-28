@@ -507,6 +507,10 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   wraps higher up has not: lines fed anew under a ground of their own so need that row's end erased (`unfill`).
 - A fuzz target over files that bring sessions back stands at 0 runs a second where an input's sizes take the
   memory: look at the workers' resident size before calling it a hang.
+- What works through a session while its program writes is tried with one that writes as `yes` does, with no
+  pause: a pass that begins again each time it is outrun never ends, and a slower writer hides it.
+- What a timer does may set it again: a server at rest is counted from outside, its threads'
+  `voluntary_ctxt_switches` over a minute, with each setting that has it do something.
 - A size, a color or a count kept as bytes may hold a line feed's: a cut is made where a line was begun, never
   at the next byte that is one.
 
