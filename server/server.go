@@ -216,6 +216,9 @@ func newServer(cfg config.Config, ln *net.UnixListener, lock *os.File) *server {
 	if cfg.ProgramCopy {
 		s.may |= core.MayCopy
 	}
+	if cfg.ProgramPaste {
+		s.may |= core.MayPaste
+	}
 	return s
 }
 
@@ -318,7 +321,8 @@ type conn struct {
 	group                 uint32
 	moved                 atomic.Bool
 
-	colors atomic.Pointer[wire.Colors] // those it draws in, nil where it told none
+	answers atomic.Bool                 // it answers a program's question for a selection
+	colors  atomic.Pointer[wire.Colors] // those it draws in, nil where it told none
 
 	asked     atomic.Pointer[wire.Search] // the search asked for last, nil once answered or ended
 	searching bool                        // a goroutine looks for it; under mu
@@ -573,10 +577,15 @@ func (c *conn) handle(kind wire.Type, payload []byte) bool {
 	case *wire.Watch:
 		c.s.mu.Lock()
 		c.watches, c.whole, c.told = true, true, 0
+		c.answers.Store(m.Answers)
 		c.owed(c.did)
 		c.s.mu.Unlock()
 	case *wire.Colors:
 		c.drawsIn(m)
+	case *wire.Answer:
+		if ss, v := c.view(m.Session); ss != nil {
+			ss.answer(v, m)
+		}
 	case *wire.Change:
 		c.alter(m.N, func(t *tree) (ends []uint32, used []*tab, err error) {
 			was := t.of(m)

@@ -366,6 +366,7 @@ type Config struct {
 	Shell           string            // the program a new session runs; empty for the user's shell
 	History         int               // the lines of history a session keeps
 	ProgramCopy     bool              // a program may set the clipboard and the primary selection
+	ProgramPaste    bool              // and may ask for them
 	Prefix          Chord             // the key that leads a command; none, the bindings are pressed alone
 	TapTime         time.Duration     // what a modifier tapped twice may take, from its first press on
 	Bindings        Keys              // each command's keys after the prefix
@@ -559,6 +560,7 @@ type document[list, keys, named, lines, pieces any] struct {
 	Shell           string `toml:"shell"`
 	History         int    `toml:"history"`
 	ProgramCopy     bool   `toml:"program_copy"`
+	ProgramPaste    bool   `toml:"program_paste"`
 	Prefix          string `toml:"prefix"`
 	TapTime         int    `toml:"tap_time"`
 	Bindings        keys   `toml:"bindings"`
@@ -795,6 +797,7 @@ func (cfg *Config) Keep(was *Config) (own, servers []string) {
 		{"vsync", cfg.VSync == was.VSync, &own},
 		{"fallback_fonts", slices.Equal(cfg.FallbackFonts, was.FallbackFonts), &own},
 		{"shell", cfg.Shell == was.Shell, &servers}, {"history", cfg.History == was.History, &servers},
+		{"program_paste", cfg.ProgramPaste == was.ProgramPaste, &servers},
 		{"restore", reflect.DeepEqual(cfg.Restore, was.Restore), &servers},
 	} {
 		if !s.same {
@@ -802,7 +805,7 @@ func (cfg *Config) Keep(was *Config) (own, servers []string) {
 		}
 	}
 	cfg.Frontend, cfg.Maximized, cfg.VSync, cfg.FallbackFonts = was.Frontend, was.Maximized, was.VSync, was.FallbackFonts
-	cfg.Shell, cfg.History, cfg.Restore = was.Shell, was.History, was.Restore
+	cfg.Shell, cfg.History, cfg.Restore, cfg.ProgramPaste = was.Shell, was.History, was.Restore, was.ProgramPaste
 	cfg.Panes.DrawnWedge = was.Panes.DrawnWedge // by the face its window opened with
 	return own, servers
 }
@@ -1051,7 +1054,7 @@ func (f file) config(given [len(tables)]spelled) (Config, []fault) {
 			refuse(key, "%d is not from %d to %d", v, least, most)
 		}
 	}
-	cfg := Config{Shell: f.Shell, History: f.History, ProgramCopy: f.ProgramCopy, Maximized: f.Maximized, VSync: f.VSync, TextSize: f.TextSize, FallbackFonts: f.FallbackFonts, NestedChords: f.NestedChords,
+	cfg := Config{Shell: f.Shell, History: f.History, ProgramCopy: f.ProgramCopy, ProgramPaste: f.ProgramPaste, Maximized: f.Maximized, VSync: f.VSync, TextSize: f.TextSize, FallbackFonts: f.FallbackFonts, NestedChords: f.NestedChords,
 		Frontend: Frontend(pick("frontend", f.Frontend, frontends[:])), Pointer: Pointer(pick("pointer", f.Pointer, pointers[:])),
 		KeyForm: KeyForm(pick("key_form", f.KeyForm, keyForms[:])), Strip: readStrip(&f.Strip, refuse, pick, within)}
 	within("history", f.History, 0, MaxHistory)

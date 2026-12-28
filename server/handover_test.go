@@ -185,7 +185,7 @@ type stage struct {
 // onStage starts the server named so, which keeps lines enough for a test to read whole
 func onStage(t testing.TB, name, fault string) *stage {
 	t.Helper()
-	s := setStage(t, name, "history = 1000000\n", "ALTERM_FAULT="+fault)
+	s := setStage(t, name, "history = 1000000\nprogram_paste = true\n", "ALTERM_FAULT="+fault)
 	if out, err := s.run(name, "-server", "-config", s.settings); err != nil {
 		t.Fatalf("the server %s: %v: %s", name, err, out)
 	}
@@ -913,6 +913,26 @@ func TestWhatAClientWaitsForComesAcrossAHandOver(t *testing.T) {
 		name, binary string
 		run          func(t *testing.T, s *stage, a, b *client)
 	}{
+		{"a question for a selection", "alterm", func(t *testing.T, s *stage, a, b *client) {
+			a.send(&wire.Watch{Answers: true})
+			b.send(&wire.Watch{Answers: true})
+			id := a.attach(0, 20, 5, "sh", "-c", `stty raw -echo; printf 'here\033]52;c;?\a'; head -c 16 | tail -c 9 | tr '\007' .; read x`)
+			asked := a.until("the question", func(m wire.Message) bool { _, ok := m.(*wire.Asked); return ok }).(*wire.Asked)
+			b.attach(id, 20, 5)
+			b.shows(id, "here")
+			s.replaced("alterm")
+			b.send(&wire.Answer{Session: id, N: asked.N, Data: "none"}) // it was not asked
+			b.list()
+			a.send(&wire.Answer{Session: id, N: asked.N, Data: "hello"})
+			a.shows(id, "hereaGVsbG8=.")
+			other := a.attach(0, 20, 5, "sh", "-c", `stty raw -echo; printf 'here\033]52;p;?\a'; head -c 8 | tail -c 4 | tr '\007' .; read x`)
+			a.until("the question", func(m wire.Message) bool { _, ok := m.(*wire.Asked); return ok })
+			b.attach(other, 20, 5)
+			b.shows(other, "here")
+			s.replaced("alterm")
+			a.nc.Close() // its answer is none
+			b.shows(other, "here;p;.")
+		}},
 		{"a first update", "alterm", func(t *testing.T, s *stage, a, b *client) {
 			id := b.attach(0, 20, 5, "sh", "-c", "echo joined; read x")
 			b.shows(id, "joined")

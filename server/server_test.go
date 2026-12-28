@@ -1268,6 +1268,87 @@ func TestAColorAskedForIsTheClientsThatTypedLast(t *testing.T) {
 	f.answered(t, "\x1b]11;#010203\a\x1b]11;?\a", "\x1b]11;rgb:0101/0202/0303\a")
 }
 
+// What a program may do with the selections is told it as the settings have it, and a question for
+// one is answered at once and in its turn, by nothing, where they do not let it ask, or where the
+// client that typed last answers none
+func TestAQuestionForASelectionIsAnsweredAtOnceWhereNoClientDoes(t *testing.T) {
+	const asks, nothing = "\x1b[c\x1b]52;c;?\a\x1b[5n\x1b]52;p;?\x1b\\", "\x1b]52;c;\a\x1b[0n\x1b]52;p;\x1b\\"
+	for _, c := range []struct {
+		copies, pastes, answers bool
+		want                    string
+	}{
+		{false, false, true, "\x1b[?64;6;21;22;28c" + nothing}, {true, false, true, "\x1b[?64;6;21;22;28;52c" + nothing},
+		{false, true, false, "\x1b[?64;6;21;22;28c\x1b[0n\x1b]52;c;\a\x1b]52;p;\x1b\\"},
+	} {
+		cfg := config.Default()
+		cfg.ProgramCopy, cfg.ProgramPaste = c.copies, c.pastes
+		start, programs := fakes(1)
+		a := dial(t, serve(t, cfg, start), true)
+		a.send(&wire.Watch{Answers: c.answers})
+		id := a.attach(0, 20, 5)
+		(<-programs).answered(t, asks, c.want)
+		a.shows(id, "")
+	}
+}
+
+// A question for a selection goes to the client that typed last, where it says that it answers one,
+// and its answer to the program once: not where another program reads the terminal by then, and by
+// nothing where the client leaves. Of more than eight that wait the last eight are asked.
+func TestAQuestionForASelectionIsTheClientsToAnswerThatTypedLast(t *testing.T) {
+	cfg := config.Default()
+	cfg.ProgramPaste = true
+	start, programs := fakes(1)
+	path := serve(t, cfg, start)
+	a, b := dial(t, path, true), dial(t, path, true)
+	a.send(&wire.Watch{Answers: true})
+	b.send(&wire.Watch{Answers: true})
+	id := a.attach(0, 20, 5)
+	f := <-programs
+	b.attach(id, 20, 5)
+	asked := func(c *client) *wire.Asked {
+		t.Helper()
+		return c.until("a question", func(m wire.Message) bool { _, ok := m.(*wire.Asked); return ok }).(*wire.Asked)
+	}
+	took := func(n int, want string) { // past the first n bytes the program was sent
+		t.Helper()
+		if got := f.sent(t, n+len(want)); got[n:] != want {
+			t.Errorf("the program is sent %q, want %q", got[n:], want)
+		}
+	}
+	f.write("\x1b]52;c;?\a\x1b]52;s;?\x1b\\")
+	if one, two := asked(a), asked(a); *one != (wire.Asked{Session: id, N: 1}) || *two != (wire.Asked{Session: id, N: 2, Sel: core.SelPrimary}) {
+		t.Fatalf("the client is asked %+v and %+v", one, two)
+	}
+	for _, m := range []*wire.Answer{{Session: id, N: 2, Data: "hello"}, {Session: id, N: 2, Data: "again"}, {Session: id, N: 3, Data: "none"}, {Session: 9, N: 1, Data: "none"}} {
+		a.send(m)
+	}
+	b.send(&wire.Answer{Session: id, N: 1, Data: "who was not asked"})
+	b.list()
+	a.send(&wire.Answer{Session: id, N: 1})
+	took(0, "\x1b]52;s;aGVsbG8=\x1b\\\x1b]52;c;\a")
+	n := len(f.sent(t, 0))
+	f.write("\x1b]52;c;?\a")
+	late := asked(a)
+	f.group.Store(7) // the one that asked is gone from in front
+	a.send(&wire.Answer{Session: id, N: late.N, Data: "late"})
+	a.list()
+	b.send(&wire.Input{Session: id, Event: terminal.Event{Type: terminal.EventPaste, Text: "x"}})
+	took(n, "x")
+	f.write(strings.Repeat("\x1b]52;c;?\a", 9))
+	for i := range uint32(8) {
+		if got := asked(b); got.N != late.N+2+i {
+			t.Errorf("of nine questions the %d. asked is %+v", i, got)
+		}
+	}
+	b.send(&wire.Detach{Session: id})
+	took(n, "x"+strings.Repeat("\x1b]52;c;\a", 8))
+	if m := a.next(50 * time.Millisecond); m != nil {
+		if _, ok := m.(*wire.Asked); ok {
+			t.Errorf("a client that did not type last is asked %+v", m)
+		}
+	}
+}
+
 // A selection that is set in a pane no client is attached to reaches one that reads the tree,
 // by its count there: fetched with no Attach it sends the client nothing more and leaves the
 // marks, and one set by a program as it ends is there for the grace

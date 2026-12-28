@@ -11,6 +11,7 @@ nested_chords = false # nested, whether [chords] count too; false, in the window
 shell = ""           # the program a new session runs; empty, the user's shell
 history = 100000     # the lines of history a session keeps, up to 1000000
 program_copy = true  # whether a program may set the clipboard and the primary selection
+program_paste = false # whether it may read them, those of the client that typed last in its pane
 prefix = "ctrl_b"    # the key that leads a command; empty, the bindings alone
 tap_time = 500       # the milliseconds ctrl_ctrl, Ctrl tapped twice, and its like may take, from 100 to 2000
 

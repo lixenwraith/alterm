@@ -110,6 +110,7 @@ type session struct {
 	command wire.Command // the one its shell began last, as its marks came,
 	began   time.Time    // and when that was, by a clock that nothing sets
 	colors  *wire.Colors // what a program is told of its terminal's, nil for the settings'
+	asks    uint32       // its questions for a selection so far
 	said    said         // the directory its shell told last,
 	group   int          // the process group the kernel had in the foreground last,
 	local   string       // and the directory on this machine that a program there was in last
@@ -153,6 +154,7 @@ type view struct {
 	state      core.State  // the session's as that update had it
 	titles     uint32      // the session's titles as of the last it was sent
 	asks       int         // the updates it acknowledges yet before it can have no selection left to ask for
+	asked      []asking    // the program's questions that its client is to answer
 	gone       bool        // detached, or sent the session's end
 	late       *time.Timer // lets the session go endGrace after its end
 }
@@ -264,6 +266,8 @@ func (ss *session) where() string {
 func (s *server) newSession(prog program, k core.Core) *session {
 	ss := &session{srv: s, prog: prog, done: make(chan struct{}), core: k, inKick: make(chan struct{}, 1), command: wire.Command{Status: -1}}
 	ss.u.Row, ss.u.Extra = ss.rowAt, ss.extraAt
+	st := k.State() // what it was told before is no news
+	ss.asks = st.Asks
 	ss.collect()
 	ss.own(nil)
 	return ss
@@ -344,6 +348,10 @@ func (ss *session) drop(v *view) {
 func (ss *session) leave(v *view) {
 	v.gone = true
 	ss.views = slices.DeleteFunc(ss.views, func(w *view) bool { return w == v })
+	for _, a := range v.asked { // which it answers no more
+		ss.reply(a, nil)
+	}
+	v.asked = nil
 	if v.late != nil {
 		v.late.Stop()
 		v.late = nil // it holds the session
@@ -526,6 +534,12 @@ func (ss *session) due(v *view, dst []byte) (_ []byte, done bool) {
 		v.titles = ss.state.Titles
 		dst = wire.Append(dst, &wire.Title{Session: ss.id, Text: string(ss.title)})
 	}
+	for i := range v.asked {
+		if a := &v.asked[i]; !a.Sent {
+			a.Sent = true
+			dst = wire.Append(dst, &wire.Asked{Session: ss.id, N: a.N, Sel: a.Sel})
+		}
+	}
 	if ss.owes(v) {
 		dst = ss.update(v, dst)
 	}
@@ -610,9 +624,10 @@ func (ss *session) feed(p []byte) {
 	ss.mu.Lock()
 	ss.fed.Add(1)
 	ss.core.Feed(p)
-	ss.replies = ss.core.Replies(ss.replies[:0])
 	bells, dirs := ss.state.Bells, ss.state.Dirs
-	if ss.collect(); ss.state.Dirs != dirs {
+	ss.collect()
+	ss.replies = ss.core.Replies(ss.replies[:0]) // with those collect had it make
+	if ss.state.Dirs != dirs {
 		ss.said = heard(string(ss.core.Dir(nil)))
 		ss.said.Group = ss.prog.Group() // which asks of the terminal alone, and waits for nothing
 	}
@@ -824,24 +839,6 @@ func (ss *session) mark(m *wire.Mark) *wire.Found {
 	return f
 }
 
-// own has the core answer a program that asks for a color by those that c, the client that typed
-// last, says it draws in, or the settings' where it says nothing or there is none. Under the lock.
-func (ss *session) own(c *conn) {
-	if ss.colors = nil; c != nil {
-		ss.colors = c.colors.Load()
-	}
-	ss.owns()
-}
-
-// owns tells the core of the terminal the session is shown in
-func (ss *session) owns() {
-	colors := ss.srv.colors
-	if ss.colors != nil {
-		colors = ss.colors.Colors
-	}
-	ss.core.Own(colors, ss.srv.may)
-}
-
 // clean is text as a line may hold it, most bytes at most
 func clean(text string, most int) string {
 	text = strings.Map(func(r rune) rune {
@@ -883,6 +880,10 @@ func (ss *session) collect() {
 	if st.Commands != ss.state.Commands || st.Mark != ss.state.Mark {
 		ss.timed(st)
 	}
+	if st.Asks != ss.asks {
+		ss.asksFor(st)
+	}
+	st.Asks, st.Asked = 0, 0 // no client's to know, who would be owed an update
 	ss.state = st
 	ss.modes.Store(uint64(st.Modes) | uint64(st.Keys)<<32)
 	if on := st.Modes&core.ModeSynchronized != 0; on != ss.syncOn {

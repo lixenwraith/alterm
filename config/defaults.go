@@ -3,7 +3,7 @@
 package config
 
 func ownAs() (file, loose) {
-	return file{Frontend: "auto", Maximized: false, VSync: true, TextSize: 24, FallbackFonts: []string{}, Pointer: "terminal", PointerModifier: "shift", ZoomModifier: "ctrl", KeyForm: "full", NestedChords: false, Shell: "", History: 100000, ProgramCopy: true, Prefix: "ctrl_b", TapTime: 500,
+	return file{Frontend: "auto", Maximized: false, VSync: true, TextSize: 24, FallbackFonts: []string{}, Pointer: "terminal", PointerModifier: "shift", ZoomModifier: "ctrl", KeyForm: "full", NestedChords: false, Shell: "", History: 100000, ProgramCopy: true, ProgramPaste: false, Prefix: "ctrl_b", TapTime: 500,
 			Bindings: spelled{"border_down": []string{""},
 				"border_left":    []string{""},
 				"border_right":   []string{""},
@@ -268,7 +268,7 @@ func ownAs() (file, loose) {
 				Background string   "toml:\"background\""
 				Palette    []string "toml:\"palette\""
 			}{Foreground: "#c0c0c0", Background: "#000000", Palette: []string{"#000000", "#cd0000", "#00cd00", "#cdcd00", "#0000ee", "#cd00cd", "#00cdcd", "#e5e5e5", "#7f7f7f", "#ff0000", "#00ff00", "#ffff00", "#5c5cff", "#ff00ff", "#00ffff", "#ffffff"}}},
-		loose{Frontend: "auto", Maximized: false, VSync: true, TextSize: 24, FallbackFonts: []any{}, Pointer: "terminal", PointerModifier: "shift", ZoomModifier: "ctrl", KeyForm: "full", NestedChords: false, Shell: "", History: 100000, ProgramCopy: true, Prefix: "ctrl_b", TapTime: 500,
+		loose{Frontend: "auto", Maximized: false, VSync: true, TextSize: 24, FallbackFonts: []any{}, Pointer: "terminal", PointerModifier: "shift", ZoomModifier: "ctrl", KeyForm: "full", NestedChords: false, Shell: "", History: 100000, ProgramCopy: true, ProgramPaste: false, Prefix: "ctrl_b", TapTime: 500,
 			Bindings: any(nil), Chords: any(nil), Select: any(nil), Programs: any(nil), Restore: struct {
 				Every    int "toml:\"every\""
 				History  int "toml:\"history\""

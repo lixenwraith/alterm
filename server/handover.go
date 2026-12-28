@@ -177,7 +177,7 @@ func (s *server) cut(short bool) {
 // listVersion is the version of list, which another version of the server reads, and
 // listLeast the oldest this one does. Version 1 had no tree, nor what a session and a client
 // have for it, up to 2 none had what a shell says, nor the cores beside it, and up to 3 none what
-// a client draws in.
+// a client draws in and answers.
 const listVersion, listLeast = 4, 1
 
 // listFor is the version of list an alterm reads that speaks a version of the messages: up to
@@ -247,6 +247,7 @@ type joined struct {
 	Did, Said      uint32
 	Group          uint32
 	Typed          []uint32
+	Answers        bool
 	Draws          bool // it told of the colors it draws in
 	Colors         []uint32
 	c              *conn // in the server made of the list
@@ -268,6 +269,7 @@ type seen struct {
 	Titles     uint32
 	Asks       int
 	Typist     bool
+	Asked      []asking
 }
 
 // pack is a list as it is written, or read, by the same steps: a number, or a flag, in eight
@@ -407,9 +409,15 @@ func (l *list) walk(p *pack) {
 				num(p, &st.Status)
 				num(p, &st.Mark)
 			}
-			if l.Version > 3 { // none, as no program may ask
+			if l.Version > 3 {
 				num(p, &st.Asked)
 				num(p, &st.Asks)
+				several(p, &v.Asked, func(a *asking) {
+					num(p, &a.N)
+					num(p, &a.Sel)
+					num(p, &a.Group)
+					p.flag(&a.Sent)
+				})
 			}
 		})
 		if l.Version > 1 {
@@ -419,6 +427,7 @@ func (l *list) walk(p *pack) {
 			several(p, &j.Typed, func(tab *uint32) { num(p, tab) })
 		}
 		if l.Version > 3 {
+			p.flag(&j.Answers)
 			drawn(p, &j.Draws, &j.Colors)
 		}
 	})
@@ -915,7 +924,8 @@ func (s *server) staying(asker *conn) (all []joined) {
 			continue
 		}
 		j := joined{Socket: descriptor(c.nc), Hello: c.hello, Read: c.buf[c.at:], Kept: c.kept,
-			Watches: c.watches, Whole: c.whole, Told: c.told, Did: c.did, Said: c.said, Group: c.group}
+			Watches: c.watches, Whole: c.whole, Told: c.told, Did: c.did, Said: c.said, Group: c.group,
+			Answers: c.answers.Load()}
 		if m := c.colors.Load(); m != nil {
 			j.Draws, j.Colors = true, m.Colors
 		}
@@ -930,7 +940,7 @@ func (s *server) staying(asker *conn) (all []joined) {
 		}
 		for id, v := range c.views {
 			n := seen{Session: id, Cols: v.cols, Rows: v.rows, First: v.first, Dirty: v.dirty, Scrolled: v.scrolled, Seq: v.seq,
-				Waiting: v.waiting, State: v.state, Titles: v.titles, Asks: v.asks}
+				Waiting: v.waiting, State: v.state, Titles: v.titles, Asks: v.asks, Asked: v.asked}
 			if n.Over, n.Status = v.ss == nil, v.exited.Status; !n.Over {
 				n.Typist = v.ss.typist.Load() == v
 			}
@@ -1135,6 +1145,7 @@ func rebuild(cfg config.Config, l *list, k *chest) (*server, error) {
 		c := s.newConn(nil)
 		j.c, c.hello, c.buf, c.kept = c, j.Hello, j.Read, j.Kept
 		c.watches, c.whole, c.told, c.did, c.said, c.group = j.Watches, j.Whole, j.Told, j.Did, j.Said, j.Group
+		c.answers.Store(j.Answers)
 		c.colors.Store(colorsOf(j.Draws, j.Colors))
 		c.moved.Store(c.watches)
 		s.tree.tab(func(tb *tab) bool {
@@ -1148,7 +1159,7 @@ func rebuild(cfg config.Config, l *list, k *chest) (*server, error) {
 		}
 		for _, n := range j.Views {
 			v := &view{c: c, cols: n.Cols, rows: n.Rows, first: n.First, dirty: n.Dirty, scrolled: n.Scrolled, seq: n.Seq,
-				waiting: n.Waiting, state: n.State, titles: n.Titles, asks: n.Asks}
+				waiting: n.Waiting, state: n.State, titles: n.Titles, asks: n.Asks, asked: n.Asked}
 			c.views[n.Session] = v
 			if n.Over {
 				v.exited = wire.Exited{Session: n.Session, Status: n.Status}
