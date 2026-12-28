@@ -126,6 +126,15 @@ func TestAKeptLayoutHoldsBetweenVersions(t *testing.T) {
 	if got, err := parseLayout(kept); err != nil || got.String() != l.String() || len(got.bytes()) != len(kept) {
 		t.Errorf("the layout of version %d is read, %v, as\n%v", keptVersion, err, got)
 	}
+	long, most := strings.Repeat("n", wire.MaxName), &layout{}
+	for id := range uint32(wire.MaxSessions) {
+		most.Tree.plant(id+1, wire.Place{Name: long[:250] + fmt.Sprintf("%06d", id)})
+		most.Tree.Groups[id].Tabs[0].Name = long
+		most.Sessions = append(most.Sessions, placed{id + 1, 9, 9, long, strings.Repeat("d", wire.MaxDir)})
+	}
+	if n := len(most.bytes()); n > layoutMost {
+		t.Errorf("a layout may have %d bytes, more than the %d that are read", n, layoutMost)
+	}
 	binary.LittleEndian.PutUint64(b[len(layoutMark):], keptVersion+1)
 	if _, err := parseLayout(summed(b[:len(b)-4])); err == nil || !strings.Contains(err.Error(), "of form 2, and this alterm reads 1") {
 		t.Errorf("one of the next version is refused with %v", err)
@@ -447,13 +456,15 @@ func TestLinesAreKeptWhileAProgramWrites(t *testing.T) {
 func TestAServerAtRestKeepsNothingAnew(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		start, programs := fakes(2)
-		cfg := keeping(0)
+		cfg := keeping(50)
 		cfg.Restore.Every = time.Minute
 		s, dir := shelved(t, cfg, nil, start)
 		if _, err := s.open(&wire.Attach{Cols: 20, Rows: 5}, nil); err != nil {
 			t.Fatal(err)
 		}
-		<-programs
+		f := <-programs
+		s.sessions[1].run()
+		f.write("a line\r\n")
 		written := func() (at int64) {
 			if b, err := os.ReadFile(filepath.Join(dir, keptNow)); err == nil {
 				l, err := parseLayout(b)
@@ -488,7 +499,18 @@ func TestAServerAtRestKeepsNothingAnew(t *testing.T) {
 		if s.kept.timer != nil {
 			t.Error("a server at rest has a save to come")
 		}
-		s.changed() // and nothing that is another
+		s.mu.Unlock()
+		if b, err := os.ReadFile(filepath.Join(dir, "1.lines")); err != nil || !strings.Contains(string(b), "a line\n") {
+			t.Errorf("a session that wrote has the lines %q, %v", b, err)
+		}
+		f.write("another")
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		if b, _ := os.ReadFile(filepath.Join(dir, "1.lines")); !strings.Contains(string(b), "another\n") {
+			t.Errorf("one that wrote again has the lines %q", b)
+		}
+		s.mu.Lock()
+		s.changed() // to nothing that is another
 		s.mu.Unlock()
 		last := written()
 		time.Sleep(time.Hour)
@@ -497,6 +519,52 @@ func TestAServerAtRestKeepsNothingAnew(t *testing.T) {
 			t.Errorf("a layout that is as it was is written again, at %v", time.Unix(0, at).Sub(began))
 		}
 	})
+}
+
+// A program that writes lines faster than they are read, as yes does, keeps no save going: of those its
+// session has the last are kept, one behind another
+func TestLinesOfAProgramFasterThanASaveAreKept(t *testing.T) {
+	ss := ofCore(vt.New(161, 50, 20_000))
+	stop, stopped, n := make(chan struct{}), make(chan struct{}), 0
+	go func() {
+		defer close(stopped)
+		for b := []byte(nil); ; b = b[:0] {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			for range 1000 {
+				n++
+				b = append(strconv.AppendInt(b, int64(n), 10), "\r\n"...)
+			}
+			ss.mu.Lock()
+			ss.fed.Add(1)
+			ss.core.Feed(b)
+			ss.collect()
+			ss.mu.Unlock()
+		}
+	}()
+	for ss.fed.Load() < 30 {
+		time.Sleep(time.Millisecond)
+	}
+	late := time.AfterFunc(20*time.Second, func() { panic("a save of what a program writes does not end") })
+	for _, over := range []bool{false, true, false} {
+		b := (&scribe{}).lines(ss, 20_000, over)
+		lines := strings.Split(strings.TrimSuffix(string(b[len(linesMark)+4:len(b)-4]), "\n"), "\n")
+		for i, l := range lines[1:] {
+			was, _ := strconv.Atoi(lines[i])
+			if is, err := strconv.Atoi(l); err != nil || is != was+1 {
+				t.Fatalf("behind the line %q comes %q", lines[i], l)
+			}
+		}
+		if len(lines) < 1000 {
+			t.Errorf("%d lines are kept", len(lines))
+		}
+	}
+	late.Stop()
+	close(stop)
+	<-stopped
 }
 
 // serves is the server in a process of the test's own, as the command that detaches it runs it,
@@ -773,6 +841,23 @@ func TestAMachineThatGoesDownLeavesEverySession(t *testing.T) {
 			}
 		})
 	}
+	t.Run("a shell its user ended before", func(t *testing.T) {
+		t.Parallel()
+		s := setStage(t, "alterm", "") // whose next save is a minute away
+		cmd := s.serves()
+		c := s.watcher()
+		c.opens("/usr", wire.Place{})
+		c.opens("/etc", wire.Place{})
+		s.keeps("both", func(l *layout) bool { return len(l.Sessions) == 2 || len(l.Sessions) == 1 })
+		c.types(1, "exit\n")
+		c.until("one session", func(wire.Message) bool { return len(c.tree.Panes) == 1 })
+		time.Sleep(missMost + 500*time.Millisecond)
+		cmd.Process.Signal(syscall.SIGTERM)
+		s.ends(cmd)
+		if l := s.kept(); l == nil || len(l.Sessions) != 1 || l.Sessions[0].ID != 2 {
+			t.Errorf("told to end %v after a shell's own end the server keeps\n%v", missMost, l)
+		}
+	})
 	for name, end := range map[string]func(s *stage, c *client){
 		"by its exit":    func(s *stage, c *client) { c.types(2, "exit\n") },
 		"by alterm kill": func(s *stage, c *client) { s.run("alterm", "kill", "main") },

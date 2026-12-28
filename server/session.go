@@ -660,6 +660,9 @@ func (ss *session) tally() {
 		ss.lookIn(again)
 	}
 	ss.tells(name, dir, group)
+	ss.srv.mu.Lock()
+	ss.srv.kept.wrote()
+	ss.srv.mu.Unlock()
 	ss.settle()
 }
 
@@ -687,7 +690,6 @@ func (ss *session) tells(name, dir string, group int) {
 	if p := ss.facts(name, dir, group); s.sessions[ss.id] == ss { // neither killed meanwhile nor ended
 		s.tell(ss, p)
 		ss.place()
-		s.kept.wrote()
 	}
 }
 

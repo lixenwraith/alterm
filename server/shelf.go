@@ -33,11 +33,14 @@ import (
 	"github.com/lixenwraith/terminal"
 )
 
-// How soon after a change it is kept; how long a session that ended by itself counts as there
-// yet, as a machine that goes down may end the shells ahead of the server; and how far apart are
-// the layouts kept for that
+// How soon after a change it is kept; how long a step that reads the lines of a session that writes
+// is after the one before, more than a search's as no one waits for it; how long a session that
+// ended by itself counts as there yet, as a machine that goes down may end the shells ahead of the
+// server; and how far apart are the layouts kept for that
 const (
 	keptSoon  = time.Second
+	keptRest  = 2 * time.Millisecond
+	onceCells = 1 << 18 // read in one step at most
 	missMost  = 5 * time.Second
 	missApart = 250 * time.Millisecond
 )
@@ -465,6 +468,7 @@ func (s *server) told() {
 	s.mu.Lock()
 	k, closing := s.kept, s.closing
 	if s.closing = true; k != nil && !closing {
+		k.missing() // lets go of what ended longer ago
 		k.over = true
 	}
 	s.mu.Unlock()
@@ -521,39 +525,51 @@ var ownColors = style{attrs: terminal.AttrFgDefault | terminal.AttrBgDefault}
 // lines are the last of ss's rows, most at most: history's and the screen's as far as it is
 // written, or while a program has the alternate screen those above the other. They are read as a
 // search reads them, a step at a time, and with a rest between two while the program writes, but
-// where the server is about to end, or that writes so fast that it would never be done.
+// where the server is about to end. Where history lets go of lines faster than they are read, which
+// steps would never catch up with, the last are read in one.
 func (w *scribe) lines(ss *session, most int, over bool) []byte {
-	w.out = append(w.out[:0], linesMark...)
-	version, gate, st, fed, last := keptVersion, &ss.srv.gate, core.State{}, uint64(0), time.Time{}
-	w.out = binary.LittleEndian.AppendUint32(w.out, uint32(version))
-	head, next, end, begun := len(w.out), int64(0), int64(0), false // the line that comes next by its number, and that past the last
-	is, blank := ownColors, 0
-	for {
+	w.out = binary.LittleEndian.AppendUint32(append(w.out[:0], linesMark...), keptVersion)
+	head, gate, is, blank := len(w.out), &ss.srv.gate, ownColors, 0
+	var next, end int64 // the line that comes next, by its number, and the one past the last
+	var st core.State
+	var fed uint64
+	var done time.Time // when the step before was
+	for begun, once := false, false; ; begun = true {
 		gate.enter()
-		if !over && begun && ss.fed.Load() != fed {
-			time.Sleep(time.Until(last.Add(stepRest)))
+		if once { // ahead of the lock: so much memory made is a wait of its own
+			w.cells = make([]core.Cell, onceCells)
+		} else if !over && begun && ss.fed.Load() != fed {
+			time.Sleep(time.Until(done.Add(keptRest)))
 		}
 		ss.mu.Lock()
 		was := st
 		st, fed = ss.state, ss.fed.Load()
-		top := int64(st.Lines)
-		gone := begun && next < top-int64(st.History)                                                    // history let go of lines faster than they were read
-		if over = over || gone; !begun || gone || was.Cols != st.Cols || was.Lines>>32 != st.Lines>>32 { // or they are numbered anew
-			w.out, w.starts, is, blank, begun = w.out[:head], w.starts[:0], ownColors, 0, true
+		top, cols := int64(st.Lines), int(st.Cols)
+		oldest, rows := top-int64(st.History), min(stepRows, max(stepCells/cols, 1))
+		if !once && begun && next < oldest {
+			ss.mu.Unlock()
+			gate.leave()
+			once = true
+			continue
+		}
+		if once {
+			rows = max(onceCells/cols, 1)
+		}
+		if !begun || once || was.Cols != st.Cols || was.Lines>>32 != st.Lines>>32 { // or they are numbered anew
 			if end = top; st.Modes&core.ModeAltScreen == 0 {
 				end += int64(st.Rows)
 			}
-			next = end - int64(most)
+			if next = end - int64(most); once {
+				next = max(next, end-int64(rows))
+			}
+			w.out, w.starts, is, blank, next = w.out[:head], w.starts[:0], ownColors, 0, max(next, oldest)
 		}
-		next = max(next, top-int64(st.History))
-		cols, y := int(st.Cols), int(next-top)
-		n := min(stepRows, max(stepCells/cols, 1), int(max(end-next, 0)))
+		n := min(rows, int(max(end-next, 0)))
 		w.cells = slices.Grow(w.cells[:0], n*cols)[:n*cols]
-		ss.core.Rows(w.cells, y, n)
-		w.wraps = ss.core.Wraps(w.wraps, y, n)
+		ss.core.Rows(w.cells, int(next-top), n)
+		w.wraps = ss.core.Wraps(w.wraps, int(next-top), n)
 		names := ss.names
 		ss.mu.Unlock()
-		last = time.Now()
 		gate.leave()
 		if n == 0 {
 			break
@@ -564,16 +580,16 @@ func (w *scribe) lines(ss *session, most int, over bool) []byte {
 		for i := range n {
 			is, blank = w.row(w.cells[i*cols:][:cols], names, w.wraps[i>>6]>>(i&63)&1 != 0, is, blank, head)
 		}
-		next += int64(n)
+		if next, done = next+int64(n), time.Now(); once {
+			break
+		}
 	}
 	if !w.ended(head) { // it goes on behind the alternate screen
 		w.row(nil, nil, false, is, 0, head)
 	}
 	if more := len(w.out) - linesMost + 4; more > 0 { // the last of them, from a line's start on
-		i := slices.IndexFunc(w.starts, func(at int) bool { return at >= head+more })
-		if w.starts = append(w.starts, len(w.out)); i < 0 {
-			i = len(w.starts) - 1
-		}
+		w.starts = append(w.starts, len(w.out))
+		i := slices.IndexFunc(w.starts, func(at int) bool { return at >= head+more || at == len(w.out) })
 		w.out = slices.Delete(w.out, head, w.starts[i])
 	}
 	return summed(w.out)

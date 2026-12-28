@@ -4,6 +4,7 @@ package server
 
 import (
 	"fmt"
+	"maps"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
@@ -195,6 +196,129 @@ func BenchmarkHandBack(b *testing.B) {
 	}
 	b.ReportMetric(float64(with.Nanoseconds())/1e3/float64(b.N), "longest-us")
 	b.ReportMetric(float64(without.Nanoseconds())/1e3/float64(b.N), "longest-us-without")
+}
+
+// What thirty sessions of 100,000 lines of text cost to be kept, and to be brought back as shells,
+// with none of their lines and with so many of each: the time, the bytes written, and what the
+// process holds more at its peak; and what one that is fed 4 KiB at a time has of that, and waits
+// for a read to be fed, the 99th of a hundred, while its last 10,000 are kept over and over
+func BenchmarkShelf(b *testing.B) {
+	data := text(12 << 20)
+	s := newServer(config.Default(), nil, nil)
+	for id := range uint32(30) {
+		ss := s.newSession(nil, vt.New(161, 50, 100_000))
+		ss.prog = &fake{ended: make(chan struct{})}
+		ss.runs(id+1, []string{"/bin/sh"}, "/usr/lib")
+		ss.core.Feed(data)
+		ss.collect()
+		s.tree.plant(id+1, wire.Place{Name: fmt.Sprint(id % 4)})
+		s.sessions[id+1], s.last = ss, id+1
+	}
+	for _, lines := range []int{0, 1000, 10_000, 100_000} {
+		k := &shelf{s: s, dir: b.TempDir(), lines: lines}
+		save := func() {
+			k.last = nil
+			for _, ss := range s.sessions {
+				ss.line = ^uint64(0)
+			}
+			k.save(false)
+		}
+		b.Run(fmt.Sprintf("kept/%d", lines), func(b *testing.B) {
+			debug.FreeOSMemory()
+			before, stop, most := resident(b), make(chan struct{}), make(chan int)
+			go func() {
+				peak := 0
+				for {
+					select {
+					case <-stop:
+						most <- peak
+						return
+					case <-time.After(time.Millisecond):
+						peak = max(peak, resident(b))
+					}
+				}
+			}()
+			for b.Loop() {
+				save()
+			}
+			close(stop)
+			size := 0
+			files, _ := os.ReadDir(k.dir)
+			for _, f := range files {
+				st, _ := f.Info()
+				size += int(st.Size())
+			}
+			b.ReportMetric(float64(size)/1e6, "MB")
+			b.ReportMetric(float64(<-most-before)/(1<<20), "MiB-peak")
+		})
+		b.Run(fmt.Sprintf("back/%d", lines), func(b *testing.B) {
+			for b.Loop() {
+				b.StopTimer()
+				cfg := config.Default()
+				cfg.Shell, cfg.Restore.History = "/bin/sh", lines
+				of := newServer(cfg, nil, nil)
+				is := &shelf{s: of, dir: k.dir, lines: lines}
+				b.StartTimer()
+				run, _ := is.bring()
+				for _, f := range run {
+					f()
+				}
+				b.StopTimer()
+				if len(run) != 30 {
+					b.Fatalf("%d sessions are back: %q", len(run), of.says)
+				}
+				of.mu.Lock()
+				all := slices.Collect(maps.Values(of.sessions))
+				of.mu.Unlock()
+				for _, ss := range all {
+					ss.prog.Close()
+					<-ss.done
+				}
+				os.Rename(filepath.Join(k.dir, keptWas), filepath.Join(k.dir, keptNow))
+				b.StartTimer()
+			}
+		})
+	}
+	for _, kept := range []bool{false, true} {
+		b.Run(fmt.Sprintf("fed/kept=%v", kept), func(b *testing.B) {
+			ss, stop, done := s.sessions[1], make(chan struct{}), make(chan struct{})
+			go func() {
+				defer close(done)
+				for w := (&scribe{}); kept; w.lines(ss, 10_000, false) {
+					select {
+					case <-stop:
+						return
+					default:
+					}
+				}
+			}()
+			b.SetBytes(4096)
+			var took []time.Duration
+			at := 0
+			for b.Loop() {
+				began := time.Now()
+				ss.mu.Lock()
+				ss.fed.Add(1)
+				ss.core.Feed(data[at : at+4096])
+				ss.collect()
+				ss.mu.Unlock()
+				took, at = append(took, time.Since(began)), (at+4096)%(8<<20)
+			}
+			close(stop)
+			<-done
+			slices.Sort(took)
+			b.ReportMetric(float64(took[len(took)*99/100].Nanoseconds())/1e3, "us-p99")
+			b.ReportMetric(float64(took[len(took)-1].Nanoseconds())/1e3, "us-most")
+		})
+	}
+}
+
+// resident is the bytes of memory this process holds, 0 where the system does not say as Linux does
+func resident(b *testing.B) int {
+	var all, held int
+	text, _ := os.ReadFile("/proc/self/statm")
+	fmt.Sscan(string(text), &all, &held)
+	return held * os.Getpagesize()
 }
 
 // A session's throughput from its pseudo-terminal's read to its core: a program

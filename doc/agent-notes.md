@@ -497,6 +497,19 @@ techniques, a bullet each. Delete a note the code has since made impossible.
 - A job of an interactive shell outlives the shell where nothing ends it: one that reads the
   terminal in the background stops, and a stopped job is hung up as its shell goes.
 
+- A test that ends a server has it as its own child: `serves` hands `alterm -server` a socket and a lock as
+  its descriptors 3 and 4, as the command that detaches it does, so the pid is known and its end waited for.
+- What a server keeps lies under `XDG_STATE_HOME`: a test or a script that names another `XDG_RUNTIME_DIR`
+  names that too, or it leaves a directory with the user's own.
+- A shell hung up tells nothing by its status: bash ends by the signal, zsh exits with 1, fish and dash as they
+  like. What a shutdown took is known by when alone.
+- Text that wraps at the screen's foot has the row it goes on to filled with the ground in force, and one that
+  wraps higher up has not: lines fed anew under a ground of their own so need that row's end erased (`unfill`).
+- A fuzz target over files that bring sessions back stands at 0 runs a second where an input's sizes take the
+  memory: look at the workers' resident size before calling it a hang.
+- A size, a color or a count kept as bytes may hold a line feed's: a cut is made where a line was begun, never
+  at the next byte that is one.
+
 ## bench
 
 - A pseudo-terminal's read brings what its line discipline has passed on: 1.4
@@ -529,6 +542,11 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   minutes; under `nohup`, as a long run is started, SIGHUP is ignored. Run it a
   package at a time (`GOFLAGS=-p=1`): with others beside them the tests that hold
   alterm to a time fail under emulation.
+- The tests that build alterm need no Go in the guest: the binaries are built on the host by `compile` with
+  `GOOS=freebsd` in its environment, and a script named `go` on the guest's path copies the one that `-o` names.
+  The server's tests take half a minute so, from a tree of `wire`, `core`, `server` and the README.
+- The guest rebooted (`shutdown -r now`) is back in a minute, and shows what no signal sent by a test does: in
+  which order a machine ends a server and its shells.
 - FreeBSD's `head` and `tr` write a terminal a line at a time, a system call each:
   a test that fills a session has `cat` write a file.
 - A cloud session's image has no qemu: apt's `qemu-system-x86`, `qemu-utils`,

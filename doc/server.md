@@ -267,8 +267,8 @@ and a CRC-32 of it all. For the owner's four groups, of 70 panes, that is 9 KB.
   program's own, sets off none, and is kept with the next, the last at the latest.
 - The save's file is written with nothing held. Lines are read as a search reads them, 256 rows at a
   step and with a rest between two while the program writes, of those sessions alone that wrote since.
-  Where a program writes so fast that history lets go of lines ahead of the save, it goes on from the
-  oldest held, with no rests.
+  Where a program writes so fast that history lets go of lines ahead of the save, as `yes` does, the last
+  1,600 or so are read in one step instead.
 
 ### As a server ends
 
@@ -528,6 +528,34 @@ at 161 columns, and one that cleared as many, it takes 3.2 ms, and one of the th
 longest 0.12 ms for a line to be fed meanwhile, for 0.02 in as long without it. A server whose one
 session holds a million lines of 150 characters, 169 MiB, is at 10 three seconds after that is
 cleared, and at 9 as soon after it ends beside another. Left to Go it was at 169 past four minutes.
+
+Thirty sessions of 161 columns kept for the next server and brought back, `BenchmarkShelf`, each with
+100,000 lines of words, some colored, on 4 vCPUs of a Xeon at 2.6 GHz with a disk that syncs in under a
+millisecond; medians of three. A save here has every session's lines anew; one by the clock has those
+that wrote:
+
+```
+lines kept of each              none     1,000    10,000   100,000
+a save, ms                       1.0        50       275     2,230
+bytes on disk, MB              0.004       2.4      23.5       234
+memory at its peak, MiB        + 0.1       + 2      + 10      + 53
+brought back, ms                  15        25        95       800
+```
+
+- Of that server's processes as a whole, with bash: told to end by a signal it is gone in 18, 53, 222 and
+  662 ms, and the next has its tree for a client 39, 55, 129 and 770 ms after it is started, at 11, 15, 44
+  and 362 MiB at most.
+- At rest a server of thirty sessions wakes 4 to 6 times a minute, whether it keeps nothing, or keeps them
+  each second or each minute.
+- With no lines kept a save touches no core: it has a session's lock for as long as its directory is
+  copied. While 10,000 of a session's lines are read, over and over, that is fed 4 KiB at a time at 205 MB/s
+  for 239, and a read waits 54 us for 40, the 99th of a hundred. A program so fast, twice what a
+  pseudo-terminal carries, outruns the save: the one step that reads the last then holds it 1.6 ms.
+- While nothing is saved nothing is slower: `BenchmarkFeed`'s binary is the one before, byte for byte;
+  callgrind counts 1,416 instructions for a frame of one row and 26,054 for one of every row, for 1,414 and
+  26,058, 3,378 for an update of a row, as before, and 133,368 for a read of 3 KB fed, for 133,386; and
+  `BenchmarkThroughput` reads 87.0 MB/s with no client and 71.5 with one, for 88.2 and 72.8, where a copy of
+  the build before reads 82.2 and 72.6, medians of six rounds in turn.
 
 The server replaced by itself, whole, `bench -measure replace` ([bench.md](bench.md)): the
 longest one of its programs waited for its terminal's answer, from the ask to the server's,
