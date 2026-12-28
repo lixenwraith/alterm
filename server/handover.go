@@ -176,12 +176,13 @@ func (s *server) cut(short bool) {
 
 // listVersion is the version of list, which another version of the server reads, and
 // listLeast the oldest this one does. Version 1 had no tree, nor what a session and a client
-// have for it, up to 2 none had what a shell says, nor the cores beside it, and up to 3 none what
-// a client draws in and answers.
+// have for it, up to 2 none had what a shell says, nor the cores beside it, and up to 3 none when
+// the commands before the last began, nor what a client draws in and answers.
 const listVersion, listLeast = 4, 1
 
 // listFor is the version of list an alterm reads that speaks a version of the messages: up to
-// 6 those had no tree, up to 7 nothing of a shell's marks, and at 8 no colors, and so has the list
+// 6 those had no tree, up to 7 nothing of a shell's marks, and at 8 no time in a Found, and so
+// has the list
 func listFor(messages string) int {
 	n, err := strconv.Atoi(messages)
 	switch {
@@ -227,7 +228,8 @@ type listed struct {
 	Said    said  // the directory that told last, and what the session has beside that
 	Group   int
 	Local   string
-	Draws   bool // a client told of the terminal's colors, or else a program is told the settings'
+	Times   times // when its shell's commands began, and what they took
+	Draws   bool  // a client told of the terminal's colors, or else a program is told the settings'
 	Colors  []uint32
 	ss      *session // in the server that saved it, or was made of the list
 }
@@ -378,6 +380,8 @@ func (l *list) walk(p *pack) {
 		}
 		if l.Version > 3 {
 			p.flag(&is.Pane.Ended, &is.Pane.Failed)
+			num(p, &is.Times.First)
+			several(p, &is.Times.All, func(t *took) { num(p, &t.Began, &t.Took) })
 			drawn(p, &is.Draws, &is.Colors)
 		}
 	})
@@ -901,7 +905,7 @@ func (s *server) save(l *list, k *chest) error {
 			colors = ss.colors.Colors
 		}
 		l.Sessions = append(l.Sessions, listed{ID: ss.id, Program: st, Argv: ss.argv, Dir: ss.dir, Pane: ss.pane, Rev: ss.rev, Began: began,
-			Said: ss.said, Group: ss.group, Local: ss.local, Draws: ss.colors != nil, Colors: colors, ss: ss})
+			Said: ss.said, Group: ss.group, Local: ss.local, Times: ss.times, Draws: ss.colors != nil, Colors: colors, ss: ss})
 		l.Rest = slices.DeleteFunc(l.Rest, func(pid int) bool { return pid == st.Pid && !st.Ended })
 	}
 	l.Tree = s.tree
@@ -1117,6 +1121,7 @@ func rebuild(cfg config.Config, l *list, k *chest) (*server, error) {
 		is.ss.pane, is.ss.rev, is.ss.wrote, is.ss.rang = is.Pane, is.Rev, is.Pane.Wrote, is.Pane.Rang
 		is.ss.said, is.ss.group, is.ss.local = is.Said, is.Group, is.Local
 		is.ss.command, is.ss.began = is.Pane.Command, time.Now().Add(-time.Duration(clock()-is.Began))
+		is.ss.ran, is.ss.failed, is.ss.times = is.Pane.Ended, is.Pane.Failed, is.Times
 		is.ss.colors = colorsOf(is.Draws, is.Colors)
 		is.ss.owns()
 		is.ss.place()

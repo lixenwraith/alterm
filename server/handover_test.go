@@ -81,7 +81,8 @@ func faulty(more ...[2]string) [][2]string {
 
 // The binaries of the hand-over's tests, each alterm's own but for lines of its files: one
 // whose saved form is of the next version, one whose messages are, one of before a shell's marks
-// were in either, whose core takes no part of them, one of before there was a tree, one that
+// were in either, whose core takes no part of them, one of before its commands had their times and
+// numbers there, one of before there was a tree, one that
 // fails where it is told to, and that with short bounds; one that does not know the word by which
 // a server is asked what it has to tell, and one that ends as it brings back what was kept
 var variants = map[string]map[string][][2]string{
@@ -89,6 +90,10 @@ var variants = map[string]map[string][][2]string{
 	"unmarked": {"wire/wire.go": {{"const Version = 9\n", "const Version = 7\n"}},
 		"server/handover.go": {{"const listVersion, listLeast = 4, 1\n", "const listVersion, listLeast = 2, 1\n"}},
 		"core/vt/save.go":    {{"= core.Selections, l.shown+history, 1, 1\n", "= core.Selections, l.shown+history, 0, 0\n"}}},
+	"untimed": {"wire/wire.go": {{"const Version = 9\n", "const Version = 8\n"}},
+		"server/handover.go": {{"const listVersion, listLeast = 4, 1\n", "const listVersion, listLeast = 3, 1\n"}},
+		"core/vt/save.go": {{"= core.Selections, l.shown+history, 1, 1\n", "= core.Selections, l.shown+history, 1, 0\n"},
+			{"		v.loading.count[listCommands] = of[0] + of[1]\n", ""}}},
 	"before": {"wire/wire.go": {{"const Version = 9\n", "const Version = 6\n"}},
 		"server/handover.go": {{"const listVersion, listLeast = 4, 1\n", "const listVersion, listLeast = 1, 1\n"}}},
 	"deaf":   {"server/handover.go": {{"	if err == nil && w == wire.WordReport {\n", "	if false {\n"}}},
@@ -512,9 +517,10 @@ func TestABinaryOfAnotherVersionTakesTheServersPlaceOrIsRefused(t *testing.T) {
 	b.shows(id, "still")
 }
 
-// What a shell said is handed on with its session: where its marks stand, and the time of the
-// command that runs. An alterm of before there were marks has the sessions less that, as the one
-// that comes after it finds them.
+// What a shell said is handed on with its session: where its marks stand, and the time of each
+// command. An alterm of before those had one keeps the marks and the last one's, by which an end
+// that failed is still found, and one of before there were marks has the sessions less that, as the
+// one that comes after either finds them.
 func TestAShellsMarksAreHandedOnOrLeftOut(t *testing.T) {
 	t.Parallel()
 	s := onStage(t, "alterm", "")
@@ -526,15 +532,15 @@ func TestAShellsMarksAreHandedOnOrLeftOut(t *testing.T) {
 		return c.until("the facts", func(m wire.Message) bool { _, ok := m.(*wire.Facts); return ok }).(*wire.Facts).Command
 	}
 	marks := func(c *client) (all string) {
-		for kind := core.MarkPrompt; kind <= core.MarkEnd; kind++ {
+		for kind := core.MarkPrompt; kind <= core.MarkFailed; kind++ {
 			c.send(&wire.Mark{Session: id, Kind: kind, Lines: c.states[id].Lines, From: wire.Spot{X: -1}})
 			f := c.until("a mark's answer", isFound).(*wire.Found)
-			all += fmt.Sprintf("%v %v %d, ", f.Found, f.First, f.Status)
+			all += fmt.Sprintf("%v %v %d %v, ", f.Found, f.First, f.Status, f.Began > 0 && (f.Took > 0 || kind == core.MarkOutput))
 		}
 		return all
 	}
 	was, at := facts(a), marks(a)
-	if was.Mark != core.MarkOutput || was.Status != -1 || was.Began == 0 || at != "true {0 0} -1, true {0 2} -1, true {1 0} -1, true {0 0} 7, " {
+	if was.Mark != core.MarkOutput || was.Status != -1 || was.Began == 0 || at != "true {0 0} -1 false, true {0 2} -1 false, true {1 0} -1 true, true {0 0} 7 false, false {0 0} -1 false, " {
 		t.Fatalf("the session's command is %+v, and its marks %s", was, at)
 	}
 	s.replaced("alterm")
@@ -546,6 +552,22 @@ func TestAShellsMarksAreHandedOnOrLeftOut(t *testing.T) {
 	took := time.Duration(time.Now().UnixNano() - was.Began)
 	if got := facts(a); got.Mark != core.MarkEnd || got.Status != 5 || got.Began != was.Began || time.Duration(got.Took) > took || time.Duration(got.Took) < took-time.Second {
 		t.Errorf("ended %v after it began, the command is %+v", took, got)
+	}
+	const ended = "true {0 0} -1 false, true {0 2} -1 false, true {1 0} -1 %v, true {0 0} 7 false, true {2 0} 5 %[1]v, "
+	was = facts(a)
+	if s.replaced("alterm"); facts(a) != was || marks(a) != fmt.Sprintf(ended, true) {
+		t.Errorf("handed on the command is %+v, for %+v, and the marks %s", facts(a), was, marks(a))
+	}
+	s.replaced("untimed")
+	if got := s.sessions("untimed"); len(got) != 1 {
+		t.Fatalf("an alterm of before the times has the sessions %v", got)
+	}
+	s.replaced("alterm")
+	a = dial(t, s.socket(), true)
+	a.attach(id, 30, 6)
+	a.shows(id, "done")
+	if got, now := facts(a), marks(a); got != was || now != strings.Replace(fmt.Sprintf(ended, false), "true {0 0} 7 false, true {2 0} 5", "true {0 0} 7 false, true {0 0} 7", 1) {
+		t.Errorf("back from it the command is %+v, for %+v, and the marks %s", got, was, now)
 	}
 	s.replaced("unmarked")
 	if got := s.sessions("unmarked"); len(got) != 1 {

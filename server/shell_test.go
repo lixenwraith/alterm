@@ -4,17 +4,21 @@ package server
 
 import (
 	"fmt"
+	"math/rand/v2"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/lixenwraith/alterm/config"
 	"github.com/lixenwraith/alterm/core"
+	"github.com/lixenwraith/alterm/pty"
 	"github.com/lixenwraith/alterm/wire"
 	"github.com/lixenwraith/terminal"
 )
@@ -37,6 +41,175 @@ preexec_functions+=(__ownt); precmd_functions=(__own $precmd_functions)
 `, []string{"zsh", "-i"}},
 	{"fish", ".config/fish/config.fish", "function fish_greeting; end\nfunction fish_prompt; printf 'two\\n$ '; end\n", `function __own --on-event fish_postexec; set -l s $status; echo $s (math $CMD_DURATION x 1000) >> $own; end
 `, []string{"fish", "-i"}},
+}
+
+// Each command that a mark is found of has the time it took, whatever commands and resizes came
+// between, and its end is found as a failed one's where it is one: in a history of any size, in one
+// that lost lines by ED 3, and in the session that a hand-over makes. A D that ended none has no
+// time. The times held are bounded by the session's lines.
+func TestEachCommandFoundHasTheTimeItTook(t *testing.T) {
+	const a, b, c = "\x1b]133;A\a", "\x1b]133;B\a", "\x1b]133;C\a"
+	for seed := range uint64(60) {
+		synctest.Test(t, func(t *testing.T) {
+			r := rand.New(rand.NewPCG(seed, 52))
+			start, programs := fakes(1)
+			s := newServer(config.Config{History: []int{0, 5, 60, 3000}[r.IntN(4)]}, nil, nil)
+			s.start = start
+			ss, err := s.open(&wire.Attach{Cols: 20, Rows: 5}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			v, _, _ := ss.join(s.newConn(nil), &wire.Attach{Cols: 20, Rows: 5}, true)
+			ss.typist.Store(v)
+			f := <-programs
+			defer f.Close()
+			f.state = pty.State{Terminal: 9, Pid: 9}
+			all, trace, running, n, peak := map[uint32]took{}, "", false, uint32(0), 0
+			write := func(in string) {
+				f.write(in)
+				trace += in
+			}
+			begins := func() string {
+				if n++; running {
+					is := all[n-1]
+					is.Took = time.Now().UnixNano() - is.Began
+					all[n-1] = is
+				}
+				all[n], running = took{Began: time.Now().UnixNano()}, true
+				return c
+			}
+			ends := func(status int) string {
+				if running {
+					is := all[n]
+					is.Took = time.Now().UnixNano() - is.Began
+					all[n], running = is, false
+				}
+				if status < 0 {
+					return ""
+				}
+				return fmt.Sprintf("\x1b]133;D;%d\a", status)
+			}
+			check := func(ss *session, how string) {
+				t.Helper()
+				top := ss.state.Lines
+				var failed, want []wire.Spot
+				for kind := core.MarkOutput; kind <= core.MarkFailed; kind++ {
+					for at := (wire.Spot{Row: -int(ss.state.History), X: -1}); ; {
+						m := ss.mark(&wire.Mark{Session: ss.id, Kind: kind, Lines: top, From: at})
+						if !m.Found {
+							break
+						}
+						at = m.First
+						is, _ := ss.core.Mark(kind, at.Row, at.X-1, false)
+						if got := (took{m.Began, m.Took}); got != all[is.Command] || is.Command != 0 && got.Began == 0 {
+							t.Fatalf("seed %d: %s behind %q command %d, whose mark %d is at %v, is told as %+v, and was %+v", seed, how, trace, is.Command, kind, at, got, all[is.Command])
+						}
+						if kind == core.MarkFailed {
+							failed = append(failed, at)
+						} else if kind == core.MarkEnd && is.Command != 0 && m.Status > 0 {
+							want = append(want, at)
+						}
+					}
+				}
+				if !slices.Equal(failed, want) {
+					t.Fatalf("seed %d: %s behind %q the ends of commands that failed are found at %v, and are at %v", seed, how, trace, failed, want)
+				}
+				// The list grows by half, once the commands it has none of any more are let go of
+				peak = max(peak, int(ss.state.History+ss.state.Rows))
+				if held := len(ss.times.All); held > 2*peak+16 {
+					t.Fatalf("seed %d: %d times are held, of %d lines at most", seed, held, peak)
+				}
+			}
+			for range 20 + r.IntN(200) {
+				switch r.IntN(12) {
+				case 0, 1, 2, 3, 4, 5:
+					write(a + "$ " + b + "command\r\n" + begins())
+					time.Sleep(time.Duration(r.IntN(5)) * 700 * time.Millisecond)
+					write(strings.Repeat("output\r\n", r.IntN(8)))
+					time.Sleep(time.Duration(r.IntN(2)) * time.Second)
+					write(ends(r.IntN(3)))
+				case 6: // an empty line, and Ctrl+C at the prompt
+					write(ends(r.IntN(256)) + a + "$ " + b + "\r\n")
+				case 7: // no D, a prompt in its place
+					write(a + "$ " + b + "x\r\n" + begins())
+					time.Sleep(time.Second)
+					ends(-1)
+					write(a)
+				case 8: // some in a read
+					for in, k := "", 1+r.IntN(9); ; k-- {
+						if in += a + b + "\r\n" + begins(); k == 0 {
+							write(in)
+							break
+						}
+						in += "x\r\n" + ends(k&1)
+					}
+				case 9, 10:
+					v.c.mu.Lock()
+					v.c.views[ss.id] = v
+					v.c.mu.Unlock()
+					cols, rows := 2+r.IntN(40), 1+r.IntN(12)
+					ss.resize(v, cols, rows)
+					trace += fmt.Sprintf("<%d by %d>", cols, rows)
+				case 11:
+					if r.IntN(4) == 0 {
+						write("\x1b[3J")
+					}
+				}
+				check(ss, "a session")
+			}
+			k, err := newChest()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer k.Close()
+			l := &list{Version: listVersion}
+			ss.leave(v)
+			if err := s.save(l, k); err != nil {
+				t.Fatal(err)
+			}
+			made, err := rebuild(config.Default(), l, k)
+			if err != nil {
+				t.Fatal(err)
+			}
+			check(made.sessions[ss.id], "one handed on")
+		})
+	}
+}
+
+// A pane tells that a command of its shell's ended with no client attached, and that one of those
+// failed, until one is
+func TestAPaneTellsThatACommandEndedUnseen(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const a, c = "\x1b]133;A\a", "\x1b]133;C\a"
+		ss, f := alone(t)
+		var v *view
+		for _, s := range []struct {
+			in            string
+			ended, failed bool
+			attached      bool
+		}{
+			{a, false, false, false}, {c, false, false, false}, {"out", false, false, false}, {"\x1b]133;D;0\a" + a, true, false, false},
+			{"\x1b]133;D;3\a" + a, true, false, false}, // it ends none
+			{c + "\x1b]133;D;3\a" + a, false, false, true}, {c, false, false, false}, {a, true, false, false},
+			{"\x1b[3J", false, false, true}, {c + "\x1b]133;D;3\a" + a + "\r\n" + c + "\x1b]133;D;0\a" + a + c, true, true, false},
+			{"\x1b]133;D;0\a", true, true, false}, {"", false, false, true}, {c + "\x1b]133;D;1\a\x1b[2J" + a, true, true, false},
+		} {
+			if s.attached {
+				v, _, _ = ss.join(ss.srv.newConn(nil), &wire.Attach{Cols: 20, Rows: 5}, false)
+			}
+			f.write(s.in)
+			if s.attached {
+				ss.drop(v)
+			}
+			if p := ss.asked().Pane; p.Ended != s.ended || p.Failed != s.failed {
+				t.Errorf("%q: a command ended unseen: %v, and failed: %v", s.in, p.Ended, p.Failed)
+			}
+			if time.Sleep(2 * lookNext); ss.pane.Ended != s.ended || ss.pane.Failed != s.failed {
+				t.Errorf("%q: the tree tells that one ended: %v, and failed: %v", s.in, ss.pane.Ended, ss.pane.Failed)
+			}
+		}
+		f.Close()
+	})
 }
 
 // readmeLines are the lines that the README has for a shell
