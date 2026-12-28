@@ -602,3 +602,32 @@ func TestTheCommandsThatFailedHaveAGround(t *testing.T) {
 	}
 	t.Logf("%d marks asked for", asked)
 }
+
+// A motion that comes ahead of the last lines of an output being copied, a moment after its key, is of
+// what the user selected, which is there again; and the strip says that nothing was copied
+func TestAKeyAheadOfALongOutputEndsItsCopy(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, d := windowed(set(t, markKeys), core.ModeCursorVisible)
+		s := c.focus
+		s.screen.State.Mark, s.screen.State.Commands = core.MarkLine, 1
+		pressed(t, c, "ctrl_b [ v")
+		was, asks := s.sel, pressed(t, c, "alt_e")
+		for len(asks) == 1 && asks[0].Type() == wire.TypeMark {
+			m, at := asks[0].(*wire.Mark), wire.Spot{Row: 9}
+			if m.Kind == core.MarkOutput {
+				at.Row = -90
+			}
+			c.handle(arrives(&wire.Found{Session: 1, N: m.N, Found: m.Kind != core.MarkPrompt || !m.Back, Lines: 100, First: at, Last: at}))
+			c.draw()
+			asks = said(c)
+		}
+		if s.sel == was || len(asks) != 1 || asks[0].Type() != wire.TypeHistory {
+			t.Fatalf("the output's lines are not asked for, but %v, and the strip says %q", asks, c.message)
+		}
+		time.Sleep(rowsWait)
+		pressed(t, c, "l")
+		if s.sel != was || c.message != notTaken || len(d.copies()) > 0 || s.sel.extent == s.sel.anchor {
+			t.Errorf("the selection is %+v, the strip says %q and %q is copied", s.sel, c.message, d.copies())
+		}
+	})
+}

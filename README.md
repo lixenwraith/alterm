@@ -346,6 +346,7 @@ writes on, the terminal's cursor is the mode's, and these keys need no prefix:
   `ctrl_d` half of one
 - `H`, `M` and `L` to the view's first, middle and last line
 - `g` or `ctrl_home` to history's oldest line, `G` or `ctrl_end` to the newest
+- `[` and `]` to the shell's prompt before and the one after ([below](#a-shells-commands))
 - `v` or `space` begins a selection by cells and `V` by lines, which every motion grows;
   the same key drops it, and the other has it go by the other
 - `y` or `enter` copies what is selected and leaves the mode
@@ -391,8 +392,8 @@ on the alternate screen of its rows alone:
 - It does not go round: the strip says the oldest or the newest line was reached.
 - The keys pressed as it goes on wait for it, but `escape` and `q`, which end it.
 
-Of the motions `e`, `ctrl_u`, `ctrl_d`, `H`, `M` and `L` have a letter alone, and so have
-`V` and `q`; every other command has a key that is none beside it. On a layout that is not
+Of the motions `e`, `ctrl_u`, `ctrl_d`, `H`, `M`, `L`, `[` and `]` have a character alone, and so
+have `V` and `q`; every other command has a key that is none beside it. On a layout that is not
 Latin a letter counts by its place in the US layout, in the window and in a terminal that
 reports it. Alacritty reports none, so there:
 
@@ -515,10 +516,10 @@ first two; elsewhere each has the keys that the settings give it, and none else:
   first then. Scrolled back their keys need no prefix, as those that scroll, and a key the program reads
   takes the view back to the live screen. In the mode they take the cursor to the prompt, and what is
   selected grows to it.
-- `failed_prev` goes to the prompt of the last command that failed, which can have
-  [a ground of its own](#the-panes), and pressed again to the one before it:
-  in the mode, which it enters as a search does. The strip says `exit 2`. It looks back for a tenth of a second
-  and then says over how many lines, and pressed again looks on from there; a key typed meanwhile ends it.
+- `failed_prev` goes to the prompt of the last command that failed, and pressed again to the one before it: in the
+  mode, which it enters as a search does. The strip says `exit 2`. It looks back for a tenth of a second and then
+  says over how many lines, and pressed again looks on from there; a key typed meanwhile ends it. Such a prompt
+  can have [a ground of its own](#the-panes) too.
 - `output_select` selects in the mode what the last command printed, and `command_select` its command line;
   `output_copy` and `command_copy` hand them to the clipboard at once, and nothing moves. Of a command that runs
   yet it is what it has printed by then.

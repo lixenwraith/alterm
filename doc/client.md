@@ -441,7 +441,8 @@ lays out its frames and `config` reads its settings.
 - Where the lines are numbered anew under a look, or a mark is on a line of an update still to come, it begins
   again behind that update, from the view as a new width has it.
 - A text is handed to the clipboard by a selection that no frame shows (`unshown`), so it is taken as any is: its
-  lines as they come, 4,096 an answer, and none kept. The one there was is back behind it.
+  lines as they come, 4,096 an answer, and none kept. The one there was is back behind it, or as another command
+  comes first, some 50 ms on: nothing is copied then, and the strip says so.
 - With `prompt_failed` set the commands that failed on the lines a pane shows are asked for behind the frame that
   shows them (`client.asksFailed`): each end there in turn and the first behind, whose prompt may be among them, and
   three marks more for each that failed. What is known stays so for lines above, whatever comes: a page beside asks

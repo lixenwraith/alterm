@@ -306,7 +306,8 @@ func runsFor(d time.Duration) (text string, next time.Duration) {
 // tree has not told of: that tells once a second at most
 func (c *client) looksUp(s *session, u *wire.Update) {
 	ended := endsOf(&u.State) != endsOf(&s.screen.State)
-	if p := c.paneOf(s.id); !s.applied {
+	if !s.applied {
+		p := c.paneOf(s.id)
 		ended = p != nil && p.Mark == core.MarkOutput
 	}
 	if s.shown && ended && u.State.Mark != core.MarkOutput {

@@ -98,6 +98,7 @@ const (
 	noOther   = "none failed above"
 	noOutput  = "it printed nothing"
 	noLine    = "its command line is not marked"
+	notTaken  = "not copied: another key came first"
 )
 
 // noPrompt is what it says of a prompt looked for, by whether that went back
@@ -417,9 +418,6 @@ func (c *client) selects(s *session, from, end view.Spot, whole bool) {
 // there is stays, and l goes on until it has the text.
 func (c *client) lifts(l *look, cells view.Selection, line bool) {
 	s, was := l.of, l.of.sel
-	if was != nil && was.under != nil {
-		was = was.under.was // this one's, asked for again
-	}
 	l.n, s.asked, c.owed = 0, false, true
 	s.sel = &selection{anchor: cells.Start, extent: cells.End, from: cells, cells: cells, some: true, taking: true, clip: true,
 		under: &unshown{was: was, seq: s.seq, line: line}}
@@ -432,6 +430,14 @@ type unshown struct {
 	was  *selection
 	seq  uint32
 	line bool
+}
+
+// unlift has s's own selection be there again where a command takes a text by another, which is not
+// copied then: the user goes on to something else
+func (c *client) unlift(s *session) {
+	if s != nil && s.sel != nil && s.sel.under != nil {
+		s.sel, c.message, c.owed = s.sel.under.was, notTaken, true
+	}
 }
 
 // handed follows the text of an unshown selection, once the clipboard took it or did not: the one it

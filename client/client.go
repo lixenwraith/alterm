@@ -1197,6 +1197,7 @@ func (c *client) command(s *session, cmd config.Command) {
 	} else if l != nil && (cmd != config.CommandFailedPrev || !l.rests) {
 		c.look = nil
 	}
+	c.unlift(s)
 	if cmd >= config.Commands {
 		if c.untypedName(); s != nil {
 			c.launch(&c.cfg.Programs[cmd-config.Commands])

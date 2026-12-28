@@ -137,6 +137,7 @@ func (c *client) pointed(ev terminal.Event) error {
 // it that, and is not its program's; the left one on a line between two holds that, and on a tab shows it.
 func (c *client) grabs(s *session, ev terminal.Event) {
 	c.grab, c.held, c.look = grabLost, s, nil
+	c.unlift(s)
 	left := ev.MouseBtn == terminal.MouseBtnLeft && c.pointing
 	switch {
 	case s != nil && c.pointing && !c.programs(s, ev):

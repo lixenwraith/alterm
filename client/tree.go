@@ -435,9 +435,7 @@ func (c *client) hidden(s *session) (kept bool) {
 	if c.look != nil && c.look.of == s {
 		c.look = nil
 	}
-	if s.sel != nil && s.sel.under != nil {
-		s.sel = s.sel.under.was
-	}
+	c.unlift(s)
 	if c.held == s { // and what a button does there ends
 		if c.grab, c.held = grabLost, nil; s.sel != nil && s.sel.drag {
 			c.made(s)
