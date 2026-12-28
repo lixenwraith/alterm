@@ -99,8 +99,8 @@ A client draws in one of two places and is the same program in both:
 - Nested, colors are the terminal's own, and the window's (`[colors]`) are nothing to it.
 - A cursor that blinks is the terminal's to blink nested, at its own speed; in the
   window it blinks for 15 s after it last moved, then rests shown, or as [`[cursor]`](#the-cursor)
-  has it. That gives it a color in the window alone, and a look of its own as the window loses the
-  focus: nested the terminal has both.
+  has it. That gives it a color in both (nested by OSC 12, given back by 112), and a look of its own
+  as the window loses the focus: nested the terminal has that.
 - The wedge that [`mark`](#the-panes) puts on the lines of the pane with the focus is drawn by the
   window. Nested it is a tee with a light stem.
 - The window draws every style in Hack, blinking text steady, and signs and letters that
@@ -864,7 +864,7 @@ label = []           # that one's program and dir, or either, on the line above 
 step = 5             # the cells a border moves by, from 1 to 100
 
 [cursor]             # the cursor, as its program asks for it but for these
-color = ""           # in the window, "#rrggbb"; empty, that of the text it is on
+color = ""           # "#rrggbb"; empty, that of the text it is on, and nested the terminal's own
 # over that, a shape's own color, and the shape it is drawn as: block, underline or bar; empty, as it is
 block = { color = "", as = "" }
 underline = { color = "", as = "" }
@@ -874,7 +874,7 @@ blink = "program"    # whether it blinks: as its program asks, always or never
 blink_time = 530     # in the window, the milliseconds it is shown, and then hidden, from 100 to 5000
 blink_rest = 15      # in the window, the seconds it blinks for once it last moved, up to 3600; 0, without end
 pane_unfocused = { shape = "none", color = "" } # in a pane without the focus: none, block or underline
-window_unfocused = { shape = "", color = "" } # in a window without it: none, block, underline or bar; empty, as it is
+window_unfocused = { shape = "", color = "" } # in a window without it: none, block, underline, bar or hollow; empty, as it is
 # what cursor_find lights: the pane, and in it the cursor's row and column; and the milliseconds it does, from 100 to 10000
 find = { pane = "#1c2630", lines = "#6b5300", time = 500 }
 
@@ -1177,17 +1177,22 @@ set vi-cmd-mode-string "\1\e[2 q\2"
 bar = { color = "#2ee66b", as = "block" } # a bar is two pixels wide at the default text_size, and a block all of its cell
 block = { color = "#ffb000" }
 pane_unfocused = { shape = "block", color = "#555555" }
+window_unfocused = { shape = "hollow" }
 ```
 
-- `color` is every shape's that has none of its own. The text in the cell takes it too: under a block that is
-  in its background's color, and beside a bar or over a line in the cursor's.
+- `color` is every shape's that has none of its own. The text beside a bar, or over a line, stays as it is, and
+  a block's is in its background's color, or white or black where that would hide it. With none set the cursor
+  is of the text's color, or in the window white or black where that is too near its background.
+- Nested, `color` counts in a terminal that takes OSC 12, as xterm, kitty, Alacritty, those of VTE and tmux do:
+  another keeps its own. Of a shape that is the terminal's own to choose it is `color` alone.
 - `shape` is that of a program that names none, as most: with it empty a block in the window, and nested
   whatever the terminal has, which `blink` then leaves as it is.
 - `blink = "always"` or `"never"` counts nested too, and its times in the window alone. It blinks there from
   its last move on, for `blink_rest` seconds, and costs nothing once it rests.
 - `pane_unfocused` shows where the cursors of the other panes are, as one does in no other way; their color
   counts nested too.
-- `window_unfocused` is over all of that while the window has not the focus.
+- `window_unfocused` is over all of that while the window has not the focus: `hollow`, a line around the cell, is
+  what most terminals show then.
 - The cursor of the mode that selects by keys, and of a text typed on the strip, is alterm's own: it has the
   colors, blinks as `blink` says and is no other shape.
 - A program that hides the cursor and draws one of its own, as some that fill the screen do, is not reached by

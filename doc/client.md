@@ -167,14 +167,14 @@ lays out its frames and `config` reads its settings.
 
 - `view` gives the cursor of the pane with the focus as its program has it, or the mode's, and the client
   makes of that the settings' (`client.styled`): its shape, its color and whether it is shown now.
-- terminal draws a cursor in the color of the text beneath it, so its color is that text's: the cells it is
-  over take it (`view.View.Ink`) for one frame, and are put back as the next begins. The cursors of panes
-  without the focus are laid in cells so too, a block as they are reversed and a line as they are
-  underlined. No row is drawn for any of it.
+- Its color is terminal's to draw (`SetCursorColor`), told ahead of the frame that shows it as it comes to be
+  another, so nested it goes in that frame's update, once a change. The cursors of panes without the focus are
+  laid in cells (`view.View.idle`) for one frame, a block as they are reversed and a line as they are
+  underlined, and those are put back as the next begins. No row is drawn for any of it.
 - In the window alterm blinks it, and terminal is given a steady one: a timer of the client's goes off as it
-  is to be shown or hidden next, and its cells have the color while it is shown alone. With nothing set that
-  is when terminal would, 530 ms each for 28 of them. It stops at rest, and for a steady cursor or a hidden
-  one there is none. The cursor goes to terminal alone then, but for one of a color, whose cells a frame has.
+  is to be shown or hidden next. With nothing set that is when terminal would, 530 ms each for 28 of them. It
+  stops at rest, and for a steady cursor or a hidden one there is none. The cursor goes to terminal alone then,
+  of whatever color: no frame is drawn.
 - Nested the terminal blinks its own, which a frame each half second over a slow link would do no better.
 - `cursor_find` has the frame light the pane (`view.View.find`), over its cells as above, so the frame behind
   it is the one ahead of it cell for cell. The cursor then blinks by the same timer nested too, 100 ms each,

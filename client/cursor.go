@@ -11,6 +11,7 @@ import (
 // caret is the terminal's cursor as the client gave it last
 type caret struct {
 	shape terminal.CursorShape
+	color config.Ink
 	set   bool // the settings have a word in how it is drawn here
 
 	// Where alterm has it blink: the cursor as the last frame had it, since when that is so, and when
@@ -19,7 +20,6 @@ type caret struct {
 	since time.Time
 	due   *time.Timer
 	waits bool
-	inked bool // its cells take a color while it is shown
 
 	found time.Time // when the command that marks it was given, zero for no marks
 }
@@ -42,27 +42,27 @@ func idle(d config.Drawn) *view.Idle {
 // alterm blinks it
 func (c *client) styles() bool {
 	set := &c.cfg.Cursor
-	return c.desktop != nil || set.Shape|set.Block.As|set.Underline.As|set.Bar.As != terminal.CursorDefault || set.Blink != config.BlinkProgram
+	return c.desktop != nil || set.Shape|set.Block.As|set.Underline.As|set.Bar.As != terminal.CursorDefault || set.Blink != config.BlinkProgram ||
+		set.Color.Set || set.Block.Color.Set || set.Underline.Color.Set || set.Bar.Color.Set
 }
 
-// styled is the frame's cursor as the settings have that drawn and as it blinks now, the cells beneath it
-// of its color
+// styled is the frame's cursor as the settings have that drawn and as it blinks now, the terminal's given
+// its color
 func (c *client) styled(cursor terminal.Cursor) terminal.Cursor {
-	ink := config.Ink{}
 	if cursor.Visible {
-		cursor.Shape, ink = c.drawn(cursor.Shape)
+		ink := config.Ink{}
+		if cursor.Shape, ink = c.drawn(cursor.Shape); ink != c.caret.color {
+			c.caret.color = ink
+			c.term.SetCursorColor(ink.RGB, ink.Set)
+		}
 		cursor.Visible = cursor.Shape != config.NoCursor
 	}
-	c.caret.inked = ink.Set
-	if cursor = c.blink(cursor); cursor.Visible && ink.Set {
-		c.view.Ink(cursor, ink.RGB)
-	}
-	return cursor
+	return c.blink(cursor)
 }
 
 // drawn is the shape a cursor asked for as asked is drawn in, blinking or not, and its color. That of
 // the mode, and of a text typed, is alterm's own, whose shape says something: it stays. Nested the
-// terminal has a color of its own, and it draws its own cursor as its window loses the focus.
+// terminal draws its own cursor as its window loses the focus.
 func (c *client) drawn(asked terminal.CursorShape) (shape terminal.CursorShape, ink config.Ink) {
 	set, blinks := &c.cfg.Cursor, asked&1 != 0 // as DECSCUSR numbers them, a steady one the next
 	if shape = asked + asked&1; shape == terminal.CursorDefault {
@@ -70,7 +70,7 @@ func (c *client) drawn(asked terminal.CursorShape) (shape terminal.CursorShape, 
 			shape = terminal.CursorBlock
 		}
 	}
-	as := config.Drawn{}
+	as := config.Drawn{Color: set.Color} // of a shape that is the terminal's to know
 	switch shape {
 	case terminal.CursorBlock:
 		as = set.Block
@@ -82,14 +82,12 @@ func (c *client) drawn(asked terminal.CursorShape) (shape terminal.CursorShape, 
 	if as.As != terminal.CursorDefault && c.typing == nil && c.focus.mode == nil {
 		shape = as.As
 	}
-	if c.desktop != nil {
-		if ink = as.Color; !c.focused {
-			if set.Window.As != terminal.CursorDefault {
-				shape = set.Window.As
-			}
-			if set.Window.Color.Set {
-				ink = set.Window.Color
-			}
+	if ink = as.Color; c.desktop != nil && !c.focused {
+		if set.Window.As != terminal.CursorDefault {
+			shape = set.Window.As
+		}
+		if set.Window.Color.Set {
+			ink = set.Window.Color
 		}
 	}
 	if set.Blink != config.BlinkProgram {
@@ -145,9 +143,9 @@ func (c *client) blink(cursor terminal.Cursor) terminal.Cursor {
 	return cursor
 }
 
-// flip shows or hides the cursor as the time for that comes: by itself where no cell is another for it
+// flip shows or hides the cursor as the time for that comes: by itself, but with the marks that find it
 func (c *client) flip() {
-	if c.owed = c.owed || c.caret.inked || c.frame.Finds; !c.owed {
+	if c.owed = c.owed || c.frame.Finds; !c.owed {
 		c.term.SetCursorVisible(c.blink(c.caret.at).Visible)
 	}
 }

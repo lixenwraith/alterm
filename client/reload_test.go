@@ -118,7 +118,7 @@ func anySettings(r *rand.Rand) string {
 	set("blink", `"always"`, `"never"`)
 	set("blink_time", "100", "2000")
 	set("pane_unfocused", `{ shape = "block" }`, fmt.Sprintf(`{ shape = "underline", color = %q }`, color()))
-	set("window_unfocused", `{ shape = "none" }`)
+	set("window_unfocused", `{ shape = "none" }`, `{ shape = "hollow", color = "#555555" }`)
 	b.WriteString("[strip]\n")
 	set("row", `"always"`, `"tabs"`)
 	set("at", `"foot"`, `"top"`)

@@ -365,7 +365,7 @@ func (c *client) use(cfg config.Config) {
 	if cfg.Panes.Ground.Set {
 		c.view.Ground = c.view.Own.On(cfg.Panes.Ground.RGB)
 	}
-	c.caret.set = c.styles()
+	c.caret.set = c.styles() || c.caret.color.Set // which the next frame gives back
 	c.view.Idle, c.view.Found = idle(cfg.Cursor.Pane), [2]color.RGB{cfg.Cursor.Find.Pane, cfg.Cursor.Find.Lines}
 	for _, s := range c.sessions {
 		s.fails, s.pane.Failed = nil, nil

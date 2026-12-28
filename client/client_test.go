@@ -80,6 +80,7 @@ type fake struct {
 	cursor  terminal.Cursor
 	placed  terminal.Cursor // the cursor as the last frame was flushed
 	shapes  []terminal.CursorShape
+	colors  int // how often the cursor was given a color, or the terminal's own again
 	titles  []string
 	copied  chan string           // each copy taken, its selection and its text, until it is full
 	refuses [core.Selections]bool // a copy to each is not taken
@@ -230,6 +231,16 @@ func (f *fake) SetCursorShape(s terminal.CursorShape) {
 	defer f.mu.Unlock()
 	f.call("shape")
 	f.cursor.Shape, f.shapes = s, append(f.shapes, s)
+}
+
+func (f *fake) SetCursorColor(rgb color.RGB, on bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.call("color")
+	f.colors++
+	if f.cursor.Color, f.cursor.Colored = rgb, on; !on {
+		f.cursor.Color = color.RGB{}
+	}
 }
 
 func (f *fake) SetTitle(title string) {

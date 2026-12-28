@@ -450,7 +450,7 @@ func (p *Pane) Damage(rows []uint64, scrolled int) {
 
 // Draw makes Cells the frame f shows and returns its cursor. The panes are drawn whole where
 // they, their places, the focus or the rows they have are others than at the last, and else each
-// as it changed. What Ink and the cursors of other panes are laid over is put back first.
+// as it changed. What the cursors of other panes and the marks that find one are laid over is put back first.
 func (v *View) Draw(f *Frame) terminal.Cursor {
 	if len(v.covered) > 0 {
 		v.uncover()
@@ -506,11 +506,14 @@ func (v *View) idle(f *Frame, p *Pane) {
 		}
 		at := of.cursor()
 		at.Shape = terminal.CursorBlock // as wide as a block is
-		if v.Idle.Colored {
-			v.Ink(at, v.Idle.Ink)
-		}
 		for i, to := at.Over(v.Cells, v.W, v.H); i < to; i++ {
-			v.over(i).Attrs ^= v.Idle.Attr
+			cell := v.over(i)
+			if v.Idle.Colored { // which a line takes of its text, and a block of that as its ground
+				cell.Attrs ^= terminal.AttrReverse
+				light(cell, v.Idle.Ink)
+				cell.Attrs = (cell.Attrs ^ terminal.AttrReverse) &^ terminal.AttrDim // which has it at half
+			}
+			cell.Attrs ^= v.Idle.Attr
 		}
 	}
 }
@@ -545,17 +548,6 @@ func (v *View) find(p *Pane) {
 				light(v.over(y*v.W+x), v.Found[0])
 			}
 		}
-	}
-}
-
-// Ink has the text of the cells that c is over be of a color, until the next Draw: a terminal draws
-// each shape of its cursor in that of the text there
-func (v *View) Ink(c terminal.Cursor, of color.RGB) {
-	for i, to := c.Over(v.Cells, v.W, v.H); i < to; i++ {
-		cell := v.over(i)
-		cell.Attrs ^= terminal.AttrReverse // whose ground is its text's color
-		light(cell, of)
-		cell.Attrs = (cell.Attrs ^ terminal.AttrReverse) &^ terminal.AttrDim // which has it at half
 	}
 }
 

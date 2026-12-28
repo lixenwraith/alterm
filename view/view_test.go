@@ -1370,7 +1370,7 @@ func TestAFrameOfPanesIsEachOnesOwnInItsPlace(t *testing.T) {
 	}
 }
 
-// What is drawn over a frame, the cursors of panes without the focus and the color of the one of that
+// What is drawn over a frame, the cursors of panes without the focus and the marks of the one of that
 // with it, is of that frame alone: the next is as though none was, of whatever size
 func TestWhatIsDrawnOverAFrameIsOfThatAlone(t *testing.T) {
 	rng := rand.New(rand.NewPCG(42, 43))
@@ -1397,12 +1397,9 @@ func TestWhatIsDrawnOverAFrameIsOfThatAlone(t *testing.T) {
 				s.Modes, s.CursorX, s.CursorY = core.ModeCursorVisible, int32(rng.IntN(int(s.Cols))), int32(rng.IntN(int(s.Rows)))
 			}
 			v.Idle = &Idle{Attr: terminal.AttrReverse, Ink: color.RGB{G: 1}, Colored: rng.IntN(2) == 0}
-			f.Finds = rng.IntN(2) == 0
-			at := v.Draw(f)
-			v.Ink(at, color.RGB{B: 1})
-			if rng.IntN(2) == 0 {
-				v.Ink(at, color.RGB{R: 1})
-			}
+			f.Finds = len(f.Panes) == 1 || rng.IntN(2) == 0
+			v.Found = [2]color.RGB{{B: 1}, {R: 1}}
+			v.Draw(f)
 			over := slices.Clone(v.Cells)
 			if v.Idle, f.Finds = nil, false; rng.IntN(4) == 0 {
 				laid(1+rng.IntN(30), 1+rng.IntN(12))
