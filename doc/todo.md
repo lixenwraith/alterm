@@ -57,16 +57,6 @@ A window takes the color of its pixels past the last whole cell as it opens (`Ba
 `background` read again is theirs at alterm's next start alone. Closes with a call of terminal's
 window that sets it, its owner's to add, and the client making that as it takes its settings.
 
-## The strip says nothing of what a start brought back
-
-- Priority: P2
-- Affected files: `client/`
-
-The server sends each thing it has to tell of the sessions kept once to a client that asks by its `Watch`
-(`Reports`), with the session it is of and its time (`Report`), and no client asks: `alterm ls` alone tells it,
-and a pane its own part on its first line. Closes with the client asking, and the strip showing what is of no one
-session until a key, but where it is older than the client cares for.
-
 ## What a pane had is not all kept
 
 - Priority: P3

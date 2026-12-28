@@ -434,12 +434,48 @@ func (s *script) start(id uint32, cols, rows int, cells []core.Cell) {
 	s.expect(&wire.Ack{Session: id, Seq: 0})
 }
 
+// What the server tells of no one session is said on the strip, behind what it says already, until a key:
+// what a start brought back as the client came, and what comes to be while it runs; but nothing of one
+// session, whose pane says that, nor what is from before the client's time
+func TestWhatAStartBroughtBackIsSaidOnce(t *testing.T) {
+	const back, lost = "2 sessions are back of 2", "the sessions are not kept"
+	term, at := newFake(100, 3), func(d time.Duration) int64 { return time.Now().Add(d).UnixNano() }
+	key := terminal.Event{Type: terminal.EventKey, Key: terminal.KeyRune, Rune: 'x'}
+	played := listen(t, func(s *script) {
+		s.greets()
+		s.send(&wire.Report{At: at(-newsFor - time.Minute), Text: "an older start's"}, &wire.Report{At: at(-newsFor / 2), Text: back}, &wire.Report{Session: 1, At: at(0), Text: "ssh ran in it"})
+		s.opens(100, 2, update(1, 0, 100, 2, make([]core.Cell, 200), 0))
+		s.gains(1)
+		s.expect(&wire.Ack{Session: 1})
+		term.await(t, back)
+		s.send(&wire.Report{At: at(0), Text: lost})
+		term.await(t, back+"; "+lost)
+		term.PostEvent(key)
+		s.expect(&wire.Input{Session: 1, Event: key})
+		s.send(update(1, 1, 100, 2, make([]core.Cell, 200), 0))
+		s.expect(&wire.Ack{Session: 1, Seq: 1})
+		if frame, _ := term.last(); strings.TrimSpace(texts(frame, 100)[2]) != "1" {
+			t.Errorf("behind a key the strip shows %q", texts(frame, 100)[2])
+		}
+		term.PostEvent(terminal.Event{Type: terminal.EventClosed})
+		s.hangsUp()
+	})
+	if err := <-running(t, term, played); err != nil {
+		t.Error(err)
+	}
+	for _, frame := range term.frames {
+		if text := strings.Join(texts(frame, 100), "\n"); strings.Contains(text, "older") || strings.Contains(text, "ssh") {
+			t.Fatalf("a frame shows\n%s", text)
+		}
+	}
+}
+
 // greets answers a client's Hello, and tells it of the tabs there are, the last shown
 func (s *script) greets() {
 	s.t.Helper()
 	s.expect(&wire.Hello{})
 	s.send(&wire.Hello{})
-	s.expect(&wire.Watch{})
+	s.expect(&wire.Watch{Reports: true})
 	s.send(ofTabs(0, len(s.tabs)-1, s.tabs...))
 }
 

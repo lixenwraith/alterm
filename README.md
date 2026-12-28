@@ -408,13 +408,17 @@ reports it. Alacritty reports none, so there:
 The server keeps its groups, tabs and panes in a file, and one that starts where none runs brings them
 back as they were: their names, shares and focus, and in each pane a new shell, in the directory that the
 program in front there was in. That shell's first line says from when it is, and the next what the pane
-lost; `alterm ls` says all of it, once:
+lost:
 
 ```
 [alterm: back from 2026-12-28 14:05:10, as the server was ended]
 [ssh ran in it]
 ```
 
+- The strip of the client that started the server, and of any that comes within ten seconds, says until a key how
+  many are back and from when, or why none is, `3 sessions are back of 3, from 2026-12-28 14:05:10, as the server
+  was ended`; and any strip says it as the sessions come to be kept no more. `alterm ls` tells of each pane too,
+  once.
 - It is saved a second after a change, but no sooner than `every` seconds after the save before, and as the
   server is told to end, by a shutdown or a `kill`. A crash, or a machine that lost its power, so loses what
   changed in those seconds, 60 by default, and the line says `a save: the server was not ended`.

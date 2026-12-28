@@ -111,6 +111,14 @@ lays out its frames and `config` reads its settings.
   the left's, the other tabs' numbers and marks, the right's, and the names of the tabs. What
   alterm says has the tabs' place, and half the strip before the left gives way.
 
+### What the server tells
+
+- What a start brought back, and since when the sessions are not kept, comes by a `Report` to a client that asked
+  for that by its `Watch`: everything there was since the server started, once to each client. The strip has what
+  is of no one session, behind whatever it says already, until a key (`client.news`).
+- One from more than ten seconds before the client was started is passed over (`newsFor`), as another had it. The
+  time is that of the client's start and not of its window's, which a slow manager may have open late.
+
 ### The last command
 
 - Its status, its time and when it began are those of the pane with the focus as the tree tells them, which is once

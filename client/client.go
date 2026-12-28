@@ -54,6 +54,10 @@ const (
 	maxCells   = wire.MaxFrame / int(unsafe.Sizeof(core.Cell{}))
 )
 
+// newsFor is how long before a client came what the server has to tell may have come to be, for the strip
+// to say it: a client that comes later had another before it that did
+const newsFor = 10 * time.Second
+
 // guardsMost bounds the guards a client asks for past its first, one as each before it
 // ends: what ended that may end every one
 const guardsMost = 3
@@ -64,12 +68,13 @@ const guardsMost = 3
 // or the screen closes: what it showed goes on. The screen is left as it was found. An
 // error beside the screen open makes is said on the strip until a key.
 func Run(open func() (terminal.Terminal, error), cfg config.Config, ask Ask) error {
+	came := time.Now()
 	conn, r, err := connect(true, cfg)
 	if err != nil {
 		return err
 	}
 	defer conn.Close()
-	first, err := request(conn, r, wire.TypeTree, &wire.Watch{})
+	first, err := request(conn, r, wire.TypeTree, &wire.Watch{Reports: true})
 	if err != nil {
 		return err
 	}
@@ -86,7 +91,7 @@ func Run(open func() (terminal.Terminal, error), cfg config.Config, ask Ask) err
 	}
 	defer term.Fini()
 	c := newClient(term, conn, cfg)
-	if lacks != nil {
+	if c.came = came; lacks != nil {
 		c.message = lacks.Error()
 	}
 	c.warn()
@@ -229,13 +234,14 @@ type client struct {
 	numbers       uint32
 	untold        bool // what the tabs tell changed since the last frame
 
-	chorded bool     // the settings' chords count here: in the window, or nested as they ask
-	folded  bool     // the terminal alterm is nested in, asked for its keys in full, sends them as bytes
-	warned  bool     // and the strip said which of the chords do not arrive so
-	leading bool     // the prefix was pressed: a command's key is next
-	prefix  string   // its name, shown while it leads
-	message string   // the server's refusal, shown until a key
-	list    *listing // the tree, listed for one of it to be chosen
+	chorded bool      // the settings' chords count here: in the window, or nested as they ask
+	folded  bool      // the terminal alterm is nested in, asked for its keys in full, sends them as bytes
+	warned  bool      // and the strip said which of the chords do not arrive so
+	leading bool      // the prefix was pressed: a command's key is next
+	prefix  string    // its name, shown while it leads
+	message string    // the server's refusal, shown until a key
+	came    time.Time // when the client was started
+	list    *listing  // the tree, listed for one of it to be chosen
 	mouse   terminal.MouseMode
 	asked   terminal.KeyReport // what the terminal was asked to report of each key
 	reports terminal.KeyReport // what it answered that it does
@@ -410,11 +416,25 @@ func (c *client) warn() {
 		return
 	}
 	if c.warned = true; c.cfg.Unsent != "" {
-		if c.message != "" {
-			c.message += "; "
-		}
-		c.message, c.owed = c.message+c.cfg.Unsent, c.owed || c.focus != nil
+		c.adds(c.cfg.Unsent)
 	}
+}
+
+// adds has the strip say text behind what it says already
+func (c *client) adds(text string) {
+	if c.message != "" {
+		c.message += "; "
+	}
+	c.message, c.owed = c.message+text, c.owed || c.focus != nil
+}
+
+// news has the strip say what the server tells of no one session, as what a start brought back, but where
+// that is from before this client came: alterm ls tells of the rest, and a pane its own part itself
+func (c *client) news(m wire.Message) error {
+	if r := m.(*wire.Report); r.Session == 0 && time.Unix(0, r.At).After(c.came.Add(-newsFor)) {
+		c.adds(r.Text)
+	}
+	return nil
 }
 
 // refusedAs is what the strip says of settings refused: the first line at fault, and why. Load's
@@ -870,7 +890,7 @@ var handlers = [...]func(*client, wire.Message) error{
 	wire.TypeTitle: (*client).titled, wire.TypeTree: (*client).treed,
 	wire.TypeExited: (*client).exited, wire.TypeError: (*client).refused,
 	wire.TypeFetched: (*client).fetched, wire.TypeFound: (*client).found,
-	wire.TypeFacts: (*client).facts,
+	wire.TypeFacts: (*client).facts, wire.TypeReport: (*client).news,
 }
 
 func (c *client) handle(m wire.Message) error {
