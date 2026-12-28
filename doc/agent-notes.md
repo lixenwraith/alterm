@@ -380,6 +380,14 @@ techniques, a bullet each. Delete a note the code has since made impossible.
 - A key that waits behind a look or a change is done inside `draw`: of the fuzz target's keys a zoom so draws one
   frame of the grid it left.
 - Ubuntu has zsh and fish as packages, fish 3.7, which takes the README's lines: without them the shells' tests skip.
+  zsh is the one that finds most: with those lines it says each command's end twice, at one cell where the output
+  ended in a line's end (`entered.twice`), and what passes in bash alone is not done.
+- A struct of more than four fields is no value of registers to Go: one that a frame hands on by value is copied in
+  memory at each call. callgrind's lines (`callgrind_annotate`) show it at the braces and the returns.
+- Neovim asks for a selection by OSC 52 from 0.10 on alone (`let g:clipboard = "osc52"`), which Ubuntu's is before:
+  its release's tarball runs from any directory.
+- scratch's `alterm-eval/start` ends each client half a second late, as its far end leaves an ask unanswered: 200
+  rounds of three take five minutes, of which nothing is in the figures.
 - What a cursor's settings draw is read as a frame against the one a client without them has, cell by cell
   (`newPointed`), over cells of every kind, wide ones among them.
 

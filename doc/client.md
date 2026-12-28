@@ -111,17 +111,33 @@ lays out its frames and `config` reads its settings.
   the left's, the other tabs' numbers and marks, the right's, and the names of the tabs. What
   alterm says has the tabs' place, and half the strip before the left gives way.
 
+### What the server tells
+
+- What a start brought back, and since when the sessions are not kept, comes by a `Report` to a client that asked
+  for that by its `Watch`: everything there was since the server started, once to each client. The strip has what
+  is of no one session, behind whatever it says already, until a key (`client.news`).
+- One from more than ten seconds before the client was started is passed over (`newsFor`), as another had it. The
+  time is that of the client's start and not of its window's, which a slow manager may have open late.
+
 ### The last command
 
 - Its status, its time and when it began are those of the pane with the focus as the tree tells them, which is once
   a second at most. As an update says that a command ended in a pane shown the client asks for its facts (`Look`),
   where a piece tells of any: they come 0.3 ms behind the update, for 0.7 s, the tree's at the median.
-- As one begins nothing is asked, since a program that writes without end would hold that answer, and with it the
-  client's keys, for a tenth of a second. The tree tells of it by then, and of none that ended sooner.
+- That one began an update says too (`State.Commands` and `Mark`), so the frame that shows it has it run, from when
+  the update came (`client.looksUp`): the tree says by some 0.1 to 1 s later when that was by the server, a
+  millisecond before. Nothing is asked, as a program that writes without end would hold that answer, and with it
+  the client's keys, for a tenth of a second; and nothing is waited for, so a client at rest wakes for none of it.
+- What was told ahead of the update, by a tree or by facts on their way, is of the command before
+  (`client.isPast`), and changes nothing.
+- Scrolled back or in the mode, the command is that of the view's first line or the cursor's (`client.asksThere`),
+  found by four to six marks, whose answers have its status and times. It is the one of every cell from its prompt
+  up to the next, so nothing is asked until the view or the cursor leaves those; one walk is out at a time, no
+  frame waits for it, and what was told stays until it is done. One that runs is the last, told of as live.
 - One that runs is counted by the timer of the strip's clocks, from when it began by the machine's clock. While the
   strip has no row of its own nothing is, and its time shows nowhere.
-- A tab tells of a command that ended behind the time a frame of this client's showed its pane last, by when the
-  command began and how long it took, both of the machine's one clock.
+- A tab tells of a command that ended, and of one that failed, as the server says of its panes (`wire.Pane`'s
+  `Ended` and `Failed`): with no client attached, so what another client showed is seen.
 
 ### Its commands and clocks
 
@@ -167,14 +183,14 @@ lays out its frames and `config` reads its settings.
 
 - `view` gives the cursor of the pane with the focus as its program has it, or the mode's, and the client
   makes of that the settings' (`client.styled`): its shape, its color and whether it is shown now.
-- terminal draws a cursor in the color of the text beneath it, so its color is that text's: the cells it is
-  over take it (`view.View.Ink`) for one frame, and are put back as the next begins. The cursors of panes
-  without the focus are laid in cells so too, a block as they are reversed and a line as they are
-  underlined. No row is drawn for any of it.
+- Its color is terminal's to draw (`SetCursorColor`), told ahead of the frame that shows it as it comes to be
+  another, so nested it goes in that frame's update, once a change. The cursors of panes without the focus are
+  laid in cells (`view.View.idle`) for one frame, a block as they are reversed and a line as they are
+  underlined, and those are put back as the next begins. No row is drawn for any of it.
 - In the window alterm blinks it, and terminal is given a steady one: a timer of the client's goes off as it
-  is to be shown or hidden next, and its cells have the color while it is shown alone. With nothing set that
-  is when terminal would, 530 ms each for 28 of them. It stops at rest, and for a steady cursor or a hidden
-  one there is none. The cursor goes to terminal alone then, but for one of a color, whose cells a frame has.
+  is to be shown or hidden next. With nothing set that is when terminal would, 530 ms each for 28 of them. It
+  stops at rest, and for a steady cursor or a hidden one there is none. The cursor goes to terminal alone then,
+  of whatever color: no frame is drawn.
 - Nested the terminal blinks its own, which a frame each half second over a slow link would do no better.
 - `cursor_find` has the frame light the pane (`view.View.find`), over its cells as above, so the frame behind
   it is the one ahead of it cell for cell. The cursor then blinks by the same timer nested too, 100 ms each,
@@ -238,6 +254,9 @@ lays out its frames and `config` reads its settings.
 - A key held down comes as press after press, but where the program shown asks for releases. So a
   program has one tab in a group, found by that name, and over it its key does nothing: passed on, the
   second press would end a `cmatrix -s` as it begins.
+- The pane that its key was pressed over is the `Attach`'s `Over`, which the server puts in the environment. One
+  with no terminal is given that by the client, for `ALTERM_SESSION` as well: it has no session, and the number
+  that alterm itself may have there, nested in another, is of none of this server's.
 - As it ends the server shows the tab its group showed before.
 - One with no terminal is run as a link's opener is (`client.spawn`), in a session of its own with
   nothing to read and nowhere to print, so nothing it does holds the client up. It is not ended with
@@ -433,19 +452,19 @@ lays out its frames and `config` reads its settings.
 - What a command of the marks' looks for it asks of the server, one `Mark` behind another, each from where the
   one before was found (`client.look`): 45 us each, and three to seven for a command and what it printed. Nothing
   waits for it but what is typed behind, and that as behind a motion, 50 ms at most.
-- bash and zsh print a status on an empty line too, the last again, and on one left by Ctrl+C, 130. So an end
-  (`D`) tells of a command that failed only where no prompt (`A`) stands between it and the last output (`C`)
-  ahead of it.
-- The one that looks for what failed asks for one end after another, which are 40,000 in a full history. So it
-  rests as a tenth of a second is over (`lookMost`), nothing waits for it, and a key typed ends it.
+- What failed is asked for as such (`core.MarkFailed`): the server passes over the ends of commands that did not,
+  and over the status that bash and zsh print again on an empty line, or 130 on one left by Ctrl+C, 40,000 of
+  them in 0.3 ms. A command is then that of the last output (`C`) ahead of its end (`client.commandOf`), but where
+  the two tell of other times: a clear that failed takes its own output's mark, and the one before that is
+  another's.
 - Where the lines are numbered anew under a look, or a mark is on a line of an update still to come, it begins
   again behind that update, from the view as a new width has it.
 - A text is handed to the clipboard by a selection that no frame shows (`unshown`), so it is taken as any is: its
   lines as they come, 4,096 an answer, and none kept. The one there was is back behind it, or as another command
   comes first, some 50 ms on: nothing is copied then, and the strip says so.
 - With `prompt_failed` set the commands that failed on the lines a pane shows are asked for behind the frame that
-  shows them (`client.asksFailed`): each end there in turn and the first behind, whose prompt may be among them, and
-  three marks more for each that failed. What is known stays so for lines above, whatever comes: a page beside asks
+  shows them (`client.asksFailed`): each failed end there in turn and the first behind, whose prompt may be among
+  them, and two marks more for each. What is known stays so for lines above, whatever comes: a page beside asks
   for its own lines alone, and the screen's are asked for again as a command ends there. A prompt written on, lines
   numbered anew and the other screen are known no more.
 
@@ -496,6 +515,11 @@ A state counts it and a `Fetch` brings it.
 - It goes behind a frame, and the next is asked for behind that frame, so a program
   that sets them without end is held to what the terminal takes: the client held 26 MB
   at most as one set 400 KB at a time.
+- A program's question for a selection (`Asked`) is answered by the window's: `Desktop.Paste`, whose text comes as
+  any paste does, with no word of who asked, and not at all where the selection is empty. So one for a program is
+  out alone (`client.reads`), behind the user's own pastes, and those pressed meanwhile wait for it; after a second
+  it is given up, and what comes of it yet is dropped, which else would be typed. Where the client refuses it
+  answers nothing at once, and asks the system for nothing.
 - One the terminal took marks the session's tab in the frame after, until the user, or
   another session's program, copies to that selection. A copy made by another program
   of the desktop is not seen.
@@ -527,6 +551,11 @@ A state counts it and a `Fetch` brings it.
   the screen, as none of these is any program's. Only those that differ from what the window
   draws by itself are, so with none set there is nothing to pay for either. The background
   is the window's `Backdrop` as well, where it has no cell, and a program's leaves that be.
+- What a program that asks is told of the colors it did not set the client says by `Colors` (`client.tellColors`),
+  as it starts, ahead of its first `Attach`, and as one is another: with the settings read again, and with the
+  cursor's as the program with the focus asks for another shape, but not for the mode's cursor nor for a window
+  without the focus, which are alterm's. A window tells the settings' eighteen and leaves the palette past them,
+  where it draws xterm's, unsaid. Nested nothing is said but the cursor's, and so none of the window's.
 - A screen its program reversed (DECSCNM), as terminfo's `flash` does for 100 ms where
   bash, vim or less is set to a visual bell, is drawn in the colors xterm draws one in:
   the terminal's own foreground and background change places, as the palette's 0 and 7
@@ -1046,16 +1075,19 @@ every row, dimmed, of another               -         -      4948
   three windows of each at once; then neither wakes. With `blink_rest = 0` it goes on taking that.
 
 A page scrolled back through 4,000 commands of two lines each at 240x66, one in five of them failed, nested on a
-terminal that takes every byte at once, from its key to the page and to the last ground on it, 465 pages each, ms:
+terminal that takes every byte at once, from its key to the page and to the last ground on it, ms, 230 pages each,
+the build that asked for each end of a command (v0.38.0) and the one that asks for those that failed in turn:
 
 ```
-                                   the page       its grounds
-                                  p50    p90       p50    p90
-prompt_failed unset              1.21   2.73         -      -
-prompt_failed set                1.29   3.02      5.93   7.85
+                                      before                        this
+                               the page    its grounds     the page    its grounds
+                              p50   p90     p50   p90     p50   p90     p50   p90
+prompt_failed unset          0.67  1.29       -     -    0.67  1.23       -     -
+prompt_failed set            0.71  1.54    3.17  4.97    0.72  1.50    1.96  3.35
 ```
 
-- A page asks 36 questions, 110 us each in the client's loop. No frame waits for them.
+- No frame waits for the grounds. `failed_prev` to the first of 40,000 commands takes 2.0 ms from its key, for 2.1 s
+  and 21 presses before.
 
 With a shell's marks shown and nothing of it set, against the build before (v0.36.0) and a copy of that:
 `BenchmarkFrame`, ns, the median of thirty layouts of the linker's, three rounds each, and callgrind's
@@ -1074,3 +1106,28 @@ one row, of one of four panes   387     390     386       3,580   3,617   3,642
 - Of the 22 rows none is slower past the copy's spread: the view scrolled back, 5 % here, was 0.5 % faster and
   2.8 % slower as it was asked again.
 - A client at rest wakes for nothing, as before, with every piece and the grounds set too.
+
+On terminal v0.44.0 and with the wire's 9 used, against the build before (v0.38.0) and a copy of that, with nothing
+set: `BenchmarkFrame`, ns, medians over eight layouts of the linker's, four rounds each, and callgrind's
+instructions a frame. A client's start is from its exec to its first whole frame, ms, 200 rounds nested and 40 in
+the window on Xvfb:
+
+```
+                                       ns/op                   instructions
+                             before    copy    this      before    copy    this
+one row                         423     416     424       3,283   3,307   3,285
+every row                     15365   15261   15690      52,611  53,124  53,168
+one row, a selection            615     611     635       6,102   6,071   6,079
+one row, scrolled back         5415    5362    5349      30,553  30,538  30,537
+every row, a link             26367   25934   28185     188,267 188,246 188,233
+one row, of one of four panes   300     296     306       3,677   3,677   3,725
+
+a start nested                 5.78    5.99    5.80
+a start in the window         127.4   127.7   127.8
+```
+
+- What the rows differ by in time is the linker's layout: a link's was 2 % faster in the rounds before.
+- terminal's own `Cursor` has a color since v0.44.0, which had a frame hand it on in memory for 88 instructions
+  more: a view's (`view.Cursor`) has none.
+- A client at rest wakes for nothing, nested and in the window, with every piece, the grounds and `program_paste`
+  set too: what it is told comes with an update, or is asked for as a view moves.

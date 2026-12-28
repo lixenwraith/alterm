@@ -193,7 +193,7 @@ right = [{ text = "a" }, { text = " run {took}", when = "runs" }, { text = " FAI
 }
 
 // A command that ends in a pane shown is asked for at once, where the strip tells of it, and told of
-// ahead of the tree; one that begins is not, nor is anything where no piece tells of one.
+// ahead of the tree; nothing is asked where no piece tells of one.
 func TestACommandsEndIsLookedUp(t *testing.T) {
 	for text, want := range map[string]int{"[strip]\nright = [{ text = \"{status}{ took}\" }]\n": 1, "[strip]\nright = [{ time = \"%S\" }]\n": 0, "[strip]\nleft = [{ began = \"%H\" }]\n": 1} {
 		c, d := windowed(set(t, text), core.ModeCursorVisible)
@@ -228,65 +228,163 @@ func TestACommandsEndIsLookedUp(t *testing.T) {
 	}
 }
 
-// A tab tells that a command ended in it since it was shown, by the settings' mark and style, and that
-// one failed by those over them, under the bell's; until it is shown. One that ended while the tab was
-// shown is none, though the tree tells of it later, nor is one that runs; and with nothing set no tab
-// shows any of it.
+// A command that began shows as running in the frame of the update that says so, counted from then, with
+// nothing asked of the server for it; from when the server says it began once the tree tells, be that
+// ahead of the update or behind it; and what was told from before it changes nothing
+func TestACommandThatBeganRunsAtOnce(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const ms = time.Millisecond
+		c, d := windowed(set(t, "[strip]\nright = [{ text = \"RUN {took}\", when = \"runs\" }, { text = \"DONE {took}\", when = \"passed\" }]\n"), core.ModeCursorVisible)
+		n, seq := numbered{cols: 80, rows: 24, lines: 100, held: 100}, uint32(0)
+		draws := func() {
+			for more := true; more; {
+				select {
+				case <-c.strip.due.C:
+					c.tick()
+				default:
+					more = false
+				}
+			}
+			c.tend()
+			c.draw()
+		}
+		updates := func(mark uint8, commands uint32) {
+			seq++
+			u := n.update(seq, 0)
+			u.State.Mark, u.State.Commands = mark, commands
+			c.handle(arrives(u))
+		}
+		tells := func(of wire.Command) {
+			tree := ofTabs(0, 0, 1)
+			tree.Panes[0].Command = of
+			c.handle(arrives(tree))
+		}
+		looks := 0
+		shown := func(what, want string) {
+			t.Helper()
+			draws()
+			for _, m := range said(c) {
+				if m.Type() == wire.TypeLook {
+					looks++
+				}
+			}
+			if shows, _ := stripOf(d.fake); !strings.HasSuffix(strings.TrimRight(shows, " "), want) {
+				t.Errorf("%s: the strip shows %q, want %q", what, shows, want)
+			}
+		}
+		now := func() int64 { return time.Now().UnixNano() }
+		first := wire.Command{Mark: core.MarkLine, Began: now(), Took: int64(700 * ms)}
+		time.Sleep(time.Minute)
+		tells(first)
+		updates(core.MarkLine, 1)
+		shown("at a prompt", "DONE 700ms")
+		began := now()
+		looks = 0
+		time.Sleep(3 * ms)
+		updates(core.MarkOutput, 2)
+		shown("as one began", "RUN 0s")
+		tells(first)
+		c.handle(arrives(&wire.Facts{Pane: wire.Pane{ID: 1, Command: first}}))
+		shown("told of the one before", "RUN 0s")
+		time.Sleep(time.Second - ms)
+		shown("counted from the update", "RUN 0s")
+		tells(wire.Command{Mark: core.MarkOutput, Status: -1, Began: began})
+		shown("and from when the server says", "RUN 1s")
+		time.Sleep(4 * time.Second)
+		updates(core.MarkOutput, 3) // the end of that and the next one's beginning in one
+		shown("as another began", "RUN 0s")
+		time.Sleep(ms)
+		began = now()
+		time.Sleep(2 * time.Second)
+		tells(wire.Command{Mark: core.MarkOutput, Status: -1, Began: began}) // whose update a slow terminal holds
+		shown("told ahead of its update", "RUN 2s")
+		updates(core.MarkOutput, 4)
+		shown("the update behind", "RUN 2s")
+		if looks > 0 {
+			t.Errorf("as commands begin the facts are asked for %d times", looks)
+		}
+		updates(core.MarkLine, 4)
+		shown("as it ended", "RUN 2s")
+		c.handle(arrives(&wire.Facts{Pane: wire.Pane{ID: 1, Command: wire.Command{Mark: core.MarkLine, Began: began, Took: int64(2 * time.Second)}}}))
+		if shown("and its facts came", "DONE 2.0s"); looks != 1 {
+			t.Errorf("as one ended the facts are asked for %d times", looks)
+		}
+		c.strip.rest()
+	})
+	synctest.Test(t, func(t *testing.T) { // joined while one runs, which the tree told of or did not yet
+		for told, want := range map[bool]string{true: "RUN 1m00s", false: "RUN 0s"} {
+			tree, of := ofTabs(0, 0, 1), wire.Command{Mark: core.MarkOutput, Status: -1, Began: time.Now().UnixNano()}
+			time.Sleep(time.Minute)
+			if tree.Panes[0].Command = of; !told {
+				tree.Panes[0].Command = wire.Command{Mark: core.MarkLine, Status: -1}
+			}
+			term := newFake(60, 4)
+			c := newClient(term, io.Discard, set(t, "[strip]\nright = [{ text = \"RUN {took}\", when = \"runs\" }]\n"))
+			shows(c, tree)
+			u := update(1, 0, 60, 3, make([]core.Cell, 180), 0)
+			u.State.Mark, u.State.Commands = core.MarkOutput, 7
+			c.handle(arrives(u))
+			c.tend()
+			c.draw()
+			if shows, _ := stripOf(term); !strings.HasSuffix(strings.TrimRight(shows, " "), want) {
+				t.Errorf("joined while one runs, told of %v, the strip shows %q, want %q", told, shows, want)
+			}
+			c.strip.rest()
+		}
+	})
+}
+
+// A tab tells that a command ended in it while no client showed it, as its pane's facts say, by the
+// settings' mark and style, and that one failed by those over them, under the bell's: whenever that was,
+// though another runs since, and until the tab is shown; and with nothing set no tab shows any of it
 func TestATabTellsOfACommandThatEndedUnseen(t *testing.T) {
 	const set1 = "[strip]\nstyle = \"on #262626\"\ntab = { text = \" {number}{marks} \" }\nbell = { style = \"#0000ff\" }\nunseen = { style = \"on #111111\" }\nended = { mark = \"*\", style = \"#00ff00\" }\nfailed = { mark = \"x\", style = \"#ff0000\" }\n"
 	for text, wants := range map[string][]string{
-		set1: {" 2- ", " 2#*- 00ff00", " 2#*- 00ff00", " 2#x- ff0000", " 2!#x- 0000ff", " 2#- ", " 2#- "},
-		strings.Replace(set1, `mark = "x", `, "", 1):                                {" 2- ", " 2#*- 00ff00", " 2#*- 00ff00", " 2#*- ff0000", " 2!#*- 0000ff", " 2#- ", " 2#- "},
-		"[strip]\nstyle = \"on #262626\"\ntab = { text = \" {number}{marks} \" }\n": {" 2- ", " 2#- ", " 2#- ", " 2#- ", " 2!#- ", " 2#- ", " 2#- "},
+		set1: {" 2- ", " 2#*- 00ff00", " 2#*- 00ff00", " 2#x- ff0000", " 2!#x- 0000ff", " 2#- "},
+		strings.Replace(set1, `mark = "x", `, "", 1):                                {" 2- ", " 2#*- 00ff00", " 2#*- 00ff00", " 2#*- ff0000", " 2!#*- 0000ff", " 2#- "},
+		"[strip]\nstyle = \"on #262626\"\ntab = { text = \" {number}{marks} \" }\n": {" 2- ", " 2#- ", " 2#- ", " 2#- ", " 2!#- ", " 2#- "},
 	} {
-		synctest.Test(t, func(t *testing.T) {
-			at := func(d time.Duration) int64 { return time.Now().Add(d).UnixNano() }
-			started := wire.Command{Mark: core.MarkLine, Began: at(-time.Hour), Took: int64(time.Minute), Status: 1}
-			o := overHub(t, set(t, text), 60, 5)
-			o.start(nil, wire.Place{To: o.group}, "", nil)
+		o := overHub(t, set(t, text), 60, 5)
+		o.start(nil, wire.Place{To: o.group}, "", nil)
+		o.settles()
+		second := o.focus.id
+		var of wire.Pane
+		o.hub.marks[second] = func(p *wire.Pane) {
+			p.Wrote, p.Rang, p.Ended, p.Failed, p.Command = of.Wrote, of.Rang, of.Ended, of.Failed, of.Command
+		}
+		tells := func(p wire.Pane) string {
+			of = p
+			o.handle(arrives(o.hub.tells(0)))
 			o.settles()
-			second := o.focus.id
-			var of wire.Pane
-			o.hub.marks[second] = func(p *wire.Pane) { p.Wrote, p.Rang, p.Command = of.Wrote, of.Rang, of.Command }
-			tells := func(p wire.Pane) string {
-				of = p
-				o.handle(arrives(o.hub.tells(0)))
-				o.settles()
-				frame, _ := o.term.last()
-				runs, styles := styled(frame[4*60:])
-				for i, run := range runs {
-					if strings.HasPrefix(run, " 2") {
-						says := strings.TrimRight(run, " ") + " "
-						if styles[i].Attrs&terminal.AttrFgDefault == 0 {
-							says += strings.TrimPrefix(styles[i].Fg.Hex(), "#")
-						}
-						return says
+			frame, _ := o.term.last()
+			runs, styles := styled(frame[4*60:])
+			for i, run := range runs {
+				if strings.HasPrefix(run, " 2") {
+					says := strings.TrimRight(run, " ") + " "
+					if styles[i].Attrs&terminal.AttrFgDefault == 0 {
+						says += strings.TrimPrefix(styles[i].Fg.Hex(), "#")
 					}
-				}
-				return ""
-			}
-			tells(wire.Pane{Command: started})
-			time.Sleep(time.Second)
-			o.showTab(o.tree.Groups[0].Tabs[0]) // it is hidden from here on
-			o.settles()
-			time.Sleep(time.Second)
-			ran := wire.Command{Mark: core.MarkLine, Began: at(-500 * time.Millisecond), Took: int64(400 * time.Millisecond)}
-			failed, runs, before := ran, ran, ran
-			failed.Status, runs.Mark, runs.Status, runs.Took, before.Began = 3, core.MarkOutput, -1, 0, at(-1500*time.Millisecond)
-			for i, p := range []wire.Pane{{Command: started}, {Wrote: true, Command: ran}, {Wrote: true, Command: ran}, {Wrote: true, Command: failed}, {Wrote: true, Rang: true, Command: failed}, {Wrote: true, Command: runs}, {Wrote: true, Command: before}} {
-				if got := tells(p); got != wants[i] {
-					t.Errorf("%q, step %d: the tab reads %q, want %q", text, i, got, wants[i])
+					return says
 				}
 			}
-			tells(wire.Pane{Command: failed})
-			o.showTab(o.tree.Groups[0].Tabs[1])
+			return ""
+		}
+		shows := func(tab int) {
+			o.showTab(o.tree.Groups[0].Tabs[tab])
 			o.settles()
-			time.Sleep(time.Second)
-			o.showTab(o.tree.Groups[0].Tabs[0])
-			o.settles()
-			if got := tells(wire.Pane{Command: failed}); got != " 2- " {
-				t.Errorf("%q: shown since, the tab reads %q", text, got)
+		}
+		shows(0)
+		seen := wire.Command{Mark: core.MarkLine, Began: time.Now().UnixNano(), Took: int64(time.Minute), Status: 1} // while a client showed it
+		runs := wire.Command{Mark: core.MarkOutput, Status: -1, Began: time.Now().UnixNano()}
+		for i, p := range []wire.Pane{{Command: seen}, {Wrote: true, Ended: true}, {Wrote: true, Ended: true, Command: runs}, {Wrote: true, Ended: true, Failed: true}, {Wrote: true, Rang: true, Ended: true, Failed: true}, {Wrote: true}} {
+			if got := tells(p); got != wants[i] {
+				t.Errorf("%q, step %d: the tab reads %q, want %q", text, i, got, wants[i])
 			}
-		})
+		}
+		tells(wire.Pane{Ended: true, Failed: true})
+		shows(1)
+		if frame, _ := o.term.last(); strings.ContainsAny(texts(frame, 60)[4], "*x") {
+			t.Errorf("%q: shown, the strip reads %q", text, texts(frame, 60)[4])
+		}
 	}
 }

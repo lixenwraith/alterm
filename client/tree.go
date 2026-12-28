@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -29,8 +30,6 @@ type record struct {
 	asks          int
 	copied        [core.Selections]uint32
 	old           bool
-
-	left int64 // when a frame showed it last, or the client came to know of it, in nanoseconds since 1970
 }
 
 // ask is a change of the tree asked for and not answered yet, by the client's number for it
@@ -116,7 +115,10 @@ func sound(t *wire.Tree) bool {
 // keep takes what the tree is by now, and lets go of what is known of panes that are gone
 func (c *client) keep(t *wire.Tree) error {
 	for i := range t.Panes { // one whose program ended with a selection set is told of here alone
-		c.counted(t.Panes[i].ID, t.Panes[i].Copies)
+		of := &t.Panes[i]
+		if c.counted(of.ID, of.Copies); c.strip.told && c.isPast(of.ID, &of.Command) {
+			of.Command = c.paneOf(of.ID).Command
+		}
 	}
 	if t.Apply(&c.tree); !sound(&c.tree) {
 		return fmt.Errorf("the server sent what no alterm server sends: %w", wire.ErrPayload)
@@ -170,7 +172,7 @@ func (c *client) change(m *wire.Change) {
 
 // start asks for a new session at p, running argv, the server's shell with none, and has then done
 // once the tree has it. Its size is the one it is to have here. It starts where the pane beside it
-// is, and in a tab of its own where alterm was started.
+// is, and in a tab of its own where alterm was started. A program is told the pane its key was pressed over.
 func (c *client) start(argv []string, p wire.Place, leads string, then func(c *client, id uint32)) {
 	c.untyped()
 	c.numbers++
@@ -184,8 +186,12 @@ func (c *client) start(argv []string, p wire.Place, leads string, then func(c *c
 			at = l.panes[l.find(0)].at
 		}
 	}
+	over := uint32(0)
+	if argv != nil && c.focus != nil {
+		over = c.focus.id
+	}
 	c.asks = append(c.asks, ask{n: c.numbers, size: size{at.W, at.H}, leads: leads, then: then})
-	c.put(&wire.Attach{Cols: at.W, Rows: at.H, Dir: dir, Argv: argv, N: c.numbers, Place: p})
+	c.put(&wire.Attach{Cols: at.W, Rows: at.H, Dir: dir, Argv: argv, N: c.numbers, Place: p, Over: over})
 }
 
 // refused says why the server refused what the client asked, or with no pane shown, as the start
@@ -237,7 +243,7 @@ func (c *client) session(id uint32) *session {
 func (c *client) record(id uint32) *record {
 	r := c.records[id]
 	if r == nil {
-		r = &record{old: !c.begun, left: time.Now().UnixNano()}
+		r = &record{old: !c.begun}
 		c.records[id] = r
 	}
 	return r
@@ -452,7 +458,7 @@ func (c *client) hidden(s *session) (kept bool) {
 			s.mode.goes, s.mode.then = nil, nil
 		}
 		s.attached, s.owes, s.asking, s.coloring, s.naming, s.told = false, false, false, false, false, size{}
-		s.of.left, s.fails, s.pane.Failed = time.Now().UnixNano(), nil, nil
+		s.fails, s.pane.Failed, s.there, s.finds = nil, nil, nil, nil
 		c.put(&wire.Detach{Session: s.id})
 	}
 	return s.mode != nil || s.screen.Back > 0 || s.sel != nil
@@ -684,11 +690,13 @@ func (c *client) endGroup(*session) {
 	})
 }
 
-// launch runs one of the settings' programs over the tab shown: with no terminal, as often as its
-// key is pressed, or in a tab of the group's, which has its name and is shown where it is there
-func (c *client) launch(p *config.Program) {
+// launch runs one of the settings' programs over s's pane: with no terminal, as often as its key is
+// pressed, which having no session of its own is told that one's number for both, or in a tab of the
+// group's, which has its name and is shown where it is there
+func (c *client) launch(p *config.Program, s *session) {
 	if !p.Tab {
-		c.spawn(p.Run, ofProgram(p.Name))
+		over := strconv.FormatUint(uint64(s.id), 10)
+		c.spawn(p.Run, ofProgram(p.Name), "ALTERM_SESSION="+over, "ALTERM_OVER="+over)
 		return
 	}
 	for _, id := range c.groupOf(c.group).Tabs {

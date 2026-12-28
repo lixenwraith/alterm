@@ -589,6 +589,34 @@ func TestTheWindowIsDrawnInTheSettingsColors(t *testing.T) {
 	<-ended
 }
 
+// In the window a program that asks for the clipboard and the primary selection is told what another
+// program put there, where the settings let it, and is told nothing where they do not, or where a
+// selection is no one's; and of a color the one that the window draws it in
+func TestAProgramInTheWindowIsToldTheSelections(t *testing.T) {
+	xvfb(t)
+	other, err := window.Open(window.Config{Title: "other", Font: atlas.Hack(), Cols: 20, Rows: 5})
+	if err != nil {
+		t.Skip(err)
+	}
+	defer other.Close()
+	const none, colors = "\x1b]52;c;\a\x1b]52;p;\a", "\x1b]11;rgb:fdfd/f6f6/e3e3\a\x1b]12;rgb:2e2e/e6e6/6b6b\a"
+	is := func(paste bool, want string) {
+		t.Helper()
+		script, told := asks(t, `\033]11;?\007\033]12;?\007\033]52;c;?\007\033]52;p;?\007`)
+		term, ended := windowOf(t, own(t, script, fmt.Sprintf("program_paste = %v\n[cursor]\nblock = { color = \"#2ee66b\" }\n[colors]\nbackground = \"#fdf6e3\"\n", paste)))
+		if got := told(colors + want); got != colors+want {
+			t.Errorf("program_paste %v: a program is told %q, want %q", paste, got, colors+want)
+		}
+		term.PostEvent(terminal.Event{Type: terminal.EventClosed})
+		<-ended
+	}
+	is(true, none)
+	other.Copy(window.Clipboard, "é a\nb")
+	other.Copy(window.Primary, "c")
+	is(true, "\x1b]52;c;w6kgYQpi\a\x1b]52;p;Yw==\a")
+	is(false, none)
+}
+
 // Alterm run from a file of another name opens a window of its own class all the same, by which
 // a desktop finds its entry and a window manager its rules
 func TestTheWindowsClassIsAltermWhateverTheFileIsNamed(t *testing.T) {

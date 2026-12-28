@@ -590,6 +590,7 @@ func TestAClientStartsWhereItIsAsked(t *testing.T) {
 	h := newHub()
 	h.refuses = "no such shell"
 	c := newClient(newFake(80, 25), io.Discard, cfg)
+	said(c) // the colors it draws in
 	c.enlist(h.tells(0), Ask{})
 	for _, m := range said(c) {
 		if err := c.handle(h.takes(m)[0]); err == nil || err.Error() != "no such shell" {

@@ -458,7 +458,7 @@ func TestAProgramHasOneTabOfItsNameInTheGroup(t *testing.T) {
 			q.keep(arrives(p.hub.tells(0)).(*wire.Tree)) // another client
 			q.group = p.group
 			q.heed()
-			q.launch(&cfg.Programs[1])
+			q.launch(&cfg.Programs[1], q.focus)
 			if len(q.asks) > 0 {
 				t.Error("another client starts one that has its tab shown")
 			}

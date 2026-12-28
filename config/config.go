@@ -538,7 +538,8 @@ type Ink struct {
 // Cursor is how the cursor is drawn, beside what its program asks for
 type Cursor struct {
 	Shape                 terminal.CursorShape // where a program names none, steady; CursorDefault, the terminal's own
-	Block, Underline, Bar Drawn                // each shape there is, its color the setting for all where it has none
+	Color                 Ink                  // every shape's that has none of its own
+	Block, Underline, Bar Drawn                // each shape there is, with that color where it has no other
 	Blink                 Blink
 	BlinkTime, BlinkRest  time.Duration // in the window: how long it is shown, and hidden; and after what it rests shown, 0 never
 	Pane, Window          Drawn         // in a pane without the focus, and in a window without it
@@ -554,10 +555,11 @@ type Drawn struct {
 // NoCursor is the shape of a cursor that is not drawn
 const NoCursor terminal.CursorShape = 0xff
 
-// The shapes a cursor has as the settings file names them, none ahead of the rest
+// The shapes a cursor has as the settings file names them, none ahead of the rest and behind them what a
+// window without the focus alone is given
 var (
-	cursorNames  = [...]string{"none", "block", "underline", "bar"}
-	cursorShapes = [...]terminal.CursorShape{NoCursor, terminal.CursorBlock, terminal.CursorUnderline, terminal.CursorBar}
+	cursorNames  = [...]string{"none", "block", "underline", "bar", "hollow"}
+	cursorShapes = [...]terminal.CursorShape{NoCursor, terminal.CursorBlock, terminal.CursorUnderline, terminal.CursorBar, terminal.CursorHollow}
 )
 
 // Blink is whether a cursor blinks: as its program asks, or whatever that does
@@ -1326,24 +1328,24 @@ func (f *file) cursor(pick func(key, value string, names []string) int, within f
 	shape := func(key, name string, from, to int) terminal.CursorShape { // of cursorNames' from one up to another
 		return cursorShapes[from+pick(key, name, cursorNames[from:to])]
 	}
-	orOwn := func(key, name string, from int) terminal.CursorShape {
+	orOwn := func(key, name string, from, to int) terminal.CursorShape {
 		if name == "" {
 			return terminal.CursorDefault
 		}
-		return shape(key, name, from, len(cursorNames))
+		return shape(key, name, from, to)
 	}
 	every := inked("cursor.color", set.Color)
 	draws := func(key string, d drawn) Drawn {
-		c := Drawn{orOwn(key+".as", d.As, 1), inked(key+".color", d.Color)}
+		c := Drawn{orOwn(key+".as", d.As, 1, 4), inked(key+".color", d.Color)}
 		if !c.Color.Set {
 			c.Color = every
 		}
 		return c
 	}
-	c = Cursor{Shape: orOwn("cursor.shape", set.Shape, 1), Block: draws("cursor.block", set.Block), Underline: draws("cursor.underline", set.Underline), Bar: draws("cursor.bar", set.Bar),
+	c = Cursor{Shape: orOwn("cursor.shape", set.Shape, 1, 4), Color: every, Block: draws("cursor.block", set.Block), Underline: draws("cursor.underline", set.Underline), Bar: draws("cursor.bar", set.Bar),
 		Blink: Blink(pick("cursor.blink", set.Blink, blinks[:])), BlinkTime: time.Duration(set.BlinkTime) * time.Millisecond, BlinkRest: time.Duration(set.BlinkRest) * time.Second,
 		Pane:   Drawn{shape("cursor.pane_unfocused.shape", set.PaneUnfocused.Shape, 0, 3), inked("cursor.pane_unfocused.color", set.PaneUnfocused.Color)},
-		Window: Drawn{orOwn("cursor.window_unfocused.shape", set.WindowUnfocused.Shape, 0), inked("cursor.window_unfocused.color", set.WindowUnfocused.Color)},
+		Window: Drawn{orOwn("cursor.window_unfocused.shape", set.WindowUnfocused.Shape, 0, len(cursorNames)), inked("cursor.window_unfocused.color", set.WindowUnfocused.Color)},
 		Find:   Find{colored("cursor.find.pane", set.Find.Pane), colored("cursor.find.lines", set.Find.Lines), time.Duration(set.Find.Time) * time.Millisecond}}
 	within("cursor.blink_time", set.BlinkTime, 100, 5000)
 	within("cursor.blink_rest", set.BlinkRest, 0, 3600)

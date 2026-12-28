@@ -91,7 +91,7 @@ func TestWhatAShellsCommandPrintedIsCopied(t *testing.T) {
 			o.keys <- []byte("\r\r") // each of which has some shells say the status again
 			time.Sleep(100 * time.Millisecond)
 			o.keys <- []byte("\x1bc")
-			o.shows(t, "exit 3")
+			o.shows(t, "exit 3 after ") // and so the server knows which command it was
 			o.await(t, "the cursor on that command's prompt", func(k *vt.VT) bool {
 				st := k.State()
 				row := make([]core.Cell, 2*80)

@@ -80,6 +80,7 @@ type fake struct {
 	cursor  terminal.Cursor
 	placed  terminal.Cursor // the cursor as the last frame was flushed
 	shapes  []terminal.CursorShape
+	colors  int // how often the cursor was given a color, or the terminal's own again
 	titles  []string
 	copied  chan string           // each copy taken, its selection and its text, until it is full
 	refuses [core.Selections]bool // a copy to each is not taken
@@ -230,6 +231,16 @@ func (f *fake) SetCursorShape(s terminal.CursorShape) {
 	defer f.mu.Unlock()
 	f.call("shape")
 	f.cursor.Shape, f.shapes = s, append(f.shapes, s)
+}
+
+func (f *fake) SetCursorColor(rgb color.RGB, on bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.call("color")
+	f.colors++
+	if f.cursor.Color, f.cursor.Colored = rgb, on; !on {
+		f.cursor.Color = color.RGB{}
+	}
 }
 
 func (f *fake) SetTitle(title string) {
@@ -423,13 +434,169 @@ func (s *script) start(id uint32, cols, rows int, cells []core.Cell) {
 	s.expect(&wire.Ack{Session: id, Seq: 0})
 }
 
-// greets answers a client's Hello, and tells it of the tabs there are, the last shown
+// board is a window whose system hands over a selection when the test says so
+type board struct {
+	*desk
+	asks []terminal.Selection
+}
+
+func (b *board) Paste(sel terminal.Selection) { b.asks = append(b.asks, sel) }
+
+// A program's question for a selection is answered by that, once and with none of it typed, whatever the
+// user pastes meanwhile: the selection as it is, and nothing where it is empty or its owner silent for a
+// second, or past 1 MiB. Nothing at once, and no selection asked for, is told where the settings are off,
+// nested, and of a pane or in a window without the focus.
+func TestAProgramIsToldTheSelectionItAsksFor(t *testing.T) {
+	const clip, primary = terminal.SelectionClipboard, terminal.SelectionPrimary
+	most := strings.Repeat("a", 1<<20)
+	for _, c := range []struct {
+		what, steps string // "?n" pane 1 asks for the clipboard as its question n, "!n" for the primary; "=text" one comes; "p" the user pastes; a number of ms passes; "-" the focus goes, and "+" comes
+		pane, off   bool   // pane 2 has the focus; the setting is off
+		nested      bool
+		want        string // what goes to the server, "n:text" an answer and "text" a paste, and "<" a selection asked for
+		sels        []terminal.Selection
+	}{
+		{what: "asked for", steps: "?1 =a\tb\ré ?2 =b", want: "< 1:a\tb\ré < 2:b", sels: []terminal.Selection{clip, clip}},
+		{what: "the primary", steps: "!1 =a", want: "< 1:a", sels: []terminal.Selection{primary}},
+		{what: "asked for twice at once", steps: "?1 !2 =a =b", want: "< 1:a < 2:b", sels: []terminal.Selection{clip, primary}},
+		{what: "empty", steps: "?1 999 1 ?2 =a", want: "< 1: < 2:a", sels: []terminal.Selection{clip, clip}},
+		{what: "come late", steps: "?1 1000 =late p =a", want: "< 1: < a", sels: []terminal.Selection{clip, clip}},
+		{what: "come late, behind the user's", steps: "?1 1000 p =a =late", want: "< 1: < a", sels: []terminal.Selection{clip, clip}},
+		{what: "of the most a program is told", steps: "?1 =" + most + " ?2 =a" + most, want: "< 1:" + most + " < 2:", sels: []terminal.Selection{clip, clip}},
+		{what: "as the user pastes", steps: "p ?1 100 =a =b", want: "< a < 1:b", sels: []terminal.Selection{clip, clip}},
+		{what: "as the user pastes nothing", steps: "p 400 ?1 599 1 =b", want: "< < 1:b", sels: []terminal.Selection{clip, clip}},
+		{what: "and the user pastes meanwhile", steps: "?1 p p =a =b =c", want: "< 1:a < < b c", sels: []terminal.Selection{clip, clip, clip}},
+		{what: "of a pane without the focus", steps: "?1 p =a", pane: true, want: "1: < a", sels: []terminal.Selection{clip}},
+		{what: "in a window without the focus", steps: "- ?1 + ?2 =a", want: "1: < 2:a", sels: []terminal.Selection{clip}},
+		{what: "the focus gone meanwhile", steps: "?1 ?2 - =a =b", want: "< 1: < 2:", sels: []terminal.Selection{clip, clip}},
+		{what: "with the setting off", steps: "?1 p =a", off: true, want: "1: < a", sels: []terminal.Selection{clip}},
+		{what: "nested", steps: "?1 =a", nested: true, want: "1: a"},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			cfg := config.Default()
+			cfg.ProgramPaste = !c.off
+			b := &board{desk: newDesk(40, 13)}
+			var on terminal.Terminal = b
+			if c.nested {
+				on = b.fake
+			}
+			cl := newClient(on, io.Discard, cfg)
+			focus := uint32(1)
+			if c.pane {
+				focus = 2
+			}
+			shows(cl, ofFour(0, focus, false))
+			said(cl)
+			var got []string
+			asked := 0
+			tells := func() {
+				for _, m := range said(cl) {
+					switch m := m.(type) {
+					case *wire.Answer:
+						got = append(got, fmt.Sprintf("%d:%s", m.N, m.Data))
+					case *wire.Input:
+						if m.Event.Type == terminal.EventPaste {
+							got = append(got, m.Event.Text)
+						}
+					}
+				}
+				for ; asked < len(b.asks); asked++ {
+					got = append(got, "<")
+				}
+			}
+			for _, step := range strings.Split(c.steps, " ") {
+				switch step[0] {
+				case '?', '!':
+					n, _ := strconv.Atoi(step[1:])
+					cl.handle(arrives(&wire.Asked{Session: 1, N: uint32(n), Sel: map[byte]uint8{'?': core.SelClipboard, '!': core.SelPrimary}[step[0]]}))
+				case '=':
+					cl.event(terminal.Event{Type: terminal.EventPaste, Text: step[1:]})
+				case 'p':
+					cl.pasted(clip)
+				case '-', '+':
+					cl.event(terminal.Event{Type: terminal.EventFocus, Focused: step == "+"})
+				default:
+					ms, _ := strconv.Atoi(step)
+					for end := time.After(time.Duration(ms) * time.Millisecond); end != nil; {
+						select {
+						case <-end:
+							end = nil
+						case <-cl.reads.due.C:
+							cl.givesUp()
+						}
+						synctest.Wait()
+					}
+					select {
+					case <-cl.reads.due.C:
+						cl.givesUp()
+					default:
+					}
+				}
+				tells()
+			}
+			if says := strings.Join(got, " "); says != c.want || !slices.Equal(b.asks, c.sels) {
+				if len(says) > 100 {
+					says = says[:100]
+				}
+				t.Errorf("%s: the client says %q, and asks for %v; want %.100q, %v", c.what, says, b.asks, c.want, c.sels)
+			}
+			select {
+			case <-cl.reads.due.C:
+				t.Errorf("%s: a client at rest is woken", c.what)
+			case <-time.After(time.Hour):
+			}
+		})
+	}
+}
+
+// What the server tells of no one session is said on the strip, behind what it says already, until a key:
+// what a start brought back as the client came, and what comes to be while it runs; but nothing of one
+// session, whose pane says that, nor what is from before the client's time
+func TestWhatAStartBroughtBackIsSaidOnce(t *testing.T) {
+	const back, lost = "2 sessions are back of 2", "the sessions are not kept"
+	term, at := newFake(100, 3), func(d time.Duration) int64 { return time.Now().Add(d).UnixNano() }
+	key := terminal.Event{Type: terminal.EventKey, Key: terminal.KeyRune, Rune: 'x'}
+	played := listen(t, func(s *script) {
+		s.greets()
+		s.send(&wire.Report{At: at(-newsFor - time.Minute), Text: "an older start's"}, &wire.Report{At: at(-newsFor / 2), Text: back}, &wire.Report{Session: 1, At: at(0), Text: "ssh ran in it"})
+		s.opens(100, 2, update(1, 0, 100, 2, make([]core.Cell, 200), 0))
+		s.gains(1)
+		s.expect(&wire.Ack{Session: 1})
+		term.await(t, back)
+		s.send(&wire.Report{At: at(0), Text: lost})
+		term.await(t, back+"; "+lost)
+		term.PostEvent(key)
+		s.expect(&wire.Input{Session: 1, Event: key})
+		s.send(update(1, 1, 100, 2, make([]core.Cell, 200), 0))
+		s.expect(&wire.Ack{Session: 1, Seq: 1})
+		if frame, _ := term.last(); strings.TrimSpace(texts(frame, 100)[2]) != "1" {
+			t.Errorf("behind a key the strip shows %q", texts(frame, 100)[2])
+		}
+		term.PostEvent(terminal.Event{Type: terminal.EventClosed})
+		s.hangsUp()
+	})
+	if err := <-running(t, term, played); err != nil {
+		t.Error(err)
+	}
+	for _, frame := range term.frames {
+		if text := strings.Join(texts(frame, 100), "\n"); strings.Contains(text, "older") || strings.Contains(text, "ssh") {
+			t.Fatalf("a frame shows\n%s", text)
+		}
+	}
+}
+
+// greets answers a client's Hello, tells it of the tabs there are, the last shown, and is told the colors
+// that it draws in
 func (s *script) greets() {
 	s.t.Helper()
 	s.expect(&wire.Hello{})
 	s.send(&wire.Hello{})
-	s.expect(&wire.Watch{})
+	s.expect(&wire.Watch{Reports: true})
 	s.send(ofTabs(0, len(s.tabs)-1, s.tabs...))
+	s.conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if m, err := s.r.next(); err != nil || m.Type() != wire.TypeColors {
+		s.t.Errorf("the client sent %#v, %v; want its colors", m, err)
+	}
 }
 
 // opens answers the client's ask for a tab of cols by rows cells with the session u is the first
@@ -939,6 +1106,7 @@ func FuzzAnyBytesFromAServer(f *testing.F) {
 		&wire.Found{Session: 1, N: 1, Found: true, Lines: 30, First: wire.Spot{Row: -9, X: 3}, Last: wire.Spot{Row: -7, X: 40}},
 		&wire.Found{Session: 1, N: 2, Lines: 31}, &wire.Found{Session: 1, N: 3, Found: true, Lines: 30, First: wire.Spot{Row: -9, X: 3}, Status: 1},
 		&wire.Found{Session: 1, N: 4, Found: true, Lines: 30, First: wire.Spot{Row: 4}, Status: -1}, &wire.Found{Session: 1, N: 5, Found: true, Lines: 1<<32 + 60, First: wire.Spot{Row: 2, X: 90}},
+		&wire.Report{Text: "1 session is back"}, &wire.Report{Session: 1, At: 1 << 62, Text: "sh ran in it"}, &wire.Asked{Session: 1, N: 1}, &wire.Asked{Session: 1, N: 2, Sel: core.SelPrimary}, &wire.Asked{Session: 9, Sel: 9},
 		&wire.Exited{Session: 1}, &wire.Error{Text: "no"}, &wire.Error{Text: "no", N: 1}, ofTabs(4, 0),
 	} {
 		frame := wire.Append(nil, m)
@@ -981,8 +1149,8 @@ func FuzzAnyBytesFromAServer(f *testing.F) {
 		f.Add(stream, uint8(from*32))
 		f.Add(stream, uint8(from*32+1))
 	}
-	cfg, drawn := set(f, paneKeys), set(f, paneKeys+"[panes]\ndim = true\nground = \"#14202c\"\nlabel = [\"program\", \"dir\"]\nprompt_failed = { ground = \"#4a1212\" }\n[strip]\nright = [{ text = \"{status}{ took}\" }, { began = \"%S\", when = \"runs\" }]\nended = { mark = \"*\" }\n"+
-		"[cursor]\ncolor = \"#ffb000\"\nblink = \"always\"\npane_unfocused = { shape = \"block\", color = \"#555555\" }\nwindow_unfocused = { shape = \"bar\" }\n")
+	cfg, drawn := set(f, paneKeys), set(f, "program_paste = true\n"+paneKeys+"[panes]\ndim = true\nground = \"#14202c\"\nlabel = [\"program\", \"dir\"]\nprompt_failed = { ground = \"#4a1212\" }\n[strip]\nright = [{ text = \"{status}{ took}\" }, { began = \"%S\", when = \"runs\" }]\nended = { mark = \"*\" }\n"+
+		"[cursor]\ncolor = \"#ffb000\"\nblink = \"always\"\npane_unfocused = { shape = \"block\", color = \"#555555\" }\nwindow_unfocused = { shape = \"hollow\", color = \"#555555\" }\n")
 	cfg.Links.Schemes, drawn.Links.Schemes = nil, nil // no opener runs
 	f.Fuzz(func(t *testing.T, data []byte, at uint8) {
 		from := int(at) * len(acts) / 256
@@ -1020,6 +1188,9 @@ func FuzzAnyBytesFromAServer(f *testing.F) {
 			if i%5 == 4 {
 				c.command(c.focus, config.CommandCursorFind)
 			}
+			if i%7 == 6 { // the time for a selection is over
+				c.givesUp()
+			}
 			draw()
 			for _, s := range c.sessions { // the frame waits for no rows and no colors, nor a motion
 				s.since, s.joined, s.colored = time.Time{}, time.Time{}, time.Time{}
@@ -1053,12 +1224,10 @@ func FuzzAnyBytesFromAServer(f *testing.F) {
 	})
 }
 
-// A frame's making at 240x66, as a client makes one for each update of the session shown: the
-// update parsed and applied and the frame composed, one row changed or every row, one row with
-// every row composed, with a selection over it being made or the view scrolled back half a
-// page, half of what it shows history kept; and either with a link marked, with colors set, by
-// the program or in the settings, underlines colored by index, and the screen reversed; and of a pane
-// beside three others, the one with the focus or another, dimmed or not
+// A frame's making at 240x66, as a client makes one for each update of the session shown: the update parsed
+// and applied and the frame composed, one row changed or every row, under a selection, scrolled back half a
+// page, with a link marked, with colors set by the program or the settings, underlines colored by index and
+// the screen reversed; and of a pane beside three others, the one with the focus or another, dimmed or not
 func BenchmarkFrame(b *testing.B) {
 	const w, h, lines = 240, 66, 1000
 	linked := func(cl *client, s *session) { // the pointer over a link on the first row
@@ -2207,6 +2376,8 @@ func (d *driven) settle(r *rand.Rand) {
 			case *wire.Mark:
 				d.marks = append(d.marks, m)
 				d.mark(m)
+			case *wire.Look:
+				d.send(&wire.Facts{Pane: wire.Pane{ID: 1, Command: d.last()}})
 			case *wire.Input:
 				if m.Event.Type == terminal.EventKey {
 					d.typed = append(d.typed, m.Event)

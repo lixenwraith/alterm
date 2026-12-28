@@ -29,45 +29,6 @@ typed.
 
 Each closes with a command, or the last two with messages of their own.
 
-## A client tells no session that its key was pressed over
-
-- Priority: P2
-- Affected files: `client/`
-
-The server puts the session that an `Attach` names in `Over` in the environment of the program started
-(`ALTERM_OVER`), and no client names one: a tab of the settings' `[programs]` so has its own number alone, and
-one run in the background neither. Closes with the client naming the pane its key was pressed over, and giving
-the program that it runs in the background both.
-
-## No client shows a command's time in history
-
-- Priority: P2
-- Affected files: `client/`
-
-A `Found` tells of a mark when its command began and how long it took (`Began`, `Took`), and the client reads
-neither: `failed_prev` says `exit 2` alone, and the strip's pieces tell of the last command whatever is shown.
-Closes with both said beside the status, and the pieces, scrolled back or in the mode, telling of the command there.
-
-## What failed is looked for one end after another
-
-- Priority: P2
-- Affected files: `client/marks.go`
-
-`failed_prev` asks for each end of a command in turn, 45 us each, and rests after a tenth of a second, some 2,000
-of the 40,000 a full history may hold. The grounds of `prompt_failed` ask 36 questions for a page of 21 commands
-and come 4 ms behind it. A `Mark` of kind `core.MarkFailed` finds the end of a command that failed alone, 40,000 back
-in 0.3 ms. Closes with that in the place of `client.failedAbove`, `judges` and `commandOf`, `lookMost` gone, and
-`client.walkOn` over those ends alone.
-
-## A tab tells of a command that ended by its own client's clock
-
-- Priority: P2
-- Affected files: `client/tree.go`, `client/strip.go`
-
-A client marks a tab by when it showed that last itself, so one that starts later marks nothing that ended before,
-and a tab another client showed since is marked all the same. A pane's facts say that a command ended with no client
-attached, and that one failed (`Ended`, `Failed`). Closes with those in the place of `record.left`.
-
 ## A command line is taken as the screen has it
 
 - Priority: P3
@@ -85,26 +46,6 @@ for bash and zsh do, which the core reads past. Closes with that kept and told, 
 A window takes the color of its pixels past the last whole cell as it opens (`Backdrop`), so a
 `background` read again is theirs at alterm's next start alone. Closes with a call of terminal's
 window that sets it, its owner's to add, and the client making that as it takes its settings.
-
-## The cursor's color is that of the text beneath it
-
-- Priority: P2, after terminal's `Cursor` has a color
-- Affected files: `client/cursor.go`, `view/`, `config/`
-
-terminal draws a cursor in its cell's own color, so the letter beside a bar or over an underline takes
-theirs, and nested, where a terminal has a color of its own (OSC 12), `[cursor]`'s is nothing to it. A window
-without the focus has no hollow block, as most terminals have. Closes with a color on terminal's `Cursor`,
-and a shape for that, which `client.draw` hands on in both front ends, and `view.View.Ink` gone.
-
-## The strip says nothing of what a start brought back
-
-- Priority: P2
-- Affected files: `client/`
-
-The server sends each thing it has to tell of the sessions kept once to a client that asks by its `Watch`
-(`Reports`), with the session it is of and its time (`Report`), and no client asks: `alterm ls` alone tells it,
-and a pane its own part on its first line. Closes with the client asking, and the strip showing what is of no one
-session until a key, but where it is older than the client cares for.
 
 ## What a pane had is not all kept
 
@@ -219,26 +160,23 @@ memory. Closes with:
 - a family's name taken in a path's place, found by font's `Names`;
 - the system's fonts found where the setting names none.
 
-## A program reads no selection
+## Nested, a program is told xterm's colors and not the terminal's
 
-- Priority: P3
-- Affected files: `client/`
+- Priority: P3, after terminal has the call
+- Affected files: `client/cursor.go`
 
-With `program_paste` on the server hands a program's question for a selection (OSC 52) to the client that typed
-last, where that says in its `Watch` that it answers any (`Answers`), and none says so: each is answered at once
-by nothing. Closes with the client saying so, reading the selection an `Asked` names and sending what it holds
-by an `Answer`, or none where it will not.
+The client says none of the colors of the terminal it is nested in, as it cannot ask for them, so a program that goes
+by the background takes a light terminal for a dark one. Closes with a call of terminal's that asks (OSC 4, 10 and 11)
+and hands on what is answered, and `client.tellColors` saying it.
 
-## Colors are answered as the settings', whatever a client draws in
+## A window's paste says not whom it is for
 
-- Priority: P2
-- Affected files: `client/`
+- Priority: P3, after terminal's window has the call
+- Affected files: `client/selection.go`
 
-A program that asks for a color it did not set is told those of the client that typed last, as that says them by
-`Colors`, and no client does: it is told the `[colors]` of the settings as the server read them. That is right in
-a window until its settings are read again, and wrong nested in a terminal of others. Closes with the client
-sending those it draws in, with its cursor's (258), as it starts and as they change, and nested what it knows of
-the terminal's, 0 for the rest.
+A selection that a program asked for comes as any paste does, and one that is empty not at all: the program then waits
+a second to be told so, and the user's own paste behind it as long. Closes with a call of terminal's window that hands
+a selection's text to who asked, an empty one's too, and `client.reads` gone.
 
 ## A program is not told that its terminal's colors changed
 

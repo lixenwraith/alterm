@@ -118,7 +118,7 @@ func anySettings(r *rand.Rand) string {
 	set("blink", `"always"`, `"never"`)
 	set("blink_time", "100", "2000")
 	set("pane_unfocused", `{ shape = "block" }`, fmt.Sprintf(`{ shape = "underline", color = %q }`, color()))
-	set("window_unfocused", `{ shape = "none" }`)
+	set("window_unfocused", `{ shape = "none" }`, `{ shape = "hollow", color = "#555555" }`)
 	b.WriteString("[strip]\n")
 	set("row", `"always"`, `"tabs"`)
 	set("at", `"foot"`, `"top"`)
@@ -202,7 +202,7 @@ func (p *played) shows(id uint32, at size) *wire.Update {
 // serve answers all the client asks, and has it take what its terminal and its strip's commands
 // tell, until there is nothing more
 func (p *played) serve() {
-	p.caret.at = terminal.Cursor{} // a blink begins, as two clients compared are served one behind the other
+	p.caret.at.Visible = false // a blink begins, as two clients compared are served one behind the other
 	for more := true; more && !p.done; {
 		synctest.Wait() // what was run has printed
 		more = false
@@ -236,7 +236,7 @@ func (p *played) serve() {
 				p.handle(&wire.Found{Session: m.Session, N: m.N, Lines: m.Lines})
 			case *wire.Kill:
 				p.told = append(p.told, fmt.Sprintf("session %d ended", m.Session))
-			case *wire.Ack, *wire.Resize:
+			case *wire.Ack, *wire.Resize, *wire.Colors: // which one read again tells where they are others
 			default:
 				p.told = append(p.told, fmt.Sprintf("%T %+v", m, m))
 			}
@@ -254,6 +254,8 @@ func (p *played) like(q *played) string {
 	switch {
 	case !slices.Equal(p.told, q.told):
 		return fmt.Sprintf("the server was asked\n%q, not\n%q", p.told, q.told)
+	case !slices.Equal(p.owned, q.owned):
+		return fmt.Sprintf("the server was told the colors %x, not %x", p.owned, q.owned)
 	case !slices.Equal(a, b):
 		return fmt.Sprintf("the frame shows\n%s\nin other cells than\n%s", strings.Join(texts(a, f.w), "\n"), strings.Join(texts(b, g.w), "\n"))
 	case f.placed != g.placed || f.mouse != g.mouse:

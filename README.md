@@ -86,7 +86,8 @@ A client draws in one of two places and is the same program in both:
   300 over `ssh -t`, on FreeBSD after 35 of 160 with no shell between, as over `ssh -t`, and
   after 14 of 80 where alterm is a container's first process.
   [doc/client.md](doc/client.md#how-a-client-ends) has how to put the terminal back then.
-- Nested, a paste is the terminal's own, and the paste commands say so. A copy is
+- Nested, a paste is the terminal's own, and the paste commands say so; nor is a program told what
+  the terminal's clipboard holds, whatever `program_paste` says. A copy is
   sent to the terminal (OSC 52), which may be set to refuse it and never says:
   tmux takes one with `set-clipboard on`, xterm with `allowWindowOps`.
 - Nested, the size of the text, full screen and a maximized window are the terminal's own,
@@ -99,8 +100,8 @@ A client draws in one of two places and is the same program in both:
 - Nested, colors are the terminal's own, and the window's (`[colors]`) are nothing to it.
 - A cursor that blinks is the terminal's to blink nested, at its own speed; in the
   window it blinks for 15 s after it last moved, then rests shown, or as [`[cursor]`](#the-cursor)
-  has it. That gives it a color in the window alone, and a look of its own as the window loses the
-  focus: nested the terminal has both.
+  has it. That gives it a color in both (nested by OSC 12, given back by 112), and a look of its own
+  as the window loses the focus: nested the terminal has that.
 - The wedge that [`mark`](#the-panes) puts on the lines of the pane with the focus is drawn by the
   window. Nested it is a tee with a light stem.
 - The window draws every style in Hack, blinking text steady, and signs and letters that
@@ -408,13 +409,17 @@ reports it. Alacritty reports none, so there:
 The server keeps its groups, tabs and panes in a file, and one that starts where none runs brings them
 back as they were: their names, shares and focus, and in each pane a new shell, in the directory that the
 program in front there was in. That shell's first line says from when it is, and the next what the pane
-lost; `alterm ls` says all of it, once:
+lost:
 
 ```
 [alterm: back from 2026-12-28 14:05:10, as the server was ended]
 [ssh ran in it]
 ```
 
+- The strip of the client that started the server, and of any that comes within ten seconds, says until a key how
+  many are back and from when, or why none is, `3 sessions are back of 3, from 2026-12-28 14:05:10, as the server
+  was ended`; and any strip says it as the sessions come to be kept no more. `alterm ls` tells of each pane too,
+  once.
 - It is saved a second after a change, but no sooner than `every` seconds after the save before, and as the
   server is told to end, by a shutdown or a `kill`. A crash, or a machine that lost its power, so loses what
   changed in those seconds, 60 by default, and the line says `a save: the server was not ended`.
@@ -545,9 +550,8 @@ first two; elsewhere each has the keys that the settings give it, and none else:
   takes the view back to the live screen. In the mode they take the cursor to the prompt, and what is
   selected grows to it.
 - `failed_prev` goes to the prompt of the last command that failed, and pressed again to the one before it: in the
-  mode, which it enters as a search does. The strip says `exit 2`. It looks back for a tenth of a second and then
-  says over how many lines, and pressed again looks on from there; a key typed meanwhile ends it. Such a prompt
-  can have [a ground of its own](#the-panes) too.
+  mode, which it enters as a search does. The strip says how that ended, how long it took and when it began,
+  `exit 2 after 3.4s at 14:05:10`. Such a prompt can have [a ground of its own](#the-panes) too.
 - `output_select` selects in the mode what the last command printed, and `command_select` its command line;
   `output_copy` and `command_copy` hand them to the clipboard at once, and nothing moves. Of a command that runs
   yet it is what it has printed by then.
@@ -563,15 +567,24 @@ first two; elsewhere each has the keys that the settings give it, and none else:
 
 ### What a program asks of alterm
 
-- A color it did not set (OSC 4 and 10 to 19), a dark background or a light one by them, is that of
-  `[colors]`, as the server read the settings.
+- A color it did not set (OSC 4 and 10 to 19), a dark background or a light one by them, is that of the client
+  that typed last in its pane. In a window those are `[colors]` and the cursor's, as `[cursor]` has it for the
+  shape the program asked for, and new ones once the settings are read again. Nested the cursor's is told, and for
+  the rest xterm's, light on black: what the terminal's own are alterm does not know.
 - That it may set the clipboard, as long as `program_copy` is on: so Neovim, from 0.12 on and with no other tool
   for it there, copies by OSC 52 with no setting of its own, over SSH too. That goes by the settings as the server
   read them, where the client has a `program_copy` read again at once.
 - What the clipboard or the primary selection holds (OSC 52's question) is asked of the client that typed last in
-  its pane, where `program_paste` is on. Any program may then ask, on whatever machine an `ssh` reached, so it
-  is off with nothing set. No client answers yet: on or off a program is told at once that nothing is there, as
-  Neovim's `"+p`, which says that the register is empty. What alterm pastes itself (`paste`) needs none of this.
+  its pane, where `program_paste` is on: so Neovim's `"+p` pastes, over SSH too. Any program may then ask, on
+  whatever machine an `ssh` reached, so it is off with nothing set. With it on a program is told that nothing is
+  there, as with it off,
+  - in a pane or a window without the focus: what is copied elsewhere meanwhile, as from a password manager, is
+    none of its;
+  - nested, as alterm asks no terminal for what it holds;
+  - of a selection past 1 MiB, as a part of one is worse than none, and of one whose owner gives nothing within a
+    second.
+
+  What alterm pastes itself (`paste`) needs none of this.
 - That it has RGB colors, scrolls lines into history and what its system is called: what Neovim over SSH and fish
   go by.
 
@@ -598,7 +611,7 @@ nested_chords = false # nested, whether [chords] count too; false, in the window
 shell = ""           # the program a new session runs; empty, the user's shell
 history = 100000     # the lines of history a session keeps, up to 1000000
 program_copy = true  # whether a program may set the clipboard and the primary selection
-program_paste = false # whether it may read them, those of the client that typed last in its pane
+program_paste = false # whether it may read them, in the window that has the focus, in the pane that has it
 prefix = "ctrl_b"    # the key that leads a command; empty, the bindings alone
 tap_time = 500       # the milliseconds ctrl_ctrl, Ctrl tapped twice, and its like may take, from 100 to 2000
 
@@ -864,7 +877,7 @@ label = []           # that one's program and dir, or either, on the line above 
 step = 5             # the cells a border moves by, from 1 to 100
 
 [cursor]             # the cursor, as its program asks for it but for these
-color = ""           # in the window, "#rrggbb"; empty, that of the text it is on
+color = ""           # "#rrggbb"; empty, that of the text it is on, and nested the terminal's own
 # over that, a shape's own color, and the shape it is drawn as: block, underline or bar; empty, as it is
 block = { color = "", as = "" }
 underline = { color = "", as = "" }
@@ -874,7 +887,7 @@ blink = "program"    # whether it blinks: as its program asks, always or never
 blink_time = 530     # in the window, the milliseconds it is shown, and then hidden, from 100 to 5000
 blink_rest = 15      # in the window, the seconds it blinks for once it last moved, up to 3600; 0, without end
 pane_unfocused = { shape = "none", color = "" } # in a pane without the focus: none, block or underline
-window_unfocused = { shape = "", color = "" } # in a window without it: none, block, underline or bar; empty, as it is
+window_unfocused = { shape = "", color = "" } # in a window without it: none, block, underline, bar or hollow; empty, as it is
 # what cursor_find lights: the pane, and in it the cursor's row and column; and the milliseconds it does, from 100 to 10000
 find = { pane = "#1c2630", lines = "#6b5300", time = 500 }
 
@@ -955,8 +968,8 @@ the first: the strip names it and says why, of the first such font alone and unt
 palette's first sixteen by its number, and of a list, a selection and, where `[strip]` names
 none, the strip. A color a
 program sets lies over them in its own session, and gives way to them once it is reset
-(OSC 104, 110 and 111). A program that asks for one it did not set is told xterm's, and not
-these. The window is all `background` until its first frame, and past its whole cells after
+(OSC 104, 110 and 111). A program that asks for one it did not set is told
+[these](#what-a-program-asks-of-alterm). The window is all `background` until its first frame, and past its whole cells after
 that, whatever a program sets.
 
 A key is terminal's name for it (`ctrl_b`, `f1`, `page_up`, `escape`), `space`
@@ -1036,8 +1049,8 @@ shot = "alt_s"
 - `place = "background"` runs it with no terminal, as a link's opener is run, and what it prints
   goes nowhere. Each press runs it once more, though the last run goes on, and none ends with
   alterm.
-- One in a tab has its session's number in `ALTERM_SESSION`. The number of the one its key was pressed over
-  the server puts in `ALTERM_OVER`, as soon as a client says it: none does yet.
+- One in a tab has its session's number in `ALTERM_SESSION`, and in `ALTERM_OVER` that of the pane its key was
+  pressed over. One in the background has no session, and that pane's number in both.
 - The strip says why one does not start, or in the background ends with an error, until a key:
   `programs.shot.run: exit status 1`.
 
@@ -1177,17 +1190,22 @@ set vi-cmd-mode-string "\1\e[2 q\2"
 bar = { color = "#2ee66b", as = "block" } # a bar is two pixels wide at the default text_size, and a block all of its cell
 block = { color = "#ffb000" }
 pane_unfocused = { shape = "block", color = "#555555" }
+window_unfocused = { shape = "hollow" }
 ```
 
-- `color` is every shape's that has none of its own. The text in the cell takes it too: under a block that is
-  in its background's color, and beside a bar or over a line in the cursor's.
+- `color` is every shape's that has none of its own. The text beside a bar, or over a line, stays as it is, and
+  a block's is in its background's color, or white or black where that would hide it. With none set the cursor
+  is of the text's color, or in the window white or black where that is too near its background.
+- Nested, `color` counts in a terminal that takes OSC 12, as xterm, kitty, Alacritty, those of VTE and tmux do:
+  another keeps its own. Of a shape that is the terminal's own to choose it is `color` alone.
 - `shape` is that of a program that names none, as most: with it empty a block in the window, and nested
   whatever the terminal has, which `blink` then leaves as it is.
 - `blink = "always"` or `"never"` counts nested too, and its times in the window alone. It blinks there from
   its last move on, for `blink_rest` seconds, and costs nothing once it rests.
 - `pane_unfocused` shows where the cursors of the other panes are, as one does in no other way; their color
   counts nested too.
-- `window_unfocused` is over all of that while the window has not the focus.
+- `window_unfocused` is over all of that while the window has not the focus: `hollow`, a line around the cell, is
+  what most terminals show then.
 - The cursor of the mode that selects by keys, and of a text typed on the strip, is alterm's own: it has the
   colors, blinks as `blink` says and is no other shape.
 - A program that hides the cursor and draws one of its own, as some that fill the screen do, is not reached by
@@ -1258,7 +1276,8 @@ right = [{ time = "%F %T ", utc = true, style = "#afd7d7" }]
 
 #### The last command on the strip
 
-Where the shell has [its lines](#a-shells-lines) these tell of the last command in the pane with the focus:
+Where the shell has [its lines](#a-shells-lines) these tell of the last command in the pane with the focus, or of
+the one that is scrolled back to:
 
 ```toml
 [strip]
@@ -1278,10 +1297,12 @@ failed = { mark = "x", style = "#ff8787" }
   number by itself, and git does with 129.
 - `{took}` reads `340ms`, `3.4s`, `37s`, `1m02s`, `2h05m` and `3d04h`, cut and not rounded. While a command runs it
   counts in whole seconds, and from an hour on in minutes, and alterm wakes for that and no more.
-- One that runs shows a tenth of a second behind its start at the soonest, so most commands never do.
-- `ended` is for a tab in which a command ended since this client showed it, and `failed` over that where one
-  failed: a style over the tab's, under `bell`'s, and a mark behind the `#`, any text, of which there is none until
-  it is set.
+- One that runs shows so in the frame that has its start.
+- Scrolled back they tell of the command that the view's first line is of, and in the mode of the one its cursor is
+  at: how it ended, how long it took and when it began, as far back as history goes. Live they are the last one's.
+- `ended` is for a tab in which a command ended while no client showed it, before this one started among them, and
+  `failed` over that where one failed: a style over the tab's, under `bell`'s, and a mark behind the `#`, any text,
+  of which there is none until it is set. Both go as any client shows the tab.
 
 #### Commands on the strip
 

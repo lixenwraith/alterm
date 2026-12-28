@@ -3,6 +3,7 @@ package client
 import (
 	"cmp"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -13,11 +14,13 @@ import (
 )
 
 // mark is a shell's mark as the server found it: before a cell of its session's lines, with the
-// status that a command's end gave, -1 for none; ok is false where there is no such mark
+// status that a command's end gave, -1 for none, and when the command that it began or ended did and
+// how long that took, as wire.Command has them; ok is false where there is no such mark
 type mark struct {
-	at     view.Spot
-	status int
-	ok     bool
+	at          view.Spot
+	status      int
+	began, took int64
+	ok          bool
 }
 
 // question is a wire.Mark not answered yet, by the client's number: take has its answer, and late is
@@ -58,7 +61,7 @@ func (c *client) answered(f *wire.Found) bool {
 	if c.questions = slices.Delete(c.questions, 0, i+1); c.find(s.id) != s || !s.attached || !s.applied {
 		return true
 	}
-	m := mark{status: f.Status}
+	m := mark{status: f.Status, began: f.Began, took: f.Took}
 	up, anew := view.Since(s.screen.State.Lines, f.Lines)
 	m.at = view.Spot{Line: s.screen.Top() + up + int64(f.First.Row), X: f.First.X}
 	if oldest, end := s.screen.Lines(); anew != 0 || f.Found && m.at.Line >= end {
@@ -70,11 +73,8 @@ func (c *client) answered(f *wire.Found) bool {
 	return true
 }
 
-// lookMost bounds how long the command that looks for what failed looks at once, a var for a test
-var lookMost = 100 * time.Millisecond
-
 // look is a command that asks a session's marks one question after another, until it has what it is for.
-// What is typed behind it waits for that a moment, but behind one that looks far, which it ends.
+// What is typed behind it waits for that a moment.
 type look struct {
 	of    *session
 	does  func(l *look) // begins, and again where the lines were numbered anew
@@ -82,12 +82,6 @@ type look struct {
 	since time.Time
 	stale bool   // it is to begin again, behind an update that is not
 	seq   uint32 // this one
-
-	// One that looks far: whether it does, and rests, its time up; the line it began at; and the end
-	// of a command it goes on from
-	far, rests bool
-	first      int64
-	at         view.Spot
 }
 
 // What the strip says of a look that comes to nothing
@@ -105,12 +99,12 @@ const (
 var noPrompt = map[bool]string{true: "no prompt above", false: "no prompt below"}
 
 // looks begins a look over s, but where its shell never printed a mark
-func (c *client) looks(s *session, far bool, does func(l *look)) {
+func (c *client) looks(s *session, does func(l *look)) {
 	if st := &s.screen.State; !s.applied || st.Mark == 0 && st.Commands == 0 {
 		c.message, c.owed = noMarks, true
 		return
 	}
-	c.look = &look{of: s, does: does, since: time.Now(), far: far, stale: true, seq: s.seq - 1}
+	c.look = &look{of: s, does: does, since: time.Now(), stale: true, seq: s.seq - 1}
 	c.looksAgain()
 }
 
@@ -145,10 +139,6 @@ func (c *client) outrun(s *session, lines uint64, flipped bool) {
 	if _, anew := view.Since(lines, s.screen.State.Lines); l.of != s || anew == 0 && !flipped {
 		return
 	}
-	if l.rests {
-		c.look = nil // where it came to is no line of these
-		return
-	}
 	l.stale, l.seq = true, s.seq-1
 }
 
@@ -161,8 +151,8 @@ func (c *client) looksAgain() {
 	}
 }
 
-// waited reports whether what is typed waits for the look: a moment, but for one that looks far
-func (l *look) waited() bool { return l != nil && !l.far && time.Since(l.since) < rowsWait }
+// waited reports whether what is typed waits for the look: a moment
+func (l *look) waited() bool { return l != nil && time.Since(l.since) < rowsWait }
 
 // comesTo has the mode's cursor be on a mark's cell, and the view begin at its line where it did not
 // show that
@@ -180,7 +170,7 @@ func (c *client) comesTo(s *session, at view.Spot) {
 // with that, from its first line; or in the mode the cursor
 func prompts(back bool) func(*client, *session) {
 	return func(c *client, s *session) {
-		c.looks(s, false, func(l *look) {
+		c.looks(s, func(l *look) {
 			from := view.Spot{Line: c.first(s)}
 			if s.mode != nil {
 				from = c.cursor(s)
@@ -214,111 +204,184 @@ func (s *session) bottom() view.Spot {
 }
 
 // failedPrev is the command that goes, in the mode, to the prompt of the last command that failed above the
-// cursor, or, entering that, above the view's end. It looks for lookMost, and goes on from there as it
-// is asked again.
+// cursor, or, entering that, above the view's end
 func (c *client) failedPrev(s *session) {
-	if l := c.look; l != nil && l.of == s && l.rests {
-		l.rests, l.since = false, time.Now()
-		c.failedAbove(l, l.at)
-		return
-	}
-	c.looks(s, true, func(l *look) {
+	c.looks(s, func(l *look) {
 		from := view.Spot{Line: c.first(s) + int64(c.height(s)) - 1, X: int(s.screen.State.Cols)}
 		if s.mode != nil {
 			from = c.cursor(s)
 		}
-		l.first = from.Line
-		c.seeks(l, core.MarkEnd, from, false, func(end mark) { // of the command that from may lie in
-			if end.ok {
-				c.judges(l, end, from, after(from))
-			} else {
-				c.failedAbove(l, after(from))
-			}
-		})
+		c.goesToFailed(l, from, from, false) // the command that from may lie in ends behind it
 	})
 }
 
-// failedAbove goes on with l from the nearest end of a command ahead of from
-func (c *client) failedAbove(l *look, from view.Spot) {
-	if time.Since(l.since) >= lookMost {
-		l.rests, l.at, l.n = true, from, 0
-		c.message, c.owed = fmt.Sprintf("none failed in %d lines: again looks on", l.first-from.Line), true
-		return
-	}
-	c.seeks(l, core.MarkEnd, from, true, func(end mark) {
-		if end.ok {
-			c.judges(l, end, view.Spot{Line: l.first, X: int(l.of.screen.State.Cols)}, end.at)
-		} else if l.of.mode != nil {
+// goesToFailed goes to the prompt of the first command that failed whose end lies behind from, or back
+// ahead of it, where that prompt lies ahead of most; and else goes on back
+func (c *client) goesToFailed(l *look, most, from view.Spot, back bool) {
+	asks := func(kind uint8, from view.Spot, back bool, take func(m mark)) { c.seeks(l, kind, from, back, take) }
+	asks(core.MarkFailed, from, back, func(end mark) {
+		next := after(most)
+		if back {
+			next = end.at
+		}
+		switch s := l.of; {
+		case end.ok:
+			commandOf(asks, end, func(prompt, output mark) {
+				if !prompt.ok {
+					prompt = output
+				}
+				if !prompt.ok || !behind(most, prompt.at) {
+					c.goesToFailed(l, most, next, true)
+					return
+				}
+				if s.mode == nil {
+					c.enter(s)
+				}
+				c.comesTo(s, prompt.at)
+				c.ends(end.says())
+			})
+		case !back:
+			c.goesToFailed(l, most, next, true)
+		case s.mode != nil:
 			c.ends(noOther)
-		} else {
+		default:
 			c.ends(noFailed)
 		}
 	})
 }
 
-// judges goes to the prompt of the command that end ended, where it failed and that lies ahead of most,
-// and else goes on ahead of next
-func (c *client) judges(l *look, end mark, most, next view.Spot) {
-	if end.status <= 0 {
-		c.failedAbove(l, next)
-		return
+// says is how the command that m ended did: its status, and where that is known its time
+func (m mark) says() string {
+	if last := lastOf(&wire.Command{Mark: core.MarkEnd, Status: m.status, Began: m.began, Took: m.took}, time.Now()); last != "" {
+		return last
 	}
-	asks := func(kind uint8, from view.Spot, back bool, take func(m mark)) { c.seeks(l, kind, from, back, take) }
-	commandOf(asks, end, func(prompt, output mark) {
-		if !prompt.ok {
-			prompt = output
-		}
-		if s := l.of; !prompt.ok || !behind(most, prompt.at) {
-			c.failedAbove(l, next)
-		} else {
-			if s.mode == nil {
-				c.enter(s)
-			}
-			c.comesTo(s, prompt.at)
-			c.ends(fmt.Sprintf("exit %d", end.status))
-		}
-	})
+	return fmt.Sprintf("exit %d", m.status)
 }
 
-// commandOf finds by asks the command that end ended: its prompt, and where its output begins. A shell
-// says a status on an empty line too, and on one left by Ctrl+C, which ends none: a prompt then stands
-// between the end and the last output ahead of it.
-func commandOf(asks func(kind uint8, from view.Spot, back bool, take func(m mark)), end mark, then func(prompt, output mark)) {
+// commandOf finds by asks the command that end ended: its prompt, and where its output begins. Neither is
+// there where a clear took them, and the last output ahead of the end is another's.
+func commandOf(asks asker, end mark, then func(prompt, output mark)) {
 	asks(core.MarkOutput, after(end.at), true, func(output mark) {
-		if !output.ok {
+		if !output.ok || output.began != end.began {
 			then(mark{}, mark{})
 			return
 		}
-		asks(core.MarkPrompt, ahead(output.at), false, func(next mark) {
-			if next.ok && behind(end.at, next.at) {
-				then(mark{}, mark{})
+		asks(core.MarkPrompt, output.at, true, func(prompt mark) { then(prompt, output) })
+	})
+}
+
+// asker asks for a mark of a kind nearest to a cell, ahead of it where back, whose answer take has unless
+// what asks is over by then
+type asker func(kind uint8, from view.Spot, back bool, take func(m mark))
+
+// commandAt finds by asks the command meant: live the last one, and else that of the prompt the cell at is
+// behind, or, where that ran none, the one before it. Then has that prompt and where its output begins.
+func commandAt(asks asker, at view.Spot, live bool, then func(prompt, output mark)) {
+	asks(core.MarkOutput, after(at), true, func(above mark) {
+		if live {
+			then(mark{}, above)
+			return
+		}
+		asks(core.MarkPrompt, after(at), true, func(prompt mark) {
+			if !prompt.ok || above.ok && behind(above.at, prompt.at) { // at is in its output
+				then(prompt, above)
 				return
 			}
-			asks(core.MarkPrompt, output.at, true, func(prompt mark) { then(prompt, output) })
+			asks(core.MarkOutput, prompt.at, false, func(below mark) {
+				asks(core.MarkPrompt, prompt.at, false, func(next mark) {
+					if below.ok && !(next.ok && behind(below.at, next.at)) {
+						above = below
+					}
+					then(prompt, above)
+				})
+			})
 		})
 	})
 }
 
-// commandAt finds where the output begins of the command meant: live the last one's, and else that of
-// the prompt the cell at is behind, or, where that ran none, of the command before it
-func (c *client) commandAt(l *look, at view.Spot, live bool, then func(output mark)) {
-	c.seeks(l, core.MarkOutput, after(at), true, func(above mark) {
-		if live {
-			then(above)
-			return
+// there is the command that the strip's pieces tell of in the last one's place: that of a view's first line
+// scrolled back, or in the mode of its cursor. It is the one of every cell from one prompt up to the next,
+// where there is one yet, with so many commands begun and this mark the shell's last.
+type there struct {
+	from, to view.Spot
+	ends     bool // to is there: else a command more, or that one's end, may have it be another
+	gone     bool // the lines are numbered anew since, or the other screen shown: no cell is one of these
+	commands uint32
+	mark     uint8
+	of       wire.Command // of no mark where there is none
+	last     bool         // it runs, so that it is the last, and told of as that is
+	late     bool         // the walk that asks for it came to lines past update seq, behind which there is another
+	seq      uint32
+}
+
+// holds reports whether h is what there is to tell of the cell at yet
+func (h *there) holds(st *core.State, at view.Spot) bool {
+	return !h.gone && !behind(h.from, at) && (h.ends && behind(h.to, at) || !h.ends && h.mark == st.Mark && h.commands == st.Commands)
+}
+
+// asksThere has the strip's pieces tell of the command that the view of s, the pane with the focus, begins
+// with or that the mode's cursor is at, and asks for it where that is another than is known. Live, and on
+// the other screen, they tell of the last. No frame waits for it, and one walk is out at a time.
+func (c *client) asksThere(s *session) {
+	st := &s.screen.State
+	if s.mode == nil && s.screen.Back <= 0 || st.Modes&core.ModeAltScreen != 0 || st.Mark == 0 && st.Commands == 0 {
+		if s.finds = nil; s.there != nil {
+			s.there = nil
+			c.retold()
 		}
-		c.seeks(l, core.MarkPrompt, after(at), true, func(prompt mark) {
-			if !prompt.ok || above.ok && behind(above.at, prompt.at) { // at is in its output
-				then(above)
+		return
+	}
+	at := view.Spot{Line: c.first(s), X: int(st.Cols)}
+	if s.mode != nil {
+		at = c.cursor(s)
+	}
+	if h := s.finds; h != nil && !(h.late && h.seq != s.seq) || !s.applied || s.sought.reach > 0 || s.there != nil && s.there.holds(st, at) {
+		return
+	}
+	h := &there{from: at, to: at, commands: st.Commands, mark: st.Mark}
+	s.finds = h
+	asks := func(kind uint8, from view.Spot, back bool, take func(m mark)) {
+		c.asksMark(s, kind, from, back, func(m mark) {
+			if s.finds == h {
+				take(m)
+			}
+		}, func() { h.late, h.seq = true, s.seq })
+	}
+	commandAt(asks, at, false, func(prompt, output mark) {
+		asks(core.MarkPrompt, at, false, func(next mark) {
+			if h.ends = next.ok; next.ok {
+				h.to = next.at
+			}
+			told := func() {
+				switch {
+				case prompt.ok:
+					h.from = prompt.at
+				case output.ok: // of a shell that marks no prompt, each cell by itself
+					h.ends, h.to = true, after(at)
+				default:
+					h.from = view.Spot{Line: math.MinInt64}
+				}
+				s.there, s.finds = h, nil
+				if s == c.focus {
+					c.retold()
+					c.asksThere(s) // which may be elsewhere by now
+				}
+			}
+			if !output.ok {
+				told()
 				return
 			}
-			c.seeks(l, core.MarkOutput, prompt.at, false, func(below mark) {
-				c.seeks(l, core.MarkPrompt, prompt.at, false, func(next mark) {
-					if below.ok && !(next.ok && behind(below.at, next.at)) {
-						above = below
-					}
-					then(above)
-				})
+			asks(core.MarkEnd, ahead(output.at), false, func(end mark) {
+				if prompt.ok && behind(prompt.at, output.at) { // which ran none
+					next = prompt
+				}
+				h.of = wire.Command{Mark: core.MarkEnd, Status: -1, Began: output.began, Took: output.took}
+				if end.ok && !(next.ok && behind(end.at, next.at)) {
+					h.of.Status = end.status
+				} else {
+					h.last = !next.ok
+				}
+				told()
 			})
 		})
 	})
@@ -368,14 +431,15 @@ func (c *client) partOf(l *look, output mark, line bool, then func(from, to view
 // to the clipboard and leaves all else as it is.
 func takes(line, copied bool) func(*client, *session) {
 	return func(c *client, s *session) {
-		c.looks(s, false, func(l *look) {
+		c.looks(s, func(l *look) {
 			at, live := s.bottom(), s.mode == nil && s.screen.Back == 0
 			if s.mode != nil {
 				at = c.cursor(s)
 			} else if !live {
 				at = view.Spot{Line: c.first(s), X: int(s.screen.State.Cols)}
 			}
-			c.commandAt(l, at, live, func(output mark) {
+			asks := func(kind uint8, from view.Spot, back bool, take func(m mark)) { c.seeks(l, kind, from, back, take) }
+			commandAt(asks, at, live, func(_, output mark) {
 				if !output.ok {
 					c.ends(noCommand)
 					return
@@ -468,9 +532,8 @@ func (c *client) handed(s *session, sel *selection, took bool) {
 }
 
 // fails is what a client knows of the commands that failed among a session's lines, the cells of each
-// one's prompt and command line: of those that ended on the lines from lo up to hi, and of the first
-// behind each part of them it asked for, whose prompt may be among them. With live there is none behind
-// hi yet, as no command ended since.
+// one's prompt and command line: of those that ended on the lines from lo up to hi, or behind them with
+// their prompt among them. With live there is no end behind hi yet, as no command ended since.
 type fails struct {
 	all    []view.Selection // by where they begin
 	lo, hi int64
@@ -521,8 +584,8 @@ func (c *client) asksFailed(s *session) {
 	c.walkOn(w, view.Spot{Line: lo, X: -1})
 }
 
-// walk goes from one end of a command to the next over the lines from lo up to hi, and to the first
-// behind them, all where those are the last there are, and has found what failed so far
+// walk goes from one end of a command that failed to the next over the lines from lo up to hi, and to the
+// first behind them, all where those are the last there are, and has found what failed so far
 type walk struct {
 	of     *session
 	f      *fails
@@ -548,29 +611,22 @@ func (c *client) asksOn(w *walk, kind uint8, from view.Spot, back bool, take fun
 
 // walkOn goes on with w to the first end behind a cell, and with none there, or one behind hi, to its own
 func (c *client) walkOn(w *walk, from view.Spot) {
-	c.asksOn(w, core.MarkEnd, from, false, func(end mark) {
+	asks := func(kind uint8, from view.Spot, back bool, take func(m mark)) { c.asksOn(w, kind, from, back, take) }
+	asks(core.MarkFailed, from, false, func(end mark) {
 		if !end.ok {
 			c.walked(w)
 			return
 		}
-		next := func() {
+		commandOf(asks, end, func(prompt, output mark) {
+			if prompt.ok && prompt.at.Line < w.hi {
+				last, _ := upTo(w.of, output.at)
+				w.found = append(w.found, view.Selection{Start: prompt.at, End: last})
+			}
 			if end.at.Line >= w.hi {
 				c.walked(w)
 			} else {
 				c.walkOn(w, end.at)
 			}
-		}
-		if end.status <= 0 {
-			next()
-			return
-		}
-		asks := func(kind uint8, from view.Spot, back bool, take func(m mark)) { c.asksOn(w, kind, from, back, take) }
-		commandOf(asks, end, func(prompt, output mark) {
-			if prompt.ok {
-				last, _ := upTo(w.of, output.at)
-				w.found = append(w.found, view.Selection{Start: prompt.at, End: last})
-			}
-			next()
 		})
 	})
 }

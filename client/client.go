@@ -54,6 +54,10 @@ const (
 	maxCells   = wire.MaxFrame / int(unsafe.Sizeof(core.Cell{}))
 )
 
+// newsFor is how long before a client came what the server has to tell may have come to be, for the strip
+// to say it: a client that comes later had another before it that did
+const newsFor = 10 * time.Second
+
 // guardsMost bounds the guards a client asks for past its first, one as each before it
 // ends: what ended that may end every one
 const guardsMost = 3
@@ -64,12 +68,13 @@ const guardsMost = 3
 // or the screen closes: what it showed goes on. The screen is left as it was found. An
 // error beside the screen open makes is said on the strip until a key.
 func Run(open func() (terminal.Terminal, error), cfg config.Config, ask Ask) error {
+	came := time.Now()
 	conn, r, err := connect(true, cfg)
 	if err != nil {
 		return err
 	}
 	defer conn.Close()
-	first, err := request(conn, r, wire.TypeTree, &wire.Watch{})
+	first, err := request(conn, r, wire.TypeTree, &wire.Watch{Reports: true, Answers: cfg.ProgramPaste})
 	if err != nil {
 		return err
 	}
@@ -86,7 +91,7 @@ func Run(open func() (terminal.Terminal, error), cfg config.Config, ask Ask) err
 	}
 	defer term.Fini()
 	c := newClient(term, conn, cfg)
-	if lacks != nil {
+	if c.came = came; lacks != nil {
 		c.message = lacks.Error()
 	}
 	c.warn()
@@ -171,6 +176,9 @@ type session struct {
 	mode *mode      // the mode that selects by keys, nil where it is off
 
 	fails *fails // the commands that failed among its lines, nil where the settings show none
+	began int64  // when its last command did, as an update that said so came, in nanoseconds since 1970
+	there *there // the command that its view stands at, nil live and where none is known yet,
+	finds *there // and the one that is asked for
 
 	// Its links: whether any cell sent held an extra, and each link's URI once asked for, ""
 	// until it is here
@@ -226,13 +234,14 @@ type client struct {
 	numbers       uint32
 	untold        bool // what the tabs tell changed since the last frame
 
-	chorded bool     // the settings' chords count here: in the window, or nested as they ask
-	folded  bool     // the terminal alterm is nested in, asked for its keys in full, sends them as bytes
-	warned  bool     // and the strip said which of the chords do not arrive so
-	leading bool     // the prefix was pressed: a command's key is next
-	prefix  string   // its name, shown while it leads
-	message string   // the server's refusal, shown until a key
-	list    *listing // the tree, listed for one of it to be chosen
+	chorded bool      // the settings' chords count here: in the window, or nested as they ask
+	folded  bool      // the terminal alterm is nested in, asked for its keys in full, sends them as bytes
+	warned  bool      // and the strip said which of the chords do not arrive so
+	leading bool      // the prefix was pressed: a command's key is next
+	prefix  string    // its name, shown while it leads
+	message string    // the server's refusal, shown until a key
+	came    time.Time // when the client was started
+	list    *listing  // the tree, listed for one of it to be chosen
 	mouse   terminal.MouseMode
 	asked   terminal.KeyReport // what the terminal was asked to report of each key
 	reports terminal.KeyReport // what it answered that it does
@@ -297,6 +306,8 @@ type client struct {
 
 	guards int // those asked for past the first
 	caret  caret
+	reads  reads
+	owned  []uint32 // the colors that the server was told the client draws in, nil for not yet
 }
 
 // heldKey is a key as its press, repeats and release name it
@@ -321,8 +332,9 @@ type offered struct {
 
 func newClient(term terminal.Terminal, w io.Writer, cfg config.Config) *client {
 	c := &client{term: term, w: w, retry: time.NewTimer(time.Hour), focused: true, strip: newStrip(), records: make(map[uint32]*record),
-		edge: time.NewTimer(time.Hour), at: nowhere, failed: make(chan error, 1), caret: caret{due: time.NewTimer(time.Hour)}}
+		edge: time.NewTimer(time.Hour), at: nowhere, failed: make(chan error, 1), caret: caret{due: time.NewTimer(time.Hour)}, reads: reads{due: time.NewTimer(time.Hour)}}
 	c.caret.due.Stop()
+	c.reads.due.Stop()
 	c.retry.Stop()
 	c.edge.Stop()
 	c.dir, _ = os.Getwd()
@@ -365,10 +377,11 @@ func (c *client) use(cfg config.Config) {
 	if cfg.Panes.Ground.Set {
 		c.view.Ground = c.view.Own.On(cfg.Panes.Ground.RGB)
 	}
-	c.caret.set = c.styles()
+	c.caret.set = c.styles() || c.caret.color.Set // which the next frame gives back
+	c.tellColors()
 	c.view.Idle, c.view.Found = idle(cfg.Cursor.Pane), [2]color.RGB{cfg.Cursor.Find.Pane, cfg.Cursor.Find.Lines}
 	for _, s := range c.sessions {
-		s.fails, s.pane.Failed = nil, nil
+		s.fails, s.pane.Failed, s.there, s.finds = nil, nil, nil, nil
 	}
 	c.retell(time.Now())
 	c.lay()
@@ -407,11 +420,25 @@ func (c *client) warn() {
 		return
 	}
 	if c.warned = true; c.cfg.Unsent != "" {
-		if c.message != "" {
-			c.message += "; "
-		}
-		c.message, c.owed = c.message+c.cfg.Unsent, c.owed || c.focus != nil
+		c.adds(c.cfg.Unsent)
 	}
+}
+
+// adds has the strip say text behind what it says already
+func (c *client) adds(text string) {
+	if c.message != "" {
+		c.message += "; "
+	}
+	c.message, c.owed = c.message+text, c.owed || c.focus != nil
+}
+
+// news has the strip say what the server tells of no one session, as what a start brought back, but where
+// that is from before this client came: alterm ls tells of the rest, and a pane its own part itself
+func (c *client) news(m wire.Message) error {
+	if r := m.(*wire.Report); r.Session == 0 && time.Unix(0, r.At).After(c.came.Add(-newsFor)) {
+		c.adds(r.Text)
+	}
+	return nil
 }
 
 // refusedAs is what the strip says of settings refused: the first line at fault, and why. Load's
@@ -507,6 +534,8 @@ func (c *client) run(r *reader) error {
 			c.flip()
 		case <-c.strip.due.C:
 			c.tick()
+		case <-c.reads.due.C:
+			c.givesUp()
 		case m := <-c.strip.prints:
 			c.takes(m)
 		case err := <-c.failed:
@@ -578,6 +607,9 @@ func (c *client) draw() {
 	}
 	if c.untold {
 		c.retab()
+	}
+	if c.strip.told && c.focus != nil {
+		c.asksThere(c.focus)
 	}
 	f.Bare, f.Prefix, f.Message, f.List, f.Asks = c.bare(c.tabs), "", c.message, nil, ""
 	if t := c.typing; t != nil {
@@ -864,7 +896,7 @@ var handlers = [...]func(*client, wire.Message) error{
 	wire.TypeTitle: (*client).titled, wire.TypeTree: (*client).treed,
 	wire.TypeExited: (*client).exited, wire.TypeError: (*client).refused,
 	wire.TypeFetched: (*client).fetched, wire.TypeFound: (*client).found,
-	wire.TypeFacts: (*client).facts,
+	wire.TypeFacts: (*client).facts, wire.TypeReport: (*client).news, wire.TypeAsked: (*client).questioned,
 }
 
 func (c *client) handle(m wire.Message) error {
@@ -1008,6 +1040,9 @@ var reactions = [...]func(*client, terminal.Event) error{
 // event takes an event of the terminal's as it comes, and behind the second tap of a modifier that is a
 // key of the settings' that key: by the time of the taps, whenever either is done
 func (c *client) event(ev terminal.Event) error {
+	if ev.Type == terminal.EventPaste && c.desktop != nil && c.pulled(ev.Text) {
+		return nil
+	}
 	twice := c.tapped != 0 && c.taps(ev)
 	if err := c.react(ev); err != nil || !twice {
 		return err
@@ -1192,15 +1227,11 @@ func scrolls(cmd config.Command) bool { return cmd < config.Commands && commands
 // command does what cmd asks of the pane with the focus: in the mode what it does there. A text
 // typed for what is no search's is left for anything but its own keys.
 func (c *client) command(s *session, cmd config.Command) {
-	if l := c.look; l != nil && cmd == config.CommandFailedPrev && l.far && !l.rests && l.of == s {
-		return // it looks already
-	} else if l != nil && (cmd != config.CommandFailedPrev || !l.rests) {
-		c.look = nil
-	}
+	c.look = nil
 	c.unlift(s)
 	if cmd >= config.Commands {
 		if c.untypedName(); s != nil {
-			c.launch(&c.cfg.Programs[cmd-config.Commands])
+			c.launch(&c.cfg.Programs[cmd-config.Commands], s)
 		}
 		return
 	}

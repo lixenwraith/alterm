@@ -142,11 +142,11 @@ func (r *run) isEnded() bool {
 // ofProgram leads what the strip says of one of the settings' programs, by its name there
 func ofProgram(name string) string { return toml.Key{"programs", name, "run"}.String() + ": " }
 
-// spawn runs a program in a session of its own with no terminal, and has the strip say why it
-// failed, behind what leads that
-func (c *client) spawn(argv []string, leads string) {
+// spawn runs a program in a session of its own with no terminal, vars in its environment beside alterm's,
+// and has the strip say why it failed, behind what leads that
+func (c *client) spawn(argv []string, leads string, vars ...string) {
 	cmd := exec.Command(argv[0], argv[1:]...)
-	cmd.SysProcAttr = detached()
+	cmd.Env, cmd.SysProcAttr = append(os.Environ(), vars...), detached()
 	go func() {
 		if err := cmd.Run(); err != nil {
 			select {

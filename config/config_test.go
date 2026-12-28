@@ -64,7 +64,7 @@ func TestAKeyNotSetKeepsItsDefault(t *testing.T) {
 			cfg.FallbackFonts = []string{root + "a.otf", root + "b.ttc#2"}
 			cfg.Colors.Foreground = color.RGB{R: 0xa9, G: 0xb1, B: 0xd6} // the background as it was
 			every, bar := Ink{color.RGB{R: 0xff, G: 0xb0}, true}, Ink{color.RGB{R: 0x2e, G: 0xe6, B: 0x6b}, true}
-			cfg.Cursor.Block.Color, cfg.Cursor.Underline.Color, cfg.Cursor.Bar = every, every, Drawn{terminal.CursorBlock, bar}
+			cfg.Cursor.Color, cfg.Cursor.Block.Color, cfg.Cursor.Underline.Color, cfg.Cursor.Bar = every, every, every, Drawn{terminal.CursorBlock, bar}
 			cfg.Cursor.BlinkRest, cfg.Cursor.Window.As = 0, NoCursor
 			for i := range cfg.Colors.Palette {
 				cfg.Colors.Palette[i] = color.RGB{R: 10, G: 11, B: 12}
@@ -284,7 +284,7 @@ func TestAValueAltermCannotUseIsRefusedByItsKey(t *testing.T) {
 		"[cursor]\npane_unfocused = { shape = \"bar\" }":                     "cursor.pane_unfocused.shape: \"bar\" is not none, block or underline",
 		"[cursor]\nfind = { pane = \"\" }":                                   "cursor.find.pane: \"\" is no color",
 		"[cursor]\nfind = { time = 99 }":                                     "cursor.find.time: 99 is not from 100 to 10000",
-		"[cursor]\nwindow_unfocused = { shape = \"thin\" }":                  "cursor.window_unfocused.shape: \"thin\" is not none, block, underline or bar",
+		"[cursor]\nwindow_unfocused = { shape = \"thin\" }":                  "cursor.window_unfocused.shape: \"thin\" is not none, block, underline, bar or hollow",
 	} {
 		_, err := Load(settings(t, text))
 		switch {
@@ -562,7 +562,7 @@ func FuzzAnySettingsAreTakenOrRefused(f *testing.F) {
 		"[strip]\nright = [{ text = \" {status}{ took}\", when = \"failed\" }, { began = \" %H:%M\", utc = true, when = \"passed\" }, { text = \"{took}\", when = \"runs\" }]\nended = { mark = \"*\" }\nfailed = { mark = \"\\u2717\", style = \"bold\" }\n",
 		"[bindings]\nprompt_prev = \"[\"\nselect = \"space\"\noutput_copy = \"o\"\n[chords]\nprompt_prev = \"alt_[\"\nfailed_prev = \"f9\"\n[select]\nprompt_next = [\"]\", \"}\"]\noutput_select = \"o\"\n",
 		"[cursor]\ncolor = \"#ffb000\"\nbar = { color = \"#2ee66b\", as = \"block\" }\nunderline = {}\nshape = \"bar\"\nblink = \"always\"\nblink_time = 100\nblink_rest = 0\n" +
-			"pane_unfocused = { shape = \"underline\", color = \"#555555\" }\nwindow_unfocused = { shape = \"none\" }\nfind = { lines = \"#d0b060\", time = 900 }\n[chords]\ncursor_find = \"f9\"\n"} {
+			"pane_unfocused = { shape = \"underline\", color = \"#555555\" }\nwindow_unfocused = { shape = \"hollow\" }\nfind = { lines = \"#d0b060\", time = 900 }\n[chords]\ncursor_find = \"f9\"\n"} {
 		f.Add([]byte(text))
 	}
 	f.Fuzz(func(t *testing.T, data []byte) {
@@ -676,7 +676,7 @@ func spellCursor(f *file, c *Cursor) {
 		return ""
 	}
 	set, ink := &f.Cursor, spelledInk
-	set.Shape, set.Blink, set.BlinkTime, set.BlinkRest = shape(c.Shape), blinks[c.Blink], int(c.BlinkTime/time.Millisecond), int(c.BlinkRest/time.Second)
+	set.Shape, set.Color, set.Blink, set.BlinkTime, set.BlinkRest = shape(c.Shape), ink(c.Color), blinks[c.Blink], int(c.BlinkTime/time.Millisecond), int(c.BlinkRest/time.Second)
 	set.Block, set.Underline, set.Bar = drawn{ink(c.Block.Color), shape(c.Block.As)}, drawn{ink(c.Underline.Color), shape(c.Underline.As)}, drawn{ink(c.Bar.Color), shape(c.Bar.As)}
 	set.Find.Pane, set.Find.Lines, set.Find.Time = c.Find.Pane.Hex(), c.Find.Lines.Hex(), int(c.Find.Time/time.Millisecond)
 	set.PaneUnfocused, set.WindowUnfocused = shaped{shape(c.Pane.As), ink(c.Pane.Color)}, shaped{shape(c.Window.As), ink(c.Window.Color)}
