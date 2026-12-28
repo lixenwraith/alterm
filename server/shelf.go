@@ -380,7 +380,7 @@ func (k *shelf) save(over bool) {
 	defer s.mu.Unlock()
 	if err != nil {
 		if !k.failed {
-			s.tellOf("since %s the sessions are not kept, and the file from before is as it was: %v", stamp(time.Now()), err)
+			s.tellOf(0, "since %s the sessions are not kept, and the file from before is as it was: %v", stamp(time.Now()), err)
 		}
 		k.moved()
 	}
@@ -740,7 +740,7 @@ func (s *server) shelve(path string) *shelf {
 	dir, on := config.State(path), s.cfg.Restore.Every > 0
 	if dir == "" {
 		if on {
-			s.say("the sessions are not kept: the user has no home, and no XDG_STATE_HOME")
+			s.say(0, "the sessions are not kept: the user has no home, and no XDG_STATE_HOME")
 		}
 		return nil
 	}
@@ -756,10 +756,10 @@ func (s *server) shelve(path string) *shelf {
 	case errors.Is(err, fs.ErrNotExist) && !on:
 		return nil
 	case errors.Is(err, errServing):
-		s.say("the sessions are not kept: another server that runs keeps its own in %s", dir)
+		s.say(0, "the sessions are not kept: another server that runs keeps its own in %s", dir)
 		return nil
 	case err != nil:
-		s.say("the sessions are not kept: %s %v", dir, err)
+		s.say(0, "the sessions are not kept: %s %v", dir, err)
 		return nil
 	}
 	k := &shelf{s: s, dir: dir, lock: lock, every: s.cfg.Restore.Every, lines: s.cfg.Restore.History}

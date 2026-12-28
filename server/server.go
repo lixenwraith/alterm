@@ -188,7 +188,8 @@ type server struct {
 	ends []os.Signal   // those that tell it to end
 	back chan struct{} // closed once what was kept is brought back, nil in a server that brings back nothing
 	kept *shelf        // where it keeps its sessions for the next one, nil for nowhere; under mu, as is
-	says []string      // what of that is still to be told
+	says []wire.Report // all there was to tell of that, and how much of it alterm ls was told
+	read int
 
 	collect    func()      // debug.FreeOSMemory
 	collecting atomic.Bool // it is to run
@@ -316,6 +317,8 @@ type conn struct {
 	// numbers done, and told; and the group of the session it attached to last. And for its
 	// writer, that it may be owed something.
 	watches, whole, hears bool
+	reports               bool // it is told what the server says too, of which it heard so much
+	heard                 int
 	told                  uint64
 	did, said             uint32
 	group                 uint32
@@ -576,7 +579,7 @@ func (c *conn) handle(kind wire.Type, payload []byte) bool {
 		})
 	case *wire.Watch:
 		c.s.mu.Lock()
-		c.watches, c.whole, c.told = true, true, 0
+		c.watches, c.whole, c.told, c.reports = true, true, 0, m.Reports
 		c.answers.Store(m.Answers)
 		c.owed(c.did)
 		c.s.mu.Unlock()
@@ -823,7 +826,8 @@ func (c *conn) owed(n uint32) {
 }
 
 // tree appends to dst what the client is owed of the tree: what changed since it was told
-// last, whole where it asked for that, and the last of its numbers done. It is not told where
+// last, whole where it asked for that, and the last of its numbers done; and what the server says
+// that it did not hear yet, where it asks for that. It is not told where
 // it is to hear of an Attached first, whose going wakes its writer.
 func (c *conn) tree(dst []byte) (_ []byte, told bool) {
 	s := c.s
@@ -845,6 +849,9 @@ func (c *conn) tree(dst []byte) (_ []byte, told bool) {
 	c.whole, c.told, c.said, m.N = false, s.tree.Rev, c.did, c.did
 	if due {
 		dst = wire.Append(dst, m)
+	}
+	for ; c.reports && c.heard < len(s.says); c.heard++ {
+		dst = wire.Append(dst, &s.says[c.heard])
 	}
 	return dst, true
 }

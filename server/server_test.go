@@ -1349,6 +1349,74 @@ func TestAQuestionForASelectionIsTheClientsToAnswerThatTypedLast(t *testing.T) {
 	}
 }
 
+// What the server has to tell is told each client once that asks for it, whether it was there as
+// that came to be or came later, behind the tree, and once who asks as alterm ls does
+func TestAReportIsToldEachClientOnce(t *testing.T) {
+	var s *server
+	path := serve(t, config.Default(), nil, func(made *server) { s = made })
+	s.say(0, "2 are %s", "back\n")
+	a, none := dial(t, path, true), dial(t, path, true)
+	a.attach(0, 20, 5, "sh", "-c", "read x")
+	told := func(c *client, want ...string) {
+		t.Helper()
+		var got []string
+		c.send(&wire.List{})
+		tree := false
+		c.until("the sessions", func(m wire.Message) bool {
+			switch m := m.(type) {
+			case *wire.Tree:
+				tree = true
+			case *wire.Report:
+				if got = append(got, fmt.Sprintf("%d %s", m.Session, m.Text)); time.Since(time.Unix(0, m.At)) > time.Minute || len(c.tree.Order) == 0 {
+					t.Errorf("a report is told of %v, behind a tree: %v", time.Unix(0, m.At), tree)
+				}
+			}
+			_, ok := m.(*wire.Sessions)
+			return ok && (len(got) >= len(want))
+		})
+		if !slices.Equal(got, want) {
+			t.Errorf("a client is told %q, want %q", got, want)
+		}
+	}
+	watch := func(c *client, m *wire.Watch) {
+		c.send(m)
+		c.until("the tree", func(m wire.Message) bool { _, ok := m.(*wire.Tree); return ok })
+	}
+	watch(none, &wire.Watch{Answers: true})
+	watch(a, &wire.Watch{Reports: true})
+	within(t, "a client is not told", func() bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return slices.ContainsFunc(slices.Collect(maps.Keys(s.conns)), func(c *conn) bool { return c.heard == 1 })
+	})
+	told(a, "0 2 are back")
+	s.say(3, "vi ran in it")
+	within(t, "a client is not told", func() bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return slices.ContainsFunc(slices.Collect(maps.Keys(s.conns)), func(c *conn) bool { return c.heard == 2 })
+	})
+	told(a, "3 vi ran in it")
+	watch(a, &wire.Watch{Reports: true})
+	told(a)
+	told(none)
+	b := dial(t, path, true)
+	watch(b, &wire.Watch{Reports: true})
+	within(t, "a client is not told", func() bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		n := 0
+		for c := range s.conns {
+			n += c.heard
+		}
+		return n == 4
+	})
+	told(b, "0 2 are back", "3 vi ran in it")
+	if got := reportOf(path); got != "2 are back\n  session 3: vi ran in it" || reportOf(path) != "" {
+		t.Errorf("who asks for all is told %q", got)
+	}
+}
+
 // A selection that is set in a pane no client is attached to reaches one that reads the tree,
 // by its count there: fetched with no Attach it sends the client nothing more and leaves the
 // marks, and one set by a program as it ends is there for the grace

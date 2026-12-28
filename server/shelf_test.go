@@ -201,8 +201,8 @@ func bringsBack(t *testing.T, file []byte) bool {
 	s, dir := shelved(t, keeping(0), map[string][]byte{keptNow: file}, start)
 	was, lost := os.ReadFile(filepath.Join(dir, keptWas))
 	if err != nil {
-		if len(ran) > 0 || len(s.tree.Groups) > 0 || !strings.Contains(strings.Join(s.says, "\n"), "what was kept is not brought back: "+err.Error()) || lost != nil || !bytes.Equal(was, file) {
-			t.Errorf("of a file refused with %v %d sessions run, the server tells %q, and the file is there: %v", err, len(ran), s.says, lost)
+		if len(ran) > 0 || len(s.tree.Groups) > 0 || !strings.Contains(fmt.Sprint(s.says), "what was kept is not brought back: "+err.Error()) || lost != nil || !bytes.Equal(was, file) {
+			t.Errorf("of a file refused with %v %d sessions run, the server tells %+v, and the file is there: %v", err, len(ran), s.says, lost)
 		}
 		return false
 	}
@@ -1244,8 +1244,8 @@ func TestAProgramIsRunAgainByAShellThatReadsALine(t *testing.T) {
 			}
 			time.Sleep(10 * time.Millisecond)
 		}
-		if got := f.sent(t, 1); got != "x" || !slices.Equal(s.says, []string{"  session 1: nvim ran in it, and is not run again: something else was typed first"}) {
-			t.Errorf("behind a key typed the shell is sent %q, and the server tells %q", got, s.says)
+		if got := f.sent(t, 1); got != "x" || len(s.says) != 1 || s.says[0].Session != 1 || s.says[0].Text != "nvim ran in it, and is not run again: something else was typed first" {
+			t.Errorf("behind a key typed the shell is sent %q, and the server tells %+v", got, s.says)
 		}
 	}
 }

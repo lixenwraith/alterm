@@ -177,7 +177,7 @@ func (s *server) cut(short bool) {
 // listVersion is the version of list, which another version of the server reads, and
 // listLeast the oldest this one does. Version 1 had no tree, nor what a session and a client
 // have for it, up to 2 none had what a shell says, nor the cores beside it, and up to 3 none when
-// the commands before the last began, nor what a client draws in and answers.
+// the commands before the last began, what a client draws in and answers, nor what was told.
 const listVersion, listLeast = 4, 1
 
 // listFor is the version of list an alterm reads that speaks a version of the messages: up to
@@ -211,6 +211,8 @@ type list struct {
 	Sessions []listed
 	Clients  []joined
 	Tree     tree
+	Says     []wire.Report // all there was to tell of the sessions kept, and how much of it
+	Read     int           // alterm ls was told
 }
 
 // listed is a session of a list: one the server has, or, its terminal closed, one killed or
@@ -249,6 +251,8 @@ type joined struct {
 	Did, Said      uint32
 	Group          uint32
 	Typed          []uint32
+	Reports        bool
+	Heard          int
 	Answers        bool
 	Draws          bool // it told of the colors it draws in
 	Colors         []uint32
@@ -431,12 +435,21 @@ func (l *list) walk(p *pack) {
 			several(p, &j.Typed, func(tab *uint32) { num(p, tab) })
 		}
 		if l.Version > 3 {
-			p.flag(&j.Answers)
+			p.flag(&j.Reports, &j.Answers)
+			num(p, &j.Heard)
 			drawn(p, &j.Draws, &j.Colors)
 		}
 	})
 	if l.Version > 1 {
 		l.Tree.walk(p)
+	}
+	if l.Version > 3 {
+		several(p, &l.Says, func(r *wire.Report) {
+			num(p, &r.Session)
+			num(p, &r.At)
+			p.text(&r.Text)
+		})
+		num(p, &l.Read)
 	}
 }
 
@@ -908,7 +921,7 @@ func (s *server) save(l *list, k *chest) error {
 			Said: ss.said, Group: ss.group, Local: ss.local, Times: ss.times, Draws: ss.colors != nil, Colors: colors, ss: ss})
 		l.Rest = slices.DeleteFunc(l.Rest, func(pid int) bool { return pid == st.Pid && !st.Ended })
 	}
-	l.Tree = s.tree
+	l.Tree, l.Says, l.Read = s.tree, s.says, s.read
 	err := l.each(func(is *listed) (err error) {
 		is.ss.mu.Lock()
 		defer is.ss.mu.Unlock()
@@ -929,7 +942,7 @@ func (s *server) staying(asker *conn) (all []joined) {
 		}
 		j := joined{Socket: descriptor(c.nc), Hello: c.hello, Read: c.buf[c.at:], Kept: c.kept,
 			Watches: c.watches, Whole: c.whole, Told: c.told, Did: c.did, Said: c.said, Group: c.group,
-			Answers: c.answers.Load()}
+			Reports: c.reports, Heard: c.heard, Answers: c.answers.Load()}
 		if m := c.colors.Load(); m != nil {
 			j.Draws, j.Colors = true, m.Colors
 		}
@@ -1129,7 +1142,7 @@ func rebuild(cfg config.Config, l *list, k *chest) (*server, error) {
 	}); err != nil {
 		return nil, err
 	}
-	s.tree = l.Tree
+	s.tree, s.says, s.read = l.Tree, l.Says, min(l.Read, len(l.Says))
 	byID := map[uint32]*session{}
 	for _, is := range l.Sessions {
 		switch byID[is.ID] = is.ss; {
@@ -1150,6 +1163,7 @@ func rebuild(cfg config.Config, l *list, k *chest) (*server, error) {
 		c := s.newConn(nil)
 		j.c, c.hello, c.buf, c.kept = c, j.Hello, j.Read, j.Kept
 		c.watches, c.whole, c.told, c.did, c.said, c.group = j.Watches, j.Whole, j.Told, j.Did, j.Said, j.Group
+		c.reports, c.heard = j.Reports, min(j.Heard, len(s.says))
 		c.answers.Store(j.Answers)
 		c.colors.Store(colorsOf(j.Draws, j.Colors))
 		c.moved.Store(c.watches)

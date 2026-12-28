@@ -37,24 +37,46 @@ const cellsMost = 1 << 22
 // stamp is a time as the user reads it
 func stamp(t time.Time) string { return t.Format("2006-01-02 15:04:05") }
 
-// say has the server tell once, as it is asked by a WordReport; tellOf is that under mu
-func (s *server) say(format string, v ...any) {
+// saysMost is how many things a server has to tell at most: more than a start of the most
+// sessions there are has
+const saysMost = 1 << 14
+
+// say has the server tell something of session id, or of none, 0: each client that asks for that
+// once, and once who asks by a WordReport; tellOf is that under mu
+func (s *server) say(id uint32, format string, v ...any) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.tellOf(format, v...)
+	s.tellOf(id, format, v...)
 }
 
-func (s *server) tellOf(format string, v ...any) { s.says = append(s.says, fmt.Sprintf(format, v...)) }
+func (s *server) tellOf(id uint32, format string, v ...any) {
+	if len(s.says) == saysMost {
+		return
+	}
+	s.says = append(s.says, wire.Report{Session: id, At: time.Now().UnixNano(), Text: clean(fmt.Sprintf(format, v...), wire.MaxReport)})
+	for c := range s.conns {
+		if c.reports {
+			c.moved.Store(true)
+			c.wake()
+		}
+	}
+}
 
 // report answers a client that asks what there is to tell
 func (c *conn) report() {
 	c.s.mu.Lock()
-	says := strings.Join(c.s.says, "\n")
-	c.s.says = nil
+	var all []string
+	for _, r := range c.s.says[c.s.read:] {
+		if r.Session != 0 {
+			r.Text = fmt.Sprintf("  session %d: %s", r.Session, r.Text)
+		}
+		all = append(all, r.Text)
+	}
+	c.s.read = len(c.s.says)
 	c.s.mu.Unlock()
 	c.wmu.Lock()
 	defer c.wmu.Unlock()
-	c.put(wire.AppendWord(nil, wire.WordDone, says))
+	c.put(wire.AppendWord(nil, wire.WordDone, strings.Join(all, "\n")))
 }
 
 // Report is what the server that runs has to tell of the sessions it brought back and of those it
@@ -136,7 +158,7 @@ func (k *shelf) bring() (run []func(), ok bool) {
 	err := os.Rename(filepath.Join(k.dir, keptNow), was)
 	if errors.Is(err, fs.ErrNotExist) {
 		if _, err := os.Lstat(was); err == nil {
-			s.say("what a start before could not bring back is not tried again: %s", was)
+			s.say(0, "what a start before could not bring back is not tried again: %s", was)
 		} else {
 			k.refused = false
 		}
@@ -152,7 +174,7 @@ func (k *shelf) bring() (run []func(), ok bool) {
 		l, err = parseLayout(b)
 	}
 	if err != nil {
-		s.say("what was kept is not brought back: %v: %s", err, was)
+		s.say(0, "what was kept is not brought back: %v: %s", err, was)
 		k.sweep(nil)
 		return nil, true
 	}
@@ -191,18 +213,18 @@ func (k *shelf) bring() (run []func(), ok bool) {
 		}
 	}
 	if len(run) == 0 {
-		s.say("what was kept is not brought back, and is for the next start: %s", makes[0].lost[len(makes[0].lost)-1])
+		s.say(0, "what was kept is not brought back, and is for the next start: %s", makes[0].lost[len(makes[0].lost)-1])
 		os.Rename(was, filepath.Join(k.dir, keptNow))
 		return nil, false
 	}
 	if len(run) == 1 {
-		s.say("1 session is back of %d, from %s", len(makes), from)
+		s.say(0, "1 session is back of %d, from %s", len(makes), from)
 	} else {
-		s.say("%d sessions are back of %d, from %s", len(run), len(makes), from)
+		s.say(0, "%d sessions are back of %d, from %s", len(run), len(makes), from)
 	}
 	for _, m := range makes {
 		for _, lost := range m.lost {
-			s.say("  session %d: %s", m.id, lost)
+			s.say(m.id, "%s", lost)
 		}
 	}
 	return run, true
@@ -340,7 +362,7 @@ func (s *server) retype(ss *session, m *making) {
 		default:
 		}
 	}
-	s.say("  session %d: %s ran in it, and is not run again: %s", m.id, clean(m.name, wire.MaxName), why)
+	s.say(m.id, "%s ran in it, and is not run again: %s", clean(m.name, wire.MaxName), why)
 }
 
 // quoted is argv as any shell reads it: what may mean something to one is in single quotes, and
