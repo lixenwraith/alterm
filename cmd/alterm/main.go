@@ -54,7 +54,7 @@ var verbs = [...]verb{
 	{"", "", "show the group shown last, or a new one, main, where there is none", none, show},
 	{"attach", "<group | id>", "show a group, by its name, or session id", named, show},
 	{"new", "[-group name] [command]", "show a new tab running command, the shell with none, in the group shown last, or in the one named, made where there is none", fresh, show},
-	{"ls", "", "list the groups, their tabs and the sessions in those, and say once what a start brought back", none, func(cfg config.Config, _ client.Ask) error {
+	{"ls", "", "list the groups, their tabs and the sessions in those, each with its shell's last command, and say once what a start brought back", none, func(cfg config.Config, _ client.Ask) error {
 		lines, err := client.List(cfg)
 		for _, l := range lines {
 			fmt.Println(l)

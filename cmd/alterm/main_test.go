@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
@@ -130,9 +131,9 @@ func TestLsPrintsTheTree(t *testing.T) {
 	var ask []byte
 	for _, m := range []wire.Message{&wire.Hello{},
 		starts(`printf '\033]2;a title\a'; read x`, "/", wire.Place{Name: "one"}),
-		starts(`read x`, "/usr", wire.Place{Side: wire.SideRight, To: 1}),
+		starts(`printf '\033]133;C\a'; read x`, "/usr", wire.Place{Side: wire.SideRight, To: 1}),
 		&wire.Change{Do: wire.PaneFill, ID: 2, Place: wire.Place{At: 1}},
-		starts(`read x`, dir, wire.Place{Name: "one"}),
+		starts(`printf '\033]133;C\a'; sleep 0.3; printf '\033]133;D;2\a'; read x`, dir, wire.Place{Name: "one"}),
 		&wire.Change{Do: wire.TabName, ID: 2, Place: wire.Place{Name: "logs"}},
 		starts(`sleep 0.3; printf 'x\a'; read x`, "/", wire.Place{Name: "two"}), &wire.Detach{Session: 4},
 	} {
@@ -144,15 +145,16 @@ func TestLsPrintsTheTree(t *testing.T) {
 	want := `one
   1
     1: sh in /, 40x9, 1 attached: a title
-    2: sh in /usr, 40x9, 1 attached, focused, filling its tab
+    2: sh in /usr, 40x9, 1 attached, runs since 00:00:00, focused, filling its tab
   2 logs, shown
-    3: sh in ` + filepath.Dir(dir) + `/a?]b, 40x9, 1 attached
+    3: sh in ` + filepath.Dir(dir) + `/a?]b, 40x9, 1 attached, exit 2 after 300ms at 00:00:00
 two
   1, shown
     4: sh in /, 40x9, 0 attached, output unseen, its bell rang`
 	got := ""
 	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
-		if got = run("ls"); got == want {
+		got = regexp.MustCompile(` \d\d:\d\d:\d\d`).ReplaceAllString(run("ls"), " 00:00:00")
+		if got = regexp.MustCompile(` 3\d\dms`).ReplaceAllString(got, " 300ms"); got == want {
 			break
 		}
 	}

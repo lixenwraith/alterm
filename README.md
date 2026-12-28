@@ -138,8 +138,8 @@ alterm                               show the group shown last, or a new one, ma
 alterm attach <group | id>           show a group, by its name, or session id
 alterm new [-group name] [command]   show a new tab running command, the shell with none, in the group shown
                                      last, or in the one named, made where there is none
-alterm ls                            list the groups, their tabs and the sessions in those, and say once what a
-                                     start brought back
+alterm ls                            list the groups, their tabs and the sessions in those, each with its shell's
+                                     last command, and say once what a start brought back
 alterm kill <group | id>             end every session of a group, by its name, or session id
 alterm replace                       put this alterm in the running server's place, its sessions kept
 alterm settings [-n]                 make the settings file, or add to it the keys it lacks, and say what was
@@ -527,6 +527,8 @@ first two; elsewhere each has the keys that the settings give it, and none else:
 - What is taken has no last line's end, as a copy never has.
 - A command line is taken as the screen has it, with the `>` ahead of each line that goes on and a prompt that
   the shell puts at the right.
+- `alterm ls` says of each pane how its last command ended, how long it took and when it began, `exit 2 after 3.4s
+  at 14:05:10`, or `runs since 14:02:41`.
 - Where there is nothing to go to or to take the strip says so until a key, and nothing moves: `this shell marks
   no prompts` where it has none of those lines, or `no prompt above`, `no command failed`, `it printed nothing`.
 

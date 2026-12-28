@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/lixenwraith/alterm/config"
+	"github.com/lixenwraith/alterm/core"
 	"github.com/lixenwraith/alterm/wire"
 )
 
@@ -36,9 +37,32 @@ func List(cfg config.Config) ([]string, error) {
 			return nil // it ended since
 		}
 		p.Title = s.Title
-		return []string{fmt.Sprintf("%dx%d", s.Cols, s.Rows), fmt.Sprintf("%d attached", s.Clients)}
+		more := []string{fmt.Sprintf("%dx%d", s.Cols, s.Rows), fmt.Sprintf("%d attached", s.Clients)}
+		if last := lastOf(&p.Command, time.Now()); last != "" {
+			more = append(more, last)
+		}
+		return more
 	})
 	return out, nil
+}
+
+// lastOf says of the last command that a pane's shell told of how it ended, how long it took and when it
+// began, with the day where that is not now's, or since when it runs; "" where there is none
+func lastOf(c *wire.Command, now time.Time) string {
+	began, layout := time.Unix(0, c.Began), "15:04:05"
+	if began.Format(time.DateOnly) != now.Format(time.DateOnly) {
+		layout = "Jan 2 15:04:05"
+	}
+	at, ended := began.Format(layout), "ended"
+	switch {
+	case c.Began == 0:
+		return ""
+	case c.Mark == core.MarkOutput:
+		return "runs since " + at
+	case c.Status >= 0:
+		ended = fmt.Sprintf("exit %d", c.Status)
+	}
+	return fmt.Sprintf("%s after %s at %s", ended, tookFor(time.Duration(c.Took)), at)
 }
 
 // survey is a connection to the server that runs, the tree it has and its sessions
