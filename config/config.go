@@ -142,6 +142,13 @@ const (
 	CommandSelect       // enter the mode that selects by keys, or leave it
 	CommandSearchBack   // type a text to search back for, in the mode
 	CommandSearchForth  // or forth
+	CommandPromptPrev   // to the shell's prompt before
+	CommandPromptNext   // or to the one after
+	CommandFailedPrev   // to the last command that failed, in the mode, and then to the one before it
+	CommandOutputSelect // select there what the last command printed, or the one shown or at the cursor
+	CommandOutputCopy   // that to the clipboard
+	CommandLineSelect   // select its command line
+	CommandLineCopy     // that to the clipboard
 	CommandTextTake     // take the text typed on the strip, over it alone
 	CommandTextLeave    // leave it, over it alone
 	CommandTextErase    // erase its last character, over it alone
@@ -269,6 +276,13 @@ var commands = [Commands]struct {
 	CommandSelect:       {"select", pressed},
 	CommandSearchBack:   {"search_back", pressed | InMode},
 	CommandSearchForth:  {"search_forth", pressed | InMode},
+	CommandPromptPrev:   {"prompt_prev", pressed | InMode},
+	CommandPromptNext:   {"prompt_next", pressed | InMode},
+	CommandFailedPrev:   {"failed_prev", pressed | InMode},
+	CommandOutputSelect: {"output_select", pressed | InMode},
+	CommandOutputCopy:   {"output_copy", pressed | InMode},
+	CommandLineSelect:   {"command_select", pressed | InMode},
+	CommandLineCopy:     {"command_copy", pressed | InMode},
 	CommandTextTake:     {"text_take", OverText},
 	CommandTextLeave:    {"text_leave", OverText},
 	CommandTextErase:    {"text_erase", OverText},

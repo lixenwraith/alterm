@@ -918,7 +918,7 @@ func FuzzAnyBytesFromAServer(f *testing.F) {
 	}
 	moved := update(1, 1, 20, 8, cells, core.ModeCursorVisible|core.ModeMouseClick)
 	moved.Scrolled, moved.Dirty, moved.State.CursorX, moved.State.CursorY, moved.State.Bells = 2, []uint64{0xce}, 19, 7, 1
-	moved.State.Lines, moved.State.History, moved.Wraps = 30, 30, []uint64{0x5}
+	moved.State.Lines, moved.State.History, moved.Wraps, moved.State.Mark = 30, 30, []uint64{0x5}, core.MarkLine
 	recut := update(1, 2, 10, 8, cells, 0) // half as wide, its lines numbered anew
 	recut.State.Lines, recut.State.History, recut.Wraps = 1<<32+60, 60, []uint64{0x55}
 	links := slices.Repeat([]core.Extra{{Link: 3}}, len(cells))
@@ -936,7 +936,8 @@ func FuzzAnyBytesFromAServer(f *testing.F) {
 		&wire.Title{Session: 1, Text: "a ti\u0301tle \U0001f469\u200d\U0001f680"}, ofFour(0, 1, false), &wire.Attached{Session: 2, Cols: 3, Rows: 2}, update(2, 0, 3, 2, cells, 0),
 		ofFour(1, 2, true), ofFour(2, 3, false), &wire.Attached{Session: 3}, &wire.Attached{Session: 4}, update(3, 0, 20, 8, cells, core.ModeReverseScreen), update(4, 0, 2, 9, cells, 0), ofTabs(3, 1, 1, 2, 3),
 		&wire.Found{Session: 1, N: 1, Found: true, Lines: 30, First: wire.Spot{Row: -9, X: 3}, Last: wire.Spot{Row: -7, X: 40}},
-		&wire.Found{Session: 1, N: 2, Lines: 31},
+		&wire.Found{Session: 1, N: 2, Lines: 31}, &wire.Found{Session: 1, N: 3, Found: true, Lines: 30, First: wire.Spot{Row: -9, X: 3}, Status: 1},
+		&wire.Found{Session: 1, N: 4, Found: true, Lines: 30, First: wire.Spot{Row: 4}, Status: -1}, &wire.Found{Session: 1, N: 5, Found: true, Lines: 1<<32 + 60, First: wire.Spot{Row: 2, X: 90}},
 		&wire.Exited{Session: 1}, &wire.Error{Text: "no"}, &wire.Error{Text: "no", N: 1}, ofTabs(4, 0),
 	} {
 		frame := wire.Append(nil, m)
@@ -992,6 +993,12 @@ func FuzzAnyBytesFromAServer(f *testing.F) {
 		}
 		cfg.Strip.Row, cfg.Strip.Top = config.Row(from%2), from/2%2 == 1
 		c := newClient(term, io.Discard, cfg)
+		draw := func() {
+			n := len(term.wrong)
+			if c.draw(); len(term.events) > 0 { // a zoom that waited came in it, whose grid is told next
+				term.wrong = term.wrong[:n]
+			}
+		}
 		r := &reader{src: bytes.NewReader(data), buf: make([]byte, 0, 1<<16)}
 		for i := 0; !c.done; i++ {
 			m, err := r.next()
@@ -1003,20 +1010,23 @@ func FuzzAnyBytesFromAServer(f *testing.F) {
 			} else {
 				c.event(ev)
 			}
+			if i%3 == int(data[0])%3 { // what goes by a shell's marks, and at times its answers come to it
+				c.command(c.focus, config.CommandPromptPrev+config.Command((i/3+from)%7))
+			}
 			for len(term.events) > 0 { // the grid a zoom left
 				c.event(<-term.events)
 			}
 			if i%5 == 4 {
 				c.command(c.focus, config.CommandCursorFind)
 			}
-			c.draw()
+			draw()
 			for _, s := range c.sessions { // the frame waits for no rows and no colors, nor a motion
 				s.since, s.joined, s.colored = time.Time{}, time.Time{}, time.Time{}
 				if s.mode != nil {
 					s.mode.since = time.Time{}
 				}
 			}
-			c.draw()
+			draw()
 			if c.out = c.out[:0]; i%3 > 0 && len(c.asks) > 0 && !c.done { // and at times it did what it was asked, which changed nothing
 				if err := c.handle(&wire.Tree{N: c.numbers, Order: c.tree.Order, Last: c.tree.Last}); err != nil {
 					t.Fatal(err)
@@ -2048,6 +2058,8 @@ type driven struct {
 	writes []string            // what the session's program is still to write
 	took   func()              // is called as the core takes a size or what was written, or is asked for rows
 	seeks  func(*wire.Search)  // and this as the server takes a search
+	hears  func(wire.Message)  // and this ahead of each message the client takes
+	marks  []*wire.Mark        // those it was asked for
 	typed  []terminal.Event    // the keys the program was handed
 	owed   bool                // an update is
 	waits  bool                // for the last one's Ack
@@ -2067,7 +2079,7 @@ func eitherStrip(seed uint64) config.Config {
 // drive is a client of k's session, its view scrolled back back lines
 func drive(t *testing.T, cfg config.Config, k *vt.VT, back int) *driven {
 	st := k.State()
-	d := &driven{t: t, core: k, owed: true, took: func() {}, seeks: func(*wire.Search) {}, check: func([]string) {}}
+	d := &driven{t: t, core: k, owed: true, took: func() {}, seeks: func(*wire.Search) {}, hears: func(wire.Message) {}, check: func([]string) {}}
 	if cfg.Strip.Row == config.RowAlways {
 		d.strip = 1
 	}
@@ -2168,6 +2180,7 @@ func (d *driven) settle(r *rand.Rand) {
 			}
 			m := d.sent[0]
 			d.sent = d.sent[1:]
+			d.hears(m)
 			d.draw(d.client.handle(m))
 			return true
 		},
@@ -2190,6 +2203,9 @@ func (d *driven) settle(r *rand.Rand) {
 			case *wire.Search:
 				d.seeks(m)
 				d.search(m)
+			case *wire.Mark:
+				d.marks = append(d.marks, m)
+				d.mark(m)
 			case *wire.Input:
 				if m.Event.Type == terminal.EventKey {
 					d.typed = append(d.typed, m.Event)

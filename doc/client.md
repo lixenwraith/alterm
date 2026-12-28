@@ -416,6 +416,21 @@ lays out its frames and `config` reads its settings.
   for again as the update that says so comes. The view reads its lines anew for a match,
   which is of the lines as they are.
 
+## A shell's marks
+
+- What a command of the marks' looks for it asks of the server, one `Mark` behind another, each from where the
+  one before was found (`client.look`): 45 us each, and three to seven for a command and what it printed. Nothing
+  waits for it but what is typed behind, and that as behind a motion, 50 ms at most.
+- A command that ran is one from the last output's mark (`C`) ahead of an end's (`D`) to the first end behind it.
+  bash and zsh print the last status again on an empty line and on a Ctrl+C at the prompt, so a `D` alone tells of
+  no command, and that of a command that failed is held to its `C`.
+- The one that looks for what failed asks for one end after another, which are 40,000 in a full history. So it
+  rests as a tenth of a second is over (`lookMost`), nothing waits for it, and a key typed ends it.
+- Where the lines are numbered anew under a look, or a mark is on a line of an update still to come, it begins
+  again behind that update, from the view as a new width has it.
+- A text is handed to the clipboard by a selection that no frame shows (`unshown`), so it is taken as any is: its
+  lines as they come, 4,096 an answer, and none kept. The one there was is back behind it.
+
 ## The window's size, and its text's
 
 - No key is the window's own: it opens with its paste's and full screen's chords

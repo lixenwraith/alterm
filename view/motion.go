@@ -205,6 +205,13 @@ func LineEnd(s *Screen, p Spot) (Spot, int64, bool) {
 	return w.end()
 }
 
+// RowLast is the cell of its row's last rune
+func RowLast(s *Screen, p Spot) (Spot, int64, bool) {
+	w := s.walk(p)
+	w.at.X = max(written(w.row)-1, 0)
+	return w.end()
+}
+
 // RowFirst is the first cell of p's row that is not blank, its first where none is
 func RowFirst(s *Screen, p Spot) (Spot, int64, bool) {
 	w := s.walk(Spot{p.Line, 0})

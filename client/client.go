@@ -287,6 +287,11 @@ type client struct {
 	searches uint32
 	last     searched
 
+	// What was asked of the shells' marks: each question not answered yet, in the order asked, and the
+	// command that asks for now, nil for none
+	questions []question
+	look      *look
+
 	guards int // those asked for past the first
 	caret  caret
 }
@@ -576,8 +581,12 @@ func (c *client) draw() {
 	linked := false
 	for _, s := range c.panes {
 		if linked = linked || s.linked; s.sel != nil || s.pane.Selected != nil {
-			if s.pane.Selected = nil; s.sel != nil && s.sel.some {
-				s.pane.Selected = &s.sel.cells
+			sel := s.sel
+			if sel != nil && sel.under != nil {
+				sel = sel.under.was
+			}
+			if s.pane.Selected = nil; sel != nil && sel.some {
+				s.pane.Selected = &sel.cells
 			}
 		}
 		if s.mode != nil {
@@ -630,6 +639,9 @@ func (c *client) draw() {
 	}
 	if c.sets {
 		c.askCopies()
+	}
+	if c.look != nil {
+		c.looksAgain()
 	}
 }
 
@@ -916,6 +928,9 @@ func (c *client) update(m wire.Message) error {
 		}
 		c.arrived(s, cols, modes, lines, dirty)
 	}
+	if c.look != nil {
+		c.outrun(s, lines, (u.State.Modes^modes)&core.ModeAltScreen != 0)
+	}
 	if !s.shown {
 		c.ack(s)
 		return nil
@@ -1116,6 +1131,13 @@ var commands = [config.Commands]struct {
 	config.CommandSelect:       {run: (*client).enter, mode: (*client).leaveMode},
 	config.CommandSearchBack:   {run: searches(true), mode: searches(true)},
 	config.CommandSearchForth:  {run: searches(false), mode: searches(false)},
+	config.CommandPromptPrev:   {run: prompts(true), back: true},
+	config.CommandPromptNext:   {run: prompts(false), back: true},
+	config.CommandFailedPrev:   {run: (*client).failedPrev},
+	config.CommandOutputSelect: {run: takes(false, false)},
+	config.CommandOutputCopy:   {run: takes(false, true)},
+	config.CommandLineSelect:   {run: takes(true, false)},
+	config.CommandLineCopy:     {run: takes(true, true)},
 	config.CommandTextTake:     {text: (*client).takeText},
 	config.CommandTextLeave:    {text: (*client).untyped},
 	config.CommandTextErase:    {text: (*client).erase},
@@ -1148,6 +1170,11 @@ func scrolls(cmd config.Command) bool { return cmd < config.Commands && commands
 // command does what cmd asks of the pane with the focus: in the mode what it does there. A text
 // typed for what is no search's is left for anything but its own keys.
 func (c *client) command(s *session, cmd config.Command) {
+	if l := c.look; l != nil && cmd == config.CommandFailedPrev && l.far && !l.rests && l.of == s {
+		return // it looks already
+	} else if l != nil && (cmd != config.CommandFailedPrev || !l.rests) {
+		c.look = nil
+	}
 	if cmd >= config.Commands {
 		if c.untypedName(); s != nil {
 			c.launch(&c.cfg.Programs[cmd-config.Commands])
@@ -1314,6 +1341,7 @@ func (c *client) unlist(*listing) { c.list = nil }
 func (c *client) input(ev terminal.Event) error {
 	if s := c.focus; s != nil && (c.list == nil && !c.modal() || ev.Action == terminal.KeyRelease || ev.Type == terminal.EventFocus) {
 		if ev.Type == terminal.EventPaste || ev.Type == terminal.EventKey && ev.Action == terminal.KeyPress && !terminal.LoneKey(ev.Key) {
+			c.look = nil
 			c.scroll(s, -s.screen.Back)
 		}
 		c.put(&wire.Input{Session: s.id, Event: ev})

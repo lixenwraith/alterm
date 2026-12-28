@@ -182,6 +182,9 @@ func (c *client) unsearch(s *session) {
 // update that says so comes, and one on a line this client has not been sent waits for that.
 func (c *client) found(m wire.Message) error {
 	f := m.(*wire.Found)
+	if c.answered(f) {
+		return nil
+	}
 	s := c.find(f.Session)
 	if s == nil || s.mode == nil || s.mode.out == 0 || f.N != s.mode.out {
 		return nil // ended since

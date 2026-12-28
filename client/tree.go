@@ -429,6 +429,12 @@ func (c *client) meet(s *session) {
 // of that: a view of its own, scrolled back, in the mode that selects or with cells selected, or
 // one whose program ended, for what is yet to come of it
 func (c *client) hidden(s *session) (kept bool) {
+	if c.look != nil && c.look.of == s {
+		c.look = nil
+	}
+	if s.sel != nil && s.sel.under != nil {
+		s.sel = s.sel.under.was
+	}
 	if c.held == s { // and what a button does there ends
 		if c.grab, c.held = grabLost, nil; s.sel != nil && s.sel.drag {
 			c.made(s)

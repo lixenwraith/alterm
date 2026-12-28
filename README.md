@@ -457,7 +457,8 @@ those places in the session's lines, as they scroll into history and as the wind
 command's status with them, and the last one's status, when it began and how long it took. It says so
 by OSC 133, and by OSC 7 the directory it is in, which alterm asks of it only for a shell on another
 machine. Without the lines a session is as it was: its program and its directory are the kernel's to
-tell. No command of alterm's shows any of this yet.
+tell. With them alterm goes from prompt to prompt and takes what a command printed
+([below](#a-shells-commands)).
 
 bash, from 5.1 on, at the end of `~/.bashrc`, behind whatever sets the prompt, starship's line among
 them:
@@ -477,6 +478,7 @@ __alterm_prompt() { [[ $PS1 == *'133;A'* ]] || PS1=$'%{\e]133;A\a%}'$PS1$'%{\e]1
 __alterm_begin() { print -n '\e]133;C\a'; }
 precmd_functions=(__alterm_end $precmd_functions __alterm_prompt)
 preexec_functions+=(__alterm_begin)
+PROMPT_EOL_MARK=$'%{\e]133;D;%?\a%}'${PROMPT_EOL_MARK-%B%S%#%s%b}
 ```
 
 fish says all of it by itself from 4.3 on. One before that takes these at the end of
@@ -497,11 +499,34 @@ function __alterm_end --on-event fish_postexec; printf '\e]133;D;%s\a' $status; 
 
 - The first line of each says how the command ended before anything else runs for the prompt, so its
   time is its own and not the prompt's too.
-- zsh puts its sign for output that ends in no newline (`PROMPT_EOL_MARK`, a `%`) ahead of its hooks,
-  and so into the command's output.
+- zsh's last line says it ahead of its sign for output that ends in no newline (`PROMPT_EOL_MARK`, a `%`),
+  which comes before its hooks: without that line the sign is taken for the command's output.
 - On another machine they go in the files there: what that shell says comes over ssh. A terminal
   multiplexer between, as tmux, keeps them to itself.
 - A program that a shell runs has its session's number in `ALTERM_SESSION`.
+
+### A shell's commands
+
+With those lines these commands go by the shell's prompts. In the mode that selects `[` and `]` are the
+first two; elsewhere each has the keys that the settings give it, and none else:
+
+- `prompt_prev` and `prompt_next` scroll to the prompt above the view's first line, or below it, which is the
+  first then. Scrolled back their keys need no prefix, as those that scroll, and a key the program reads
+  takes the view back to the live screen. In the mode they take the cursor to the prompt, and what is
+  selected grows to it.
+- `failed_prev` goes to the prompt of the last command that failed, and pressed again to the one before it:
+  in the mode, which it enters as a search does. The strip says `exit 2`. It looks back for a tenth of a second
+  and then says over how many lines, and pressed again looks on from there; a key typed meanwhile ends it.
+- `output_select` selects in the mode what the last command printed, and `command_select` its command line;
+  `output_copy` and `command_copy` hand them to the clipboard at once, and nothing moves. Of a command that runs
+  yet it is what it has printed by then.
+- Scrolled back the command is not the last but that of the view's first line, and in the mode the one its cursor
+  is at. So `output_copy` behind `prompt_prev` takes the output that is shown.
+- What is taken has no last line's end, as a copy never has.
+- A command line is taken as the screen has it, with the `>` ahead of each line that goes on and a prompt that
+  the shell puts at the right.
+- Where there is nothing to go to or to take the strip says so until a key, and nothing moves: `this shell marks
+  no prompts` where it has none of those lines, or `no prompt above`, `no command failed`, `it printed nothing`.
 
 ## Settings
 
@@ -594,6 +619,13 @@ live = "end"
 select = ["[", "space"]
 search_back = "?"
 search_forth = "/"
+prompt_prev = ""     # to the prompt before, where the shell marks its own, and to the one after
+prompt_next = ""
+failed_prev = ""     # to the last command that failed, and then to the one before it
+output_select = ""   # what the last command printed selected, or the one scrolled back to
+output_copy = ""     # that to the clipboard
+command_select = ""  # its command line selected
+command_copy = ""    # that to the clipboard
 text_take = "enter"  # over a text typed on the strip alone, with no prefix
 text_leave = "escape" # over that alone too
 text_erase = "backspace" # over that alone too
@@ -673,6 +705,13 @@ live = "shift_end"
 select = "ctrl_shift_space"
 search_back = "ctrl_shift_f"
 search_forth = ""
+prompt_prev = ""
+prompt_next = ""
+failed_prev = ""
+output_select = ""
+output_copy = ""
+command_select = ""
+command_copy = ""
 text_take = ""
 text_leave = ""
 text_erase = ""
@@ -715,6 +754,13 @@ search_back = "?"
 search_forth = "/"
 search_next = ["n", "f3"]
 search_prev = ["N", "shift_f3"]
+prompt_prev = "["
+prompt_next = "]"
+failed_prev = ""
+output_select = ""
+output_copy = ""
+command_select = ""
+command_copy = ""
 
 # programs of your own, each by a name that [bindings] and [chords] then bind as a command's:
 # name = { run = ["a program", "its argument"], place = "tab" }

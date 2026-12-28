@@ -49,6 +49,25 @@ A `D`'s mark keeps its status, so a command that failed is found in history. Whe
 long it took are told of the last command alone. Closes with the server keeping both for each `D` that
 history holds, by its line's number, and `Found` telling them.
 
+## What failed is looked for one end after another
+
+- Priority: P2, once the wire has a `Mark` for it
+- Affected files: `client/marks.go`
+
+`failed_prev` asks for each end of a command in turn, 45 us each, and rests after a tenth of a second, some
+2,000 of the 40,000 a full history may hold; and it asks for each failed end's command, as a shell says the last
+status again on an empty line. Closes with a `Mark` for the end of a command that failed alone, in the place of
+`client.failedAbove`, `judges` and `commandOf`, and `lookMost` gone.
+
+## A command line is taken as the screen has it
+
+- Priority: P3
+- Affected files: `core/`, `wire/`, `server/`, `client/marks.go`
+
+`command_copy` takes the cells from the line's mark to the output's, with the `>` ahead of a line that goes on
+and a prompt at the right. fish from 4 on says the line itself behind its `C` (`cmdline_url=`), as kitty's lines
+for bash and zsh do, which the core reads past. Closes with that kept and told, and the README's lines saying it.
+
 ## The window's edge keeps its color as the settings are read again
 
 - Priority: P3, after terminal's window has the call
