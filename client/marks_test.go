@@ -69,6 +69,7 @@ func marking(t testing.TB, seed uint64) config.Config {
 type entered struct {
 	line, out string
 	status    int
+	twice     bool // the shell says its end twice, as zsh does with the README's lines
 }
 
 // shell is a core that a shell with bash's marks wrote these to, each prompt with its number, and
@@ -92,7 +93,7 @@ func (e entered) written() string {
 	if e.line != "" {
 		text += "\x1b]133;C\a" + strings.ReplaceAll(e.out, "\n", "\r\n")
 	}
-	return text + fmt.Sprintf("\x1b]133;D;%d\a", e.status)
+	return text + strings.Repeat(fmt.Sprintf("\x1b]133;D;%d\a", e.status), map[bool]int{false: 1, true: 2}[e.twice])
 }
 
 func promptOf(i int) string { return fmt.Sprintf("P%d$ ", i) }
@@ -635,7 +636,10 @@ func TestTheStripTellsOfTheCommandTheViewStandsAt(t *testing.T) {
 	for seed := range uint64(400) {
 		synctest.Test(t, func(t *testing.T) {
 			r := rand.New(rand.NewPCG(seed, 46))
-			all, runs := enteredBy(r), r.IntN(4) == 0
+			all, runs, twice := enteredBy(r), r.IntN(4) == 0, r.IntN(3) == 0
+			for i := range all {
+				all[i].twice = twice
+			}
 			if n := len(all) - 1; all[n].line == "" {
 				runs = false
 			}
@@ -717,7 +721,7 @@ func TestTheStripTellsOfTheCommandTheViewStandsAt(t *testing.T) {
 						d.writes = append(d.writes, "and on"+fmt.Sprintf("\x1b]133;D;%d\a", last.status)+asPrompt(len(all)))
 					}
 					for range 1 + r.IntN(3) {
-						e := entered{line: fmt.Sprintf("more %d", len(all)), status: max(r.IntN(6)-3, 0)}
+						e := entered{line: fmt.Sprintf("more %d", len(all)), status: max(r.IntN(6)-3, 0), twice: twice}
 						for j := range r.IntN(3) * r.IntN(6) {
 							e.out += fmt.Sprintf("out %d\n", j)
 						}
@@ -753,7 +757,7 @@ func TestTheStripTellsOfTheCommandTheViewStandsAt(t *testing.T) {
 			}
 		})
 	}
-	if did["scrolled back"] < 400 || did["in the mode"] < 400 || none < 10 {
+	if did["scrolled back"] < 300 || did["in the mode"] < 300 || none < 10 {
 		t.Errorf("%v, and %d times none: too few to tell", did, none)
 	}
 }

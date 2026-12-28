@@ -349,14 +349,17 @@ func (c *client) asksThere(s *session) {
 	}
 	commandAt(asks, at, false, func(prompt, output mark) {
 		asks(core.MarkPrompt, at, false, func(next mark) {
+			if h.ends = next.ok; next.ok {
+				h.to = next.at
+			}
 			told := func() {
-				if h.ends = next.ok; next.ok {
-					h.to = next.at
-				}
-				if prompt.ok {
+				switch {
+				case prompt.ok:
 					h.from = prompt.at
-				} else if h.ends, h.to = true, after(at); !output.ok && !next.ok {
-					h.ends, h.from = false, view.Spot{Line: math.MinInt64}
+				case output.ok: // of a shell that marks no prompt, each cell by itself
+					h.ends, h.to = true, after(at)
+				default:
+					h.from = view.Spot{Line: math.MinInt64}
 				}
 				s.there, s.finds = h, nil
 				if s == c.focus {
@@ -369,11 +372,14 @@ func (c *client) asksThere(s *session) {
 				return
 			}
 			asks(core.MarkEnd, ahead(output.at), false, func(end mark) {
+				if prompt.ok && behind(prompt.at, output.at) { // which ran none
+					next = prompt
+				}
 				h.of = wire.Command{Mark: core.MarkEnd, Status: -1, Began: output.began, Took: output.took}
-				if end.ok && end.began == output.began {
+				if end.ok && !(next.ok && behind(end.at, next.at)) {
 					h.of.Status = end.status
 				} else {
-					h.last = !next.ok && !(prompt.ok && behind(prompt.at, output.at))
+					h.last = !next.ok
 				}
 				told()
 			})
