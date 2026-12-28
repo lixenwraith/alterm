@@ -58,7 +58,7 @@ type program interface {
 	Release()
 	State() pty.State
 	Settled() bool
-	Edits() bool
+	Reader() (name string, args []string)
 	Foreground() (name, dir string, group int, again time.Duration)
 	Arguments() (name string, args []string)
 	Group() int
@@ -90,7 +90,8 @@ type session struct {
 	pane wire.Pane // what the tree told of it last, under the server's mu,
 	rev  uint64    // and the last change of the tree that it was part of
 	at   placed    // and what is kept of it for a server after this one,
-	args []string  // its program's arguments among that
+	args []string  // its program's arguments among that,
+	rest bool      // whether that is a shell at its prompt, so that nothing is lost with it,
 	line uint64    // how often its core was fed as its lines were kept last: the shelf's
 
 	mu      sync.Mutex
@@ -248,6 +249,9 @@ func (ss *session) runs(id uint32, argv []string, dir string) {
 // server's mu
 func (ss *session) place() {
 	ss.at = placed{ID: ss.id, Cols: int(ss.state.Cols), Rows: int(ss.state.Rows), Program: ss.pane.Program, Args: ss.args, Dir: ss.local}
+	if ss.rest && ss.srv.cfg.Restore.Programs[ss.at.Program] == nil {
+		ss.at.Program = ""
+	}
 }
 
 // takes is why no session can be started at p, nil where one can; under mu
@@ -683,13 +687,13 @@ func (ss *session) tally() {
 	ss.looks, ss.looked = false, time.Now()
 	ss.mu.Unlock()
 	name, dir, group, again := ss.prog.Foreground()
-	args := ss.arguments(name)
+	args, rest := ss.arguments(name)
 	ss.mu.Lock()
 	defer ss.mu.Unlock()
 	if again > 0 && !ss.looks {
 		ss.lookIn(again)
 	}
-	ss.tells(name, args, dir, group)
+	ss.tells(name, args, rest, dir, group)
 	ss.srv.mu.Lock()
 	ss.srv.kept.wrote()
 	ss.srv.mu.Unlock()
@@ -712,17 +716,19 @@ func (ss *session) settle() {
 }
 
 // arguments are those of the program in the foreground, of name, where the settings have them typed
-// again: no others are looked at, nor kept. The kernel is asked with nothing held.
-func (ss *session) arguments(name string) []string {
+// again, and whether that is a shell at its prompt, whose are looked at and not kept: no other's
+// are. The kernel is asked with nothing held.
+func (ss *session) arguments(name string) (args []string, rest bool) {
 	name = clean(name, wire.MaxName)
-	if !slices.ContainsFunc(ss.srv.cfg.Restore.Programs[name], func(a config.Again) bool { return a.Args != nil }) {
-		return nil
+	_, shell := shellNames[name]
+	if !shell && !slices.ContainsFunc(ss.srv.cfg.Restore.Programs[name], func(a config.Again) bool { return a.Args != nil }) {
+		return nil, false
 	}
 	of, args := ss.prog.Arguments()
 	if clean(of, wire.MaxName) != name { // another came meanwhile
-		return nil
+		return nil, false
 	}
-	return ss.srv.keeps(name, args)
+	return ss.srv.keeps(name, args), shell && prompts(args)
 }
 
 // keeps is args, a program's of name, where a line of the settings has them typed again
@@ -733,14 +739,14 @@ func (s *server) keeps(name string, args []string) []string {
 	return nil
 }
 
-// tells has the tree tell of the session as it is, name, args, dir and group its program's; under
-// the lock
-func (ss *session) tells(name string, args []string, dir string, group int) {
+// tells has the tree tell of the session as it is, name, args, dir and group its program's, and
+// rest that this is a shell at its prompt; under the lock
+func (ss *session) tells(name string, args []string, rest bool, dir string, group int) {
 	s := ss.srv
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if name != "" {
-		ss.args = args
+		ss.args, ss.rest = args, rest
 	}
 	if p := ss.facts(name, dir, group); s.sessions[ss.id] == ss { // neither killed meanwhile nor ended
 		s.tell(ss, p)

@@ -88,20 +88,33 @@ func (p *PTY) leader() int { return p.pid }
 const (
 	procGroup     = 2  // KERN_PROC_PGRP, a kinfo_proc for each process of a group
 	procArguments = 7  // KERN_PROC_ARGS
+	procFiles     = 33 // KERN_PROC_FILEDESC, a kinfo_file for each descriptor
 	procDirectory = 42 // KERN_PROC_CWD, a kinfo_file
 	pathAt        = 368
 )
 
-// kernel is what sysctl(3) tells of id, as much as b holds, and whether that is all
-func kernel(what, id int, b []byte) (_ []byte, all bool) {
+// kernel is what sysctl(3) tells of id, as much as b holds, with ENOMEM where that is not all
+func kernel(what, id int, b []byte) ([]byte, error) {
 	mib := [...]int32{unix.CTL_KERN, 14, int32(what), int32(id)} // KERN_PROC
 	n := uintptr(len(b))
 	_, _, errno := unix.Syscall6(unix.SYS___SYSCTL, uintptr(unsafe.Pointer(&mib[0])), uintptr(len(mib)),
 		uintptr(unsafe.Pointer(&b[0])), uintptr(unsafe.Pointer(&n)), 0, 0)
-	if errno != 0 && errno != unix.ENOMEM {
-		return nil, true
+	switch errno {
+	case 0:
+		return b[:n], nil
+	case unix.ENOMEM:
+		return b[:n], errno
 	}
-	return b[:n], errno == 0
+	return nil, errno
+}
+
+// whole is all that kernel tells of id, 16 MiB at most
+func whole(what, id int) (b []byte, err error) {
+	err = unix.ENOMEM
+	for size := 64 << 10; err == unix.ENOMEM && size < 16<<20; size *= 2 {
+		b, err = kernel(what, id, make([]byte, size))
+	}
+	return b, err
 }
 
 // arguments are process pid's, a NUL behind each, as much as b holds, and none of one that has ended
@@ -130,25 +143,61 @@ type process struct {
 	start       unix.Timeval
 }
 
-// members are the processes of group that one of another group began, the last of them last,
-// the session's leader being none
-func (p *PTY) members(group int) (pids []int) {
-	var b []byte
-	for all, size := false, 64<<10; !all && size < 16<<20; size *= 2 {
-		b, all = kernel(procGroup, group, make([]byte, size))
-	}
-	var found []*process
-	of := map[int32]bool{}
+// grouped are the processes of group, the last begun last, the session's leader being none
+func (p *PTY) grouped(group int) (found []*process) {
+	b, _ := whole(procGroup, group)
 	for len(b) >= int(unsafe.Sizeof(process{})) {
 		k := (*process)(unsafe.Pointer(&b[0]))
 		if int(k.size) < int(unsafe.Sizeof(*k)) || int(k.size) > len(b) {
 			break
 		}
 		if b = b[k.size:]; int(k.pid) != p.pid {
-			found, of[k.pid] = append(found, k), true
+			found = append(found, k)
 		}
 	}
 	slices.SortFunc(found, func(a, b *process) int { return cmp.Compare(a.start.Nano(), b.start.Nano()) })
+	return found
+}
+
+// last is the process of group begun last that holds the terminal, pid, one of its, where none does
+func (p *PTY) last(group, pid int) int {
+	tty := ""
+	p.control(func(fd uintptr) { tty, _ = devName(int(fd)) })
+	for _, k := range slices.Backward(p.grouped(group)) {
+		if holds(int(k.pid), "/dev/"+tty) {
+			return int(k.pid)
+		}
+	}
+	return pid
+}
+
+// holds is whether process pid may read the terminal tty: that is its standard input, or open beside
+// its three, or the kernel does not tell, as of another user's
+func holds(pid int, tty string) bool {
+	b, err := whole(procFiles, pid)
+	if err == unix.EPERM {
+		return true
+	}
+	for len(b) > pathAt {
+		size, fd := int(*(*int32)(unsafe.Pointer(&b[0]))), *(*int32)(unsafe.Pointer(&b[8])) // of the kinfo_file
+		if size <= pathAt || size > len(b) {
+			break
+		}
+		if of := unix.ByteSliceToString(b[pathAt:size]); (of == tty || of == "/dev/tty") && (fd == 0 || fd > 2) {
+			return true
+		}
+		b = b[size:]
+	}
+	return false
+}
+
+// members are the processes of group that one of another group began, the last of them last,
+// the session's leader being none
+func (p *PTY) members(group int) (pids []int) {
+	found, of := p.grouped(group), map[int32]bool{}
+	for _, k := range found {
+		of[k.pid] = true
+	}
 	for _, k := range found {
 		if !of[k.parent] {
 			pids = append(pids, int(k.pid))

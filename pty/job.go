@@ -35,12 +35,24 @@ func (p *PTY) Group() int {
 	return group
 }
 
-// Edits is whether whatever reads the terminal takes its keys as they are typed, as a shell's line
-// editor does for as long as it waits for a line
-func (p *PTY) Edits() bool {
+// Reader is the program, by its name and its arguments, that takes the terminal's keys as they are
+// typed, as a shell's line editor does for as long as it waits for a line; "" while they come by the
+// line. It is the last begun of the foreground's process group that holds the terminal: a script, and
+// a shell as it reads its own files, runs a program in its own group and leaves the terminal to that.
+func (p *PTY) Reader() (name string, args []string) {
 	var t *unix.Termios
 	err := p.control(func(fd uintptr) { t, _ = unix.IoctlGetTermios(int(fd), getTermios) })
-	return err == nil && t != nil && t.Lflag&unix.ICANON == 0
+	if err != nil || t == nil || t.Lflag&unix.ICANON != 0 {
+		return "", nil
+	}
+	p.Foreground()
+	j := &p.job
+	j.Lock()
+	defer j.Unlock()
+	if group := p.Group(); group == 0 || group != j.group {
+		return "", nil
+	}
+	return program(p.last(j.group, j.pid))
 }
 
 // Foreground is the name of the program in the terminal's foreground, its directory, each
@@ -92,7 +104,12 @@ func (p *PTY) Arguments() (name string, args []string) {
 	if group := p.Group(); group == 0 || group != j.group {
 		return "", nil
 	}
-	b := arguments(j.pid, make([]byte, argumentsMost))
+	return program(j.pid)
+}
+
+// program is process pid's name and its arguments, none where the kernel does not tell them all
+func program(pid int) (name string, args []string) {
+	b := arguments(pid, make([]byte, argumentsMost))
 	if len(b) == argumentsMost || len(b) == 0 || b[len(b)-1] != 0 {
 		return "", nil
 	}

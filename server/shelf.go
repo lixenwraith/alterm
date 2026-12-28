@@ -430,13 +430,13 @@ func (k *shelf) clear() {
 // is the one that was there.
 func (ss *session) located(over bool) {
 	name, dir, group, _ := ss.prog.Foreground()
-	args := ss.arguments(name)
+	args, rest := ss.arguments(name)
 	ss.mu.Lock()
 	defer ss.mu.Unlock()
 	if over && ss.group != 0 && group != ss.group {
 		name, dir, group = "", "", 0
 	}
-	ss.tells(name, args, dir, group)
+	ss.tells(name, args, rest, dir, group)
 }
 
 // ends are the signals by which a server is told to end: those that end a program and that this one

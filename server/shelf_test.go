@@ -223,7 +223,7 @@ func bringsBack(t *testing.T, file []byte) bool {
 			t.Errorf("session %d runs %q in %q at %dx%d", id, argv, dir, cols, rows)
 		}
 		f := &fake{state: pty.State{Terminal: -1}, out: make(chan []byte), ended: make(chan struct{})}
-		f.job = func() (string, string, time.Duration) { return "shell", "", 0 }
+		f.job = func() (string, string, time.Duration) { return "bash", "", 0 }
 		f.edits.Store(true)
 		ran[id] = f
 		return f, nil
@@ -1327,8 +1327,8 @@ func TestLinesStayAsLongAsTheSettingsHaveThem(t *testing.T) {
 // What a shell reads of a line typed is the settings' words, whatever they hold
 func TestAWordIsTypedAsItIs(t *testing.T) {
 	words := []string{"nvim", "-S", "", "a b", "it's", `\`, `\\'\`, "$HOME", "~", "=ls", "%1", "!x", "*", "é", "{a,b}", "#", "a;b&c|d>e"}
-	for _, shell := range []string{"sh", "bash", "zsh", "fish"} {
-		if _, err := exec.LookPath(shell); err != nil {
+	for shell, quotes := range shellNames {
+		if _, err := exec.LookPath(shell); err != nil || !quotes {
 			continue
 		}
 		out, err := exec.Command(shell, "-c", quoted(append([]string{"printf", `%s\n`}, words...))).CombinedOutput()
@@ -1386,41 +1386,129 @@ func TestAnArgumentReachesTheProgramAsItWas(t *testing.T) {
 	}
 }
 
+// A pane's shell is told by what reads the terminal and not by the name of the settings', which may be a
+// script's, whether that becomes the shell or goes on beneath it: nothing is said of a shell, and a
+// program's line is typed to it. None is to what is no shell, though it takes keys as they come: a
+// program in the script's place, one that a shell's own file runs, and a script that asks something.
+func TestAShellIsToldByWhatItIs(t *testing.T) {
+	t.Parallel()
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip(err)
+	}
+	for _, of := range []struct{ name, script, reads string }{
+		{"becomes the shell", "export FROM=script\nexec bash --rcfile rc", ""},
+		{"goes on beneath the shell", "export FROM=script\nbash --rcfile rc\n:", ""},
+		{"becomes another program", "stty -icanon -echo; exec cat > read", "cat is in front there, and no shell at its prompt"},
+		{"becomes a shell that leaves a program behind it", "echo 'sleep 100 &' >> rc; exec bash --rcfile rc", ""},
+		{"becomes a shell that runs a program behind a pipe", "echo 'echo | sh -c \"stty -icanon -echo < /dev/tty; cat < /dev/tty > read\"' > rc; exec bash --rcfile rc", "cat is in front there, and no shell at its prompt"},
+		{"becomes a shell that runs another program", "echo 'stty -icanon -echo; cat > read' > rc; exec bash --rcfile rc", "cat is in front there, and no shell at its prompt"},
+		{"asks something itself", "stty -icanon -echo; while read -r line; do echo \"$line\" >> read; done", "bash is in front there, and no shell at its prompt"},
+	} {
+		t.Run(of.name, func(t *testing.T) {
+			t.Parallel()
+			s := setStage(t, "alterm", "")
+			script, nap := filepath.Join(s.dir, "script"), filepath.Join(s.dir, "nap")
+			os.WriteFile(script, []byte("#!"+bash+"\ncd "+s.dir+"\n"+of.script+"\n"), 0o700)
+			os.WriteFile(filepath.Join(s.dir, "rc"), []byte("PS1='$ '\n"), 0o600)
+			sleep, _ := exec.LookPath("sleep")
+			os.Symlink(sleep, nap)
+			set := func(shell string) {
+				os.WriteFile(s.settings, []byte(fmt.Sprintf("shell = %q\n%s[restore.programs]\nnap = { run = [\"echo\", \"run again\"] }\n", shell, eachSecond)), 0o600)
+			}
+			if set(script); of.reads != "" { // there is no shell there to run nap from
+				set(bash)
+			}
+			cmd := s.serves()
+			c := s.watcher()
+			for id := range uint32(2) {
+				c.opens(s.dir, wire.Place{})
+				c.types(id+1, "echo from $FROM\n")
+			}
+			c.types(2, nap+" 100\n")
+			c.until("its programs", func(wire.Message) bool { return c.tree.Panes[0].Program == "bash" && c.tree.Panes[1].Program == "nap" })
+			cmd.Process.Signal(syscall.SIGTERM)
+			s.ends(cmd)
+			set(script)
+			s.serves()
+			d := s.watcher()
+			says := s.says()
+			if strings.Contains(says, "bash") || strings.Contains(says, "nap") {
+				t.Errorf("the server tells %q", says)
+			}
+			if of.reads == "" {
+				d.send(&wire.Attach{Session: 2, Cols: 80, Rows: 12})
+				d.until("the program's line, run", func(wire.Message) bool { return strings.Contains(d.text(2), "\nrun again") })
+				return
+			}
+			want := "  session 2: nap ran in it, and is not run again: " + of.reads
+			for end := time.Now().Add(2 * againMost); says != want && time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+				says = s.says()
+			}
+			if says != want {
+				t.Errorf("the server tells %q, and not %q", says, want)
+			}
+			if b, err := os.ReadFile(filepath.Join(s.dir, "read")); len(b) > 0 {
+				t.Errorf("typed there was %q, %v", b, err)
+			}
+		})
+	}
+}
+
 // A line waits for a shell that reads one, gives way to what a user types there first, and is told
-// of where it is not typed
+// of where it is not typed. A shell of other quotes is typed one of plain words alone.
 func TestAProgramIsRunAgainByAShellThatReadsALine(t *testing.T) {
-	file := (&layout{Last: 1, Sessions: []placed{{1, 80, 24, "nvim", "/", nil}}, Tree: tree{Rev: 1, Last: 1, Group: 1, Tab: 1, Groups: []*group{{ID: 1, Shown: 1, Name: "a", Rev: 1, Tabs: []*tab{{Tab: wire.Tab{ID: 1, Focus: 1, Parts: []wire.Part{{ID: 1}}}, Rev: 1}}}}}}).bytes()
-	for _, first := range []bool{false, true} {
-		f := &fake{state: pty.State{Terminal: -1}, out: make(chan []byte), ended: make(chan struct{})}
-		f.job = func() (string, string, time.Duration) { return "shell", "/", 0 }
-		s, _ := shelved(t, keeping(0), map[string][]byte{keptNow: file}, func(uint32, uint32, []string, string, int, int) (program, error) { return f, nil })
-		s.says = nil
-		time.Sleep(50 * time.Millisecond)
-		if f.sent(t, 0) != "" {
-			t.Error("a line is typed to a shell that does not read")
-		}
-		if ss := s.sessions[1]; first {
-			c := s.newConn(nil)
-			v, _, _ := ss.join(c, &wire.Attach{Cols: 80, Rows: 24}, false)
-			ss.input(v, &terminal.Event{Type: terminal.EventKey, Key: terminal.KeyRune, Rune: 'x', Text: "x"}, nil)
-		}
-		if f.edits.Store(true); !first {
-			if got := f.sent(t, 8); got != "nvim -S\r" {
-				t.Errorf("a shell that reads is typed %q", got)
+	file := func(program string) []byte {
+		return (&layout{Last: 1, Sessions: []placed{{1, 80, 24, program, "/", nil}}, Tree: tree{Rev: 1, Last: 1, Group: 1, Tab: 1, Groups: []*group{{ID: 1, Shown: 1, Name: "a", Rev: 1, Tabs: []*tab{{Tab: wire.Tab{ID: 1, Focus: 1, Parts: []wire.Part{{ID: 1}}}, Rev: 1}}}}}}).bytes()
+	}
+	for _, of := range []struct{ shell, program, first, sent, why string }{
+		{"sh", "nvim", "", "nvim -S\r", ""},
+		{"sh", "nvim", "x", "x", "something else was typed first"},
+		{"zsh", "less", "", "less 'a b'\r", ""},
+		{"tcsh", "nvim", "", "nvim -S\r", ""},
+		{"tcsh", "less", "", "", "tcsh reads a word in quotes in a way of its own"},
+		{"", "nvim", "", "", "its shell came to read no line"},
+	} {
+		t.Run(of.shell+" "+of.program+of.first, func(t *testing.T) {
+			t.Parallel()
+			f := &fake{state: pty.State{Terminal: -1}, out: make(chan []byte), ended: make(chan struct{})}
+			f.job = func() (string, string, time.Duration) { return of.shell, "/", 0 }
+			cfg := keeping(0)
+			cfg.Restore.Programs = map[string][]config.Again{"nvim": {{Run: []string{"nvim", "-S"}}}, "less": {{Run: []string{"less", "a b"}}}}
+			s, _ := shelved(t, cfg, map[string][]byte{keptNow: file(of.program)}, func(uint32, uint32, []string, string, int, int) (program, error) { return f, nil })
+			says := func() string {
+				s.mu.Lock()
+				defer s.mu.Unlock()
+				return s.says[len(s.says)-1].Text
 			}
-			continue
-		}
-		for range 100 {
-			s.mu.Lock()
-			n := len(s.says)
-			s.mu.Unlock()
-			if n > 0 {
-				break
+			time.Sleep(50 * time.Millisecond)
+			if f.sent(t, 0) != "" {
+				t.Error("a line is typed to a shell that does not read")
 			}
-			time.Sleep(10 * time.Millisecond)
-		}
-		if got := f.sent(t, 1); got != "x" || len(s.says) != 1 || s.says[0].Session != 1 || s.says[0].Text != "nvim ran in it, and is not run again: something else was typed first" {
-			t.Errorf("behind a key typed the shell is sent %q, and the server tells %+v", got, s.says)
+			if of.first != "" {
+				v, _, _ := s.sessions[1].join(s.newConn(nil), &wire.Attach{Cols: 80, Rows: 24}, false)
+				s.sessions[1].input(v, &terminal.Event{Type: terminal.EventKey, Key: terminal.KeyRune, Rune: 'x', Text: "x"}, nil)
+			}
+			f.edits.Store(true)
+			want := of.program + " ran in it, and is not run again: " + of.why
+			for end := time.Now().Add(againMost + 5*time.Second); of.why != "" && says() != want && time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+			}
+			if got := says(); of.why != "" && got != want {
+				t.Errorf("the server tells %q, and not %q", got, want)
+			}
+			if got := f.sent(t, len(of.sent)); got != of.sent {
+				t.Errorf("the shell is sent %q, and not %q", got, of.sent)
+			}
+		})
+	}
+}
+
+// A shell that runs a script, or a command it was given, reads no line, whatever options it has
+func TestAShellAtItsPromptIsToldByItsArguments(t *testing.T) {
+	for line, want := range map[string]bool{"": true, "-i": true, "-l": true, "--login": true, "--rcfile f -i": true, "--rcfile f": true, "-o vi": true, "+o history": true, "--noprofile --norc": true,
+		"-f": true, "x.sh": false, "-e x.sh": false, "-c id": false, "-ic id": false, "--rcfile f x.sh": false, "-o vi x.sh": false, "-- x.sh": false, "--command=id": false} {
+		if got := prompts(strings.Fields(line)); got != want {
+			t.Errorf("one run with %q is at its prompt: %v", line, got)
 		}
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -342,24 +343,27 @@ func (s *server) remake(m *making) (*session, error) {
 // retype types a program's line to the new shell of a pane, once that reads one as its line editor
 // does: ahead of that the line would show twice, or answer what the shell asks as it starts
 func (s *server) retype(ss *session, m *making) {
-	shell, why := filepath.Base(m.argv[0]), ""
+	line, why := quoted(m.again), ""
 	for end := time.Now().Add(againMost); why == ""; time.Sleep(againStep) {
 		s.gate.enter()
-		ready := ss.prog.Edits()
-		if ready {
-			name, _, _, _ := ss.prog.Foreground()
-			ready = name == shell
-		}
+		name, args := ss.prog.Reader()
 		s.gate.leave()
+		quotes, shell := shellNames[name]
+		shell = shell && prompts(args)
+		reads := shell && (quotes || line == strings.Join(m.again, " "))
 		switch {
 		case !ss.again.Load():
 			why = "something else was typed first"
-		case ready && ss.again.CompareAndSwap(true, false):
-			ss.queue([]byte(quoted(m.again) + "\r"))
+		case reads && ss.again.CompareAndSwap(true, false):
+			ss.queue([]byte(line + "\r"))
 			return
-		case time.Now().After(end):
-			ss.again.Store(false)
+		case time.Now().Before(end):
+		case name == "":
 			why = "its shell came to read no line"
+		case shell:
+			why = clean(name, wire.MaxName) + " reads a word in quotes in a way of its own"
+		default:
+			why = clean(name, wire.MaxName) + " is in front there, and no shell at its prompt"
 		}
 		select {
 		case <-ss.done:
@@ -367,7 +371,28 @@ func (s *server) retype(ss *session, m *making) {
 		default:
 		}
 	}
+	ss.again.Store(false)
 	s.say(m.id, "%s ran in it, and is not run again: %s", clean(m.name, wire.MaxName), why)
+}
+
+// shellNames are the programs that a line is typed to, by the names the kernel has them under, and
+// whether each reads words that are quoted as quoted does
+var shellNames = map[string]bool{"ash": true, "bash": true, "dash": true, "fish": true, "ksh": true, "ksh93": true, "mksh": true, "sh": true, "zsh": true,
+	"csh": false, "elvish": false, "nu": false, "tcsh": false}
+
+// prompts is whether a shell run with args reads its commands from the terminal: from no script
+// nor, by -c, from its arguments. An option of a value it does not know it takes for a script's.
+func prompts(args []string) bool {
+	for i := 0; i < len(args); i++ {
+		switch arg := args[i]; {
+		case slices.Contains([]string{"--rcfile", "--init-file", "--init-command", "--emulate", "-C", "-o", "+o", "-O", "+O"}, arg):
+			i++
+		case !strings.HasPrefix(arg, "-") && !strings.HasPrefix(arg, "+"), strings.HasPrefix(arg, "--command"),
+			!strings.HasPrefix(arg, "--") && strings.Contains(arg, "c"):
+			return false
+		}
+	}
+	return true
 }
 
 // quoted is argv as any shell reads it: what may mean something to one is in single quotes, and

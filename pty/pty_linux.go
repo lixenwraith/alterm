@@ -1,8 +1,11 @@
 package pty
 
 import (
+	"errors"
+	"io/fs"
 	"math"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -17,11 +20,11 @@ func open() (master, slave *os.File, err error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	n, err := unix.IoctlGetUint32(m, unix.TIOCGPTN)
+	name, err := devName(m)
 	if err == nil {
 		err = unix.IoctlSetPointerInt(m, unix.TIOCSPTLCK, 0)
 	}
-	name, s := "/dev/pts/"+strconv.FormatUint(uint64(n), 10), 0
+	s := 0
 	if err == nil {
 		s, err = unix.Open(name, unix.O_RDWR|unix.O_NOCTTY|unix.O_CLOEXEC, 0)
 	}
@@ -30,6 +33,12 @@ func open() (master, slave *os.File, err error) {
 		return nil, nil, err
 	}
 	return os.NewFile(uintptr(m), "/dev/ptmx"), os.NewFile(uintptr(s), name), nil
+}
+
+// devName is the slave's of the master fd
+func devName(fd int) (string, error) {
+	n, err := unix.IoctlGetUint32(fd, unix.TIOCGPTN)
+	return "/dev/pts/" + strconv.FormatUint(uint64(n), 10), err
 }
 
 // closeOthers marks every descriptor past the three a program is handed to close
@@ -85,15 +94,48 @@ func (p *PTY) members(group int) (pids []int) {
 			pids = append(pids, look[0])
 			continue
 		}
-		tasks, _ := os.ReadDir(proc(look[0]) + "/task")
-		for _, t := range tasks { // a process is the child of the thread that began it
-			b, _ := os.ReadFile(proc(look[0]) + "/task/" + t.Name() + "/children")
-			for pid := range strings.FieldsSeq(string(b)) {
-				if n, err := strconv.Atoi(pid); err == nil {
-					look = append(look, n)
-				}
+		look = append(look, children(look[0])...)
+	}
+	return pids
+}
+
+// children are the processes that pid began, the last of them last
+func children(pid int) (pids []int) {
+	tasks, _ := os.ReadDir(proc(pid) + "/task")
+	for _, t := range tasks { // a process is the child of the thread that began it
+		b, _ := os.ReadFile(proc(pid) + "/task/" + t.Name() + "/children")
+		for child := range strings.FieldsSeq(string(b)) {
+			if n, err := strconv.Atoi(child); err == nil {
+				pids = append(pids, n)
 			}
 		}
 	}
 	return pids
+}
+
+// last is the process that pid, one of group's, began last in its group and that holds the
+// terminal, and that one in turn; pid itself where it began none
+func (p *PTY) last(group, pid int) int {
+	tty := ""
+	p.control(func(fd uintptr) { tty, _ = devName(int(fd)) })
+	for {
+		of := slices.DeleteFunc(children(pid), func(n int) bool {
+			g, err := unix.Getpgid(n)
+			return err != nil || g != group || !holds(n, tty)
+		})
+		if len(of) == 0 {
+			return pid
+		}
+		pid = of[len(of)-1]
+	}
+}
+
+// holds is whether process pid may read the terminal tty: that is its standard input, or open beside
+// its three, or the kernel does not tell, as of another user's
+func holds(pid int, tty string) bool {
+	fds, err := os.ReadDir(proc(pid) + "/fd")
+	return errors.Is(err, fs.ErrPermission) || slices.ContainsFunc(fds, func(f os.DirEntry) bool {
+		of, _ := os.Readlink(proc(pid) + "/fd/" + f.Name())
+		return (of == tty || of == "/dev/tty") && f.Name() != "1" && f.Name() != "2"
+	})
 }
