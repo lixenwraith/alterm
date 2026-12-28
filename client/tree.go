@@ -29,8 +29,6 @@ type record struct {
 	asks          int
 	copied        [core.Selections]uint32
 	old           bool
-
-	left int64 // when a frame showed it last, or the client came to know of it, in nanoseconds since 1970
 }
 
 // ask is a change of the tree asked for and not answered yet, by the client's number for it
@@ -237,7 +235,7 @@ func (c *client) session(id uint32) *session {
 func (c *client) record(id uint32) *record {
 	r := c.records[id]
 	if r == nil {
-		r = &record{old: !c.begun, left: time.Now().UnixNano()}
+		r = &record{old: !c.begun}
 		c.records[id] = r
 	}
 	return r
@@ -452,7 +450,7 @@ func (c *client) hidden(s *session) (kept bool) {
 			s.mode.goes, s.mode.then = nil, nil
 		}
 		s.attached, s.owes, s.asking, s.coloring, s.naming, s.told = false, false, false, false, false, size{}
-		s.of.left, s.fails, s.pane.Failed = time.Now().UnixNano(), nil, nil
+		s.fails, s.pane.Failed = nil, nil
 		c.put(&wire.Detach{Session: s.id})
 	}
 	return s.mode != nil || s.screen.Back > 0 || s.sel != nil

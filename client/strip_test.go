@@ -228,65 +228,57 @@ func TestACommandsEndIsLookedUp(t *testing.T) {
 	}
 }
 
-// A tab tells that a command ended in it since it was shown, by the settings' mark and style, and that
-// one failed by those over them, under the bell's; until it is shown. One that ended while the tab was
-// shown is none, though the tree tells of it later, nor is one that runs; and with nothing set no tab
-// shows any of it.
+// A tab tells that a command ended in it while no client showed it, as its pane's facts say, by the
+// settings' mark and style, and that one failed by those over them, under the bell's: whenever that was,
+// though another runs since, and until the tab is shown; and with nothing set no tab shows any of it
 func TestATabTellsOfACommandThatEndedUnseen(t *testing.T) {
 	const set1 = "[strip]\nstyle = \"on #262626\"\ntab = { text = \" {number}{marks} \" }\nbell = { style = \"#0000ff\" }\nunseen = { style = \"on #111111\" }\nended = { mark = \"*\", style = \"#00ff00\" }\nfailed = { mark = \"x\", style = \"#ff0000\" }\n"
 	for text, wants := range map[string][]string{
-		set1: {" 2- ", " 2#*- 00ff00", " 2#*- 00ff00", " 2#x- ff0000", " 2!#x- 0000ff", " 2#- ", " 2#- "},
-		strings.Replace(set1, `mark = "x", `, "", 1):                                {" 2- ", " 2#*- 00ff00", " 2#*- 00ff00", " 2#*- ff0000", " 2!#*- 0000ff", " 2#- ", " 2#- "},
-		"[strip]\nstyle = \"on #262626\"\ntab = { text = \" {number}{marks} \" }\n": {" 2- ", " 2#- ", " 2#- ", " 2#- ", " 2!#- ", " 2#- ", " 2#- "},
+		set1: {" 2- ", " 2#*- 00ff00", " 2#*- 00ff00", " 2#x- ff0000", " 2!#x- 0000ff", " 2#- "},
+		strings.Replace(set1, `mark = "x", `, "", 1):                                {" 2- ", " 2#*- 00ff00", " 2#*- 00ff00", " 2#*- ff0000", " 2!#*- 0000ff", " 2#- "},
+		"[strip]\nstyle = \"on #262626\"\ntab = { text = \" {number}{marks} \" }\n": {" 2- ", " 2#- ", " 2#- ", " 2#- ", " 2!#- ", " 2#- "},
 	} {
-		synctest.Test(t, func(t *testing.T) {
-			at := func(d time.Duration) int64 { return time.Now().Add(d).UnixNano() }
-			started := wire.Command{Mark: core.MarkLine, Began: at(-time.Hour), Took: int64(time.Minute), Status: 1}
-			o := overHub(t, set(t, text), 60, 5)
-			o.start(nil, wire.Place{To: o.group}, "", nil)
+		o := overHub(t, set(t, text), 60, 5)
+		o.start(nil, wire.Place{To: o.group}, "", nil)
+		o.settles()
+		second := o.focus.id
+		var of wire.Pane
+		o.hub.marks[second] = func(p *wire.Pane) {
+			p.Wrote, p.Rang, p.Ended, p.Failed, p.Command = of.Wrote, of.Rang, of.Ended, of.Failed, of.Command
+		}
+		tells := func(p wire.Pane) string {
+			of = p
+			o.handle(arrives(o.hub.tells(0)))
 			o.settles()
-			second := o.focus.id
-			var of wire.Pane
-			o.hub.marks[second] = func(p *wire.Pane) { p.Wrote, p.Rang, p.Command = of.Wrote, of.Rang, of.Command }
-			tells := func(p wire.Pane) string {
-				of = p
-				o.handle(arrives(o.hub.tells(0)))
-				o.settles()
-				frame, _ := o.term.last()
-				runs, styles := styled(frame[4*60:])
-				for i, run := range runs {
-					if strings.HasPrefix(run, " 2") {
-						says := strings.TrimRight(run, " ") + " "
-						if styles[i].Attrs&terminal.AttrFgDefault == 0 {
-							says += strings.TrimPrefix(styles[i].Fg.Hex(), "#")
-						}
-						return says
+			frame, _ := o.term.last()
+			runs, styles := styled(frame[4*60:])
+			for i, run := range runs {
+				if strings.HasPrefix(run, " 2") {
+					says := strings.TrimRight(run, " ") + " "
+					if styles[i].Attrs&terminal.AttrFgDefault == 0 {
+						says += strings.TrimPrefix(styles[i].Fg.Hex(), "#")
 					}
-				}
-				return ""
-			}
-			tells(wire.Pane{Command: started})
-			time.Sleep(time.Second)
-			o.showTab(o.tree.Groups[0].Tabs[0]) // it is hidden from here on
-			o.settles()
-			time.Sleep(time.Second)
-			ran := wire.Command{Mark: core.MarkLine, Began: at(-500 * time.Millisecond), Took: int64(400 * time.Millisecond)}
-			failed, runs, before := ran, ran, ran
-			failed.Status, runs.Mark, runs.Status, runs.Took, before.Began = 3, core.MarkOutput, -1, 0, at(-1500*time.Millisecond)
-			for i, p := range []wire.Pane{{Command: started}, {Wrote: true, Command: ran}, {Wrote: true, Command: ran}, {Wrote: true, Command: failed}, {Wrote: true, Rang: true, Command: failed}, {Wrote: true, Command: runs}, {Wrote: true, Command: before}} {
-				if got := tells(p); got != wants[i] {
-					t.Errorf("%q, step %d: the tab reads %q, want %q", text, i, got, wants[i])
+					return says
 				}
 			}
-			tells(wire.Pane{Command: failed})
-			o.showTab(o.tree.Groups[0].Tabs[1])
+			return ""
+		}
+		shows := func(tab int) {
+			o.showTab(o.tree.Groups[0].Tabs[tab])
 			o.settles()
-			time.Sleep(time.Second)
-			o.showTab(o.tree.Groups[0].Tabs[0])
-			o.settles()
-			if got := tells(wire.Pane{Command: failed}); got != " 2- " {
-				t.Errorf("%q: shown since, the tab reads %q", text, got)
+		}
+		shows(0)
+		seen := wire.Command{Mark: core.MarkLine, Began: time.Now().UnixNano(), Took: int64(time.Minute), Status: 1} // while a client showed it
+		runs := wire.Command{Mark: core.MarkOutput, Status: -1, Began: time.Now().UnixNano()}
+		for i, p := range []wire.Pane{{Command: seen}, {Wrote: true, Ended: true}, {Wrote: true, Ended: true, Command: runs}, {Wrote: true, Ended: true, Failed: true}, {Wrote: true, Rang: true, Ended: true, Failed: true}, {Wrote: true}} {
+			if got := tells(p); got != wants[i] {
+				t.Errorf("%q, step %d: the tab reads %q, want %q", text, i, got, wants[i])
 			}
-		})
+		}
+		tells(wire.Pane{Ended: true, Failed: true})
+		shows(1)
+		if frame, _ := o.term.last(); strings.ContainsAny(texts(frame, 60)[4], "*x") {
+			t.Errorf("%q: shown, the strip reads %q", text, texts(frame, 60)[4])
+		}
 	}
 }

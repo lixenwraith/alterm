@@ -154,10 +154,7 @@ func (c *client) tells(g *wire.Group, t *wire.Tab, at int) view.Tab {
 		}
 		of, s := c.paneOf(part.ID), c.find(part.ID)
 		if s == nil || !s.shown {
-			rang, wrote = rang || of.Rang, wrote || of.Wrote
-			if of.Mark != core.MarkOutput && of.Began+of.Took > c.record(part.ID).left {
-				ended, failed = ended || of.Began > 0, failed || of.Status > 0
-			}
+			rang, wrote, ended, failed = rang || of.Rang, wrote || of.Wrote, ended || of.Ended, failed || of.Failed
 		}
 		copied = copied || c.setBy[0] == part.ID || c.setBy[1] == part.ID
 		if part.ID == t.Focus {

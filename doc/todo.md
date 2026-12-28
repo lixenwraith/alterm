@@ -48,15 +48,6 @@ A `Found` tells of a mark when its command began and how long it took (`Began`, 
 says so: the strip's pieces tell of the last command whatever is shown. Closes with the pieces, scrolled back or
 in the mode, telling of the command there.
 
-## A tab tells of a command that ended by its own client's clock
-
-- Priority: P2
-- Affected files: `client/tree.go`, `client/strip.go`
-
-A client marks a tab by when it showed that last itself, so one that starts later marks nothing that ended before,
-and a tab another client showed since is marked all the same. A pane's facts say that a command ended with no client
-attached, and that one failed (`Ended`, `Failed`). Closes with those in the place of `record.left`.
-
 ## A command line is taken as the screen has it
 
 - Priority: P3

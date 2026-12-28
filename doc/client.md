@@ -120,8 +120,8 @@ lays out its frames and `config` reads its settings.
   client's keys, for a tenth of a second. The tree tells of it by then, and of none that ended sooner.
 - One that runs is counted by the timer of the strip's clocks, from when it began by the machine's clock. While the
   strip has no row of its own nothing is, and its time shows nowhere.
-- A tab tells of a command that ended behind the time a frame of this client's showed its pane last, by when the
-  command began and how long it took, both of the machine's one clock.
+- A tab tells of a command that ended, and of one that failed, as the server says of its panes (`wire.Pane`'s
+  `Ended` and `Failed`): with no client attached, so what another client showed is seen.
 
 ### Its commands and clocks
 
