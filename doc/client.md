@@ -143,7 +143,7 @@ lays out its frames and `config` reads its settings.
 ## The cursor
 
 - `view` gives the cursor of the pane with the focus as its program has it, or the mode's, and the client
-  makes of that the settings' (`client.setCursor`): its shape, its color and whether it is shown now.
+  makes of that the settings' (`client.styled`): its shape, its color and whether it is shown now.
 - terminal draws a cursor in the color of the text beneath it, so its color is that text's: the cells it is
   over take it (`view.View.Ink`) for one frame, and are put back as the next begins. The cursors of panes
   without the focus are laid in cells so too, a block as they are reversed and a line as they are
@@ -151,7 +151,7 @@ lays out its frames and `config` reads its settings.
 - In the window alterm blinks it, and terminal is given a steady one: a timer of the client's goes off as it
   is to be shown or hidden next, and its cells have the color while it is shown alone. With nothing set that
   is when terminal would, 530 ms each for 28 of them. It stops at rest, and for a steady cursor or a hidden
-  one there is none.
+  one there is none. The cursor goes to terminal alone then, but for one of a color, whose cells a frame has.
 - Nested the terminal blinks its own, which a frame each half second over a slow link would do no better.
 - `cursor_find` has the frame light the pane (`view.View.find`), over its cells as above, so the frame behind
   it is the one ahead of it cell for cell. The cursor then blinks by the same timer nested too, 100 ms each,
@@ -973,3 +973,24 @@ a file of every key                6.96    6.86    7.59      260     640
 
 - Two thirds of the reading is config's: its paths registered, and each value copied as it is taken.
 - The binary is 7.37 MB for 6.57.
+
+The cursor's settings and the panes', on terminal v0.43.0, against the build before them and a copy of that:
+`BenchmarkFrame`, medians in ns of 14 to 16 rounds in turn, and of the first two rows over eight layouts of the
+linker's, five rounds each; benchstat's kind of test finds no change past the copy's own, 3.4 % at most:
+
+```
+                                       before      copy      this
+one row                                   362       362       366
+one row, of one of four panes             256       256       259
+every row                               14552     14386     14441
+every row, of one of four panes          2572      2578      2602
+one row, of another of four panes           -         -       255
+every row, of another of four panes         -         -      2552
+one row, dimmed, of another                 -         -       347
+every row, dimmed, of another               -         -      4948
+```
+
+- With none of it set a frame takes 25 instructions more of 1,414: whether any is, and whose cursor it is.
+- A pane dimmed costs 0.6 ns a cell of the rows an update marks, 3,808 cells in the last row.
+- A window whose cursor blinks takes 0.7 to 1.4 ms of CPU a second for its 15 s, the build before 0.9 to 1.1,
+  three windows of each at once; then neither wakes. With `blink_rest = 0` it goes on taking that.

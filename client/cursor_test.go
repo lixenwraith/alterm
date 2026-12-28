@@ -147,7 +147,7 @@ func TestTheCursorsSettingsChangeItsCellsAlone(t *testing.T) {
 				if ink, _ := terminal.CellColors(is[at1]); own && window && ink != (color.RGB{R: 0xff, G: 0xb0}) {
 					t.Fatalf("%q, seed %d, %s: the cursor is drawn in %v", c.text, seed, what, ink)
 				}
-				from, to := p.term.placed.Over(is, p.term.w, p.term.h)
+				from, to := p.term.cursor.Over(is, p.term.w, p.term.h)
 				same := slices.Equal(is[from:to], was[from:to])
 				if from < to && same == (own && window) {
 					t.Fatalf("%q, in a window %v, seed %d, %s: the cells of the cursor are %+v, were %+v", c.text, window, seed, what, is[from:to], was[from:to])
@@ -160,13 +160,13 @@ func TestTheCursorsSettingsChangeItsCellsAlone(t *testing.T) {
 				if window {
 					at = want[1]
 				}
-				if got := p.term.placed; got.Shape != at || !got.Visible || got.X != q.term.placed.X || got.Y != q.term.placed.Y {
+				if got := p.term.cursor; got.Shape != at || !got.Visible || got.X != q.term.placed.X || got.Y != q.term.placed.Y {
 					t.Fatalf("%q, in a window %v: a program's shape %d is the cursor %+v, want the shape %d", c.text, window, asked, got, at)
 				}
 				differs(fmt.Sprintf("shape %d", asked), c.own && (!strings.HasPrefix(c.text, "bar") || asked >= barBlinks), c.idle != nil)
 				p.asks(1, asked, false)
 				q.asks(1, asked, false)
-				if differs("the cursor hidden", false, c.idle != nil); p.term.placed.Visible {
+				if differs("the cursor hidden", false, c.idle != nil); p.term.cursor.Visible {
 					t.Fatalf("%q: a cursor its program hides is shown", c.text)
 				}
 			}
@@ -195,10 +195,10 @@ func TestAWindowWithoutTheFocusHasACursorOfItsOwn(t *testing.T) {
 		for _, window := range []bool{true, false} {
 			p := newPointed(t, "[cursor]\n"+text+"\n", window, 7)
 			p.asks(1, bar, true)
-			was, frame := p.term.placed, slices.Clone(p.view.Cells)
+			was, frame := p.term.cursor, slices.Clone(p.view.Cells)
 			p.event(focus(false))
 			p.draw()
-			got := p.term.placed
+			got := p.term.cursor
 			if want := (terminal.Cursor{X: was.X, Y: was.Y, Shape: want, Visible: want != 0}); window && (got.Visible != want.Visible || want.Visible && got != want) || !window && got != was {
 				t.Errorf("%q, in a window %v: without the focus the cursor is %+v, want %+v", text, window, got, want)
 			}
@@ -206,8 +206,8 @@ func TestAWindowWithoutTheFocusHasACursorOfItsOwn(t *testing.T) {
 				t.Errorf("%q, in a window %v: its cells take a color %v", text, window, !colored)
 			}
 			p.event(focus(true))
-			if p.draw(); p.term.placed != was || !slices.Equal(p.view.Cells, frame) {
-				t.Errorf("%q, in a window %v: the focus back, the cursor is %+v, want %+v", text, window, p.term.placed, was)
+			if p.draw(); p.term.cursor != was || !slices.Equal(p.view.Cells, frame) {
+				t.Errorf("%q, in a window %v: the focus back, the cursor is %+v, want %+v", text, window, p.term.cursor, was)
 			}
 		}
 	}
@@ -241,7 +241,7 @@ func TestTheCursorIsFound(t *testing.T) {
 			}
 			p.handle(arrives(p.at[1]))
 			p.halves(time.Minute)
-			was, at := slices.Clone(p.view.Cells), p.term.placed
+			was, at := slices.Clone(p.view.Cells), p.term.cursor
 			said(p.client)
 			for _, k := range [][]string{{"f9"}, {"ctrl_b", "9"}}[map[bool]int{true: 0, false: 1}[window]] {
 				p.event(stroke(t, k))
@@ -283,8 +283,8 @@ func TestTheCursorIsFound(t *testing.T) {
 					t.Fatalf("seed %d: cell %d,%d shows %q, not %q", seed, x, y, c.Rune, was[i].Rune)
 				}
 			}
-			if now := p.term.placed; now.Visible != shown || shown && now.Shape&1 != 0 || len(said(p.client)) > 0 {
-				t.Fatalf("seed %d: the cursor is %+v as its marks come", seed, p.term.placed)
+			if now := p.term.cursor; now.Visible != shown || shown && now.Shape&1 != 0 || len(said(p.client)) > 0 {
+				t.Fatalf("seed %d: the cursor is %+v as its marks come", seed, p.term.cursor)
 			}
 			turns, woke := p.halves(most + ms)
 			want := 0
@@ -294,8 +294,8 @@ func TestTheCursorIsFound(t *testing.T) {
 			if len(turns) != want || woke != want+1 {
 				t.Fatalf("seed %d: in %v the cursor is shown or hidden at %v, woken %d", seed, most, turns, woke)
 			}
-			if !slices.Equal(p.view.Cells, was) || p.term.placed != at {
-				t.Fatalf("seed %d: past its time the cursor is %+v, was %+v, or a cell is another", seed, p.term.placed, at)
+			if !slices.Equal(p.view.Cells, was) || p.term.cursor != at {
+				t.Fatalf("seed %d: past its time the cursor is %+v, was %+v, or a cell is another", seed, p.term.cursor, at)
 			}
 			if p.caret.at.Visible && window && p.caret.at.Shape&1 != 0 {
 				if turns, _ := p.halves(time.Second); len(turns) == 0 || turns[0] != 529*ms {
@@ -322,7 +322,7 @@ func TestTheCursorIsFoundWhereItsViewIs(t *testing.T) {
 				p.serve()
 			}
 			if p.focus.mode != nil {
-				if at := p.term.placed; c.x < 0 {
+				if at := p.term.cursor; c.x < 0 {
 					c.x, c.y = at.X, at.Y
 				}
 			}
@@ -355,7 +355,7 @@ func TestTheModesCursorKeepsItsShape(t *testing.T) {
 	}{{"ctrl_shift_space", block}, {"v", underline}, {"?", block}} {
 		p.event(stroke(t, of.keys))
 		p.draw()
-		at := p.term.placed
+		at := p.term.cursor
 		if ink, _ := terminal.CellColors(p.view.Cells[at.Y*p.term.w+at.X]); at.Shape != of.want || !at.Visible || ink != (color.RGB{R: 0xff, G: 0xb0}) {
 			t.Errorf("after %s the cursor is %+v in %v, want the shape %d", of.keys, at, ink, of.want)
 		}
@@ -368,15 +368,18 @@ func (p *pointed) halves(d time.Duration) (at []time.Duration, woke int) {
 	began, end := time.Now(), time.After(d)
 	p.owed = true
 	p.draw()
-	for was := p.term.placed.Visible; ; {
+	for was := p.term.cursor.Visible; ; {
 		select {
 		case <-end:
 			return at, woke
 		case <-p.caret.due.C:
 			woke++
-			p.owed = true
+			p.flip()
+			if drawn := p.owed; drawn != (p.caret.inked || !p.caret.found.IsZero()) {
+				panic("a frame is drawn for a cursor alone, or none for its cells")
+			}
 			p.draw()
-			if is := p.term.placed.Visible; is != was {
+			if is := p.term.cursor.Visible; is != was {
 				at, was = append(at, time.Since(began)), is
 			}
 		}
@@ -406,8 +409,8 @@ func TestACursorBlinksAsTheSettingsHaveIt(t *testing.T) {
 			q.asks(1, c.asked, true)
 			bare := q.view.Cells
 			at, woke := p.halves(time.Minute - ms)
-			if len(at) != c.most || woke != c.most || !p.term.placed.Visible && c.most%2 == 0 {
-				t.Fatalf("%q: in a minute the cursor is shown or hidden %d times, woken %d, and shown last %v; want %d", c.text, len(at), woke, p.term.placed.Visible, c.most)
+			if len(at) != c.most || woke != c.most || !p.term.cursor.Visible && c.most%2 == 0 {
+				t.Fatalf("%q: in a minute the cursor is shown or hidden %d times, woken %d, and shown last %v; want %d", c.text, len(at), woke, p.term.cursor.Visible, c.most)
 			}
 			for i, d := range at {
 				if d != time.Duration(i+1)*c.half {
@@ -423,7 +426,7 @@ func TestACursorBlinksAsTheSettingsHaveIt(t *testing.T) {
 			if at, _ := p.halves(c.half + ms); len(at) != 1 || at[0] != c.half {
 				t.Fatalf("%q: moved, it is hidden at %v, want %v", c.text, at, c.half)
 			}
-			if p.term.placed.Visible || !slices.Equal(p.view.Cells, bare) {
+			if p.term.cursor.Visible || !slices.Equal(p.view.Cells, bare) {
 				t.Fatalf("%q: hidden, its cells are not as without a cursor", c.text)
 			}
 			p.asks(1, c.asked, false)

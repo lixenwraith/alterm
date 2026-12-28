@@ -11,6 +11,7 @@ import (
 // caret is the terminal's cursor as the client gave it last
 type caret struct {
 	shape terminal.CursorShape
+	set   bool // the settings have a word in how it is drawn here
 
 	// Where alterm has it blink: the cursor as the last frame had it, since when that is so, and when
 	// it is shown or hidden next, where the client waits for that
@@ -18,6 +19,7 @@ type caret struct {
 	since time.Time
 	due   *time.Timer
 	waits bool
+	inked bool // its cells take a color while it is shown
 
 	found time.Time // when the command that marks it was given, zero for no marks
 }
@@ -36,28 +38,26 @@ func idle(d config.Drawn) *view.Idle {
 	return nil
 }
 
-// setCursor gives the terminal the frame's cursor as the settings have that drawn, ahead of the frame,
-// whose cells beneath it take its color
-func (c *client) setCursor(cursor terminal.Cursor) {
+// styles reports whether the settings have a word in how the cursor is drawn: in a window they do, where
+// alterm blinks it
+func (c *client) styles() bool {
+	set := &c.cfg.Cursor
+	return c.desktop != nil || set.Shape|set.Block.As|set.Underline.As|set.Bar.As != terminal.CursorDefault || set.Blink != config.BlinkProgram
+}
+
+// styled is the frame's cursor as the settings have that drawn and as it blinks now, the cells beneath it
+// of its color
+func (c *client) styled(cursor terminal.Cursor) terminal.Cursor {
 	ink := config.Ink{}
 	if cursor.Visible {
 		cursor.Shape, ink = c.drawn(cursor.Shape)
 		cursor.Visible = cursor.Shape != config.NoCursor
 	}
-	if c.desktop != nil || c.frame.Finds {
-		cursor = c.blink(cursor)
+	c.caret.inked = ink.Set
+	if cursor = c.blink(cursor); cursor.Visible && ink.Set {
+		c.view.Ink(cursor, ink.RGB)
 	}
-	if cursor.Visible {
-		if ink.Set {
-			c.view.Ink(cursor, ink.RGB)
-		}
-		if cursor.Shape != c.caret.shape {
-			c.caret.shape = cursor.Shape
-			c.term.SetCursorShape(cursor.Shape)
-		}
-		c.term.MoveCursor(cursor.X, cursor.Y)
-	}
-	c.term.SetCursorVisible(cursor.Visible)
+	return cursor
 }
 
 // drawn is the shape a cursor asked for as asked is drawn in, blinking or not, and its color. That of
@@ -103,9 +103,6 @@ func (c *client) drawn(asked terminal.CursorShape) (shape terminal.CursorShape, 
 
 // finds reports whether the cursor is marked still, and as that ends has it blink from there on
 func (c *client) finds() bool {
-	if c.caret.found.IsZero() {
-		return false
-	}
 	if time.Since(c.caret.found) < c.cfg.Cursor.Find.Time {
 		return true
 	}
@@ -129,7 +126,7 @@ func (c *client) blink(cursor terminal.Cursor) terminal.Cursor {
 		c.wait(next - gone)
 		return cursor
 	}
-	if !cursor.Visible || cursor.Shape&1 == 0 {
+	if !cursor.Visible || cursor.Shape&1 == 0 || c.desktop == nil { // which has its terminal blink it
 		c.wait(0)
 		return cursor
 	}
@@ -146,6 +143,13 @@ func (c *client) blink(cursor terminal.Cursor) terminal.Cursor {
 	cursor.Visible = half%2 == 0
 	c.wait(c.caret.since.Add((half + 1) * set.BlinkTime).Sub(now))
 	return cursor
+}
+
+// flip shows or hides the cursor as the time for that comes: by itself where no cell is another for it
+func (c *client) flip() {
+	if c.owed = c.owed || c.caret.inked || c.frame.Finds; !c.owed {
+		c.term.SetCursorVisible(c.blink(c.caret.at).Visible)
+	}
 }
 
 // wait has the client draw again after d, or for the cursor's sake no more with 0

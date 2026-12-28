@@ -351,6 +351,7 @@ func (c *client) use(cfg config.Config) {
 	if cfg.Panes.Ground.Set {
 		c.view.Ground = c.view.Own.On(cfg.Panes.Ground.RGB)
 	}
+	c.caret.set = c.styles()
 	c.view.Idle, c.view.Found = idle(cfg.Cursor.Pane), [2]color.RGB{cfg.Cursor.Find.Pane, cfg.Cursor.Find.Lines}
 	c.lay()
 	c.untold = true
@@ -480,7 +481,7 @@ func (c *client) run(r *reader) error {
 		case <-c.edge.C:
 			c.creep()
 		case <-c.caret.due.C:
-			c.owed = true
+			c.flip()
 		case <-c.strip.due.C:
 			c.tick()
 		case m := <-c.strip.prints:
@@ -586,8 +587,19 @@ func (c *client) draw() {
 	if c.renames {
 		c.rename()
 	}
-	f.Finds = c.finds()
-	c.setCursor(c.view.Draw(f))
+	f.Finds = !c.caret.found.IsZero() && c.finds()
+	cursor := c.view.Draw(f)
+	if c.caret.set || f.Finds {
+		cursor = c.styled(cursor)
+	}
+	if cursor.Visible {
+		if cursor.Shape != c.caret.shape {
+			c.caret.shape = cursor.Shape
+			c.term.SetCursorShape(cursor.Shape)
+		}
+		c.term.MoveCursor(cursor.X, cursor.Y)
+	}
+	c.term.SetCursorVisible(cursor.Visible)
 	if linked || c.view.Inked() {
 		c.extras = c.view.Extras(c.extras)
 		c.term.FlushExtras(c.view.Cells, c.extras, c.view.W, c.view.H)

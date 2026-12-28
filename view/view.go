@@ -445,16 +445,17 @@ func (p *Pane) Damage(rows []uint64, scrolled int) {
 // they, their places, the focus or the rows they have are others than at the last, and else each
 // as it changed. What Ink and the cursors of other panes are laid over is put back first.
 func (v *View) Draw(f *Frame) terminal.Cursor {
-	for i := len(v.covered) - 1; i >= 0; i-- { // the last first, as a cell may be there twice
-		v.Cells[v.covered[i].at] = v.covered[i].cell
+	if len(v.covered) > 0 {
+		v.uncover()
 	}
-	v.covered = v.covered[:0]
 	p, listed := f.focused(), f.List != nil
 	rows := f.room(v.H, p)
 	if v.whole || listed || v.listed || rows != v.room || f.Focus != v.focus || !same(f.Panes, v.panes) {
 		v.arrange(f, rows)
 	}
-	v.restrip = v.restrip || f.Label != v.label
+	if len(f.Label)+len(v.label) > 0 && f.Label != v.label {
+		v.restrip = true
+	}
 	if listed {
 		v.list(f.List, rows)
 		v.inOwn(v.body)
@@ -463,14 +464,25 @@ func (v *View) Draw(f *Frame) terminal.Cursor {
 			of.draw(v, of == p)
 		}
 	}
+	if v.Idle == nil && !f.Finds || listed {
+		return v.finish(f, p)
+	}
 	cursor := v.finish(f, p)
-	if v.Idle != nil && !listed {
+	if v.Idle != nil {
 		v.idle(f, p)
 	}
-	if f.Finds && !listed && p != nil {
+	if f.Finds && p != nil {
 		v.find(p)
 	}
 	return cursor
+}
+
+// uncover puts back the cells drawn over, the last first, as one may be there twice
+func (v *View) uncover() {
+	for i := len(v.covered) - 1; i >= 0; i-- {
+		v.Cells[v.covered[i].at] = v.covered[i].cell
+	}
+	v.covered = v.covered[:0]
 }
 
 // over is the frame's cell i, to be drawn over until the next Draw
@@ -580,6 +592,7 @@ func (v *View) arrange(f *Frame, rows int) {
 		return
 	}
 	for _, p := range f.Panes {
+		p.dim = v.Dim && p != f.focused()
 		p.put(v)
 	}
 	v.rule(f)
@@ -713,7 +726,6 @@ func (p *Pane) draw(v *View, focused bool) {
 	if p.over && v.Top && (!focused || !held && back == 0) { // the strip is over the first, and nothing moves
 		lead = 1
 	}
-	p.dim = v.Dim && !focused
 	remarked := (p.Selected != nil || p.selected) && p.reselect() || p.Link != p.link || s.Palette != p.set || turned != p.turned || (s.Numbers != nil) != p.numbered
 	if p.whole || s != p.shown || cols != p.cols || rows != p.rows || lead != p.lead || moved || remarked {
 		p.anew(v, lead, focused)

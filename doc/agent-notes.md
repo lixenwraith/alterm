@@ -361,6 +361,14 @@ techniques, a bullet each. Delete a note the code has since made impossible.
 - That two clients are alike is read from what their terminals and servers were told, key by key
   (`played`, `like`): each line taken out of `client.use` shows there within a few seeds.
 
+- A config struct with another field does not build beside the `defaults.go` it is written to: put
+  `func ownAs() (file, loose) { return spelledOut(false) }` there first, and `-update` then writes it.
+- A benchmark of a pane without the focus draws nothing until every pane had its rows: `BenchmarkFrame` ends
+  where a frame is owed still.
+- Two clients of one test are at other halves of a cursor's blink: `played.serve` has it begin anew.
+- What a cursor's settings draw is read as a frame against the one a client without them has, cell by cell
+  (`newPointed`), over cells of every kind, wide ones among them.
+
 ## Keys by hand
 
 - A real terminal's state is read from inside it: `CSI ? u` for its key flags,
@@ -398,10 +406,14 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   server, in tmux with `capture-pane`; it takes the size only once it types.
 - The first key sent to a window just mapped is lost under Xvfb with no window
   manager: wait a second, or click it.
+- `xdotool key ctrl`, twice within the time, is a double tap. In xterm and tmux it is nothing at all.
 - Shift or Ctrl alone is an event of its own, so a hand-made `Input` of a chord
   is not what the client sees: down Ctrl, down `b`, up `b`, up Ctrl.
 
 ## Builds
+
+- `make verify` under `nohup` waits for ever in `TestAWindowAskedToEndLeavesItsTabs`: a client heeds a SIGHUP
+  that was ignored as it started, and the test asks it to end by one.
 
 - The module proxy lists a terminal v0.40.0, v0.26.0's code under a tag since taken
   back, which `@latest` and `-u` took until terminal v0.41.0 retracted it: name the version
