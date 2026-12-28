@@ -907,7 +907,7 @@ func (s *server) save(l *list, k *chest) error {
 	l.Rest = pty.Running()
 	for _, ss := range all {
 		ss.mu.Lock()
-		ss.tells("", nil, "", 0) // what it did since it was looked at last
+		ss.tells("", nil, false, "", 0) // what it did since it was looked at last
 		ss.mu.Unlock()
 		st, began := ss.prog.State(), int64(0)
 		if ss.command.Began != 0 {

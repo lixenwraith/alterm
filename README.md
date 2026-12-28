@@ -449,7 +449,10 @@ ssh = [
 - The name is that of the program in the pane's foreground, as `alterm ls` lists it. Of a list the first
   counts that names no `file`, or one that is in the pane's directory and the user's own.
 - `run` is the program and its arguments, each typed as it is, whatever a shell would make of it.
-- It is not typed where the user typed something first, nor to a shell with no line editor, as dash is.
+- It is typed to a shell at its prompt, whatever `shell` in the settings names: a script that sets the
+  environment and then runs or becomes the shell is as good as that. It is not typed where the user typed
+  something first, to a shell with no line editor, as dash is, nor where the script, or the shell's own
+  file, runs another program, as tmux: `alterm ls` says so.
 - Every pane's line is typed as the server starts, so all that ran an `ssh` dial at once, and ask for what
   keys no agent holds.
 

@@ -286,9 +286,10 @@ back nothing, as it has that one's sessions, and keeps them from then on.
 ### What it holds
 
 The layout is `altk`, the version of its form, the time, whether the server was told to end then, the
-last session's number, each session's number, size, foreground program by name and directory, that one's
-arguments where a line of the settings [has them typed again](#a-programs-arguments), the tree, and a
-CRC-32 of it all. For the owner's four groups, of 70 panes, that is 9 KB.
+last session's number, each session's number, size, directory and foreground program by name, none for
+[a shell at its prompt](#what-a-panes-shell-is), that one's arguments where a line of the settings
+[has them typed again](#a-programs-arguments), the tree, and a CRC-32 of it all. For the owner's four
+groups, of 70 panes, that is 9 KB.
 
 - It is no hand-over's list: that is descriptors, processes and clients' places, true for one process,
   read from memory that no other can write, and of another version as often as the messages are. The
@@ -314,8 +315,8 @@ CRC-32 of it all. For the owner's four groups, of 70 panes, that is 9 KB.
 
 ### A program's arguments
 
-- The kernel is asked for them as it is for the program's name, of one alone that has a line with `args`
-  in `[restore.programs]`, and they are kept only where one of those takes them. So the file holds no
+- The kernel is asked for them as it is for the program's name, of a shell, and of one alone that has a line
+  with `args` in `[restore.programs]`, and they are kept only where one of those takes them. So the file holds no
   word of any other command line.
 - What takes them is `config.Again.Fits`, as they are asked for and again as the file is read: as many as the
   line has expressions, each matched whole; none past 1,024 bytes, nor all past 4,096; no control character
@@ -375,13 +376,31 @@ not by a client's `Kill` or `Change`, counts as there for five seconds:
 - Ahead of the shell its core is fed the lines that were kept, and one of the server's own: from when
   they are, whether the server was ended, and what the pane lost. What a shell writes in its first five
   seconds is no output unseen.
-- A program's line is typed as soon as the shell itself is in front and takes keys as they come (`ICANON`
-  is off, which a master tells of), ten seconds at most: typed ahead of that it would show twice, or be
-  the answer to what the shell asks as it starts. The words are quoted for sh, bash, zsh and fish alike.
+- A program's line is typed as soon as a shell takes keys as they come (`ICANON` is off, which a master
+  tells of), ten seconds at most: typed ahead of that it would show twice, or be the answer to what the
+  shell asks as it starts. The words are quoted for sh, bash, zsh, fish and ksh alike; csh, tcsh, nu and
+  elvish, which read quotes in ways of their own, are typed a line that has none.
 - What was brought back and what was not, and since when nothing can be kept, is told each client once that
   asks for it, for as long as the server is there, with the time it came to be so
   ([wire.md](wire.md#messages)); and once to who asks by the word for it ([wire.md](wire.md#frames)), as
   `alterm ls` does.
+
+### What a pane's shell is
+
+- It is told by the kernel and not by the settings' name, which may be a script's: by the name it runs
+  under (`shellNames`), and by arguments that hand it neither a script nor a command (`-c`). So one that a
+  script becomes by `exec` and one that it starts beneath itself are alike, and so is one a shell's own file
+  goes over to.
+- What takes the keys is the program begun last in the terminal's foreground process group, of those that
+  hold the terminal: as their standard input, or open beside their three, as fzf has it behind a pipe. A
+  script runs its programs in its own group, and so does a shell while it reads its files: a tmux that
+  either of them starts is in front there though the group is the script's or the shell's, and is typed
+  nothing. Nor is an ssh, nor a script that asks something itself. `alterm ls` says what was in front.
+- A program that a shell's file leaves behind it (`&`) is in the shell's group too, but holds no terminal in
+  bash. fish leaves one that does as it first starts, for a second or so, and the line waits for its end.
+- `/etc/shells` is no judge: Debian's tmux and screen put themselves there.
+- A shell at its prompt is kept with no name, and nothing is said of it: the pane has another. One that ran
+  a script is kept by its name, and so is any other program, though the settings' script may start it again.
 
 ## Updates
 

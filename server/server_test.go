@@ -199,7 +199,12 @@ func (f *fake) Arguments() (string, []string) {
 
 func (f *fake) Group() int { return int(f.group.Load()) }
 
-func (f *fake) Edits() bool { return f.edits.Load() }
+func (f *fake) Reader() (string, []string) {
+	if !f.edits.Load() {
+		return "", nil
+	}
+	return f.Arguments()
+}
 
 // write has the program write b, and returns once its core has read it
 func (f *fake) write(b string) {

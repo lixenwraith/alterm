@@ -524,6 +524,12 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   `alterm new` on a `pty.PTY` whose far end is a `vt` core that answers, late where a
   link is meant: 12 ms a run, and faults of order showed there at 1 run in 100.
 
+- The server's suite takes a minute in one process and 25 s in three: `go test -c`, and each run in `server/`
+  with every third of the names that `-test.list .` gives. Many of its tests wait and few compute.
+- What a program is typed in a shell's place is tried with `stty -icanon -echo; exec cat > file`, which takes keys
+  as a line editor does, and the file has them: as the shell, behind `.bashrc`'s last line, and behind a pipe.
+- fish leaves a python in its own process group as it first starts in a home, and once that ended its zombie, till
+  a key comes. bash gives what its files leave behind (`&`) `/dev/null` for its input, fish and zsh the terminal.
 - `TestClosingTheTerminalHangsItsProgramUp` of `pty` fails now and then beside other packages'
   tests: the shell's `read` ends with its terminal ahead of the trap the hang-up is to run.
 - A session with a fake program and no socket (`alone`) runs in a `testing/synctest` bubble: what
