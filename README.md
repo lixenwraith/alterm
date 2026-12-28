@@ -232,11 +232,12 @@ In the window, and nested with `nested_chords = true`, these chords need no pref
   `alt_enter` fills the screen
 
 The window opens 80 columns by 24 rows, or filling its screen (`maximized`). A line of its
-text is 24 pixels tall as it opens (`text_size`), and the zoom steps through 12, 16, 24,
-48, 72 and 96: those Hack is drawn at in whole pixels, a size between two being the
-smaller stretched, its edges gray. On a scaled Windows display the steps are its own
-pixels and go on by 24, to 144 at 150 %: a line that opens there at 36 steps to 48 or 24.
-A zoom lasts as long as its window.
+text is 24 pixels tall as it opens (`text_size`), any from 12 to 96, and Hack is drawn for
+each: its strokes on whole pixels, its edges in shades. A cell is half as wide as an even
+line is tall, and an odd line's is as wide as the one a pixel less: 17 gives a cell of 8 by
+17. The zoom steps by 2 pixels through the even sizes, from an odd one to the next even. On
+a scaled Windows display the steps are its own pixels and go on to 144 at 150 %: a line
+that opens there at 36 steps to 38 or 34. A zoom lasts as long as its window.
 
 In the window the pointer is that of the pane under it, and what a button held does that of the pane
 its press was on, wherever it goes. A press on a pane without the focus gives it that, and is not its

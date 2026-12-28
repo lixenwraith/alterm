@@ -101,15 +101,6 @@ where the file has every key. Closes with a start timed again on config's next v
 [client.md](client.md#measured) has it, and with `config.loose` gone if a path of a list's own type costs no
 more there.
 
-## The zoom has no size between 24 and 48 pixels
-
-- Priority: P3, after terminal's font has a strike there
-- Affected files: `config/`
-
-Hack's tallest strike is 24 pixels a line, and the next size it draws whole twice
-that, so one step of the zoom halves the grid each way. Closes with a strike of 32
-or 36 pixels in terminal's font, and `config.TextSizes` the sizes it then draws whole.
-
 ## A line is found again on a new width by its text
 
 - Priority: P3

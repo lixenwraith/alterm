@@ -315,17 +315,15 @@ var programPlaces = [...]string{"tab", "background"}
 // MaxHistory bounds the lines of history a session keeps
 const MaxHistory = 1_000_000
 
-// textLeast and textMost bound text_size, as the window does: its font's smallest strike,
-// and four times its largest
+// textLeast and textMost bound text_size, as the window does: its font's smallest cell, and
+// four times its own
 const textLeast, textMost = 12, 96
 
 // TextSizes are the pixels a line is tall at each step of the window's zoom, the display's
-// own, of which density make one of text_size's: those its font draws whole, a strike's or
-// a whole multiple of the largest's, as far as the window takes them. Any size between two
-// is the strike below it stretched, its edges gray.
-func TextSizes(density float64) []int {
-	sizes := []int{textLeast, 16}
-	for size := 24; float64(size) <= textMost*density; size += 24 {
+// own, of which density make one of text_size's: every even one, as far as the window takes
+// them. Its font draws each for itself, and an odd one that text_size names too.
+func TextSizes(density float64) (sizes []int) {
+	for size := textLeast; float64(size) <= textMost*density; size += 2 {
 		sizes = append(sizes, size)
 	}
 	return sizes

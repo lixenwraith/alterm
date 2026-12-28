@@ -3162,12 +3162,11 @@ func TestTheZoomStepsThroughTheSizesTheFontDrawsWhole(t *testing.T) {
 		keys    string
 		want    []float64 // the display's pixels
 	}{
-		{24, 1, "=====", []float64{48, 72, 96}}, {24, 1, "----", []float64{16, 12}}, {24, 1, "=0-0", []float64{48, 24, 16, 24}},
-		{20, 1, "=", []float64{24}}, {20, 1, "-", []float64{16}}, {20, 1, "==0--", []float64{24, 48, 20, 16, 12}},
-		{12, 1, "-=", []float64{16}}, {96, 1, "=-", []float64{72}},
-		{24, 1.5, "=======", []float64{48, 72, 96, 120, 144}}, {24, 1.5, "-----", []float64{24, 16, 12}},
-		{24, 1.5, "=0-0", []float64{48, 36, 24, 36}}, {96, 1.5, "=-", []float64{120}},
-		{24, 113. / 96, "==-", []float64{48, 72, 48}}, // where 48 pixels in dp come back as less than 48
+		{24, 1, "==", []float64{26, 28}}, {16, 1, "----", []float64{14, 12}}, {24, 1, "=0-0", []float64{26, 24, 22, 24}},
+		{17, 1, "=", []float64{18}}, {17, 1, "-", []float64{16}}, {17, 1, "==0--", []float64{18, 20, 17, 16, 14}},
+		{12, 1, "-=", []float64{14}}, {94, 1, "==-", []float64{96, 94}},
+		{95, 1.5, "==", []float64{144}}, {24, 1.5, "=0-0", []float64{38, 36, 34, 36}},
+		{24, 113. / 96, "==-", []float64{30, 32, 30}}, // where 30 pixels in dp come back as less than 30
 	} {
 		for _, alone := range []bool{false, true} {
 			cfg := config.Default()
@@ -3219,7 +3218,7 @@ func TestTheWheelZoomsWithItsModifierHeld(t *testing.T) {
 			got = "is the program's"
 		case len(ms) == 0 && back == wheelLines && len(sizes) == 0 && cl.focus.screen.Back == 0:
 			got = "scrolls"
-		case len(ms) == 0 && back == 0 && slices.Equal(d.sizes, []float64{48, 24}):
+		case len(ms) == 0 && back == 0 && slices.Equal(d.sizes, []float64{26, 24}):
 			got = "zooms"
 		}
 		if got != c.want {
@@ -3288,12 +3287,12 @@ func TestAZoomIsOneResizeOfTheSessionShown(t *testing.T) {
 		s.gains(2)
 		s.expect(&wire.Ack{Session: 2, Seq: 0})
 		d.events <- chord('=', terminal.ModCtrl)
-		s.expect(&wire.Resize{Session: 2, Cols: cols / 2, Rows: (rows+1)/2 - 1}) // and none that is hidden
+		s.expect(&wire.Resize{Session: 2, Cols: 36, Rows: 10}) // a step of 24 pixels to 26, and none that is hidden
 		x := keyOf(terminal.KeyRune, 'x')
 		d.events <- x // nothing went between
 		s.expect(&wire.Input{Session: 2, Event: x})
-		if frame, _ := d.last(); len(frame) != cols/2*(rows+1)/2 {
-			t.Errorf("the frame after the zoom is %d cells, want %d by %d", len(frame), cols/2, (rows+1)/2)
+		if frame, _ := d.last(); len(frame) != 36*11 {
+			t.Errorf("the frame after the zoom is %d cells, want 36 by 11", len(frame))
 		}
 	})
 	runningOn(t, d.fake, d.open, config.Default(), played)
