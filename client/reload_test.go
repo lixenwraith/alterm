@@ -236,7 +236,7 @@ func (p *played) serve() {
 				p.handle(&wire.Found{Session: m.Session, N: m.N, Lines: m.Lines})
 			case *wire.Kill:
 				p.told = append(p.told, fmt.Sprintf("session %d ended", m.Session))
-			case *wire.Ack, *wire.Resize:
+			case *wire.Ack, *wire.Resize, *wire.Colors: // which one read again tells where they are others
 			default:
 				p.told = append(p.told, fmt.Sprintf("%T %+v", m, m))
 			}
@@ -254,6 +254,8 @@ func (p *played) like(q *played) string {
 	switch {
 	case !slices.Equal(p.told, q.told):
 		return fmt.Sprintf("the server was asked\n%q, not\n%q", p.told, q.told)
+	case !slices.Equal(p.owned, q.owned):
+		return fmt.Sprintf("the server was told the colors %x, not %x", p.owned, q.owned)
 	case !slices.Equal(a, b):
 		return fmt.Sprintf("the frame shows\n%s\nin other cells than\n%s", strings.Join(texts(a, f.w), "\n"), strings.Join(texts(b, g.w), "\n"))
 	case f.placed != g.placed || f.mouse != g.mouse:

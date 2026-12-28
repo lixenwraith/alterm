@@ -567,8 +567,10 @@ first two; elsewhere each has the keys that the settings give it, and none else:
 
 ### What a program asks of alterm
 
-- A color it did not set (OSC 4 and 10 to 19), a dark background or a light one by them, is that of
-  `[colors]`, as the server read the settings.
+- A color it did not set (OSC 4 and 10 to 19), a dark background or a light one by them, is that of the client
+  that typed last in its pane. In a window those are `[colors]` and the cursor's, as `[cursor]` has it for the
+  shape the program asked for, and new ones once the settings are read again. Nested the cursor's is told, and for
+  the rest xterm's, light on black: what the terminal's own are alterm does not know.
 - That it may set the clipboard, as long as `program_copy` is on: so Neovim, from 0.12 on and with no other tool
   for it there, copies by OSC 52 with no setting of its own, over SSH too. That goes by the settings as the server
   read them, where the client has a `program_copy` read again at once.
@@ -966,8 +968,8 @@ the first: the strip names it and says why, of the first such font alone and unt
 palette's first sixteen by its number, and of a list, a selection and, where `[strip]` names
 none, the strip. A color a
 program sets lies over them in its own session, and gives way to them once it is reset
-(OSC 104, 110 and 111). A program that asks for one it did not set is told xterm's, and not
-these. The window is all `background` until its first frame, and past its whole cells after
+(OSC 104, 110 and 111). A program that asks for one it did not set is told
+[these](#what-a-program-asks-of-alterm). The window is all `background` until its first frame, and past its whole cells after
 that, whatever a program sets.
 
 A key is terminal's name for it (`ctrl_b`, `f1`, `page_up`, `escape`), `space`

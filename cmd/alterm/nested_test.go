@@ -507,6 +507,32 @@ func TestAKeysProgramRunsOverTheShell(t *testing.T) {
 	o.keys <- []byte(key + "d")
 }
 
+// asks is a session's program that asks a terminal by these OSCs, spelled as printf has them, and keeps all
+// it is told in a file; and told waits until that is as long as want, and returns it
+func asks(t *testing.T, oscs string) (script string, told func(want string) string) {
+	file := filepath.Join(t.TempDir(), "told")
+	return "stty raw -echo\nprintf '" + oscs + "'\nexec cat >'" + file + "'\n", func(want string) string {
+		var data []byte
+		for end := time.Now().Add(10 * time.Second); len(data) < len(want) && time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+			data, _ = os.ReadFile(file)
+		}
+		return string(data)
+	}
+}
+
+// Nested a program that asks for a color is told the cursor's that the settings have, and of the terminal's
+// own none that is the window's
+func TestAProgramNestedIsToldNoColorOfTheWindows(t *testing.T) {
+	const want = "\x1b]4;1;rgb:cdcd/0000/0000\a\x1b]11;rgb:0000/0000/0000\a\x1b]12;rgb:2e2e/e6e6/6b6b\a"
+	script, told := asks(t, `\033]4;1;?\007\033]11;?\007\033]12;?\007`)
+	o, _ := nest(own(t, script, "[cursor]\ncolor = \"#2ee66b\"\n[colors]\nbackground = \"#fdf6e3\"\n"+
+		`palette = ["#073642", "#dc322f", "#859900", "#b58900", "#268bd2", "#d33682", "#2aa198", "#eee8d5", "#002b36", "#cb4b16", "#586e75", "#657b83", "#839496", "#6c71c4", "#93a1a1", "#fdf6e3"]`+"\n"), client.Ask{New: true})
+	if got := told(want); got != want {
+		t.Errorf("a program is told %q, want %q", got, want)
+	}
+	o.keys <- []byte("\x02d")
+}
+
 // A key's program is told the pane that its key was pressed over: one in a tab beside its own number, and one
 // in the background, which has none, in that one's place
 func TestAKeysProgramIsToldWhatItsKeyWasPressedOver(t *testing.T) {

@@ -160,16 +160,23 @@ memory. Closes with:
 - a family's name taken in a path's place, found by font's `Names`;
 - the system's fonts found where the setting names none.
 
-## Colors are answered as the settings', whatever a client draws in
+## Nested, a program is told xterm's colors and not the terminal's
 
-- Priority: P2
-- Affected files: `client/`
+- Priority: P3, after terminal has the call
+- Affected files: `client/cursor.go`
 
-A program that asks for a color it did not set is told those of the client that typed last, as that says them by
-`Colors`, and no client does: it is told the `[colors]` of the settings as the server read them. That is right in
-a window until its settings are read again, and wrong nested in a terminal of others. Closes with the client
-sending those it draws in, with its cursor's (258), as it starts and as they change, and nested what it knows of
-the terminal's, 0 for the rest.
+The client says none of the colors of the terminal it is nested in, as it cannot ask for them, so a program that goes
+by the background takes a light terminal for a dark one. Closes with a call of terminal's that asks (OSC 4, 10 and 11)
+and hands on what is answered, and `client.tellColors` saying it.
+
+## A window's paste says not whom it is for
+
+- Priority: P3, after terminal's window has the call
+- Affected files: `client/selection.go`
+
+A selection that a program asked for comes as any paste does, and one that is empty not at all: the program then waits
+a second to be told so, and the user's own paste behind it as long. Closes with a call of terminal's window that hands
+a selection's text to who asked, an empty one's too, and `client.reads` gone.
 
 ## A program is not told that its terminal's colors changed
 

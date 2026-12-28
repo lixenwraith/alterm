@@ -1,10 +1,13 @@
 package client
 
 import (
+	"slices"
 	"time"
 
 	"github.com/lixenwraith/alterm/config"
 	"github.com/lixenwraith/alterm/view"
+	"github.com/lixenwraith/alterm/wire"
+	"github.com/lixenwraith/color"
 	"github.com/lixenwraith/terminal"
 )
 
@@ -12,7 +15,8 @@ import (
 type caret struct {
 	shape terminal.CursorShape
 	color config.Ink
-	set   bool // the settings have a word in how it is drawn here
+	told  config.Ink // what the server was told is the color of the program's with the focus
+	set   bool       // the settings have a word in how it is drawn here
 
 	// Where alterm has it blink: the cursor as the last frame had it, since when that is so, and when
 	// it is shown or hidden next, where the client waits for that
@@ -49,6 +53,9 @@ func (c *client) styles() bool {
 // styled is the frame's cursor as the settings have that drawn and as it blinks now, the terminal's given
 // its color
 func (c *client) styled(cursor terminal.Cursor) terminal.Cursor {
+	if c.inks() != c.caret.told {
+		c.tellColors()
+	}
 	if cursor.Visible {
 		ink := config.Ink{}
 		if cursor.Shape, ink = c.drawn(cursor.Shape); ink != c.caret.color {
@@ -60,25 +67,67 @@ func (c *client) styled(cursor terminal.Cursor) terminal.Cursor {
 	return c.blink(cursor)
 }
 
-// drawn is the shape a cursor asked for as asked is drawn in, blinking or not, and its color. That of
-// the mode, and of a text typed, is alterm's own, whose shape says something: it stays. Nested the
-// terminal draws its own cursor as its window loses the focus.
-func (c *client) drawn(asked terminal.CursorShape) (shape terminal.CursorShape, ink config.Ink) {
-	set, blinks := &c.cfg.Cursor, asked&1 != 0 // as DECSCUSR numbers them, a steady one the next
-	if shape = asked + asked&1; shape == terminal.CursorDefault {
+// setting is the shape, steady, of a cursor that a program asked for as asked, and how the settings have
+// that drawn
+func (c *client) setting(asked terminal.CursorShape) (shape terminal.CursorShape, as config.Drawn) {
+	set := &c.cfg.Cursor
+	if shape = asked + asked&1; shape == terminal.CursorDefault { // as DECSCUSR numbers them, a steady one behind one that blinks
 		if shape = set.Shape; shape == terminal.CursorDefault && c.desktop != nil {
 			shape = terminal.CursorBlock
 		}
 	}
-	as := config.Drawn{Color: set.Color} // of a shape that is the terminal's to know
 	switch shape {
 	case terminal.CursorBlock:
-		as = set.Block
+		return shape, set.Block
 	case terminal.CursorUnderline:
-		as = set.Underline
+		return shape, set.Underline
 	case terminal.CursorBar:
-		as = set.Bar
+		return shape, set.Bar
 	}
+	return shape, config.Drawn{Color: set.Color} // of a shape that is the terminal's to know
+}
+
+// inks is the color of the cursor of the program with the focus, whether it is shown now or the mode's is
+func (c *client) inks() config.Ink {
+	asked := terminal.CursorDefault
+	if c.focus != nil {
+		asked = terminal.CursorShape(c.focus.screen.State.Cursor)
+	}
+	_, as := c.setting(asked)
+	return as.Color
+}
+
+// tellColors tells the server the colors that the client draws in, where they are others than it told last,
+// for a program that asks for one: in a window the settings', past whose sixteen it draws in xterm's, as it
+// is taken to where it says none; nested the cursor's alone, as nothing of the terminal's own is known
+func (c *client) tellColors() {
+	own := make([]uint32, 259)
+	set := func(i int, of color.RGB) { own[i] = 1<<24 | uint32(of.R)<<16 | uint32(of.G)<<8 | uint32(of.B) }
+	if c.desktop != nil {
+		for i, of := range c.cfg.Colors.Palette {
+			set(i, of)
+		}
+		set(256, c.cfg.Colors.Foreground)
+		set(257, c.cfg.Colors.Background)
+	}
+	if c.caret.told = c.inks(); c.caret.told.Set {
+		set(258, c.caret.told.RGB)
+	}
+	for len(own) > 0 && own[len(own)-1] == 0 {
+		own = own[:len(own)-1]
+	}
+	if c.owned == nil || !slices.Equal(own, c.owned) {
+		c.owned = own
+		c.put(&wire.Colors{Colors: own})
+	}
+}
+
+// drawn is the shape a cursor asked for as asked is drawn in, blinking or not, and its color. That of
+// the mode, and of a text typed, is alterm's own, whose shape says something: it stays. Nested the
+// terminal draws its own cursor as its window loses the focus.
+func (c *client) drawn(asked terminal.CursorShape) (shape terminal.CursorShape, ink config.Ink) {
+	set, blinks := &c.cfg.Cursor, asked&1 != 0
+	shape, as := c.setting(asked)
 	if as.As != terminal.CursorDefault && c.typing == nil && c.focus.mode == nil {
 		shape = as.As
 	}

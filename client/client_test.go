@@ -584,13 +584,18 @@ func TestWhatAStartBroughtBackIsSaidOnce(t *testing.T) {
 	}
 }
 
-// greets answers a client's Hello, and tells it of the tabs there are, the last shown
+// greets answers a client's Hello, tells it of the tabs there are, the last shown, and is told the colors
+// that it draws in
 func (s *script) greets() {
 	s.t.Helper()
 	s.expect(&wire.Hello{})
 	s.send(&wire.Hello{})
 	s.expect(&wire.Watch{Reports: true})
 	s.send(ofTabs(0, len(s.tabs)-1, s.tabs...))
+	s.conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if m, err := s.r.next(); err != nil || m.Type() != wire.TypeColors {
+		s.t.Errorf("the client sent %#v, %v; want its colors", m, err)
+	}
 }
 
 // opens answers the client's ask for a tab of cols by rows cells with the session u is the first

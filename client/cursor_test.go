@@ -10,6 +10,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/lixenwraith/alterm/config"
 	"github.com/lixenwraith/alterm/core"
 	"github.com/lixenwraith/alterm/wire"
 	"github.com/lixenwraith/color"
@@ -262,6 +263,91 @@ func TestNestedACursorsColorIsSentOnceAChange(t *testing.T) {
 		if !slices.Equal(got, c.want) {
 			t.Errorf("%q, and then %q: the terminal is sent %q, want %q", c.text, c.then, got, c.want)
 		}
+	}
+}
+
+// A client tells the colors it draws in as it starts and as one of them is another, once: in a window the
+// settings', nested none of the terminal's own, and in both the cursor's, as the program with the focus has
+// it, whatever the mode's is and the focus of the window
+func TestAClientTellsTheColorsItDrawsIn(t *testing.T) {
+	const own, green, amber = `foreground = "#c0caf5"` + "\n", 0x12ee66b, 0x1ffb000
+	colored := "[cursor]\nblock = { color = \"#ffb000\" }\nbar = { color = \"#2ee66b\" }\nwindow_unfocused = { color = \"#555555\" }\n[colors]\n" + own
+	for _, window := range []bool{true, false} {
+		d := newDesk(40, 13)
+		var on terminal.Terminal = d.fake
+		if window {
+			on = d
+		}
+		c := newClient(on, io.Discard, set(t, colored))
+		told := func(what string, fg, cursor uint32) {
+			t.Helper()
+			var got [][]uint32
+			for _, m := range said(c) {
+				if m, ok := m.(*wire.Colors); ok {
+					got = append(got, m.Colors)
+				}
+			}
+			if cursor == 1 { // nothing is to be told
+				if len(got) > 0 {
+					t.Errorf("in a window %v, %s: the server is told %x", window, what, got)
+				}
+				return
+			}
+			want := make([]uint32, 259)
+			if want[258] = cursor; window {
+				for i, of := range config.Default().Colors.Palette {
+					want[i] = 1<<24 | uint32(of.R)<<16 | uint32(of.G)<<8 | uint32(of.B)
+				}
+				want[256], want[257] = fg, 1<<24
+			}
+			for len(want) > 0 && want[len(want)-1] == 0 {
+				want = want[:len(want)-1]
+			}
+			if len(got) != 1 || !slices.Equal(got[0], want) {
+				t.Errorf("in a window %v, %s: the server is told %x, want %x", window, what, got, want)
+			}
+		}
+		at := uint32(amber) // a window's own cursor is a block, and which a terminal has nobody knows
+		if !window {
+			at = 0
+		}
+		told("as it starts", 0x1c0caf5, at)
+		shows(c, ofFour(0, 1, false))
+		asks := func(id uint32, shape terminal.CursorShape) {
+			place := c.find(id).pane.Place
+			u := update(id, 0, place.W, place.H, make([]core.Cell, place.W*place.H), core.ModeCursorVisible)
+			u.State.Cursor = uint8(shape)
+			c.handle(arrives(u))
+			c.draw()
+		}
+		for id := uint32(1); id < 5; id++ {
+			asks(id, terminal.CursorDefault)
+		}
+		told("with four programs", 0, 1)
+		asks(1, bar)
+		told("a bar asked for", 0x1c0caf5, green)
+		asks(1, barBlinks)
+		asks(2, block)
+		told("one that blinks, and a block without the focus", 0, 1)
+		c.event(terminal.Event{Type: terminal.EventFocus})
+		c.draw()
+		c.enter(c.focus)
+		c.draw()
+		told("the window without the focus, and in the mode", 0, 1)
+		c.leaveMode(c.focus)
+		c.use(set(t, colored))
+		c.draw()
+		told("the settings read again", 0, 1)
+		c.use(set(t, strings.Replace(colored, own, "", 1)))
+		c.draw()
+		if window {
+			told("another foreground", 0x1c0c0c0, green)
+		} else {
+			told("another foreground", 0, 1)
+		}
+		c.use(set(t, ""))
+		c.draw()
+		told("none set", 0x1c0c0c0, 0)
 	}
 }
 

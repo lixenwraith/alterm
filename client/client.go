@@ -307,6 +307,7 @@ type client struct {
 	guards int // those asked for past the first
 	caret  caret
 	reads  reads
+	owned  []uint32 // the colors that the server was told the client draws in, nil for not yet
 }
 
 // heldKey is a key as its press, repeats and release name it
@@ -377,6 +378,7 @@ func (c *client) use(cfg config.Config) {
 		c.view.Ground = c.view.Own.On(cfg.Panes.Ground.RGB)
 	}
 	c.caret.set = c.styles() || c.caret.color.Set // which the next frame gives back
+	c.tellColors()
 	c.view.Idle, c.view.Found = idle(cfg.Cursor.Pane), [2]color.RGB{cfg.Cursor.Find.Pane, cfg.Cursor.Find.Lines}
 	for _, s := range c.sessions {
 		s.fails, s.pane.Failed, s.there, s.finds = nil, nil, nil, nil

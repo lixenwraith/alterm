@@ -551,6 +551,11 @@ A state counts it and a `Fetch` brings it.
   the screen, as none of these is any program's. Only those that differ from what the window
   draws by itself are, so with none set there is nothing to pay for either. The background
   is the window's `Backdrop` as well, where it has no cell, and a program's leaves that be.
+- What a program that asks is told of the colors it did not set the client says by `Colors` (`client.tellColors`),
+  as it starts, ahead of its first `Attach`, and as one is another: with the settings read again, and with the
+  cursor's as the program with the focus asks for another shape, but not for the mode's cursor nor for a window
+  without the focus, which are alterm's. A window tells the settings' eighteen and leaves the palette past them,
+  where it draws xterm's, unsaid. Nested nothing is said but the cursor's, and so none of the window's.
 - A screen its program reversed (DECSCNM), as terminfo's `flash` does for 100 ms where
   bash, vim or less is set to a visual bell, is drawn in the colors xterm draws one in:
   the terminal's own foreground and background change places, as the palette's 0 and 7
