@@ -160,16 +160,6 @@ memory. Closes with:
 - a family's name taken in a path's place, found by font's `Names`;
 - the system's fonts found where the setting names none.
 
-## A program reads no selection
-
-- Priority: P3
-- Affected files: `client/`
-
-With `program_paste` on the server hands a program's question for a selection (OSC 52) to the client that typed
-last, where that says in its `Watch` that it answers any (`Answers`), and none says so: each is answered at once
-by nothing. Closes with the client saying so, reading the selection an `Asked` names and sending what it holds
-by an `Answer`, or none where it will not.
-
 ## Colors are answered as the settings', whatever a client draws in
 
 - Priority: P2

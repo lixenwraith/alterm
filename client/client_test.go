@@ -434,6 +434,120 @@ func (s *script) start(id uint32, cols, rows int, cells []core.Cell) {
 	s.expect(&wire.Ack{Session: id, Seq: 0})
 }
 
+// board is a window whose system hands over a selection when the test says so
+type board struct {
+	*desk
+	asks []terminal.Selection
+}
+
+func (b *board) Paste(sel terminal.Selection) { b.asks = append(b.asks, sel) }
+
+// A program's question for a selection is answered by that, once and with none of it typed, whatever the
+// user pastes meanwhile: the selection as it is, and nothing where it is empty or its owner silent for a
+// second, or past 1 MiB. Nothing at once, and no selection asked for, is told where the settings are off,
+// nested, and of a pane or in a window without the focus.
+func TestAProgramIsToldTheSelectionItAsksFor(t *testing.T) {
+	const clip, primary = terminal.SelectionClipboard, terminal.SelectionPrimary
+	most := strings.Repeat("a", 1<<20)
+	for _, c := range []struct {
+		what, steps string // "?n" pane 1 asks for the clipboard as its question n, "!n" for the primary; "=text" one comes; "p" the user pastes; a number of ms passes; "-" the focus goes, and "+" comes
+		pane, off   bool   // pane 2 has the focus; the setting is off
+		nested      bool
+		want        string // what goes to the server, "n:text" an answer and "text" a paste, and "<" a selection asked for
+		sels        []terminal.Selection
+	}{
+		{what: "asked for", steps: "?1 =a\tb\ré ?2 =b", want: "< 1:a\tb\ré < 2:b", sels: []terminal.Selection{clip, clip}},
+		{what: "the primary", steps: "!1 =a", want: "< 1:a", sels: []terminal.Selection{primary}},
+		{what: "asked for twice at once", steps: "?1 !2 =a =b", want: "< 1:a < 2:b", sels: []terminal.Selection{clip, primary}},
+		{what: "empty", steps: "?1 999 1 ?2 =a", want: "< 1: < 2:a", sels: []terminal.Selection{clip, clip}},
+		{what: "come late", steps: "?1 1000 =late p =a", want: "< 1: < a", sels: []terminal.Selection{clip, clip}},
+		{what: "come late, behind the user's", steps: "?1 1000 p =a =late", want: "< 1: < a", sels: []terminal.Selection{clip, clip}},
+		{what: "of the most a program is told", steps: "?1 =" + most + " ?2 =a" + most, want: "< 1:" + most + " < 2:", sels: []terminal.Selection{clip, clip}},
+		{what: "as the user pastes", steps: "p ?1 100 =a =b", want: "< a < 1:b", sels: []terminal.Selection{clip, clip}},
+		{what: "as the user pastes nothing", steps: "p 400 ?1 599 1 =b", want: "< < 1:b", sels: []terminal.Selection{clip, clip}},
+		{what: "and the user pastes meanwhile", steps: "?1 p p =a =b =c", want: "< 1:a < < b c", sels: []terminal.Selection{clip, clip, clip}},
+		{what: "of a pane without the focus", steps: "?1 p =a", pane: true, want: "1: < a", sels: []terminal.Selection{clip}},
+		{what: "in a window without the focus", steps: "- ?1 + ?2 =a", want: "1: < 2:a", sels: []terminal.Selection{clip}},
+		{what: "with the setting off", steps: "?1 p =a", off: true, want: "1: < a", sels: []terminal.Selection{clip}},
+		{what: "nested", steps: "?1 =a", nested: true, want: "1: a"},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			cfg := config.Default()
+			cfg.ProgramPaste = !c.off
+			b := &board{desk: newDesk(40, 13)}
+			var on terminal.Terminal = b
+			if c.nested {
+				on = b.fake
+			}
+			cl := newClient(on, io.Discard, cfg)
+			focus := uint32(1)
+			if c.pane {
+				focus = 2
+			}
+			shows(cl, ofFour(0, focus, false))
+			said(cl)
+			var got []string
+			asked := 0
+			tells := func() {
+				for _, m := range said(cl) {
+					switch m := m.(type) {
+					case *wire.Answer:
+						got = append(got, fmt.Sprintf("%d:%s", m.N, m.Data))
+					case *wire.Input:
+						if m.Event.Type == terminal.EventPaste {
+							got = append(got, m.Event.Text)
+						}
+					}
+				}
+				for ; asked < len(b.asks); asked++ {
+					got = append(got, "<")
+				}
+			}
+			for _, step := range strings.Split(c.steps, " ") {
+				switch step[0] {
+				case '?', '!':
+					n, _ := strconv.Atoi(step[1:])
+					cl.handle(arrives(&wire.Asked{Session: 1, N: uint32(n), Sel: map[byte]uint8{'?': core.SelClipboard, '!': core.SelPrimary}[step[0]]}))
+				case '=':
+					cl.event(terminal.Event{Type: terminal.EventPaste, Text: step[1:]})
+				case 'p':
+					cl.pasted(clip)
+				case '-', '+':
+					cl.event(terminal.Event{Type: terminal.EventFocus, Focused: step == "+"})
+				default:
+					ms, _ := strconv.Atoi(step)
+					for end := time.After(time.Duration(ms) * time.Millisecond); end != nil; {
+						select {
+						case <-end:
+							end = nil
+						case <-cl.reads.due.C:
+							cl.givesUp()
+						}
+						synctest.Wait()
+					}
+					select {
+					case <-cl.reads.due.C:
+						cl.givesUp()
+					default:
+					}
+				}
+				tells()
+			}
+			if says := strings.Join(got, " "); says != c.want || !slices.Equal(b.asks, c.sels) {
+				if len(says) > 100 {
+					says = says[:100]
+				}
+				t.Errorf("%s: the client says %q, and asks for %v; want %.100q, %v", c.what, says, b.asks, c.want, c.sels)
+			}
+			select {
+			case <-cl.reads.due.C:
+				t.Errorf("%s: a client at rest is woken", c.what)
+			case <-time.After(time.Hour):
+			}
+		})
+	}
+}
+
 // What the server tells of no one session is said on the strip, behind what it says already, until a key:
 // what a start brought back as the client came, and what comes to be while it runs; but nothing of one
 // session, whose pane says that, nor what is from before the client's time

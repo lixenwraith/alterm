@@ -589,6 +589,39 @@ func TestTheWindowIsDrawnInTheSettingsColors(t *testing.T) {
 	<-ended
 }
 
+// In the window a program that asks for the clipboard and the primary selection is told what another
+// program put there, where the settings let it, and is told nothing where they do not, or where a
+// selection is no one's
+func TestAProgramInTheWindowIsToldTheSelections(t *testing.T) {
+	xvfb(t)
+	other, err := window.Open(window.Config{Title: "other", Font: atlas.Hack(), Cols: 20, Rows: 5})
+	if err != nil {
+		t.Skip(err)
+	}
+	defer other.Close()
+	const none = "\x1b]52;c;\a\x1b]52;p;\a"
+	asks := func(paste bool, want string) {
+		t.Helper()
+		file := filepath.Join(t.TempDir(), "told")
+		cfg := own(t, "stty raw -echo\nprintf '\\033]52;c;?\\007\\033]52;p;?\\007'\nexec cat >'"+file+"'\n", fmt.Sprintf("program_paste = %v\n", paste))
+		term, ended := windowOf(t, cfg)
+		var told []byte
+		for end := time.Now().Add(10 * time.Second); len(told) < len(want) && time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+			told, _ = os.ReadFile(file)
+		}
+		if string(told) != want {
+			t.Errorf("program_paste %v: a program is told %q, want %q", paste, told, want)
+		}
+		term.PostEvent(terminal.Event{Type: terminal.EventClosed})
+		<-ended
+	}
+	asks(true, none)
+	other.Copy(window.Clipboard, "é a\nb")
+	other.Copy(window.Primary, "c")
+	asks(true, "\x1b]52;c;w6kgYQpi\a\x1b]52;p;Yw==\a")
+	asks(false, none)
+}
+
 // Alterm run from a file of another name opens a window of its own class all the same, by which
 // a desktop finds its entry and a window manager its rules
 func TestTheWindowsClassIsAltermWhateverTheFileIsNamed(t *testing.T) {

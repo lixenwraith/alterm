@@ -443,5 +443,102 @@ func (c *client) pasted(sel terminal.Selection) {
 		c.message, c.owed = noPaste, true
 		return
 	}
+	c.reads.users = append(c.reads.users, sel)
+	c.pull()
+}
+
+// readMost is how long a selection asked for is waited for, as nothing comes of one that is empty or whose
+// owner says nothing, and answerMost the most bytes of one that a program is told
+const readMost, answerMost = time.Second, 1 << 20
+
+// reads are the selections asked of a window's system. A text comes as a paste whoever asked, with no word
+// of which it is, so one for a program is asked for with no other out.
+type reads struct {
+	users []terminal.Selection // the user's pastes to be asked for, ahead of any program's
+	out   int                  // how many of the user's are, with nothing come yet,
+	since time.Time            // and when the last went; or when the one for the first of asked did
+	asked []*wire.Asked        // the programs' questions, in their order,
+	busy  bool                 // the first one's selection being out
+	stray bool                 // a program's was given up, and may come yet
+	due   *time.Timer
+}
+
+// questioned takes a program's question for a selection. It is told nothing at once where the pane, or the
+// window, has not the focus: what is copied elsewhere meanwhile is none of its; and nested, where no
+// terminal is asked for what it holds.
+func (c *client) questioned(m wire.Message) error {
+	a := m.(*wire.Asked)
+	if s := c.focus; c.desktop == nil || !c.cfg.ProgramPaste || s == nil || s.id != a.Session || !c.focused || a.Sel >= core.Selections {
+		c.put(&wire.Answer{Session: a.Session, N: a.N})
+		return nil
+	}
+	c.reads.asked = append(c.reads.asked, a)
+	c.pull()
+	return nil
+}
+
+// pull asks for the selections that wait: the user's, all at once, and then the next that a program asked
+// for, once none of the user's can be taken for it
+func (c *client) pull() {
+	r := &c.reads
+	if r.busy {
+		return
+	}
+	for _, sel := range r.users {
+		r.out, r.since = r.out+1, time.Now()
+		c.desktop.Paste(sel)
+	}
+	if r.users = r.users[:0]; len(r.asked) == 0 {
+		return
+	}
+	if wait := readMost - time.Since(r.since); r.out > 0 && wait > 0 {
+		r.due.Reset(wait)
+		return
+	}
+	sel := terminal.SelectionClipboard
+	if r.asked[0].Sel == core.SelPrimary {
+		sel = c.primary()
+	}
+	r.out, r.busy, r.since = 0, true, time.Now()
+	r.due.Reset(readMost)
 	c.desktop.Paste(sel)
+}
+
+// pulled takes a paste's text where it is a program's that asked for it, or one's that was given up
+func (c *client) pulled(text string) bool {
+	switch r := &c.reads; {
+	case r.busy:
+		c.answers(text)
+	case r.stray && r.out == 0:
+		r.stray = false
+	default:
+		if r.out = max(r.out-1, 0); len(r.asked) > 0 {
+			c.pull()
+		}
+		return false
+	}
+	return true
+}
+
+// givesUp has the program whose selection does not come told that nothing is there, and the next asked for
+func (c *client) givesUp() {
+	if c.reads.busy {
+		c.reads.stray = true
+		c.answers("")
+	} else {
+		c.pull()
+	}
+}
+
+// answers tells the program that asked first a selection's text: the whole of it, or nothing where that is
+// past what one is told
+func (c *client) answers(text string) {
+	r := &c.reads
+	if len(text) > answerMost {
+		text = ""
+	}
+	c.put(&wire.Answer{Session: r.asked[0].Session, N: r.asked[0].N, Data: text})
+	r.asked, r.busy = slices.Delete(r.asked, 0, 1), false
+	r.due.Stop()
+	c.pull()
 }

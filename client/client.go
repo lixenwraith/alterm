@@ -74,7 +74,7 @@ func Run(open func() (terminal.Terminal, error), cfg config.Config, ask Ask) err
 		return err
 	}
 	defer conn.Close()
-	first, err := request(conn, r, wire.TypeTree, &wire.Watch{Reports: true})
+	first, err := request(conn, r, wire.TypeTree, &wire.Watch{Reports: true, Answers: cfg.ProgramPaste})
 	if err != nil {
 		return err
 	}
@@ -306,6 +306,7 @@ type client struct {
 
 	guards int // those asked for past the first
 	caret  caret
+	reads  reads
 }
 
 // heldKey is a key as its press, repeats and release name it
@@ -330,8 +331,9 @@ type offered struct {
 
 func newClient(term terminal.Terminal, w io.Writer, cfg config.Config) *client {
 	c := &client{term: term, w: w, retry: time.NewTimer(time.Hour), focused: true, strip: newStrip(), records: make(map[uint32]*record),
-		edge: time.NewTimer(time.Hour), at: nowhere, failed: make(chan error, 1), caret: caret{due: time.NewTimer(time.Hour)}}
+		edge: time.NewTimer(time.Hour), at: nowhere, failed: make(chan error, 1), caret: caret{due: time.NewTimer(time.Hour)}, reads: reads{due: time.NewTimer(time.Hour)}}
 	c.caret.due.Stop()
+	c.reads.due.Stop()
 	c.retry.Stop()
 	c.edge.Stop()
 	c.dir, _ = os.Getwd()
@@ -530,6 +532,8 @@ func (c *client) run(r *reader) error {
 			c.flip()
 		case <-c.strip.due.C:
 			c.tick()
+		case <-c.reads.due.C:
+			c.givesUp()
 		case m := <-c.strip.prints:
 			c.takes(m)
 		case err := <-c.failed:
@@ -890,7 +894,7 @@ var handlers = [...]func(*client, wire.Message) error{
 	wire.TypeTitle: (*client).titled, wire.TypeTree: (*client).treed,
 	wire.TypeExited: (*client).exited, wire.TypeError: (*client).refused,
 	wire.TypeFetched: (*client).fetched, wire.TypeFound: (*client).found,
-	wire.TypeFacts: (*client).facts, wire.TypeReport: (*client).news,
+	wire.TypeFacts: (*client).facts, wire.TypeReport: (*client).news, wire.TypeAsked: (*client).questioned,
 }
 
 func (c *client) handle(m wire.Message) error {
@@ -1034,6 +1038,9 @@ var reactions = [...]func(*client, terminal.Event) error{
 // event takes an event of the terminal's as it comes, and behind the second tap of a modifier that is a
 // key of the settings' that key: by the time of the taps, whenever either is done
 func (c *client) event(ev terminal.Event) error {
+	if ev.Type == terminal.EventPaste && c.desktop != nil && c.pulled(ev.Text) {
+		return nil
+	}
 	twice := c.tapped != 0 && c.taps(ev)
 	if err := c.react(ev); err != nil || !twice {
 		return err

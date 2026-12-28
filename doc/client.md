@@ -515,6 +515,11 @@ A state counts it and a `Fetch` brings it.
 - It goes behind a frame, and the next is asked for behind that frame, so a program
   that sets them without end is held to what the terminal takes: the client held 26 MB
   at most as one set 400 KB at a time.
+- A program's question for a selection (`Asked`) is answered by the window's: `Desktop.Paste`, whose text comes as
+  any paste does, with no word of who asked, and not at all where the selection is empty. So one for a program is
+  out alone (`client.reads`), behind the user's own pastes, and those pressed meanwhile wait for it; after a second
+  it is given up, and what comes of it yet is dropped, which else would be typed. Where the client refuses it
+  answers nothing at once, and asks the system for nothing.
 - One the terminal took marks the session's tab in the frame after, until the user, or
   another session's program, copies to that selection. A copy made by another program
   of the desktop is not seen.

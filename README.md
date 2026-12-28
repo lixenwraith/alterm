@@ -86,7 +86,8 @@ A client draws in one of two places and is the same program in both:
   300 over `ssh -t`, on FreeBSD after 35 of 160 with no shell between, as over `ssh -t`, and
   after 14 of 80 where alterm is a container's first process.
   [doc/client.md](doc/client.md#how-a-client-ends) has how to put the terminal back then.
-- Nested, a paste is the terminal's own, and the paste commands say so. A copy is
+- Nested, a paste is the terminal's own, and the paste commands say so; nor is a program told what
+  the terminal's clipboard holds, whatever `program_paste` says. A copy is
   sent to the terminal (OSC 52), which may be set to refuse it and never says:
   tmux takes one with `set-clipboard on`, xterm with `allowWindowOps`.
 - Nested, the size of the text, full screen and a maximized window are the terminal's own,
@@ -572,9 +573,16 @@ first two; elsewhere each has the keys that the settings give it, and none else:
   for it there, copies by OSC 52 with no setting of its own, over SSH too. That goes by the settings as the server
   read them, where the client has a `program_copy` read again at once.
 - What the clipboard or the primary selection holds (OSC 52's question) is asked of the client that typed last in
-  its pane, where `program_paste` is on. Any program may then ask, on whatever machine an `ssh` reached, so it
-  is off with nothing set. No client answers yet: on or off a program is told at once that nothing is there, as
-  Neovim's `"+p`, which says that the register is empty. What alterm pastes itself (`paste`) needs none of this.
+  its pane, where `program_paste` is on: so Neovim's `"+p` pastes, over SSH too. Any program may then ask, on
+  whatever machine an `ssh` reached, so it is off with nothing set. With it on a program is told that nothing is
+  there, as with it off,
+  - in a pane or a window without the focus: what is copied elsewhere meanwhile, as from a password manager, is
+    none of its;
+  - nested, as alterm asks no terminal for what it holds;
+  - of a selection past 1 MiB, as a part of one is worse than none, and of one whose owner gives nothing within a
+    second.
+
+  What alterm pastes itself (`paste`) needs none of this.
 - That it has RGB colors, scrolls lines into history and what its system is called: what Neovim over SSH and fish
   go by.
 
@@ -601,7 +609,7 @@ nested_chords = false # nested, whether [chords] count too; false, in the window
 shell = ""           # the program a new session runs; empty, the user's shell
 history = 100000     # the lines of history a session keeps, up to 1000000
 program_copy = true  # whether a program may set the clipboard and the primary selection
-program_paste = false # whether it may read them, those of the client that typed last in its pane
+program_paste = false # whether it may read them, in the window that has the focus, in the pane that has it
 prefix = "ctrl_b"    # the key that leads a command; empty, the bindings alone
 tap_time = 500       # the milliseconds ctrl_ctrl, Ctrl tapped twice, and its like may take, from 100 to 2000
 
