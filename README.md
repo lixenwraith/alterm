@@ -525,6 +525,7 @@ shell = ""           # the program a new session runs; empty, the user's shell
 history = 100000     # the lines of history a session keeps, up to 1000000
 program_copy = true  # whether a program may set the clipboard and the primary selection
 prefix = "ctrl_b"    # the key that leads a command; empty, the bindings alone
+tap_time = 500       # the milliseconds ctrl_ctrl, Ctrl tapped twice, and its like may take, from 100 to 2000
 
 [bindings]           # each command's key after the prefix, or a list of keys; empty, none
 new = "c"
@@ -855,6 +856,12 @@ for each modifier held: `alt_n`, `ctrl_shift_c`, `super_1`. It matches so:
   in the US layout: `ctrl_b` is Ctrl+и on a Russian one.
 - Caps Lock and Num Lock change nothing, the keypad's arrows, Enter and paging
   keys match as the main block's, and a modifier alone is no key.
+- A modifier tapped twice is one, `ctrl_ctrl`, and so are `alt_alt`, `shift_shift`, `super_super`,
+  `hyper_hyper` and `meta_meta`. Its second tap ends within `tap_time` of the first one's start, the left key
+  or the right, with no other key, button or modifier pressed between or held with it. It may be bound
+  wherever a chord may, `cursor_find = "ctrl_ctrl"`. The program sees the taps as it would without, and one
+  that reads modifiers alone, as a game, does what it does by them besides. Nested, only a terminal that
+  sends its keys in full tells of one.
 
 A key pressed alone, a chord or any binding with no prefix, must not be a
 character a program would read as text, and is the client's alone: `shift_page_up`
@@ -882,7 +889,7 @@ terminal keeps some for itself, and which of the rest it can tell apart goes by 
 As bytes any other comes as another key, or not at all. Alt, Shift and a digit come as what they
 type, so the settings write `alt_!` for Alt+Shift+1, which counts in full and in the window as
 well. `ctrl_shift_t` comes as `ctrl_t`, `ctrl_tab` as `tab` and `ctrl_alt_i` as `alt_tab`; `alt_[`
-and `alt_shift_o` are lost, and Super is left out of any chord.
+and `alt_shift_o` are lost, and Super is left out of any chord. A modifier tapped twice does not come.
 
 Where the file binds a command in `[chords]` to keys none of which comes, the strip says so, once
 and until a key: `chords.next: ctrl_shift_n comes as ctrl_n in this terminal`. It is not refused, as the

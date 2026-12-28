@@ -353,6 +353,7 @@ type Config struct {
 	History         int               // the lines of history a session keeps
 	ProgramCopy     bool              // a program may set the clipboard and the primary selection
 	Prefix          Chord             // the key that leads a command; none, the bindings are pressed alone
+	TapTime         time.Duration     // what a modifier tapped twice may take, from its first press on
 	Bindings        Keys              // each command's keys after the prefix
 	Chords          Keys              // each command's keys pressed alone, in the window, and nested with NestedChords
 	Select          Keys              // each command's keys in the mode that selects, pressed alone
@@ -497,6 +498,7 @@ type document[list, keys, named, lines, pieces any] struct {
 	History         int    `toml:"history"`
 	ProgramCopy     bool   `toml:"program_copy"`
 	Prefix          string `toml:"prefix"`
+	TapTime         int    `toml:"tap_time"`
 	Bindings        keys   `toml:"bindings"`
 	Chords          keys   `toml:"chords"`
 	Select          keys   `toml:"select"`
@@ -1011,6 +1013,8 @@ func (f file) config(given [len(tables)]spelled) (Config, []fault) {
 	within("panes.step", f.Panes.Step, 1, stepMost)
 	cfg.Panes = Panes{styleOf(refuse, "panes.line", f.Panes.Line), styleOf(refuse, "panes.focused", f.Panes.Focused), f.Panes.Step}
 	cfg.Cursor = f.cursor(pick, within, colored, inked)
+	within("tap_time", f.TapTime, 100, 2000)
+	cfg.TapTime = time.Duration(f.TapTime) * time.Millisecond
 programs:
 	for _, name := range slices.Sorted(maps.Keys(f.Programs)) {
 		p, key, place := f.Programs[name], toml.Key{"programs", name}.String(), 0
@@ -1169,16 +1173,68 @@ type Chord struct {
 	Mods terminal.Modifier
 }
 
-// mods are the modifiers a chord's spelling leads with, in the order it is spelled
+// mods are the modifiers a chord's spelling leads with, in the order it is spelled, and the key each
+// is as it is tapped twice, whichever of its two that was
 var mods = [...]struct {
 	name string
 	mod  terminal.Modifier
-}{{"ctrl_", terminal.ModCtrl}, {"alt_", terminal.ModAlt}, {"shift_", terminal.ModShift},
-	{"super_", terminal.ModSuper}, {"hyper_", terminal.ModHyper}, {"meta_", terminal.ModMeta}}
+	key  terminal.Key
+}{{"ctrl_", terminal.ModCtrl, terminal.KeyLeftCtrl}, {"alt_", terminal.ModAlt, terminal.KeyLeftAlt}, {"shift_", terminal.ModShift, terminal.KeyLeftShift},
+	{"super_", terminal.ModSuper, terminal.KeyLeftSuper}, {"hyper_", terminal.ModHyper, terminal.KeyLeftHyper}, {"meta_", terminal.ModMeta, terminal.KeyLeftMeta}}
+
+// ModifierOf is the modifier that key k is, the left or the right one, 0 for any other key
+func ModifierOf(k terminal.Key) terminal.Modifier {
+	if k >= terminal.KeyRightShift && k <= terminal.KeyRightMeta {
+		k -= terminal.KeyRightShift - terminal.KeyLeftShift
+	}
+	for _, m := range mods {
+		if m.key == k {
+			return m.mod
+		}
+	}
+	return 0
+}
+
+// Twice is the event of a modifier tapped twice, which no terminal sends: a modifier alone comes in
+// full, and this is not
+func Twice(mod terminal.Modifier) terminal.Event {
+	i := 0
+	for mods[i].mod != mod {
+		i++
+	}
+	return terminal.Event{Type: terminal.EventKey, Key: mods[i].key, Modifiers: mod}
+}
+
+// IsTwice reports whether ev is one
+func IsTwice(ev terminal.Event) bool {
+	return ev.Type == terminal.EventKey && terminal.LoneKey(ev.Key) && ev.Report&terminal.KeyReportFull == 0
+}
+
+// Taps are the modifiers that cfg has a key of tapped twice, [chords] among them where they count
+func (cfg *Config) Taps(chorded bool) (taps terminal.Modifier) {
+	of := func(k Chord) {
+		if terminal.LoneKey(k.Key) {
+			taps |= k.Mods
+		}
+	}
+	of(cfg.Prefix)
+	for _, keys := range cfg.keys() {
+		if keys == &cfg.Chords && !chorded {
+			continue
+		}
+		for _, bound := range *keys {
+			for _, k := range bound {
+				of(k)
+			}
+		}
+	}
+	return taps
+}
 
 // ParseChord reads a chord as the settings spell it: terminal's name of a key
 // (ctrl_b, f1, page_up), space or one character, after ctrl_, alt_, shift_,
-// super_, hyper_ or meta_ for each modifier held. "" is none.
+// super_, hyper_ or meta_ for each modifier held; or a modifier tapped twice,
+// ctrl_ctrl. "" is none.
 func ParseChord(s string) (Chord, error) {
 	var c Chord
 	for spelled := s; spelled != ""; {
@@ -1193,6 +1249,11 @@ func ParseChord(s string) (Chord, error) {
 			return Chord{terminal.KeyRune, ' ', c.Mods}, nil
 		case n == len(spelled) && r != utf8.RuneError:
 			return unfolded(terminal.KeyRune, r, c.Mods), nil
+		}
+		for _, m := range mods {
+			if spelled+"_" == m.name && c.Mods == m.mod {
+				return Chord{Key: m.key, Mods: m.mod}, nil
+			}
 		}
 		i := len(mods) - 1
 		for i >= 0 && !strings.HasPrefix(spelled, mods[i].name) {
@@ -1224,7 +1285,7 @@ func unfolded(k terminal.Key, r rune, held terminal.Modifier) Chord {
 // twin of a keypad key that types nothing. A Latin layout's own keys stay where
 // they are: Ctrl+X on Dvorak is no ctrl_b.
 func presses(ev terminal.Event) (p [4]Chord) {
-	if ev.Type != terminal.EventKey || ev.Action == terminal.KeyRelease {
+	if ev.Type != terminal.EventKey || ev.Action == terminal.KeyRelease || terminal.LoneKey(ev.Key) && !IsTwice(ev) {
 		return p
 	}
 	held := ev.Modifiers &^ (terminal.ModCapsLock | terminal.ModNumLock)
@@ -1333,12 +1394,16 @@ func (c Chord) Types() bool { return c.Key == terminal.KeyRune && c.Mods&^termin
 // String is c as the settings spell it, which ParseChord reads back as c
 func (c Chord) String() string {
 	var b strings.Builder
+	twice := ""
 	for _, m := range mods {
 		if c.Mods&m.mod != 0 {
 			b.WriteString(m.name)
+			twice = strings.TrimSuffix(m.name, "_")
 		}
 	}
 	switch {
+	case terminal.LoneKey(c.Key):
+		b.WriteString(twice)
 	case c.Key != terminal.KeyRune:
 		b.WriteString(terminal.KeyName(c.Key))
 	case c.Rune == ' ':

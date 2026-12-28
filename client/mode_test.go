@@ -53,6 +53,9 @@ func stroke(t testing.TB, spelled string) terminal.Event {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if terminal.LoneKey(k.Key) {
+		return config.Twice(k.Mods)
+	}
 	ev := terminal.Event{Type: terminal.EventKey, Key: k.Key, Rune: k.Rune, Modifiers: k.Mods, Report: terminal.KeyReportFull}
 	if k.Types() {
 		if ev.Text = string(k.Rune); k.Mods&terminal.ModShift != 0 {
@@ -877,7 +880,8 @@ func TestTheProgramIsToldOfTheFocusInTheMode(t *testing.T) {
 // the program asked for releases, and its release is not told that
 func TestAPasteAndAHeldKeyInTheMode(t *testing.T) {
 	c, _ := windowed(config.Default(), 0)
-	c.reports = terminal.KeyReportFull | terminal.KeyReportReleases
+	c.reports, c.focus.screen.State.Keys = terminal.KeyReportFull|terminal.KeyReportReleases, keyReleases|1
+	c.follow()
 	pressed(t, c, "ctrl_b [")
 	k := stroke(t, "k")
 	for _, a := range []terminal.KeyAction{terminal.KeyPress, terminal.KeyRepeat, terminal.KeyRepeat, terminal.KeyRelease} {

@@ -152,7 +152,7 @@ func (c *client) catchUp() bool {
 	c.catching = true
 	n := 0
 	for ; n < len(c.queue) && !c.waiting() && !c.done; n++ {
-		c.event(c.queue[n])
+		c.react(c.queue[n])
 	}
 	c.queue, c.catching = append(c.queue[:0], c.queue[n:]...), false
 	return n > 0

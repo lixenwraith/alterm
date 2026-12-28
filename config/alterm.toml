@@ -12,6 +12,7 @@ shell = ""           # the program a new session runs; empty, the user's shell
 history = 100000     # the lines of history a session keeps, up to 1000000
 program_copy = true  # whether a program may set the clipboard and the primary selection
 prefix = "ctrl_b"    # the key that leads a command; empty, the bindings alone
+tap_time = 500       # the milliseconds ctrl_ctrl, Ctrl tapped twice, and its like may take, from 100 to 2000
 
 [bindings]           # each command's key after the prefix, or a list of keys; empty, none
 new = "c"

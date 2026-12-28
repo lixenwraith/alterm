@@ -193,6 +193,12 @@ lays out its frames and `config` reads its settings.
   leaves as it is, are not told of.
 - Each key the client takes, however many are down, keeps its repeats and its
   release from the program; a press the program saw is always released to it.
+- A modifier tapped twice is a key by when its two taps came (`client.taps`), noted as each event does and
+  not as what was asked before is done. It is one as it comes up the second time: `ctrl_c` typed twice is
+  none, nor is Ctrl held, which Windows repeats as more presses. So the terminal is asked for releases while
+  the settings have such a key, and where the program asks for none a key's repeats are presses to all else
+  and its release goes nowhere (`client.key`). What it costs is what a release takes on the way: 8 bytes a
+  key and some, nested.
 - A modifier or a lock alone goes to the program, drops no prefix, leaves a
   scrolled view where it is, and types nothing that would make its client the
   session's size.

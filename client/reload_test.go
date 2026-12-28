@@ -22,7 +22,7 @@ import (
 
 // The keys a test's settings bind, and those pressed at a client of them: what a key is bound to
 // in one table may be pressed for another
-var chordsBound = strings.Fields("alt_a alt_b alt_c alt_left alt_right alt_1 alt_! alt_shift_1 alt_shift_n alt_x alt_y f3 f4 ctrl_alt_x ctrl_shift_t ctrl_tab ctrl_t f1 f2 shift_page_up shift_up ctrl_= super_a")
+var chordsBound = strings.Fields("alt_a alt_b alt_c alt_left alt_right alt_1 alt_! alt_shift_1 alt_shift_n alt_x alt_y f3 f4 ctrl_alt_x ctrl_shift_t ctrl_tab ctrl_t f1 f2 shift_page_up shift_up ctrl_= super_a ctrl_ctrl alt_alt")
 
 // anySettings is a settings file of r's own, which may be refused: each key left out or any of its
 // values, a few commands bound anew in each table, and reload by f12 behind the prefix
@@ -56,6 +56,7 @@ func anySettings(r *rand.Rand) string {
 	set("nested_chords", "true", "false")
 	set("shell", `""`, `"/bin/sh"`)
 	set("history", "5", "10000")
+	set("tap_time", "100", "1500")
 	set("program_copy", "true", "false")
 	alone := r.IntN(4) == 0
 	if alone {

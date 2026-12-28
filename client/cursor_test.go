@@ -433,3 +433,205 @@ func TestACursorBlinksAsTheSettingsHaveIt(t *testing.T) {
 		})
 	}
 }
+
+// taken is what a client does with events of its terminal, each at its time: "ctrl", "x" and the like
+// go down, "-ctrl" comes up, "=ctrl" repeats, "~ctrl" is lost, and "@120" is 120 ms from the first
+func taken(t *testing.T, c *client, spelled string, after func()) {
+	t.Helper()
+	keys := map[string]terminal.Event{"ctrl": {Key: terminal.KeyLeftCtrl, Modifiers: terminal.ModCtrl}, "right": {Key: terminal.KeyRightCtrl, Modifiers: terminal.ModCtrl},
+		"alt": {Key: terminal.KeyLeftAlt, Modifiers: terminal.ModAlt}, "shift": {Key: terminal.KeyLeftShift, Modifiers: terminal.ModShift}, "caps": {Key: terminal.KeyLeftCtrl, Modifiers: terminal.ModCtrl | terminal.ModCapsLock},
+		"shifted": {Key: terminal.KeyLeftCtrl, Modifiers: terminal.ModCtrl | terminal.ModShift}, "x": {Key: terminal.KeyRune, Rune: 'x', Text: "x"}, "ctrl_c": {Key: terminal.KeyRune, Rune: 'c', Modifiers: terminal.ModCtrl},
+		"page": {Key: terminal.KeyPageUp, Modifiers: terminal.ModShift}}
+	others := map[string]terminal.Event{"move": pointer(1, 1, terminal.MouseBtnNone, terminal.MouseActionMove, terminal.ModCtrl), "click": pointer(1, 1, terminal.MouseBtnLeft, terminal.MouseActionPress, terminal.ModCtrl),
+		"wheel": pointer(1, 1, terminal.MouseBtnWheelUp, terminal.MouseActionPress, terminal.ModCtrl), "paste": {Type: terminal.EventPaste, Text: "p"}, "blur": {Type: terminal.EventFocus}, "focus": {Type: terminal.EventFocus, Focused: true}}
+	began := time.Now()
+	for _, k := range strings.Fields(spelled) {
+		if at, ok := strings.CutPrefix(k, "@"); ok {
+			ms, _ := time.ParseDuration(at + "ms")
+			time.Sleep(time.Until(began.Add(ms)))
+			continue
+		}
+		ev, ok := others[k]
+		if !ok {
+			ev = keys[strings.TrimLeft(k, "-=~")]
+			ev.Type, ev.Report = terminal.EventKey, terminal.KeyReportFull
+			switch k[0] {
+			case '-', '~':
+				ev.Action, ev.Lost = terminal.KeyRelease, k[0] == '~'
+			case '=':
+				ev.Action = terminal.KeyRepeat
+			}
+		}
+		if err := c.event(ev); err != nil {
+			t.Fatal(err)
+		}
+		after()
+	}
+}
+
+// A modifier tapped twice within the settings' time is a key as it comes up, the left or the right one,
+// and none where the second is past that, where another key or button was down since or a modifier with
+// it, where the focus was gone, and held, however it repeats. The program's own keys are none the less its.
+func TestAModifierTappedTwiceIsAKey(t *testing.T) {
+	for _, c := range []struct {
+		what, keys string
+		found      int
+	}{
+		{"twice within the time", "ctrl @60 -ctrl @200 ctrl @260 -ctrl", 1},
+		{"twice, up as the time is", "ctrl @60 -ctrl @200 ctrl @400 -ctrl", 1},
+		{"twice, up past it", "ctrl @60 -ctrl @200 ctrl @401 -ctrl", 0},
+		{"twice outside it, and a third within it of the second", "ctrl @60 -ctrl @380 ctrl @450 -ctrl @600 ctrl @650 -ctrl", 1},
+		{"once", "ctrl @60 -ctrl", 0},
+		{"three times", "ctrl -ctrl @90 ctrl -ctrl @180 ctrl -ctrl", 1},
+		{"four times", "ctrl -ctrl @90 ctrl -ctrl @180 ctrl -ctrl @270 ctrl -ctrl", 2},
+		{"once and then another key", "ctrl -ctrl @90 x -x @120 ctrl -ctrl", 0},
+		{"with another key each time", "ctrl ctrl_c -ctrl_c -ctrl @90 ctrl ctrl_c -ctrl_c -ctrl", 0},
+		{"as a key pressed before comes up", "x @20 ctrl -x -ctrl @90 ctrl -ctrl", 1},
+		{"held", "ctrl @3000 -ctrl", 0},
+		{"held, and repeated as Windows does", "ctrl @250 =ctrl @300 =ctrl @350 =ctrl -ctrl @380 ctrl @450 -ctrl", 0},
+		{"the left and the right", "ctrl -ctrl @90 right -right", 1},
+		{"both at once", "ctrl right -right -ctrl", 0},
+		{"with Shift between", "ctrl -ctrl shift -shift ctrl -ctrl", 0},
+		{"with Shift held", "shift shifted -shifted shifted -shifted -shift", 0},
+		{"with Caps Lock on", "caps -caps caps -caps", 1},
+		{"the pointer moving", "ctrl move -ctrl move @90 ctrl move -ctrl", 1},
+		{"with a click", "ctrl click -ctrl @90 ctrl -ctrl", 0},
+		{"with the wheel", "ctrl -ctrl @90 ctrl wheel -ctrl", 0},
+		{"a paste between", "ctrl -ctrl paste ctrl -ctrl", 0},
+		{"the focus gone", "ctrl ~ctrl blur @90 focus ctrl -ctrl", 0},
+		{"its release lost", "ctrl ~ctrl @90 ctrl -ctrl", 0},
+		{"another modifier", "alt -alt @90 alt -alt", 0},
+	} {
+		for seed, flags := range []uint32{0, 1, keyReleases | 1, keyReleases | 1<<3} {
+			synctest.Test(t, func(t *testing.T) {
+				p := newPointed(t, "tap_time = 400\nnested_chords = true\n[chords]\ncursor_find = \"ctrl_ctrl\"\n", seed%2 == 0, 1)
+				p.at[1].State.Keys = uint8(flags)
+				p.handle(arrives(p.at[1]))
+				p.term.PollEvent() // the first answer
+				found := 0
+				taken(t, p.client, c.keys, func() {
+					if !p.caret.found.IsZero() {
+						found++
+						p.caret.found = time.Time{}
+					}
+				})
+				if found != c.found {
+					t.Errorf("Ctrl %s: found %d times, want %d", c.what, found, c.found)
+				}
+			})
+		}
+	}
+}
+
+// The releases that a tap is told by are asked for while such a key is bound, and where it counts, and
+// make nothing else of a key: a program that asks for none is sent none, and has a key held down as more
+// presses, as the client's own commands do; one that asks has all of both taps, and the client's keys
+// kept from it as ever
+func TestTheReleasesOfTapsAreNobodyElses(t *testing.T) {
+	const full, releases = "Presses|Full Console|Protocol|Host", "Releases|Full Console|Protocol|Host"
+	last := func(p *pointed) string { return p.term.reports[len(p.term.reports)-1] }
+	bound := "[chords]\ncursor_find = \"ctrl_ctrl\"\n"
+	for text, want := range map[string]string{"": full, bound: full, "nested_chords = true\n" + bound: releases, "[bindings]\ncursor_find = \"alt_alt\"\n": releases,
+		"[select]\nleave = \"shift_shift\"\n": releases, "prefix = \"ctrl_ctrl\"\n": releases} {
+		if p := newPointed(t, text, false, 1); last(p) != want {
+			t.Errorf("nested, %q has the terminal asked for %s, want %s", text, last(p), want)
+		}
+	}
+	if p := newPointed(t, "key_form = \"legacy\"\n[bindings]\ncursor_find = \"alt_alt\"\n", false, 1); len(p.term.reports) > 0 {
+		t.Errorf("in the legacy form the terminal is asked for %q", p.term.reports)
+	}
+	synctest.Test(t, func(t *testing.T) {
+		p := newPointed(t, bound, true, 1)
+		if last(p) != releases {
+			t.Fatalf("the window is asked for %s", last(p))
+		}
+		sent := func(flags uint8) (says string) {
+			p.at[1].State.Keys, p.at[1].State.Lines, p.at[1].State.History = flags, 100, 100
+			p.handle(arrives(p.at[1]))
+			p.reported(terminal.Event{Report: terminal.KeyReportReleases | terminal.KeyReportFull, Source: terminal.KeySourceHost})
+			said(p.client)
+			back := p.focus.screen.Back
+			taken(t, p.client, "ctrl -ctrl ctrl -ctrl x =x =x -x page =page =page -page", func() {})
+			for _, m := range said(p.client) {
+				if in, ok := m.(*wire.Input); ok {
+					says += map[terminal.KeyAction]string{terminal.KeyRelease: "-", terminal.KeyRepeat: "="}[in.Event.Action] + map[terminal.Key]string{terminal.KeyLeftCtrl: "ctrl ", terminal.KeyRune: "x "}[in.Event.Key]
+				}
+			}
+			says += fmt.Sprintf("back %d pages", (p.focus.screen.Back-back)/p.page(p.focus))
+			p.scroll(p.focus, -p.focus.screen.Back)
+			if p.caret.found.IsZero() {
+				t.Errorf("with the program's flags %d the cursor is not found", flags)
+			}
+			p.caret.found = time.Time{}
+			return says
+		}
+		const plain, whole = "ctrl ctrl x x x back 3 pages", "ctrl -ctrl ctrl -ctrl x =x =x -x back 1 pages"
+		for _, of := range []struct {
+			flags uint8
+			want  string
+		}{{0, plain}, {1, plain}, {keyReleases | 1, whole}, {0, plain}} {
+			if got := sent(of.flags); got != of.want {
+				t.Errorf("with the program's flags %d it is sent %q, want %q", of.flags, got, of.want)
+			}
+		}
+	})
+}
+
+// The key a modifier tapped twice is counts wherever one may be bound: as the prefix, behind it, over the
+// list, in the mode and over a text typed; and by the time of its taps, though the server answers what was
+// asked before them late
+func TestAModifierTappedTwiceCountsWhereverItIsBound(t *testing.T) {
+	const once = "ctrl -ctrl @90 ctrl -ctrl"
+	none := func() {}
+	synctest.Test(t, func(t *testing.T) {
+		p := play(set(t, "[bindings]\nlist = [\"s\", \"alt_alt\"]\ncursor_find = \"ctrl_ctrl\"\ntext_leave = \"alt_alt\"\n[select]\nleave = \"ctrl_ctrl\"\n"), true)
+		p.serve()
+		alone := func() { taken(t, p.client, once, none) }
+		if alone(); !p.caret.found.IsZero() {
+			t.Error("a binding needs no prefix")
+		}
+		p.event(stroke(t, "ctrl_b"))
+		if alone(); p.caret.found.IsZero() || p.leading {
+			t.Error("behind the prefix it is no key")
+		}
+		p.event(stroke(t, "ctrl_b"))
+		if taken(t, p.client, "alt -alt alt -alt", none); p.list == nil {
+			t.Error("the list is not shown")
+		}
+		if taken(t, p.client, "alt -alt alt -alt", none); p.list != nil {
+			t.Error("the list is not left")
+		}
+		p.event(stroke(t, "ctrl_shift_space"))
+		if alone(); p.focus.mode != nil {
+			t.Error("the mode is not left")
+		}
+		p.event(stroke(t, "ctrl_shift_f"))
+		if taken(t, p.client, "alt -alt x alt -alt alt -alt", none); p.typing != nil {
+			t.Error("a text typed is not left")
+		}
+	})
+	synctest.Test(t, func(t *testing.T) {
+		p := play(set(t, "prefix = \"ctrl_ctrl\"\n[chords]\ncursor_find = \"alt_alt\"\n"), true)
+		p.serve()
+		if taken(t, p.client, once, none); !p.leading {
+			t.Error("the prefix does not lead")
+		}
+		p.event(stroke(t, "escape"))
+		if p.draw(); p.leading {
+			t.Error("a key behind the prefix does not drop it")
+		}
+		p.event(stroke(t, "ctrl_shift_t")) // and until the server has shown the tab
+		if taken(t, p.client, "alt -alt @300 alt -alt", none); len(p.queue) == 0 || !p.caret.found.IsZero() {
+			t.Error("the taps do not wait")
+		}
+		if p.serve(); p.caret.found.IsZero() {
+			t.Error("taps that waited are none")
+		}
+		p.caret.found = time.Time{}
+		p.event(stroke(t, "ctrl_shift_t"))
+		taken(t, p.client, "alt -alt @900 alt -alt", none)
+		if p.serve(); !p.caret.found.IsZero() {
+			t.Error("taps too long apart that waited are taken at once, as though they were none")
+		}
+	})
+}

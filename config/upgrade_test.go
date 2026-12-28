@@ -110,7 +110,7 @@ func TestTheSettingsFileIsTheDefaultsAndTheListing(t *testing.T) {
 var others = map[string][]string{
 	"frontend": {`"nested"`}, "maximized": {"true"}, "vsync": {"false"}, "text_size": {"32", "0x20"}, "fallback_fonts": {`["/a.ttf", "/b.ttc#1"]`, "[\n  \"/a.ttf\", # icons\n]"},
 	"pointer": {`"alterm"`}, "pointer_modifier": {`"alt"`}, "zoom_modifier": {`""`, `'alt'`}, "key_form": {`"legacy"`}, "nested_chords": {"true"}, "shell": {`"/bin/sh"`}, "history": {"5", "1_000"},
-	"program_copy": {"false"}, "prefix": {`"ctrl_a"`, `"f12"`, `"c"`}, "strip.row": {`"tabs"`}, "strip.at": {`"top"`}, "strip.align": {`"center"`}, "strip.style": {`"on #262626"`},
+	"program_copy": {"false"}, "prefix": {`"ctrl_a"`, `"f12"`, `"c"`}, "tap_time": {"300"}, "strip.row": {`"tabs"`}, "strip.at": {`"top"`}, "strip.align": {`"center"`}, "strip.style": {`"on #262626"`},
 	"strip.left": {`[{ text = "a" }, { time = "%T", utc = true }]`}, "strip.tab": {`{ style = "bold" }`, "{}"}, "strip.shown": {`{ text = "[{number}]" }`}, "strip.bell": {"{}"}, "strip.unseen": {`{ style = "bold" }`},
 	"strip.right": {`[{ run = ["a"], every = 5 }]`}, "panes.line": {`{ style = "#262626" }`}, "panes.focused": {"{}"}, "panes.step": {"9"}, "cursor.color": {`"#2ee66b"`}, "cursor.block": {`{ color = "#ffb000" }`, "{}"}, "cursor.underline": {`{ as = "bar" }`}, "cursor.bar": {`{ color = "#2ee66b", as = "block" }`}, "cursor.shape": {`"bar"`},
 	"cursor.blink": {`"always"`}, "cursor.blink_time": {"250"}, "cursor.blink_rest": {"0"}, "cursor.pane_unfocused": {`{ shape = "underline" }`}, "cursor.find": {`{ time = 1000 }`, `{ lines = "#d0b060" }`}, "cursor.window_unfocused": {`{ shape = "none", color = "#555555" }`}, "links.modifier": {`"alt"`}, "links.schemes": {"[]", `["gemini"]`},
@@ -127,7 +127,7 @@ func some(seed uint64) string {
 	pick := func(of ...string) string { return of[r.IntN(len(of))] }
 	comment := func() string { return pick("", "", "", "# mine", "# [not] = a \"table\"", "#") }
 	chord := func() string {
-		return strconv.Quote(pick("-", "c", "n", "p", "x", "z", "tab", "ctrl_a", "ctrl_b", "alt_left", "alt_h", "ctrl_shift_t", "ctrl_tab", "ctrl_+", "ctrl_=", "f1", "f5", "up", "enter", "escape", "space", "y", "q", "super_l"))
+		return strconv.Quote(pick("-", "c", "n", "p", "x", "z", "tab", "ctrl_a", "ctrl_b", "alt_left", "alt_h", "ctrl_shift_t", "ctrl_tab", "ctrl_+", "ctrl_=", "f1", "f5", "up", "enter", "escape", "space", "y", "q", "super_l", "ctrl_ctrl"))
 	}
 	statement := func(table, key string, v any) string {
 		is, inline := "", false

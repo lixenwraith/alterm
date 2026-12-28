@@ -200,10 +200,6 @@ func TestARefusalNamesItsLines(t *testing.T) {
 func TestAValueAltermCannotUseIsRefusedByItsKey(t *testing.T) {
 	for text, key := range map[string]string{
 		`frontend = "tab"`:                                             "frontend: ",
-		`key_form = "kitty"`:                                           "key_form: \"kitty\" is not full or legacy",
-		`pointer = "window"`:                                           "pointer: \"window\" is not terminal or alterm",
-		`history = -1`:                                                 "history: ",
-		`history = "many"`:                                             "history: ",
 		"[restore]\nevery = 86401":                                     "restore.every: 86401 is not from 0 to 86400",
 		"[restore]\nhistory = 1000001":                                 "restore.history: 1000001 is not from 0 to 1000000",
 		"[restore.programs]\nvi = \"vi\"":                              "restore.programs.vi",
@@ -211,6 +207,10 @@ func TestAValueAltermCannotUseIsRefusedByItsKey(t *testing.T) {
 		"[restore.programs]\nvi = { run = [\"vi\", \"a\\nb\"] }":       "restore.programs.vi[0].run: it holds a control character",
 		"[restore.programs]\nvi = { run = [\"vi\"], file = \"../a\" }": "restore.programs.vi[0].file: \"../a\" is no file of the pane's own directory",
 		"[restore.programs]\nvi = { run = [\"vi\"], fle = \"a\" }":     "unknown key \"restore.programs.vi.fle\"",
+		`key_form = "kitty"`:                                           "key_form: \"kitty\" is not full or legacy",
+		`pointer = "window"`:                                           "pointer: \"window\" is not terminal or alterm",
+		`history = -1`:                                                 "history: ",
+		`history = "many"`:                                             "history: ",
 		`maximized = "yes"`:                                            "maximized: ",
 		`text_size = 11`:                                               "text_size: 11 is not from 12 to 96",
 		`text_size = 97`:                                               "text_size: 97 is not from 12 to 96",
@@ -219,6 +219,9 @@ func TestAValueAltermCannotUseIsRefusedByItsKey(t *testing.T) {
 		`fallback_fonts = ["b.ttf"]`:                                   "fallback_fonts: \"b.ttf\" is not a file's whole path",
 		`prefix = "alt_alt_b"`:                                         "prefix: ",
 		`prefix = "fn_b"`:                                              "prefix: ",
+		`prefix = "alt_ctrl_ctrl"`:                                     "prefix: \"alt_ctrl_ctrl\" names no key",
+		`prefix = "ctrl"`:                                              "prefix: \"ctrl\" names no key",
+		`tap_time = 99`:                                                "tap_time: 99 is not from 100 to 2000",
 		`prefix = "left_super"`:                                        "prefix: \"left_super\" is a modifier",
 		"[bindings]\nkill = \"c\"\nnew = \"c\"":                        "bindings.kill: c is new's key",
 		"[bindings]\nkill = [\"&\", \"p\"]\nprev = \"p\"":              "bindings.kill: p is prev's key",
@@ -483,7 +486,7 @@ func FuzzAnySettingsAreTakenOrRefused(f *testing.F) {
 		"[bindings]\nsplit_down = \"-\"\ntext_leave = \"s\"\n[panes]\nline = { style = \"#262626\" }\nfocused = {}\nstep = 9\n",
 		"[bindings]\nreload = \"r\"\nkill = \"c\"\n[chords]\nreload = [\"f5\", \"ctrl_shift_r\"]\n", "a.b = 1\n[[strip.left]]\n[a\n",
 		"[programs]\nlock = { run = [\"cmatrix\", \"-s\"] }\n\"a b\" = { run = [\"b\"], place = \"background\" }\n[bindings]\nlock = \"x\"\n[chords]\n\"a b\" = [\"alt_x\", \"f5\"]\nlock = \"\"\n",
-		"[programs]\nnew = { run = [] }\n[select]\nnew = \"x\"\n", "[select]\nleave = [\"q\", \"ctrl_b\"]\npage_up = []\nword_end = \"\"\n[bindings]\ntext_take = \"enter\"\nlist_choose = [\"enter\", \"x\"]\n", "prefix = \"f12\"\n[links]\nopener = [\"a\", \"b\"]\nschemes = []\n",
+		"[programs]\nnew = { run = [] }\n[select]\nnew = \"x\"\n", "[select]\nleave = [\"q\", \"ctrl_b\"]\npage_up = []\nword_end = \"\"\n[bindings]\ntext_take = \"enter\"\nlist_choose = [\"enter\", \"x\"]\n", "tap_time = 300\nprefix = \"alt_alt\"\n[chords]\ncursor_find = [\"ctrl_ctrl\", \"super_super\"]\n[select]\nleave = \"shift_shift\"\n", "prefix = \"f12\"\n[links]\nopener = [\"a\", \"b\"]\nschemes = []\n",
 		"maximized = true\n[colors]\nforeground = \"#c0CAf5\"\nbackground = \"#1a1b26\"\n" + sixteen("#f7768e"), "[colors]\npalette = [\"#000000\", \"#fff\"]\n",
 		"[strip]\nrow = \"tabs\"\nat = \"top\"\nalign = \"center\"\nstyle = \"on #262626\"\nleft = [{ text = \" {group}\", style = \"bold #87d787\" }, { text = \"{{{ host}: }}\" }, { text = \" PREFIX \", style = \"#000000 on #87d787\", when = \"prefix\" }]\n" +
 			"tab = { text = \" {number}:{name}{ marks} \", style = \"#87d7d7\" }\nshown = { text = \"[{number}{(title)}]\" }\nbell = { style = \"bold\" }\nunseen = { style = \"bold #ff8787\" }\n",
@@ -568,11 +571,12 @@ func FuzzAnySettingsAreTakenOrRefused(f *testing.F) {
 		}
 		f.Panes.Line.Style, f.Panes.Focused.Style, f.Panes.Step = spelledStyle(cfg.Panes.Line), spelledStyle(cfg.Panes.Focused), cfg.Panes.Step
 		spellCursor(&f, &cfg.Cursor)
+		f.TapTime = int(cfg.TapTime / time.Millisecond)
 		text, err := toml.Marshal(f)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if back, err := read(text, false); err != nil || back.Prefix != cfg.Prefix || back.Colors != cfg.Colors || !reflect.DeepEqual(back.Strip, cfg.Strip) || back.Panes != cfg.Panes || back.Cursor != cfg.Cursor ||
+		if back, err := read(text, false); err != nil || back.Prefix != cfg.Prefix || back.TapTime != cfg.TapTime || back.Colors != cfg.Colors || !reflect.DeepEqual(back.Strip, cfg.Strip) || back.Panes != cfg.Panes || back.Cursor != cfg.Cursor ||
 			!reflect.DeepEqual(back.Bindings, cfg.Bindings) || !reflect.DeepEqual(back.Chords, cfg.Chords) || !reflect.DeepEqual(back.Select, cfg.Select) || !reflect.DeepEqual(back.Programs, cfg.Programs) {
 			t.Fatalf("written as\n%s\nthe keys read back as %v, %v, %v, the strip as %+v, %v", text, back.Prefix, back.Bindings, back.Chords, back.Strip, err)
 		}
@@ -629,9 +633,12 @@ func TestAChordIsTheKeyATerminalReports(t *testing.T) {
 			[]terminal.Event{event(char, 'c', 0, 0, "", ctrl), folded(terminal.KeyCtrlC, 0, 0)}},
 		"ctrl_1": {[]terminal.Event{event(char, '1', 0, 0, "", ctrl)},
 			[]terminal.Event{event(char, '1', '!', 0, "", ctrl|shift), event(terminal.KeyKP1, 0, 0, 0, "", ctrl)}},
-		"ctrl_h":          {[]terminal.Event{event(char, 'h', 0, 0, "", ctrl)}, []terminal.Event{event(terminal.KeyBackspace, 0, 0, 0, "", 0)}},
-		"shift_alt_x":     {[]terminal.Event{event(char, 'x', 'X', 0, "X", alt|shift), folded(char, 'X', alt)}, []terminal.Event{event(char, 'x', 0, 0, "", alt)}},
-		"super_v":         {[]terminal.Event{event(char, 'v', 0, 0, "v", terminal.ModSuper)}, []terminal.Event{event(char, 'v', 0, 0, "v", 0)}},
+		"ctrl_h":      {[]terminal.Event{event(char, 'h', 0, 0, "", ctrl)}, []terminal.Event{event(terminal.KeyBackspace, 0, 0, 0, "", 0)}},
+		"shift_alt_x": {[]terminal.Event{event(char, 'x', 'X', 0, "X", alt|shift), folded(char, 'X', alt)}, []terminal.Event{event(char, 'x', 0, 0, "", alt)}},
+		"super_v":     {[]terminal.Event{event(char, 'v', 0, 0, "v", terminal.ModSuper)}, []terminal.Event{event(char, 'v', 0, 0, "v", 0)}},
+		"ctrl_ctrl": {[]terminal.Event{Twice(ctrl)}, []terminal.Event{event(terminal.KeyLeftCtrl, 0, 0, 0, "", ctrl), event(terminal.KeyRightCtrl, 0, 0, 0, "", ctrl), Twice(alt),
+			event(char, 'b', 0, 0, "", ctrl)}},
+		"meta_meta":       {[]terminal.Event{Twice(terminal.ModMeta)}, nil},
 		"hyper_meta_f1":   {[]terminal.Event{event(terminal.KeyF1, 0, 0, 0, "", terminal.ModHyper|terminal.ModMeta)}, nil},
 		"ctrl_space":      {[]terminal.Event{event(char, ' ', 0, 0, "", ctrl), folded(terminal.KeyCtrlSpace, 0, 0)}, nil},
 		"ctrl_backslash":  {[]terminal.Event{event(char, '\\', 0, 0, "", ctrl)}, nil},
