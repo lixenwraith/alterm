@@ -565,6 +565,16 @@ func sgrColor(b []byte, c color.RGB, indexed, own bool, base int) []byte {
 	return b
 }
 
+// attributes answers DA1: level 4, with selective erase, horizontal scrolling, color and rectangles,
+// and where the program may set a selection OSC 52
+func (v *VT) attributes() {
+	at := len(v.replies)
+	if v.replies = append(v.replies, "\x1b[?64;6;21;22;28"...); v.may&core.MayCopy != 0 {
+		v.replies = append(v.replies, ";52"...)
+	}
+	v.reply(at, "c")
+}
+
 // identify answers XTVERSION (q) with alterm's name and version, and secondary
 // device attributes (c) as a VT220 of that version
 func (v *VT) identify(b byte) {

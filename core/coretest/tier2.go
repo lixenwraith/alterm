@@ -304,9 +304,9 @@ var tier2Cases = []kase{
 			replied("\x1b]52;p;aGVsbG8=\x1b\\\x1b]52;s;\a\x1b]52;c;Gw0=\a")(t, k)
 			k.Feed([]byte(strings.Repeat("\x1b]52;c;?\a", 7)))
 			for _, n := range []uint32{2, 3, 10} {
-				k.Answer(n, []byte("x"))
+				k.Answer(n, []byte{byte(n)})
 			}
-			replied("\x1b]52;c;eA==\a")(t, k) // 3 was
+			replied("\x1b]52;c;Cg==\a")(t, k) // 2 is past the last eight, and 3 was answered
 			k.Answer(9, make([]byte, 1<<20+1))
 			k.Answer(8, make([]byte, 1<<20))
 			if got := k.Replies(nil); !strings.HasPrefix(string(got), "\x1b]52;c;\a\x1b]52;c;AAAA") || len(got) != 16+(1<<20+2)/3*4 {

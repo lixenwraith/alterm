@@ -1330,6 +1330,13 @@ func TestAQuestionForASelectionIsTheClientsToAnswerThatTypedLast(t *testing.T) {
 	if one, two := asked(a), asked(a); *one != (wire.Asked{Session: id, N: 1}) || *two != (wire.Asked{Session: id, N: 2, Sel: core.SelPrimary}) {
 		t.Fatalf("the client is asked %+v and %+v", one, two)
 	}
+	f.write("x") // an update is made while both wait
+	a.until("that update", func(m wire.Message) bool {
+		if q, ok := m.(*wire.Asked); ok {
+			t.Errorf("a client is asked once more, %+v", q)
+		}
+		return strings.HasPrefix(a.text(id), "x")
+	})
 	for _, m := range []*wire.Answer{{Session: id, N: 2, Data: "hello"}, {Session: id, N: 2, Data: "again"}, {Session: id, N: 3, Data: "none"}, {Session: 9, N: 1, Data: "none"}} {
 		a.send(m)
 	}

@@ -484,7 +484,7 @@ A file that alterm does not take, or that ended the server as it was brought bac
 
 A shell that says where its prompt stands, where a command begins and how it ended has alterm keep
 those places in the session's lines, as they scroll into history and as the window changes width, each
-command's status with them, and the last one's status, when it began and how long it took. It says so
+command's status with them, when it began and how long it took. It says so
 by OSC 133, and by OSC 7 the directory it is in, which alterm asks of it only for a shell on another
 machine. Without the lines a session is as it was: its program and its directory are the kernel's to
 tell. With them alterm goes from prompt to prompt and takes what a command printed
@@ -560,6 +560,20 @@ first two; elsewhere each has the keys that the settings give it, and none else:
   at 14:05:10`, or `runs since 14:02:41`.
 - Where there is nothing to go to or to take the strip says so until a key, and nothing moves: `this shell marks
   no prompts` where it has none of those lines, or `no prompt above`, `no command failed`, `it printed nothing`.
+
+### What a program asks of alterm
+
+- A color it did not set (OSC 4 and 10 to 19), a dark background or a light one by them, is that of
+  `[colors]`, as the server read the settings.
+- That it may set the clipboard, as long as `program_copy` is on: so Neovim, from 0.12 on and with no other tool
+  for it there, copies by OSC 52 with no setting of its own, over SSH too. That goes by the settings as the server
+  read them, where the client has a `program_copy` read again at once.
+- What the clipboard or the primary selection holds (OSC 52's question) is asked of the client that typed last in
+  its pane, where `program_paste` is on. Any program may then ask, on whatever machine an `ssh` reached, so it
+  is off with nothing set. No client answers yet: on or off a program is told at once that nothing is there, as
+  Neovim's `"+p`, which says that the register is empty. What alterm pastes itself (`paste`) needs none of this.
+- That it has RGB colors, scrolls lines into history and what its system is called: what Neovim over SSH and fish
+  go by.
 
 ## Settings
 
@@ -1022,6 +1036,8 @@ shot = "alt_s"
 - `place = "background"` runs it with no terminal, as a link's opener is run, and what it prints
   goes nowhere. Each press runs it once more, though the last run goes on, and none ends with
   alterm.
+- One in a tab has its session's number in `ALTERM_SESSION`. The number of the one its key was pressed over
+  the server puts in `ALTERM_OVER`, as soon as a client says it: none does yet.
 - The strip says why one does not start, or in the background ends with an error, until a key:
   `programs.shot.run: exit status 1`.
 
@@ -1033,7 +1049,7 @@ So `x` after the prefix has cmatrix over the screen until any key is pressed.
 that has it by now: that client alone, and at once, but for these:
 
 - `frontend`, `maximized`, `vsync` and `fallback_fonts` wait for alterm's next start, and
-  `shell`, `history` and `[restore]` for the server's, which `alterm replace` is too. The strip names
+  `shell`, `history`, `program_paste` and `[restore]` for the server's, which `alterm replace` is too. The strip names
   those the file has otherwise than what runs.
 - The window's pixels past its last whole cell keep their color until alterm's next start,
   where the rest of it takes a new `background` at once.

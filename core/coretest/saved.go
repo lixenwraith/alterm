@@ -227,6 +227,8 @@ func ends(t *testing.T, new New) {
 	} else if a, b := snap(full), snap(less); len(a.failed) != 2 || fmt.Sprint(a.marks, a.failed[0]) != fmt.Sprint(b.marks, b.failed[1]) || len(b.failed) != 4 ||
 		slices.ContainsFunc(b.marks, func(m signed) bool { return m.Command != 0 }) || a.state.Asks != 1 || b.state.Asks != 0 {
 		t.Errorf("a core made of one saved, less which commands its marks are of, is\n%s\nfailed %v, for\n%s\nfailed %v", b, b.failed, a, a.failed)
+	} else {
+		made(t, new, save(t, less, in), in)
 	}
 	refused := func(what string, parts [][]byte) {
 		t.Helper()

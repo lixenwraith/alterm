@@ -324,6 +324,58 @@ func TestArgumentsThatNoLineTakesAreNeverTyped(t *testing.T) {
 	}
 }
 
+// A program's arguments are kept with it for as long as it is in front, where a line takes them, and
+// past that where the server is told to end and it is gone from there by then; and not where the
+// kernel tells those of another that came meanwhile
+func TestAProgramsArgumentsAreKeptAsLongAsIt(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		start, programs := fakes(1)
+		s := newServer(keeping(0), nil, nil)
+		s.start = start
+		ss, err := s.open(&wire.Attach{Cols: 20, Rows: 5, Argv: []string{"/bin/ssh", "near"}}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f := <-programs
+		defer f.Close()
+		kept := func(when, name string, args ...string) {
+			t.Helper()
+			if ss.at.Program != name || !slices.Equal(ss.at.Args, args) {
+				t.Errorf("%s %q is kept with %q, want %q with %q", when, ss.at.Program, ss.at.Args, name, args)
+			}
+		}
+		kept("as it is started", "ssh", "near")
+		is := func(group int32, args []string, names ...string) {
+			f.group.Store(group)
+			f.args = args
+			f.job = func() (string, string, time.Duration) {
+				name := names[0]
+				if len(names) > 1 {
+					names = names[1:]
+				}
+				return name, "/", 0
+			}
+		}
+		ss.run()
+		is(5, []string{"me@far"}, "ssh")
+		f.write("x")
+		time.Sleep(2 * lookSoon)
+		synctest.Wait()
+		kept("as it is looked at", "ssh", "me@far")
+		is(6, nil, "shell")
+		ss.located(true)
+		kept("as the server is told to end", "ssh", "me@far")
+		ss.located(false)
+		kept("with a shell in front", "shell")
+		is(7, []string{"far;id"}, "ssh")
+		ss.located(false)
+		kept("where no line takes them", "ssh")
+		is(8, []string{"far"}, "ssh", "sleep")
+		ss.located(false)
+		kept("where another came", "ssh")
+	})
+}
+
 func FuzzAnyFileIsRefusedOrBringsBackASoundTree(f *testing.F) {
 	for seed := range uint64(30) {
 		b := anyLayout(rand.New(rand.NewPCG(seed, 31)), int(seed)).calls(rand.New(rand.NewPCG(seed, 33))).bytes()

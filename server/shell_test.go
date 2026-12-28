@@ -193,6 +193,7 @@ func TestAPaneTellsThatACommandEndedUnseen(t *testing.T) {
 			{c + "\x1b]133;D;3\a" + a, false, false, true}, {c, false, false, false}, {a, true, false, false},
 			{"\x1b[3J", false, false, true}, {c + "\x1b]133;D;3\a" + a + "\r\n" + c + "\x1b]133;D;0\a" + a + c, true, true, false},
 			{"\x1b]133;D;0\a", true, true, false}, {"", false, false, true}, {c + "\x1b]133;D;1\a\x1b[2J" + a, true, true, false},
+			{c + "\x1b]133;D;7\a" + a, false, false, true}, {"\r\n" + c + "\x1b]133;D;0\a" + a + "\r\n" + c + "\x1b]133;D;0\a" + a, true, false, false},
 		} {
 			if s.attached {
 				v, _, _ = ss.join(ss.srv.newConn(nil), &wire.Attach{Cols: 20, Rows: 5}, false)

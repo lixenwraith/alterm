@@ -137,7 +137,8 @@ func (v *VT) lays(what uint16, n uint32) {
 	switch {
 	case i < len(all) && all[i].line == m.line && all[i].x == m.x && all[i].kind() == m.kind():
 		all[i] = m
-	case len(all) < core.MarkMost || v.seek(s, v.y+1, 0)-v.seek(s, v.y, 0) < core.MarkMost:
+	case i == len(all) && (i < core.MarkMost || all[i-core.MarkMost].line != m.line) || // the last of all, as most are
+		v.seek(s, v.y+1, 0)-v.seek(s, v.y, 0) < core.MarkMost:
 		v.marksOf[s], v.marked = slices.Insert(all, i, m), true
 	}
 }

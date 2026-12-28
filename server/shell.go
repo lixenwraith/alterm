@@ -50,12 +50,27 @@ func (ss *session) timed(st core.State) {
 		ss.begins(st, n)
 	}
 	if c.Mark, c.Status = st.Mark, int(st.Status); over != 0 && len(ss.views) == 0 && !ss.isFresh() { // no one sees it
-		ss.ran = true
-		if !ss.failed {
-			m, ok := ss.core.Mark(core.MarkFailed, int(st.Rows)-1, int(st.Cols)+1, true)
-			ss.failed = st.Status > 0 || ok && m.Command >= over
+		ss.ran, ss.failed = true, ss.failed || st.Status > 0 || ss.failedFrom(over, st)
+	}
+}
+
+// endsMost is how many ends of commands a read is looked through for one that failed
+const endsMost = 1 << 10
+
+// failedFrom is whether one of the commands from number n on that ended failed, but for the last of
+// st, whose status that has: where a read brought more ends than one, from the last mark back
+func (ss *session) failedFrom(n uint32, st core.State) bool {
+	if n == st.Commands {
+		return false
+	}
+	m := core.Mark{Y: st.Rows - 1, X: st.Cols + 1}
+	for range endsMost {
+		ok := false
+		if m, ok = ss.core.Mark(core.MarkEnd, int(m.Y), int(m.X), true); !ok || m.Command != 0 && (m.Command < n || m.Status > 0) {
+			return ok && m.Command >= n
 		}
 	}
+	return false
 }
 
 // begins notes when the last n commands of st began, now
