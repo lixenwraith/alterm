@@ -177,7 +177,7 @@ type server struct {
 	grace time.Duration // endGrace
 	ln    *net.UnixListener
 	lock  *os.File // the socket's directory
-	start func(id uint32, argv []string, dir string, cols, rows int) (program, error)
+	start func(id, over uint32, argv []string, dir string, cols, rows int) (program, error)
 
 	colors []uint32 // the settings', as wire.Colors has a client's
 	may    uint8    // what the settings let a program do with the system's selections

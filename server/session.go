@@ -62,9 +62,14 @@ type program interface {
 	Group() int
 }
 
-// startProgram runs argv as session id's program, which is told that number
-func startProgram(id uint32, argv []string, dir string, cols, rows int) (program, error) {
-	p, err := pty.Start(argv, dir, cols, rows, "ALTERM_SESSION="+strconv.FormatUint(uint64(id), 10))
+// startProgram runs argv as session id's program, which is told that number, and of the session
+// that its key was pressed over, where one was
+func startProgram(id, over uint32, argv []string, dir string, cols, rows int) (program, error) {
+	vars := []string{"ALTERM_SESSION=" + strconv.FormatUint(uint64(id), 10)}
+	if over != 0 {
+		vars = append(vars, "ALTERM_OVER="+strconv.FormatUint(uint64(over), 10))
+	}
+	p, err := pty.Start(argv, dir, cols, rows, vars...)
 	if err != nil {
 		return nil, err
 	}
@@ -192,7 +197,7 @@ func (s *server) open(a *wire.Attach, by *conn) (*session, error) {
 		dir = home()
 	}
 	cols, rows := clamp(a.Cols, a.Rows)
-	prog, err := s.start(id, argv, dir, cols, rows)
+	prog, err := s.start(id, a.Over, argv, dir, cols, rows)
 	if err != nil {
 		return nil, err
 	}

@@ -320,7 +320,7 @@ func usersOwn(file string) bool {
 // tree
 func (s *server) remake(m *making) (*session, error) {
 	st := m.core.State()
-	prog, err := s.start(m.id, m.argv, m.dir, int(st.Cols), int(st.Rows))
+	prog, err := s.start(m.id, 0, m.argv, m.dir, int(st.Cols), int(st.Rows))
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err != nil {

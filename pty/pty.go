@@ -395,7 +395,7 @@ func reap() {
 var parentTerminal = [...]string{"TERM", "COLORTERM", "TERM_", "TERMINFO", "TERMCAP", "COLUMNS", "LINES",
 	"WINDOWID", "VTE_VERSION", "TMUX", "TMUX_PANE", "STY", "ZELLIJ", "ZELLIJ_", "NVIM", "VIM_TERMINAL",
 	"INSIDE_EMACS", "KITTY_", "ALACRITTY_", "WEZTERM_", "GHOSTTY_", "KONSOLE_", "ITERM_", "LC_TERMINAL",
-	"LC_TERMINAL_VERSION", "WT_SESSION", "WT_PROFILE_ID", "ALTERM_SESSION"}
+	"LC_TERMINAL_VERSION", "WT_SESSION", "WT_PROFILE_ID", "ALTERM_SESSION", "ALTERM_OVER"}
 
 // env is environ without what named the parent's terminal, naming this one
 func env(environ []string) []string {

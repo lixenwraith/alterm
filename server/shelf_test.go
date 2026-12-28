@@ -143,7 +143,7 @@ func TestAKeptLayoutHoldsBetweenVersions(t *testing.T) {
 
 // shelved is a server by cfg that found files on its shelf, and brought back what they hold, each
 // session's program run by start; and that shelf's directory
-func shelved(t testing.TB, cfg config.Config, files map[string][]byte, start func(uint32, []string, string, int, int) (program, error)) (*server, string) {
+func shelved(t testing.TB, cfg config.Config, files map[string][]byte, start func(uint32, uint32, []string, string, int, int) (program, error)) (*server, string) {
 	t.Helper()
 	path := filepath.Join(shortDir(t), "alterm", "server.sock")
 	dir := config.State(path)
@@ -185,7 +185,7 @@ func keeping(lines int) config.Config {
 func bringsBack(t *testing.T, file []byte) bool {
 	var mu sync.Mutex
 	ran := map[uint32]*fake{}
-	start := func(id uint32, argv []string, dir string, cols, rows int) (program, error) {
+	start := func(id, over uint32, argv []string, dir string, cols, rows int) (program, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		if st, err := os.Stat(dir); !slices.Equal(argv, []string{"/bin/shell"}) || err != nil || !st.IsDir() || ran[id] != nil || cols*rows > 1<<22 {
@@ -1218,7 +1218,7 @@ func TestAProgramIsRunAgainByAShellThatReadsALine(t *testing.T) {
 	for _, first := range []bool{false, true} {
 		f := &fake{state: pty.State{Terminal: -1}, out: make(chan []byte), ended: make(chan struct{})}
 		f.job = func() (string, string, time.Duration) { return "shell", "/", 0 }
-		s, _ := shelved(t, keeping(0), map[string][]byte{keptNow: file}, func(uint32, []string, string, int, int) (program, error) { return f, nil })
+		s, _ := shelved(t, keeping(0), map[string][]byte{keptNow: file}, func(uint32, uint32, []string, string, int, int) (program, error) { return f, nil })
 		s.says = nil
 		time.Sleep(50 * time.Millisecond)
 		if f.sent(t, 0) != "" {

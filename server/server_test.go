@@ -68,7 +68,7 @@ func shortDir(t testing.TB) string {
 
 // serve is a server on a socket of its own, its sessions run by start or as
 // pty runs them where start is nil, made as each of set has it
-func serve(t testing.TB, cfg config.Config, start func(uint32, []string, string, int, int) (program, error), set ...func(*server)) string {
+func serve(t testing.TB, cfg config.Config, start func(uint32, uint32, []string, string, int, int) (program, error), set ...func(*server)) string {
 	t.Helper()
 	path := filepath.Join(shortDir(t), "alterm", "server.sock")
 	ln, lock, err := listen(path)
@@ -121,9 +121,9 @@ type fake struct {
 
 // fakes is a start that hands each session's fake program out on the channel,
 // refusing past max
-func fakes(max int) (func(uint32, []string, string, int, int) (program, error), chan *fake) {
+func fakes(max int) (func(uint32, uint32, []string, string, int, int) (program, error), chan *fake) {
 	ch := make(chan *fake, max)
-	return func(_ uint32, _ []string, dir string, _, _ int) (program, error) {
+	return func(_, _ uint32, _ []string, dir string, _, _ int) (program, error) {
 		f := &fake{dir: dir, state: pty.State{Terminal: -1}, out: make(chan []byte), ended: make(chan struct{})}
 		select {
 		case ch <- f:
@@ -822,7 +822,7 @@ func TestNoClientKeepsAnEndedSessionPastItsGrace(t *testing.T) {
 			a.t.Errorf("the end is told as %d, want 3", m.Status)
 		}
 	}
-	first, err := startProgram(1, []string{"true"}, "/", 20, 5) // what every later program shares starts with it
+	first, err := startProgram(1, 0, []string{"true"}, "/", 20, 5) // what every later program shares starts with it
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1203,13 +1203,16 @@ func TestAShellsMachineIsThisOneOrAnother(t *testing.T) {
 	}
 }
 
-// A session's program is told its session's number, and one it starts too
+// A session's program is told its session's number, and one it starts too; and one that a key
+// started the number of the session that was pressed over
 func TestAProgramKnowsItsSession(t *testing.T) {
 	t.Setenv("ALTERM_SESSION", "77") // the server's own, one started in another alterm
+	t.Setenv("ALTERM_OVER", "78")
 	a := dial(t, serve(t, config.Default(), nil), true)
-	for range 2 {
-		id := a.attach(0, 40, 5, "sh", "-c", `echo "in $ALTERM_SESSION, $(env | grep -c ^ALTERM_SESSION=)"; read x`)
-		a.shows(id, fmt.Sprintf("in %d, 1", id))
+	for _, over := range []uint32{0, 1, 1 << 31} {
+		a.send(&wire.Attach{Cols: 60, Rows: 5, Over: over, Argv: []string{"sh", "-c", `echo "in $ALTERM_SESSION over ${ALTERM_OVER:-0}, $(env | grep -c ^ALTERM_)"; read x`}})
+		id := a.until("an Attached", func(m wire.Message) bool { _, ok := m.(*wire.Attached); return ok }).(*wire.Attached).Session
+		a.shows(id, fmt.Sprintf("in %d over %d, %d", id, over, 1+min(over, 1)))
 	}
 }
 

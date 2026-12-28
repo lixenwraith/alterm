@@ -614,12 +614,12 @@ func TestAnEndIsToldBehindTheTree(t *testing.T) {
 	const ends = 150
 	start, programs := fakes(ends + 3)
 	starting, may := make(chan bool), make(chan bool)
-	c := dial(t, serve(t, config.Config{History: 100}, func(id uint32, argv []string, dir string, cols, rows int) (program, error) {
+	c := dial(t, serve(t, config.Config{History: 100}, func(id, over uint32, argv []string, dir string, cols, rows int) (program, error) {
 		if argv[0] == "slow" {
 			starting <- true
 			<-may
 		}
-		return start(id, argv, dir, cols, rows)
+		return start(id, over, argv, dir, cols, rows)
 	}), true)
 	begun := func() (uint32, *fake) {
 		id := c.attach(0, 20, 5, "prog")
@@ -671,10 +671,10 @@ func TestASessionWithNoPlaceRunsNoProgram(t *testing.T) {
 	start, programs := fakes(3)
 	starts, starting := make(chan bool), make(chan bool, 3)
 	var s *server
-	path := serve(t, config.Default(), func(id uint32, argv []string, dir string, cols, rows int) (program, error) {
+	path := serve(t, config.Default(), func(id, over uint32, argv []string, dir string, cols, rows int) (program, error) {
 		starting <- true
 		<-starts
-		return start(id, argv, dir, cols, rows)
+		return start(id, over, argv, dir, cols, rows)
 	}, func(made *server) { s = made })
 	a, b := dial(t, path, true), dial(t, path, true)
 	a.send(&wire.Attach{Cols: 20, Rows: 5})
