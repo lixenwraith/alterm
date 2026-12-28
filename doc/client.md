@@ -1055,3 +1055,21 @@ prompt_failed set                1.29   3.02      5.93   7.85
 ```
 
 - A page asks 36 questions, 110 us each in the client's loop. No frame waits for them.
+
+With a shell's marks shown and nothing of it set, against the build before (v0.36.0) and a copy of that:
+`BenchmarkFrame`, ns, the median of thirty layouts of the linker's, three rounds each, and callgrind's
+instructions a frame:
+
+```
+                                       ns/op                   instructions
+                             before    copy    this      before    copy    this
+one row                         548     548     547       3,228   3,255   3,270
+every row                     15768   15728   15739      52,958  53,031  52,982
+one row, scrolled back         5232    5190    5502      30,393  30,432  30,492
+every row, a link             29328   30106   27764     187,852 187,816 187,983
+one row, of one of four panes   387     390     386       3,580   3,617   3,642
+```
+
+- Of the 22 rows none is slower past the copy's spread: the view scrolled back, 5 % here, was 0.5 % faster and
+  2.8 % slower as it was asked again.
+- A client at rest wakes for nothing, as before, with every piece and the grounds set too.

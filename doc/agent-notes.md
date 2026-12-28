@@ -346,7 +346,9 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   instructions, and what the strip shows, copied to be compared, 55.
 - A row of `BenchmarkFrame` slower at the same instructions may be where the linker put its functions: 10 %
   on a selection's or a link's row, in either build. Eight builds of each with
-  `go test -c -ldflags=-randlayout=<n>`, their medians compared, tell that from a cost.
+  `go test -c -ldflags=-randlayout=<n>`, their medians compared, tell that from a cost. A whole frame's row wants
+  thirty: one with a link ran from 25 to 31 us by its layout in either build, and six of each had them 6 % apart
+  at p < 0.001, as rounds of one layout are no rounds of their own.
 - A script (`listen`) that ends as it posts the client's last key closes the connection under that: it ends
   by what the client sends, or by `hangsUp`.
 - toml's parser says the line after for what ends with its line (a key set twice, a bracket left
@@ -366,6 +368,12 @@ techniques, a bullet each. Delete a note the code has since made impossible.
 - A benchmark of a pane without the focus draws nothing until every pane had its rows: `BenchmarkFrame` ends
   where a frame is owed still.
 - Two clients of one test are at other halves of a cursor's blink: `played.serve` has it begin anew.
+- What goes by a shell's marks is held to the text alone (`shell`, `spotOf`): each prompt has a number that no line
+  else has. The lines that found faults there are an empty one, one left by Ctrl+C (130 behind a command that
+  passed), output that ends in no line's end, and a clear that takes a command's end and leaves its output's mark.
+- A key that waits behind a look or a change is done inside `draw`: of the fuzz target's keys a zoom so draws one
+  frame of the grid it left.
+- Ubuntu has zsh and fish as packages, fish 3.7, which takes the README's lines: without them the shells' tests skip.
 - What a cursor's settings draw is read as a frame against the one a client without them has, cell by cell
   (`newPointed`), over cells of every kind, wide ones among them.
 
