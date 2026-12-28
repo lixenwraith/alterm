@@ -975,8 +975,8 @@ a file of every key                6.96    6.86    7.59      260     640
 - The binary is 7.37 MB for 6.57.
 
 The cursor's settings and the panes', on terminal v0.43.0, against the build before them and a copy of that:
-`BenchmarkFrame`, medians in ns of 14 to 16 rounds in turn, and of the first two rows over eight layouts of the
-linker's, five rounds each; benchstat's kind of test finds no change past the copy's own, 3.4 % at most:
+`BenchmarkFrame`, medians in ns of 14 to 16 rounds in turn, where the copy's lie up to 3.4 % from the build's,
+and of the first two rows over eight layouts of the linker's, five rounds each, where this one is 1 % slower:
 
 ```
                                        before      copy      this
@@ -990,7 +990,8 @@ one row, dimmed, of another                 -         -       347
 every row, dimmed, of another               -         -      4948
 ```
 
-- With none of it set a frame takes 25 instructions more of 1,414: whether any is, and whose cursor it is.
+- With none of it set a one-row frame's `draw` is 1,439 instructions for 1,414: whether any is set, and what
+  lies over the last frame.
 - A pane dimmed costs 0.6 ns a cell of the rows an update marks, 3,808 cells in the last row.
 - A window whose cursor blinks takes 0.7 to 1.4 ms of CPU a second for its 15 s, the build before 0.9 to 1.1,
   three windows of each at once; then neither wakes. With `blink_rest = 0` it goes on taking that.
