@@ -82,7 +82,8 @@ func faulty(more ...[2]string) [][2]string {
 // The binaries of the hand-over's tests, each alterm's own but for lines of its files: one
 // whose saved form is of the next version, one whose messages are, one of before a shell's marks
 // were in either, whose core takes no part of them, one of before there was a tree, one that
-// fails where it is told to, and that with short bounds
+// fails where it is told to, and that with short bounds; one that does not know the word by which
+// a server is asked what it has to tell, and one that ends as it brings back what was kept
 var variants = map[string]map[string][][2]string{
 	"alterm": nil,
 	"unmarked": {"wire/wire.go": {{"const Version = 8\n", "const Version = 7\n"}},
@@ -90,6 +91,8 @@ var variants = map[string]map[string][][2]string{
 		"core/vt/save.go":    {{"= core.Selections, l.shown+history, 1\n", "= core.Selections, l.shown+history, 0\n"}}},
 	"before": {"wire/wire.go": {{"const Version = 8\n", "const Version = 6\n"}},
 		"server/handover.go": {{"const listVersion, listLeast = 3, 1\n", "const listVersion, listLeast = 1, 1\n"}}},
+	"deaf":   {"server/handover.go": {{"	if err == nil && w == wire.WordReport {\n", "	if false {\n"}}},
+	"frail":  {"server/restore.go": {{"	makes := make([]making, len(l.Sessions))\n", "	panic(\"it was told to\")\n	makes := make([]making, len(l.Sessions))\n"}}},
 	"form":   {"core/core.go": {{"	Form      = 1\n	FormLeast = 1\n", "	Form      = 2\n	FormLeast = 2\n"}}},
 	"wire":   {"wire/wire.go": {{"const Version = 8\n", "const Version = 9\n"}}},
 	"faulty": {"server/handover.go": faulty()},
@@ -173,22 +176,17 @@ func compile(dir, name string) error {
 
 // stage is a server of one of those binaries, on a socket in a directory of its own
 type stage struct {
-	t      testing.TB
-	dir    string
-	env    []string
-	binary string
+	t                testing.TB
+	dir              string
+	env              []string
+	binary, settings string
 }
 
 // onStage starts the server named so, which keeps lines enough for a test to read whole
 func onStage(t testing.TB, name, fault string) *stage {
 	t.Helper()
-	s := &stage{t: t, dir: shortDir(t), binary: build(t, name)}
-	s.env = append(os.Environ(), "XDG_RUNTIME_DIR="+s.dir, "SHELL=/bin/sh", "ALTERM_FAULT="+fault)
-	settings := filepath.Join(s.dir, "alterm.toml")
-	if err := os.WriteFile(settings, []byte("history = 1000000\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if out, err := s.run(name, "-server", "-config", settings); err != nil {
+	s := setStage(t, name, "history = 1000000\n", "ALTERM_FAULT="+fault)
+	if out, err := s.run(name, "-server", "-config", s.settings); err != nil {
 		t.Fatalf("the server %s: %v: %s", name, err, out)
 	}
 	t.Cleanup(func() { // the server ends with its last session
@@ -196,6 +194,19 @@ func onStage(t testing.TB, name, fault string) *stage {
 			s.run(id[1], "kill", id[0])
 		}
 	})
+	return s
+}
+
+// setStage has all that a server of the binary named so takes, but that: its settings, its
+// environment with vars, and the directories it finds by that
+func setStage(t testing.TB, name, settings string, vars ...string) *stage {
+	t.Helper()
+	s := &stage{t: t, dir: shortDir(t), binary: build(t, name)}
+	s.env = append(append(os.Environ(), "XDG_RUNTIME_DIR="+s.dir, "XDG_STATE_HOME="+s.dir+"/state", "HOME="+s.dir, "SHELL=/bin/sh"), vars...)
+	s.settings = filepath.Join(s.dir, "alterm.toml")
+	if err := os.WriteFile(s.settings, []byte(settings), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	return s
 }
 

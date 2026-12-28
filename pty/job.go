@@ -35,6 +35,14 @@ func (p *PTY) Group() int {
 	return group
 }
 
+// Edits is whether whatever reads the terminal takes its keys as they are typed, as a shell's line
+// editor does for as long as it waits for a line
+func (p *PTY) Edits() bool {
+	var t *unix.Termios
+	err := p.control(func(fd uintptr) { t, _ = unix.IoctlGetTermios(int(fd), getTermios) })
+	return err == nil && t != nil && t.Lflag&unix.ICANON == 0
+}
+
 // Foreground is the name of the program in the terminal's foreground, its directory, each
 // "" where the kernel does not tell, and its process group. Of a pipeline that is its first program, and once that has
 // ended the last of the others, which takes a look through the session's processes: while the

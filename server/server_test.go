@@ -43,7 +43,13 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(0)
 	}
+	state, err := os.MkdirTemp("", "alterm-state") // what a server a test starts keeps is no user's
+	if err != nil {
+		panic(err)
+	}
+	os.Setenv("XDG_STATE_HOME", state)
 	status := m.Run()
+	os.RemoveAll(state)
 	os.RemoveAll(builds.dir)
 	os.Exit(status)
 }
@@ -107,6 +113,7 @@ type fake struct {
 	state pty.State
 	job   func() (name, dir string, again time.Duration) // where set, what the kernel says of its foreground
 	group atomic.Int32                                   // and the process group in it
+	edits atomic.Bool                                    // its line editor reads
 	// where set, whether all the program wrote was read
 	settled func() bool
 }
@@ -182,6 +189,8 @@ func (f *fake) Foreground() (name, dir string, group int, again time.Duration) {
 }
 
 func (f *fake) Group() int { return int(f.group.Load()) }
+
+func (f *fake) Edits() bool { return f.edits.Load() }
 
 // write has the program write b, and returns once its core has read it
 func (f *fake) write(b string) {

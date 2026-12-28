@@ -18,7 +18,9 @@ says.
   copy reads the settings file again, by its whole path. Where a server holds the
   socket already, it returns at once.
 - It ends once it holds no session and no client, or ten seconds after it starts
-  where no client came.
+  where no client came; where the last session ended by itself, five seconds after that
+  ([below](#as-a-server-ends)). SIGTERM, and SIGHUP where it was not started ignoring that, end it
+  in order: what it holds is [kept](#kept-for-the-next-server) first.
 
 ## Sessions
 
@@ -206,6 +208,106 @@ What a failure leaves:
 As the stand-in loads, two processes hold cores. Where memory runs out then Linux ends the
 stand-in and not the server, as it asked to be the one (`oom_score_adj`); FreeBSD takes no
 word of that and ends the largest.
+
+## Kept for the next server
+
+A server that starts where none runs brings back the groups, tabs and panes the last one had, each
+pane a new shell (`server/shelf.go`, `server/restore.go`). A server that takes another's place brings
+back nothing, as it has that one's sessions, and keeps them from then on.
+
+### Where it lies
+
+- In `$XDG_STATE_HOME/alterm`, or `~/.local/state/alterm`, in a directory named for the socket's, each
+  `/` a `%` and each `%` two: so two servers of a user, on two sockets, have two, and tests' and a
+  user's never meet. It is the user's alone, mode 0700, and refused where it is not.
+- The server holds it locked (`flock`) as it does the socket's. That one's lock is not enough: a
+  logout may take a runtime directory from under a server that lives, and the next makes another.
+  A second server so finds the shelf taken, keeps nothing, and says so. The lock is taken anew by a
+  server that takes another's place, as the one before let go of it by its exec(2).
+- `sessions` is the layout; `<number>.lines` a session's lines, where `history` asks for them;
+  `sessions.last` the layout as this server found it. Each is written beside itself, synced and
+  renamed (`lixenwraith/config`'s `FileStore`), mode 0600: a disk that is full, or a save cut short,
+  leaves the file from before. The server tells of that once, and tries again after `every`.
+
+### What it holds
+
+The layout is `altk`, the version of its form, the time, whether the server was told to end then, the
+last session's number, each session's number, size, foreground program by name and directory, the tree,
+and a CRC-32 of it all. For the owner's four groups, of 70 panes, that is 9 KB.
+
+- It is no hand-over's list: that is descriptors, processes and clients' places, true for one process,
+  read from memory that no other can write, and of another version as often as the messages are. The
+  two share `tree.walk`, so that a change of the tree's fields makes the next version of both;
+  `testdata` keeps a layout of each version.
+- It is taken for hostile. It is read as far as 4,096 sessions with every name at its longest take, by
+  the version alone that this alterm writes, and refused whole unless `tree.holds` finds it a tree that
+  the changes there are can lead to. The sum is no defense, but has a byte cut or changed by accident
+  refused.
+- It names no command line, and has nothing run: a program's name is looked up in the settings, by
+  which alone it is run again. A file a line there names (`Session.vim`), which that program may take
+  orders from, counts only where both it and a link to it are the user's.
+- The sizes hold until a client shows a tab, which gives it its own. Past 4 Mi cells in all each
+  screen is 80 by 24, so no file takes all memory by them.
+- Lines are text in UTF-8, a line feed behind each line however many rows it wraps over, and a byte 1
+  with the colors and attributes ahead of each run in others than the terminal's own. No other control
+  character is taken, so what a file has the new core do is show text. They are no saved core
+  ([core.md](core.md#a-saved-core)): that is had only with its session held for all of it, 26 ms for
+  100,000 lines at worst, is whole or nothing, and would bring back a dead program's modes.
+- Left out of them are where links lead, an underline's color, and what the main screen shows behind
+  the alternate one.
+
+### When it is saved
+
+- A change of the tree, or of what [that tells](#what-it-tells-of-a-session), sets a timer: for a second
+  later, or for `every` after the last save where that is more. With all at rest none is set, so
+  saving wakes a server at rest never. A layout that is as it was written last is not written.
+- A save asks the kernel for each session's program and directory as it is made, whatever set it off.
+  A `cd` in a pane that no client shows sets one off as any does: the shell writes its next prompt, the
+  session is looked at 100 ms later, and the tree tells another directory. One that writes nothing, a
+  program's own, sets off none, and is kept with the next, the last at the latest.
+- The save's file is written with nothing held. Lines are read as a search reads them, 256 rows at a
+  step and with a rest between two while the program writes, of those sessions alone that wrote since.
+  Where a program writes so fast that history lets go of lines ahead of the save, it goes on from the
+  oldest held, with no rests.
+
+### As a server ends
+
+- Told to end, it saves at once, the layout ahead of any lines, and marks it so. A program that is gone
+  from in front of its shell by then counts as there, as it was told to end too.
+- Killed, or lost with the machine, it leaves the last save, which has no such mark.
+- With its last session it takes the files away: the next server starts with none.
+
+A machine that goes down ends the shells and the server in any order, and nothing of a shell's end says
+why: hung up, bash dies of the signal, zsh exits with 1 and fish with 0. So one that ends by itself, and
+not by a client's `Kill` or `Change`, counts as there for five seconds:
+
+- The layout as it was ahead of the end is held in memory for as long, one each quarter of a second at
+  most. Told to end meanwhile, the server keeps the oldest of those, with what lives on as it is by then.
+- No save by the clock is made meanwhile, so that the file has the session yet: that holds what a
+  server killed, and not told, leaves.
+- With the last session gone the server stays for that long, its socket and its lock with it, and only
+  then takes the files away and ends. A client that comes meanwhile has it start a new session.
+- So who ends his last shell is brought back nothing, unless the machine goes down within the five
+  seconds: then he is brought back that one.
+
+### As one starts
+
+- It answers a client's connection at once, and what that asks once all is brought back: a client shows
+  nothing until then, and then all of it.
+- The file is renamed `sessions.last` before it is read. A server that it ends so leaves the next one
+  nothing to try again, which says where the file is and starts with no session; a file that is refused
+  stays the same way. As soon as all is back it is saved anew.
+- Each shell is the settings', or the user's, in its pane's directory, or at home where no program can
+  start there. One that does not start has its pane taken out. Where none does, as with a `shell` that is
+  no program, the file is put back for the next start.
+- Ahead of the shell its core is fed the lines that were kept, and one of the server's own: from when
+  they are, whether the server was ended, and what the pane lost. What a shell writes in its first five
+  seconds is no output unseen.
+- A program's line is typed as soon as the shell itself is in front and takes keys as they come (`ICANON`
+  is off, which a master tells of), ten seconds at most: typed ahead of that it would show twice, or be
+  the answer to what the shell asks as it starts. The words are quoted for sh, bash, zsh and fish alike.
+- What was brought back and what was not, and since when nothing can be kept, is told once, to who asks
+  by the word for it ([wire.md](wire.md#frames)).
 
 ## Updates
 

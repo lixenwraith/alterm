@@ -115,7 +115,7 @@ var others = map[string][]string{
 	"strip.right": {`[{ run = ["a"], every = 5 }]`}, "panes.line": {`{ style = "#262626" }`}, "panes.focused": {"{}"}, "panes.step": {"9"}, "links.modifier": {`"alt"`}, "links.schemes": {"[]", `["gemini"]`},
 	"restore.every": {"0", "900"}, "restore.history": {"2_000"},
 	"restore.programs": {`{ htop = { run = ["htop"] } }`, `{ nvim = [{ file = "Session.vim", run = ["nvim", "-S"] }, { run = ["nvim"] }] }`},
-	"links.opener": {`["a", "b"]`}, "colors.foreground": {`"#a9b1d6"`}, "colors.background": {`"#1a1b26"`}, "colors.palette": {strings.TrimPrefix(sixteen("#0a0b0c"), "palette = ")},
+	"links.opener":     {`["a", "b"]`}, "colors.foreground": {`"#a9b1d6"`}, "colors.background": {`"#1a1b26"`}, "colors.palette": {strings.TrimPrefix(sixteen("#0a0b0c"), "palette = ")},
 }
 
 // some is a settings file of some of the keys there are, in any order and any form TOML has for

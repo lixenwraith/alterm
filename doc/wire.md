@@ -33,7 +33,10 @@ answers it. The two may speak any versions, so its payload is one between all of
 a word of one byte and a text up to its end. 1 asks, by the binary's whole path; 2 refuses,
 and says why; 3 says what was done. The server's `Hello` comes ahead of the answer, whatever
 its version. Words 4 to 8 pass between a server and its stand-in, and one that either does not
-know it refuses.
+know it refuses. 9 asks a server what it has to tell of the sessions it
+[brought back](server.md#kept-for-the-next-server) and of those it keeps, and is answered by a 3,
+each thing once. A server of before it, up to v0.34.0, refuses it as any word it does not know, and
+has nothing to tell.
 
 ## Messages
 

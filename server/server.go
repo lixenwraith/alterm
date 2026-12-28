@@ -47,7 +47,10 @@ func Run(cfg config.Config, role ...string) error {
 	}
 	if ln, lock := inherited(path); ln != nil {
 		defer lock.Close()
-		return newServer(cfg, ln, lock).serve(path)
+		s := newServer(cfg, ln, lock)
+		s.back = make(chan struct{})
+		go s.bringBack(path)
+		return s.serve(path)
 	}
 	ln, lock, err := listen(path)
 	if errors.Is(err, errServing) {
@@ -64,38 +67,49 @@ func Run(cfg config.Config, role ...string) error {
 // errServing is a server holding the socket's directory already
 var errServing = errors.New("a server holds the socket")
 
-// listen makes the socket's directory the user's alone, or refuses one that is
-// not, locks it against a second server, and listens on the socket. The lock is
-// the directory itself, held open.
+// listen takes the socket's directory, and listens on the socket
 func listen(path string) (*net.UnixListener, *os.File, error) {
 	dir := filepath.Dir(path)
 	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
 		return nil, nil, err
 	}
+	lock, err := own(dir)
+	if err != nil {
+		if !errors.Is(err, errServing) {
+			err = fmt.Errorf("the socket's directory %s %w", dir, err)
+		}
+		return nil, nil, err
+	}
+	os.Remove(path) // left by a server that ended without removing it
+	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	if err != nil {
+		lock.Close()
+		return nil, nil, err
+	}
+	return ln, lock, nil
+}
+
+// own is dir locked against a second server for as long as it is held open, refused where it is
+// not the user's alone
+func own(dir string) (*os.File, error) {
 	fd, err := unix.Open(dir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
-		return nil, nil, fmt.Errorf("the socket's directory %s: %w", dir, err)
+		return nil, fmt.Errorf("cannot be opened: %w", err)
 	}
-	lock := os.NewFile(uintptr(fd), dir)
 	var st unix.Stat_t
 	if err = unix.Fstat(fd, &st); err == nil && (int(st.Uid) != os.Getuid() || st.Mode&0o077 != 0) {
-		err = fmt.Errorf("the socket's directory %s is not the user's alone", dir)
+		err = errors.New("is not the user's alone")
 	}
 	if err == nil {
 		if err = unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB); errors.Is(err, unix.EWOULDBLOCK) {
 			err = errServing
 		}
 	}
-	var ln *net.UnixListener
-	if err == nil {
-		os.Remove(path) // left by a server that ended without removing it
-		ln, err = net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
-	}
 	if err != nil {
-		lock.Close()
-		return nil, nil, err
+		unix.Close(fd)
+		return nil, err
 	}
-	return ln, lock, nil
+	return os.NewFile(uintptr(fd), dir), nil
 }
 
 // inherited is the socket and the lock Run hands the server it starts, as its
@@ -166,6 +180,11 @@ type server struct {
 	gate      gate        // which a hand-over shuts
 	replacing atomic.Bool // one is under way
 
+	ends []os.Signal   // those that tell it to end
+	back chan struct{} // closed once what was kept is brought back, nil in a server that brings back nothing
+	kept *shelf        // where it keeps its sessions for the next one, nil for nowhere; under mu, as is
+	says []string      // what of that is still to be told
+
 	collect    func()      // debug.FreeOSMemory
 	collecting atomic.Bool // it is to run
 
@@ -181,13 +200,15 @@ type server struct {
 }
 
 func newServer(cfg config.Config, ln *net.UnixListener, lock *os.File) *server {
-	return &server{cfg: cfg, uid: os.Getuid(), grace: endGrace, ln: ln, lock: lock, start: startProgram, collect: debug.FreeOSMemory,
+	return &server{cfg: cfg, uid: os.Getuid(), grace: endGrace, ln: ln, lock: lock, start: startProgram, ends: ends(), collect: debug.FreeOSMemory,
 		sessions: make(map[uint32]*session), past: make(map[uint32]*session), conns: make(map[*conn]bool)}
 }
 
 // serve accepts clients until no session and no client is left
 func (s *server) serve(path string) error {
 	defer os.Remove(path)
+	defer s.leave()
+	defer s.heed()()
 	time.AfterFunc(startGrace, s.idle)
 	s.gate.enter()
 	defer s.gate.leave()
@@ -219,14 +240,20 @@ func (s *server) handBack() {
 	}
 }
 
-// idle ends the server where it holds no session and no client
+// idle ends the server where it holds no session and no client. Where a session ended by itself
+// just now it waits: a machine that goes down may have taken that, and tells the server next.
 func (s *server) idle() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if len(s.sessions) == 0 && len(s.conns) == 0 && !s.closing {
-		s.closing = true
-		s.ln.Close()
+	if len(s.sessions) > 0 || len(s.conns) > 0 || s.closing || !s.isBack() {
+		return
 	}
+	if d := s.kept.missing(); d > 0 {
+		time.AfterFunc(d, s.idle)
+		return
+	}
+	s.closing = true
+	s.ln.Close()
 }
 
 // session is session id, or while that may be asked of one that ended
@@ -384,6 +411,7 @@ func (c *conn) close() {
 	c.s.mu.Lock()
 	if c.s.tree.group(c.group) >= 0 {
 		c.s.tree.Last = c.group
+		c.s.kept.moved()
 	}
 	c.s.tree.tab(func(tb *tab) bool {
 		if tb.typist == c {
@@ -440,8 +468,12 @@ func (c *conn) read() {
 	c.serve()
 }
 
-// serve is read past the server's own Hello
+// serve is read past the server's own Hello. What the client asks waits until all that was kept is
+// brought back.
 func (c *conn) serve() {
+	if c.s.back != nil {
+		<-c.s.back
+	}
 	for {
 		if c.s.gate.shut.Load() {
 			c.s.gate.pass()
@@ -716,8 +748,10 @@ func (c *conn) fit(ids []uint32) {
 	}
 }
 
-// changed has the writers of all that read the tree see what they are owed; under mu
+// changed has the writers of all that read the tree see what they are owed, and the tree kept;
+// under mu
 func (s *server) changed() {
+	s.kept.moved()
 	for c := range s.conns {
 		if c.watches {
 			c.moved.Store(true)

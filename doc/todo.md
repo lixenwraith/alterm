@@ -58,15 +58,26 @@ A window takes the color of its pixels past the last whole cell as it opens (`Ba
 `background` read again is theirs at alterm's next start alone. Closes with a call of terminal's
 window that sets it, its owner's to add, and the client making that as it takes its settings.
 
-## The sessions end with the machine
+## The strip says nothing of what a start brought back
 
 - Priority: P2
-- Affected files: `server/`
+- Affected files: `client/`, `wire/`, `server/`
 
-A server hands its tree to the next one of the same machine, and nothing outlasts that. Closes
-with the tree in a file, by the walk the hand-over's list has (`tree.walk`), under a version of
-its own, and each session started again in it: that list has its program, its arguments and where
-it was started, and what the tree tells of it where it was last.
+A server tells once what it brought back and what it could not, or that it can keep nothing, to `alterm ls`
+alone; a pane says its own part on its first line. Closes with a message by which a client is told it, the
+wire's next version, and the strip showing that once, until a key.
+
+## What a pane had is not all kept
+
+- Priority: P3
+- Affected files: `server/`, `config/`
+
+- a program's arguments, as an `ssh`'s host: the kernel tells them, but a file that names what is run is one
+  that another may have run, so they need a place in the settings' line and a bound on what they may be
+- the main screen behind a program on the alternate one, where links lead and an underline's color, in the
+  lines kept: the first asks for a call of `core.Core`
+
+Closes with each line, or the line dropped as never owed.
 
 ## FreeBSD is run in qemu alone
 

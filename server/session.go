@@ -59,6 +59,7 @@ type program interface {
 	Release()
 	State() pty.State
 	Settled() bool
+	Edits() bool
 	Foreground() (name, dir string, group int, again time.Duration)
 	Group() int
 }
@@ -83,6 +84,8 @@ type session struct {
 
 	pane wire.Pane // what the tree told of it last, under the server's mu,
 	rev  uint64    // and the last change of the tree that it was part of
+	at   placed    // and what is kept of it for a server after this one
+	line uint64    // how often its core was fed as its lines were kept last: the shelf's
 
 	mu      sync.Mutex
 	core    core.Core
@@ -98,6 +101,7 @@ type session struct {
 	status  int
 	wrote   bool         // it changed a row,
 	rang    bool         // or its bell rang, since a client was last attached
+	fresh   time.Time    // when it was brought back, till freshMost after: its prompt is no news
 	look    *time.Timer  // has the tree tell of it anew, once it wrote: none goes off while it rests
 	looks   bool         // that one is to come
 	looked  time.Time    // when the last did,
@@ -117,6 +121,7 @@ type session struct {
 	u       wire.Update // made under the lock, its Row and Extra reading the core
 	replies []byte      // the reader's
 
+	again  atomic.Bool          // a line waits to be typed to its shell, unless something else is first
 	fed    atomic.Uint64        // how often the core was fed, counted under the lock
 	typist atomic.Pointer[view] // the client that typed last, whose size the session takes
 	modes  atomic.Uint64        // State's modes, and its key flags above them, read by input without the lock
@@ -174,21 +179,13 @@ func (s *server) open(a *wire.Attach, by *conn) (*session, error) {
 	}
 	argv, dir := a.Argv, a.Dir
 	if len(argv) == 0 {
-		argv = []string{s.cfg.Shell}
-		if argv[0] == "" {
-			argv[0] = os.Getenv("SHELL")
-		}
-		if argv[0] == "" {
-			argv[0] = "/bin/sh"
-		}
+		argv = s.shell()
 	}
 	if dir == "" && a.Side != 0 {
 		dir = beside.where()
 	}
 	if dir == "" {
-		if dir, _ = os.UserHomeDir(); dir == "" {
-			dir = "/"
-		}
+		dir = home()
 	}
 	cols, rows := clamp(a.Cols, a.Rows)
 	prog, err := s.start(id, argv, dir, cols, rows)
@@ -196,11 +193,7 @@ func (s *server) open(a *wire.Attach, by *conn) (*session, error) {
 		return nil, err
 	}
 	ss := s.newSession(prog, vt.New(cols, rows, s.cfg.History))
-	ss.argv, ss.dir = argv, dir
-	ss.pane = wire.Pane{Program: clean(filepath.Base(argv[0]), wire.MaxName), Command: ss.command}
-	if len(dir) <= wire.MaxDir {
-		ss.pane.Dir, ss.local = dir, dir
-	}
+	ss.runs(id, argv, dir)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err = s.takes(a.Place); err != nil { // no more, since it was asked first
@@ -210,10 +203,37 @@ func (s *server) open(a *wire.Attach, by *conn) (*session, error) {
 	s.tree.plant(id, a.Place)
 	_, tb := s.tree.pane(id)
 	tb.typist = by
-	ss.id, ss.pane.ID, ss.rev = id, id, s.tree.Rev
+	ss.rev = s.tree.Rev
 	s.sessions[id] = ss
 	s.changed()
 	return ss, nil
+}
+
+// shell is the program of a session that names none
+func (s *server) shell() []string {
+	return []string{cmp.Or(s.cfg.Shell, os.Getenv("SHELL"), "/bin/sh")}
+}
+
+// home is the directory of a session that has no other
+func home() string {
+	dir, _ := os.UserHomeDir()
+	return cmp.Or(dir, "/")
+}
+
+// runs has the session, which nothing else knows of yet, be session id, argv started in dir
+func (ss *session) runs(id uint32, argv []string, dir string) {
+	ss.id, ss.argv, ss.dir = id, argv, dir
+	ss.pane = wire.Pane{ID: id, Program: clean(filepath.Base(argv[0]), wire.MaxName), Command: ss.command}
+	if len(dir) <= wire.MaxDir {
+		ss.pane.Dir, ss.local = dir, dir
+	}
+	ss.place()
+}
+
+// place notes what is kept of the session for a server after this one; under the lock and the
+// server's mu
+func (ss *session) place() {
+	ss.at = placed{ID: ss.id, Cols: int(ss.state.Cols), Rows: int(ss.state.Rows), Program: ss.pane.Program, Dir: ss.local}
 }
 
 // takes is why no session can be started at p, nil where one can; under mu
@@ -288,7 +308,10 @@ func (ss *session) shown(c *conn, n uint32) (typed bool) {
 	if tb == nil { // killed meanwhile
 		return false
 	}
-	c.group, s.tree.Last = g.ID, g.ID
+	if c.group = g.ID; s.tree.Last != g.ID {
+		s.tree.Last = g.ID
+		s.kept.moved()
+	}
 	c.owed(n)
 	p := ss.pane
 	p.Wrote, p.Rang = false, false
@@ -381,6 +404,9 @@ func (ss *session) input(v *view, ev *terminal.Event, enc []byte) []byte {
 	if len(enc) > 0 {
 		if ev.Type != terminal.EventFocus && ss.typist.Load() != v && !ss.srv.gate.shut.Load() { // a core saved keeps its size
 			v.c.types(ss.id)
+		}
+		if ev.Type != terminal.EventFocus && ss.again.Load() {
+			ss.again.Store(false)
 		}
 		ss.queue(enc)
 	}
@@ -586,7 +612,7 @@ func (ss *session) feed(p []byte) {
 		ss.said = heard(string(ss.core.Dir(nil)))
 		ss.said.Group = ss.prog.Group() // which asks of the terminal alone, and waits for nothing
 	}
-	if len(ss.views) == 0 { // no one sees it
+	if len(ss.views) == 0 && !ss.isFresh() { // no one sees it
 		ss.wrote = ss.wrote || slices.ContainsFunc(ss.dmg, func(w uint64) bool { return w != 0 })
 		ss.rang = ss.rang || ss.state.Bells != bells
 	}
@@ -597,6 +623,15 @@ func (ss *session) feed(p []byte) {
 	if len(ss.replies) > 0 {
 		ss.queue(ss.replies)
 	}
+}
+
+// isFresh is whether the session was brought back just now, so that what it writes is its shell's
+// first prompt; under the lock
+func (ss *session) isFresh() bool {
+	if !ss.fresh.IsZero() && time.Since(ss.fresh) > freshMost {
+		ss.fresh = time.Time{}
+	}
+	return !ss.fresh.IsZero()
 }
 
 // lookIn has the tree tell of the session anew in d, and lookNext after it last did at the
@@ -651,6 +686,8 @@ func (ss *session) tells(name, dir string, group int) {
 	defer s.mu.Unlock()
 	if p := ss.facts(name, dir, group); s.sessions[ss.id] == ss { // neither killed meanwhile nor ended
 		s.tell(ss, p)
+		ss.place()
+		s.kept.wrote()
 	}
 }
 
@@ -902,6 +939,7 @@ func (s *server) part(ss *session) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if delete(s.past, ss.id); s.sessions[ss.id] == ss {
+		s.kept.miss()
 		delete(s.sessions, ss.id)
 		s.tree.close(ss.id)
 		s.changed()
