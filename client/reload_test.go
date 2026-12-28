@@ -202,7 +202,7 @@ func (p *played) shows(id uint32, at size) *wire.Update {
 // serve answers all the client asks, and has it take what its terminal and its strip's commands
 // tell, until there is nothing more
 func (p *played) serve() {
-	p.caret.at = terminal.Cursor{} // a blink begins, as two clients compared are served one behind the other
+	p.caret.at.Visible = false // a blink begins, as two clients compared are served one behind the other
 	for more := true; more && !p.done; {
 		synctest.Wait() // what was run has printed
 		more = false

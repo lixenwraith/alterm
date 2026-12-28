@@ -20,7 +20,7 @@ type caret struct {
 
 	// Where alterm has it blink: the cursor as the last frame had it, since when that is so, and when
 	// it is shown or hidden next, where the client waits for that
-	at    terminal.Cursor
+	at    view.Cursor
 	since time.Time
 	due   *time.Timer
 	waits bool
@@ -52,7 +52,7 @@ func (c *client) styles() bool {
 
 // styled is the frame's cursor as the settings have that drawn and as it blinks now, the terminal's given
 // its color
-func (c *client) styled(cursor terminal.Cursor) terminal.Cursor {
+func (c *client) styled(cursor view.Cursor) view.Cursor {
 	if c.inks() != c.caret.told {
 		c.tellColors()
 	}
@@ -153,7 +153,7 @@ func (c *client) finds() bool {
 	if time.Since(c.caret.found) < c.cfg.Cursor.Find.Time {
 		return true
 	}
-	c.caret.found, c.caret.at = time.Time{}, terminal.Cursor{}
+	c.caret.found, c.caret.at = time.Time{}, view.Cursor{}
 	c.wait(0)
 	return false
 }
@@ -161,7 +161,7 @@ func (c *client) finds() bool {
 // blink is a window's cursor as it is now, or any that is marked: one that blinks is steady, and shown
 // and hidden in turn from when it was last another, until it rests shown. Marked, it blinks whatever it
 // is, by a time that a terminal's own may be past.
-func (c *client) blink(cursor terminal.Cursor) terminal.Cursor {
+func (c *client) blink(cursor view.Cursor) view.Cursor {
 	if cursor != c.caret.at {
 		c.caret.at, c.caret.since = cursor, time.Time{}
 	}

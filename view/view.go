@@ -448,10 +448,23 @@ func (p *Pane) Damage(rows []uint64, scrolled int) {
 	}
 }
 
+// Cursor is a frame's: where it is, whether it is shown and its shape. Terminal's own has a color
+// beside, of which a view has no word, and with that is too large to be handed on in registers.
+type Cursor struct {
+	X, Y    int
+	Visible bool
+	Shape   terminal.CursorShape
+}
+
+// under is the frame's cells that c is drawn over, from the first up to the second
+func (v *View) under(c Cursor) (from, to int) {
+	return terminal.Cursor{X: c.X, Y: c.Y, Visible: c.Visible, Shape: c.Shape}.Over(v.Cells, v.W, v.H)
+}
+
 // Draw makes Cells the frame f shows and returns its cursor. The panes are drawn whole where
 // they, their places, the focus or the rows they have are others than at the last, and else each
 // as it changed. What the cursors of other panes and the marks that find one are laid over is put back first.
-func (v *View) Draw(f *Frame) terminal.Cursor {
+func (v *View) Draw(f *Frame) Cursor {
 	if len(v.covered) > 0 {
 		v.uncover()
 	}
@@ -506,7 +519,7 @@ func (v *View) idle(f *Frame, p *Pane) {
 		}
 		at := of.cursor()
 		at.Shape = terminal.CursorBlock // as wide as a block is
-		for i, to := at.Over(v.Cells, v.W, v.H); i < to; i++ {
+		for i, to := v.under(at); i < to; i++ {
 			cell := v.over(i)
 			if v.Idle.Colored { // which a line takes of its text, and a block of that as its ground
 				cell.Attrs ^= terminal.AttrReverse
@@ -529,7 +542,7 @@ func (v *View) find(p *Pane) {
 		p.palette.paint(own)
 	}
 	at.Shape = terminal.CursorBlock // as wide as a block is
-	from, to := at.Over(v.Cells, v.W, v.H)
+	from, to := v.under(at)
 	x0, x1 := from%max(v.W, 1), from%max(v.W, 1)+to-from
 	for y := p.y; y < p.y+p.h; y++ {
 		row := v.Cells[y*v.W:][:v.W]
@@ -802,7 +815,7 @@ func (v *View) barred() int {
 // finish draws the strip of the frame f shows, p with the focus, where it differs from the one
 // drawn last, and returns its cursor: apart from Draw, so no more than the view
 // and the frame are held across the copies of its rows
-func (v *View) finish(f *Frame, p *Pane) terminal.Cursor {
+func (v *View) finish(f *Frame, p *Pane) Cursor {
 	if v.H > 0 && v.restripped(f, p) {
 		if v.room < v.H {
 			row := v.Cells[v.barred()*v.W:][:v.W]
@@ -816,20 +829,20 @@ func (v *View) finish(f *Frame, p *Pane) terminal.Cursor {
 	}
 	switch {
 	case f.List != nil || v.H == 0:
-		return terminal.Cursor{}
+		return Cursor{}
 	case f.Asks != "":
-		return terminal.Cursor{X: v.typed, Y: v.barred(), Shape: terminal.CursorBlock, Visible: v.typed < v.W}
+		return Cursor{X: v.typed, Y: v.barred(), Shape: terminal.CursorBlock, Visible: v.typed < v.W}
 	case p == nil:
-		return terminal.Cursor{}
+		return Cursor{}
 	}
 	return p.cursor()
 }
 
 // cursor is the pane's, as it was drawn: its program's, or the mode's
-func (p *Pane) cursor() terminal.Cursor {
+func (p *Pane) cursor() Cursor {
 	st, m := &p.Screen.State, p.Mode
 	if m == nil && st.Modes&core.ModeCursorVisible == 0 {
-		return terminal.Cursor{}
+		return Cursor{}
 	}
 	x, y, shape := int(st.CursorX), int(st.CursorY)+p.back-p.lead, terminal.CursorShape(st.Cursor)
 	if m != nil {
@@ -838,7 +851,7 @@ func (p *Pane) cursor() terminal.Cursor {
 			shape = terminal.CursorUnderline // a block would show a reversed cell as any other
 		}
 	}
-	return terminal.Cursor{X: p.x + x, Y: p.y + y, Shape: shape,
+	return Cursor{X: p.x + x, Y: p.y + y, Shape: shape,
 		Visible: x >= 0 && y >= 0 && x < min(p.cols, p.w) && y < min(p.rows-p.lead, p.h)}
 }
 

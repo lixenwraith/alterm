@@ -76,7 +76,7 @@ type single struct {
 
 func (v *single) Damage(rows []uint64, scrolled int) { v.pane.Damage(rows, scrolled) }
 
-func (v *single) Draw(s *shot) terminal.Cursor {
+func (v *single) Draw(s *shot) Cursor {
 	f := &Frame{Left: s.Left, Right: s.Right, Tabs: s.Tabs, Current: s.Current, Leads: s.Leads, Bare: s.Bare, Prefix: s.Prefix, Message: s.Message,
 		Asks: s.Asks, Text: s.Text, List: s.List}
 	if p, place := &v.pane, (Rect{W: v.W, H: v.H}); s.Screen != nil {
@@ -210,13 +210,13 @@ func TestTheCursorIsWhereTheProgramLeftIt(t *testing.T) {
 		w, h  int
 		modes core.Mode
 		list  *List
-		want  terminal.Cursor
+		want  Cursor
 	}{
-		{"shown", 10, 5, core.ModeCursorVisible, nil, terminal.Cursor{X: 2, Y: 1, Visible: true, Shape: terminal.CursorBar}},
-		{"hidden by the program", 10, 5, 0, nil, terminal.Cursor{}},
-		{"past the columns drawn", 2, 5, core.ModeCursorVisible, nil, terminal.Cursor{X: 2, Y: 1, Shape: terminal.CursorBar}},
-		{"past the rows drawn", 10, 2, core.ModeCursorVisible, nil, terminal.Cursor{X: 2, Y: 1, Shape: terminal.CursorBar}},
-		{"under a list", 10, 5, core.ModeCursorVisible, &List{}, terminal.Cursor{}},
+		{"shown", 10, 5, core.ModeCursorVisible, nil, Cursor{X: 2, Y: 1, Visible: true, Shape: terminal.CursorBar}},
+		{"hidden by the program", 10, 5, 0, nil, Cursor{}},
+		{"past the columns drawn", 2, 5, core.ModeCursorVisible, nil, Cursor{X: 2, Y: 1, Shape: terminal.CursorBar}},
+		{"past the rows drawn", 10, 2, core.ModeCursorVisible, nil, Cursor{X: 2, Y: 1, Shape: terminal.CursorBar}},
+		{"under a list", 10, 5, core.ModeCursorVisible, &List{}, Cursor{}},
 	} {
 		var v single
 		v.Resize(c.w, c.h)
@@ -257,7 +257,7 @@ func TestAFrameDrawnFromDamageIsTheFrameDrawnWhole(t *testing.T) {
 
 // raised is what a frame with the strip at its foot is with that at its top: the same rows below
 // the strip's; but over a live screen with no row of its own, where that is all it draws over
-func raised(t *testing.T, own *Palette, f *shot, w, h int) (cells []terminal.Cell, plane [][]core.Extra, at terminal.Cursor) {
+func raised(t *testing.T, own *Palette, f *shot, w, h int) (cells []terminal.Cell, plane [][]core.Extra, at Cursor) {
 	foot, bare := single{View: View{Own: own}}, single{View: View{Own: own}}
 	foot.Resize(w, h)
 	bare.Resize(w, h)
@@ -269,7 +269,7 @@ func raised(t *testing.T, own *Palette, f *shot, w, h int) (cells []terminal.Cel
 	} else if n := w * (h - 1); !f.Bare || f.List != nil || !live {
 		if at.Y++; f.Asks != "" && f.List == nil {
 			at.Y = 0
-		} else if at == (terminal.Cursor{Y: 1}) {
+		} else if at == (Cursor{Y: 1}) {
 			at.Y = 0
 		}
 		return slices.Concat(cells[n:], cells[:n]), slices.Concat(plane[h-1:], plane[:h-1]), at
@@ -282,7 +282,7 @@ func raised(t *testing.T, own *Palette, f *shot, w, h int) (cells []terminal.Cel
 	} else if f.Mode == nil {
 		at = under
 		at.Visible = at.Visible && at.Y > 0
-	} else if at.Y++; at == (terminal.Cursor{Y: 1}) {
+	} else if at.Y++; at == (Cursor{Y: 1}) {
 		at.Y = 0
 	}
 	return cells, plane, at
@@ -730,7 +730,7 @@ func TestAFramesPlaneIsItsRowsExtras(t *testing.T) {
 	if v.Draw(&shot{Screen: s}); links() != [3]uint32{0, 1, 0} {
 		t.Errorf("the live screen's rows hold the links %v", links())
 	}
-	if s.Back = 1; v.Draw(&shot{Screen: s}) != (terminal.Cursor{}) || links() != [3]uint32{7, 0, 0} {
+	if s.Back = 1; v.Draw(&shot{Screen: s}) != (Cursor{}) || links() != [3]uint32{7, 0, 0} {
 		t.Errorf("scrolled back a line the rows hold the links %v", links())
 	}
 	if v.Draw(&shot{Screen: s, List: &List{}}); links() != [3]uint32{} {
@@ -792,14 +792,14 @@ func TestAViewShowsTheCellsSelectedAndTheLinesAbove(t *testing.T) {
 		a, b   Spot
 		want   []terminal.Cell
 		strip  []terminal.Cell
-		cursor terminal.Cursor
+		cursor Cursor
 	}{
 		{"live, to a wide rune", 0, Spot{13, 0}, Spot{13, 1},
 			slices.Concat(rev(s.Cells[:3]), s.Cells[3:6], blank, s.Cells[6:], blank),
-			row(12, onBar, seg{" 1 ", lit}), terminal.Cursor{X: 1, Y: 0, Visible: true}},
+			row(12, onBar, seg{" 1 ", lit}), Cursor{X: 1, Y: 0, Visible: true}},
 		{"scrolled back, from a spacer", 1, Spot{12, 2}, Spot{13, 0},
 			slices.Concat(h.Lines[2].Cells[:1], rev(h.Lines[2].Cells[1:]), blank, rev(s.Cells[:1]), s.Cells[1:6], blank),
-			row(12, onBar, seg{" 1 ", lit}, seg{"    ", bar}, seg{" 1/3 ", lit}), terminal.Cursor{X: 1, Y: 1, Visible: true}},
+			row(12, onBar, seg{" 1 ", lit}, seg{"    ", bar}, seg{" 1/3 ", lit}), Cursor{X: 1, Y: 1, Visible: true}},
 	} {
 		sel := Select(s, c.a, c.b, ByCell)
 		s.Back = c.back
@@ -1058,8 +1058,8 @@ func TestAReversedScreenIsDrawnAsXtermDrawsIt(t *testing.T) {
 func TestTheModesCursor(t *testing.T) {
 	s := screen(30, "abc", "", "")
 	s.State.CursorX, s.State.Modes, s.State.Lines, s.Held = 9, 0, 40, true
-	at := func(x, y int, shape terminal.CursorShape) terminal.Cursor {
-		return terminal.Cursor{X: x, Y: y, Shape: shape, Visible: true}
+	at := func(x, y int, shape terminal.CursorShape) Cursor {
+		return Cursor{X: x, Y: y, Shape: shape, Visible: true}
 	}
 	from := func(y0, x0, y1, x1 int) *Selection {
 		return &Selection{Spot{40 + int64(y0), x0}, Spot{40 + int64(y1), x1}}
@@ -1070,7 +1070,7 @@ func TestTheModesCursor(t *testing.T) {
 		w    int
 		mode Mode
 		sel  *Selection
-		want terminal.Cursor
+		want Cursor
 	}{
 		{"over the lines", 30, mode, nil, at(2, 1, terminal.CursorBlock)},
 		{"over the one cell selected", 30, mode, from(1, 2, 1, 2), at(2, 1, terminal.CursorUnderline)},
@@ -1078,7 +1078,7 @@ func TestTheModesCursor(t *testing.T) {
 		{"at its start", 30, mode, from(1, 2, 2, 0), at(2, 1, terminal.CursorUnderline)},
 		{"beside it", 30, mode, from(1, 3, 2, 0), at(2, 1, terminal.CursorBlock)},
 		{"typing 中a", 30, Mode{Lines: 9}, nil, at(10, 3, terminal.CursorBlock)},
-		{"typing a", 4, Mode{Lines: 9}, nil, terminal.Cursor{}},
+		{"typing a", 4, Mode{Lines: 9}, nil, Cursor{}},
 	} {
 		var v single
 		v.Resize(c.w, 4)
@@ -1088,7 +1088,7 @@ func TestTheModesCursor(t *testing.T) {
 		}
 		got := v.Draw(f)
 		if !c.want.Visible {
-			got = terminal.Cursor{Visible: got.Visible && got.X < c.w}
+			got = Cursor{Visible: got.Visible && got.X < c.w}
 		}
 		if got != c.want {
 			t.Errorf("%s the cursor is %+v, want %+v", c.what, got, c.want)

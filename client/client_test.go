@@ -1105,6 +1105,7 @@ func FuzzAnyBytesFromAServer(f *testing.F) {
 		&wire.Found{Session: 1, N: 1, Found: true, Lines: 30, First: wire.Spot{Row: -9, X: 3}, Last: wire.Spot{Row: -7, X: 40}},
 		&wire.Found{Session: 1, N: 2, Lines: 31}, &wire.Found{Session: 1, N: 3, Found: true, Lines: 30, First: wire.Spot{Row: -9, X: 3}, Status: 1},
 		&wire.Found{Session: 1, N: 4, Found: true, Lines: 30, First: wire.Spot{Row: 4}, Status: -1}, &wire.Found{Session: 1, N: 5, Found: true, Lines: 1<<32 + 60, First: wire.Spot{Row: 2, X: 90}},
+		&wire.Report{Text: "1 session is back"}, &wire.Report{Session: 1, At: 1 << 62, Text: "sh ran in it"}, &wire.Asked{Session: 1, N: 1}, &wire.Asked{Session: 1, N: 2, Sel: core.SelPrimary}, &wire.Asked{Session: 9, Sel: 9},
 		&wire.Exited{Session: 1}, &wire.Error{Text: "no"}, &wire.Error{Text: "no", N: 1}, ofTabs(4, 0),
 	} {
 		frame := wire.Append(nil, m)
@@ -1147,8 +1148,8 @@ func FuzzAnyBytesFromAServer(f *testing.F) {
 		f.Add(stream, uint8(from*32))
 		f.Add(stream, uint8(from*32+1))
 	}
-	cfg, drawn := set(f, paneKeys), set(f, paneKeys+"[panes]\ndim = true\nground = \"#14202c\"\nlabel = [\"program\", \"dir\"]\nprompt_failed = { ground = \"#4a1212\" }\n[strip]\nright = [{ text = \"{status}{ took}\" }, { began = \"%S\", when = \"runs\" }]\nended = { mark = \"*\" }\n"+
-		"[cursor]\ncolor = \"#ffb000\"\nblink = \"always\"\npane_unfocused = { shape = \"block\", color = \"#555555\" }\nwindow_unfocused = { shape = \"bar\" }\n")
+	cfg, drawn := set(f, paneKeys), set(f, "program_paste = true\n"+paneKeys+"[panes]\ndim = true\nground = \"#14202c\"\nlabel = [\"program\", \"dir\"]\nprompt_failed = { ground = \"#4a1212\" }\n[strip]\nright = [{ text = \"{status}{ took}\" }, { began = \"%S\", when = \"runs\" }]\nended = { mark = \"*\" }\n"+
+		"[cursor]\ncolor = \"#ffb000\"\nblink = \"always\"\npane_unfocused = { shape = \"block\", color = \"#555555\" }\nwindow_unfocused = { shape = \"hollow\", color = \"#555555\" }\n")
 	cfg.Links.Schemes, drawn.Links.Schemes = nil, nil // no opener runs
 	f.Fuzz(func(t *testing.T, data []byte, at uint8) {
 		from := int(at) * len(acts) / 256
@@ -1185,6 +1186,9 @@ func FuzzAnyBytesFromAServer(f *testing.F) {
 			}
 			if i%5 == 4 {
 				c.command(c.focus, config.CommandCursorFind)
+			}
+			if i%7 == 6 { // the time for a selection is over
+				c.givesUp()
 			}
 			draw()
 			for _, s := range c.sessions { // the frame waits for no rows and no colors, nor a motion
