@@ -188,7 +188,18 @@ func ownAs() (file, loose) {
 				Line    styled "toml:\"line\""
 				Focused styled "toml:\"focused\""
 				Step    int    "toml:\"step\""
-			}{Line: styled{Style: ""}, Focused: styled{Style: "#00cd00"}, Step: 5}, Links: struct {
+			}{Line: styled{Style: ""}, Focused: styled{Style: "#00cd00"}, Step: 5}, Cursor: struct {
+				Color           string "toml:\"color\""
+				Block           drawn  "toml:\"block\""
+				Underline       drawn  "toml:\"underline\""
+				Bar             drawn  "toml:\"bar\""
+				Shape           string "toml:\"shape\""
+				Blink           string "toml:\"blink\""
+				BlinkTime       int    "toml:\"blink_time\""
+				BlinkRest       int    "toml:\"blink_rest\""
+				PaneUnfocused   shaped "toml:\"pane_unfocused\""
+				WindowUnfocused shaped "toml:\"window_unfocused\""
+			}{Color: "", Block: drawn{Color: "", As: ""}, Underline: drawn{Color: "", As: ""}, Bar: drawn{Color: "", As: ""}, Shape: "", Blink: "program", BlinkTime: 530, BlinkRest: 15, PaneUnfocused: shaped{Shape: "none", Color: ""}, WindowUnfocused: shaped{Shape: "", Color: ""}}, Links: struct {
 				Modifier string   "toml:\"modifier\""
 				Schemes  []string "toml:\"schemes\""
 				Opener   []string "toml:\"opener\""
@@ -207,7 +218,18 @@ func ownAs() (file, loose) {
 				Line    styled "toml:\"line\""
 				Focused styled "toml:\"focused\""
 				Step    int    "toml:\"step\""
-			}{Line: styled{Style: ""}, Focused: styled{Style: "#00cd00"}, Step: 5}, Links: struct {
+			}{Line: styled{Style: ""}, Focused: styled{Style: "#00cd00"}, Step: 5}, Cursor: struct {
+				Color           string "toml:\"color\""
+				Block           drawn  "toml:\"block\""
+				Underline       drawn  "toml:\"underline\""
+				Bar             drawn  "toml:\"bar\""
+				Shape           string "toml:\"shape\""
+				Blink           string "toml:\"blink\""
+				BlinkTime       int    "toml:\"blink_time\""
+				BlinkRest       int    "toml:\"blink_rest\""
+				PaneUnfocused   shaped "toml:\"pane_unfocused\""
+				WindowUnfocused shaped "toml:\"window_unfocused\""
+			}{Color: "", Block: drawn{Color: "", As: ""}, Underline: drawn{Color: "", As: ""}, Bar: drawn{Color: "", As: ""}, Shape: "", Blink: "program", BlinkTime: 530, BlinkRest: 15, PaneUnfocused: shaped{Shape: "none", Color: ""}, WindowUnfocused: shaped{Shape: "", Color: ""}}, Links: struct {
 				Modifier string "toml:\"modifier\""
 				Schemes  any    "toml:\"schemes\""
 				Opener   any    "toml:\"opener\""

@@ -97,8 +97,10 @@ A client draws in one of two places and is the same program in both:
   it: the file `alterm.desktop`, which [`make install`](#installing) puts, or one of another name
   that says `StartupWMClass=alterm`.
 - Nested, colors are the terminal's own, and the window's (`[colors]`) are nothing to it.
-- A cursor a program asks to blink is the terminal's to blink nested; in the
-  window it blinks for 15 s after it last moved, then rests shown.
+- A cursor that blinks is the terminal's to blink nested, at its own speed; in the
+  window it blinks for 15 s after it last moved, then rests shown, or as [`[cursor]`](#the-cursor)
+  has it. That gives it a color in the window alone, and a look of its own as the window loses the
+  focus: nested the terminal has both.
 - The window draws every style in Hack, blinking text steady, and signs and letters that
   Hack lacks, such as ❤ ☀ ✔ ➜, in DejaVu Sans Mono. What neither has, as CJK, a Nerd Font's
   icons and a letter with its marks, the files of [`fallback_fonts`](#settings) draw. Where
@@ -743,6 +745,19 @@ line = { style = "" } # the lines between them; empty, the window's or the termi
 focused = { style = "#00cd00" } # over that, where one is at the pane with the focus
 step = 5             # the cells a border moves by, from 1 to 100
 
+[cursor]             # the cursor, as its program asks for it but for these
+color = ""           # in the window, "#rrggbb"; empty, that of the text it is on
+# over that, a shape's own color, and the shape it is drawn as: block, underline or bar; empty, as it is
+block = { color = "", as = "" }
+underline = { color = "", as = "" }
+bar = { color = "", as = "" }
+shape = ""           # where a program names none: block, underline or bar; empty, the terminal's own, in the window a block
+blink = "program"    # whether it blinks: as its program asks, always or never
+blink_time = 530     # in the window, the milliseconds it is shown, and then hidden, from 100 to 5000
+blink_rest = 15      # in the window, the seconds it blinks for once it last moved, up to 3600; 0, without end
+pane_unfocused = { shape = "none", color = "" } # in a pane without the focus: none, block or underline
+window_unfocused = { shape = "", color = "" } # in a window without it: none, block, underline or bar; empty, as it is
+
 [links]              # a program's links, opened by a click
 modifier = "ctrl"    # the key held with the click: ctrl, alt or shift
 schemes = ["http", "https"] # the links opened; empty, none
@@ -952,6 +967,39 @@ What a file with every key means:
   to say, as with `zoom_out = ""`.
 - So the bindings of [tabs, panes and groups](#tabs-panes-and-groups) go in the lines that are there, and
   not behind them in a table of their own, which the file has already.
+
+### The cursor
+
+A cursor is a block, a line under its cell or a bar at its left, as its program asks (DECSCUSR), and
+`[cursor]` says how each is drawn. So a shell in vi's mode tells which one by a color. bash does with this
+in `~/.inputrc`, a bar while it inserts and a block for its commands:
+
+```
+set show-mode-in-prompt on
+set vi-ins-mode-string "\1\e[6 q\2"
+set vi-cmd-mode-string "\1\e[2 q\2"
+```
+
+```toml
+[cursor]
+bar = { color = "#2ee66b", as = "block" } # a bar is two pixels wide at the default text_size, and a block all of its cell
+block = { color = "#ffb000" }
+pane_unfocused = { shape = "block", color = "#555555" }
+```
+
+- `color` is every shape's that has none of its own. The text in the cell takes it too: under a block that is
+  in its background's color, and beside a bar or over a line in the cursor's.
+- `shape` is that of a program that names none, as most: with it empty a block in the window, and nested
+  whatever the terminal has, which `blink` then leaves as it is.
+- `blink = "always"` or `"never"` counts nested too, and its times in the window alone. It blinks there from
+  its last move on, for `blink_rest` seconds, and costs nothing once it rests.
+- `pane_unfocused` shows where the cursors of the other panes are, as one does in no other way; their color
+  counts nested too.
+- `window_unfocused` is over all of that while the window has not the focus.
+- The cursor of the mode that selects by keys, and of a text typed on the strip, is alterm's own: it has the
+  colors, blinks as `blink` says and is no other shape.
+- A program that hides the cursor and draws one of its own, as some that fill the screen do, is not reached by
+  any of this.
 
 ### The strip
 

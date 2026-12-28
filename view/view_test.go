@@ -1287,6 +1287,54 @@ func TestAFrameOfPanesIsEachOnesOwnInItsPlace(t *testing.T) {
 	}
 }
 
+// What is drawn over a frame, the cursors of panes without the focus and the color of the one of that
+// with it, is of that frame alone: the next is as though none was, of whatever size
+func TestWhatIsDrawnOverAFrameIsOfThatAlone(t *testing.T) {
+	rng := rand.New(rand.NewPCG(42, 43))
+	for range 200 {
+		v, bare := &View{}, &View{}
+		f := &Frame{Bare: true}
+		laid := func(w, h int) {
+			v.Resize(w, h)
+			bare.Resize(w, h)
+			places, borders := carved(rng, Rect{W: w, H: h}, 3)
+			f.Panes, f.Borders, f.Focus = nil, borders, rng.IntN(len(places))
+			for _, place := range places {
+				s := screen(place.W, make([]string, place.H)...)
+				for i := range s.Cells {
+					s.Cells[i] = core.Cell{Rune: rune('a' + rng.IntN(26)), Attrs: terminal.Attr(rng.IntN(1 << 10))}
+				}
+				f.Panes = append(f.Panes, &Pane{Screen: s, Place: place})
+			}
+		}
+		laid(1+rng.IntN(30), 1+rng.IntN(12))
+		for step := range 12 {
+			for _, p := range f.Panes {
+				s := &p.Screen.State
+				s.Modes, s.CursorX, s.CursorY = core.ModeCursorVisible, int32(rng.IntN(int(s.Cols))), int32(rng.IntN(int(s.Rows)))
+			}
+			v.Idle = &Idle{Attr: terminal.AttrReverse, Ink: color.RGB{G: 1}, Colored: rng.IntN(2) == 0}
+			at := v.Draw(f)
+			v.Ink(at, color.RGB{B: 1})
+			if rng.IntN(2) == 0 {
+				v.Ink(at, color.RGB{R: 1})
+			}
+			over := slices.Clone(v.Cells)
+			if v.Idle = nil; rng.IntN(4) == 0 {
+				laid(1+rng.IntN(30), 1+rng.IntN(12))
+			}
+			w := *f // whose panes another view draws too
+			w.Panes = nil
+			for _, p := range f.Panes {
+				w.Panes = append(w.Panes, &Pane{Screen: p.Screen, Place: p.Place})
+			}
+			if again := v.Draw(f); again != bare.Draw(&w) || !slices.Equal(v.Cells, bare.Cells) || slices.Equal(over, v.Cells) {
+				t.Fatalf("step %d: of %d panes on %dx%d what was drawn over the last frame is there yet, or none was", step, len(f.Panes), v.W, v.H)
+			}
+		}
+	}
+}
+
 // The one border between two panes is at both: its first half is lit for the first of them, and
 // the rest for the other
 func TestTheBorderBetweenTwoPanesTellsWhichHasTheFocus(t *testing.T) {

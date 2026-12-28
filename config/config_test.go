@@ -44,6 +44,7 @@ func TestAKeyNotSetKeepsItsDefault(t *testing.T) {
 		"fallback_fonts = [\""+root+"a.otf\", \""+root+"b.ttc#2\"]\n\n"+
 		"[bindings]\nnext = \"alt_n\"\nprev = [\"alt_p\", \"b\"]\n\n[chords]\ncopy = \"\"\npaste = []\n\n[select]\nleave = [\"q\", \"i\"]\n\n"+
 		"[links]\nschemes = [\"gemini\"]\n\n[colors]\nforeground = \"#a9B1d6\"\n"+sixteen("#0a0B0c")+
+		"\n[cursor]\ncolor = \"#ffb000\"\nbar = { color = \"#2ee66b\", as = \"block\" }\nblink_rest = 0\nwindow_unfocused = { shape = \"none\" }\n"+
 		"\n[strip]\nrow = \"tabs\"\nat = \"top\"\nstyle = \"on #262626\"\nleft = [{ text = \"{host}: \" }, { text = \" PREFIX \", when = \"prefix\" }]\ntab = { style = \"bold\" }\n")
 	for _, c := range []struct {
 		path string
@@ -61,6 +62,9 @@ func TestAKeyNotSetKeepsItsDefault(t *testing.T) {
 			cfg.Strip.Tab.Style.Attrs |= terminal.AttrBold // its text as it was
 			cfg.FallbackFonts = []string{root + "a.otf", root + "b.ttc#2"}
 			cfg.Colors.Foreground = color.RGB{R: 0xa9, G: 0xb1, B: 0xd6} // the background as it was
+			every, bar := Ink{color.RGB{R: 0xff, G: 0xb0}, true}, Ink{color.RGB{R: 0x2e, G: 0xe6, B: 0x6b}, true}
+			cfg.Cursor.Block.Color, cfg.Cursor.Underline.Color, cfg.Cursor.Bar = every, every, Drawn{terminal.CursorBlock, bar}
+			cfg.Cursor.BlinkRest, cfg.Cursor.Window.As = 0, NoCursor
 			for i := range cfg.Colors.Palette {
 				cfg.Colors.Palette[i] = color.RGB{R: 10, G: 11, B: 12}
 			}
@@ -247,6 +251,17 @@ func TestAValueAltermCannotUseIsRefusedByItsKey(t *testing.T) {
 		"prefix = \"\"\n[bindings]\n" + alone + "[panes]\nstep = 0":          "panes.step: 0 is not from 1 to 100",
 		"[panes]\nfocused = { style = \"green\" }":                           "panes.focused.style: \"green\" is no style",
 		"[panes]\nline = \"#000000\"":                                        "panes.line: ",
+		"[cursor]\ncolor = \"amber\"":                                        "cursor.color: \"amber\" is no color",
+		"[cursor]\nbar = { as = \"none\" }":                                  "cursor.bar.as: \"none\" is not block, underline or bar",
+		"[cursor]\nblock = { color = \"#fff\" }":                             "cursor.block.color: \"#fff\" is no color",
+		"[cursor]\nblock = \"#ffffff\"":                                      "cursor.block: ",
+		"[cursor]\nshape = \"hollow\"":                                       "cursor.shape: \"hollow\" is not block, underline or bar",
+		"[cursor]\nblink = true":                                             "cursor.blink: ",
+		"[cursor]\nblink = \"yes\"":                                          "cursor.blink: \"yes\" is not program, always or never",
+		"[cursor]\nblink_time = 99":                                          "cursor.blink_time: 99 is not from 100 to 5000",
+		"[cursor]\nblink_rest = -1":                                          "cursor.blink_rest: -1 is not from 0 to 3600",
+		"[cursor]\npane_unfocused = { shape = \"bar\" }":                     "cursor.pane_unfocused.shape: \"bar\" is not none, block or underline",
+		"[cursor]\nwindow_unfocused = { shape = \"thin\" }":                  "cursor.window_unfocused.shape: \"thin\" is not none, block, underline or bar",
 	} {
 		_, err := Load(settings(t, text))
 		switch {
@@ -471,7 +486,9 @@ func FuzzAnySettingsAreTakenOrRefused(f *testing.F) {
 		"[strip]\nrow = \"tabs\"\nat = \"top\"\nalign = \"center\"\nstyle = \"on #262626\"\nleft = [{ text = \" {group}\", style = \"bold #87d787\" }, { text = \"{{{ host}: }}\" }, { text = \" PREFIX \", style = \"#000000 on #87d787\", when = \"prefix\" }]\n" +
 			"tab = { text = \" {number}:{name}{ marks} \", style = \"#87d7d7\" }\nshown = { text = \"[{number}{(title)}]\" }\nbell = { style = \"bold\" }\nunseen = { style = \"bold #ff8787\" }\n",
 		"[[strip.right]]\ntext = \"{prefix}\"\n[[strip.right]]\ntext = \"{\"\n",
-		"[strip]\nright = [{ run = [\"/a/status.sh\", \"-sgr\", \"\"], every = 1, style = \"#afd7d7\" }, { run = [\"b\"], every = 86400, when = \"prefix\" }, { time = \"%F %T+00:00 \", utc = true }, { time = \"%% %s\" }]\n", "strip = \"tabs\"\n"} {
+		"[strip]\nright = [{ run = [\"/a/status.sh\", \"-sgr\", \"\"], every = 1, style = \"#afd7d7\" }, { run = [\"b\"], every = 86400, when = \"prefix\" }, { time = \"%F %T+00:00 \", utc = true }, { time = \"%% %s\" }]\n", "strip = \"tabs\"\n",
+		"[cursor]\ncolor = \"#ffb000\"\nbar = { color = \"#2ee66b\", as = \"block\" }\nunderline = {}\nshape = \"bar\"\nblink = \"always\"\nblink_time = 100\nblink_rest = 0\n" +
+			"pane_unfocused = { shape = \"underline\", color = \"#555555\" }\nwindow_unfocused = { shape = \"none\" }\n"} {
 		f.Add([]byte(text))
 	}
 	f.Fuzz(func(t *testing.T, data []byte) {
@@ -548,15 +565,36 @@ func FuzzAnySettingsAreTakenOrRefused(f *testing.F) {
 			t.Fatalf("taken with the strip %+v", cfg.Strip)
 		}
 		f.Panes.Line.Style, f.Panes.Focused.Style, f.Panes.Step = spelledStyle(cfg.Panes.Line), spelledStyle(cfg.Panes.Focused), cfg.Panes.Step
+		spellCursor(&f, &cfg.Cursor)
 		text, err := toml.Marshal(f)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if back, err := read(text, false); err != nil || back.Prefix != cfg.Prefix || back.Colors != cfg.Colors || !reflect.DeepEqual(back.Strip, cfg.Strip) || back.Panes != cfg.Panes ||
+		if back, err := read(text, false); err != nil || back.Prefix != cfg.Prefix || back.Colors != cfg.Colors || !reflect.DeepEqual(back.Strip, cfg.Strip) || back.Panes != cfg.Panes || back.Cursor != cfg.Cursor ||
 			!reflect.DeepEqual(back.Bindings, cfg.Bindings) || !reflect.DeepEqual(back.Chords, cfg.Chords) || !reflect.DeepEqual(back.Select, cfg.Select) || !reflect.DeepEqual(back.Programs, cfg.Programs) {
 			t.Fatalf("written as\n%s\nthe keys read back as %v, %v, %v, the strip as %+v, %v", text, back.Prefix, back.Bindings, back.Chords, back.Strip, err)
 		}
 	})
+}
+
+// spellCursor has f spell the cursor c
+func spellCursor(f *file, c *Cursor) {
+	shape := func(s terminal.CursorShape) string {
+		if i := slices.Index(cursorShapes[:], s); i >= 0 {
+			return cursorNames[i]
+		}
+		return ""
+	}
+	ink := func(i Ink) string {
+		if i.Set {
+			return i.Hex()
+		}
+		return ""
+	}
+	set := &f.Cursor
+	set.Shape, set.Blink, set.BlinkTime, set.BlinkRest = shape(c.Shape), blinks[c.Blink], int(c.BlinkTime/time.Millisecond), int(c.BlinkRest/time.Second)
+	set.Block, set.Underline, set.Bar = drawn{ink(c.Block.Color), shape(c.Block.As)}, drawn{ink(c.Underline.Color), shape(c.Underline.As)}, drawn{ink(c.Bar.Color), shape(c.Bar.As)}
+	set.PaneUnfocused, set.WindowUnfocused = shaped{shape(c.Pane.As), ink(c.Pane.Color)}, shaped{shape(c.Window.As), ink(c.Window.Color)}
 }
 
 // event is a key in full: its character unshifted or its name, what it types

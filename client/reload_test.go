@@ -104,6 +104,14 @@ func anySettings(r *rand.Rand) string {
 	set("line", fmt.Sprintf("{ style = %q }", style()))
 	set("focused", fmt.Sprintf("{ style = %q }", style()))
 	set("step", "1", "9")
+	b.WriteString("[cursor]\n")
+	set("color", fmt.Sprintf("%q", color()))
+	set("bar", fmt.Sprintf(`{ color = %q, as = "block" }`, color()), `{ as = "underline" }`)
+	set("shape", `"bar"`, `"underline"`)
+	set("blink", `"always"`, `"never"`)
+	set("blink_time", "100", "2000")
+	set("pane_unfocused", `{ shape = "block" }`, fmt.Sprintf(`{ shape = "underline", color = %q }`, color()))
+	set("window_unfocused", `{ shape = "none" }`)
 	b.WriteString("[strip]\n")
 	set("row", `"always"`, `"tabs"`)
 	set("at", `"foot"`, `"top"`)
@@ -185,6 +193,7 @@ func (p *played) shows(id uint32, at size) *wire.Update {
 // serve answers all the client asks, and has it take what its terminal and its strip's commands
 // tell, until there is nothing more
 func (p *played) serve() {
+	p.caret.at = terminal.Cursor{} // a blink begins, as two clients compared are served one behind the other
 	for more := true; more && !p.done; {
 		synctest.Wait() // what was run has printed
 		more = false

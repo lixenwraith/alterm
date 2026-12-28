@@ -234,6 +234,19 @@ line = { style = "" } # the lines between them; empty, the window's or the termi
 focused = { style = "#00cd00" } # over that, where one is at the pane with the focus
 step = 5             # the cells a border moves by, from 1 to 100
 
+[cursor]             # the cursor, as its program asks for it but for these
+color = ""           # in the window, "#rrggbb"; empty, that of the text it is on
+# over that, a shape's own color, and the shape it is drawn as: block, underline or bar; empty, as it is
+block = { color = "", as = "" }
+underline = { color = "", as = "" }
+bar = { color = "", as = "" }
+shape = ""           # where a program names none: block, underline or bar; empty, the terminal's own, in the window a block
+blink = "program"    # whether it blinks: as its program asks, always or never
+blink_time = 530     # in the window, the milliseconds it is shown, and then hidden, from 100 to 5000
+blink_rest = 15      # in the window, the seconds it blinks for once it last moved, up to 3600; 0, without end
+pane_unfocused = { shape = "none", color = "" } # in a pane without the focus: none, block or underline
+window_unfocused = { shape = "", color = "" } # in a window without it: none, block, underline or bar; empty, as it is
+
 [links]              # a program's links, opened by a click
 modifier = "ctrl"    # the key held with the click: ctrl, alt or shift
 schemes = ["http", "https"] # the links opened; empty, none

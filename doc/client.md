@@ -136,6 +136,20 @@ lays out its frames and `config` reads its settings.
 - The row it comes over is the pointer's while it is not there, and beneath a link's URI too:
   the link may be in that row, and else would come and go from frame to frame.
 
+## The cursor
+
+- `view` gives the cursor of the pane with the focus as its program has it, or the mode's, and the client
+  makes of that the settings' (`client.setCursor`): its shape, its color and whether it is shown now.
+- terminal draws a cursor in the color of the text beneath it, so its color is that text's: the cells it is
+  over take it (`view.View.Ink`) for one frame, and are put back as the next begins. The cursors of panes
+  without the focus are laid in cells so too, a block as they are reversed and a line as they are
+  underlined. No row is drawn for any of it.
+- In the window alterm blinks it, and terminal is given a steady one: a timer of the client's goes off as it
+  is to be shown or hidden next, and its cells have the color while it is shown alone. With nothing set that
+  is when terminal would, 530 ms each for 28 of them. It stops at rest, and for a steady cursor or a hidden
+  one there is none.
+- Nested the terminal blinks its own, which a frame each half second over a slow link would do no better.
+
 ## Keys
 
 - The terminal is asked for each key in full, from any source it has, for as

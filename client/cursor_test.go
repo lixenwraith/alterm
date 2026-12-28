@@ -1,0 +1,296 @@
+package client
+
+import (
+	"fmt"
+	"io"
+	"math/rand/v2"
+	"slices"
+	"strings"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/lixenwraith/alterm/core"
+	"github.com/lixenwraith/alterm/wire"
+	"github.com/lixenwraith/color"
+	"github.com/lixenwraith/terminal"
+)
+
+const (
+	block, underline, bar                   = terminal.CursorBlock, terminal.CursorUnderline, terminal.CursorBar
+	blockBlinks, underlineBlinks, barBlinks = terminal.CursorBlockBlink, terminal.CursorUnderlineBlink, terminal.CursorBarBlink
+)
+
+// pointed is a client of four panes, nested or in a window, each with text of every kind of cell,
+// and in the pane with the focus the cursor over it
+type pointed struct {
+	*client
+	term *fake
+	at   [5]*wire.Update // by its session's number
+}
+
+func newPointed(t *testing.T, text string, window bool, seed uint64) *pointed {
+	r := rand.New(rand.NewPCG(seed, 42))
+	d := newDesk(40, 13)
+	p := &pointed{term: d.fake}
+	var on terminal.Terminal = p.term
+	if window {
+		on = d
+	}
+	p.client = newClient(on, io.Discard, set(t, text))
+	shows(p.client, ofFour(0, 1, false))
+	for _, s := range p.panes {
+		w, h := s.pane.Place.W, s.pane.Place.H
+		cells := make([]core.Cell, w*h)
+		for i := range cells {
+			cells[i] = core.Cell{Rune: rune('a' + r.IntN(26)), Fg: color.RGB{R: uint8(r.IntN(256))}, Bg: color.RGB{B: uint8(r.IntN(256))}, Attrs: terminal.Attr(r.IntN(1 << 10))}
+			if x := i % w; x > 0 && r.IntN(4) == 0 && cells[i-1].Attrs&terminal.AttrWide == 0 {
+				cells[i-1].Rune, cells[i-1].Attrs = '中', cells[i-1].Attrs&^terminal.AttrSpacer|terminal.AttrWide
+				if cells[i].Rune, cells[i].Attrs = 0, terminal.AttrSpacer; x > 1 && cells[i-2].Attrs&terminal.AttrWide != 0 {
+					cells[i-2].Rune, cells[i-2].Attrs = 'x', 0
+				}
+			}
+		}
+		u := update(s.id, 0, w, h, cells, core.ModeCursorVisible)
+		u.State.CursorX, u.State.CursorY = int32(r.IntN(w)), int32(r.IntN(h))
+		u.State.Cursor = uint8(r.IntN(7))
+		p.at[s.id] = u
+		p.handle(arrives(u))
+	}
+	p.draw()
+	return p
+}
+
+// asks has session id's program ask for a cursor of a shape
+func (p *pointed) asks(id uint32, shape terminal.CursorShape, visible bool) {
+	u := p.at[id]
+	u.State.Cursor, u.State.Modes = uint8(shape), core.ModeCursorVisible
+	if !visible {
+		u.State.Modes = 0
+	}
+	p.handle(arrives(u))
+	p.draw()
+}
+
+// over is the cells of the last frame that a block at session id's cursor is over
+func (p *pointed) over(id uint32) (from, to int) {
+	u, at := p.at[id], p.find(id).pane.Place
+	frame, _ := p.term.last()
+	return terminal.Cursor{X: at.X + int(u.State.CursorX), Y: at.Y + int(u.State.CursorY), Visible: true, Shape: block}.Over(frame, p.term.w, p.term.h)
+}
+
+// Whatever of the cursor's the settings set, a frame differs from the one without in the cells of
+// the cursors alone, of a wide rune in both, and with none of it set nowhere; it is of those cells
+// again as the cursor goes; and the terminal's own is drawn as the settings have it
+func TestTheCursorsSettingsChangeItsCellsAlone(t *testing.T) {
+	const amber, dull = "#ffb000", "#555555"
+	for _, c := range []struct {
+		text   string
+		own    bool                              // the cells of the terminal's cursor differ in a window
+		idle   func(terminal.Cell) terminal.Cell // and those of the others anywhere, nil for not
+		shapes map[terminal.CursorShape][2]terminal.CursorShape
+	}{
+		{"", false, nil, map[terminal.CursorShape][2]terminal.CursorShape{terminal.CursorDefault: {terminal.CursorDefault, block}, bar: {bar, bar}, underlineBlinks: {underlineBlinks, underline}}},
+		{`color = "` + amber + `"`, true, nil, map[terminal.CursorShape][2]terminal.CursorShape{bar: {bar, bar}, blockBlinks: {blockBlinks, block}}},
+		{`bar = { color = "` + amber + `", as = "block" }`, true, nil, map[terminal.CursorShape][2]terminal.CursorShape{bar: {block, block}, barBlinks: {blockBlinks, block}, underline: {underline, underline}}},
+		{`shape = "underline"`, false, nil, map[terminal.CursorShape][2]terminal.CursorShape{terminal.CursorDefault: {underline, underline}, bar: {bar, bar}}},
+		{"shape = \"bar\"\nbar = { as = \"underline\" }", false, nil, map[terminal.CursorShape][2]terminal.CursorShape{terminal.CursorDefault: {underline, underline}}},
+		{`blink = "always"`, false, nil, map[terminal.CursorShape][2]terminal.CursorShape{terminal.CursorDefault: {terminal.CursorDefault, block}, bar: {barBlinks, bar}, blockBlinks: {blockBlinks, block}}},
+		{`blink = "never"`, false, nil, map[terminal.CursorShape][2]terminal.CursorShape{barBlinks: {bar, bar}, underline: {underline, underline}}},
+		{`pane_unfocused = { shape = "block" }`, false, func(c terminal.Cell) terminal.Cell {
+			c.Attrs ^= terminal.AttrReverse
+			return c
+		}, map[terminal.CursorShape][2]terminal.CursorShape{bar: {bar, bar}}},
+		{`pane_unfocused = { shape = "underline", color = "` + dull + `" }`, false, func(c terminal.Cell) terminal.Cell {
+			c.Attrs = (c.Attrs ^ terminal.AttrUnderline) &^ terminal.AttrDim
+			if gray := (color.RGB{R: 0x55, G: 0x55, B: 0x55}); c.Attrs&terminal.AttrReverse != 0 {
+				c.Bg, c.Attrs = gray, c.Attrs&^terminal.AttrBgColor
+			} else {
+				c.Fg, c.Attrs = gray, c.Attrs&^terminal.AttrFgColor
+			}
+			return c
+		}, map[terminal.CursorShape][2]terminal.CursorShape{bar: {bar, bar}}},
+	} {
+		for seed := range uint64(40) {
+			window := seed%2 == 0
+			p, q := newPointed(t, "[cursor]\n"+c.text+"\n", window, seed), newPointed(t, "", window, seed)
+			differs := func(what string, own, idle bool) {
+				t.Helper()
+				is, _ := p.term.last()
+				was, _ := q.term.last()
+				may := make([]bool, len(is))
+				for id := uint32(1); id < 5; id++ {
+					from, to := p.over(id)
+					for i := from; i < to; i++ {
+						want := was[i]
+						if idle && id > 1 {
+							want = c.idle(want)
+						}
+						if may[i] = true; id > 1 && is[i] != want {
+							t.Fatalf("%q, in a window %v, seed %d, %s: cell %d under the cursor of pane %d is %+v, was %+v", c.text, window, seed, what, i, id, is[i], was[i])
+						}
+					}
+				}
+				for i := range is {
+					if is[i] != was[i] && !may[i] {
+						t.Fatalf("%q, in a window %v, seed %d, %s: cell %d of no cursor is %+v, was %+v", c.text, window, seed, what, i, is[i], was[i])
+					}
+				}
+				at1, _ := p.over(1)
+				if ink, _ := terminal.CellColors(is[at1]); own && window && ink != (color.RGB{R: 0xff, G: 0xb0}) {
+					t.Fatalf("%q, seed %d, %s: the cursor is drawn in %v", c.text, seed, what, ink)
+				}
+				from, to := p.term.placed.Over(is, p.term.w, p.term.h)
+				same := slices.Equal(is[from:to], was[from:to])
+				if from < to && same == (own && window) {
+					t.Fatalf("%q, in a window %v, seed %d, %s: the cells of the cursor are %+v, were %+v", c.text, window, seed, what, is[from:to], was[from:to])
+				}
+			}
+			for asked, want := range c.shapes {
+				p.asks(1, asked, true)
+				q.asks(1, asked, true)
+				at := want[0]
+				if window {
+					at = want[1]
+				}
+				if got := p.term.placed; got.Shape != at || !got.Visible || got.X != q.term.placed.X || got.Y != q.term.placed.Y {
+					t.Fatalf("%q, in a window %v: a program's shape %d is the cursor %+v, want the shape %d", c.text, window, asked, got, at)
+				}
+				differs(fmt.Sprintf("shape %d", asked), c.own && (!strings.HasPrefix(c.text, "bar") || asked >= barBlinks), c.idle != nil)
+				p.asks(1, asked, false)
+				q.asks(1, asked, false)
+				if differs("the cursor hidden", false, c.idle != nil); p.term.placed.Visible {
+					t.Fatalf("%q: a cursor its program hides is shown", c.text)
+				}
+			}
+			for id := uint32(2); id < 5; id++ {
+				p.asks(id, block, false)
+				q.asks(id, block, false)
+			}
+			if differs("every cursor hidden", false, false); !slices.Equal(p.view.Cells, q.view.Cells) {
+				t.Fatalf("%q: the frame is not as it was", c.text)
+			}
+		}
+	}
+}
+
+// In a window without the focus the cursor is as the settings have it there, and as it was once the
+// focus is back; nested that is the terminal's to draw
+func TestAWindowWithoutTheFocusHasACursorOfItsOwn(t *testing.T) {
+	focus := func(on bool) terminal.Event { return terminal.Event{Type: terminal.EventFocus, Focused: on} }
+	for text, want := range map[string]terminal.CursorShape{
+		`window_unfocused = {}`:                      bar,
+		`window_unfocused = { shape = "underline" }`: underline,
+		`window_unfocused = { shape = "none" }`:      0,
+		`window_unfocused = { color = "#555555" }`:   bar,
+		"bar = { as = \"block\" }\nwindow_unfocused = { shape = \"bar\", color = \"#555555\" }": bar,
+	} {
+		for _, window := range []bool{true, false} {
+			p := newPointed(t, "[cursor]\n"+text+"\n", window, 7)
+			p.asks(1, bar, true)
+			was, frame := p.term.placed, slices.Clone(p.view.Cells)
+			p.event(focus(false))
+			p.draw()
+			got := p.term.placed
+			if want := (terminal.Cursor{X: was.X, Y: was.Y, Shape: want, Visible: want != 0}); window && (got.Visible != want.Visible || want.Visible && got != want) || !window && got != was {
+				t.Errorf("%q, in a window %v: without the focus the cursor is %+v, want %+v", text, window, got, want)
+			}
+			if colored := strings.Contains(text, "color") && window; slices.Equal(p.view.Cells, frame) == colored {
+				t.Errorf("%q, in a window %v: its cells take a color %v", text, window, !colored)
+			}
+			p.event(focus(true))
+			if p.draw(); p.term.placed != was || !slices.Equal(p.view.Cells, frame) {
+				t.Errorf("%q, in a window %v: the focus back, the cursor is %+v, want %+v", text, window, p.term.placed, was)
+			}
+		}
+	}
+}
+
+// The cursor of the mode, and of a text typed, takes the settings' color and is no other shape: a line
+// under a cell selected tells it from a block
+func TestTheModesCursorKeepsItsShape(t *testing.T) {
+	p := newPointed(t, "[cursor]\ncolor = \"#ffb000\"\nblock = { as = \"bar\" }\nunderline = { as = \"block\" }\n", true, 1)
+	for _, of := range []struct {
+		keys string
+		want terminal.CursorShape
+	}{{"ctrl_shift_space", block}, {"v", underline}, {"?", block}} {
+		p.event(stroke(t, of.keys))
+		p.draw()
+		at := p.term.placed
+		if ink, _ := terminal.CellColors(p.view.Cells[at.Y*p.term.w+at.X]); at.Shape != of.want || !at.Visible || ink != (color.RGB{R: 0xff, G: 0xb0}) {
+			t.Errorf("after %s the cursor is %+v in %v, want the shape %d", of.keys, at, ink, of.want)
+		}
+	}
+}
+
+// halves runs a client for a time as its loop does for the cursor alone, and returns when the cursor
+// was shown or hidden, from the first frame on, and how often that woke it
+func (p *pointed) halves(d time.Duration) (at []time.Duration, woke int) {
+	began, end := time.Now(), time.After(d)
+	p.owed = true
+	p.draw()
+	for was := p.term.placed.Visible; ; {
+		select {
+		case <-end:
+			return at, woke
+		case <-p.caret.due.C:
+			woke++
+			p.owed = true
+			p.draw()
+			if is := p.term.placed.Visible; is != was {
+				at, was = append(at, time.Since(began)), is
+			}
+		}
+	}
+}
+
+// In a window a cursor that blinks is shown for a half and hidden for one, from its last move on, and
+// rests shown after that, when nothing wakes the client; so it is with nothing set as a terminal's
+// host has one blink. A steady one and a hidden one wake nothing, nor does any nested.
+func TestACursorBlinksAsTheSettingsHaveIt(t *testing.T) {
+	const ms = time.Millisecond
+	for _, c := range []struct {
+		text   string
+		asked  terminal.CursorShape
+		window bool
+		half   time.Duration // 0 for none
+		most   int           // how often it changes in a minute
+	}{
+		{"", barBlinks, true, 530 * ms, 28}, {"", bar, true, 0, 0}, {"", terminal.CursorDefault, true, 0, 0}, {"", barBlinks, false, 0, 0},
+		{"blink = \"always\"", bar, true, 530 * ms, 28}, {"blink = \"always\"", terminal.CursorDefault, true, 530 * ms, 28}, {"blink = \"never\"", barBlinks, true, 0, 0},
+		{"blink_time = 250\nblink_rest = 3", blockBlinks, true, 250 * ms, 12}, {"blink_time = 1000\nblink_rest = 0", blockBlinks, true, 1000 * ms, 59},
+		{"blink = \"always\"\nblink_time = 100", bar, false, 0, 0}, {"color = \"#ffb000\"", underlineBlinks, true, 530 * ms, 28},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			p, q := newPointed(t, "[cursor]\n"+c.text+"\n", c.window, 3), newPointed(t, "", c.window, 3)
+			p.asks(1, c.asked, true)
+			q.asks(1, c.asked, true)
+			bare := q.view.Cells
+			at, woke := p.halves(time.Minute - ms)
+			if len(at) != c.most || woke != c.most || !p.term.placed.Visible && c.most%2 == 0 {
+				t.Fatalf("%q: in a minute the cursor is shown or hidden %d times, woken %d, and shown last %v; want %d", c.text, len(at), woke, p.term.placed.Visible, c.most)
+			}
+			for i, d := range at {
+				if d != time.Duration(i+1)*c.half {
+					t.Fatalf("%q: it is shown or hidden at %v, want every %v", c.text, at, c.half)
+				}
+			}
+			if c.most == 0 {
+				return
+			}
+			p.halves(c.half + ms) // and hidden or not, a move shows it for a whole half
+			p.at[1].State.CursorX ^= 1
+			p.handle(arrives(p.at[1]))
+			if at, _ := p.halves(c.half + ms); len(at) != 1 || at[0] != c.half {
+				t.Fatalf("%q: moved, it is hidden at %v, want %v", c.text, at, c.half)
+			}
+			if p.term.placed.Visible || !slices.Equal(p.view.Cells, bare) {
+				t.Fatalf("%q: hidden, its cells are not as without a cursor", c.text)
+			}
+			p.asks(1, c.asked, false)
+			if at, woke := p.halves(time.Minute); len(at)+woke > 0 {
+				t.Fatalf("%q: hidden by its program the cursor wakes the client %d times", c.text, woke)
+			}
+		})
+	}
+}

@@ -340,6 +340,7 @@ type Config struct {
 	FallbackFonts   []string          // the window's fonts for what Hack lacks: whole paths, some with a # and a face's number
 	Strip           Strip             // when the strip of tabs has a row of its own, and what stands on it
 	Panes           Panes             // how the lines between a tab's panes are drawn, and how far one moves
+	Cursor          Cursor            // how the cursor is drawn
 	Pointer         Pointer           // who takes the pointer nested
 	PointerModifier terminal.Modifier // held, gives alterm the pointer a program takes
 	ZoomModifier    terminal.Modifier // held, has the wheel zoom the window; 0, it never does
@@ -384,6 +385,47 @@ type Panes struct {
 	Line, Focused Style
 	Step          int
 }
+
+// Ink is a color a setting names, or none
+type Ink struct {
+	color.RGB
+	Set bool
+}
+
+// Cursor is how the cursor is drawn, beside what its program asks for
+type Cursor struct {
+	Shape                 terminal.CursorShape // where a program names none, steady; CursorDefault, the terminal's own
+	Block, Underline, Bar Drawn                // each shape there is, its color the setting for all where it has none
+	Blink                 Blink
+	BlinkTime, BlinkRest  time.Duration // in the window: how long it is shown, and hidden; and after what it rests shown, 0 never
+	Pane, Window          Drawn         // in a pane without the focus, and in a window without it
+}
+
+// Drawn is a cursor as it is drawn: in another shape, or CursorDefault in its own, and in a color
+type Drawn struct {
+	As    terminal.CursorShape
+	Color Ink
+}
+
+// NoCursor is the shape of a cursor that is not drawn
+const NoCursor terminal.CursorShape = 0xff
+
+// The shapes a cursor has as the settings file names them, none ahead of the rest
+var (
+	cursorNames  = [...]string{"none", "block", "underline", "bar"}
+	cursorShapes = [...]terminal.CursorShape{NoCursor, terminal.CursorBlock, terminal.CursorUnderline, terminal.CursorBar}
+)
+
+// Blink is whether a cursor blinks: as its program asks, or whatever that does
+type Blink uint8
+
+const (
+	BlinkProgram Blink = iota
+	BlinkAlways
+	BlinkNever
+)
+
+var blinks = [...]string{BlinkProgram: "program", BlinkAlways: "always", BlinkNever: "never"}
 
 // stepMost bounds the cells a border moves by
 const stepMost = 100
@@ -464,6 +506,18 @@ type document[list, keys, named, lines, pieces any] struct {
 		Focused styled `toml:"focused"`
 		Step    int    `toml:"step"`
 	} `toml:"panes"`
+	Cursor struct {
+		Color           string `toml:"color"`
+		Block           drawn  `toml:"block"`
+		Underline       drawn  `toml:"underline"`
+		Bar             drawn  `toml:"bar"`
+		Shape           string `toml:"shape"`
+		Blink           string `toml:"blink"`
+		BlinkTime       int    `toml:"blink_time"`
+		BlinkRest       int    `toml:"blink_rest"`
+		PaneUnfocused   shaped `toml:"pane_unfocused"`
+		WindowUnfocused shaped `toml:"window_unfocused"`
+	} `toml:"cursor"`
 	Links struct {
 		Modifier string `toml:"modifier"`
 		Schemes  list   `toml:"schemes"`
@@ -481,6 +535,19 @@ type (
 	// loose is what config takes a path for each key from, a list's and a table of names' of any
 	// value, which costs a start half of what their types do
 	loose document[any, any, any, any, any]
+)
+
+// drawn is a cursor's shape as the settings file spells how that is drawn, and shaped a cursor
+// without the focus
+type (
+	drawn struct {
+		Color string `toml:"color"`
+		As    string `toml:"as"`
+	}
+	shaped struct {
+		Shape string `toml:"shape"`
+		Color string `toml:"color"`
+	}
 )
 
 // program is one of [programs] as the settings file spells it
@@ -921,8 +988,15 @@ func (f file) config(given [len(tables)]spelled) (Config, []fault) {
 	for i, spelled := range f.Colors.Palette[:min(len(f.Colors.Palette), len(cfg.Colors.Palette))] {
 		cfg.Colors.Palette[i] = colored("colors.palette", spelled)
 	}
+	inked := func(key, spelled string) Ink {
+		if spelled == "" {
+			return Ink{}
+		}
+		return Ink{colored(key, spelled), true}
+	}
 	within("panes.step", f.Panes.Step, 1, stepMost)
 	cfg.Panes = Panes{styleOf(refuse, "panes.line", f.Panes.Line), styleOf(refuse, "panes.focused", f.Panes.Focused), f.Panes.Step}
+	cfg.Cursor = f.cursor(pick, within, inked)
 programs:
 	for _, name := range slices.Sorted(maps.Keys(f.Programs)) {
 		p, key, place := f.Programs[name], toml.Key{"programs", name}.String(), 0
@@ -1018,6 +1092,36 @@ programs:
 		}
 	}
 	return cfg, faults
+}
+
+// cursor is the Cursor f spells, each value it cannot be refused by its key
+func (f *file) cursor(pick func(key, value string, names []string) int, within func(key string, v, least, most int),
+	inked func(key, spelled string) Ink) (c Cursor) {
+	set := &f.Cursor
+	shape := func(key, name string, from, to int) terminal.CursorShape { // of cursorNames' from one up to another
+		return cursorShapes[from+pick(key, name, cursorNames[from:to])]
+	}
+	orOwn := func(key, name string, from int) terminal.CursorShape {
+		if name == "" {
+			return terminal.CursorDefault
+		}
+		return shape(key, name, from, len(cursorNames))
+	}
+	every := inked("cursor.color", set.Color)
+	draws := func(key string, d drawn) Drawn {
+		c := Drawn{orOwn(key+".as", d.As, 1), inked(key+".color", d.Color)}
+		if !c.Color.Set {
+			c.Color = every
+		}
+		return c
+	}
+	c = Cursor{Shape: orOwn("cursor.shape", set.Shape, 1), Block: draws("cursor.block", set.Block), Underline: draws("cursor.underline", set.Underline), Bar: draws("cursor.bar", set.Bar),
+		Blink: Blink(pick("cursor.blink", set.Blink, blinks[:])), BlinkTime: time.Duration(set.BlinkTime) * time.Millisecond, BlinkRest: time.Duration(set.BlinkRest) * time.Second,
+		Pane:   Drawn{shape("cursor.pane_unfocused.shape", set.PaneUnfocused.Shape, 0, 3), inked("cursor.pane_unfocused.color", set.PaneUnfocused.Color)},
+		Window: Drawn{orOwn("cursor.window_unfocused.shape", set.WindowUnfocused.Shape, 0), inked("cursor.window_unfocused.color", set.WindowUnfocused.Color)}}
+	within("cursor.blink_time", set.BlinkTime, 100, 5000)
+	within("cursor.blink_rest", set.BlinkRest, 0, 3600)
+	return c
 }
 
 // keys are cfg's keys, as tables names those the settings file has

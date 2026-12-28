@@ -237,9 +237,8 @@ type client struct {
 	done    bool     // the last group ended, the client was told to end or the screen closed
 	acked   wire.Ack // the ack put last, kept so putting one allocates nothing
 
-	// What the terminal has beside a frame's cells, as given it last: its cursor's
-	// shape, its title and its bell; rang is that of a pane shown since the last frame
-	shape terminal.CursorShape
+	// What the terminal has beside a frame's cells, as given it last: its title and its
+	// bell; rang is that of a pane shown since the last frame
 	named string
 	rung  time.Time
 	rang  bool
@@ -285,6 +284,7 @@ type client struct {
 	last     searched
 
 	guards int // those asked for past the first
+	caret  caret
 }
 
 // heldKey is a key as its press, repeats and release name it
@@ -301,7 +301,8 @@ type offered struct {
 
 func newClient(term terminal.Terminal, w io.Writer, cfg config.Config) *client {
 	c := &client{term: term, w: w, retry: time.NewTimer(time.Hour), focused: true, strip: newStrip(), records: make(map[uint32]*record),
-		edge: time.NewTimer(time.Hour), at: nowhere, failed: make(chan error, 1)}
+		edge: time.NewTimer(time.Hour), at: nowhere, failed: make(chan error, 1), caret: caret{due: time.NewTimer(time.Hour)}}
+	c.caret.due.Stop()
 	c.retry.Stop()
 	c.edge.Stop()
 	c.dir, _ = os.Getwd()
@@ -334,6 +335,7 @@ func (c *client) use(cfg config.Config) {
 	line := view.Over(cfg.Panes.Line, config.Plain)
 	focused := view.Over(cfg.Panes.Focused, line)
 	c.view.Line, c.view.Focused = &line, &focused
+	c.view.Idle = idle(cfg.Cursor.Pane)
 	c.lay()
 	c.untold = true
 	c.view.Resize(c.view.W, c.view.H)
@@ -461,6 +463,8 @@ func (c *client) run(r *reader) error {
 		case <-c.retry.C:
 		case <-c.edge.C:
 			c.creep()
+		case <-c.caret.due.C:
+			c.owed = true
 		case <-c.strip.due.C:
 			c.tick()
 		case m := <-c.strip.prints:
@@ -566,15 +570,7 @@ func (c *client) draw() {
 	if c.renames {
 		c.rename()
 	}
-	cursor := c.view.Draw(f)
-	if cursor.Visible {
-		if cursor.Shape != c.shape {
-			c.shape = cursor.Shape
-			c.term.SetCursorShape(cursor.Shape)
-		}
-		c.term.MoveCursor(cursor.X, cursor.Y)
-	}
-	c.term.SetCursorVisible(cursor.Visible)
+	c.setCursor(c.view.Draw(f))
 	if linked || c.view.Inked() {
 		c.extras = c.view.Extras(c.extras)
 		c.term.FlushExtras(c.view.Cells, c.extras, c.view.W, c.view.H)
@@ -1261,6 +1257,7 @@ func (c *client) refocused(ev terminal.Event) error {
 	if c.focused = ev.Focused; !c.focused {
 		c.left(ev)
 	}
+	c.owed = c.owed || c.desktop != nil && c.cfg.Cursor.Window != config.Drawn{}
 	return c.input(ev)
 }
 
