@@ -21,9 +21,11 @@ import (
 
 	"github.com/lixenwraith/alterm/client"
 	"github.com/lixenwraith/alterm/config"
+	"github.com/lixenwraith/alterm/view"
 	"github.com/lixenwraith/color"
 	"github.com/lixenwraith/terminal"
 	"github.com/lixenwraith/terminal/atlas"
+	"github.com/lixenwraith/terminal/glyph"
 	"github.com/lixenwraith/terminal/window"
 )
 
@@ -143,6 +145,88 @@ func windowsOf(t *testing.T, cfg config.Config, n int) (terms []terminal.Termina
 func press(term terminal.Terminal, ev terminal.Event) {
 	ev.Type, ev.Report = terminal.EventKey, terminal.KeyReportFull
 	term.PostEvent(ev)
+}
+
+// A wedge that the window draws is on its line, at any size of the text: the line goes on whole through the
+// cell, and what stands on it begins there, narrows to a tip that points into the pane and ends clear of
+// that, the same to either side of its middle; a block has it cut out and a half from behind
+func TestTheWindowsWedgeIsOnItsLineAndClearOfThePane(t *testing.T) {
+	hack := atlas.HackFamily()
+	lines, face := glyph.NewTextures(hack), &wedgeFace{lines: glyph.NewTextures(hack)}
+	if face.Cover(nil, []rune{'a'}, 8, 16, 13) {
+		t.Error("it draws a letter")
+	}
+	drawn := 0
+	for r := rune(0xf0000); r < 0xf0100; r++ {
+		kind, way, ok := view.DrawnWedge(r)
+		if !ok {
+			continue
+		}
+		drawn++
+		for h := 12; h <= 96; h++ {
+			w := h / 2
+			fails := func(why string, v ...any) {
+				t.Helper()
+				t.Fatalf("on a line of kind %d, pointing %d, %d pixels a line: "+why, append([]any{kind, way, h}, v...)...)
+			}
+			mask, line := make([]byte, w*h), lines.Cover(ruled[kind][way], 0, w, h)
+			if !face.Cover(mask, []rune{r}, w, h, 0) {
+				fails("it is not drawn")
+			}
+			across, along := h, w
+			if way >= view.PointsLeft {
+				across, along = w, h
+			}
+			at := func(of []byte, u, v int) int { // u pixels across the line from behind, v along it
+				if way == view.PointsUp || way == view.PointsLeft {
+					u = across - 1 - u
+				}
+				if way >= view.PointsLeft {
+					u, v = v, u
+				}
+				return int(of[u*w+v])
+			}
+			wide, first, last, end := make([]int, across), -1, -1, 0
+			for u := range across {
+				for v := range along {
+					is, was := at(mask, u, v), at(line, u, v)
+					if kind == view.Block {
+						is, was = 255-is, 255-was
+					} else if was > 127 {
+						end = u + 1
+					}
+					if wide[u] += is - was; is < was {
+						fails("the line is broken at %d,%d", u, v)
+					}
+					if d := is - was - (at(mask, u, along-1-v)-at(line, u, along-1-v))*map[bool]int{true: -1, false: 1}[kind == view.Block]; kind != view.Half && (d > 2 || d < -2) {
+						fails("it is another to either side of its middle, at %d,%d", u, v)
+					}
+				}
+				if wide[u] > 0 {
+					if last = u; first < 0 {
+						first = u
+					}
+				}
+			}
+			if first < 0 && kind == view.Double && way == view.PointsRight && w == 6 {
+				continue // the line leaves its cell one pixel there, the pane's margin
+			}
+			if first < 1 || last >= across-1 {
+				fails("it goes from %d to %d of %d", first, last, across)
+			}
+			if kind < view.Block && first != end {
+				fails("it begins at %d, and the line ends at %d", first, end)
+			}
+			for u := first + 1; u <= last; u++ {
+				if wide[u] > wide[u-1] || wide[u] == 0 {
+					fails("it is %v wide", wide[first:last+1])
+				}
+			}
+		}
+	}
+	if drawn != int(view.Kinds)*4 {
+		t.Errorf("%d wedges are drawn", drawn)
+	}
 }
 
 // The sizes the zoom steps through are those of all a window takes that its font draws in a

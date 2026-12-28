@@ -97,8 +97,12 @@ A client draws in one of two places and is the same program in both:
   it: the file `alterm.desktop`, which [`make install`](#installing) puts, or one of another name
   that says `StartupWMClass=alterm`.
 - Nested, colors are the terminal's own, and the window's (`[colors]`) are nothing to it.
-- A cursor a program asks to blink is the terminal's to blink nested; in the
-  window it blinks for 15 s after it last moved, then rests shown.
+- A cursor that blinks is the terminal's to blink nested, at its own speed; in the
+  window it blinks for 15 s after it last moved, then rests shown, or as [`[cursor]`](#the-cursor)
+  has it. That gives it a color in the window alone, and a look of its own as the window loses the
+  focus: nested the terminal has both.
+- The wedge that [`mark`](#the-panes) puts on the lines of the pane with the focus is drawn by the
+  window. Nested it is a tee with a light stem.
 - The window draws every style in Hack, blinking text steady, and signs and letters that
   Hack lacks, such as ❤ ☀ ✔ ➜, in DejaVu Sans Mono. What neither has, as CJK, a Nerd Font's
   icons and a letter with its marks, the files of [`fallback_fonts`](#settings) draw. Where
@@ -189,13 +193,15 @@ The commands, after the prefix, `ctrl_b`:
   back and forth ([below](#a-selection-by-keys-and-a-search))
 - `=` and `-` the window's text a size larger and smaller, `0` the size it opened
   at, and `f` full screen and back
+- `cursor_find` where the cursor is: for half a second its pane is lit, in that its row and its column, and
+  it blinks ([below](#the-cursor))
 - `reload` the settings read again ([below](#settings-read-again))
 - those of [tabs, panes and groups](#tabs-panes-and-groups)
 - a program of your own, over what is shown or with no terminal, by the key the settings give it
   ([below](#programs-that-keys-run))
 - the prefix again sends it to the program; any other key drops it
 
-`tab_1` to `tab_10`, `tab_last`, `reload` and those of tabs, panes and groups have the keys that the
+`tab_1` to `tab_10`, `tab_last`, `cursor_find`, `reload` and those of tabs, panes and groups have the keys that the
 settings give them, and none else.
 
 The server goes on as the alterm it was started as, whatever is installed since, until
@@ -521,6 +527,7 @@ shell = ""           # the program a new session runs; empty, the user's shell
 history = 100000     # the lines of history a session keeps, up to 1000000
 program_copy = true  # whether a program may set the clipboard and the primary selection
 prefix = "ctrl_b"    # the key that leads a command; empty, the bindings alone
+tap_time = 500       # the milliseconds ctrl_ctrl, Ctrl tapped twice, and its like may take, from 100 to 2000
 
 [bindings]           # each command's key after the prefix, or a list of keys; empty, none
 new = "c"
@@ -597,6 +604,7 @@ zoom_in = "="
 zoom_out = "-"
 zoom_reset = "0"
 fullscreen = "f"
+cursor_find = ""     # marks where the cursor is, for a moment
 reload = ""          # reads this file again
 
 # each command's key alone, in the window, and nested with nested_chords; or a list; empty, none
@@ -675,6 +683,7 @@ zoom_in = ["ctrl_=", "ctrl_+"]
 zoom_out = "ctrl_-"
 zoom_reset = "ctrl_0"
 fullscreen = ""
+cursor_find = ""
 reload = ""
 
 [select]             # each command's key in the mode that selects, or a list; empty, none
@@ -739,9 +748,35 @@ unseen = { style = "" } # over a tab's with output unseen, under the bell's
 right = []           # the pieces at its right
 
 [panes]              # the panes of a tab
-line = { style = "" } # the lines between them; empty, the window's or the terminal's own colors
-focused = { style = "#00cd00" } # over that, where one is at the pane with the focus
+# the lines between them: light, heavy, double or block; and with no style the window's or the terminal's own colors
+line = { kind = "light", style = "" }
+# over that, where one is at the pane with the focus: half too, of a cell, at its side; empty, as the others are; and
+# nested another kind, or empty that one
+focused = { kind = "", nested = "", style = "#00cd00" }
+# what points into that pane from the middle of each of its lines: none; wedge, drawn on the line in the window, and
+# nested a tee with a light stem; tee, of the line's own kind; or arrow, by the characters below
+mark = "none"
+# an arrow's characters by where it points, up to 5 along the line; empty, alterm's own
+arrows = { up = "", down = "", left = "", right = "" }
+dim = false          # whether the panes without the focus are dimmed
+ground = ""          # of several, the background of the one with the focus, "#rrggbb"; empty, as any other's
+label = []           # that one's program and dir, or either, on the line above it, or else on the one below
 step = 5             # the cells a border moves by, from 1 to 100
+
+[cursor]             # the cursor, as its program asks for it but for these
+color = ""           # in the window, "#rrggbb"; empty, that of the text it is on
+# over that, a shape's own color, and the shape it is drawn as: block, underline or bar; empty, as it is
+block = { color = "", as = "" }
+underline = { color = "", as = "" }
+bar = { color = "", as = "" }
+shape = ""           # where a program names none: block, underline or bar; empty, the terminal's own, in the window a block
+blink = "program"    # whether it blinks: as its program asks, always or never
+blink_time = 530     # in the window, the milliseconds it is shown, and then hidden, from 100 to 5000
+blink_rest = 15      # in the window, the seconds it blinks for once it last moved, up to 3600; 0, without end
+pane_unfocused = { shape = "none", color = "" } # in a pane without the focus: none, block or underline
+window_unfocused = { shape = "", color = "" } # in a window without it: none, block, underline or bar; empty, as it is
+# what cursor_find lights: the pane, and in it the cursor's row and column; and the milliseconds it does, from 100 to 10000
+find = { pane = "#1c2630", lines = "#6b5300", time = 500 }
 
 [links]              # a program's links, opened by a click
 modifier = "ctrl"    # the key held with the click: ctrl, alt or shift
@@ -834,6 +869,12 @@ for each modifier held: `alt_n`, `ctrl_shift_c`, `super_1`. It matches so:
   in the US layout: `ctrl_b` is Ctrl+и on a Russian one.
 - Caps Lock and Num Lock change nothing, the keypad's arrows, Enter and paging
   keys match as the main block's, and a modifier alone is no key.
+- A modifier tapped twice is one, `ctrl_ctrl`, and so are `alt_alt`, `shift_shift`, `super_super`,
+  `hyper_hyper` and `meta_meta`. Its second tap ends within `tap_time` of the first one's start, the left key
+  or the right, with no other key, button or modifier pressed between or held with it. It may be bound
+  wherever a chord may, `cursor_find = "ctrl_ctrl"`. The program sees the taps as it would without, and one
+  that reads modifiers alone, as a game, does what it does by them besides. Nested, only a terminal that
+  sends its keys in full tells of one.
 
 A key pressed alone, a chord or any binding with no prefix, must not be a
 character a program would read as text, and is the client's alone: `shift_page_up`
@@ -861,7 +902,7 @@ terminal keeps some for itself, and which of the rest it can tell apart goes by 
 As bytes any other comes as another key, or not at all. Alt, Shift and a digit come as what they
 type, so the settings write `alt_!` for Alt+Shift+1, which counts in full and in the window as
 well. `ctrl_shift_t` comes as `ctrl_t`, `ctrl_tab` as `tab` and `ctrl_alt_i` as `alt_tab`; `alt_[`
-and `alt_shift_o` are lost, and Super is left out of any chord.
+and `alt_shift_o` are lost, and Super is left out of any chord. A modifier tapped twice does not come.
 
 Where the file binds a command in `[chords]` to keys none of which comes, the strip says so, once
 and until a key: `chords.next: ctrl_shift_n comes as ctrl_n in this terminal`. It is not refused, as the
@@ -952,6 +993,95 @@ What a file with every key means:
   to say, as with `zoom_out = ""`.
 - So the bindings of [tabs, panes and groups](#tabs-panes-and-groups) go in the lines that are there, and
   not behind them in a table of their own, which the file has already.
+
+### The panes
+
+The lines at the pane with the focus are in a style of their own, `focused`, and may be of another kind than
+the others, with a mark in the middle of each that points into that pane. A kind and a mark are told apart
+with no color at all:
+
+```toml
+[panes]
+line = { kind = "light", style = "#5a5a5a" }
+focused = { kind = "heavy", nested = "double", style = "#00ffff" }
+mark = "wedge" # or tee, or arrow
+```
+
+- The kinds are `light`, `heavy`, `double`, `block`, all of a cell, and at that pane `half`, the half of the cell
+  at its side. Lines of two kinds are joined where Unicode has a rune for both. Where it has none, as for most
+  joints of a light line and a double one, the lines of that pane close at its corner, and the other ends beside.
+- `nested` is a kind for that pane's lines nested alone: a console's font may draw a heavy line as a light one.
+- A mark stands in the middle of its line, or beside where another line joins it there or `label` stands. Of two
+  panes the line between is that pane's alone with a mark or a `half`, and else either's by its halves.
+- `tee` is a tee of the line's own kind, whose stem touches the pane.
+- `wedge` stands on the line and ends clear of the text beside it, at any size: the window draws it with the line,
+  as no character does both. Nested it is a tee with a light stem, `╧` on a double line, which any font has; and so
+  it is in a window that was open as the settings came to have it, until alterm's next start.
+- `arrow` is a character, by itself a small triangle, to which a heavy line thins. `arrows` has your own in its
+  place, one or up to 5 that lie along the line, from the left or from the top: `up` stands on the line below
+  the pane, `right` on the one at its left. The window has them where Hack, DejaVu or a file of
+  [`fallback_fonts`](#settings) does, and shows them in an editor as it does on the line.
+
+```toml
+arrows = { up = "^", down = "v", left = "<", right = ">" }          # any terminal at all
+arrows = { up = "▲", down = "▼", left = "◄", right = "►" }          # larger, at the text's edge
+arrows = { up = "┷", down = "┯", left = "┨", right = "┠" }          # a light stem on a heavy line
+arrows = { up = "◢◣", down = "◥◤", left = "\ue0b2", right = "\ue0b0" } # Powerline's at the sides, which Hack has
+arrows = { up = "🭯", down = "🭭", left = "🭮", right = "🭬" }          # half a cell: Noto Sans Symbols 2, or a terminal that draws them
+```
+
+`[panes]` has more that tells that pane from the others, off until it is set:
+
+```toml
+[panes]
+dim = true                 # the text of the others at half its brightness, or as the terminal dims it
+ground = "#14202c"         # a background for the one
+label = ["program", "dir"] # on its line, " vim ~/src "
+```
+
+- `ground` is that of what a program gave no background of its own, and one a program sets for its screen
+  (OSC 11) is over it.
+- `label` stands on the line above the pane, or else on the one below. A pane that has others at its sides
+  alone has neither, and so no label.
+- A pane alone in its tab, or filling it, has none of the three.
+
+### The cursor
+
+A cursor is a block, a line under its cell or a bar at its left, as its program asks (DECSCUSR), and
+`[cursor]` says how each is drawn. So a shell in vi's mode tells which one by a color. bash does with this
+in `~/.inputrc`, a bar while it inserts and a block for its commands:
+
+```
+set show-mode-in-prompt on
+set vi-ins-mode-string "\1\e[6 q\2"
+set vi-cmd-mode-string "\1\e[2 q\2"
+```
+
+```toml
+[cursor]
+bar = { color = "#2ee66b", as = "block" } # a bar is two pixels wide at the default text_size, and a block all of its cell
+block = { color = "#ffb000" }
+pane_unfocused = { shape = "block", color = "#555555" }
+```
+
+- `color` is every shape's that has none of its own. The text in the cell takes it too: under a block that is
+  in its background's color, and beside a bar or over a line in the cursor's.
+- `shape` is that of a program that names none, as most: with it empty a block in the window, and nested
+  whatever the terminal has, which `blink` then leaves as it is.
+- `blink = "always"` or `"never"` counts nested too, and its times in the window alone. It blinks there from
+  its last move on, for `blink_rest` seconds, and costs nothing once it rests.
+- `pane_unfocused` shows where the cursors of the other panes are, as one does in no other way; their color
+  counts nested too.
+- `window_unfocused` is over all of that while the window has not the focus.
+- The cursor of the mode that selects by keys, and of a text typed on the strip, is alterm's own: it has the
+  colors, blinks as `blink` says and is no other shape.
+- A program that hides the cursor and draws one of its own, as some that fill the screen do, is not reached by
+  any of this.
+
+`cursor_find`, bound as any command is, shows where it is for the time `find` has, in a window and nested
+alike. Its pane is lit but where a program gave cells a background of their own, as a theme does; the row and
+the column of the cursor are lit over whatever is there; and it blinks, whatever `blink` says. Then all is as
+it was. Hidden by its program, or above a view scrolled back, it has neither, and the pane alone is lit.
 
 ### The strip
 

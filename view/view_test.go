@@ -598,6 +598,46 @@ func TestAClusterHasANumberWhileItIsShown(t *testing.T) {
 	}
 }
 
+// So has a cluster on the line of the pane with the focus, whatever the strip or that line says next
+func TestALabelsClusterHasANumberWhileItIsShown(t *testing.T) {
+	names := map[rune]string{}
+	v := &View{Name: func(n rune, runes string) {
+		if names[n] = runes; runes == "" {
+			delete(names, n)
+		}
+	}}
+	v.Resize(12, 7)
+	f := &Frame{Borders: []Border{{Rect{Y: 2, W: 12, H: 1}, false}}, Tabs: []Tab{tab(1, "", "", true)},
+		Panes: []*Pane{{Screen: screen(12, "", ""), Place: Rect{W: 12, H: 2}}, {Screen: screen(12, "", ""), Place: Rect{Y: 3, W: 12, H: 3}}}}
+	rng := rand.New(rand.NewPCG(15, 16))
+	for step := range 2000 {
+		switch rng.IntN(4) {
+		case 0:
+			f.Label = []string{"", " e\u0301 ", " o\u0301e\u0301 ", " x "}[rng.IntN(4)]
+		case 1:
+			f.Message = []string{"", "a\u0301", "e\u0301"}[rng.IntN(3)]
+		case 2:
+			f.Focus = rng.IntN(2)
+		case 3:
+			if f.List = nil; rng.IntN(2) == 0 {
+				f.List = &List{Title: "o\u0301"}
+			}
+		}
+		v.Draw(f)
+		held := map[rune]bool{}
+		for _, c := range v.Cells {
+			if c.Rune >= core.ClusterFirst {
+				if held[c.Rune] = true; names[c.Rune] == "" {
+					t.Fatalf("step %d: %#x is in a cell and names nothing", step, c.Rune)
+				}
+			}
+		}
+		if len(held) != len(names) {
+			t.Fatalf("step %d: %d numbers are in cells, %d have names", step, len(held), len(names))
+		}
+	}
+}
+
 // lines is a screen of cols holding rows below the history kept of above, from
 // line first on; a row ending in '\\' wraps, and '·' is an erased cell
 func lines(cols int, first int64, above []string, rows ...string) *Screen {
@@ -1109,17 +1149,25 @@ func carved(rng *rand.Rand, r Rect, depth int) (places []Rect, borders []Border)
 // Each pane of a frame is what a frame of its place's size and of it alone is: its cells, its
 // extras, its links by the numbers they have here, and of the one with the focus the cursor; but
 // for a row that the strip is over. Between them are the borders, joined where they meet, those at
-// the pane with the focus in their own style. So it is drawn whole, and from what changed since.
+// the pane with the focus in their own style, with its label on the one above it, or else below; that
+// pane has a ground of its own beside others, and those are dimmed, where a view has it so. So it is drawn
+// whole, and from what changed since.
 func TestAFrameOfPanesIsEachOnesOwnInItsPlace(t *testing.T) {
 	rng := rand.New(rand.NewPCG(31, 32))
 	line, focused := terminal.Cell{Fg: color.RGB{R: 1}}, terminal.Cell{Fg: color.RGB{R: 2}, Attrs: terminal.AttrBold}
 	pick := func(some ...string) string { return some[rng.IntN(len(some))] }
-	var most, covered, cut int
+	var most, covered, cut, labeled int
 	for range 400 {
 		v := &View{Line: &line, Focused: &focused, Top: rng.IntN(2) == 0}
 		v.Resize(1+rng.IntN(40), 2+rng.IntN(14))
 		if rng.IntN(3) == 0 {
 			v.Own = Own(color.RGB{R: 200}, color.RGB{B: 60}, nil)
+		}
+		if v.Dim = rng.IntN(2) == 0; rng.IntN(2) == 0 {
+			v.Ground = v.Own.On(color.RGB{G: 77})
+		}
+		if rng.IntN(3) == 0 {
+			v.Lines = Lines{Kind: Kind(rng.IntN(int(Half))), Focused: Kind(rng.IntN(int(Kinds))), Mark: Mark(rng.IntN(int(Marks)))}
 		}
 		f := &Frame{Bare: rng.IntN(2) == 0, Tabs: []Tab{tab(1, "", "", true)}}
 		area := Rect{W: v.W, H: v.H}
@@ -1138,6 +1186,12 @@ func TestAFrameOfPanesIsEachOnesOwnInItsPlace(t *testing.T) {
 			alone[i].Resize(place.W, place.H)
 		}
 		most = max(most, len(places))
+		grounded := func(i int) *Palette {
+			if i == f.Focus && len(places) > 1 && v.Ground != nil {
+				return v.Ground
+			}
+			return v.Own
+		}
 		for step := range 12 {
 			n := rng.IntN(len(places))
 			p := f.Panes[n]
@@ -1147,7 +1201,7 @@ func TestAFrameOfPanesIsEachOnesOwnInItsPlace(t *testing.T) {
 				p.Damage(rows, 0)
 				alone[n].Damage(rows, 0)
 			}
-			switch y := rng.IntN(rows); rng.IntN(8) {
+			switch y := rng.IntN(rows); rng.IntN(9) {
 			case 0, 1, 2: // a row is written, at times with a wide rune, a cluster or a link
 				for x := range cols {
 					s.Cells[y*cols+x] = core.Cell{Rune: rune('a' + rng.IntN(26)), Bg: color.RGB{B: uint8(rng.IntN(256))}}
@@ -1182,13 +1236,15 @@ func TestAFrameOfPanesIsEachOnesOwnInItsPlace(t *testing.T) {
 				f.Focus = n
 			case 7:
 				f.Message = pick("", "no")
+			case 8:
+				f.Label = pick("", " sh ", " vim ~/中 ")
 			}
 			of := f.Panes[f.Focus]
 			of.Screen.State.Modes |= core.ModeCursorVisible
 			of.Screen.State.CursorX, of.Screen.State.CursorY = int32(rng.IntN(cols)), int32(rng.IntN(rows))
 			cursor := v.Draw(f)
 			plane := v.Extras(nil)
-			whole := &View{Line: v.Line, Focused: v.Focused, Top: v.Top, Own: v.Own}
+			whole := &View{Line: v.Line, Focused: v.Focused, Top: v.Top, Own: v.Own, Dim: v.Dim, Ground: v.Ground, Lines: v.Lines}
 			whole.Resize(v.W, v.H)
 			g := *f
 			g.Panes = nil
@@ -1205,6 +1261,10 @@ func TestAFrameOfPanesIsEachOnesOwnInItsPlace(t *testing.T) {
 			seen := make([]bool, len(v.Cells))
 			for i, place := range places {
 				p := f.Panes[i]
+				if own := grounded(i); own != alone[i].Own {
+					alone[i].Own = own
+					alone[i].Resize(place.W, place.H)
+				}
 				is := alone[i].Draw(&shot{Screen: p.Screen, Selected: p.Selected, Bare: true, Asks: ""})
 				from := 0
 				if over := strip >= place.Y && strip < place.Y+place.H; over && i == f.Focus && p.Screen.Back > 0 && v.Top {
@@ -1216,7 +1276,7 @@ func TestAFrameOfPanesIsEachOnesOwnInItsPlace(t *testing.T) {
 				}
 				rows := slices.Collect(slices.Chunk(alone[i].Cells, place.W))
 				if p.Screen.Back > 0 { // where alone the strip is over a row, which is none of the pane's here
-					bare := &single{View: View{Own: v.Own}}
+					bare := &single{View: View{Own: grounded(i)}}
 					bare.Resize(place.W, place.H+1)
 					bare.Draw(&shot{Screen: p.Screen, Selected: p.Selected})
 					rows = slices.Collect(slices.Chunk(bare.Cells, place.W))[:place.H]
@@ -1233,8 +1293,12 @@ func TestAFrameOfPanesIsEachOnesOwnInItsPlace(t *testing.T) {
 						if seen[at] = true; place.Y+y == strip || from > y {
 							continue
 						}
-						if got, want := v.Cells[at], rows[y-from][x]; got != want {
-							t.Fatalf("step %d: pane %d of %v, on %dx%d, strip on %d: cell %d,%d is %+v, alone %+v", step, i, places, v.W, v.H, strip, x, y, got, want)
+						cell, alone := v.Cells[at], rows[y-from][x]
+						if v.Dim && i != f.Focus && y < int(p.Screen.State.Rows) && x < int(p.Screen.State.Cols) {
+							alone.Attrs |= terminal.AttrDim
+						}
+						if cell != alone {
+							t.Fatalf("step %d: pane %d of %v, on %dx%d, strip on %d: cell %d,%d is %+v, alone %+v", step, i, places, v.W, v.H, strip, x, y, cell, alone)
 						}
 						got, want := core.Extra{}, extras[y-from][x]
 						if row := plane[place.Y+y]; place.X+x < len(row) {
@@ -1251,12 +1315,28 @@ func TestAFrameOfPanesIsEachOnesOwnInItsPlace(t *testing.T) {
 					}
 				}
 			}
+			label := make([]terminal.Cell, max(places[f.Focus].W-2, 0)) // as it is written in as much room
+			(&View{}).put(label, 0, f.Label, terminal.Cell{Fg: focused.Fg, Attrs: terminal.AttrBold | terminal.AttrReverse})
+			on := -1
+			if q := places[f.Focus]; f.Label != "" && len(label) > 0 {
+				for _, y := range []int{q.Y + q.H, q.Y - 1} {
+					if y >= area.Y && y < area.Y+area.H && y != strip && !seen[y*v.W+q.X] {
+						on = y*v.W + q.X + 1
+					}
+				}
+			}
 			for i, c := range v.Cells {
 				x, y := i%v.W, i/v.W
 				if y == strip {
 					continue
 				}
 				isLine := !seen[i]
+				if at := i - on; on >= 0 && at >= 0 && at < len(label) && label[at] != (terminal.Cell{}) {
+					if labeled++; c != label[at] {
+						t.Fatalf("step %d: cell %d,%d of %v, the focus on %d, has %+v of the label %q, want %+v", step, x, y, places, f.Focus, c, f.Label, label[at])
+					}
+					continue
+				}
 				if isLine != (c.Fg == line.Fg || c.Fg == focused.Fg) || !isLine {
 					if isLine != (c.Fg == line.Fg || c.Fg == focused.Fg) {
 						t.Fatalf("step %d: cell %d,%d of %v is %+v", step, x, y, places, c)
@@ -1273,6 +1353,9 @@ func TestAFrameOfPanesIsEachOnesOwnInItsPlace(t *testing.T) {
 						joins |= 1 << j
 					}
 				}
+				if v.Lines != (Lines{}) {
+					continue
+				}
 				q := places[f.Focus]
 				near = x >= q.X-1 && x <= q.X+q.W && y >= q.Y-1 && y <= q.Y+q.H
 				runes := map[int]string{0: "│─", 1: "│", 2: "│", 3: "│", 4: "─", 8: "─", 12: "─", 7: "┤", 11: "├", 13: "┴", 14: "┬", 15: "┼"}
@@ -1282,8 +1365,57 @@ func TestAFrameOfPanesIsEachOnesOwnInItsPlace(t *testing.T) {
 			}
 		}
 	}
-	if most < 6 || covered < 20 || cut < 1000 {
-		t.Errorf("frames of %d panes at most, %d with one scrolled back beneath the strip, %d whose screen is wider: too few to tell", most, covered, cut)
+	if most < 6 || covered < 20 || cut < 1000 || labeled < 1000 {
+		t.Errorf("frames of %d panes at most, %d with one scrolled back beneath the strip, %d whose screen is wider, %d cells of a label: too few to tell", most, covered, cut, labeled)
+	}
+}
+
+// What is drawn over a frame, the cursors of panes without the focus and the color of the one of that
+// with it, is of that frame alone: the next is as though none was, of whatever size
+func TestWhatIsDrawnOverAFrameIsOfThatAlone(t *testing.T) {
+	rng := rand.New(rand.NewPCG(42, 43))
+	for range 200 {
+		v, bare := &View{}, &View{}
+		f := &Frame{Bare: true}
+		laid := func(w, h int) {
+			v.Resize(w, h)
+			bare.Resize(w, h)
+			places, borders := carved(rng, Rect{W: w, H: h}, 3)
+			f.Panes, f.Borders, f.Focus = nil, borders, rng.IntN(len(places))
+			for _, place := range places {
+				s := screen(place.W, make([]string, place.H)...)
+				for i := range s.Cells {
+					s.Cells[i] = core.Cell{Rune: rune('a' + rng.IntN(26)), Attrs: terminal.Attr(rng.IntN(1 << 10))}
+				}
+				f.Panes = append(f.Panes, &Pane{Screen: s, Place: place})
+			}
+		}
+		laid(1+rng.IntN(30), 1+rng.IntN(12))
+		for step := range 12 {
+			for _, p := range f.Panes {
+				s := &p.Screen.State
+				s.Modes, s.CursorX, s.CursorY = core.ModeCursorVisible, int32(rng.IntN(int(s.Cols))), int32(rng.IntN(int(s.Rows)))
+			}
+			v.Idle = &Idle{Attr: terminal.AttrReverse, Ink: color.RGB{G: 1}, Colored: rng.IntN(2) == 0}
+			f.Finds = rng.IntN(2) == 0
+			at := v.Draw(f)
+			v.Ink(at, color.RGB{B: 1})
+			if rng.IntN(2) == 0 {
+				v.Ink(at, color.RGB{R: 1})
+			}
+			over := slices.Clone(v.Cells)
+			if v.Idle, f.Finds = nil, false; rng.IntN(4) == 0 {
+				laid(1+rng.IntN(30), 1+rng.IntN(12))
+			}
+			w := *f // whose panes another view draws too
+			w.Panes = nil
+			for _, p := range f.Panes {
+				w.Panes = append(w.Panes, &Pane{Screen: p.Screen, Place: p.Place})
+			}
+			if again := v.Draw(f); again != bare.Draw(&w) || !slices.Equal(v.Cells, bare.Cells) || slices.Equal(over, v.Cells) {
+				t.Fatalf("step %d: of %d panes on %dx%d what was drawn over the last frame is there yet, or none was", step, len(f.Panes), v.W, v.H)
+			}
+		}
 	}
 }
 

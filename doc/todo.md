@@ -58,6 +58,16 @@ A window takes the color of its pixels past the last whole cell as it opens (`Ba
 `background` read again is theirs at alterm's next start alone. Closes with a call of terminal's
 window that sets it, its owner's to add, and the client making that as it takes its settings.
 
+## The cursor's color is that of the text beneath it
+
+- Priority: P2, after terminal's `Cursor` has a color
+- Affected files: `client/cursor.go`, `view/`, `config/`
+
+terminal draws a cursor in its cell's own color, so the letter beside a bar or over an underline takes
+theirs, and nested, where a terminal has a color of its own (OSC 12), `[cursor]`'s is nothing to it. A window
+without the focus has no hollow block, as most terminals have. Closes with a color on terminal's `Cursor`,
+and a shape for that, which `client.draw` hands on in both front ends, and `view.View.Ink` gone.
+
 ## The strip says nothing of what a start brought back
 
 - Priority: P2

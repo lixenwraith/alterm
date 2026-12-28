@@ -145,6 +145,7 @@ const (
 	CommandTextTake     // take the text typed on the strip, over it alone
 	CommandTextLeave    // leave it, over it alone
 	CommandTextErase    // erase its last character, over it alone
+	CommandCursorFind   // mark where the cursor is
 	CommandReload       // read the settings again
 
 	CommandLeft         // the mode's cursor back a cell; from here on, the mode's alone
@@ -271,6 +272,7 @@ var commands = [Commands]struct {
 	CommandTextTake:     {"text_take", OverText},
 	CommandTextLeave:    {"text_leave", OverText},
 	CommandTextErase:    {"text_erase", OverText},
+	CommandCursorFind:   {"cursor_find", pressed},
 	CommandReload:       {"reload", pressed},
 	CommandLeft:         {"left", InMode},
 	CommandRight:        {"right", InMode},
@@ -339,7 +341,8 @@ type Config struct {
 	TextSize        int               // the pixels a line is tall as the window opens, on Windows times its display's scale
 	FallbackFonts   []string          // the window's fonts for what Hack lacks: whole paths, some with a # and a face's number
 	Strip           Strip             // when the strip of tabs has a row of its own, and what stands on it
-	Panes           Panes             // how the lines between a tab's panes are drawn, and how far one moves
+	Panes           Panes             // how a tab's panes are told apart, and how far a line between them moves
+	Cursor          Cursor            // how the cursor is drawn
 	Pointer         Pointer           // who takes the pointer nested
 	PointerModifier terminal.Modifier // held, gives alterm the pointer a program takes
 	ZoomModifier    terminal.Modifier // held, has the wheel zoom the window; 0, it never does
@@ -350,6 +353,7 @@ type Config struct {
 	History         int               // the lines of history a session keeps
 	ProgramCopy     bool              // a program may set the clipboard and the primary selection
 	Prefix          Chord             // the key that leads a command; none, the bindings are pressed alone
+	TapTime         time.Duration     // what a modifier tapped twice may take, from its first press on
 	Bindings        Keys              // each command's keys after the prefix
 	Chords          Keys              // each command's keys pressed alone, in the window, and nested with NestedChords
 	Select          Keys              // each command's keys in the mode that selects, pressed alone
@@ -378,11 +382,106 @@ type Again struct {
 // keepMost bounds the seconds from one save to the next
 const keepMost = 86400
 
-// Panes are the lines between a tab's panes: their style, that over it of those at the pane with
-// the focus, and the cells a border moves by
+// Panes is how a tab's panes are told apart: the lines between them and those at the one with the focus,
+// their kinds and their styles, the second over the first; what points into that one; whether the others are
+// dimmed, the background of that one, and what stands on its line; and the cells a border moves by
 type Panes struct {
-	Line, Focused Style
-	Step          int
+	LineKind, FocusedKind LineKind
+	NestedKind            LineKind // FocusedKind's place, nested
+	Line, Focused         Style
+	Mark                  Mark
+	Arrows                [4]string // an arrow's characters, up, down, left and right; "" for alterm's own
+	DrawnWedge            bool      // a wedge is drawn on its line by a window opened so, and else is a stem
+	Dim                   bool
+	Ground                Ink
+	Label                 []Label
+	Step                  int
+}
+
+// LineKind is how a line between panes is drawn, in view's order
+type LineKind uint8
+
+const (
+	LineLight LineKind = iota
+	LineHeavy
+	LineDouble
+	LineBlock
+	LineHalf // for the pane with the focus alone, at whose side it is
+)
+
+var lineKinds = [...]string{LineLight: "light", LineHeavy: "heavy", LineDouble: "double", LineBlock: "block", LineHalf: "half"}
+
+// Mark is what points into the pane with the focus, in view's order
+type Mark uint8
+
+const (
+	MarkNone Mark = iota
+	MarkTee
+	MarkArrow
+	MarkWedge
+)
+
+var marks = [...]string{MarkNone: "none", MarkTee: "tee", MarkArrow: "arrow", MarkWedge: "wedge"}
+
+// arrowMost bounds the characters of an arrow, along its line
+const arrowMost = 5
+
+// Label is what a pane's line says of it
+type Label uint8
+
+const (
+	LabelProgram Label = iota
+	LabelDir
+)
+
+var paneLabels = [...]string{LabelProgram: "program", LabelDir: "dir"}
+
+// Ink is a color a setting names, or none
+type Ink struct {
+	color.RGB
+	Set bool
+}
+
+// Cursor is how the cursor is drawn, beside what its program asks for
+type Cursor struct {
+	Shape                 terminal.CursorShape // where a program names none, steady; CursorDefault, the terminal's own
+	Block, Underline, Bar Drawn                // each shape there is, its color the setting for all where it has none
+	Blink                 Blink
+	BlinkTime, BlinkRest  time.Duration // in the window: how long it is shown, and hidden; and after what it rests shown, 0 never
+	Pane, Window          Drawn         // in a pane without the focus, and in a window without it
+	Find                  Find
+}
+
+// Drawn is a cursor as it is drawn: in another shape, or CursorDefault in its own, and in a color
+type Drawn struct {
+	As    terminal.CursorShape
+	Color Ink
+}
+
+// NoCursor is the shape of a cursor that is not drawn
+const NoCursor terminal.CursorShape = 0xff
+
+// The shapes a cursor has as the settings file names them, none ahead of the rest
+var (
+	cursorNames  = [...]string{"none", "block", "underline", "bar"}
+	cursorShapes = [...]terminal.CursorShape{NoCursor, terminal.CursorBlock, terminal.CursorUnderline, terminal.CursorBar}
+)
+
+// Blink is whether a cursor blinks: as its program asks, or whatever that does
+type Blink uint8
+
+const (
+	BlinkProgram Blink = iota
+	BlinkAlways
+	BlinkNever
+)
+
+var blinks = [...]string{BlinkProgram: "program", BlinkAlways: "always", BlinkNever: "never"}
+
+// Find is what the command that marks the cursor lights, and for how long
+type Find struct {
+	Pane, Lines color.RGB // the pane, and there the cursor's row and column
+	Time        time.Duration
 }
 
 // stepMost bounds the cells a border moves by
@@ -446,6 +545,7 @@ type document[list, keys, named, lines, pieces any] struct {
 	History         int    `toml:"history"`
 	ProgramCopy     bool   `toml:"program_copy"`
 	Prefix          string `toml:"prefix"`
+	TapTime         int    `toml:"tap_time"`
 	Bindings        keys   `toml:"bindings"`
 	Chords          keys   `toml:"chords"`
 	Select          keys   `toml:"select"`
@@ -460,10 +560,41 @@ type document[list, keys, named, lines, pieces any] struct {
 	Strip stripped[pieces] `toml:"strip"`
 
 	Panes struct {
-		Line    styled `toml:"line"`
-		Focused styled `toml:"focused"`
-		Step    int    `toml:"step"`
+		Line    ruled `toml:"line"`
+		Focused struct {
+			Kind   string `toml:"kind"`
+			Nested string `toml:"nested"`
+			Style  string `toml:"style"`
+		} `toml:"focused"`
+		Mark   string `toml:"mark"`
+		Arrows struct {
+			Up    string `toml:"up"`
+			Down  string `toml:"down"`
+			Left  string `toml:"left"`
+			Right string `toml:"right"`
+		} `toml:"arrows"`
+		Dim    bool   `toml:"dim"`
+		Ground string `toml:"ground"`
+		Label  list   `toml:"label"`
+		Step   int    `toml:"step"`
 	} `toml:"panes"`
+	Cursor struct {
+		Color           string `toml:"color"`
+		Block           drawn  `toml:"block"`
+		Underline       drawn  `toml:"underline"`
+		Bar             drawn  `toml:"bar"`
+		Shape           string `toml:"shape"`
+		Blink           string `toml:"blink"`
+		BlinkTime       int    `toml:"blink_time"`
+		BlinkRest       int    `toml:"blink_rest"`
+		PaneUnfocused   shaped `toml:"pane_unfocused"`
+		WindowUnfocused shaped `toml:"window_unfocused"`
+		Find            struct {
+			Pane  string `toml:"pane"`
+			Lines string `toml:"lines"`
+			Time  int    `toml:"time"`
+		} `toml:"find"`
+	} `toml:"cursor"`
 	Links struct {
 		Modifier string `toml:"modifier"`
 		Schemes  list   `toml:"schemes"`
@@ -481,6 +612,23 @@ type (
 	// loose is what config takes a path for each key from, a list's and a table of names' of any
 	// value, which costs a start half of what their types do
 	loose document[any, any, any, any, any]
+)
+
+// ruled is a line between panes as the settings file spells it, drawn a cursor's shape, how that is
+// drawn, and shaped a cursor without the focus
+type (
+	ruled struct {
+		Kind  string `toml:"kind"`
+		Style string `toml:"style"`
+	}
+	drawn struct {
+		Color string `toml:"color"`
+		As    string `toml:"as"`
+	}
+	shaped struct {
+		Shape string `toml:"shape"`
+		Color string `toml:"color"`
+	}
 )
 
 // program is one of [programs] as the settings file spells it
@@ -617,7 +765,8 @@ func (cfg *Config) Again() (Config, error) {
 }
 
 // Keep has cfg, read as a client runs, hold what waits for a start as was, which that runs with,
-// has it, and names what of it is another now: alterm's own settings, and the server's
+// has it, and names what of it is another now: alterm's own settings, and the server's. Whether a window
+// draws a mark it does not name, which is one either way.
 func (cfg *Config) Keep(was *Config) (own, servers []string) {
 	for _, s := range [...]struct {
 		name string
@@ -636,6 +785,7 @@ func (cfg *Config) Keep(was *Config) (own, servers []string) {
 	}
 	cfg.Frontend, cfg.Maximized, cfg.VSync, cfg.FallbackFonts = was.Frontend, was.Maximized, was.VSync, was.FallbackFonts
 	cfg.Shell, cfg.History, cfg.Restore = was.Shell, was.History, was.Restore
+	cfg.Panes.DrawnWedge = was.Panes.DrawnWedge // by the face its window opened with
 	return own, servers
 }
 
@@ -921,8 +1071,40 @@ func (f file) config(given [len(tables)]spelled) (Config, []fault) {
 	for i, spelled := range f.Colors.Palette[:min(len(f.Colors.Palette), len(cfg.Colors.Palette))] {
 		cfg.Colors.Palette[i] = colored("colors.palette", spelled)
 	}
+	inked := func(key, spelled string) Ink {
+		if spelled == "" {
+			return Ink{}
+		}
+		return Ink{colored(key, spelled), true}
+	}
 	within("panes.step", f.Panes.Step, 1, stepMost)
-	cfg.Panes = Panes{styleOf(refuse, "panes.line", f.Panes.Line), styleOf(refuse, "panes.focused", f.Panes.Focused), f.Panes.Step}
+	cfg.Panes = Panes{LineKind: LineKind(pick("panes.line.kind", f.Panes.Line.Kind, lineKinds[:LineHalf])),
+		Line: styleOf(refuse, "panes.line", styled{f.Panes.Line.Style}), Focused: styleOf(refuse, "panes.focused", styled{f.Panes.Focused.Style}),
+		Mark: Mark(pick("panes.mark", f.Panes.Mark, marks[:])), Dim: f.Panes.Dim, Ground: inked("panes.ground", f.Panes.Ground), Step: f.Panes.Step}
+	cfg.Panes.DrawnWedge = cfg.Panes.Mark == MarkWedge
+	if cfg.Panes.FocusedKind = cfg.Panes.LineKind; f.Panes.Focused.Kind != "" {
+		cfg.Panes.FocusedKind = LineKind(pick("panes.focused.kind", f.Panes.Focused.Kind, lineKinds[:]))
+	}
+	if cfg.Panes.NestedKind = cfg.Panes.FocusedKind; f.Panes.Focused.Nested != "" {
+		cfg.Panes.NestedKind = LineKind(pick("panes.focused.nested", f.Panes.Focused.Nested, lineKinds[:]))
+	}
+	for i, text := range [...]string{f.Panes.Arrows.Up, f.Panes.Arrows.Down, f.Panes.Arrows.Left, f.Panes.Arrows.Right} {
+		key := "panes.arrows." + [...]string{"up", "down", "left", "right"}[i]
+		if n := utf8.RuneCountInString(text); n > arrowMost {
+			refuse(key, "it has %d characters, and an arrow %d at most", n, arrowMost)
+		} else if strings.ContainsFunc(text, func(r rune) bool {
+			return r == utf8.RuneError || !unicode.IsPrint(r) && !unicode.Is(unicode.Co, r) || terminal.RuneWidth(r) != 1
+		}) {
+			refuse(key, "%q holds what takes no column, or two", text)
+		}
+		cfg.Panes.Arrows[i] = text
+	}
+	for _, name := range f.Panes.Label {
+		cfg.Panes.Label = append(cfg.Panes.Label, Label(pick("panes.label", name, paneLabels[:])))
+	}
+	cfg.Cursor = f.cursor(pick, within, colored, inked)
+	within("tap_time", f.TapTime, 100, 2000)
+	cfg.TapTime = time.Duration(f.TapTime) * time.Millisecond
 programs:
 	for _, name := range slices.Sorted(maps.Keys(f.Programs)) {
 		p, key, place := f.Programs[name], toml.Key{"programs", name}.String(), 0
@@ -1020,6 +1202,38 @@ programs:
 	return cfg, faults
 }
 
+// cursor is the Cursor f spells, each value it cannot be refused by its key
+func (f *file) cursor(pick func(key, value string, names []string) int, within func(key string, v, least, most int),
+	colored func(key, spelled string) color.RGB, inked func(key, spelled string) Ink) (c Cursor) {
+	set := &f.Cursor
+	shape := func(key, name string, from, to int) terminal.CursorShape { // of cursorNames' from one up to another
+		return cursorShapes[from+pick(key, name, cursorNames[from:to])]
+	}
+	orOwn := func(key, name string, from int) terminal.CursorShape {
+		if name == "" {
+			return terminal.CursorDefault
+		}
+		return shape(key, name, from, len(cursorNames))
+	}
+	every := inked("cursor.color", set.Color)
+	draws := func(key string, d drawn) Drawn {
+		c := Drawn{orOwn(key+".as", d.As, 1), inked(key+".color", d.Color)}
+		if !c.Color.Set {
+			c.Color = every
+		}
+		return c
+	}
+	c = Cursor{Shape: orOwn("cursor.shape", set.Shape, 1), Block: draws("cursor.block", set.Block), Underline: draws("cursor.underline", set.Underline), Bar: draws("cursor.bar", set.Bar),
+		Blink: Blink(pick("cursor.blink", set.Blink, blinks[:])), BlinkTime: time.Duration(set.BlinkTime) * time.Millisecond, BlinkRest: time.Duration(set.BlinkRest) * time.Second,
+		Pane:   Drawn{shape("cursor.pane_unfocused.shape", set.PaneUnfocused.Shape, 0, 3), inked("cursor.pane_unfocused.color", set.PaneUnfocused.Color)},
+		Window: Drawn{orOwn("cursor.window_unfocused.shape", set.WindowUnfocused.Shape, 0), inked("cursor.window_unfocused.color", set.WindowUnfocused.Color)},
+		Find:   Find{colored("cursor.find.pane", set.Find.Pane), colored("cursor.find.lines", set.Find.Lines), time.Duration(set.Find.Time) * time.Millisecond}}
+	within("cursor.blink_time", set.BlinkTime, 100, 5000)
+	within("cursor.blink_rest", set.BlinkRest, 0, 3600)
+	within("cursor.find.time", set.Find.Time, 100, 10000)
+	return c
+}
+
 // keys are cfg's keys, as tables names those the settings file has
 func (cfg *Config) keys() [len(tables)]*Keys {
 	return [...]*Keys{&cfg.Bindings, &cfg.Chords, &cfg.Select}
@@ -1049,16 +1263,68 @@ type Chord struct {
 	Mods terminal.Modifier
 }
 
-// mods are the modifiers a chord's spelling leads with, in the order it is spelled
+// mods are the modifiers a chord's spelling leads with, in the order it is spelled, and the key each
+// is as it is tapped twice, whichever of its two that was
 var mods = [...]struct {
 	name string
 	mod  terminal.Modifier
-}{{"ctrl_", terminal.ModCtrl}, {"alt_", terminal.ModAlt}, {"shift_", terminal.ModShift},
-	{"super_", terminal.ModSuper}, {"hyper_", terminal.ModHyper}, {"meta_", terminal.ModMeta}}
+	key  terminal.Key
+}{{"ctrl_", terminal.ModCtrl, terminal.KeyLeftCtrl}, {"alt_", terminal.ModAlt, terminal.KeyLeftAlt}, {"shift_", terminal.ModShift, terminal.KeyLeftShift},
+	{"super_", terminal.ModSuper, terminal.KeyLeftSuper}, {"hyper_", terminal.ModHyper, terminal.KeyLeftHyper}, {"meta_", terminal.ModMeta, terminal.KeyLeftMeta}}
+
+// ModifierOf is the modifier that key k is, the left or the right one, 0 for any other key
+func ModifierOf(k terminal.Key) terminal.Modifier {
+	if k >= terminal.KeyRightShift && k <= terminal.KeyRightMeta {
+		k -= terminal.KeyRightShift - terminal.KeyLeftShift
+	}
+	for _, m := range mods {
+		if m.key == k {
+			return m.mod
+		}
+	}
+	return 0
+}
+
+// Twice is the event of a modifier tapped twice, which no terminal sends: a modifier alone comes in
+// full, and this is not
+func Twice(mod terminal.Modifier) terminal.Event {
+	i := 0
+	for mods[i].mod != mod {
+		i++
+	}
+	return terminal.Event{Type: terminal.EventKey, Key: mods[i].key, Modifiers: mod}
+}
+
+// IsTwice reports whether ev is one
+func IsTwice(ev terminal.Event) bool {
+	return ev.Type == terminal.EventKey && terminal.LoneKey(ev.Key) && ev.Report&terminal.KeyReportFull == 0
+}
+
+// Taps are the modifiers that cfg has a key of tapped twice, [chords] among them where they count
+func (cfg *Config) Taps(chorded bool) (taps terminal.Modifier) {
+	of := func(k Chord) {
+		if terminal.LoneKey(k.Key) {
+			taps |= k.Mods
+		}
+	}
+	of(cfg.Prefix)
+	for _, keys := range cfg.keys() {
+		if keys == &cfg.Chords && !chorded {
+			continue
+		}
+		for _, bound := range *keys {
+			for _, k := range bound {
+				of(k)
+			}
+		}
+	}
+	return taps
+}
 
 // ParseChord reads a chord as the settings spell it: terminal's name of a key
 // (ctrl_b, f1, page_up), space or one character, after ctrl_, alt_, shift_,
-// super_, hyper_ or meta_ for each modifier held. "" is none.
+// super_, hyper_ or meta_ for each modifier held; or a modifier tapped twice,
+// ctrl_ctrl. "" is none.
 func ParseChord(s string) (Chord, error) {
 	var c Chord
 	for spelled := s; spelled != ""; {
@@ -1073,6 +1339,11 @@ func ParseChord(s string) (Chord, error) {
 			return Chord{terminal.KeyRune, ' ', c.Mods}, nil
 		case n == len(spelled) && r != utf8.RuneError:
 			return unfolded(terminal.KeyRune, r, c.Mods), nil
+		}
+		for _, m := range mods {
+			if spelled+"_" == m.name && c.Mods == m.mod {
+				return Chord{Key: m.key, Mods: m.mod}, nil
+			}
 		}
 		i := len(mods) - 1
 		for i >= 0 && !strings.HasPrefix(spelled, mods[i].name) {
@@ -1104,7 +1375,7 @@ func unfolded(k terminal.Key, r rune, held terminal.Modifier) Chord {
 // twin of a keypad key that types nothing. A Latin layout's own keys stay where
 // they are: Ctrl+X on Dvorak is no ctrl_b.
 func presses(ev terminal.Event) (p [4]Chord) {
-	if ev.Type != terminal.EventKey || ev.Action == terminal.KeyRelease {
+	if ev.Type != terminal.EventKey || ev.Action == terminal.KeyRelease || terminal.LoneKey(ev.Key) && !IsTwice(ev) {
 		return p
 	}
 	held := ev.Modifiers &^ (terminal.ModCapsLock | terminal.ModNumLock)
@@ -1213,12 +1484,16 @@ func (c Chord) Types() bool { return c.Key == terminal.KeyRune && c.Mods&^termin
 // String is c as the settings spell it, which ParseChord reads back as c
 func (c Chord) String() string {
 	var b strings.Builder
+	twice := ""
 	for _, m := range mods {
 		if c.Mods&m.mod != 0 {
 			b.WriteString(m.name)
+			twice = strings.TrimSuffix(m.name, "_")
 		}
 	}
 	switch {
+	case terminal.LoneKey(c.Key):
+		b.WriteString(twice)
 	case c.Key != terminal.KeyRune:
 		b.WriteString(terminal.KeyName(c.Key))
 	case c.Rune == ' ':

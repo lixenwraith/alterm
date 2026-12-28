@@ -62,6 +62,16 @@ func Own(foreground, background color.RGB, first []color.RGB) *Palette {
 	return p
 }
 
+// On is p with a background, for the pane that has the focus
+func (p *Palette) On(background color.RGB) *Palette {
+	on := new(Palette)
+	if p != nil {
+		*on = *p
+	}
+	on[257] = 1<<24 | uint32(background.R)<<16 | uint32(background.G)<<8 | uint32(background.B)
+	return on
+}
+
 // over is the colors p sets over those of under, either nil for none; both lie in dst
 func (p *Palette) over(under, dst *Palette) *Palette {
 	switch {
@@ -261,6 +271,8 @@ type Frame struct {
 	Fits        string // what that finds, beside it
 	List        *List
 	Bare        bool
+	Finds       bool   // the pane with the focus is lit, and in it its cursor's row and column
+	Label       string // what stands on that one's line, "" for nothing
 }
 
 // focused is the pane with the focus, nil where there is none
@@ -299,6 +311,7 @@ type Pane struct {
 	whole      bool            // every cell is drawn at the next Draw
 	over       bool            // the strip is over a row of its
 	selected   bool            // cells were, sel
+	dim        bool            // it is without the focus, and dimmed for that
 	body       []terminal.Cell // the frame's cells from the pane's first on,
 	stride     int             // as many to a row,
 	w, h       int             // the pane's, but for a row that the strip is over
@@ -343,6 +356,17 @@ type View struct {
 	// Line is the style of the lines between panes, and Focused that of those at the one with the
 	// focus, nil for the terminal's own colors
 	Line, Focused *terminal.Cell
+	// Lines is how those are drawn beside their styles
+	Lines Lines
+	// Dim has the panes without the focus dimmed, and Ground is the colors the one with it has in
+	// Own's place beside others, nil for those
+	Dim    bool
+	Ground *Palette
+	// Idle is the cursor of a pane without the focus, drawn in its cells: a block, or else a line
+	// under them; nil for none
+	Idle *Idle
+	// Found is the ground of a pane lit as its cursor is found, and that of the cursor's row and column
+	Found [2]color.RGB
 
 	whole    bool    // every cell is drawn at the next Draw
 	listed   bool    // the last Draw had a list,
@@ -350,6 +374,7 @@ type View struct {
 	above    int     // as many of the strip's above them,
 	focus    int     // the focus here,
 	panes    []*Pane // and these
+	label    string  // and this on the line
 	planes   [][]core.Extra
 	stripped stripped // what the strip shows, drawn at the next Draw where restrip is set
 	restrip  bool
@@ -357,8 +382,23 @@ type View struct {
 	typed    int                  // the strip's cell a text typed on it goes on at
 	tabbed   []int                // the strip's cells its tabs begin at, from the first drawn on, and the last ends at
 	first    int                  // which that is
+	covered  []covered            // cells drawn over since the panes were, as they were
 	own      map[string]*owned    // the clusters in the strip and a list, by their runes
 	taken    [ownMost / 64]uint64 // a bit for each number they have
+}
+
+// Idle is how a cursor is drawn in cells alone: Reverse for a block, or Underline for a line under
+// them, and with Colored in the color Ink, else in the text's
+type Idle struct {
+	Attr    terminal.Attr
+	Ink     color.RGB
+	Colored bool
+}
+
+// covered is a cell of a frame as it was before it was drawn over
+type covered struct {
+	at   int
+	cell terminal.Cell
 }
 
 // owned is a cluster in a text the view writes itself: its number, and whether what was
@@ -387,7 +427,7 @@ func (v *View) Resize(w, h int) {
 	} else {
 		v.Cells = make([]terminal.Cell, n)
 	}
-	v.whole, v.restrip = true, true
+	v.whole, v.restrip, v.covered = true, true, v.covered[:0]
 }
 
 // Damage marks the rows of the screen that changed, as an update marks them: after a scroll
@@ -405,12 +445,18 @@ func (p *Pane) Damage(rows []uint64, scrolled int) {
 
 // Draw makes Cells the frame f shows and returns its cursor. The panes are drawn whole where
 // they, their places, the focus or the rows they have are others than at the last, and else each
-// as it changed.
+// as it changed. What Ink and the cursors of other panes are laid over is put back first.
 func (v *View) Draw(f *Frame) terminal.Cursor {
+	if len(v.covered) > 0 {
+		v.uncover()
+	}
 	p, listed := f.focused(), f.List != nil
 	rows := f.room(v.H, p)
 	if v.whole || listed || v.listed || rows != v.room || f.Focus != v.focus || !same(f.Panes, v.panes) {
 		v.arrange(f, rows)
+	}
+	if len(f.Label)+len(v.label) > 0 && f.Label != v.label {
+		v.restrip = true
 	}
 	if listed {
 		v.list(f.List, rows)
@@ -420,32 +466,146 @@ func (v *View) Draw(f *Frame) terminal.Cursor {
 			of.draw(v, of == p)
 		}
 	}
-	return v.finish(f, p)
+	if v.Idle == nil && !f.Finds || listed {
+		return v.finish(f, p)
+	}
+	cursor := v.finish(f, p)
+	if v.Idle != nil {
+		v.idle(f, p)
+	}
+	if f.Finds && p != nil {
+		v.find(p)
+	}
+	return cursor
+}
+
+// uncover puts back the cells drawn over, the last first, as one may be there twice
+func (v *View) uncover() {
+	for i := len(v.covered) - 1; i >= 0; i-- {
+		v.Cells[v.covered[i].at] = v.covered[i].cell
+	}
+	v.covered = v.covered[:0]
+}
+
+// over is the frame's cell i, to be drawn over until the next Draw
+func (v *View) over(i int) *terminal.Cell {
+	v.covered = append(v.covered, covered{i, v.Cells[i]})
+	return &v.Cells[i]
+}
+
+// idle draws the cursor of each pane but p, the one with the focus
+func (v *View) idle(f *Frame, p *Pane) {
+	for _, of := range f.Panes {
+		if of == p {
+			continue
+		}
+		at := of.cursor()
+		at.Shape = terminal.CursorBlock // as wide as a block is
+		if v.Idle.Colored {
+			v.Ink(at, v.Idle.Ink)
+		}
+		for i, to := at.Over(v.Cells, v.W, v.H); i < to; i++ {
+			v.over(i).Attrs ^= v.Idle.Attr
+		}
+	}
+}
+
+// find lights p: the row and the column of its cursor, where the pane shows that, and beside them the
+// cells on a ground no program gave them
+func (v *View) find(p *Pane) {
+	at, own := p.cursor(), []terminal.Cell{{Attrs: plain}}
+	if p.turned {
+		turn(own)
+	}
+	if p.palette != nil {
+		p.palette.paint(own)
+	}
+	at.Shape = terminal.CursorBlock // as wide as a block is
+	from, to := at.Over(v.Cells, v.W, v.H)
+	x0, x1 := from%max(v.W, 1), from%max(v.W, 1)+to-from
+	for y := p.y; y < p.y+p.h; y++ {
+		row := v.Cells[y*v.W:][:v.W]
+		lo, hi := x0, x1
+		if lo < hi && lo > p.x && row[lo].Attrs&terminal.AttrSpacer != 0 { // a wide rune is lit whole
+			lo--
+		}
+		if lo < hi && hi < p.x+p.w && row[hi].Attrs&terminal.AttrSpacer != 0 {
+			hi++
+		}
+		for x := p.x; x < p.x+p.w; x++ {
+			switch crosses := from < to && y == at.Y || x >= lo && x < hi; {
+			case crosses:
+				light(v.over(y*v.W+x), v.Found[1])
+			case groundOf(row[x]) == groundOf(own[0]):
+				light(v.over(y*v.W+x), v.Found[0])
+			}
+		}
+	}
+}
+
+// Ink has the text of the cells that c is over be of a color, until the next Draw: a terminal draws
+// each shape of its cursor in that of the text there
+func (v *View) Ink(c terminal.Cursor, of color.RGB) {
+	for i, to := c.Over(v.Cells, v.W, v.H); i < to; i++ {
+		cell := v.over(i)
+		cell.Attrs ^= terminal.AttrReverse // whose ground is its text's color
+		light(cell, of)
+		cell.Attrs = (cell.Attrs ^ terminal.AttrReverse) &^ terminal.AttrDim // which has it at half
+	}
+}
+
+// light has a cell's ground be of a color
+func light(c *terminal.Cell, of color.RGB) {
+	if c.Attrs&terminal.AttrReverse != 0 {
+		c.Fg, c.Attrs = of, c.Attrs&^terminal.AttrFgColor
+	} else {
+		c.Bg, c.Attrs = of, c.Attrs&^terminal.AttrBgColor
+	}
+}
+
+// ground is a cell's as it is read: a color, an index or one of the terminal's own two
+type ground struct {
+	color.RGB
+	read terminal.Attr
+}
+
+func groundOf(c terminal.Cell) ground {
+	g := ground{c.Bg, c.Attrs & terminal.AttrBgColor}
+	if c.Attrs&terminal.AttrReverse != 0 {
+		g = ground{c.Fg, c.Attrs & terminal.AttrFgColor}
+	}
+	if g.read&plain != 0 { // whatever color lies there
+		g.RGB = color.RGB{}
+	}
+	return g
 }
 
 // arrange blanks the frame's rows but the strip's, draws the lines there and has each pane be
 // drawn whole at its place
 func (v *View) arrange(f *Frame, rows int) {
-	v.restrip = v.restrip || f.List != nil || v.listed || rows != v.room // with a list, which holds numbers too
+	v.restrip = v.restrip || f.List != nil || v.listed || rows != v.room || f.Label != "" // with a list or a label, which hold numbers too
 	v.whole, v.listed, v.room, v.focus, v.panes = false, f.List != nil, rows, f.Focus, f.Panes
 	if v.above = 0; v.Top && rows < v.H {
 		v.above = 1
 	}
 	v.body = v.Cells[v.above*v.W:][:rows*v.W]
-	fill(v.body, v.blank())
+	fill(v.body, v.Own.blank())
 	if v.listed {
 		return
 	}
 	for _, p := range f.Panes {
+		p.dim = v.Dim && p != f.focused()
 		p.put(v)
 	}
 	v.rule(f)
 }
 
-// blank is a cell past a screen
-func (v *View) blank() terminal.Cell {
+// blank is a cell past a screen, in the colors p
+func (p *Palette) blank() terminal.Cell {
 	c := [1]terminal.Cell{{Attrs: plain}}
-	v.inOwn(c[:])
+	if p != nil {
+		p.paint(c[:])
+	}
 	return c[0]
 }
 
@@ -470,76 +630,6 @@ func (p *Pane) put(v *View) {
 	p.damaged = slices.Grow(p.damaged[:0], (h+64)>>6)[:(h+64)>>6]
 }
 
-// The runes of a line between panes, by where it goes on from the cell
-const (
-	joinsUp = 1 << iota
-	joinsDown
-	joinsLeft
-	joinsRight
-)
-
-var joints = [...]rune{joinsUp | joinsDown: '│', joinsLeft | joinsRight: '─', joinsUp | joinsDown | joinsLeft: '┤', joinsUp | joinsDown | joinsRight: '├',
-	joinsLeft | joinsRight | joinsUp: '┴', joinsLeft | joinsRight | joinsDown: '┬', joinsUp | joinsDown | joinsLeft | joinsRight: '┼'}
-
-// rule draws the lines between f's panes, joined where they meet, those at the pane with the
-// focus in their own style. The one line between two is at both: its first half is the first's.
-func (v *View) rule(f *Frame) {
-	if len(f.Borders) == 0 {
-		return
-	}
-	at, on := v.Cells, make([]bool, len(v.Cells))
-	each := func(l Border, do func(x, y, i int)) {
-		for y := max(l.Y, 0); y < min(l.Y+l.H, v.H); y++ {
-			for x := max(l.X, 0); x < min(l.X+l.W, v.W); x++ {
-				do(x, y, y*v.W+x)
-			}
-		}
-	}
-	for _, l := range f.Borders {
-		each(l, func(_, _, i int) { on[i] = true })
-	}
-	styles := [2]terminal.Cell{{Attrs: plain}, {Attrs: plain}}
-	for i, style := range [...]*terminal.Cell{v.Line, v.Focused} {
-		if style != nil {
-			styles[i] = *style
-		}
-	}
-	v.inOwn(styles[:])
-	of, bar := f.focused(), -1
-	if v.room < v.H {
-		bar = v.barred()
-	}
-	for _, l := range f.Borders {
-		lit := func(x, y int) bool {
-			q := of.Place
-			return x >= q.X-1 && x <= q.X+q.W && y >= q.Y-1 && y <= q.Y+q.H
-		}
-		if len(f.Panes) == 2 {
-			lit = func(x, y int) bool { return (2*(x-l.X+y-l.Y) < l.W*l.H) == (f.Focus == 0) }
-		}
-		each(l, func(x, y, i int) {
-			if y == bar {
-				return
-			}
-			joins := joinsLeft | joinsRight
-			if l.Upright {
-				joins = joinsUp | joinsDown
-			}
-			for j, beside := range [...]struct{ x, y int }{{x, y - 1}, {x, y + 1}, {x - 1, y}, {x + 1, y}} {
-				if (j < 2) != l.Upright && beside.x >= 0 && beside.x < v.W && beside.y >= 0 && beside.y < v.H && on[beside.y*v.W+beside.x] {
-					joins |= 1 << j
-				}
-			}
-			style := 0
-			if of != nil && lit(x, y) {
-				style = 1
-			}
-			at[i] = styles[style]
-			at[i].Rune = joints[joins]
-		})
-	}
-}
-
 // draw draws the pane as its screen changed: whole where that is not the one drawn last, or its
 // size, its palette, its clusters' numbers or what is marked changed, a selection or a link, or its
 // program reversed it or put it back, and else only its rows damaged since; scrolled back, every
@@ -558,7 +648,7 @@ func (p *Pane) draw(v *View, focused bool) {
 	}
 	remarked := (p.Selected != nil || p.selected) && p.reselect() || p.Link != p.link || s.Palette != p.set || turned != p.turned || (s.Numbers != nil) != p.numbered
 	if p.whole || s != p.shown || cols != p.cols || rows != p.rows || lead != p.lead || moved || remarked {
-		p.anew(v, lead)
+		p.anew(v, lead, focused)
 	}
 	w, h := min(cols, p.w), min(rows-lead, p.h)
 	switch {
@@ -672,8 +762,12 @@ func (v *View) beside(dst [][]core.Extra, x, y int, extras []core.Extra, links m
 
 // anew blanks the pane, has every row drawn and takes how it shows its screen, which a later
 // frame is drawn whole for a change of
-func (p *Pane) anew(v *View, lead int) {
-	s, blank := p.Screen, v.blank()
+func (p *Pane) anew(v *View, lead int, focused bool) {
+	s, own := p.Screen, v.Own
+	if focused && v.Ground != nil && len(v.panes) > 1 {
+		own = v.Ground
+	}
+	blank := own.blank()
 	if p.w == p.stride {
 		fill(p.body[:p.h*p.stride], blank)
 	} else {
@@ -686,7 +780,7 @@ func (p *Pane) anew(v *View, lead int) {
 	}
 	p.whole, p.lead, p.shown, p.link, p.numbered = false, lead, s, p.Link, s.Numbers != nil
 	p.cols, p.rows, p.back, p.set, p.first = int(s.State.Cols), int(s.State.Rows), max(s.Back, 0), s.Palette, 0
-	p.palette = p.set.over(v.Own, &p.mixed)
+	p.palette = p.set.over(own, &p.mixed)
 	p.turned = s.State.Modes&core.ModeReverseScreen != 0
 	if p.held = s.Held; p.held {
 		p.first = s.first()
@@ -717,6 +811,9 @@ func (v *View) finish(f *Frame, p *Pane) terminal.Cursor {
 			v.strip(row)
 			v.inOwn(row)
 		}
+		if f.Label+v.label != "" && !v.listed {
+			v.rule(f)
+		}
 		v.takeBack()
 	}
 	switch {
@@ -724,10 +821,18 @@ func (v *View) finish(f *Frame, p *Pane) terminal.Cursor {
 		return terminal.Cursor{}
 	case f.Asks != "":
 		return terminal.Cursor{X: v.typed, Y: v.barred(), Shape: terminal.CursorBlock, Visible: v.typed < v.W}
-	case p == nil || p.Mode == nil && p.Screen.State.Modes&core.ModeCursorVisible == 0:
+	case p == nil:
 		return terminal.Cursor{}
 	}
+	return p.cursor()
+}
+
+// cursor is the pane's, as it was drawn: its program's, or the mode's
+func (p *Pane) cursor() terminal.Cursor {
 	st, m := &p.Screen.State, p.Mode
+	if m == nil && st.Modes&core.ModeCursorVisible == 0 {
+		return terminal.Cursor{}
+	}
 	x, y, shape := int(st.CursorX), int(st.CursorY)+p.back-p.lead, terminal.CursorShape(st.Cursor)
 	if m != nil {
 		x, y, shape = m.X, m.Row, terminal.CursorBlock
@@ -770,7 +875,7 @@ func (p *Pane) scrolled(top int64, w, h int) {
 
 // dressed reports whether a row is drawn otherwise than as its cells lie
 func (p *Pane) dressed() bool {
-	return p.selected || p.link != 0 || p.palette != nil || p.turned || p.numbered || p.cols > p.w
+	return p.selected || p.link != 0 || p.palette != nil || p.turned || p.numbered || p.dim || p.cols > p.w
 }
 
 // dress turns the rows damaged, w by h from line top on, where the screen's program reversed it,
@@ -917,6 +1022,11 @@ func (p *Pane) mark(row []terminal.Cell, line int64) {
 	}
 	if p.selected {
 		p.reverse(row, line)
+	}
+	if p.dim {
+		for i := range row {
+			row[i].Attrs |= terminal.AttrDim
+		}
 	}
 }
 

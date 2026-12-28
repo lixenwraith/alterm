@@ -979,13 +979,17 @@ func FuzzAnyBytesFromAServer(f *testing.F) {
 		f.Add(stream, uint8(from*32))
 		f.Add(stream, uint8(from*32+1))
 	}
-	cfg := set(f, paneKeys)
-	cfg.Links.Schemes = nil // no opener runs
+	cfg, drawn := set(f, paneKeys), set(f, paneKeys+"[panes]\ndim = true\nground = \"#14202c\"\nlabel = [\"program\", \"dir\"]\n"+
+		"[cursor]\ncolor = \"#ffb000\"\nblink = \"always\"\npane_unfocused = { shape = \"block\", color = \"#555555\" }\nwindow_unfocused = { shape = \"bar\" }\n")
+	cfg.Links.Schemes, drawn.Links.Schemes = nil, nil // no opener runs
 	f.Fuzz(func(t *testing.T, data []byte, at uint8) {
 		from := int(at) * len(acts) / 256
 		term := newDesk(12, 5)
 		term.keep, term.refuses[terminal.SelectionPrimary] = false, true
 		cfg := cfg
+		if from/4%2 == 1 {
+			cfg = drawn
+		}
 		cfg.Strip.Row, cfg.Strip.Top = config.Row(from%2), from/2%2 == 1
 		c := newClient(term, io.Discard, cfg)
 		r := &reader{src: bytes.NewReader(data), buf: make([]byte, 0, 1<<16)}
@@ -1001,6 +1005,9 @@ func FuzzAnyBytesFromAServer(f *testing.F) {
 			}
 			for len(term.events) > 0 { // the grid a zoom left
 				c.event(<-term.events)
+			}
+			if i%5 == 4 {
+				c.command(c.focus, config.CommandCursorFind)
 			}
 			c.draw()
 			for _, s := range c.sessions { // the frame waits for no rows and no colors, nor a motion
@@ -1040,7 +1047,7 @@ func FuzzAnyBytesFromAServer(f *testing.F) {
 // every row composed, with a selection over it being made or the view scrolled back half a
 // page, half of what it shows history kept; and either with a link marked, with colors set, by
 // the program or in the settings, underlines colored by index, and the screen reversed; and of a pane
-// beside three others
+// beside three others, the one with the focus or another, dimmed or not
 func BenchmarkFrame(b *testing.B) {
 	const w, h, lines = 240, 66, 1000
 	linked := func(cl *client, s *session) { // the pointer over a link on the first row
@@ -1079,6 +1086,10 @@ func BenchmarkFrame(b *testing.B) {
 		{"every row, in the mode", h - 1, false, (*client).enter},
 		{"one row, of one of four panes", 1, false, nil},
 		{"every row, of one of four panes", h / 2, false, nil},
+		{"one row, of another of four panes", 1, false, nil},
+		{"every row, of another of four panes", h / 2, false, nil},
+		{"one row, dimmed, of another of four panes", 1, false, nil},
+		{"every row, dimmed, of another of four panes", h / 2, false, nil},
 	} {
 		b.Run(c.name, func(b *testing.B) {
 			term, cfg := newDesk(w, h), config.Default()
@@ -1087,16 +1098,20 @@ func BenchmarkFrame(b *testing.B) {
 			if strings.Contains(c.name, "the settings'") { // in the window, a theme's
 				on, cfg.Colors = term, config.Colors{Foreground: color.RGB{R: 1}, Background: color.RGB{G: 1}, Palette: [16]color.RGB{1: {B: 1}}}
 			}
+			cfg.Panes.Dim = strings.Contains(c.name, "dimmed")
 			cl := newClient(on, io.Discard, cfg)
 			joins(cl, 1)
-			w, high := w, h-1
+			w, high, of := w, h-1, uint32(1)
 			if strings.HasSuffix(c.name, "four panes") {
 				shows(cl, ofFour(0, 1, false))
-				for _, s := range cl.panes[1:] {
+				for _, s := range cl.panes {
 					at := s.pane.Place
 					cl.handle(arrives(update(s.id, 0, at.W, at.H, slices.Repeat([]core.Cell{{Rune: 'x'}}, at.W*at.H), 0)))
 				}
-				w, high = cl.focus.pane.Place.W, cl.focus.pane.Place.H
+				if strings.Contains(c.name, "another") {
+					of = 2
+				}
+				w, high = cl.find(of).pane.Place.W, cl.find(of).pane.Place.H
 			}
 			cells := make([]core.Cell, w*high)
 			for i := range cells {
@@ -1105,7 +1120,7 @@ func BenchmarkFrame(b *testing.B) {
 					cells[i] = core.Cell{Rune: rune('a' + i%26), Attrs: terminal.AttrFgDefault | terminal.AttrBgDefault}
 				}
 			}
-			u := update(1, 0, w, high, cells, core.ModeCursorVisible)
+			u := update(of, 0, w, high, cells, core.ModeCursorVisible)
 			if strings.HasSuffix(c.name, "reversed") {
 				u.State.Modes |= core.ModeReverseScreen
 			}
@@ -1115,8 +1130,8 @@ func BenchmarkFrame(b *testing.B) {
 				}
 			}
 			u.State.Lines, u.State.History = lines, lines
-			u.Dirty = make([]uint64, 2)
-			for y := range c.changed {
+			u.Dirty = make([]uint64, (high+63)>>6)
+			for y := range min(c.changed, high) {
 				u.Dirty[y>>6] |= 1 << (y & 63)
 			}
 			if strings.HasSuffix(c.name, "by index") {
@@ -1141,6 +1156,9 @@ func BenchmarkFrame(b *testing.B) {
 				}
 				cl.draw()
 				cl.out = cl.out[:0]
+			}
+			if cl.owed {
+				b.Fatal("no frame was drawn")
 			}
 		})
 	}

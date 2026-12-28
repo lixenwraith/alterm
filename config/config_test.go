@@ -44,6 +44,7 @@ func TestAKeyNotSetKeepsItsDefault(t *testing.T) {
 		"fallback_fonts = [\""+root+"a.otf\", \""+root+"b.ttc#2\"]\n\n"+
 		"[bindings]\nnext = \"alt_n\"\nprev = [\"alt_p\", \"b\"]\n\n[chords]\ncopy = \"\"\npaste = []\n\n[select]\nleave = [\"q\", \"i\"]\n\n"+
 		"[links]\nschemes = [\"gemini\"]\n\n[colors]\nforeground = \"#a9B1d6\"\n"+sixteen("#0a0B0c")+
+		"\n[cursor]\ncolor = \"#ffb000\"\nbar = { color = \"#2ee66b\", as = \"block\" }\nblink_rest = 0\nwindow_unfocused = { shape = \"none\" }\n"+
 		"\n[strip]\nrow = \"tabs\"\nat = \"top\"\nstyle = \"on #262626\"\nleft = [{ text = \"{host}: \" }, { text = \" PREFIX \", when = \"prefix\" }]\ntab = { style = \"bold\" }\n")
 	for _, c := range []struct {
 		path string
@@ -61,6 +62,9 @@ func TestAKeyNotSetKeepsItsDefault(t *testing.T) {
 			cfg.Strip.Tab.Style.Attrs |= terminal.AttrBold // its text as it was
 			cfg.FallbackFonts = []string{root + "a.otf", root + "b.ttc#2"}
 			cfg.Colors.Foreground = color.RGB{R: 0xa9, G: 0xb1, B: 0xd6} // the background as it was
+			every, bar := Ink{color.RGB{R: 0xff, G: 0xb0}, true}, Ink{color.RGB{R: 0x2e, G: 0xe6, B: 0x6b}, true}
+			cfg.Cursor.Block.Color, cfg.Cursor.Underline.Color, cfg.Cursor.Bar = every, every, Drawn{terminal.CursorBlock, bar}
+			cfg.Cursor.BlinkRest, cfg.Cursor.Window.As = 0, NoCursor
 			for i := range cfg.Colors.Palette {
 				cfg.Colors.Palette[i] = color.RGB{R: 10, G: 11, B: 12}
 			}
@@ -196,10 +200,6 @@ func TestARefusalNamesItsLines(t *testing.T) {
 func TestAValueAltermCannotUseIsRefusedByItsKey(t *testing.T) {
 	for text, key := range map[string]string{
 		`frontend = "tab"`:                                             "frontend: ",
-		`key_form = "kitty"`:                                           "key_form: \"kitty\" is not full or legacy",
-		`pointer = "window"`:                                           "pointer: \"window\" is not terminal or alterm",
-		`history = -1`:                                                 "history: ",
-		`history = "many"`:                                             "history: ",
 		"[restore]\nevery = 86401":                                     "restore.every: 86401 is not from 0 to 86400",
 		"[restore]\nhistory = 1000001":                                 "restore.history: 1000001 is not from 0 to 1000000",
 		"[restore.programs]\nvi = \"vi\"":                              "restore.programs.vi",
@@ -207,6 +207,10 @@ func TestAValueAltermCannotUseIsRefusedByItsKey(t *testing.T) {
 		"[restore.programs]\nvi = { run = [\"vi\", \"a\\nb\"] }":       "restore.programs.vi[0].run: it holds a control character",
 		"[restore.programs]\nvi = { run = [\"vi\"], file = \"../a\" }": "restore.programs.vi[0].file: \"../a\" is no file of the pane's own directory",
 		"[restore.programs]\nvi = { run = [\"vi\"], fle = \"a\" }":     "unknown key \"restore.programs.vi.fle\"",
+		`key_form = "kitty"`:                                           "key_form: \"kitty\" is not full or legacy",
+		`pointer = "window"`:                                           "pointer: \"window\" is not terminal or alterm",
+		`history = -1`:                                                 "history: ",
+		`history = "many"`:                                             "history: ",
 		`maximized = "yes"`:                                            "maximized: ",
 		`text_size = 11`:                                               "text_size: 11 is not from 12 to 96",
 		`text_size = 97`:                                               "text_size: 97 is not from 12 to 96",
@@ -215,6 +219,9 @@ func TestAValueAltermCannotUseIsRefusedByItsKey(t *testing.T) {
 		`fallback_fonts = ["b.ttf"]`:                                   "fallback_fonts: \"b.ttf\" is not a file's whole path",
 		`prefix = "alt_alt_b"`:                                         "prefix: ",
 		`prefix = "fn_b"`:                                              "prefix: ",
+		`prefix = "alt_ctrl_ctrl"`:                                     "prefix: \"alt_ctrl_ctrl\" names no key",
+		`prefix = "ctrl"`:                                              "prefix: \"ctrl\" names no key",
+		`tap_time = 99`:                                                "tap_time: 99 is not from 100 to 2000",
 		`prefix = "left_super"`:                                        "prefix: \"left_super\" is a modifier",
 		"[bindings]\nkill = \"c\"\nnew = \"c\"":                        "bindings.kill: c is new's key",
 		"[bindings]\nkill = [\"&\", \"p\"]\nprev = \"p\"":              "bindings.kill: p is prev's key",
@@ -247,6 +254,30 @@ func TestAValueAltermCannotUseIsRefusedByItsKey(t *testing.T) {
 		"prefix = \"\"\n[bindings]\n" + alone + "[panes]\nstep = 0":          "panes.step: 0 is not from 1 to 100",
 		"[panes]\nfocused = { style = \"green\" }":                           "panes.focused.style: \"green\" is no style",
 		"[panes]\nline = \"#000000\"":                                        "panes.line: ",
+		"[panes]\nline = { kind = \"half\" }":                                "panes.line.kind: \"half\" is not light, heavy, double or block",
+		"[panes]\nfocused = { kind = \"thick\" }":                            "panes.focused.kind: \"thick\" is not light, heavy, double, block or half",
+		"[panes]\nfocused = { nested = \"thin\" }":                           "panes.focused.nested: \"thin\" is not light, heavy, double, block or half",
+		"[panes]\nmark = \"star\"":                                           "panes.mark: \"star\" is not none, tee, arrow or wedge",
+		"[panes]\narrows = { up = \"abcdef\" }":                              "panes.arrows.up: it has 6 characters, and an arrow 5 at most",
+		"[panes]\narrows = { down = \"中\" }":                                 "panes.arrows.down: \"中\" holds what takes no column, or two",
+		"[panes]\narrows = { left = \"e\u0301\" }":                           "panes.arrows.left: ",
+		"[panes]\narrows = { right = \"\\u0007\" }":                          "panes.arrows.right: ",
+		"[panes]\nground = \"blue\"":                                         "panes.ground: \"blue\" is no color",
+		"[panes]\nlabel = [\"title\"]":                                       "panes.label: \"title\" is not program or dir",
+		"[panes]\ndim = 1":                                                   "panes.dim: ",
+		"[cursor]\ncolor = \"amber\"":                                        "cursor.color: \"amber\" is no color",
+		"[cursor]\nbar = { as = \"none\" }":                                  "cursor.bar.as: \"none\" is not block, underline or bar",
+		"[cursor]\nblock = { color = \"#fff\" }":                             "cursor.block.color: \"#fff\" is no color",
+		"[cursor]\nblock = \"#ffffff\"":                                      "cursor.block: ",
+		"[cursor]\nshape = \"hollow\"":                                       "cursor.shape: \"hollow\" is not block, underline or bar",
+		"[cursor]\nblink = true":                                             "cursor.blink: ",
+		"[cursor]\nblink = \"yes\"":                                          "cursor.blink: \"yes\" is not program, always or never",
+		"[cursor]\nblink_time = 99":                                          "cursor.blink_time: 99 is not from 100 to 5000",
+		"[cursor]\nblink_rest = -1":                                          "cursor.blink_rest: -1 is not from 0 to 3600",
+		"[cursor]\npane_unfocused = { shape = \"bar\" }":                     "cursor.pane_unfocused.shape: \"bar\" is not none, block or underline",
+		"[cursor]\nfind = { pane = \"\" }":                                   "cursor.find.pane: \"\" is no color",
+		"[cursor]\nfind = { time = 99 }":                                     "cursor.find.time: 99 is not from 100 to 10000",
+		"[cursor]\nwindow_unfocused = { shape = \"thin\" }":                  "cursor.window_unfocused.shape: \"thin\" is not none, block, underline or bar",
 	} {
 		_, err := Load(settings(t, text))
 		switch {
@@ -463,15 +494,17 @@ func TestEachKeyOfAListRunsItsCommand(t *testing.T) {
 func FuzzAnySettingsAreTakenOrRefused(f *testing.F) {
 	for _, text := range []string{"", "prefix = \"\"\n[bindings]\n" + alone, "text_size = 12\nhistory = 0\nzoom_modifier = \"\"\nnested_chords = true\n",
 		"[bindings]\nnew = [\"c\", \"ctrl_c\", \"\"]\nkill = []\n[chords]\nzoom_in = \"ctrl_+\"\nfullscreen = [\"f11\", \"alt_enter\"]\n", "fallback_fonts = [\"/a.ttc#2\", \"/b\"]\n",
-		"[bindings]\nsplit_down = \"-\"\ntext_leave = \"s\"\n[panes]\nline = { style = \"#262626\" }\nfocused = {}\nstep = 9\n",
+		"[bindings]\nsplit_down = \"-\"\ntext_leave = \"s\"\n[panes]\nline = { style = \"#262626\" }\nfocused = {}\nstep = 9\n", "[panes]\nline = { kind = \"double\" }\nfocused = { kind = \"half\", nested = \"double\", style = \"bold\" }\nmark = \"arrow\"\narrows = { up = \"╾▴╼\", left = \"\ue0b2\", down = \"^\" }\n", "[panes]\ndim = true\nground = \"#14202c\"\nlabel = [\"program\", \"dir\"]\n",
 		"[bindings]\nreload = \"r\"\nkill = \"c\"\n[chords]\nreload = [\"f5\", \"ctrl_shift_r\"]\n", "a.b = 1\n[[strip.left]]\n[a\n",
 		"[programs]\nlock = { run = [\"cmatrix\", \"-s\"] }\n\"a b\" = { run = [\"b\"], place = \"background\" }\n[bindings]\nlock = \"x\"\n[chords]\n\"a b\" = [\"alt_x\", \"f5\"]\nlock = \"\"\n",
-		"[programs]\nnew = { run = [] }\n[select]\nnew = \"x\"\n", "[select]\nleave = [\"q\", \"ctrl_b\"]\npage_up = []\nword_end = \"\"\n[bindings]\ntext_take = \"enter\"\nlist_choose = [\"enter\", \"x\"]\n", "prefix = \"f12\"\n[links]\nopener = [\"a\", \"b\"]\nschemes = []\n",
+		"[programs]\nnew = { run = [] }\n[select]\nnew = \"x\"\n", "[select]\nleave = [\"q\", \"ctrl_b\"]\npage_up = []\nword_end = \"\"\n[bindings]\ntext_take = \"enter\"\nlist_choose = [\"enter\", \"x\"]\n", "tap_time = 300\nprefix = \"alt_alt\"\n[chords]\ncursor_find = [\"ctrl_ctrl\", \"super_super\"]\n[select]\nleave = \"shift_shift\"\n", "prefix = \"f12\"\n[links]\nopener = [\"a\", \"b\"]\nschemes = []\n",
 		"maximized = true\n[colors]\nforeground = \"#c0CAf5\"\nbackground = \"#1a1b26\"\n" + sixteen("#f7768e"), "[colors]\npalette = [\"#000000\", \"#fff\"]\n",
 		"[strip]\nrow = \"tabs\"\nat = \"top\"\nalign = \"center\"\nstyle = \"on #262626\"\nleft = [{ text = \" {group}\", style = \"bold #87d787\" }, { text = \"{{{ host}: }}\" }, { text = \" PREFIX \", style = \"#000000 on #87d787\", when = \"prefix\" }]\n" +
 			"tab = { text = \" {number}:{name}{ marks} \", style = \"#87d7d7\" }\nshown = { text = \"[{number}{(title)}]\" }\nbell = { style = \"bold\" }\nunseen = { style = \"bold #ff8787\" }\n",
 		"[[strip.right]]\ntext = \"{prefix}\"\n[[strip.right]]\ntext = \"{\"\n",
-		"[strip]\nright = [{ run = [\"/a/status.sh\", \"-sgr\", \"\"], every = 1, style = \"#afd7d7\" }, { run = [\"b\"], every = 86400, when = \"prefix\" }, { time = \"%F %T+00:00 \", utc = true }, { time = \"%% %s\" }]\n", "strip = \"tabs\"\n"} {
+		"[strip]\nright = [{ run = [\"/a/status.sh\", \"-sgr\", \"\"], every = 1, style = \"#afd7d7\" }, { run = [\"b\"], every = 86400, when = \"prefix\" }, { time = \"%F %T+00:00 \", utc = true }, { time = \"%% %s\" }]\n", "strip = \"tabs\"\n",
+		"[cursor]\ncolor = \"#ffb000\"\nbar = { color = \"#2ee66b\", as = \"block\" }\nunderline = {}\nshape = \"bar\"\nblink = \"always\"\nblink_time = 100\nblink_rest = 0\n" +
+			"pane_unfocused = { shape = \"underline\", color = \"#555555\" }\nwindow_unfocused = { shape = \"none\" }\nfind = { lines = \"#d0b060\", time = 900 }\n[chords]\ncursor_find = \"f9\"\n"} {
 		f.Add([]byte(text))
 	}
 	f.Fuzz(func(t *testing.T, data []byte) {
@@ -547,16 +580,47 @@ func FuzzAnySettingsAreTakenOrRefused(f *testing.F) {
 		if f.Strip = spelledStrip(&cfg.Strip); !sound(&cfg.Strip) {
 			t.Fatalf("taken with the strip %+v", cfg.Strip)
 		}
-		f.Panes.Line.Style, f.Panes.Focused.Style, f.Panes.Step = spelledStyle(cfg.Panes.Line), spelledStyle(cfg.Panes.Focused), cfg.Panes.Step
+		f.Panes.Line = ruled{lineKinds[cfg.Panes.LineKind], spelledStyle(cfg.Panes.Line)}
+		f.Panes.Focused.Kind, f.Panes.Focused.Nested, f.Panes.Focused.Style = lineKinds[cfg.Panes.FocusedKind], lineKinds[cfg.Panes.NestedKind], spelledStyle(cfg.Panes.Focused)
+		f.Panes.Mark, f.Panes.Step = marks[cfg.Panes.Mark], cfg.Panes.Step
+		f.Panes.Arrows.Up, f.Panes.Arrows.Down, f.Panes.Arrows.Left, f.Panes.Arrows.Right = cfg.Panes.Arrows[0], cfg.Panes.Arrows[1], cfg.Panes.Arrows[2], cfg.Panes.Arrows[3]
+		f.Panes.Dim, f.Panes.Ground, f.Panes.Label = cfg.Panes.Dim, spelledInk(cfg.Panes.Ground), nil
+		for _, l := range cfg.Panes.Label {
+			f.Panes.Label = append(f.Panes.Label, paneLabels[l])
+		}
+		spellCursor(&f, &cfg.Cursor)
+		f.TapTime = int(cfg.TapTime / time.Millisecond)
 		text, err := toml.Marshal(f)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if back, err := read(text, false); err != nil || back.Prefix != cfg.Prefix || back.Colors != cfg.Colors || !reflect.DeepEqual(back.Strip, cfg.Strip) || back.Panes != cfg.Panes ||
+		if back, err := read(text, false); err != nil || back.Prefix != cfg.Prefix || back.TapTime != cfg.TapTime || back.Colors != cfg.Colors || !reflect.DeepEqual(back.Strip, cfg.Strip) || !reflect.DeepEqual(back.Panes, cfg.Panes) || back.Cursor != cfg.Cursor ||
 			!reflect.DeepEqual(back.Bindings, cfg.Bindings) || !reflect.DeepEqual(back.Chords, cfg.Chords) || !reflect.DeepEqual(back.Select, cfg.Select) || !reflect.DeepEqual(back.Programs, cfg.Programs) {
 			t.Fatalf("written as\n%s\nthe keys read back as %v, %v, %v, the strip as %+v, %v", text, back.Prefix, back.Bindings, back.Chords, back.Strip, err)
 		}
 	})
+}
+
+func spelledInk(i Ink) string {
+	if i.Set {
+		return i.Hex()
+	}
+	return ""
+}
+
+// spellCursor has f spell the cursor c
+func spellCursor(f *file, c *Cursor) {
+	shape := func(s terminal.CursorShape) string {
+		if i := slices.Index(cursorShapes[:], s); i >= 0 {
+			return cursorNames[i]
+		}
+		return ""
+	}
+	set, ink := &f.Cursor, spelledInk
+	set.Shape, set.Blink, set.BlinkTime, set.BlinkRest = shape(c.Shape), blinks[c.Blink], int(c.BlinkTime/time.Millisecond), int(c.BlinkRest/time.Second)
+	set.Block, set.Underline, set.Bar = drawn{ink(c.Block.Color), shape(c.Block.As)}, drawn{ink(c.Underline.Color), shape(c.Underline.As)}, drawn{ink(c.Bar.Color), shape(c.Bar.As)}
+	set.Find.Pane, set.Find.Lines, set.Find.Time = c.Find.Pane.Hex(), c.Find.Lines.Hex(), int(c.Find.Time/time.Millisecond)
+	set.PaneUnfocused, set.WindowUnfocused = shaped{shape(c.Pane.As), ink(c.Pane.Color)}, shaped{shape(c.Window.As), ink(c.Window.Color)}
 }
 
 // event is a key in full: its character unshifted or its name, what it types
@@ -588,9 +652,12 @@ func TestAChordIsTheKeyATerminalReports(t *testing.T) {
 			[]terminal.Event{event(char, 'c', 0, 0, "", ctrl), folded(terminal.KeyCtrlC, 0, 0)}},
 		"ctrl_1": {[]terminal.Event{event(char, '1', 0, 0, "", ctrl)},
 			[]terminal.Event{event(char, '1', '!', 0, "", ctrl|shift), event(terminal.KeyKP1, 0, 0, 0, "", ctrl)}},
-		"ctrl_h":          {[]terminal.Event{event(char, 'h', 0, 0, "", ctrl)}, []terminal.Event{event(terminal.KeyBackspace, 0, 0, 0, "", 0)}},
-		"shift_alt_x":     {[]terminal.Event{event(char, 'x', 'X', 0, "X", alt|shift), folded(char, 'X', alt)}, []terminal.Event{event(char, 'x', 0, 0, "", alt)}},
-		"super_v":         {[]terminal.Event{event(char, 'v', 0, 0, "v", terminal.ModSuper)}, []terminal.Event{event(char, 'v', 0, 0, "v", 0)}},
+		"ctrl_h":      {[]terminal.Event{event(char, 'h', 0, 0, "", ctrl)}, []terminal.Event{event(terminal.KeyBackspace, 0, 0, 0, "", 0)}},
+		"shift_alt_x": {[]terminal.Event{event(char, 'x', 'X', 0, "X", alt|shift), folded(char, 'X', alt)}, []terminal.Event{event(char, 'x', 0, 0, "", alt)}},
+		"super_v":     {[]terminal.Event{event(char, 'v', 0, 0, "v", terminal.ModSuper)}, []terminal.Event{event(char, 'v', 0, 0, "v", 0)}},
+		"ctrl_ctrl": {[]terminal.Event{Twice(ctrl)}, []terminal.Event{event(terminal.KeyLeftCtrl, 0, 0, 0, "", ctrl), event(terminal.KeyRightCtrl, 0, 0, 0, "", ctrl), Twice(alt),
+			event(char, 'b', 0, 0, "", ctrl)}},
+		"meta_meta":       {[]terminal.Event{Twice(terminal.ModMeta)}, nil},
 		"hyper_meta_f1":   {[]terminal.Event{event(terminal.KeyF1, 0, 0, 0, "", terminal.ModHyper|terminal.ModMeta)}, nil},
 		"ctrl_space":      {[]terminal.Event{event(char, ' ', 0, 0, "", ctrl), folded(terminal.KeyCtrlSpace, 0, 0)}, nil},
 		"ctrl_backslash":  {[]terminal.Event{event(char, '\\', 0, 0, "", ctrl)}, nil},

@@ -63,8 +63,23 @@ lays out its frames and `config` reads its settings.
   extras, and its cells are those of a frame of its own. A wide rune cut by its edge, as by a program
   not told its new size yet, is a blank.
 - A line between two panes is drawn as the frame is laid, and its joints as the lines that meet there
-  (`view.View.rule`). It has the focused style where it touches that pane, but between two panes alone
-  half of it does, the upper or the left one for the first.
+  (`view.View.rule`). It has the focused style and kind where it touches that pane, corners among it, but
+  between two panes alone half of it does, the upper or the left one for the first, unless a mark or a half
+  block says whose it is.
+- What goes on from a cell each way is two bits of a number (`view.joints`), by which the rune is found: 109 of
+  the 256 there are. Light and heavy have all their joints, light and double 18 of 50, and heavy and double none.
+- A block is a blank cell in the line's color, which needs no rune of any font and leaves no seam.
+- A mark that leaves its line whole and does not touch the pane is in no font: at 16 pixels a cell is 8 wide, and
+  a tee's stem and `►` reach its edge, `▸` leaves 10 rows of the line empty, and `🭬` 8. So the window draws a wedge
+  (`wedgeFace`), as a face of its font asked for runes of a private plane (`view.DrawnWedge`): the font's own line at
+  that size, and on it a tip that ends a tenth of the cell's width from its edge. A block has it cut out, and a half
+  from behind. A double line at the pane's left leaves no room for one in a cell of 6 pixels, a text of
+  12 or 13. The face is there only where the settings ask for such a mark as the window opens, as with any the
+  window's GPU holds room for 8 MiB of glyphs.
+- Panes are dimmed, and the one with the focus given a ground of its own, as their rows are drawn
+  (`view.Pane.dress`): a frame costs that for the rows an update marks and no more. The ground is one of the
+  colors a pane is drawn in, the window's own with another background, under the program's. What stands on
+  its line is written with that, and again as the strip is, whose clusters it shares numbers with.
 - What a terminal has beside a frame's cells is that of the pane with the focus, by the
   `Terminal`'s own calls in both front ends; a terminal's own title and shape are
   given back by its `Fini`. The cursor goes ahead of the frame, which ends at it
@@ -136,6 +151,23 @@ lays out its frames and `config` reads its settings.
 - The row it comes over is the pointer's while it is not there, and beneath a link's URI too:
   the link may be in that row, and else would come and go from frame to frame.
 
+## The cursor
+
+- `view` gives the cursor of the pane with the focus as its program has it, or the mode's, and the client
+  makes of that the settings' (`client.styled`): its shape, its color and whether it is shown now.
+- terminal draws a cursor in the color of the text beneath it, so its color is that text's: the cells it is
+  over take it (`view.View.Ink`) for one frame, and are put back as the next begins. The cursors of panes
+  without the focus are laid in cells so too, a block as they are reversed and a line as they are
+  underlined. No row is drawn for any of it.
+- In the window alterm blinks it, and terminal is given a steady one: a timer of the client's goes off as it
+  is to be shown or hidden next, and its cells have the color while it is shown alone. With nothing set that
+  is when terminal would, 530 ms each for 28 of them. It stops at rest, and for a steady cursor or a hidden
+  one there is none. The cursor goes to terminal alone then, but for one of a color, whose cells a frame has.
+- Nested the terminal blinks its own, which a frame each half second over a slow link would do no better.
+- `cursor_find` has the frame light the pane (`view.View.find`), over its cells as above, so the frame behind
+  it is the one ahead of it cell for cell. The cursor then blinks by the same timer nested too, 100 ms each,
+  as a terminal's own half may be longer than the marks are there.
+
 ## Keys
 
 - The terminal is asked for each key in full, from any source it has, for as
@@ -176,6 +208,12 @@ lays out its frames and `config` reads its settings.
   leaves as it is, are not told of.
 - Each key the client takes, however many are down, keeps its repeats and its
   release from the program; a press the program saw is always released to it.
+- A modifier tapped twice is a key by when its two taps came (`client.taps`), noted as each event does and
+  not as what was asked before is done. It is one as it comes up the second time: `ctrl_c` typed twice is
+  none, nor is Ctrl held, which Windows repeats as more presses. So the terminal is asked for releases while
+  the settings have such a key, and where the program asks for none a key's repeats are presses to all else
+  and its release goes nowhere (`client.key`). What it costs is what a release takes on the way: 8 bytes a
+  key and some, nested.
 - A modifier or a lock alone goes to the program, drops no prefix, leaves a
   scrolled view where it is, and types nothing that would make its client the
   session's size.
@@ -219,6 +257,8 @@ lays out its frames and `config` reads its settings.
 - All that a client takes of its settings and may take anew it takes in one place, `client.use`: as
   it starts, and as they are read again. So one that read a file and then another is as one that
   read the second alone, which a test holds any two files to, in each front end.
+- A wedge is drawn by a face that the window opened with. In one that opened without, a tee with a light stem
+  stands in its place, and `panes.mark` is named as waiting.
 - What waits for a start stays in the client's settings as it started (`config.Config.Keep`), and is
   named each time they are read while the file has it otherwise. `shell` and `history` are the
   server's, and are set against what the client read as it started: a server that was there before
@@ -946,3 +986,28 @@ a file of every key                6.96    6.86    7.59      260     640
 
 - Two thirds of the reading is config's: its paths registered, and each value copied as it is taken.
 - The binary is 7.37 MB for 6.57.
+
+The cursor's settings and the panes', on terminal v0.43.0, against the build before them and a copy of that:
+`BenchmarkFrame`, medians in ns of 14 to 16 rounds in turn, where the copy's lie up to 3.4 % from the build's,
+and of the first two rows over eight layouts of the linker's, five rounds each, where this one is 1 % slower:
+
+```
+                                       before      copy      this
+one row                                   362       362       366
+one row, of one of four panes             256       256       259
+every row                               14552     14386     14441
+every row, of one of four panes          2572      2578      2602
+one row, of another of four panes           -         -       255
+every row, of another of four panes         -         -      2552
+one row, dimmed, of another                 -         -       347
+every row, dimmed, of another               -         -      4948
+```
+
+- With none of it set a one-row frame's `draw` is 1,439 instructions for 1,414: whether any is set, and what
+  lies over the last frame.
+- The lines are drawn as the focus moves or a tab is laid, and by no other frame. A focus's move draws all four
+  panes: 27.0 us for 24.8 with none of it set, and 29 with a heavy line and a wedge. Nested at 128x38 it is 642
+  bytes, 670 with a mark, and of blocks 553.
+- A pane dimmed costs 0.6 ns a cell of the rows an update marks, 3,808 cells in the last row.
+- A window whose cursor blinks takes 0.7 to 1.4 ms of CPU a second for its 15 s, the build before 0.9 to 1.1,
+  three windows of each at once; then neither wakes. With `blink_rest = 0` it goes on taking that.

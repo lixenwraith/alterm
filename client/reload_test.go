@@ -22,7 +22,7 @@ import (
 
 // The keys a test's settings bind, and those pressed at a client of them: what a key is bound to
 // in one table may be pressed for another
-var chordsBound = strings.Fields("alt_a alt_b alt_c alt_left alt_right alt_1 alt_! alt_shift_1 alt_shift_n alt_x alt_y f3 f4 ctrl_alt_x ctrl_shift_t ctrl_tab ctrl_t f1 f2 shift_page_up shift_up ctrl_= super_a")
+var chordsBound = strings.Fields("alt_a alt_b alt_c alt_left alt_right alt_1 alt_! alt_shift_1 alt_shift_n alt_x alt_y f3 f4 ctrl_alt_x ctrl_shift_t ctrl_tab ctrl_t f1 f2 shift_page_up shift_up ctrl_= super_a ctrl_ctrl alt_alt")
 
 // anySettings is a settings file of r's own, which may be refused: each key left out or any of its
 // values, a few commands bound anew in each table, and reload by f12 behind the prefix
@@ -56,6 +56,7 @@ func anySettings(r *rand.Rand) string {
 	set("nested_chords", "true", "false")
 	set("shell", `""`, `"/bin/sh"`)
 	set("history", "5", "10000")
+	set("tap_time", "100", "1500")
 	set("program_copy", "true", "false")
 	alone := r.IntN(4) == 0
 	if alone {
@@ -101,9 +102,22 @@ func anySettings(r *rand.Rand) string {
 	set("foreground", fmt.Sprintf("%q", color()))
 	set("background", fmt.Sprintf("%q", color()))
 	b.WriteString("[panes]\n")
-	set("line", fmt.Sprintf("{ style = %q }", style()))
-	set("focused", fmt.Sprintf("{ style = %q }", style()))
+	set("line", fmt.Sprintf("{ style = %q }", style()), `{ kind = "heavy" }`, `{ kind = "block" }`)
+	set("focused", fmt.Sprintf("{ style = %q }", style()), fmt.Sprintf(`{ kind = "double", style = %q }`, style()), `{ kind = "half", nested = "double" }`)
+	set("mark", `"tee"`, `"arrow"`, `"wedge"`)
+	set("arrows", `{ up = "^", left = "<-" }`, `{ up = "^", down = "v", left = "<", right = ">" }`)
 	set("step", "1", "9")
+	set("dim", "true", "false")
+	set("ground", fmt.Sprintf("%q", color()), `""`)
+	set("label", `["program"]`, `["dir", "program"]`)
+	b.WriteString("[cursor]\n")
+	set("color", fmt.Sprintf("%q", color()))
+	set("bar", fmt.Sprintf(`{ color = %q, as = "block" }`, color()), `{ as = "underline" }`)
+	set("shape", `"bar"`, `"underline"`)
+	set("blink", `"always"`, `"never"`)
+	set("blink_time", "100", "2000")
+	set("pane_unfocused", `{ shape = "block" }`, fmt.Sprintf(`{ shape = "underline", color = %q }`, color()))
+	set("window_unfocused", `{ shape = "none" }`)
 	b.WriteString("[strip]\n")
 	set("row", `"always"`, `"tabs"`)
 	set("at", `"foot"`, `"top"`)
@@ -185,6 +199,7 @@ func (p *played) shows(id uint32, at size) *wire.Update {
 // serve answers all the client asks, and has it take what its terminal and its strip's commands
 // tell, until there is nothing more
 func (p *played) serve() {
+	p.caret.at = terminal.Cursor{} // a blink begins, as two clients compared are served one behind the other
 	for more := true; more && !p.done; {
 		synctest.Wait() // what was run has printed
 		more = false
@@ -280,9 +295,13 @@ func TestSettingsReadAgainAreAsTheLastFileHasThem(t *testing.T) {
 				want = first
 				want.File = path
 			}
+			drawn := want.Panes.DrawnWedge
 			own, servers := want.Keep(&first)
 
 			window := r.IntN(2) == 0
+			if window && drawn && !want.Panes.DrawnWedge {
+				own = append(own, "panes.mark")
+			}
 			p, q := play(first, window), play(want, window)
 			tabs, shown, title, split := 1+r.IntN(3), r.IntN(3), r.IntN(2) == 0, r.IntN(2) == 0
 			for _, c := range []*played{p, q} {

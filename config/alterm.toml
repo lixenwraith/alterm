@@ -12,6 +12,7 @@ shell = ""           # the program a new session runs; empty, the user's shell
 history = 100000     # the lines of history a session keeps, up to 1000000
 program_copy = true  # whether a program may set the clipboard and the primary selection
 prefix = "ctrl_b"    # the key that leads a command; empty, the bindings alone
+tap_time = 500       # the milliseconds ctrl_ctrl, Ctrl tapped twice, and its like may take, from 100 to 2000
 
 [bindings]           # each command's key after the prefix, or a list of keys; empty, none
 new = "c"
@@ -88,6 +89,7 @@ zoom_in = "="
 zoom_out = "-"
 zoom_reset = "0"
 fullscreen = "f"
+cursor_find = ""     # marks where the cursor is, for a moment
 reload = ""          # reads this file again
 
 # each command's key alone, in the window, and nested with nested_chords; or a list; empty, none
@@ -166,6 +168,7 @@ zoom_in = ["ctrl_=", "ctrl_+"]
 zoom_out = "ctrl_-"
 zoom_reset = "ctrl_0"
 fullscreen = ""
+cursor_find = ""
 reload = ""
 
 [select]             # each command's key in the mode that selects, or a list; empty, none
@@ -230,9 +233,35 @@ unseen = { style = "" } # over a tab's with output unseen, under the bell's
 right = []           # the pieces at its right
 
 [panes]              # the panes of a tab
-line = { style = "" } # the lines between them; empty, the window's or the terminal's own colors
-focused = { style = "#00cd00" } # over that, where one is at the pane with the focus
+# the lines between them: light, heavy, double or block; and with no style the window's or the terminal's own colors
+line = { kind = "light", style = "" }
+# over that, where one is at the pane with the focus: half too, of a cell, at its side; empty, as the others are; and
+# nested another kind, or empty that one
+focused = { kind = "", nested = "", style = "#00cd00" }
+# what points into that pane from the middle of each of its lines: none; wedge, drawn on the line in the window, and
+# nested a tee with a light stem; tee, of the line's own kind; or arrow, by the characters below
+mark = "none"
+# an arrow's characters by where it points, up to 5 along the line; empty, alterm's own
+arrows = { up = "", down = "", left = "", right = "" }
+dim = false          # whether the panes without the focus are dimmed
+ground = ""          # of several, the background of the one with the focus, "#rrggbb"; empty, as any other's
+label = []           # that one's program and dir, or either, on the line above it, or else on the one below
 step = 5             # the cells a border moves by, from 1 to 100
+
+[cursor]             # the cursor, as its program asks for it but for these
+color = ""           # in the window, "#rrggbb"; empty, that of the text it is on
+# over that, a shape's own color, and the shape it is drawn as: block, underline or bar; empty, as it is
+block = { color = "", as = "" }
+underline = { color = "", as = "" }
+bar = { color = "", as = "" }
+shape = ""           # where a program names none: block, underline or bar; empty, the terminal's own, in the window a block
+blink = "program"    # whether it blinks: as its program asks, always or never
+blink_time = 530     # in the window, the milliseconds it is shown, and then hidden, from 100 to 5000
+blink_rest = 15      # in the window, the seconds it blinks for once it last moved, up to 3600; 0, without end
+pane_unfocused = { shape = "none", color = "" } # in a pane without the focus: none, block or underline
+window_unfocused = { shape = "", color = "" } # in a window without it: none, block, underline or bar; empty, as it is
+# what cursor_find lights: the pane, and in it the cursor's row and column; and the milliseconds it does, from 100 to 10000
+find = { pane = "#1c2630", lines = "#6b5300", time = 500 }
 
 [links]              # a program's links, opened by a click
 modifier = "ctrl"    # the key held with the click: ctrl, alt or shift

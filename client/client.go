@@ -25,6 +25,7 @@ import (
 	"github.com/lixenwraith/alterm/core"
 	"github.com/lixenwraith/alterm/view"
 	"github.com/lixenwraith/alterm/wire"
+	"github.com/lixenwraith/color"
 	"github.com/lixenwraith/terminal"
 )
 
@@ -232,14 +233,16 @@ type client struct {
 	mouse   terminal.MouseMode
 	asked   terminal.KeyReport // what the terminal was asked to report of each key
 	reports terminal.KeyReport // what it answered that it does
+	release bool               // the program shown asks for releases; else those there are the client's own
 	taken   []heldKey          // while it reports releases, the keys down that are the client's
+	tapped  terminal.Modifier  // the modifiers that tapped twice are a key of the settings'
+	tap     tap
 	focused bool
 	done    bool     // the last group ended, the client was told to end or the screen closed
 	acked   wire.Ack // the ack put last, kept so putting one allocates nothing
 
-	// What the terminal has beside a frame's cells, as given it last: its cursor's
-	// shape, its title and its bell; rang is that of a pane shown since the last frame
-	shape terminal.CursorShape
+	// What the terminal has beside a frame's cells, as given it last: its title and its
+	// bell; rang is that of a pane shown since the last frame
 	named string
 	rung  time.Time
 	rang  bool
@@ -285,12 +288,21 @@ type client struct {
 	last     searched
 
 	guards int // those asked for past the first
+	caret  caret
 }
 
 // heldKey is a key as its press, repeats and release name it
 type heldKey struct {
 	key  terminal.Key
 	char rune
+}
+
+// tap is a modifier as it is tapped: the one, whether it is down, and when it went down the last
+// two times, zero for not yet
+type tap struct {
+	mod   terminal.Modifier
+	down  bool
+	downs [2]time.Time
 }
 
 // offered is a selection a session's program set, no text for none
@@ -301,7 +313,8 @@ type offered struct {
 
 func newClient(term terminal.Terminal, w io.Writer, cfg config.Config) *client {
 	c := &client{term: term, w: w, retry: time.NewTimer(time.Hour), focused: true, strip: newStrip(), records: make(map[uint32]*record),
-		edge: time.NewTimer(time.Hour), at: nowhere, failed: make(chan error, 1)}
+		edge: time.NewTimer(time.Hour), at: nowhere, failed: make(chan error, 1), caret: caret{due: time.NewTimer(time.Hour)}}
+	c.caret.due.Stop()
 	c.retry.Stop()
 	c.edge.Stop()
 	c.dir, _ = os.Getwd()
@@ -330,10 +343,22 @@ func (c *client) use(cfg config.Config) {
 	if c.desktop != nil { // nested, the terminal has colors of its own
 		c.view.Own = view.Own(cfg.Colors.Foreground, cfg.Colors.Background, cfg.Colors.Palette[:])
 	}
+	c.tapped, c.tap = cfg.Taps(c.chorded), tap{}
 	c.strip.set(&c.cfg, &c.view)
 	line := view.Over(cfg.Panes.Line, config.Plain)
 	focused := view.Over(cfg.Panes.Focused, line)
-	c.view.Line, c.view.Focused = &line, &focused
+	c.view.Line, c.view.Focused, c.view.Dim, c.view.Ground = &line, &focused, cfg.Panes.Dim, nil
+	kind := cfg.Panes.FocusedKind
+	if c.desktop == nil {
+		kind = cfg.Panes.NestedKind
+	}
+	c.view.Lines = view.Lines{Kind: view.Kind(cfg.Panes.LineKind), Focused: view.Kind(kind), Mark: view.Mark(cfg.Panes.Mark),
+		Arrows: cfg.Panes.Arrows, Drawn: c.desktop != nil && cfg.Panes.DrawnWedge}
+	if cfg.Panes.Ground.Set {
+		c.view.Ground = c.view.Own.On(cfg.Panes.Ground.RGB)
+	}
+	c.caret.set = c.styles()
+	c.view.Idle, c.view.Found = idle(cfg.Cursor.Pane), [2]color.RGB{cfg.Cursor.Find.Pane, cfg.Cursor.Find.Lines}
 	c.lay()
 	c.untold = true
 	c.view.Resize(c.view.W, c.view.H)
@@ -351,7 +376,12 @@ func (c *client) reload() {
 		return
 	}
 	size := c.cfg.TextSize
-	c.message = readAs(cfg.Keep(&c.cfg))
+	drawn := cfg.Panes.DrawnWedge
+	own, servers := cfg.Keep(&c.cfg)
+	if c.desktop != nil && drawn && !cfg.Panes.DrawnWedge { // a stem until then
+		own = append(own, "panes.mark")
+	}
+	c.message = readAs(own, servers)
 	if c.use(cfg); c.desktop != nil && cfg.TextSize != size { // a zoom stays else
 		c.desktop.SetCell(float64(cfg.TextSize))
 	}
@@ -461,6 +491,8 @@ func (c *client) run(r *reader) error {
 		case <-c.retry.C:
 		case <-c.edge.C:
 			c.creep()
+		case <-c.caret.due.C:
+			c.flip()
 		case <-c.strip.due.C:
 			c.tick()
 		case m := <-c.strip.prints:
@@ -566,10 +598,14 @@ func (c *client) draw() {
 	if c.renames {
 		c.rename()
 	}
+	f.Finds = !c.caret.found.IsZero() && c.finds()
 	cursor := c.view.Draw(f)
+	if c.caret.set || f.Finds {
+		cursor = c.styled(cursor)
+	}
 	if cursor.Visible {
-		if cursor.Shape != c.shape {
-			c.shape = cursor.Shape
+		if cursor.Shape != c.caret.shape {
+			c.caret.shape = cursor.Shape
 			c.term.SetCursorShape(cursor.Shape)
 		}
 		c.term.MoveCursor(cursor.X, cursor.Y)
@@ -766,7 +802,8 @@ func (c *client) follow() {
 	if c.pointing {
 		mode |= terminal.MouseModeClick | terminal.MouseModeDrag
 	}
-	if s := c.focus; s != nil && s.screen.State.Keys&keyReleases != 0 {
+	c.release = c.focus != nil && c.focus.screen.State.Keys&keyReleases != 0
+	if c.release || c.tapped != 0 { // a tap is a key that comes up
 		keys |= terminal.KeyReportReleases
 	}
 	if mode != c.mouse {
@@ -931,7 +968,18 @@ var reactions = [...]func(*client, terminal.Event) error{
 	terminal.EventError: (*client).lost, terminal.EventGuardLost: (*client).guardLost,
 }
 
+// event takes an event of the terminal's as it comes, and behind the second tap of a modifier that is a
+// key of the settings' that key: by the time of the taps, whenever either is done
 func (c *client) event(ev terminal.Event) error {
+	twice := c.tapped != 0 && c.taps(ev)
+	if err := c.react(ev); err != nil || !twice {
+		return err
+	}
+	return c.react(config.Twice(config.ModifierOf(ev.Key)))
+}
+
+// react does what ev asks, or has it wait for what was asked before
+func (c *client) react(ev terminal.Event) error {
 	if c.later(ev) {
 		return nil
 	}
@@ -939,6 +987,38 @@ func (c *client) event(ev terminal.Event) error {
 		return reactions[t](c, ev)
 	}
 	return nil
+}
+
+// taps reports whether ev ends the second tap of a modifier within the settings' time from the first
+// on: with no other key or button down since, and no modifier held with it. The left one and the right
+// are one, and what is no key's nor a press's changes nothing, but the focus gone.
+func (c *client) taps(ev terminal.Event) bool {
+	t, mod, press := &c.tap, terminal.Modifier(0), ev.Action == terminal.KeyPress
+	switch ev.Type {
+	case terminal.EventKey:
+		mod = config.ModifierOf(ev.Key) & c.tapped
+	case terminal.EventMouse:
+		press = ev.MouseAction == terminal.MouseActionPress
+	case terminal.EventPaste, terminal.EventFocus:
+	default:
+		return false
+	}
+	beside := ev.Modifiers &^ (mod | terminal.ModCapsLock | terminal.ModNumLock)
+	switch {
+	case mod != 0 && press && beside == 0:
+		if t.mod != mod || t.down {
+			*t = tap{mod: mod}
+		}
+		t.down, t.downs = true, [2]time.Time{t.downs[1], time.Now()}
+	case mod != 0 && ev.Action == terminal.KeyRelease && t.down && t.mod == mod && !ev.Lost:
+		if t.down = false; !t.downs[0].IsZero() && time.Since(t.downs[0]) <= c.cfg.TapTime {
+			*t = tap{}
+			return true
+		}
+	case press:
+		*t = tap{}
+	}
+	return false
 }
 
 // commands are what each command does, with the session of the pane that has the focus; whether its key
@@ -1039,6 +1119,7 @@ var commands = [config.Commands]struct {
 	config.CommandTextTake:     {text: (*client).takeText},
 	config.CommandTextLeave:    {text: (*client).untyped},
 	config.CommandTextErase:    {text: (*client).erase},
+	config.CommandCursorFind:   {run: func(c *client, _ *session) { c.caret.found, c.owed = time.Now(), true }},
 	config.CommandReload:       {run: func(c *client, _ *session) { c.reload() }},
 	config.CommandLeft:         {mode: goes(view.Left)},
 	config.CommandRight:        {mode: goes(view.Right)},
@@ -1122,8 +1203,21 @@ func (c *client) fullscreen() {
 
 // key hands the program a key the client does not take, and a key's repeats
 // and release where its press was the program's. In the mode, and to a text typed, a key's repeats
-// are presses.
+// are presses. Where the program asks for no releases, and they come for a modifier's taps, it and the
+// client's commands have each key as without them: its repeats as presses, and no release.
 func (c *client) key(ev terminal.Event) error {
+	if config.IsTwice(ev) {
+		c.claim(ev) // the program saw the modifier go down and up
+		return nil
+	}
+	if !c.release {
+		switch ev.Action {
+		case terminal.KeyRelease:
+			return nil
+		case terminal.KeyRepeat:
+			ev.Action = terminal.KeyPress
+		}
+	}
 	held := heldKey{ev.Key, ev.Rune}
 	at := slices.Index(c.taken, held)
 	switch {
@@ -1155,7 +1249,7 @@ func (c *client) modal() bool { return c.typing != nil || c.focus != nil && c.fo
 // list, in the mode and to a text typed, and else none unbound, nor the prefix pressed twice, nor a chord
 // that scrolls the alternate screen, which has no history. A modifier goes with the next.
 func (c *client) claim(ev terminal.Event) bool {
-	if terminal.LoneKey(ev.Key) {
+	if terminal.LoneKey(ev.Key) && !config.IsTwice(ev) {
 		return c.list != nil || c.modal()
 	}
 	if c.list != nil {
@@ -1261,6 +1355,7 @@ func (c *client) refocused(ev terminal.Event) error {
 	if c.focused = ev.Focused; !c.focused {
 		c.left(ev)
 	}
+	c.owed = c.owed || c.desktop != nil && c.cfg.Cursor.Window != config.Drawn{}
 	return c.input(ev)
 }
 

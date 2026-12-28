@@ -3,12 +3,13 @@
 package config
 
 func ownAs() (file, loose) {
-	return file{Frontend: "auto", Maximized: false, VSync: true, TextSize: 24, FallbackFonts: []string{}, Pointer: "terminal", PointerModifier: "shift", ZoomModifier: "ctrl", KeyForm: "full", NestedChords: false, Shell: "", History: 100000, ProgramCopy: true, Prefix: "ctrl_b",
+	return file{Frontend: "auto", Maximized: false, VSync: true, TextSize: 24, FallbackFonts: []string{}, Pointer: "terminal", PointerModifier: "shift", ZoomModifier: "ctrl", KeyForm: "full", NestedChords: false, Shell: "", History: 100000, ProgramCopy: true, Prefix: "ctrl_b", TapTime: 500,
 			Bindings: spelled{"border_down": []string{""},
 				"border_left":   []string{""},
 				"border_right":  []string{""},
 				"border_up":     []string{""},
 				"copy":          []string{"y"},
+				"cursor_find":   []string{""},
 				"detach":        []string{"d"},
 				"fill":          []string{""},
 				"focus_down":    []string{""},
@@ -83,6 +84,7 @@ func ownAs() (file, loose) {
 				"border_right":  []string{""},
 				"border_up":     []string{""},
 				"copy":          []string{"ctrl_shift_c"},
+				"cursor_find":   []string{""},
 				"detach":        []string{""},
 				"fill":          []string{""},
 				"focus_down":    []string{""},
@@ -185,10 +187,53 @@ func ownAs() (file, loose) {
 				Programs map[string][]Again "toml:\"programs\""
 			}{Every: 60, History: 0, Programs: map[string][]Again{}},
 			Strip: stripped[[]piece]{Row: "always", At: "foot", Align: "left", Style: "", Left: []piece{}, Tab: texted{Text: " {number}{ title}{marks} ", Style: "", When: ""}, Shown: texted{Text: "", Style: "", When: ""}, Bell: styled{Style: ""}, Unseen: styled{Style: ""}, Right: []piece{}}, Panes: struct {
-				Line    styled "toml:\"line\""
-				Focused styled "toml:\"focused\""
-				Step    int    "toml:\"step\""
-			}{Line: styled{Style: ""}, Focused: styled{Style: "#00cd00"}, Step: 5}, Links: struct {
+				Line    ruled "toml:\"line\""
+				Focused struct {
+					Kind   string "toml:\"kind\""
+					Nested string "toml:\"nested\""
+					Style  string "toml:\"style\""
+				} "toml:\"focused\""
+				Mark   string "toml:\"mark\""
+				Arrows struct {
+					Up    string "toml:\"up\""
+					Down  string "toml:\"down\""
+					Left  string "toml:\"left\""
+					Right string "toml:\"right\""
+				} "toml:\"arrows\""
+				Dim    bool     "toml:\"dim\""
+				Ground string   "toml:\"ground\""
+				Label  []string "toml:\"label\""
+				Step   int      "toml:\"step\""
+			}{Line: ruled{Kind: "light", Style: ""}, Focused: struct {
+				Kind   string "toml:\"kind\""
+				Nested string "toml:\"nested\""
+				Style  string "toml:\"style\""
+			}{Kind: "", Nested: "", Style: "#00cd00"}, Mark: "none", Arrows: struct {
+				Up    string "toml:\"up\""
+				Down  string "toml:\"down\""
+				Left  string "toml:\"left\""
+				Right string "toml:\"right\""
+			}{Up: "", Down: "", Left: "", Right: ""}, Dim: false, Ground: "", Label: []string{}, Step: 5}, Cursor: struct {
+				Color           string "toml:\"color\""
+				Block           drawn  "toml:\"block\""
+				Underline       drawn  "toml:\"underline\""
+				Bar             drawn  "toml:\"bar\""
+				Shape           string "toml:\"shape\""
+				Blink           string "toml:\"blink\""
+				BlinkTime       int    "toml:\"blink_time\""
+				BlinkRest       int    "toml:\"blink_rest\""
+				PaneUnfocused   shaped "toml:\"pane_unfocused\""
+				WindowUnfocused shaped "toml:\"window_unfocused\""
+				Find            struct {
+					Pane  string "toml:\"pane\""
+					Lines string "toml:\"lines\""
+					Time  int    "toml:\"time\""
+				} "toml:\"find\""
+			}{Color: "", Block: drawn{Color: "", As: ""}, Underline: drawn{Color: "", As: ""}, Bar: drawn{Color: "", As: ""}, Shape: "", Blink: "program", BlinkTime: 530, BlinkRest: 15, PaneUnfocused: shaped{Shape: "none", Color: ""}, WindowUnfocused: shaped{Shape: "", Color: ""}, Find: struct {
+				Pane  string "toml:\"pane\""
+				Lines string "toml:\"lines\""
+				Time  int    "toml:\"time\""
+			}{Pane: "#1c2630", Lines: "#6b5300", Time: 500}}, Links: struct {
 				Modifier string   "toml:\"modifier\""
 				Schemes  []string "toml:\"schemes\""
 				Opener   []string "toml:\"opener\""
@@ -197,17 +242,60 @@ func ownAs() (file, loose) {
 				Background string   "toml:\"background\""
 				Palette    []string "toml:\"palette\""
 			}{Foreground: "#c0c0c0", Background: "#000000", Palette: []string{"#000000", "#cd0000", "#00cd00", "#cdcd00", "#0000ee", "#cd00cd", "#00cdcd", "#e5e5e5", "#7f7f7f", "#ff0000", "#00ff00", "#ffff00", "#5c5cff", "#ff00ff", "#00ffff", "#ffffff"}}},
-		loose{Frontend: "auto", Maximized: false, VSync: true, TextSize: 24, FallbackFonts: []any{}, Pointer: "terminal", PointerModifier: "shift", ZoomModifier: "ctrl", KeyForm: "full", NestedChords: false, Shell: "", History: 100000, ProgramCopy: true, Prefix: "ctrl_b",
+		loose{Frontend: "auto", Maximized: false, VSync: true, TextSize: 24, FallbackFonts: []any{}, Pointer: "terminal", PointerModifier: "shift", ZoomModifier: "ctrl", KeyForm: "full", NestedChords: false, Shell: "", History: 100000, ProgramCopy: true, Prefix: "ctrl_b", TapTime: 500,
 			Bindings: any(nil), Chords: any(nil), Select: any(nil), Programs: any(nil), Restore: struct {
 				Every    int "toml:\"every\""
 				History  int "toml:\"history\""
 				Programs any "toml:\"programs\""
 			}{Every: 60, History: 0, Programs: any(nil)},
 			Strip: stripped[any]{Row: "always", At: "foot", Align: "left", Style: "", Left: []any{}, Tab: texted{Text: " {number}{ title}{marks} ", Style: "", When: ""}, Shown: texted{Text: "", Style: "", When: ""}, Bell: styled{Style: ""}, Unseen: styled{Style: ""}, Right: []any{}}, Panes: struct {
-				Line    styled "toml:\"line\""
-				Focused styled "toml:\"focused\""
-				Step    int    "toml:\"step\""
-			}{Line: styled{Style: ""}, Focused: styled{Style: "#00cd00"}, Step: 5}, Links: struct {
+				Line    ruled "toml:\"line\""
+				Focused struct {
+					Kind   string "toml:\"kind\""
+					Nested string "toml:\"nested\""
+					Style  string "toml:\"style\""
+				} "toml:\"focused\""
+				Mark   string "toml:\"mark\""
+				Arrows struct {
+					Up    string "toml:\"up\""
+					Down  string "toml:\"down\""
+					Left  string "toml:\"left\""
+					Right string "toml:\"right\""
+				} "toml:\"arrows\""
+				Dim    bool   "toml:\"dim\""
+				Ground string "toml:\"ground\""
+				Label  any    "toml:\"label\""
+				Step   int    "toml:\"step\""
+			}{Line: ruled{Kind: "light", Style: ""}, Focused: struct {
+				Kind   string "toml:\"kind\""
+				Nested string "toml:\"nested\""
+				Style  string "toml:\"style\""
+			}{Kind: "", Nested: "", Style: "#00cd00"}, Mark: "none", Arrows: struct {
+				Up    string "toml:\"up\""
+				Down  string "toml:\"down\""
+				Left  string "toml:\"left\""
+				Right string "toml:\"right\""
+			}{Up: "", Down: "", Left: "", Right: ""}, Dim: false, Ground: "", Label: []any{}, Step: 5}, Cursor: struct {
+				Color           string "toml:\"color\""
+				Block           drawn  "toml:\"block\""
+				Underline       drawn  "toml:\"underline\""
+				Bar             drawn  "toml:\"bar\""
+				Shape           string "toml:\"shape\""
+				Blink           string "toml:\"blink\""
+				BlinkTime       int    "toml:\"blink_time\""
+				BlinkRest       int    "toml:\"blink_rest\""
+				PaneUnfocused   shaped "toml:\"pane_unfocused\""
+				WindowUnfocused shaped "toml:\"window_unfocused\""
+				Find            struct {
+					Pane  string "toml:\"pane\""
+					Lines string "toml:\"lines\""
+					Time  int    "toml:\"time\""
+				} "toml:\"find\""
+			}{Color: "", Block: drawn{Color: "", As: ""}, Underline: drawn{Color: "", As: ""}, Bar: drawn{Color: "", As: ""}, Shape: "", Blink: "program", BlinkTime: 530, BlinkRest: 15, PaneUnfocused: shaped{Shape: "none", Color: ""}, WindowUnfocused: shaped{Shape: "", Color: ""}, Find: struct {
+				Pane  string "toml:\"pane\""
+				Lines string "toml:\"lines\""
+				Time  int    "toml:\"time\""
+			}{Pane: "#1c2630", Lines: "#6b5300", Time: 500}}, Links: struct {
 				Modifier string "toml:\"modifier\""
 				Schemes  any    "toml:\"schemes\""
 				Opener   any    "toml:\"opener\""

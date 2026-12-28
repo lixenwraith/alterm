@@ -3,6 +3,7 @@ package client
 import (
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -149,6 +150,7 @@ func (c *client) treed(m wire.Message) error {
 	}
 	c.heed()
 	c.owed = c.retab() || c.owed || c.typing != nil // for what fits it
+	c.label()
 	c.catchUp()
 	return nil
 }
@@ -360,6 +362,52 @@ func (c *client) arrange() {
 		}
 	}
 	c.follow()
+	c.label()
+}
+
+// label has the frame say on the line of the pane with the focus what the settings have there
+func (c *client) label() {
+	says := ""
+	if of := c.paneOf(c.tab.Focus); of != nil && len(c.panes) > 1 {
+		for _, what := range c.cfg.Panes.Label {
+			switch what {
+			case config.LabelProgram:
+				says += " " + of.Program
+			case config.LabelDir:
+				says += " " + dirOf(of)
+			}
+		}
+	}
+	if says != "" {
+		says += " "
+	}
+	if says != c.frame.Label {
+		c.frame.Label, c.owed = says, true
+	}
+}
+
+// dirOf is where a pane's program is, as a line shows it: one in the user's own directory from ~ on, and
+// one on another machine behind that one's name
+func dirOf(p *wire.Pane) string {
+	dir := shownPath(p.Dir)
+	if p.Host != "" {
+		return shownPath(p.Host) + ":" + dir
+	}
+	home, _ := os.UserHomeDir()
+	if in, ok := strings.CutPrefix(dir, home); ok && home != "" && (in == "" || in[0] == '/') {
+		return "~" + in
+	}
+	return dir
+}
+
+// shownPath is a path as a line shows it: it may hold what a terminal would act on
+func shownPath(path string) string {
+	return strings.Map(func(r rune) rune {
+		if r == utf8.RuneError || unicode.IsControl(r) {
+			return '?'
+		}
+		return r
+	}, path)
 }
 
 // meet has the client be attached to a pane that is shown, at the size it has here
@@ -719,13 +767,7 @@ func lines(t *wire.Tree, do func(to target, line string), more func(p *wire.Pane
 				}
 				p := &panes[0]
 				panes = panes[1:]
-				dir := strings.Map(func(r rune) rune { // a path may hold what a terminal would act on
-					if r == utf8.RuneError || unicode.IsControl(r) {
-						return '?'
-					}
-					return r
-				}, p.Dir)
-				says := append([]string{fmt.Sprintf("    %d: %s in %s", p.ID, p.Program, dir)}, more(p)...)
+				says := append([]string{fmt.Sprintf("    %d: %s in %s", p.ID, p.Program, shownPath(p.Dir))}, more(p)...)
 				for _, mark := range [...]struct {
 					is   bool
 					says string
