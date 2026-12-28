@@ -244,15 +244,15 @@ type making struct {
 // make reads what of a session does not hang on the others. The pane says itself, above its shell,
 // from when it is and what it lost.
 func (k *shelf) make(at *placed, from string) making {
-	m := making{id: at.ID, argv: k.s.shell(), dir: at.Dir, name: at.Program}
+	m, why := making{id: at.ID, argv: k.s.shell(), dir: at.Dir, name: at.Program}, ""
 	if err := enterable(at.Dir); err != nil {
 		m.dir = home()
 		m.lost = append(m.lost, fmt.Sprintf("%s: %v: its shell starts at home", clean(at.Dir, wire.MaxDir), err))
 	} else {
-		m.again = k.s.again(at)
+		m.again, why = k.s.again(at)
 	}
 	if shell := filepath.Base(m.argv[0]); m.again == nil && at.Program != "" && at.Program != shell {
-		m.lost = append(m.lost, clean(at.Program, wire.MaxName)+" ran in it")
+		m.lost = append(m.lost, clean(at.Program, wire.MaxName)+" ran in it"+why)
 	}
 	m.core = vt.New(at.Cols, at.Rows, k.s.cfg.History)
 	if k.lines > 0 {
@@ -291,14 +291,19 @@ func enterable(dir string) error {
 	return err
 }
 
-// again is the settings' line for the program that ran at, nil for none
-func (s *server) again(at *placed) []string {
+// again is what the settings have typed for the program that ran at, nil for nothing, and why that
+// is where only its arguments, whatever the file says those were, are none that a line takes
+func (s *server) again(at *placed) (argv []string, why string) {
 	for _, a := range s.cfg.Restore.Programs[at.Program] {
-		if a.File == "" || usersOwn(filepath.Join(at.Dir, a.File)) {
-			return a.Run
+		if a.File != "" && !usersOwn(filepath.Join(at.Dir, a.File)) {
+			continue
 		}
+		if a.Fits(at.Args) {
+			return a.Typed(at.Args), ""
+		}
+		why = ", with arguments that no line of restore.programs takes"
 	}
-	return nil
+	return nil, why
 }
 
 // usersOwn is whether a file is there that the user has, and no link of another's to it: a

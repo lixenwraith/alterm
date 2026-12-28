@@ -2,6 +2,7 @@ package config
 
 import (
 	"bytes"
+	"fmt"
 	"maps"
 	"os"
 	"os/exec"
@@ -199,48 +200,53 @@ func TestARefusalNamesItsLines(t *testing.T) {
 // window's or with no prefix any, is a chord
 func TestAValueAltermCannotUseIsRefusedByItsKey(t *testing.T) {
 	for text, key := range map[string]string{
-		`frontend = "tab"`:                                             "frontend: ",
-		"[restore]\nevery = 86401":                                     "restore.every: 86401 is not from 0 to 86400",
-		"[restore]\nhistory = 1000001":                                 "restore.history: 1000001 is not from 0 to 1000000",
-		"[restore.programs]\nvi = \"vi\"":                              "restore.programs.vi",
-		"[restore.programs]\nvi = {}":                                  "restore.programs.vi[0].run: it names no program",
-		"[restore.programs]\nvi = { run = [\"vi\", \"a\\nb\"] }":       "restore.programs.vi[0].run: it holds a control character",
-		"[restore.programs]\nvi = { run = [\"vi\"], file = \"../a\" }": "restore.programs.vi[0].file: \"../a\" is no file of the pane's own directory",
-		"[restore.programs]\nvi = { run = [\"vi\"], fle = \"a\" }":     "unknown key \"restore.programs.vi.fle\"",
-		`key_form = "kitty"`:                                           "key_form: \"kitty\" is not full or legacy",
-		`pointer = "window"`:                                           "pointer: \"window\" is not terminal or alterm",
-		`history = -1`:                                                 "history: ",
-		`history = "many"`:                                             "history: ",
-		`maximized = "yes"`:                                            "maximized: ",
-		`text_size = 11`:                                               "text_size: 11 is not from 12 to 96",
-		`text_size = 97`:                                               "text_size: 97 is not from 12 to 96",
-		`zoom_modifier = "super"`:                                      "zoom_modifier: \"super\" is not ctrl, alt or shift",
-		`fallback_fonts = "/a.ttf"`:                                    "fallback_fonts: ",
-		`fallback_fonts = ["b.ttf"]`:                                   "fallback_fonts: \"b.ttf\" is not a file's whole path",
-		`prefix = "alt_alt_b"`:                                         "prefix: ",
-		`prefix = "fn_b"`:                                              "prefix: ",
-		`prefix = "alt_ctrl_ctrl"`:                                     "prefix: \"alt_ctrl_ctrl\" names no key",
-		`prefix = "ctrl"`:                                              "prefix: \"ctrl\" names no key",
-		`tap_time = 99`:                                                "tap_time: 99 is not from 100 to 2000",
-		`prefix = "left_super"`:                                        "prefix: \"left_super\" is a modifier",
-		"[bindings]\nkill = \"c\"\nnew = \"c\"":                        "bindings.kill: c is new's key",
-		"[bindings]\nkill = [\"&\", \"p\"]\nprev = \"p\"":              "bindings.kill: p is prev's key",
-		"[bindings]\nnew = [\"c\", 3]":                                 "bindings.new[1]: ",
-		"[bindings]\nnew = \"ctrl_b\"":                                 "bindings.new: ctrl_b is the prefix",
-		`prefix = ""`:                                                  "bindings.new: c types",
-		"[bindings]\nlist = 3":                                         "bindings.list: ",
-		"[links]\nmodifier = \"super\"":                                "links.modifier: \"super\" is not ctrl, alt or shift",
-		"[links]\nschemes = [\"http://\"]":                             "links.schemes: \"http://\" is no scheme",
-		"[links]\nschemes = [\"-x\"]":                                  "links.schemes: \"-x\" is no scheme",
-		"[links]\nopener = []":                                         "links.opener: it names no program",
-		"[colors]\nforeground = \"red\"":                               "colors.foreground: \"red\" is no color",
-		"[colors]\nforeground = \"#fff\"":                              "colors.foreground: \"#fff\" is no color",
-		"[colors]\nbackground = \"\"":                                  "colors.background: \"\" is no color",
-		"[colors]\nbackground = \"00ff00\"":                            "colors.background: \"00ff00\" is no color",
-		"[colors]\nbackground = 0":                                     "colors.background: ",
-		"[colors]\npalette = []":                                       "colors.palette: it has 0 colors, not 16",
-		"[colors]\npalette = \"#000000\"":                              "colors.palette: ",
-		"[colors]\n" + sixteen("#00000g"):                              "colors.palette: \"#00000g\" is no color",
+		`frontend = "tab"`:                                                     "frontend: ",
+		"[restore]\nevery = 86401":                                             "restore.every: 86401 is not from 0 to 86400",
+		"[restore]\nhistory = 1000001":                                         "restore.history: 1000001 is not from 0 to 1000000",
+		"[restore.programs]\nvi = \"vi\"":                                      "restore.programs.vi",
+		"[restore.programs]\nvi = {}":                                          "restore.programs.vi[0].run: it names no program",
+		"[restore.programs]\nvi = { run = [\"vi\", \"a\\nb\"] }":               "restore.programs.vi[0].run: it holds a control character",
+		"[restore.programs]\nvi = { run = [\"vi\"], file = \"../a\" }":         "restore.programs.vi[0].file: \"../a\" is no file of the pane's own directory",
+		"[restore.programs]\nvi = { run = [\"vi\"], fle = \"a\" }":             "unknown key \"restore.programs.vi.fle\"",
+		"[restore.programs]\nvi = { run = [\"vi\"], args = [\"(\"] }":          "restore.programs.vi[0].args: error parsing regexp: missing closing ): `(`",
+		"[restore.programs]\nvi = { run = [\"vi\"], args = [\"a)|(b\"] }":      "restore.programs.vi[0].args: error parsing regexp",
+		"[restore.programs]\nvi = { run = [\"vi\", \"{2}\"], args = [\"a\"] }": "restore.programs.vi[0].run: \"{2}\" is none of its 1 args",
+		"[restore.programs]\nvi = { run = [\"vi\", \"{1\"], args = [\"a\"] }":  "restore.programs.vi[0].run: a brace stands alone in it",
+		"[restore.programs]\nvi = { run = [\"{1}\"], args = [\"a\"] }":         "restore.programs.vi[0].run: \"{1}\" names no program by itself",
+		`key_form = "kitty"`:                                                   "key_form: \"kitty\" is not full or legacy",
+		`pointer = "window"`:                                                   "pointer: \"window\" is not terminal or alterm",
+		`history = -1`:                                                         "history: ",
+		`history = "many"`:                                                     "history: ",
+		`maximized = "yes"`:                                                    "maximized: ",
+		`text_size = 11`:                                                       "text_size: 11 is not from 12 to 96",
+		`text_size = 97`:                                                       "text_size: 97 is not from 12 to 96",
+		`zoom_modifier = "super"`:                                              "zoom_modifier: \"super\" is not ctrl, alt or shift",
+		`fallback_fonts = "/a.ttf"`:                                            "fallback_fonts: ",
+		`fallback_fonts = ["b.ttf"]`:                                           "fallback_fonts: \"b.ttf\" is not a file's whole path",
+		`prefix = "alt_alt_b"`:                                                 "prefix: ",
+		`prefix = "fn_b"`:                                                      "prefix: ",
+		`prefix = "alt_ctrl_ctrl"`:                                             "prefix: \"alt_ctrl_ctrl\" names no key",
+		`prefix = "ctrl"`:                                                      "prefix: \"ctrl\" names no key",
+		`tap_time = 99`:                                                        "tap_time: 99 is not from 100 to 2000",
+		`prefix = "left_super"`:                                                "prefix: \"left_super\" is a modifier",
+		"[bindings]\nkill = \"c\"\nnew = \"c\"":                                "bindings.kill: c is new's key",
+		"[bindings]\nkill = [\"&\", \"p\"]\nprev = \"p\"":                      "bindings.kill: p is prev's key",
+		"[bindings]\nnew = [\"c\", 3]":                                         "bindings.new[1]: ",
+		"[bindings]\nnew = \"ctrl_b\"":                                         "bindings.new: ctrl_b is the prefix",
+		`prefix = ""`:                                                          "bindings.new: c types",
+		"[bindings]\nlist = 3":                                                 "bindings.list: ",
+		"[links]\nmodifier = \"super\"":                                        "links.modifier: \"super\" is not ctrl, alt or shift",
+		"[links]\nschemes = [\"http://\"]":                                     "links.schemes: \"http://\" is no scheme",
+		"[links]\nschemes = [\"-x\"]":                                          "links.schemes: \"-x\" is no scheme",
+		"[links]\nopener = []":                                                 "links.opener: it names no program",
+		"[colors]\nforeground = \"red\"":                                       "colors.foreground: \"red\" is no color",
+		"[colors]\nforeground = \"#fff\"":                                      "colors.foreground: \"#fff\" is no color",
+		"[colors]\nbackground = \"\"":                                          "colors.background: \"\" is no color",
+		"[colors]\nbackground = \"00ff00\"":                                    "colors.background: \"00ff00\" is no color",
+		"[colors]\nbackground = 0":                                             "colors.background: ",
+		"[colors]\npalette = []":                                               "colors.palette: it has 0 colors, not 16",
+		"[colors]\npalette = \"#000000\"":                                      "colors.palette: ",
+		"[colors]\n" + sixteen("#00000g"):                                      "colors.palette: \"#00000g\" is no color",
 		"[colors]\n" + strings.Replace(sixteen("#000000"), "]", ", \"#000000\"]", 1): "colors.palette: it has 17 colors, not 16",
 		"[chords]\nlist = \"L\"":                                             "chords.list: shift_l types",
 		"[chords]\nlist = \"ctrl_tab\"\nnext = \"ctrl_tab\"":                 "chords.list: ctrl_tab is next's key",
@@ -419,7 +425,7 @@ func TestAProgramIsBoundByItsName(t *testing.T) {
 func TestASessionIsKeptByItsSettings(t *testing.T) {
 	cfg, err := Load(settings(t, "[restore]\nevery = 5\nhistory = 2000\n[restore.programs]\nhtop = { run = [\"htop\", \"-d\"] }\n"+
 		"nvim = [{ file = \"Session.vim\", run = [\"nvim\", \"-S\"] }, { run = [\"nvim\"] }]\n"))
-	want := Restore{5 * time.Second, 2000, map[string][]Again{"htop": {{Run: []string{"htop", "-d"}}}, "nvim": {{"Session.vim", []string{"nvim", "-S"}}, {Run: []string{"nvim"}}}}}
+	want := Restore{5 * time.Second, 2000, map[string][]Again{"htop": {{Run: []string{"htop", "-d"}}}, "nvim": {{File: "Session.vim", Run: []string{"nvim", "-S"}}, {Run: []string{"nvim"}}}}}
 	if err != nil || !reflect.DeepEqual(cfg.Restore, want) {
 		t.Errorf("the settings are %+v, %v; want %+v", cfg.Restore, err, want)
 	}
@@ -438,6 +444,55 @@ func TestASessionIsKeptByItsSettings(t *testing.T) {
 	}
 	if t.Setenv("XDG_STATE_HOME", ""); State("/a/server.sock") != "" {
 		t.Error("with no home there is a state directory")
+	}
+}
+
+// A program's arguments are typed again where a line has an expression for each that matches it
+// whole, and are put where its words say; and none is that a line of text cannot hold, or that a
+// program may take for an option where the line says no option
+func TestALineTakesTheArgumentsItsExpressionsMatch(t *testing.T) {
+	const host = "[A-Za-z0-9_][A-Za-z0-9_.@-]*"
+	for _, c := range []struct {
+		args, run, had, typed []string // typed nil where the line takes them not
+	}{
+		{[]string{host}, []string{"ssh", "{1}"}, []string{"me@far.lan"}, []string{"ssh", "me@far.lan"}},
+		{[]string{host}, []string{"ssh", "-t", "{1}", "tmux new -A -s {1}{{}}"}, []string{"far"}, []string{"ssh", "-t", "far", "tmux new -A -s far{}"}},
+		{[]string{"-p", "[0-9]+", host}, []string{"ssh", "{3}", "-p{2}"}, []string{"-p", "22", "far"}, []string{"ssh", "far", "-p22"}},
+		{nil, []string{"nvim", "{1}"}, []string{"a", "\n"}, []string{"nvim", "{1}"}},
+		{[]string{}, []string{"htop"}, nil, []string{"htop"}},
+		{[]string{}, []string{"htop"}, []string{"-d"}, nil},
+		{[]string{host}, []string{"ssh", "{1}"}, nil, nil},
+		{[]string{host}, []string{"ssh", "{1}"}, []string{"far", "uptime"}, nil},
+		{[]string{host}, []string{"ssh", "{1}"}, []string{"-oProxyCommand=id", "far"}, nil},
+		{[]string{host}, []string{"ssh", "{1}"}, []string{"far;id"}, nil},
+		{[]string{host}, []string{"ssh", "{1}"}, []string{"a b"}, nil},
+		{[]string{host}, []string{"ssh", "{1}"}, []string{""}, nil},
+		{[]string{"a|b"}, []string{"x", "{1}"}, []string{"ab"}, nil},
+		{[]string{"(?m)^a$"}, []string{"x", "{1}"}, []string{"a\nid"}, nil},
+		{[]string{"(?s).*"}, []string{"x", "{1}"}, []string{"-v"}, nil},
+		{[]string{"(?s).*"}, []string{"x", "{1}"}, []string{"a\rid"}, nil},
+		{[]string{"(?s).*"}, []string{"x", "{1}"}, []string{"a\u009bid"}, nil},
+		{[]string{"(?s).*"}, []string{"x", "{1}"}, []string{"a\xff"}, nil},
+		{[]string{"(?s).*"}, []string{"x", "{1}"}, []string{strings.Repeat("a", ArgMost+1)}, nil},
+		{[]string{"(?s).*"}, []string{"x", "{1}"}, []string{"it's $HOME"}, []string{"x", "it's $HOME"}},
+		{[]string{"-.*"}, []string{"x", "{1}"}, []string{"-v"}, []string{"x", "-v"}},
+		{slices.Repeat([]string{".*"}, 5), []string{"x", "{5}"}, slices.Repeat([]string{strings.Repeat("a", ArgMost)}, 5), nil},
+	} {
+		var text strings.Builder
+		q := func(words []string) string { return strings.ReplaceAll(fmt.Sprintf("%q", words), "\" \"", "\", \"") }
+		fmt.Fprintf(&text, "[restore.programs]\nx = { run = %s", q(c.run))
+		if c.args != nil {
+			fmt.Fprintf(&text, ", args = %s", q(c.args))
+		}
+		cfg, err := Load(settings(t, text.String()+" }\n"))
+		if err != nil {
+			t.Errorf("%s: %v", &text, err)
+			continue
+		}
+		line := cfg.Restore.Programs["x"][0]
+		if fits := line.Fits(c.had); fits != (c.typed != nil) || fits && !slices.Equal(line.Typed(c.had), c.typed) {
+			t.Errorf("%s: of %.40q %q is typed, %v", &text, c.had, line.Typed(append(c.had, "", "", "")), fits)
+		}
 	}
 }
 

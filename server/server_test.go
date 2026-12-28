@@ -113,6 +113,7 @@ type fake struct {
 	sizes [][2]int
 	state pty.State
 	job   func() (name, dir string, again time.Duration) // where set, what the kernel says of its foreground
+	args  []string                                       // and that program's arguments
 	group atomic.Int32                                   // and the process group in it
 	edits atomic.Bool                                    // its line editor reads
 	// where set, whether all the program wrote was read
@@ -187,6 +188,13 @@ func (f *fake) Foreground() (name, dir string, group int, again time.Duration) {
 		name, dir, again = job()
 	}
 	return name, dir, f.Group(), again
+}
+
+func (f *fake) Arguments() (string, []string) {
+	name, _, _, _ := f.Foreground()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return name, f.args
 }
 
 func (f *fake) Group() int { return int(f.group.Load()) }

@@ -104,11 +104,10 @@ func kernel(what, id int, b []byte) (_ []byte, all bool) {
 	return b[:n], errno == 0
 }
 
-// argument is process pid's first, "" of one that has ended
-func argument(pid int) string {
-	var b [1024]byte
-	arg, _ := kernel(procArguments, pid, b[:])
-	return unix.ByteSliceToString(arg)
+// arguments are process pid's, a NUL behind each, as much as b holds, and none of one that has ended
+func arguments(pid int, b []byte) []byte {
+	args, _ := kernel(procArguments, pid, b)
+	return args
 }
 
 // directory is process pid's, "" where it was removed or this process may not know it, as of

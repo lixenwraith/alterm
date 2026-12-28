@@ -80,6 +80,32 @@ func (p *PTY) Foreground() (name, dir string, group int, again time.Duration) {
 	return named(arg), directory(pid), group, 0
 }
 
+// argumentsMost is how many bytes of a program's arguments are asked for: one with more is told none
+const argumentsMost = 8 << 10
+
+// Arguments are those of the program that Foreground told of last, where that is in the foreground
+// yet, less the first, which is its name; none where the kernel does not tell them all
+func (p *PTY) Arguments() (name string, args []string) {
+	j := &p.job
+	j.Lock()
+	defer j.Unlock()
+	if group := p.Group(); group == 0 || group != j.group {
+		return "", nil
+	}
+	b := arguments(j.pid, make([]byte, argumentsMost))
+	if len(b) == argumentsMost || len(b) == 0 || b[len(b)-1] != 0 {
+		return "", nil
+	}
+	all := strings.Split(string(b[:len(b)-1]), "\x00")
+	return named(all[0]), all[1:]
+}
+
+// argument is process pid's first, "" of one that has ended
+func argument(pid int) string {
+	var b [1024]byte
+	return unix.ByteSliceToString(arguments(pid, b[:]))
+}
+
 // named is the name of a program by its first argument: the last part of its path, less the
 // dash a login shell has before it and what a program writes of itself behind a colon
 func named(arg string) string {

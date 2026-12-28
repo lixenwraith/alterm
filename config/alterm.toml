@@ -232,8 +232,10 @@ every = 60           # the seconds from one save to the next, up to 86400; 0, no
 history = 0          # the last lines of each session kept with them, up to 1000000; 0, none
 
 # programs run again in their panes, by name: what is typed to the pane's new shell, or a list,
-# of which the first whose file is in the pane's directory:
+# of which the first whose file is in the pane's directory, and whose args match those the program
+# had, an expression for each: those are kept for no other, and {1} in run is the first of them:
 # nvim = [{ file = "Session.vim", run = ["nvim", "-S"] }, { run = ["nvim"] }]
+# ssh = { args = ["[A-Za-z0-9_][A-Za-z0-9_.@-]*"], run = ["ssh", "{1}"] }
 [restore.programs]
 
 [strip]              # the strip of tabs, and pieces of text beside them
