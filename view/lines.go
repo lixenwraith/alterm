@@ -189,7 +189,7 @@ func (v *View) rule(f *Frame) {
 			}
 		})
 	}
-	if of == nil {
+	if of == nil || f.Label == "" && v.Lines.Mark == NoMark {
 		return
 	}
 	labeled, cols := -1, 0
@@ -206,6 +206,9 @@ func (v *View) rule(f *Frame) {
 		PointsLeft: {q.X + q.W, q.Y, q.H, 0, 1}, PointsRight: {q.X - 1, q.Y, q.H, 0, 1}} { // from the line it stands on
 		text, cut := v.Lines.text(kinds[1], Way(way))
 		n := utf8.RuneCountInString(text)
+		if n == 0 {
+			break
+		}
 		free := func(k int) bool { // the side's cell k is of the line alone, no other joins it there, nor is any label on it
 			x, y := s.x+k*s.dx, s.y+k*s.dy
 			if k < 0 || k >= s.n || x < 0 || x >= v.W || y < 0 || y >= v.H || y == bar || y == labeled && k < cols+2 {
@@ -215,7 +218,7 @@ func (v *View) rule(f *Frame) {
 			return lines[y*v.W+x] != 0 && (away.x < 0 || away.x >= v.W || away.y < 0 || away.y >= v.H || lines[away.y*v.W+away.x] == 0)
 		}
 		at := middle(s.n, n, free)
-		if n == 0 || at < 0 {
+		if at < 0 {
 			continue
 		}
 		for _, r := range text {

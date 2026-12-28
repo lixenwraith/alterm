@@ -1005,6 +1005,9 @@ every row, dimmed, of another               -         -      4948
 
 - With none of it set a one-row frame's `draw` is 1,439 instructions for 1,414: whether any is set, and what
   lies over the last frame.
+- The lines are drawn as the focus moves or a tab is laid, and by no other frame. A focus's move draws all four
+  panes: 27.0 us for 24.8 with none of it set, and 29 with a heavy line and a wedge. Nested at 128x38 it is 642
+  bytes, 670 with a mark, and of blocks 553.
 - A pane dimmed costs 0.6 ns a cell of the rows an update marks, 3,808 cells in the last row.
 - A window whose cursor blinks takes 0.7 to 1.4 ms of CPU a second for its 15 s, the build before 0.9 to 1.1,
   three windows of each at once; then neither wakes. With `blink_rest = 0` it goes on taking that.
