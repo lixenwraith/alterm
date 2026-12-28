@@ -176,11 +176,13 @@ func (s *server) cut(short bool) {
 
 // listVersion is the version of list, which another version of the server reads, and
 // listLeast the oldest this one does. Version 1 had no tree, nor what a session and a client
-// have for it, and up to 2 none had what a shell says, nor the cores beside it.
-const listVersion, listLeast = 3, 1
+// have for it, up to 2 none had what a shell says, nor the cores beside it, and up to 3 none when
+// the commands before the last began, what a client draws in and answers, nor what was told.
+const listVersion, listLeast = 4, 1
 
 // listFor is the version of list an alterm reads that speaks a version of the messages: up to
-// 6 those had no tree, and up to 7 nothing of a shell's marks, and so has the list
+// 6 those had no tree, up to 7 nothing of a shell's marks, and at 8 no time in a Found, and so
+// has the list
 func listFor(messages string) int {
 	n, err := strconv.Atoi(messages)
 	switch {
@@ -188,6 +190,8 @@ func listFor(messages string) int {
 		return 1
 	case err == nil && n == 7:
 		return 2
+	case err == nil && n == 8:
+		return 3
 	}
 	return listVersion
 }
@@ -207,6 +211,8 @@ type list struct {
 	Sessions []listed
 	Clients  []joined
 	Tree     tree
+	Says     []wire.Report // all there was to tell of the sessions kept, and how much of it
+	Read     int           // alterm ls was told
 }
 
 // listed is a session of a list: one the server has, or, its terminal closed, one killed or
@@ -224,6 +230,9 @@ type listed struct {
 	Said    said  // the directory that told last, and what the session has beside that
 	Group   int
 	Local   string
+	Times   times // when its shell's commands began, and what they took
+	Draws   bool  // a client told of the terminal's colors, or else a program is told the settings'
+	Colors  []uint32
 	ss      *session // in the server that saved it, or was made of the list
 }
 
@@ -242,6 +251,11 @@ type joined struct {
 	Did, Said      uint32
 	Group          uint32
 	Typed          []uint32
+	Reports        bool
+	Heard          int
+	Answers        bool
+	Draws          bool // it told of the colors it draws in
+	Colors         []uint32
 	c              *conn // in the server made of the list
 }
 
@@ -261,6 +275,7 @@ type seen struct {
 	Titles     uint32
 	Asks       int
 	Typist     bool
+	Asked      []asking
 }
 
 // pack is a list as it is written, or read, by the same steps: a number, or a flag, in eight
@@ -323,6 +338,20 @@ func several[T any](p *pack, fields *[]T, walk func(*T)) {
 	}
 }
 
+// drawn writes or reads the colors of a client, and whether it told of any
+func drawn(p *pack, draws *bool, colors *[]uint32) {
+	p.flag(draws)
+	several(p, colors, func(w *uint32) { num(p, w) })
+}
+
+// colorsOf is them as a wire.Colors told them, nil for none told
+func colorsOf(draws bool, colors []uint32) *wire.Colors {
+	if !draws {
+		return nil
+	}
+	return &wire.Colors{Colors: colors}
+}
+
 // walk writes or reads all of l but its version, which is ahead. Other fields, or another
 // order, are another listVersion: a list of one before is read here by the fields that had.
 func (l *list) walk(p *pack) {
@@ -353,6 +382,12 @@ func (l *list) walk(p *pack) {
 		} else if p.read {
 			c.Status, is.Local = -1, is.Pane.Dir
 		}
+		if l.Version > 3 {
+			p.flag(&is.Pane.Ended, &is.Pane.Failed)
+			num(p, &is.Times.First)
+			several(p, &is.Times.All, func(t *took) { num(p, &t.Began, &t.Took) })
+			drawn(p, &is.Draws, &is.Colors)
+		}
 	})
 	several(p, &l.Clients, func(j *joined) {
 		num(p, &j.Socket)
@@ -382,6 +417,16 @@ func (l *list) walk(p *pack) {
 				num(p, &st.Status)
 				num(p, &st.Mark)
 			}
+			if l.Version > 3 {
+				num(p, &st.Asked)
+				num(p, &st.Asks)
+				several(p, &v.Asked, func(a *asking) {
+					num(p, &a.N)
+					num(p, &a.Sel)
+					num(p, &a.Group)
+					p.flag(&a.Sent)
+				})
+			}
 		})
 		if l.Version > 1 {
 			p.flag(&j.Watches, &j.Whole)
@@ -389,9 +434,22 @@ func (l *list) walk(p *pack) {
 			num(p, &j.Did, &j.Said, &j.Group)
 			several(p, &j.Typed, func(tab *uint32) { num(p, tab) })
 		}
+		if l.Version > 3 {
+			p.flag(&j.Reports, &j.Answers)
+			num(p, &j.Heard)
+			drawn(p, &j.Draws, &j.Colors)
+		}
 	})
 	if l.Version > 1 {
 		l.Tree.walk(p)
+	}
+	if l.Version > 3 {
+		several(p, &l.Says, func(r *wire.Report) {
+			num(p, &r.Session)
+			num(p, &r.At)
+			p.text(&r.Text)
+		})
+		num(p, &l.Read)
 	}
 }
 
@@ -467,24 +525,25 @@ func (k *chest) write(b []byte) (int64, error) {
 	return at, err
 }
 
-// save puts a core's parts in the chest, and where shell says so those below 0 behind them,
-// what a shell said, which an alterm of before they were does not take
-func (k *chest) save(c core.Core, shell bool) (parts []int64, err error) {
+// save puts a core's parts in the chest, for a list of version: up to 2 without those below 0,
+// what a shell said, and up to 3 without those from core.PartLate down, which an alterm of before
+// they were does not take
+func (k *chest) save(c core.Core, version int) (parts []int64, err error) {
 	buf := make([]byte, 4, 1<<20)
-	for n, step := 0, 1; ; n += step {
-		if buf = c.Save(buf[:4], n); len(buf) == 4 && step > 0 && shell {
-			n, step = 0, -1
-			continue
-		} else if len(buf) == 4 {
-			return parts, nil
+	for i, n := range []int{0, -1, core.PartLate}[:min(max(version-1, 1), 3)] {
+		for step := []int{1, -1, -1}[i]; ; n += step {
+			if buf = c.Save(buf[:4], n); len(buf) == 4 {
+				break
+			}
+			binary.LittleEndian.PutUint32(buf, uint32(len(buf)-4))
+			at, err := k.write(buf)
+			if err != nil {
+				return nil, err
+			}
+			parts = append(parts, at)
 		}
-		binary.LittleEndian.PutUint32(buf, uint32(len(buf)-4))
-		at, err := k.write(buf)
-		if err != nil {
-			return nil, err
-		}
-		parts = append(parts, at)
 	}
+	return parts, nil
 }
 
 // errForm is a core saved that this alterm does not take
@@ -848,21 +907,25 @@ func (s *server) save(l *list, k *chest) error {
 	l.Rest = pty.Running()
 	for _, ss := range all {
 		ss.mu.Lock()
-		ss.tells("", "", 0) // what it did since it was looked at last
+		ss.tells("", nil, "", 0) // what it did since it was looked at last
 		ss.mu.Unlock()
 		st, began := ss.prog.State(), int64(0)
 		if ss.command.Began != 0 {
 			began = clock() - int64(time.Since(ss.began))
 		}
+		var colors []uint32
+		if ss.colors != nil {
+			colors = ss.colors.Colors
+		}
 		l.Sessions = append(l.Sessions, listed{ID: ss.id, Program: st, Argv: ss.argv, Dir: ss.dir, Pane: ss.pane, Rev: ss.rev, Began: began,
-			Said: ss.said, Group: ss.group, Local: ss.local, ss: ss})
+			Said: ss.said, Group: ss.group, Local: ss.local, Times: ss.times, Draws: ss.colors != nil, Colors: colors, ss: ss})
 		l.Rest = slices.DeleteFunc(l.Rest, func(pid int) bool { return pid == st.Pid && !st.Ended })
 	}
-	l.Tree = s.tree
+	l.Tree, l.Says, l.Read = s.tree, s.says, s.read
 	err := l.each(func(is *listed) (err error) {
 		is.ss.mu.Lock()
 		defer is.ss.mu.Unlock()
-		is.Core, err = k.save(is.ss.core, l.Version > 2)
+		is.Core, err = k.save(is.ss.core, l.Version)
 		return err
 	})
 	if err == nil {
@@ -878,7 +941,11 @@ func (s *server) staying(asker *conn) (all []joined) {
 			continue
 		}
 		j := joined{Socket: descriptor(c.nc), Hello: c.hello, Read: c.buf[c.at:], Kept: c.kept,
-			Watches: c.watches, Whole: c.whole, Told: c.told, Did: c.did, Said: c.said, Group: c.group}
+			Watches: c.watches, Whole: c.whole, Told: c.told, Did: c.did, Said: c.said, Group: c.group,
+			Reports: c.reports, Heard: c.heard, Answers: c.answers.Load()}
+		if m := c.colors.Load(); m != nil {
+			j.Draws, j.Colors = true, m.Colors
+		}
 		s.tree.tab(func(tb *tab) bool {
 			if tb.typist == c {
 				j.Typed = append(j.Typed, tb.ID)
@@ -890,7 +957,7 @@ func (s *server) staying(asker *conn) (all []joined) {
 		}
 		for id, v := range c.views {
 			n := seen{Session: id, Cols: v.cols, Rows: v.rows, First: v.first, Dirty: v.dirty, Scrolled: v.scrolled, Seq: v.seq,
-				Waiting: v.waiting, State: v.state, Titles: v.titles, Asks: v.asks}
+				Waiting: v.waiting, State: v.state, Titles: v.titles, Asks: v.asks, Asked: v.asked}
 			if n.Over, n.Status = v.ss == nil, v.exited.Status; !n.Over {
 				n.Typist = v.ss.typist.Load() == v
 			}
@@ -1067,12 +1134,15 @@ func rebuild(cfg config.Config, l *list, k *chest) (*server, error) {
 		is.ss.pane, is.ss.rev, is.ss.wrote, is.ss.rang = is.Pane, is.Rev, is.Pane.Wrote, is.Pane.Rang
 		is.ss.said, is.ss.group, is.ss.local = is.Said, is.Group, is.Local
 		is.ss.command, is.ss.began = is.Pane.Command, time.Now().Add(-time.Duration(clock()-is.Began))
+		is.ss.ran, is.ss.failed, is.ss.times = is.Pane.Ended, is.Pane.Failed, is.Times
+		is.ss.colors = colorsOf(is.Draws, is.Colors)
+		is.ss.owns()
 		is.ss.place()
 		return nil
 	}); err != nil {
 		return nil, err
 	}
-	s.tree = l.Tree
+	s.tree, s.says, s.read = l.Tree, l.Says, min(l.Read, len(l.Says))
 	byID := map[uint32]*session{}
 	for _, is := range l.Sessions {
 		switch byID[is.ID] = is.ss; {
@@ -1093,6 +1163,9 @@ func rebuild(cfg config.Config, l *list, k *chest) (*server, error) {
 		c := s.newConn(nil)
 		j.c, c.hello, c.buf, c.kept = c, j.Hello, j.Read, j.Kept
 		c.watches, c.whole, c.told, c.did, c.said, c.group = j.Watches, j.Whole, j.Told, j.Did, j.Said, j.Group
+		c.reports, c.heard = j.Reports, min(j.Heard, len(s.says))
+		c.answers.Store(j.Answers)
+		c.colors.Store(colorsOf(j.Draws, j.Colors))
 		c.moved.Store(c.watches)
 		s.tree.tab(func(tb *tab) bool {
 			if slices.Contains(j.Typed, tb.ID) {
@@ -1105,7 +1178,7 @@ func rebuild(cfg config.Config, l *list, k *chest) (*server, error) {
 		}
 		for _, n := range j.Views {
 			v := &view{c: c, cols: n.Cols, rows: n.Rows, first: n.First, dirty: n.Dirty, scrolled: n.Scrolled, seq: n.Seq,
-				waiting: n.Waiting, state: n.State, titles: n.Titles, asks: n.Asks}
+				waiting: n.Waiting, state: n.State, titles: n.Titles, asks: n.Asks, asked: n.Asked}
 			c.views[n.Session] = v
 			if n.Over {
 				v.exited = wire.Exited{Session: n.Session, Status: n.Status}

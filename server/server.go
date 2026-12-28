@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
@@ -27,6 +28,7 @@ import (
 	"github.com/lixenwraith/alterm/config"
 	"github.com/lixenwraith/alterm/core"
 	"github.com/lixenwraith/alterm/wire"
+	"github.com/lixenwraith/color"
 	"golang.org/x/sys/unix"
 )
 
@@ -175,7 +177,10 @@ type server struct {
 	grace time.Duration // endGrace
 	ln    *net.UnixListener
 	lock  *os.File // the socket's directory
-	start func(id uint32, argv []string, dir string, cols, rows int) (program, error)
+	start func(id, over uint32, argv []string, dir string, cols, rows int) (program, error)
+
+	colors []uint32 // the settings', as wire.Colors has a client's
+	may    uint8    // what the settings let a program do with the system's selections
 
 	gate      gate        // which a hand-over shuts
 	replacing atomic.Bool // one is under way
@@ -183,7 +188,8 @@ type server struct {
 	ends []os.Signal   // those that tell it to end
 	back chan struct{} // closed once what was kept is brought back, nil in a server that brings back nothing
 	kept *shelf        // where it keeps its sessions for the next one, nil for nowhere; under mu, as is
-	says []string      // what of that is still to be told
+	says []wire.Report // all there was to tell of that, and how much of it alterm ls was told
+	read int
 
 	collect    func()      // debug.FreeOSMemory
 	collecting atomic.Bool // it is to run
@@ -200,8 +206,21 @@ type server struct {
 }
 
 func newServer(cfg config.Config, ln *net.UnixListener, lock *os.File) *server {
-	return &server{cfg: cfg, uid: os.Getuid(), grace: endGrace, ln: ln, lock: lock, start: startProgram, ends: ends(), collect: debug.FreeOSMemory,
-		sessions: make(map[uint32]*session), past: make(map[uint32]*session), conns: make(map[*conn]bool)}
+	s := &server{cfg: cfg, uid: os.Getuid(), grace: endGrace, ln: ln, lock: lock, start: startProgram, ends: ends(), collect: debug.FreeOSMemory,
+		sessions: make(map[uint32]*session), past: make(map[uint32]*session), conns: make(map[*conn]bool), colors: make([]uint32, core.PaletteLen)}
+	own := func(i int, c color.RGB) { s.colors[i] = 1<<24 | uint32(c.R)<<16 | uint32(c.G)<<8 | uint32(c.B) }
+	for i, c := range cfg.Colors.Palette {
+		own(i, c)
+	}
+	own(256, cfg.Colors.Foreground)
+	own(257, cfg.Colors.Background)
+	if cfg.ProgramCopy {
+		s.may |= core.MayCopy
+	}
+	if cfg.ProgramPaste {
+		s.may |= core.MayPaste
+	}
+	return s
 }
 
 // serve accepts clients until no session and no client is left
@@ -298,10 +317,15 @@ type conn struct {
 	// numbers done, and told; and the group of the session it attached to last. And for its
 	// writer, that it may be owed something.
 	watches, whole, hears bool
+	reports               bool // it is told what the server says too, of which it heard so much
+	heard                 int
 	told                  uint64
 	did, said             uint32
 	group                 uint32
 	moved                 atomic.Bool
+
+	answers atomic.Bool                 // it answers a program's question for a selection
+	colors  atomic.Pointer[wire.Colors] // those it draws in, nil where it told none
 
 	asked     atomic.Pointer[wire.Search] // the search asked for last, nil once answered or ended
 	searching bool                        // a goroutine looks for it; under mu
@@ -555,9 +579,16 @@ func (c *conn) handle(kind wire.Type, payload []byte) bool {
 		})
 	case *wire.Watch:
 		c.s.mu.Lock()
-		c.watches, c.whole, c.told = true, true, 0
+		c.watches, c.whole, c.told, c.reports = true, true, 0, m.Reports
+		c.answers.Store(m.Answers)
 		c.owed(c.did)
 		c.s.mu.Unlock()
+	case *wire.Colors:
+		c.drawsIn(m)
+	case *wire.Answer:
+		if ss, v := c.view(m.Session); ss != nil {
+			ss.answer(v, m)
+		}
 	case *wire.Change:
 		c.alter(m.N, func(t *tree) (ends []uint32, used []*tab, err error) {
 			was := t.of(m)
@@ -664,6 +695,27 @@ func (c *conn) attach(a *wire.Attach) {
 	c.wake()
 }
 
+// drawsIn takes the colors the client draws in, which the sessions it typed in last are told
+func (c *conn) drawsIn(m *wire.Colors) {
+	c.colors.Store(m)
+	c.mu.Lock()
+	views := slices.Collect(maps.Values(c.views))
+	c.mu.Unlock()
+	for _, v := range views {
+		c.mu.Lock()
+		ss := v.ss
+		c.mu.Unlock()
+		if ss == nil {
+			continue
+		}
+		ss.mu.Lock()
+		if ss.typist.Load() == v {
+			ss.own(c)
+		}
+		ss.mu.Unlock()
+	}
+}
+
 // hear has the client told of the tree no more until an answer went, or again
 func (c *conn) hear(first bool) {
 	c.s.mu.Lock()
@@ -742,6 +794,7 @@ func (c *conn) fit(ids []uint32) {
 		if ss, v := c.view(id); ss != nil {
 			ss.mu.Lock()
 			ss.typist.Store(v)
+			ss.own(c)
 			ss.fit(v)
 			ss.mu.Unlock()
 		}
@@ -773,7 +826,8 @@ func (c *conn) owed(n uint32) {
 }
 
 // tree appends to dst what the client is owed of the tree: what changed since it was told
-// last, whole where it asked for that, and the last of its numbers done. It is not told where
+// last, whole where it asked for that, and the last of its numbers done; and what the server says
+// that it did not hear yet, where it asks for that. It is not told where
 // it is to hear of an Attached first, whose going wakes its writer.
 func (c *conn) tree(dst []byte) (_ []byte, told bool) {
 	s := c.s
@@ -795,6 +849,9 @@ func (c *conn) tree(dst []byte) (_ []byte, told bool) {
 	c.whole, c.told, c.said, m.N = false, s.tree.Rev, c.did, c.did
 	if due {
 		dst = wire.Append(dst, m)
+	}
+	for ; c.reports && c.heard < len(s.says); c.heard++ {
+		dst = wire.Append(dst, &s.says[c.heard])
 	}
 	return dst, true
 }

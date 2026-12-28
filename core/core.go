@@ -33,19 +33,26 @@ const (
 )
 
 // Form is the version of the form Save gives a core in, which doc/core.md lays out,
-// FormLeast the oldest that Load takes, and PartMost the bytes a part has at most
+// FormLeast the oldest that Load takes, and PartMost the bytes a part has at most. From
+// PartLate down are the parts that a core of before there were any does not take.
 const (
 	Form      = 1
 	FormLeast = 1
 	PartMost  = 4 << 20
+	PartLate  = -1 << 16
 )
 
 // ABI is the version of the boundary in C, which a library answers with: any change to
 // altcore.h makes the next
-const ABI = 2
+const ABI = 3
 
-// PaletteLen is how many colors Palette gives
-const PaletteLen = 258
+// PaletteLen is how many colors Palette gives, and ColorsLen how many a terminal has, as Own
+// numbers them: Palette's, those of OSC 12 to 19 from 258 on, the cursor's the first, and those
+// of OSC 5 from 266 on
+const (
+	PaletteLen = 258
+	ColorsLen  = 271
+)
 
 // The selections a program sets, as Clipboard numbers them
 const (
@@ -54,20 +61,31 @@ const (
 	Selections
 )
 
+// What a program may do with the system's selections, a bit each, as Own tells a core
+const (
+	MayCopy  uint8 = 1 << iota // put its own there
+	MayPaste                   // ask for what is there
+)
+
 // The marks a shell prints by OSC 133, as Core.Mark finds them and State has the last
 const (
 	MarkPrompt uint8 = iota + 1 // A: its prompt begins
 	MarkLine                    // B: the command line begins
 	MarkOutput                  // C: a command begins, and what it prints
 	MarkEnd                     // D: the command ended
+	MarkFailed                  // to Core.Mark alone, a MarkEnd that ended a command with a status but 0
 )
 
 // MarkMost is how many marks a row holds: one more is dropped
 const MarkMost = 255
 
 // Mark is where a shell's mark stands: before cell X of row Y, or with X the width past its
-// last; and the status that MarkEnd gave, -1 where it gave none
-type Mark struct{ Y, X, Status int32 }
+// last; the status that MarkEnd gave, -1 where it gave none; and which command it began or
+// ended, by State.Commands as that one began, 0 for none or one not known any more
+type Mark struct {
+	Y, X, Status int32
+	Command      uint32
+}
 
 // Core is one terminal's parser and screen, with the lines that scrolled off it.
 // Rows are numbered from the screen's top row, 0: row -1 is the newest line of
@@ -130,13 +148,24 @@ type Core interface {
 	// 1<<24 | R<<16 | G<<8 | B where it set one and 0 where it set none
 	Palette(dst []uint32) []uint32
 
+	// Own tells the core of the terminal it is shown in, for what a program asks of that: its
+	// colors as Palette has them, ColorsLen at most, 0 and those left out for ones not known;
+	// and what of MayCopy and MayPaste the program may
+	Own(p []uint32, may uint8)
+
+	// Answer gives the program p, what its question n for a selection asked for, where that is
+	// one of the last eight by State().Asks and not answered yet: with none that nothing is there
+	Answer(n uint32, p []byte)
+
 	// Clipboard appends to dst what the program last put on selection sel, and
 	// returns the State().Copies it was put there at, 0 where it put nothing
 	Clipboard(dst []byte, sel int) ([]byte, uint32)
 
 	// Save appends to dst part n, from 0, of what Load makes a core of that goes on as
-	// this one does, and nothing past the last part. Those from -1 down, which may be left
-	// out and with them what a shell said, go behind the last. It changes nothing.
+	// this one does, and nothing past the last part. Behind the last go those from -1 down,
+	// what a shell said, and behind these those from PartLate down, which commands its marks
+	// are of and what the program asked. Either may be left out, the first with the second.
+	// It changes nothing.
 	Save(dst []byte, n int) []byte
 
 	// Load takes a saved core's parts into one just made, in order, and then an empty
@@ -166,6 +195,9 @@ type State struct {
 
 	Keys   uint8 // the key protocol's flags in force
 	Cursor uint8 // the cursor's shape as DECSCUSR numbers it, 0 the terminal's own
+
+	Asked uint8  // which selection each of the last eight questions was for, the last's the lowest bit: set for the primary
+	Asks  uint32 // the questions for a selection so far, but those a program that may not is answered at once
 }
 
 // Mode is the set of modes a program has turned on

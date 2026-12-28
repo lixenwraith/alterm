@@ -30,6 +30,7 @@ import (
 	"github.com/lixenwraith/alterm/core"
 	"github.com/lixenwraith/alterm/pty"
 	"github.com/lixenwraith/alterm/wire"
+	"github.com/lixenwraith/color"
 	"github.com/lixenwraith/terminal"
 	"golang.org/x/sys/unix"
 )
@@ -67,7 +68,7 @@ func shortDir(t testing.TB) string {
 
 // serve is a server on a socket of its own, its sessions run by start or as
 // pty runs them where start is nil, made as each of set has it
-func serve(t testing.TB, cfg config.Config, start func(uint32, []string, string, int, int) (program, error), set ...func(*server)) string {
+func serve(t testing.TB, cfg config.Config, start func(uint32, uint32, []string, string, int, int) (program, error), set ...func(*server)) string {
 	t.Helper()
 	path := filepath.Join(shortDir(t), "alterm", "server.sock")
 	ln, lock, err := listen(path)
@@ -112,6 +113,7 @@ type fake struct {
 	sizes [][2]int
 	state pty.State
 	job   func() (name, dir string, again time.Duration) // where set, what the kernel says of its foreground
+	args  []string                                       // and that program's arguments
 	group atomic.Int32                                   // and the process group in it
 	edits atomic.Bool                                    // its line editor reads
 	// where set, whether all the program wrote was read
@@ -120,9 +122,9 @@ type fake struct {
 
 // fakes is a start that hands each session's fake program out on the channel,
 // refusing past max
-func fakes(max int) (func(uint32, []string, string, int, int) (program, error), chan *fake) {
+func fakes(max int) (func(uint32, uint32, []string, string, int, int) (program, error), chan *fake) {
 	ch := make(chan *fake, max)
-	return func(_ uint32, _ []string, dir string, _, _ int) (program, error) {
+	return func(_, _ uint32, _ []string, dir string, _, _ int) (program, error) {
 		f := &fake{dir: dir, state: pty.State{Terminal: -1}, out: make(chan []byte), ended: make(chan struct{})}
 		select {
 		case ch <- f:
@@ -186,6 +188,13 @@ func (f *fake) Foreground() (name, dir string, group int, again time.Duration) {
 		name, dir, again = job()
 	}
 	return name, dir, f.Group(), again
+}
+
+func (f *fake) Arguments() (string, []string) {
+	name, _, _, _ := f.Foreground()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return name, f.args
 }
 
 func (f *fake) Group() int { return int(f.group.Load()) }
@@ -387,6 +396,16 @@ func (c *client) text(id uint32) string {
 
 func key(id uint32, k terminal.Key, r rune) *wire.Input {
 	return &wire.Input{Session: id, Event: terminal.Event{Type: terminal.EventKey, Key: k, Rune: r}}
+}
+
+// within fails t of what unless holds comes to within five seconds
+func within(t *testing.T, what string, holds func() bool) {
+	t.Helper()
+	for end := time.Now().Add(5 * time.Second); !holds(); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal(what)
+		}
+	}
 }
 
 // Every client of a session ends with its screen: two attached to one, sent its
@@ -805,21 +824,13 @@ func TestNoClientKeepsAnEndedSessionPastItsGrace(t *testing.T) {
 		}
 		return runtime.NumGoroutine(), descriptors
 	}
-	within := func(t *testing.T, what string, holds func() bool) {
-		t.Helper()
-		for end := time.Now().Add(5 * time.Second); !holds(); time.Sleep(5 * time.Millisecond) {
-			if time.Now().After(end) {
-				t.Fatal(what)
-			}
-		}
-	}
 	told := func(a *client) {
 		a.t.Helper()
 		if m := a.until("its end", func(m wire.Message) bool { _, ok := m.(*wire.Exited); return ok }).(*wire.Exited); m.Status != 3 {
 			a.t.Errorf("the end is told as %d, want 3", m.Status)
 		}
 	}
-	first, err := startProgram(1, []string{"true"}, "/", 20, 5) // what every later program shares starts with it
+	first, err := startProgram(1, 0, []string{"true"}, "/", 20, 5) // what every later program shares starts with it
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1200,13 +1211,227 @@ func TestAShellsMachineIsThisOneOrAnother(t *testing.T) {
 	}
 }
 
-// A session's program is told its session's number, and one it starts too
+// A session's program is told its session's number, and one it starts too; and one that a key
+// started the number of the session that was pressed over
 func TestAProgramKnowsItsSession(t *testing.T) {
 	t.Setenv("ALTERM_SESSION", "77") // the server's own, one started in another alterm
+	t.Setenv("ALTERM_OVER", "78")
 	a := dial(t, serve(t, config.Default(), nil), true)
-	for range 2 {
-		id := a.attach(0, 40, 5, "sh", "-c", `echo "in $ALTERM_SESSION, $(env | grep -c ^ALTERM_SESSION=)"; read x`)
-		a.shows(id, fmt.Sprintf("in %d, 1", id))
+	for _, over := range []uint32{0, 1, 1 << 31} {
+		a.send(&wire.Attach{Cols: 60, Rows: 5, Over: over, Argv: []string{"sh", "-c", `echo "in $ALTERM_SESSION over ${ALTERM_OVER:-0}, $(env | grep -c ^ALTERM_)"; read x`}})
+		id := a.until("an Attached", func(m wire.Message) bool { _, ok := m.(*wire.Attached); return ok }).(*wire.Attached).Session
+		a.shows(id, fmt.Sprintf("in %d over %d, %d", id, over, 1+min(over, 1)))
+	}
+}
+
+// answered is what the program is sent past n bytes once a write of in is read, and what a client
+// that asks behind it was sent before; as many bytes of it as want at least
+func (f *fake) answered(t *testing.T, in, want string) {
+	t.Helper()
+	f.mu.Lock()
+	n := len(f.in)
+	f.mu.Unlock()
+	f.write(in)
+	if got := f.sent(t, n+len(want))[n:]; got != want {
+		t.Errorf("%q is answered %q, want %q", in, got, want)
+	}
+}
+
+// A program that asks for a color it did not set is told the one that the client which typed last
+// draws in: the settings' as long as no client said, and the terminal's own where one says that it
+// knows none. A client that leaves is the last yet, till another types.
+func TestAColorAskedForIsTheClientsThatTypedLast(t *testing.T) {
+	cfg := config.Default()
+	cfg.Colors.Background, cfg.Colors.Palette[1] = color.RGB{R: 0xfd, G: 0xf6, B: 0xe3}, color.RGB{R: 1}
+	start, programs := fakes(2)
+	path := serve(t, cfg, start)
+	a, b := dial(t, path, true), dial(t, path, true)
+	id := a.attach(0, 20, 5)
+	f := <-programs
+	const asks = "\x1b]11;?\a\x1b]4;1;?\a"
+	says := func(ground, red string) string { return "\x1b]11;rgb:" + ground + "\a\x1b]4;1;rgb:" + red + "\a" }
+	const xterms = "cdcd/0000/0000"
+	f.answered(t, asks, says("fdfd/f6f6/e3e3", "0101/0000/0000"))
+	tells := func(c *client, colors []uint32) {
+		c.send(&wire.Colors{Colors: colors})
+		c.list() // it is taken by then
+	}
+	tells(a, []uint32{257: 1<<24 | 0x102030})
+	f.answered(t, asks, says("1010/2020/3030", xterms))
+	tells(b, []uint32{1: 1<<24 | 0x040506, 257: 1<<24 | 0x070809})
+	b.attach(id, 20, 5)
+	f.answered(t, asks, says("1010/2020/3030", xterms))
+	types := func(c *client) {
+		c.send(&wire.Input{Session: id, Event: terminal.Event{Type: terminal.EventPaste, Text: "x"}})
+		c.list()
+		within(t, "nothing is typed", func() bool { f.mu.Lock(); defer f.mu.Unlock(); return f.in[len(f.in)-1] == 'x' })
+	}
+	types(b)
+	f.answered(t, asks, says("0707/0808/0909", "0404/0505/0606"))
+	b.nc.Close()
+	within(t, "the client is there yet", func() bool { return a.list()[0].Clients == 1 })
+	f.answered(t, asks, says("0707/0808/0909", "0404/0505/0606"))
+	types(a)
+	f.answered(t, asks, says("1010/2020/3030", xterms))
+	tells(a, nil)
+	_, ground := terminal.CellColors(core.Cell{Attrs: terminal.AttrFgDefault | terminal.AttrBgDefault})
+	f.answered(t, asks, says(fmt.Sprintf("%02[1]x%02[1]x/%02[2]x%02[2]x/%02[3]x%02[3]x", ground.R, ground.G, ground.B), xterms))
+	f.answered(t, "\x1b]11;#010203\a\x1b]11;?\a", "\x1b]11;rgb:0101/0202/0303\a")
+}
+
+// What a program may do with the selections is told it as the settings have it, and a question for
+// one is answered at once and in its turn, by nothing, where they do not let it ask, or where the
+// client that typed last answers none
+func TestAQuestionForASelectionIsAnsweredAtOnceWhereNoClientDoes(t *testing.T) {
+	const asks, nothing = "\x1b[c\x1b]52;c;?\a\x1b[5n\x1b]52;p;?\x1b\\", "\x1b]52;c;\a\x1b[0n\x1b]52;p;\x1b\\"
+	for _, c := range []struct {
+		copies, pastes, answers bool
+		want                    string
+	}{
+		{false, false, true, "\x1b[?64;6;21;22;28c" + nothing}, {true, false, true, "\x1b[?64;6;21;22;28;52c" + nothing},
+		{false, true, false, "\x1b[?64;6;21;22;28c\x1b[0n\x1b]52;c;\a\x1b]52;p;\x1b\\"},
+	} {
+		cfg := config.Default()
+		cfg.ProgramCopy, cfg.ProgramPaste = c.copies, c.pastes
+		start, programs := fakes(1)
+		a := dial(t, serve(t, cfg, start), true)
+		a.send(&wire.Watch{Answers: c.answers})
+		id := a.attach(0, 20, 5)
+		(<-programs).answered(t, asks, c.want)
+		a.shows(id, "")
+	}
+}
+
+// A question for a selection goes to the client that typed last, where it says that it answers one,
+// and its answer to the program once: not where another program reads the terminal by then, and by
+// nothing where the client leaves. Of more than eight that wait the last eight are asked.
+func TestAQuestionForASelectionIsTheClientsToAnswerThatTypedLast(t *testing.T) {
+	cfg := config.Default()
+	cfg.ProgramPaste = true
+	start, programs := fakes(1)
+	path := serve(t, cfg, start)
+	a, b := dial(t, path, true), dial(t, path, true)
+	a.send(&wire.Watch{Answers: true})
+	b.send(&wire.Watch{Answers: true})
+	id := a.attach(0, 20, 5)
+	f := <-programs
+	b.attach(id, 20, 5)
+	asked := func(c *client) *wire.Asked {
+		t.Helper()
+		return c.until("a question", func(m wire.Message) bool { _, ok := m.(*wire.Asked); return ok }).(*wire.Asked)
+	}
+	took := func(n int, want string) { // past the first n bytes the program was sent
+		t.Helper()
+		if got := f.sent(t, n+len(want)); got[n:] != want {
+			t.Errorf("the program is sent %q, want %q", got[n:], want)
+		}
+	}
+	f.write("\x1b]52;c;?\a\x1b]52;s;?\x1b\\")
+	if one, two := asked(a), asked(a); *one != (wire.Asked{Session: id, N: 1}) || *two != (wire.Asked{Session: id, N: 2, Sel: core.SelPrimary}) {
+		t.Fatalf("the client is asked %+v and %+v", one, two)
+	}
+	f.write("x") // an update is made while both wait
+	a.until("that update", func(m wire.Message) bool {
+		if q, ok := m.(*wire.Asked); ok {
+			t.Errorf("a client is asked once more, %+v", q)
+		}
+		return strings.HasPrefix(a.text(id), "x")
+	})
+	for _, m := range []*wire.Answer{{Session: id, N: 2, Data: "hello"}, {Session: id, N: 2, Data: "again"}, {Session: id, N: 3, Data: "none"}, {Session: 9, N: 1, Data: "none"}} {
+		a.send(m)
+	}
+	b.send(&wire.Answer{Session: id, N: 1, Data: "who was not asked"})
+	b.list()
+	a.send(&wire.Answer{Session: id, N: 1})
+	took(0, "\x1b]52;s;aGVsbG8=\x1b\\\x1b]52;c;\a")
+	n := len(f.sent(t, 0))
+	f.write("\x1b]52;c;?\a")
+	late := asked(a)
+	f.group.Store(7) // the one that asked is gone from in front
+	a.send(&wire.Answer{Session: id, N: late.N, Data: "late"})
+	a.list()
+	b.send(&wire.Input{Session: id, Event: terminal.Event{Type: terminal.EventPaste, Text: "x"}})
+	took(n, "x")
+	f.write(strings.Repeat("\x1b]52;c;?\a", 9))
+	for i := range uint32(8) {
+		if got := asked(b); got.N != late.N+2+i {
+			t.Errorf("of nine questions the %d. asked is %+v", i, got)
+		}
+	}
+	b.send(&wire.Detach{Session: id})
+	took(n, "x"+strings.Repeat("\x1b]52;c;\a", 8))
+	if m := a.next(50 * time.Millisecond); m != nil {
+		if _, ok := m.(*wire.Asked); ok {
+			t.Errorf("a client that did not type last is asked %+v", m)
+		}
+	}
+}
+
+// What the server has to tell is told each client once that asks for it, whether it was there as
+// that came to be or came later, behind the tree, and once who asks as alterm ls does
+func TestAReportIsToldEachClientOnce(t *testing.T) {
+	var s *server
+	path := serve(t, config.Default(), nil, func(made *server) { s = made })
+	s.say(0, "2 are %s", "back\n")
+	a, none := dial(t, path, true), dial(t, path, true)
+	a.attach(0, 20, 5, "sh", "-c", "read x")
+	told := func(c *client, want ...string) {
+		t.Helper()
+		var got []string
+		c.send(&wire.List{})
+		tree := false
+		c.until("the sessions", func(m wire.Message) bool {
+			switch m := m.(type) {
+			case *wire.Tree:
+				tree = true
+			case *wire.Report:
+				if got = append(got, fmt.Sprintf("%d %s", m.Session, m.Text)); time.Since(time.Unix(0, m.At)) > time.Minute || len(c.tree.Order) == 0 {
+					t.Errorf("a report is told of %v, behind a tree: %v", time.Unix(0, m.At), tree)
+				}
+			}
+			_, ok := m.(*wire.Sessions)
+			return ok && (len(got) >= len(want))
+		})
+		if !slices.Equal(got, want) {
+			t.Errorf("a client is told %q, want %q", got, want)
+		}
+	}
+	watch := func(c *client, m *wire.Watch) {
+		c.send(m)
+		c.until("the tree", func(m wire.Message) bool { _, ok := m.(*wire.Tree); return ok })
+	}
+	watch(none, &wire.Watch{Answers: true})
+	watch(a, &wire.Watch{Reports: true})
+	within(t, "a client is not told", func() bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return slices.ContainsFunc(slices.Collect(maps.Keys(s.conns)), func(c *conn) bool { return c.heard == 1 })
+	})
+	told(a, "0 2 are back")
+	s.say(3, "vi ran in it")
+	within(t, "a client is not told", func() bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return slices.ContainsFunc(slices.Collect(maps.Keys(s.conns)), func(c *conn) bool { return c.heard == 2 })
+	})
+	told(a, "3 vi ran in it")
+	watch(a, &wire.Watch{Reports: true})
+	told(a)
+	told(none)
+	b := dial(t, path, true)
+	watch(b, &wire.Watch{Reports: true})
+	within(t, "a client is not told", func() bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		n := 0
+		for c := range s.conns {
+			n += c.heard
+		}
+		return n == 4
+	})
+	told(b, "0 2 are back", "3 vi ran in it")
+	if got := reportOf(path); got != "2 are back\n  session 3: vi ran in it" || reportOf(path) != "" {
+		t.Errorf("who asks for all is told %q", got)
 	}
 }
 

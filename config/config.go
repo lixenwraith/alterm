@@ -18,6 +18,7 @@ import (
 	"runtime"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -366,6 +367,7 @@ type Config struct {
 	Shell           string            // the program a new session runs; empty for the user's shell
 	History         int               // the lines of history a session keeps
 	ProgramCopy     bool              // a program may set the clipboard and the primary selection
+	ProgramPaste    bool              // and may ask for them
 	Prefix          Chord             // the key that leads a command; none, the bindings are pressed alone
 	TapTime         time.Duration     // what a modifier tapped twice may take, from its first press on
 	Bindings        Keys              // each command's keys after the prefix
@@ -387,10 +389,86 @@ type Restore struct {
 }
 
 // Again is a line that runs a program again, typed to its pane's new shell: the first of its
-// program's whose File is in the pane's directory, "" for whatever is there
+// program's whose File is in the pane's directory, "" for whatever is there, and whose Args, a
+// regular expression each, fit the arguments the program had, nil for whatever it had. With Args a
+// word of Run has the n-th argument in the place of {n}, and a brace that is text typed twice.
 type Again struct {
 	File string   `toml:"file"`
+	Args []string `toml:"args"`
 	Run  []string `toml:"run"`
+}
+
+// ArgMost and ArgsMost bound an argument that is typed again, and all of a program's, in bytes, and
+// ArgCount how many
+const ArgMost, ArgsMost, ArgCount = 1 << 10, 4 << 10, 64
+
+// Fits is whether args are ones the line has typed again: as many as its Args, each of which that
+// one's matches whole, with none that a line cannot hold as it is, for a control character or as it
+// is no UTF-8, and one that begins with a dash, which a program may take for an option, only where
+// its expression begins with that too
+func (a *Again) Fits(args []string) bool {
+	if a.Args == nil || len(args) != len(a.Args) {
+		return a.Args == nil
+	}
+	size := 0
+	for i, arg := range args {
+		if size += len(arg); len(arg) > ArgMost || size > ArgsMost || !utf8.ValidString(arg) || strings.ContainsFunc(arg, unicode.IsControl) ||
+			strings.HasPrefix(arg, "-") && !strings.HasPrefix(a.Args[i], "-") {
+			return false
+		}
+		if whole, err := wholly(a.Args[i]); err != nil || !whole.MatchString(arg) {
+			return false
+		}
+	}
+	return true
+}
+
+// wholly is expr as it matches a whole text alone
+func wholly(expr string) (*regexp.Regexp, error) {
+	if _, err := regexp.Compile(expr); err != nil { // as it is, for what follows not to make it another
+		return nil, err
+	}
+	return regexp.Compile(`\A(?:` + expr + `)\z`)
+}
+
+// Typed is the words of Run for a program that had args, which Fit
+func (a *Again) Typed(args []string) []string {
+	if a.Args == nil {
+		return a.Run
+	}
+	words := make([]string, len(a.Run))
+	for i, w := range a.Run {
+		words[i], _ = filled(w, args)
+	}
+	return words
+}
+
+// filled is word with the n-th of args in the place of each {n}, and why it is none that can be
+func filled(word string, args []string) (string, error) {
+	var b strings.Builder
+	for {
+		i := strings.IndexAny(word, "{}")
+		if i < 0 {
+			b.WriteString(word)
+			return b.String(), nil
+		}
+		b.WriteString(word[:i])
+		if word = word[i:]; strings.HasPrefix(word[1:], word[:1]) {
+			b.WriteByte(word[0])
+			word = word[2:]
+			continue
+		}
+		in, rest, closed := strings.Cut(word[1:], "}")
+		if word[0] == '}' || !closed {
+			return "", errors.New("a brace stands alone in it, where one that is text is typed twice")
+		}
+		n, err := strconv.Atoi(in)
+		if err != nil || n < 1 || n > len(args) {
+			return "", fmt.Errorf("\"{%s}\" is none of its %d args", in, len(args))
+		}
+		b.WriteString(args[n-1])
+		word = rest
+	}
 }
 
 // keepMost bounds the seconds from one save to the next
@@ -559,6 +637,7 @@ type document[list, keys, named, lines, pieces any] struct {
 	Shell           string `toml:"shell"`
 	History         int    `toml:"history"`
 	ProgramCopy     bool   `toml:"program_copy"`
+	ProgramPaste    bool   `toml:"program_paste"`
 	Prefix          string `toml:"prefix"`
 	TapTime         int    `toml:"tap_time"`
 	Bindings        keys   `toml:"bindings"`
@@ -795,6 +874,7 @@ func (cfg *Config) Keep(was *Config) (own, servers []string) {
 		{"vsync", cfg.VSync == was.VSync, &own},
 		{"fallback_fonts", slices.Equal(cfg.FallbackFonts, was.FallbackFonts), &own},
 		{"shell", cfg.Shell == was.Shell, &servers}, {"history", cfg.History == was.History, &servers},
+		{"program_paste", cfg.ProgramPaste == was.ProgramPaste, &servers},
 		{"restore", reflect.DeepEqual(cfg.Restore, was.Restore), &servers},
 	} {
 		if !s.same {
@@ -802,7 +882,7 @@ func (cfg *Config) Keep(was *Config) (own, servers []string) {
 		}
 	}
 	cfg.Frontend, cfg.Maximized, cfg.VSync, cfg.FallbackFonts = was.Frontend, was.Maximized, was.VSync, was.FallbackFonts
-	cfg.Shell, cfg.History, cfg.Restore = was.Shell, was.History, was.Restore
+	cfg.Shell, cfg.History, cfg.Restore, cfg.ProgramPaste = was.Shell, was.History, was.Restore, was.ProgramPaste
 	cfg.Panes.DrawnWedge = was.Panes.DrawnWedge // by the face its window opened with
 	return own, servers
 }
@@ -1051,7 +1131,7 @@ func (f file) config(given [len(tables)]spelled) (Config, []fault) {
 			refuse(key, "%d is not from %d to %d", v, least, most)
 		}
 	}
-	cfg := Config{Shell: f.Shell, History: f.History, ProgramCopy: f.ProgramCopy, Maximized: f.Maximized, VSync: f.VSync, TextSize: f.TextSize, FallbackFonts: f.FallbackFonts, NestedChords: f.NestedChords,
+	cfg := Config{Shell: f.Shell, History: f.History, ProgramCopy: f.ProgramCopy, ProgramPaste: f.ProgramPaste, Maximized: f.Maximized, VSync: f.VSync, TextSize: f.TextSize, FallbackFonts: f.FallbackFonts, NestedChords: f.NestedChords,
 		Frontend: Frontend(pick("frontend", f.Frontend, frontends[:])), Pointer: Pointer(pick("pointer", f.Pointer, pointers[:])),
 		KeyForm: KeyForm(pick("key_form", f.KeyForm, keyForms[:])), Strip: readStrip(&f.Strip, refuse, pick, within)}
 	within("history", f.History, 0, MaxHistory)
@@ -1152,6 +1232,24 @@ programs:
 			}
 			if slices.ContainsFunc(line.Run, func(word string) bool { return strings.ContainsFunc(word, unicode.IsControl) }) {
 				clash(at+".run", key, "it holds a control character, which a shell would act on")
+			}
+			if len(line.Args) > ArgCount {
+				clash(at+".args", key, "it has %d expressions, more than %d", len(line.Args), ArgCount)
+			}
+			for _, expr := range line.Args {
+				if _, err := wholly(expr); err != nil {
+					clash(at+".args", key, "%v", err)
+				}
+			}
+			for k, word := range line.Run {
+				if line.Args == nil {
+					break
+				}
+				if _, err := filled(word, line.Args); err != nil {
+					clash(at+".run", key, "%v", err)
+				} else if k == 0 && word != line.Typed(line.Args)[0] {
+					clash(at+".run", key, "%q names no program by itself", word)
+				}
 			}
 			if line.File != "" && !filepath.IsLocal(line.File) {
 				clash(at+".file", key, "%q is no file of the pane's own directory", line.File)

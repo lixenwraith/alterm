@@ -49,16 +49,15 @@ func (p *PTY) leader() int { return 0 }
 
 func proc(pid int) string { return "/proc/" + strconv.Itoa(pid) }
 
-// argument is process pid's first, "" of one that has ended
-func argument(pid int) string {
+// arguments are process pid's, a NUL behind each, as much as b holds, and none of one that has ended
+func arguments(pid int, b []byte) []byte {
 	fd, err := unix.Open(proc(pid)+"/cmdline", unix.O_RDONLY|unix.O_CLOEXEC, 0)
 	if err != nil {
-		return ""
+		return nil
 	}
 	defer unix.Close(fd)
-	var b [1024]byte
-	n, _ := unix.Read(fd, b[:])
-	return unix.ByteSliceToString(b[:max(n, 0)])
+	n, _ := unix.Read(fd, b)
+	return b[:max(n, 0)]
 }
 
 // directory is process pid's, "" where the kernel tells it to none but root, as a setuid

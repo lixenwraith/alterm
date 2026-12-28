@@ -15,13 +15,16 @@ A core is one terminal's parser and screen, with the lines that scrolled off it:
 - `Extras(dst, y, n)`, `Planes(dst, y, n)`: what cells hold beside their twelve
   bytes, and the rows that may hold any; `Link(dst, n)`: link `n`'s URI.
 - `Cluster(dst, n)`: the runes of cluster `n`, a number a cell's rune holds.
-- `Mark(kind, y, x, back)`: the shell's mark nearest to a cell, ahead of it or behind it; `Dir(dst)`:
-  the directory the program told ([A shell's marks](#a-shells-marks)).
+- `Mark(kind, y, x, back)`: the shell's mark nearest to a cell, ahead of it or behind it, with the
+  command it is of; `Dir(dst)`: the directory the program told ([A shell's marks](#a-shells-marks)).
 - `Damage(dst)`: the rows changed and the lines scrolled since the last call.
 - `Replies(dst)`: the bytes that answer the program since the last call.
 - `State()`, `Title(dst)`: the size, the cursor, the modes, the counts; the title.
 - `Palette(dst)`, `Clipboard(dst, sel)`: the colors the program set, and what
   it last put on a selection.
+- `Own(p, may)`: the terminal the core is shown in, for what a program asks of that: its colors, and
+  whether the program may set a selection and ask for one.
+- `Answer(n, p)`: what the program's question `n` for a selection asked for.
 - `Save(dst, n)`, `Load(p)`: all that a core is, a part after another, and a core just
   made given it ([A saved core](#a-saved-core)).
 
@@ -183,6 +186,11 @@ it says its directory. The lines that have one say them are in the README.
 - `Mark` finds one among the rows `Rows` gives, history's and the screen's shown, strictly ahead of
   the cell or behind it. X is the width where it stands past a row's last cell. Its status is a `D`'s,
   0 to 255, and -1 for any other, and where the `D` gave none or no such number.
+- `Mark` tells which command a `C` began and a `D` ended, by `State().Commands` as that one began: the
+  number stays with the mark, so what a caller keeps of a command by it is found from wherever that
+  has gone. It is 0 for an `A` or a `B`, for a `D` that ended none, and for a mark of a core saved
+  before there were any. Asked for `MarkFailed` it finds the `D`s alone that ended a command with a
+  status but 0, those of such a core by their status.
 - `State().Commands` counts the `C`s and `Mark` is the last mark's kind: `A` or `B`, the shell is at a
   prompt; `C`, a command runs. `Status` is the last command's, -1 while it runs and where none was
   told. A `D` ends the command that a `C` right ahead of it began. Any other, as bash and zsh print
@@ -213,7 +221,8 @@ it says its directory. The lines that have one say them are in the README.
   until they are. DECRQSS's report of the pen runs to 79 bytes for 7.
 - Device attributes are answered `CSI ? 64 ; 6 ; 21 ; 22 ; 28 c`: level 4 with
   selective erase, horizontal scrolling (the side margins, DECIC, DECDC, DECBI
-  and DECFI), color and rectangular editing. 132 columns are not named, and of
+  and DECFI), color and rectangular editing; and `; 52` with them where the program may
+  set a selection (`Own`'s `MayCopy`), as Neovim and tmux 3.8 ask whether it can. 132 columns are not named, and of
   level 4 the core has no pages, macros or DECRQCRA. tmux reads the 64: it then
   scrolls a pane between side margins and fills one by DECFRA, where it would
   draw either again.
@@ -228,14 +237,27 @@ it says its directory. The lines that have one say them are in the README.
   (` q`), the size (`t`, `$|`, `*|`), protection (`"q`), DECSACE (`*x`), the
   level (`"p`) and no status line (`$}`, `$~`), any other setting as one it does
   not have; XTREPORTSGR the style a rectangle's cells share, either with a color
-  past the first sixteen in its colon form, as xterm reports it. XTGETTCAP knows
-  `Co`, 256, alone.
+  past the first sixteen in its colon form, as xterm reports it.
+- XTGETTCAP is answered for each name by itself, as kitty does, a value as a terminfo source spells
+  it, and one the core does not have by `DCS 0 + r` and the name. A name that is no hex is not said
+  again. It has what the programs met here ask:
+  - `Ms`, how a selection is set, where the program may set one: Neovim 0.12, which with no other
+    clipboard then copies by OSC 52;
+  - `Tc`, `RGB` (8 bits each), `setrgbf` and `setrgbb`: Neovim with no `COLORTERM`, as over SSH;
+  - `indn`, that `CSI n S` scrolls lines into history, and `query-os-name`, what uname(1) calls the
+    system the core runs on: fish from 4.1 on;
+  - `Co`, 256: Vim, whose keys, asked for next, it has not.
+  Bash's readline, tmux 3.8a, htop and less ask for none.
 - DECDSR reports the cursor, and that there is no printer, locator, keyboard to
   choose or macro.
 - OSC 4, 10 and 11 set colors of the palette and the terminal's own foreground
   and background, and are answered `rgb:RRRR/GGGG/BBBB` in the string's own
   end; OSC 104, 110 and 111 reset them, and so does RIS. A color the program set
-  none of is answered as xterm's palette and terminal's own colors have it.
+  none of is answered by what `Own` told, or else as xterm's palette and terminal's own colors
+  have it. `Own` numbers them all: the palette, OSC 10's to 19's from 256 on, OSC 5's from 266; of
+  those past 257 one not told is the foreground or the background, as the terminal draws it.
+  Told, they are no color the program set, and no part of a saved core. Set to the same colors, xterm 390
+  answers for each of them, and for `Co` and `RGB`, byte for byte as the core does.
   `Palette` gives what the program set, `State().Colors` counts the sets and
   resets.
 - OSC 5 and 12 to 19, bold text's colors and the cursor's among them, are set,
@@ -243,9 +265,16 @@ it says its directory. The lines that have one say them are in the README.
   cannot draw them.
 - OSC 52 puts the bytes its base64 carries, a string of 1 MiB at most, on the
   clipboard (`c`, or none named) or the primary selection (`p`, `s`); data that
-  is no base64 empties them. Its question is never answered: the system's
-  selections are the client's. `State().Copies` counts the sets, and
+  is no base64 empties them. `State().Copies` counts the sets, and
   `Clipboard` gives each selection's with the count it was put at.
+- OSC 52's question is for the system's selections, which are not the core's:
+  - Where the program may not ask (`Own`'s `MayPaste`), and unless told so it may not, it is answered
+    at once and in its turn, by a selection with nothing in it: `OSC 52 ; c ;` and the string's own
+    end. That is how kitty tells a program that its user refused it. With no answer Neovim waits ten
+    seconds.
+  - Else `State().Asks` counts it, `Asked` says for each of the last eight which selection it is for,
+    and `Answer` gives it what is there, 1 MiB at most, under the letter and with the end it was
+    asked by. A question is answered once, and not at all past the eight after it.
 - `State().Modes` holds the modes a view and an input encoder read; `Keys` the
   key protocol's flags of the screen shown, each screen keeping its own and the
   alternate's starting empty each time it shows; `Cursor` the shape DECSCUSR
@@ -291,6 +320,8 @@ core's own, so a core takes what one of another version, or in another language,
   and last status, its directory. They go behind the last of the others, all of them or none: a
   core made without them is the one saved as it would be had the shell said nothing. So one of a
   version before them, which refuses a part too many, takes the core of this one less its marks.
+- The parts from `PartLate` down are, behind those, which commands the marks are of, and the questions
+  for a selection not answered yet: all of them or none, for a core that has the marks alone.
 - A core that refused a part, or the end, is good for being let go of (`core_free`) and no
   other call: what it was is gone.
 - Refused is what would have a core step out of its rows, half a pair, an extra in an erased
@@ -304,8 +335,8 @@ A server reads what another version of it wrote, so the form holds between versi
 - Any other change makes another form and moves `Form`. `FormLeast` is the oldest taken.
 - The number a shorter screen lost rows at is taken as `Lines` where it is past that, as the
   Go core of before v0.29.0 saved it once a taller screen had brought back lines from before.
-- `core/coretest/testdata` keeps a core saved in each form, and one with what a shell said, which
-  the suite has every core take, or refuse where it is older than `FormLeast`: letting go of one is
+- `core/coretest/testdata` keeps a core saved in each form, one with what a shell said, and one with
+  which commands its marks are of, which the suite has every core take, or refuse where it is older than `FormLeast`: letting go of one is
   a decision.
 
 Every number is little-endian, its bytes ahead of it here. A string is 4 for its length and
@@ -337,7 +368,8 @@ part 0, the head
     palette's index, 256 and 257 OSC 10's and 11's, 258 to 265 OSC 12's to 19's, 266 on OSC 5's
     strings: the title, the answers not taken, the bytes of a sequence or a rune half read
 
-the lists behind it, each part whole entries of one of them, and the last two the parts below 0
+the lists behind it, each part whole entries of one of them, what a shell said and its marks the
+parts below 0, and the last two those from PartLate down
     the selections, the clipboard's and the primary one's: 4 the count it was put at, a string
     the links held, the oldest first: 4 the number, the id and the URI, strings
     the clusters by number: 1 the length of the runes, and they as UTF-8
@@ -346,6 +378,9 @@ the lists behind it, each part whole entries of one of them, and the last two th
       directory, 4 how many marks the main screen and history hold, 4 how many the alternate screen
     those marks, in the order of their rows, their columns and their kinds: 4 the row, its screen's
       first 0 and history's below, 2 the column, 2 the kind and from bit 3 up one more than the status
+    the questions for a selection, one entry: 4 Asks, 1 for each of the last eight, the last first:
+      0 where it is answered, or from bit 1 up 1 for c, 2 for p or 3 for s, and bit 0 set for a BEL
+    for each of those marks in their order, 4 the command it is of, all ones where none knows it
 
 a row
  1  bits: it wraps, its last cell is the padding of a wide rune that went on, it changed since
@@ -484,8 +519,9 @@ side margins, rectangles and protection passed 260, both under one harness;
   extras packed behind its cells.
 - Protection is a bit of a cell's extra that `Extras` hands out cleared, so a
   protected cell takes a row of the plane and the cell stays twelve bytes.
-- A shell's marks lie beside the rows, eight bytes each, in one list for the main screen with history
-  and one for the alternate: the low half of the line's number, the column, the kind and the status.
+- A shell's marks lie beside the rows, twelve bytes each, in one list for the main screen with history
+  and one for the alternate: the low half of the line's number, the command's number, the column, the
+  kind and the status.
   A line keeps its number as it scrolls off, so none is touched by that, and a packed row has nothing
   of them. An edit of rows with marks goes through theirs, and any other costs the one test whether
   there ever was a mark; a line fed takes none. History's oldest are let go of as the list fills. A
@@ -521,8 +557,9 @@ where any cell has a link or an underline's color:
   each run of cells alike in that, of none too             10
 ```
 
-- A shell's mark takes eight bytes beside the rows, so a prompt and its command 32: 160 KB for
-  100,000 lines with one every twenty.
+- A shell's mark takes twelve bytes beside the rows, so a prompt and its command 48: 240 KB for
+  100,000 lines with one every twenty. What the server keeps of a command is in
+  [server.md](server.md#a-commands-time).
 - A cell left blank between runes takes a byte as a space does. Those behind the last rune take
   none, but where they were erased in a color.
 - A cell with a mark holds a cluster's number, past a byte, and the cells behind it in its run

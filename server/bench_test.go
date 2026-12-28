@@ -265,7 +265,7 @@ func BenchmarkShelf(b *testing.B) {
 				}
 				b.StopTimer()
 				if len(run) != 30 {
-					b.Fatalf("%d sessions are back: %q", len(run), of.says)
+					b.Fatalf("%d sessions are back: %+v", len(run), of.says)
 				}
 				of.mu.Lock()
 				all := slices.Collect(maps.Values(of.sessions))

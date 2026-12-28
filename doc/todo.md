@@ -29,45 +29,44 @@ typed.
 
 Each closes with a command, or the last two with messages of their own.
 
-## A key's program is not told the session shown
+## A client tells no session that its key was pressed over
 
-- Priority: P3
-- Affected files: `wire/`, `server/`, `client/run.go`
+- Priority: P2
+- Affected files: `client/`
 
-One of the settings' `[programs]` runs in a tab with that tab's own number (`ALTERM_SESSION`), and in
-the background with none: neither knows the session its key was pressed over, by whose number
-`alterm kill` takes it and a `Look` tells its directory. Closes with an `Attach` that names that
-session, which the server puts in the program's environment beside its own, and the client giving
-one in the background the same.
+The server puts the session that an `Attach` names in `Over` in the environment of the program started
+(`ALTERM_OVER`), and no client names one: a tab of the settings' `[programs]` so has its own number alone, and
+one run in the background neither. Closes with the client naming the pane its key was pressed over, and giving
+the program that it runs in the background both.
 
-## A command in history has no time
+## No client shows a command's time in history
 
-- Priority: P3
-- Affected files: `core/`, `server/`, `wire/`
+- Priority: P2
+- Affected files: `client/`
 
-A `D`'s mark keeps its status, so a command that failed is found in history. When it began and how
-long it took are told of the last command alone. Closes with the server keeping both for each `D` that
-history holds, by its line's number, and `Found` telling them: `failed_prev` then says them beside the status
-in the place of `exit 2` alone, and the strip's pieces, scrolled back or in the mode, tell of the command there.
+A `Found` tells of a mark when its command began and how long it took (`Began`, `Took`), and the client reads
+neither: `failed_prev` says `exit 2` alone, and the strip's pieces tell of the last command whatever is shown.
+Closes with both said beside the status, and the pieces, scrolled back or in the mode, telling of the command there.
 
 ## What failed is looked for one end after another
 
-- Priority: P2, once the wire has a `Mark` for it
+- Priority: P2
 - Affected files: `client/marks.go`
 
 `failed_prev` asks for each end of a command in turn, 45 us each, and rests after a tenth of a second, some 2,000
 of the 40,000 a full history may hold. The grounds of `prompt_failed` ask 36 questions for a page of 21 commands
-and come 4 ms behind it. Closes with a `Mark` for the end of a command that failed alone, in the place of
-`client.failedAbove`, `judges` and `commandOf`, `lookMost` gone, and `client.walkOn` over those ends alone.
+and come 4 ms behind it. A `Mark` of kind `core.MarkFailed` finds the end of a command that failed alone, 40,000 back
+in 0.3 ms. Closes with that in the place of `client.failedAbove`, `judges` and `commandOf`, `lookMost` gone, and
+`client.walkOn` over those ends alone.
 
 ## A tab tells of a command that ended by its own client's clock
 
-- Priority: P2, once the tree has the fact
+- Priority: P2
 - Affected files: `client/tree.go`, `client/strip.go`
 
 A client marks a tab by when it showed that last itself, so one that starts later marks nothing that ended before,
-and a tab another client showed since is marked all the same. Closes with a pane's fact that a command ended with
-no client attached, and one that failed, as `Wrote` and `Rang` are, in the place of `record.left`.
+and a tab another client showed since is marked all the same. A pane's facts say that a command ended with no client
+attached, and that one failed (`Ended`, `Failed`). Closes with those in the place of `record.left`.
 
 ## A command line is taken as the screen has it
 
@@ -100,19 +99,18 @@ and a shape for that, which `client.draw` hands on in both front ends, and `view
 ## The strip says nothing of what a start brought back
 
 - Priority: P2
-- Affected files: `client/`, `wire/`, `server/`
+- Affected files: `client/`
 
-A server tells once what it brought back and what it could not, or that it can keep nothing, to `alterm ls`
-alone; a pane says its own part on its first line. Closes with a message by which a client is told it, the
-wire's next version, and the strip showing that once, until a key.
+The server sends each thing it has to tell of the sessions kept once to a client that asks by its `Watch`
+(`Reports`), with the session it is of and its time (`Report`), and no client asks: `alterm ls` alone tells it,
+and a pane its own part on its first line. Closes with the client asking, and the strip showing what is of no one
+session until a key, but where it is older than the client cares for.
 
 ## What a pane had is not all kept
 
 - Priority: P3
 - Affected files: `server/`, `config/`
 
-- a program's arguments, as an `ssh`'s host: the kernel tells them, but a file that names what is run is one
-  that another may have run, so they need a place in the settings' line and a bound on what they may be
 - the main screen behind a program on the alternate one, where links lead and an underline's color, in the
   lines kept: the first asks for a call of `core.Core`
 
@@ -224,21 +222,51 @@ memory. Closes with:
 ## A program reads no selection
 
 - Priority: P3
-- Affected files: `server/`, `client/`, `core/`
+- Affected files: `client/`
 
-OSC 52's question is never answered: the system's selections are the client's.
-Closes with the question passed to the client, answered where a setting allows
-it, and the answer sent the program.
+With `program_paste` on the server hands a program's question for a selection (OSC 52) to the client that typed
+last, where that says in its `Watch` that it answers any (`Answers`), and none says so: each is answered at once
+by nothing. Closes with the client saying so, reading the selection an `Asked` names and sending what it holds
+by an `Answer`, or none where it will not.
 
-## Colors are answered as terminal's own
+## Colors are answered as the settings', whatever a client draws in
+
+- Priority: P2
+- Affected files: `client/`
+
+A program that asks for a color it did not set is told those of the client that typed last, as that says them by
+`Colors`, and no client does: it is told the `[colors]` of the settings as the server read them. That is right in
+a window until its settings are read again, and wrong nested in a terminal of others. Closes with the client
+sending those it draws in, with its cursor's (258), as it starts and as they change, and nested what it knows of
+the terminal's, 0 for the rest.
+
+## A program is not told that its terminal's colors changed
 
 - Priority: P3
-- Affected files: `core/`, `server/`, `client/`
+- Affected files: `core/`
 
-A program that asks for a color it did not set (OSC 4, 10 and 11) is told xterm's palette
-and terminal's own foreground and background, and not the settings' (`[colors]`) that the
-window draws in: on a light background it is told a dark one. Closes with a client telling
-the server its colors and the core answering by those of the client that typed last.
+Another client that types may draw in others, and a program that asked before keeps those it was told.
+Neovim asks for mode 2031, by which a terminal tells it of a change, and tmux for the scheme itself
+(`CSI ? 996 n`), and the core takes neither. Closes with both, told as `Own` brings a background that is dark where
+the one before was light, or the other way.
+
+## The system's name is the server's
+
+- Priority: P3
+- Affected files: `core/vt/`, `wire/`
+
+fish asks a terminal by XTGETTCAP what its system is called (`query-os-name`), for the keys a Mac has, and is told
+that of the machine the server runs on. A client on another would have its own. Closes with that one saying
+it, once there is one, and `Own` handing it on.
+
+## XTGETTCAP gives no key
+
+- Priority: P3
+- Affected files: `core/vt/`
+
+Vim asks for the bytes of 28 keys by their names in termcap, one after another as each is answered, and is told
+that the core has none: it goes by its own table for `xterm-256color`, which is right for all that alterm sends.
+Closes with them answered as terminal's encoder sends each, or the item dropped as never owed.
 
 ## What esctest and vttest find the core lacks
 

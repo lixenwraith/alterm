@@ -21,23 +21,34 @@ type signed struct {
 
 // signs is every mark k has, found from the first row held on and, back, from the last one up
 func signs(k core.Core, back bool) (all []signed) {
-	st := k.State()
 	for kind := core.MarkPrompt; kind <= core.MarkEnd; kind++ {
-		y, x := -int(st.History), -1
-		if back {
-			y, x = int(st.Rows)-1, int(st.Cols)+1
-		}
-		for range core.MarkMost * int(st.History+st.Rows) {
-			m, ok := k.Mark(kind, y, x, back)
-			if !ok {
-				break
-			}
-			all, y, x = append(all, signed{kind, m}), int(m.Y), int(m.X)
-		}
+		all = append(all, signsOf(k, kind, back)...)
 	}
+	inOrder(all)
+	return all
+}
+
+func inOrder(all []signed) {
 	slices.SortFunc(all, func(a, b signed) int {
 		return cmp.Or(cmp.Compare(a.Y, b.Y), cmp.Compare(a.X, b.X), cmp.Compare(a.kind, b.kind))
 	})
+}
+
+// signsOf is signs of one kind
+func signsOf(k core.Core, kind uint8, back bool) (all []signed) {
+	st := k.State()
+	y, x := -int(st.History), -1
+	if back {
+		y, x = int(st.Rows)-1, int(st.Cols)+1
+	}
+	for range core.MarkMost * int(st.History+st.Rows) {
+		m, ok := k.Mark(kind, y, x, back)
+		if !ok {
+			break
+		}
+		all, y, x = append(all, signed{kind, m}), int(m.Y), int(m.X)
+	}
+	inOrder(all)
 	return all
 }
 
@@ -48,6 +59,22 @@ func (m signed) String() string {
 		s += "=" + strconv.Itoa(int(m.Status))
 	}
 	return s
+}
+
+// numbered checks which command each of the marks that tell of one is of, 0 for a D that ended
+// none, and which are found as ends of ones that failed
+func numbered(want, failed string) func(*testing.T, core.Core) {
+	return func(t *testing.T, k core.Core) {
+		var got []string
+		for _, m := range signs(k, false) {
+			if m.kind >= core.MarkOutput {
+				got = append(got, fmt.Sprintf("%v#%d", m, m.Command))
+			}
+		}
+		if got, ends := strings.Join(got, " "), strings.Trim(fmt.Sprint(signsOf(k, core.MarkFailed, false)), "[]"); got != want || ends != failed {
+			t.Errorf("the marks are of the commands %s, and the failed ones' ends %s; want %s and %s", got, ends, want, failed)
+		}
+	}
 }
 
 // marked checks the marks a core has, and command what a shell said of its commands: how many
@@ -70,6 +97,9 @@ func init() { cases = append(cases, markCases...) }
 
 // A prompt, its command line and a command, as a shell with the lines of README.md prints them
 const markA, markB, markC, markD = "\x1b]133;A\a", "\x1b]133;B\a", "\x1b]133;C\a", "\x1b]133;D;0\a"
+
+// ofCommands is which commands the marks of a case below are of
+const ofCommands = "C-4:0#1 D-4:0=1#0 D-3:0=2#1 D-2:0=2#0 C-1:0#2 C0:0#3 D0:0=0#2 C1:0#4 D1:0#3 C2:0#5 D2:0=130#4"
 
 var markCases = []kase{
 	{name: "a mark stands before the cell the text behind it goes to", tier: Tier2, in: markA + "$ " + markB + "ls\r\n" + markC + "a\r\n\x1b]133;D;3\a" + markA + "$ " + markB,
@@ -124,6 +154,13 @@ var markCases = []kase{
 		check: all(marked("C0:0 D0:0"), command(3, -1, core.MarkEnd))},
 	{name: "a D with no C ahead of it ends no command", tier: Tier2, in: markC + "\x1b]133;D;3\a" + markA + markB + "\r\n\x1b]133;D;130\a",
 		cursor: [2]int{0, 1}, check: all(marked("A0:0 B0:0 C0:0 D0:0=3 D1:0=130"), command(1, 3, core.MarkEnd))},
+	{name: "a command's marks have its number, a D that ends none has 0, and one that failed is found apart", tier: Tier2, cols: 10, rows: 3,
+		in:     "\x1b]133;D;1\a" + markC + "a\r\n\x1b]133;D;2\a" + markA + "\r\n\x1b]133;D;2\a" + markA + "\r\n" + markC + "b\r\n" + markD + markC + "c\r\n\x1b]133;D\a" + markC + "d\r\n\x1b]133;D;130\a" + markC,
+		screen: []string{"c", "d"}, cursor: [2]int{0, 2},
+		check: all(numbered(ofCommands, "E-3:0=2 E2:0=130"), func(t *testing.T, k core.Core) {
+			k.Resize(4, 3)
+			numbered(ofCommands, "E-3:0=2 E2:0=130")(t, k)
+		})},
 	{name: "a prompt with no D ahead of it has the status untold", tier: Tier2, in: markC + "\x1b]133;D;3\a" + markC + markA, check: command(2, -1, core.MarkPrompt)},
 	{name: "a status past a byte, or no number, is none told", tier: Tier2,
 		in:    markC + "\x1b]133;D;256\a \x1b]133;D;-1\a \x1b]133;D;\a \x1b]133;D;255;aid=1\a \x1b]133;D;;err=x\a",
@@ -193,7 +230,14 @@ func stands(t *testing.T, new New) {
 				if (margins || rune == "字") && !blank(x) || margins && !blank(x+1) {
 					continue // text that wraps there leaves its mark to the text that is there
 				}
-				feed("\x1b]133;" + is + "\a\x1b]8;;" + is + "\a" + rune + "\x1b]8;;\a")
+				// The link has the command the mark is of too, which a D ends that has its C right ahead
+				command := uint32(0)
+				if st := k.State(); is == "C" {
+					command = st.Commands + 1
+				} else if is[0] == 'D' && st.Mark == core.MarkOutput {
+					command = st.Commands
+				}
+				feed("\x1b]133;" + is + "\a\x1b]8;;" + strconv.Itoa(int(command)) + is + "\a" + rune + "\x1b]8;;\a")
 			case n < 16 && edited:
 				w := edits[r.IntN(len(edits))]
 				for strings.Contains(w, "%n") {
@@ -223,8 +267,10 @@ func stands(t *testing.T, new New) {
 				if e.Link == 0 || s.cells[i].Attrs&terminal.AttrSpacer != 0 {
 					continue
 				}
-				is := string(k.Link(nil, e.Link))
-				want := signed{is[0] - 'A' + core.MarkPrompt, core.Mark{Y: int32(s.row(i / cols)), X: int32(i % cols), Status: -1}}
+				var command uint32
+				var is string
+				fmt.Sscanf(string(k.Link(nil, e.Link)), "%d%s", &command, &is)
+				want := signed{is[0] - 'A' + core.MarkPrompt, core.Mark{Y: int32(s.row(i / cols)), X: int32(i % cols), Status: -1, Command: command}}
 				if _, status, ok := strings.Cut(is, ";"); ok {
 					n, _ := strconv.Atoi(status)
 					want.Status = int32(n)

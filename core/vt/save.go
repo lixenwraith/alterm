@@ -93,9 +93,11 @@ const (
 	listSelections = iota
 	listLinks
 	listClusters
-	listRows  // the main screen's, the alternate one's where it holds any, history's from the oldest
-	listShell // from here on the parts below 0: what a shell said, where it said anything,
-	listMarks // and its marks, the main screen's and history's and then the alternate screen's
+	listRows     // the main screen's, the alternate one's where it holds any, history's from the oldest
+	listShell    // from here on the parts below 0: what a shell said, where it said anything,
+	listMarks    // and its marks, the main screen's and history's and then the alternate screen's
+	listAsks     // from here on those from core.PartLate down, there where the shell's are: the questions for a selection,
+	listCommands // and the command each mark is of
 	nlists
 )
 
@@ -122,15 +124,17 @@ var lists = [nlists]struct {
 	listRows:       {0, (*VT).saveRow},
 	listShell:      {1, (*VT).saveShell},
 	listMarks:      {64 << 10, (*VT).saveMark},
+	listAsks:       {1, (*VT).saveAsks},
+	listCommands:   {64 << 10, (*VT).saveCommand},
 }
 
 // counts is how many entries of each of lists there are
 func (v *VT) counts() [nlists]int {
 	said, marks := 0, len(v.marksOf[0])-v.seek(0, -v.hist.n, 0)+len(v.marksOf[1])
-	if marks > 0 || v.commands > 0 || v.dirs > 0 || v.lastMark > 0 {
+	if marks > 0 || v.commands > 0 || v.dirs > 0 || v.lastMark > 0 || v.asks > 0 {
 		said = 1
 	}
-	return [...]int{listShell: said, listMarks: marks, listSelections: core.Selections, listLinks: int(min(v.lastLink, linkMax)), listClusters: len(v.names),
+	return [...]int{listShell: said, listMarks: marks, listAsks: said, listCommands: marks, listSelections: core.Selections, listLinks: int(min(v.lastLink, linkMax)), listClusters: len(v.names),
 		listRows: len(v.screens[0]) + len(v.screens[1]) + v.hist.n}
 }
 
@@ -141,8 +145,11 @@ func (v *VT) Save(dst []byte, n int) []byte {
 		return c.b
 	}
 	first, last := 0, listShell
-	if n < 0 {
-		n, first, last = -n, listShell, nlists
+	switch {
+	case n <= core.PartLate:
+		n, first, last = core.PartLate-n+1, listAsks, nlists
+	case n < 0:
+		n, first, last = -n, listShell, listAsks
 	}
 	n--
 	for l, count := range v.counts() {
@@ -170,7 +177,7 @@ func (v *VT) Load(p []byte) bool {
 	switch {
 	case l == nil:
 		l = &loading{}
-		*v = VT{loading: l}
+		*v = VT{loading: l, owns: v.owns, may: v.may} // what is told of the terminal is no part of a core
 		v.saveHead(c, l)
 	case l.bad:
 		return false
@@ -178,7 +185,7 @@ func (v *VT) Load(p []byte) bool {
 		for l.list < len(lists) && l.at == l.count[l.list] {
 			l.list, l.at = l.list+1, 0
 		}
-		if len(p) == 0 && (l.list == len(lists) || l.list == listShell) { // which may be left out
+		if len(p) == 0 && (l.list == len(lists) || l.list == listShell || l.list == listAsks) { // which may be left out
 			v.loaded()
 			return true
 		}
@@ -269,7 +276,7 @@ func (v *VT) saveHead(c *codec, l *loading) {
 	if alternate {
 		l.shown *= 2
 	}
-	l.count[listSelections], l.count[listRows], l.count[listShell] = core.Selections, l.shown+history, 1
+	l.count[listSelections], l.count[listRows], l.count[listShell], l.count[listAsks] = core.Selections, l.shown+history, 1, 1
 	// What a core would step out of its rows by, count lines twice or lose
 	c.need(uint64(history) <= v.lines && uint64(v.scrolled) <= v.lines && v.lines < lineMost && v.cleared <= v.lines)
 	v.lost = min(v.lost, v.lines) // past it, as a core once left it that took back lines from before
@@ -443,23 +450,49 @@ func (v *VT) saveShell(c *codec, _ int) {
 	c.need(v.status <= 1<<8 && v.lastMark <= core.MarkEnd && (of[1] == 0 || len(v.screens[1]) > 0))
 	if c.load {
 		v.loading.marks, v.loading.count[listMarks] = of[0], of[0]+of[1]
+		v.loading.count[listCommands] = of[0] + of[1]
 	}
+}
+
+// saveAsks is the questions for a selection: how many, and of the last eight those not answered
+// yet, the last first
+func (v *VT) saveAsks(c *codec, _ int) {
+	num(c, 4, &v.asks)
+	for i := range uint32(asksHeld) {
+		q := &v.asked[(v.asks-i)%asksHeld]
+		num(c, 1, q)
+		c.need(*q == 0 || *q > 1 && int(*q) < 2*len(letters)+2 && i < v.asks)
+	}
+}
+
+// markAt is where mark i of those a core holds is: its screen, and the place among that one's
+func (v *VT) markAt(i int) (s, at int) {
+	if i += v.seek(0, -v.hist.n, 0); i >= len(v.marksOf[0]) {
+		return 1, i - len(v.marksOf[0])
+	}
+	return 0, i
+}
+
+// saveCommand is the command that mark i began or ended
+func (v *VT) saveCommand(c *codec, i int) {
+	s, at := v.markAt(i)
+	m := &v.marksOf[s][at]
+	num(c, 4, &m.n)
+	c.need(m.n == 0 || (m.kind() == core.MarkOutput || m.kind() == core.MarkEnd) && (m.n <= v.commands || m.n == unnumbered))
 }
 
 // saveMark is mark i of those a core holds: its row, the screen's top one 0, its column, and
 // its kind with the status. Each stands behind the one before it.
 func (v *VT) saveMark(c *codec, i int) {
-	s, first := 0, v.seek(0, -v.hist.n, 0)
-	if c.load {
-		if i >= v.loading.marks {
-			s = 1
-		}
-	} else if i += first; i >= len(v.marksOf[0]) {
-		s, i = 1, i-len(v.marksOf[0])
+	s, at := 0, 0
+	if !c.load {
+		s, at = v.markAt(i)
+	} else if i >= v.loading.marks {
+		s = 1
 	}
 	var y, x, what int
 	if !c.load {
-		m := v.marksOf[s][i]
+		m := v.marksOf[s][at]
 		y, x, what = int(int32(m.line-v.base(s))), int(m.x), int(m.what)
 	}
 	num(c, 4, &y)
@@ -469,7 +502,10 @@ func (v *VT) saveMark(c *codec, i int) {
 		return
 	}
 	y = int(int32(y))
-	m, all := mark{v.base(s) + uint32(y), uint16(x), uint16(what)}, v.marksOf[s]
+	m, all := mark{v.base(s) + uint32(y), 0, uint16(x), uint16(what)}, v.marksOf[s]
+	if m.kind() >= core.MarkOutput {
+		m.n = unnumbered // unless a part says
+	}
 	status, least := what>>kindBits, 0
 	if s == 0 {
 		least = -v.hist.n

@@ -8,15 +8,17 @@ import (
 	"github.com/lixenwraith/terminal"
 )
 
-// kase is a program's bytes and what they leave on a screen of cols by rows, 10
-// by 4 where none is named, resized to resize where it names a size, fed then,
-// and where undone resized back: the rows' text, the cursor's column and row, the
-// answers, and whatever else check reads. apart says why another terminal is not
-// expected to show the same.
+// kase is a program's bytes, to a core told of colors and of what it may, and what they leave on
+// a screen of cols by rows, 10 by 4 where none is named, resized to resize where it names a size,
+// fed then, and where undone resized back: the rows' text, the cursor's column and row, the
+// answers, and whatever else check reads. apart says why another terminal is not expected to show
+// the same.
 type kase struct {
 	name       string
 	tier       Tier
 	cols, rows int
+	colors     []uint32
+	may        uint8
 	in         string
 	resize     [2]int
 	then       string
@@ -212,7 +214,7 @@ var cases = []kase{
 
 	// Whatever else arrives
 	{name: "a sequence no terminal acts on is read to its end and dropped",
-		in:     "a\x1b[?9999hb\x1b[1;2;3zc\x1b_TBF\x1b\\d\x1bP1;2|544e\x1b\\e\x1b]52;c;?\af\x1b(Bg\x1b[>4;2mh\x1b[8li",
+		in:     "a\x1b[?9999hb\x1b[1;2;3zc\x1b_TBF\x1b\\d\x1bP1;2|544e\x1b\\e\x1b]52;q;?\af\x1b(Bg\x1b[>4;2mh\x1b[8li",
 		screen: []string{"abcdefghi"}, cursor: [2]int{9, 0}},
 	{name: "a control acts inside a sequence", in: "a\x1b[2\rCb", screen: []string{"a b"}, cursor: [2]int{3, 0}},
 	{name: "CAN and SUB end a sequence where it stands", in: "a\x1b[2\x18Cb\x1b[2\x1aCd", screen: []string{"aCbCd"}, cursor: [2]int{5, 0}},

@@ -421,7 +421,8 @@ lost; `alterm ls` says all of it, once:
 - Who ends the last session, by its shell's `exit` or by `alterm kill`, is brought back nothing. A machine
   that goes down may end the shells ahead of the server: one told to end within five seconds of a shell's
   end brings that back too. So the server and the file stay for five seconds behind the last shell's end.
-- Not kept are a program's arguments, its title, what a shell had set, and the lines, unless `history` in
+- Not kept are a program's arguments, unless [a line of the settings](#a-programs-arguments) has them typed
+  again, its title, what a shell had set, and the lines, unless `history` in
   `[restore]` says how many of each pane's last ones are. They then stand above the new shell with their
   colors, links less where they lead. The file is the user's alone, but holds all that the panes showed,
   a password printed among it, and so does every backup of it. With `history = 0` again they go.
@@ -434,12 +435,39 @@ pane's new shell once that reads one; so it has that shell's environment, and th
 [restore.programs]
 nvim = [{ file = "Session.vim", run = ["nvim", "-S"] }, { run = ["nvim"] }]
 htop = { run = ["htop"] }
+ssh = [
+  { args = ["[A-Za-z0-9_][A-Za-z0-9_.@-]*"], run = ["ssh", "{1}"] },
+  { args = ["-p", "[0-9]+", "[A-Za-z0-9_][A-Za-z0-9_.@-]*"], run = ["ssh", "-p", "{2}", "{3}"] },
+]
 ```
 
 - The name is that of the program in the pane's foreground, as `alterm ls` lists it. Of a list the first
   counts that names no `file`, or one that is in the pane's directory and the user's own.
 - `run` is the program and its arguments, each typed as it is, whatever a shell would make of it.
 - It is not typed where the user typed something first, nor to a shell with no line editor, as dash is.
+- Every pane's line is typed as the server starts, so all that ran an `ssh` dial at once, and ask for what
+  keys no agent holds.
+
+#### A program's arguments
+
+`args` is a [regular expression](https://pkg.go.dev/regexp/syntax) for each argument the program had, in their
+order. A line with them counts where there are as many and each is matched whole, and `{1}` to `{64}` in the words of
+its `run`, behind the program's own name, is the argument of that number; a brace that is text is typed
+twice. With the lines above `ssh far`, `ssh me@far.lan` and `ssh -p 2222 far` come back, and nothing is typed for
+
+- `ssh far uptime`, or `ssh -o ProxyCommand=... far`: more arguments than any line has;
+- `ssh 'far;id'`: one that no expression matches whole;
+- `ssh -oProxyCommand=...`: one that begins with a dash, which counts only where its expression does too, `.*`
+  as little as any.
+
+Whatever an expression lets through, no argument is typed that holds a control character, as a line's end, or is
+no UTF-8 or past 1,024 bytes. Any other is typed as one word: one of other characters than letters, digits
+and `_+:,./-` stands between single quotes, in which bash, zsh and fish read a space, `$`, `*` or a double
+quote as it is, and a single quote or a backslash in it outside of those, behind a backslash.
+
+They are asked of the kernel, and lie in the file, for a program that has a line with `args`, and there only
+where one takes them: no password that another was given on its command line is kept. As the file is read they
+are held to the settings again, so whoever writes there has nothing typed that a line does not take.
 
 The file is under `~/.local/state/alterm`, or `alterm` in `$XDG_STATE_HOME`, in a directory named for the
 server's socket: `%run%user%1000%alterm` on Linux, and where no runtime directory is set, as on
@@ -456,7 +484,7 @@ A file that alterm does not take, or that ended the server as it was brought bac
 
 A shell that says where its prompt stands, where a command begins and how it ended has alterm keep
 those places in the session's lines, as they scroll into history and as the window changes width, each
-command's status with them, and the last one's status, when it began and how long it took. It says so
+command's status with them, when it began and how long it took. It says so
 by OSC 133, and by OSC 7 the directory it is in, which alterm asks of it only for a shell on another
 machine. Without the lines a session is as it was: its program and its directory are the kernel's to
 tell. With them alterm goes from prompt to prompt and takes what a command printed
@@ -533,6 +561,20 @@ first two; elsewhere each has the keys that the settings give it, and none else:
 - Where there is nothing to go to or to take the strip says so until a key, and nothing moves: `this shell marks
   no prompts` where it has none of those lines, or `no prompt above`, `no command failed`, `it printed nothing`.
 
+### What a program asks of alterm
+
+- A color it did not set (OSC 4 and 10 to 19), a dark background or a light one by them, is that of
+  `[colors]`, as the server read the settings.
+- That it may set the clipboard, as long as `program_copy` is on: so Neovim, from 0.12 on and with no other tool
+  for it there, copies by OSC 52 with no setting of its own, over SSH too. That goes by the settings as the server
+  read them, where the client has a `program_copy` read again at once.
+- What the clipboard or the primary selection holds (OSC 52's question) is asked of the client that typed last in
+  its pane, where `program_paste` is on. Any program may then ask, on whatever machine an `ssh` reached, so it
+  is off with nothing set. No client answers yet: on or off a program is told at once that nothing is there, as
+  Neovim's `"+p`, which says that the register is empty. What alterm pastes itself (`paste`) needs none of this.
+- That it has RGB colors, scrolls lines into history and what its system is called: what Neovim over SSH and fish
+  go by.
+
 ## Settings
 
 One file, `alterm/alterm.toml` in the user's configuration directory
@@ -556,6 +598,7 @@ nested_chords = false # nested, whether [chords] count too; false, in the window
 shell = ""           # the program a new session runs; empty, the user's shell
 history = 100000     # the lines of history a session keeps, up to 1000000
 program_copy = true  # whether a program may set the clipboard and the primary selection
+program_paste = false # whether it may read them, those of the client that typed last in its pane
 prefix = "ctrl_b"    # the key that leads a command; empty, the bindings alone
 tap_time = 500       # the milliseconds ctrl_ctrl, Ctrl tapped twice, and its like may take, from 100 to 2000
 
@@ -776,8 +819,10 @@ every = 60           # the seconds from one save to the next, up to 86400; 0, no
 history = 0          # the last lines of each session kept with them, up to 1000000; 0, none
 
 # programs run again in their panes, by name: what is typed to the pane's new shell, or a list,
-# of which the first whose file is in the pane's directory:
+# of which the first whose file is in the pane's directory, and whose args match those the program
+# had, an expression for each: those are kept for no other, and {1} in run is the first of them:
 # nvim = [{ file = "Session.vim", run = ["nvim", "-S"] }, { run = ["nvim"] }]
+# ssh = { args = ["[A-Za-z0-9_][A-Za-z0-9_.@-]*"], run = ["ssh", "{1}"] }
 [restore.programs]
 
 [strip]              # the strip of tabs, and pieces of text beside them
@@ -991,6 +1036,8 @@ shot = "alt_s"
 - `place = "background"` runs it with no terminal, as a link's opener is run, and what it prints
   goes nowhere. Each press runs it once more, though the last run goes on, and none ends with
   alterm.
+- One in a tab has its session's number in `ALTERM_SESSION`. The number of the one its key was pressed over
+  the server puts in `ALTERM_OVER`, as soon as a client says it: none does yet.
 - The strip says why one does not start, or in the background ends with an error, until a key:
   `programs.shot.run: exit status 1`.
 
@@ -1002,7 +1049,7 @@ So `x` after the prefix has cmatrix over the screen until any key is pressed.
 that has it by now: that client alone, and at once, but for these:
 
 - `frontend`, `maximized`, `vsync` and `fallback_fonts` wait for alterm's next start, and
-  `shell`, `history` and `[restore]` for the server's, which `alterm replace` is too. The strip names
+  `shell`, `history`, `program_paste` and `[restore]` for the server's, which `alterm replace` is too. The strip names
   those the file has otherwise than what runs.
 - The window's pixels past its last whole cell keep their color until alterm's next start,
   where the rest of it takes a new `background` at once.

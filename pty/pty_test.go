@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -424,6 +425,32 @@ func (p *PTY) tells(t testing.TB, what, name, dir string) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatalf("%s: the foreground is told as %q in %q, want %q in %q", what, got, in, name, dir)
+}
+
+// The arguments of the program in the foreground are told as it was given them, once it was told
+// of, or none of them
+func TestAProgramsArgumentsAreToldWhole(t *testing.T) {
+	for _, c := range [][]string{{"sleep", "77"}, {"sh", "-c", "sleep 9; true", "it's", "", "a b\n"}, {"sh", "-c", "sleep 9; true", strings.Repeat("a", argumentsMost)}} {
+		p, err := Start(c, "/", 80, 24)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer p.Close()
+		if name, _ := p.Arguments(); name != "" {
+			t.Errorf("%.30q: ahead of its name the arguments of %q are told", c, name)
+		}
+		name, args := "", []string(nil)
+		for range 200 { // it may be what started it yet
+			p.Foreground()
+			if name, args = p.Arguments(); name == c[0] && len(args) == len(c)-1 {
+				break
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		if long := len(c[len(c)-1]) == argumentsMost; long && (name != "" || args != nil) || !long && (name != c[0] || !slices.Equal(args, c[1:])) {
+			t.Errorf("%.30q: the program is told as %q with %.30q", c, name, args)
+		}
+	}
 }
 
 // The program in the foreground and its directory are told as a shell's jobs come and go: a

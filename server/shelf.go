@@ -54,19 +54,21 @@ const (
 )
 
 // A file of a shelf is its mark, what it holds and, last, the CRC-32 of all before. keptVersion is
-// the version of the layout's form and that of a session's lines, and numbers past numMost are none
+// the version of the layout's form, of which this server reads those from keptLeast on: 1 had no
+// program's arguments. linesVersion is that of a session's lines, and numbers past numMost are none
 // that a server came to.
 const (
-	layoutMark  = "altk"
-	linesMark   = "altl"
-	keptVersion = 1
-	numMost     = 1 << 31
+	layoutMark             = "altk"
+	linesMark              = "altl"
+	keptVersion, keptLeast = 2, 1
+	linesVersion           = 1
+	numMost                = 1 << 31
 )
 
 // layoutMost bounds the layout's file, by what the most sessions, a group and a tab for each, take
 // with every name at its longest, and linesMost one session's lines, of which the last are kept
 const (
-	layoutMost = 1<<10 + wire.MaxSessions*(6*8+wire.MaxName+wire.MaxDir+6*8+wire.MaxName+7*8+wire.MaxName+2*4*8)
+	layoutMost = 1<<10 + wire.MaxSessions*(6*8+wire.MaxName+wire.MaxDir+8+config.ArgCount*8+config.ArgsMost+6*8+wire.MaxName+7*8+wire.MaxName+2*4*8)
 	linesMost  = 256 << 20
 )
 
@@ -79,18 +81,20 @@ type layout struct {
 	Tree     tree
 }
 
-// placed is what is kept of a session: its size, the program in its foreground by its name alone,
-// and that one's directory on this machine
+// placed is what is kept of a session: its size, the program in its foreground by its name, and
+// that one's directory on this machine; and its arguments, where a line of the settings has them
+// typed again, and so for no other program's to lie in a file
 type placed struct {
 	ID           uint32
 	Cols, Rows   int
 	Program, Dir string
+	Args         []string
 }
 
 func (l *layout) bytes() []byte {
 	p, version := &pack{b: []byte(layoutMark)}, keptVersion
 	num(p, &version)
-	l.walk(p)
+	l.walk(p, version)
 	return summed(p.b)
 }
 
@@ -105,7 +109,7 @@ func stamped(b []byte, at time.Time, over bool) []byte {
 	return summed(b)
 }
 
-func (l *layout) walk(p *pack) {
+func (l *layout) walk(p *pack, version int) {
 	num(p, &l.At)
 	p.flag(&l.Over)
 	num(p, &l.Last)
@@ -113,6 +117,9 @@ func (l *layout) walk(p *pack) {
 		num(p, &at.ID)
 		num(p, &at.Cols, &at.Rows)
 		p.text(&at.Program, &at.Dir)
+		if version > 1 {
+			several(p, &at.Args, func(arg *string) { p.text(arg) })
+		}
 	})
 	l.Tree.walk(p)
 }
@@ -140,10 +147,10 @@ func parseLayout(b []byte) (*layout, error) {
 		return nil, err
 	}
 	p, l, version := &pack{b: b, read: true}, &layout{}, 0
-	if num(p, &version); !p.bad && version != keptVersion {
-		return nil, fmt.Errorf("it is of form %d, and this alterm reads %d", version, keptVersion)
+	if num(p, &version); !p.bad && (version < keptLeast || version > keptVersion) {
+		return nil, fmt.Errorf("it is of form %d, and this alterm reads %d to %d", version, keptLeast, keptVersion)
 	}
-	if l.walk(p); p.bad || len(p.b) > 0 {
+	if l.walk(p, version); p.bad || len(p.b) > 0 {
 		return nil, errors.New("it is not whole")
 	}
 	t, ids := &l.Tree, make([]uint32, 0, len(l.Sessions))
@@ -380,7 +387,7 @@ func (k *shelf) save(over bool) {
 	defer s.mu.Unlock()
 	if err != nil {
 		if !k.failed {
-			s.tellOf("since %s the sessions are not kept, and the file from before is as it was: %v", stamp(time.Now()), err)
+			s.tellOf(0, "since %s the sessions are not kept, and the file from before is as it was: %v", stamp(time.Now()), err)
 		}
 		k.moved()
 	}
@@ -423,12 +430,13 @@ func (k *shelf) clear() {
 // is the one that was there.
 func (ss *session) located(over bool) {
 	name, dir, group, _ := ss.prog.Foreground()
+	args := ss.arguments(name)
 	ss.mu.Lock()
 	defer ss.mu.Unlock()
 	if over && ss.group != 0 && group != ss.group {
 		name, dir, group = "", "", 0
 	}
-	ss.tells(name, dir, group)
+	ss.tells(name, args, dir, group)
 }
 
 // ends are the signals by which a server is told to end: those that end a program and that this one
@@ -469,7 +477,9 @@ func (s *server) told() {
 	s.mu.Lock()
 	k, closing := s.kept, s.closing
 	if s.closing = true; k != nil && !closing {
-		k.missing() // lets go of what ended longer ago
+		if k.missing() == 0 { // and what ended longer ago is let go of
+			k.miss() // for what ends from here on till it is saved
+		}
 		k.over = true
 	}
 	s.mu.Unlock()
@@ -529,7 +539,7 @@ var ownColors = style{attrs: terminal.AttrFgDefault | terminal.AttrBgDefault}
 // where the server is about to end. Where history lets go of lines faster than they are read, which
 // steps would never catch up with, the last are read in one.
 func (w *scribe) lines(ss *session, most int, over bool) []byte {
-	w.out = binary.LittleEndian.AppendUint32(append(w.out[:0], linesMark...), keptVersion)
+	w.out = binary.LittleEndian.AppendUint32(append(w.out[:0], linesMark...), linesVersion)
 	head, gate, is, blank := len(w.out), &ss.srv.gate, ownColors, 0
 	var next, end int64 // the line that comes next, by its number, and the one past the last
 	var st core.State
@@ -654,7 +664,7 @@ func feedLines(k core.Core, b []byte) error {
 	if err != nil {
 		return err
 	}
-	if len(b) < 4 || binary.LittleEndian.Uint32(b) != keptVersion {
+	if len(b) < 4 || binary.LittleEndian.Uint32(b) != linesVersion {
 		return errors.New("it is of another form")
 	}
 	bad := errors.New("it holds what no line does")
@@ -740,7 +750,7 @@ func (s *server) shelve(path string) *shelf {
 	dir, on := config.State(path), s.cfg.Restore.Every > 0
 	if dir == "" {
 		if on {
-			s.say("the sessions are not kept: the user has no home, and no XDG_STATE_HOME")
+			s.say(0, "the sessions are not kept: the user has no home, and no XDG_STATE_HOME")
 		}
 		return nil
 	}
@@ -756,10 +766,10 @@ func (s *server) shelve(path string) *shelf {
 	case errors.Is(err, fs.ErrNotExist) && !on:
 		return nil
 	case errors.Is(err, errServing):
-		s.say("the sessions are not kept: another server that runs keeps its own in %s", dir)
+		s.say(0, "the sessions are not kept: another server that runs keeps its own in %s", dir)
 		return nil
 	case err != nil:
-		s.say("the sessions are not kept: %s %v", dir, err)
+		s.say(0, "the sessions are not kept: %s %v", dir, err)
 		return nil
 	}
 	k := &shelf{s: s, dir: dir, lock: lock, every: s.cfg.Restore.Every, lines: s.cfg.Restore.History}

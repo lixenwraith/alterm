@@ -107,6 +107,9 @@ techniques, a bullet each. Delete a note the code has since made impossible.
 - Programs that hit a rule seldom prove little by their number: 300,000 of lines, a pair now and
   then, never took cells out from inside one pair to inside another of another style, and
   30,000 of pairs in changing colors with edits at any column did it forty times.
+- What a program asks of a terminal is read by running it on a `pty.PTY` whose far end is a `vt` core that answers,
+  and printing each DCS, OSC with a `?` and CSI that asks: each time `COLORTERM` unset too, as over SSH, where
+  Neovim asks four capabilities more. A capability it asks for is found nowhere in its documents.
 - `for i := range in` over a string steps by runes: a harness that fed `in[i:i+1]` so wrote no
   wide rune at all, and found nothing.
 
@@ -172,6 +175,9 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   instructions. Where `go tool nm` gives `Feed` another address modulo 64 in the
   two builds, pad one with a function of a file named to sort first.
 
+- A function whose frame passes 128 bytes checks its stack by one instruction more, at each call:
+  `csiDispatch` took 0.1 % more of `styled` by a string put together in an answer inlined there. `go tool objdump`
+  shows it in the first three lines.
 - A field of `slot` is written once a line, and a test of one read there shows in `BenchmarkFeed`:
   what a row's packed form begins with is kept as that byte (`ends`), and paid for the marks' test.
 - A list that is asked for its end nearly always is looked at from there, a few entries one after
@@ -495,6 +501,10 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   had: one's end takes out its own, late.
 - A test that ends by its timeout, as a mutant's does, leaves its servers and what they run,
   one of which may write without end: `pgrep -f alterm-builds` before any timing.
+- A client ends on a message of a type it does not know, so the server sends a new one only to a client that
+  asked for it: one that the client's part of comes later needs no change of it meanwhile.
+- `lines` of the hand-over's tests reads history by the state the client had, which may be from ahead of its
+  program's last line feed: the oldest line is then missed, at one run in some forty under load.
 - `encoding/json` adds 0.8 MB to the binary, a sixth of it: the list a server hands on is
   written and read by one walk of its fields, which its test holds to every field there is
   by reflection.

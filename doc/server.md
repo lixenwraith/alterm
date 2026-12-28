@@ -30,7 +30,8 @@ says.
   default though the server ignores some (as under `nohup`),
   `TERM=xterm-256color` and `COLORTERM=truecolor`, and none of what named the
   terminal the server was started in (`TMUX`, `TERM_PROGRAM`). `ALTERM_SESSION` is the session's
-  number, for a program run in it to ask of that ([wire.md](wire.md#a-pane)).
+  number, for a program run in it to ask of that ([wire.md](wire.md#a-pane)), and `ALTERM_OVER`, where
+  a key started it, that of the session the key was pressed over.
 - On Linux the program leads its session. FreeBSD drops what a terminal holds
   unread as its session's leader exits, so there the server's binary, run again,
   leads it, and the program is its child, in its group: the leader leaves once
@@ -125,8 +126,10 @@ selections it did, and whether a row changed or its bell rang with no client att
   mark, and at no other time: a command so took what lay between the reads that brought its `C` and
   its `D`, whatever the shell did between, or the `A` of a shell that said no `D`. Both in one read
   come to 0. How long it took is by a clock that nothing sets and that stands still while the
-  machine is suspended, and when it began by the machine's. One command a session is kept, the last
-  begun, for as long as the session is.
+  machine is suspended, and when it began by the machine's. The last begun is told of for as long as
+  the session is, and those before it [while a mark of theirs is held](#a-commands-time).
+- With no client attached it notes that a command ended, and whether one of those had a status but 0:
+  the last one's is the state's, and those of any before it in the same read are asked of the core.
 - A shell in a session's shell, over SSH as well, that has marks of its own is told of as the one
   shell: its commands are the session's, and the time of the `ssh` that brought it is lost.
 - A client that sends a `Look` is told all this as it is then: the kernel is asked anew, and what the
@@ -136,6 +139,48 @@ selections it did, and whether a row changed or its bell rang with no client att
   answer 100 ms.
 - A session whose program set a selection and ended is kept 10 s where a client reads the tree,
   which may fetch that yet, and is told of once more where it had not told of the selection.
+
+### A command's time
+
+A `Found` tells of a command found in history when it began and how long it took. The core says which
+command a mark is of, by a number that goes with the mark wherever lines go
+([core.md](core.md#a-shells-marks)), and the server has the times by that number, one after another.
+
+- A command is 16 bytes there. The list grows by half; before it does, it lets go of the commands from
+  before the first whose `C` is in history, and of all but as many as the session has lines. As each
+  has a line of its own, none is let go of that a mark is found of: but where a program moved the
+  cursor up among prompts, so that history has them out of their order, one may be, and is then told
+  with no time. Of 100,000 lines, the default, that is 1.6 MB at the most, with a command in each line.
+- What a mark takes in the core is [there](core.md#what-a-line-of-history-takes).
+- The end of a failed command is found by one pass over the marks between, under the session's lock:
+  40,000 commands back that is 0.3 ms.
+
+A million lines of words at 161 columns, one line in ten a prompt and its command with their four
+marks, that `cat` writes to a session which keeps them all: the server's resident size, medians of
+three.
+
+```
+MiB                          before    this
+with the marks                 70.6    75.0
+the same lines with none       62.6    62.7
+```
+
+That is 46 bytes a command, or 4.6 a line. A line of a session whose shell has no marks costs nothing.
+
+## Colors, and the selections
+
+- A program that asks for a color is answered by the core as it reads the question, so that the answer
+  comes ahead of those to what is asked behind it, as Neovim and fish count on. So the core is told
+  beforehand of the terminal: its colors by the client that typed last in the tab, as that one says or
+  as another begins to type, and by the settings' `[colors]` where that one said none, or none typed
+  yet. A client that leaves is the last until another types.
+- With them it is told what a program may do with the system's selections, as the server's settings have
+  it: `program_copy`, by which it tells a program that one can be set, and `program_paste`.
+- Where that is off a question for a selection never reaches the server. Where it is on the client that
+  typed last in the pane is asked, if it said that it answers, and else the core is given nothing for
+  it at once; so it is as a client asked leaves the session.
+- What a client answers goes to the program while the process group that asked is still in front. Over
+  SSH that is the `ssh`, whatever runs at its far end.
 
 ## A server replaced
 
@@ -169,6 +214,9 @@ bound of history it was made with. In order:
   client is told nothing of all this, and is not drawn anew.
 - Where the versions differ each client is told so and takes its leave, what it had typed
   until then its program's. One whose connection the new server cannot have is told why.
+- So `alterm replace` leaves no client of another version at a server. One that is started then, or
+  before the server is replaced, finds a `Hello` of another version and ends: the newer of the two
+  names `alterm replace`, and the older says that the server is another version of alterm.
 - The stand-in is sent every descriptor, and the server becomes the binary, where the file is
   the one the stand-in was started from still. `alterm -server handed <n>` names the memory
   by its descriptor, and the list there the rest: nothing is said in the environment.
@@ -176,11 +224,17 @@ bound of history it was made with. In order:
   terminal read again, and whoever asked is answered.
 
 Between versions hold the words, a saved core's form, the list, of which `testdata` keeps one
-of each version, and the leader's end. The list is of version 3:
+of each version, and the leader's end. The list is of version 4:
 
 - It has the tree, whose walk (`tree.walk`) hangs on nothing else of it, what that tells of each
   session, and beside those each one's program as it was started, its arguments and all, and
   the directory it was started in, which nothing here reads yet.
+- It has each session's commands' times, the colors its core was told, and what there was to tell of
+  the sessions kept; and of a client the colors it draws in, that it answers for a selection, the
+  questions it was asked and did not answer yet, and how much of what is to tell it heard.
+- Version 3, of an alterm of v0.32.0 to v0.37.0, had none of that. It is written for an alterm whose
+  messages are of version 8, and each core's parts from `PartLate` down are left out for it: so going
+  back to such a one, and on again, loses the times of all commands but the last.
 - Version 2, of an alterm of v0.26.0 to v0.31.0, had nothing of a shell's marks. It is written for
   an alterm whose messages are of version 7, and each core's parts below 0
   ([core.md](core.md#a-saved-core)) are left out for it: so `alterm replace` goes back to such a
@@ -232,19 +286,21 @@ back nothing, as it has that one's sessions, and keeps them from then on.
 ### What it holds
 
 The layout is `altk`, the version of its form, the time, whether the server was told to end then, the
-last session's number, each session's number, size, foreground program by name and directory, the tree,
-and a CRC-32 of it all. For the owner's four groups, of 70 panes, that is 9 KB.
+last session's number, each session's number, size, foreground program by name and directory, that one's
+arguments where a line of the settings [has them typed again](#a-programs-arguments), the tree, and a
+CRC-32 of it all. For the owner's four groups, of 70 panes, that is 9 KB.
 
 - It is no hand-over's list: that is descriptors, processes and clients' places, true for one process,
   read from memory that no other can write, and of another version as often as the messages are. The
   two share `tree.walk`, so that a change of the tree's fields makes the next version of both;
   `testdata` keeps a layout of each version.
 - It is taken for hostile. It is read as far as 4,096 sessions with every name at its longest take, by
-  the version alone that this alterm writes, and refused whole unless `tree.holds` finds it a tree that
+  the version that this alterm writes, 2, or the one before, which had no arguments, and refused whole
+  unless `tree.holds` finds it a tree that
   the changes there are can lead to. The sum is no defense, but has a byte cut or changed by accident
   refused.
-- It names no command line, and has nothing run: a program's name is looked up in the settings, by
-  which alone it is run again. A file a line there names (`Session.vim`), which that program may take
+- It has nothing run: a program's name is looked up in the settings, by which alone it is run again,
+  and its arguments are held to them. A file a line there names (`Session.vim`), which that program may take
   orders from, counts only where both it and a link to it are the user's.
 - The sizes hold until a client shows a tab, which gives it its own. Past 4 Mi cells in all each
   screen is 80 by 24, so no file takes all memory by them.
@@ -255,6 +311,21 @@ and a CRC-32 of it all. For the owner's four groups, of 70 panes, that is 9 KB.
   100,000 lines at worst, is whole or nothing, and would bring back a dead program's modes.
 - Left out of them are where links lead, an underline's color, and what the main screen shows behind
   the alternate one.
+
+### A program's arguments
+
+- The kernel is asked for them as it is for the program's name, of one alone that has a line with `args`
+  in `[restore.programs]`, and they are kept only where one of those takes them. So the file holds no
+  word of any other command line.
+- What takes them is `config.Again.Fits`, as they are asked for and again as the file is read: as many as the
+  line has expressions, each matched whole; none past 1,024 bytes, nor all past 4,096; no control character
+  and nothing that is no UTF-8; and none that begins with a dash but where its expression does.
+- They are typed as every word of `run` is (`quoted`): as it is where it is of letters, digits and `_+:,./-`
+  alone, and else in single quotes, a single quote and a backslash of its own each outside of them behind a
+  backslash. That is one word to sh, bash, zsh and fish alike, `!`, `$` and a space in it among them; a tab or a
+  line's end, which a line editor acts on in quotes too, is in none that is typed.
+- `TestArgumentsThatNoLineTakesAreNeverTyped` has each byte of a file be every other one, its sum made good, and
+  `TestAnArgumentReachesTheProgramAsItWas` types nineteen words of such to each shell at its prompt.
 
 ### When it is saved
 
@@ -272,8 +343,9 @@ and a CRC-32 of it all. For the owner's four groups, of 70 panes, that is 9 KB.
 
 ### As a server ends
 
-- Told to end, it saves at once, the layout ahead of any lines, and marks it so. A program that is gone
-  from in front of its shell by then counts as there, as it was told to end too.
+- Told to end, it saves at once, the layout ahead of any lines, and marks it so. A shell that ends between
+  the two, and a program that is gone from in front of its shell by then, count as there, as they were told
+  to end too.
 - Killed, or lost with the machine, it leaves the last save, which has no such mark.
 - With its last session it takes the files away: the next server starts with none.
 
@@ -306,8 +378,10 @@ not by a client's `Kill` or `Change`, counts as there for five seconds:
 - A program's line is typed as soon as the shell itself is in front and takes keys as they come (`ICANON`
   is off, which a master tells of), ten seconds at most: typed ahead of that it would show twice, or be
   the answer to what the shell asks as it starts. The words are quoted for sh, bash, zsh and fish alike.
-- What was brought back and what was not, and since when nothing can be kept, is told once, to who asks
-  by the word for it ([wire.md](wire.md#frames)).
+- What was brought back and what was not, and since when nothing can be kept, is told each client once that
+  asks for it, for as long as the server is there, with the time it came to be so
+  ([wire.md](wire.md#messages)); and once to who asks by the word for it ([wire.md](wire.md#frames)), as
+  `alterm ls` does.
 
 ## Updates
 
@@ -478,6 +552,35 @@ idle, wakeups/s                              0         0         0
 - A mark is found among a million lines with a prompt every twenty, 166,000 marks, in 0.08 us where it
   is the last, 0.17 half a million lines back, and 280 where there is none of its kind.
 - A program that asks for its session's facts, started for that, has them in 3.5 ms.
+
+With what is told of a client's colors, a command's time and a selection asked for, against v0.36.0,
+whose core and server are those of the build before, and a copy of it: instructions under callgrind,
+those of `BenchmarkFeed` in millions a pass, of ten passes less one, forty for the last; those of an
+update and of a read of 3 KB fed to a session, plain and ahead of it a prompt and a command with their
+four marks, of 10,000; and `BenchmarkThroughput` in six rounds in turn, medians:
+
+```
+                                        before        copy        this
+Feed, plain                              96.66       96.66       96.63
+      styled                            243.44      243.44      243.43
+      utf8                              529.24      529.26      529.25
+      marked                            118.03      118.02      117.08
+      frames, plasma                    188.92      188.83      188.80
+      frames, scroll                     42.70       42.69       42.67
+an update of one row                     3,429       3,425       3,427
+             every row                  57,376      57,333      57,380
+             a line scrolled             3,423       3,428       3,422
+a read of 3 KB fed                     134,160     134,169     134,178
+             with a command            139,425     139,436     140,736
+throughput, no client, MB/s              102.4       101.3       106.0
+            one acknowledging each        89.5        85.6        86.4
+```
+
+- A mark is twelve bytes for eight, and takes fewer instructions to lay, as whether its row is full is
+  asked of the one mark that says so. A read that ends a command and begins one takes 1,300 more, for the
+  times, and the mark looked back to of one that ended unseen.
+- Ten sessions at rest, their shells with marks, wake the server twice in a minute, as before.
+- What the times take in memory is [above](#a-commands-time).
 
 What the kernel is asked at a look, `BenchmarkForeground` in `pty`, on a machine of 1,000 processes
 beside the session's own; FreeBSD is 15.1 in qemu, which emulates its processors:

@@ -43,7 +43,7 @@ func anyLayout(rng *rand.Rand, steps int) *layout {
 		if rng.IntN(3) > 0 || len(l.Sessions) == 0 {
 			if l.Tree.plant(l.Last+1, l.Tree.anyPlace(rng)) == nil {
 				l.Last++
-				l.Sessions = append(l.Sessions, placed{l.Last, 1 + rng.IntN(300), 1 + rng.IntN(99), word(), []string{"", "/", "/usr", "/gone/for good\n"}[rng.IntN(4)]})
+				l.Sessions = append(l.Sessions, placed{l.Last, 1 + rng.IntN(300), 1 + rng.IntN(99), word(), []string{"", "/", "/usr", "/gone/for good\n"}[rng.IntN(4)], nil})
 			}
 			continue
 		}
@@ -51,6 +51,31 @@ func anyLayout(rng *rand.Rand, steps int) *layout {
 		l.Sessions = slices.DeleteFunc(l.Sessions, func(p placed) bool { return slices.Contains(ends, p.ID) })
 	}
 	return l
+}
+
+// calls has some of l's panes be on an ssh, by arguments that a line takes or that none does
+func (l *layout) calls(rng *rand.Rand) *layout {
+	for i := range l.Sessions {
+		if rng.IntN(2) == 0 {
+			l.Sessions[i].Program = "ssh"
+			l.Sessions[i].Args = [][]string{nil, {"far.lan"}, {"me@far"}, {"far"}, {"-v"}, {"-oProxyCommand=id", "far"}, {"far", "id"}, {"far;id"}, {"$(id)"}, {"far\rid\r"}, {""}, {"\xff"}, {"a b"}}[rng.IntN(13)]
+		}
+	}
+	return l
+}
+
+// hosts is what the settings of keeping let an ssh have for its one argument, and called what is
+// typed for one of args, "" for nothing
+var hosts = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.@-]*$`)
+
+func called(args []string) string {
+	if len(args) != 1 || !hosts.MatchString(args[0]) {
+		return ""
+	}
+	if strings.Contains(args[0], "@") {
+		return "ssh -- '" + args[0] + "'\r"
+	}
+	return "ssh -- " + args[0] + "\r"
 }
 
 func (l *layout) String() string {
@@ -70,7 +95,7 @@ func (l *layout) sound() error {
 func TestALayoutIsReadAsItWasKeptOrRefused(t *testing.T) {
 	for seed := range uint64(300) {
 		rng := rand.New(rand.NewPCG(seed, 29))
-		l := anyLayout(rng, int(seed)%60)
+		l := anyLayout(rng, int(seed)%60).calls(rng)
 		b := l.bytes()
 		got, err := parseLayout(b)
 		if err != nil || got.String() != l.String() || got.At != l.At || got.Over != l.Over || got.Last != l.Last {
@@ -106,44 +131,49 @@ func TestAKeptLayoutHoldsBetweenVersions(t *testing.T) {
 	full := &layout{}
 	every(reflect.ValueOf(full).Elem(), new(int))
 	p, back := &pack{}, &layout{}
-	if full.walk(p); true {
-		p.read = true
-		back.walk(p)
-	}
+	full.walk(p, keptVersion)
+	p.read = true
+	back.walk(p, keptVersion)
 	if p.bad || len(p.b) > 0 || !reflect.DeepEqual(back, full) {
 		t.Errorf("a layout of every field is read as\n%+v\nand was\n%+v", back, full)
 	}
-	l := anyLayout(rand.New(rand.NewPCG(1, 29)), 40)
-	l.At = 1
-	b, name := l.bytes(), fmt.Sprintf("testdata/kept%d", keptVersion)
-	kept, err := os.ReadFile(name)
-	if err != nil && *keep {
-		kept, err = b, os.WriteFile(name, b, 0o644)
-	}
-	if err != nil {
-		t.Fatalf("no layout of version %d is there: %v", keptVersion, err)
-	}
-	if got, err := parseLayout(kept); err != nil || got.String() != l.String() || len(got.bytes()) != len(kept) {
-		t.Errorf("the layout of version %d is read, %v, as\n%v", keptVersion, err, got)
+	var b []byte
+	for version := 1; version <= keptVersion; version++ {
+		l := anyLayout(rand.New(rand.NewPCG(1, 29)), 40)
+		if l.At = 1; version > 1 {
+			l.calls(rand.New(rand.NewPCG(2, 29)))
+		}
+		name := fmt.Sprintf("testdata/kept%d", version)
+		kept, err := os.ReadFile(name)
+		if b = l.bytes(); err != nil && *keep && version == keptVersion {
+			kept, err = b, os.WriteFile(name, b, 0o644)
+		}
+		if err != nil {
+			t.Fatalf("no layout of version %d is there: %v", version, err)
+		}
+		if got, err := parseLayout(kept); (err == nil) != (version >= keptLeast) || err == nil && got.String() != l.String() || version == keptVersion && len(got.bytes()) != len(kept) {
+			t.Errorf("the layout of version %d is read, %v, as\n%v", version, err, got)
+		}
 	}
 	long, most := strings.Repeat("n", wire.MaxName), &layout{}
+	args := slices.Repeat([]string{strings.Repeat("a", config.ArgsMost/config.ArgCount)}, config.ArgCount)
 	for id := range uint32(wire.MaxSessions) {
 		most.Tree.plant(id+1, wire.Place{Name: long[:250] + fmt.Sprintf("%06d", id)})
 		most.Tree.Groups[id].Tabs[0].Name = long
-		most.Sessions = append(most.Sessions, placed{id + 1, 9, 9, long, strings.Repeat("d", wire.MaxDir)})
+		most.Sessions = append(most.Sessions, placed{id + 1, 9, 9, long, strings.Repeat("d", wire.MaxDir), args})
 	}
 	if n := len(most.bytes()); n > layoutMost {
 		t.Errorf("a layout may have %d bytes, more than the %d that are read", n, layoutMost)
 	}
 	binary.LittleEndian.PutUint64(b[len(layoutMark):], keptVersion+1)
-	if _, err := parseLayout(summed(b[:len(b)-4])); err == nil || !strings.Contains(err.Error(), "of form 2, and this alterm reads 1") {
+	if _, err := parseLayout(summed(b[:len(b)-4])); err == nil || !strings.Contains(err.Error(), "of form 3, and this alterm reads 1 to 2") {
 		t.Errorf("one of the next version is refused with %v", err)
 	}
 }
 
 // shelved is a server by cfg that found files on its shelf, and brought back what they hold, each
 // session's program run by start; and that shelf's directory
-func shelved(t testing.TB, cfg config.Config, files map[string][]byte, start func(uint32, []string, string, int, int) (program, error)) (*server, string) {
+func shelved(t testing.TB, cfg config.Config, files map[string][]byte, start func(uint32, uint32, []string, string, int, int) (program, error)) (*server, string) {
 	t.Helper()
 	path := filepath.Join(shortDir(t), "alterm", "server.sock")
 	dir := config.State(path)
@@ -175,7 +205,8 @@ func shelved(t testing.TB, cfg config.Config, files map[string][]byte, start fun
 func keeping(lines int) config.Config {
 	cfg := config.Default()
 	cfg.Shell, cfg.History = "/bin/shell", 10_000
-	cfg.Restore = config.Restore{Every: time.Hour, History: lines, Programs: map[string][]config.Again{"nvim": {{File: "none/here", Run: []string{"no"}}, {Run: []string{"nvim", "-S"}}}}}
+	cfg.Restore = config.Restore{Every: time.Hour, History: lines, Programs: map[string][]config.Again{"nvim": {{File: "none/here", Run: []string{"no"}}, {Run: []string{"nvim", "-S"}}},
+		"ssh": {{Args: []string{"[A-Za-z0-9_][A-Za-z0-9_.@-]*"}, Run: []string{"ssh", "--", "{1}"}}}}}
 	return cfg
 }
 
@@ -185,7 +216,7 @@ func keeping(lines int) config.Config {
 func bringsBack(t *testing.T, file []byte) bool {
 	var mu sync.Mutex
 	ran := map[uint32]*fake{}
-	start := func(id uint32, argv []string, dir string, cols, rows int) (program, error) {
+	start := func(id, over uint32, argv []string, dir string, cols, rows int) (program, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		if st, err := os.Stat(dir); !slices.Equal(argv, []string{"/bin/shell"}) || err != nil || !st.IsDir() || ran[id] != nil || cols*rows > 1<<22 {
@@ -201,8 +232,8 @@ func bringsBack(t *testing.T, file []byte) bool {
 	s, dir := shelved(t, keeping(0), map[string][]byte{keptNow: file}, start)
 	was, lost := os.ReadFile(filepath.Join(dir, keptWas))
 	if err != nil {
-		if len(ran) > 0 || len(s.tree.Groups) > 0 || !strings.Contains(strings.Join(s.says, "\n"), "what was kept is not brought back: "+err.Error()) || lost != nil || !bytes.Equal(was, file) {
-			t.Errorf("of a file refused with %v %d sessions run, the server tells %q, and the file is there: %v", err, len(ran), s.says, lost)
+		if len(ran) > 0 || len(s.tree.Groups) > 0 || !strings.Contains(fmt.Sprint(s.says), "what was kept is not brought back: "+err.Error()) || lost != nil || !bytes.Equal(was, file) {
+			t.Errorf("of a file refused with %v %d sessions run, the server tells %+v, and the file is there: %v", err, len(ran), s.says, lost)
 		}
 		return false
 	}
@@ -213,11 +244,16 @@ func bringsBack(t *testing.T, file []byte) bool {
 	for _, p := range l.Sessions {
 		open = append(open, p.ID)
 		f, want := ran[p.ID], ""
-		if _, err := os.Stat(p.Dir); p.Program == "nvim" && p.Dir != "" && err == nil {
+		if _, err := os.Stat(p.Dir); p.Dir == "" || err != nil {
+		} else if p.Program == "nvim" {
 			want = "nvim -S\r"
+		} else if p.Program == "ssh" {
+			want = called(p.Args)
 		}
 		if got := f.sent(t, len(want)); got != want {
-			t.Errorf("session %d, of %q in %q, is typed %q", p.ID, p.Program, p.Dir, got)
+			t.Errorf("session %d, of %q %q in %q, is typed %q", p.ID, p.Program, p.Args, p.Dir, got)
+		} else if want == "" && s.sessions[p.ID].again.Load() {
+			t.Errorf("session %d, of %q %q in %q, is to be typed something", p.ID, p.Program, p.Args, p.Dir)
 		}
 	}
 	s.mu.Lock()
@@ -237,7 +273,7 @@ func bringsBack(t *testing.T, file []byte) bool {
 
 func TestAStartBringsBackASoundTreeOrNone(t *testing.T) {
 	for seed := range uint64(40) {
-		if !bringsBack(t, anyLayout(rand.New(rand.NewPCG(seed, 30)), int(seed)).bytes()) {
+		if !bringsBack(t, anyLayout(rand.New(rand.NewPCG(seed, 30)), int(seed)).calls(rand.New(rand.NewPCG(seed, 32))).bytes()) {
 			t.Fatalf("the layout of seed %d is refused", seed)
 		}
 	}
@@ -246,9 +282,103 @@ func TestAStartBringsBackASoundTreeOrNone(t *testing.T) {
 	}
 }
 
+// A file with a program's arguments, any byte of which is another and its sum made good, is refused
+// whole, or has nothing typed but what a line of the settings takes; and one whose arguments none
+// takes has nothing typed, and says so
+func TestArgumentsThatNoLineTakesAreNeverTyped(t *testing.T) {
+	s, typed := newServer(keeping(0), nil, nil), 0
+	l := &layout{Last: 1, Sessions: []placed{{1, 80, 24, "ssh", "/", []string{"me@far.lan"}}}}
+	l.Tree.plant(1, wire.Place{})
+	b := l.bytes()
+	for n := range len(b) - 4 {
+		for x := 1; x < 256; x++ {
+			other := slices.Clone(b)
+			other[n] ^= byte(x)
+			l, err := parseLayout(summed(other[:len(other)-4]))
+			if err != nil {
+				continue
+			}
+			for _, p := range l.Sessions {
+				argv, _ := s.again(&p)
+				if p.Program == "ssh" && called(p.Args) != "" && argv != nil {
+					if typed++; quoted(argv)+"\r" == called(p.Args) {
+						continue
+					}
+				}
+				if argv != nil && !(p.Program == "nvim" && slices.Equal(argv, []string{"nvim", "-S"})) {
+					t.Fatalf("with byte %d %#x, of %q %q is typed %q", n, other[n], p.Program, p.Args, argv)
+				}
+			}
+		}
+	}
+	if typed < 100 {
+		t.Errorf("%d files that are others have anything typed", typed)
+	}
+	for _, args := range [][]string{nil, {}, {"-v"}, {"-oProxyCommand=id", "far"}, {"far", "id"}, {"far;id"}, {"far\r"}, {"far\n"}, {""}, {"\xff"}, {strings.Repeat("a", 1025)}} {
+		if argv, why := s.again(&placed{Program: "ssh", Dir: "/", Args: args}); argv != nil || why == "" || s.keeps("ssh", args) != nil {
+			t.Errorf("of %q is typed %q, %q", args, argv, why)
+		}
+	}
+	if s.keeps("mysql", []string{"far"}) != nil || s.keeps("nvim", []string{"far"}) != nil || s.keeps("ssh", []string{"far"}) == nil {
+		t.Error("arguments are kept where no line of the settings takes any, or not where one does")
+	}
+}
+
+// A program's arguments are kept with it for as long as it is in front, where a line takes them, and
+// past that where the server is told to end and it is gone from there by then; and not where the
+// kernel tells those of another that came meanwhile
+func TestAProgramsArgumentsAreKeptAsLongAsIt(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		start, programs := fakes(1)
+		s := newServer(keeping(0), nil, nil)
+		s.start = start
+		ss, err := s.open(&wire.Attach{Cols: 20, Rows: 5, Argv: []string{"/bin/ssh", "near"}}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f := <-programs
+		defer f.Close()
+		kept := func(when, name string, args ...string) {
+			t.Helper()
+			if ss.at.Program != name || !slices.Equal(ss.at.Args, args) {
+				t.Errorf("%s %q is kept with %q, want %q with %q", when, ss.at.Program, ss.at.Args, name, args)
+			}
+		}
+		kept("as it is started", "ssh", "near")
+		is := func(group int32, args []string, names ...string) {
+			f.group.Store(group)
+			f.args = args
+			f.job = func() (string, string, time.Duration) {
+				name := names[0]
+				if len(names) > 1 {
+					names = names[1:]
+				}
+				return name, "/", 0
+			}
+		}
+		ss.run()
+		is(5, []string{"me@far"}, "ssh")
+		f.write("x")
+		time.Sleep(2 * lookSoon)
+		synctest.Wait()
+		kept("as it is looked at", "ssh", "me@far")
+		is(6, nil, "shell")
+		ss.located(true)
+		kept("as the server is told to end", "ssh", "me@far")
+		ss.located(false)
+		kept("with a shell in front", "shell")
+		is(7, []string{"far;id"}, "ssh")
+		ss.located(false)
+		kept("where no line takes them", "ssh")
+		is(8, []string{"far"}, "ssh", "sleep")
+		ss.located(false)
+		kept("where another came", "ssh")
+	})
+}
+
 func FuzzAnyFileIsRefusedOrBringsBackASoundTree(f *testing.F) {
 	for seed := range uint64(30) {
-		b := anyLayout(rand.New(rand.NewPCG(seed, 31)), int(seed)).bytes()
+		b := anyLayout(rand.New(rand.NewPCG(seed, 31)), int(seed)).calls(rand.New(rand.NewPCG(seed, 33))).bytes()
 		f.Add(b[:len(b)-4])
 	}
 	f.Fuzz(func(t *testing.T, b []byte) { bringsBack(t, summed(b)) }) // the sum made good
@@ -1155,7 +1285,7 @@ func TestAPaneComesBackWithItsProgramOrSaysWhatItLost(t *testing.T) {
 // and a pane none were kept of, as before they did, says nothing of that, where one whose file is not as
 // it was written does
 func TestLinesStayAsLongAsTheSettingsHaveThem(t *testing.T) {
-	file := (&layout{Last: 3, Sessions: []placed{{1, 40, 24, "shell", "/"}, {2, 40, 24, "shell", "/"}, {3, 40, 24, "shell", "/"}}, Tree: func() (t tree) {
+	file := (&layout{Last: 3, Sessions: []placed{{1, 40, 24, "shell", "/", nil}, {2, 40, 24, "shell", "/", nil}, {3, 40, 24, "shell", "/", nil}}, Tree: func() (t tree) {
 		for id := range uint32(3) {
 			t.plant(id+1, wire.Place{})
 		}
@@ -1211,14 +1341,59 @@ func TestAWordIsTypedAsItIs(t *testing.T) {
 	}
 }
 
+// A program's arguments, whatever they hold that a line of text may, reach the program that a pane's
+// new shell runs again as they were, each one word: typed to bash, zsh and fish as they read a line
+func TestAnArgumentReachesTheProgramAsItWas(t *testing.T) {
+	t.Parallel()
+	const pause = "while :; do sleep 1; done"
+	words := []string{"a b", "it's", `"q"`, "$HOME", "$(id)", "`id`", `back\slash\`, "!!", "*", "~", "é è", "a;b&c|d>e", "", "{1}", "%self", "=ls", "#", "^a^b", "trailing "}
+	for _, shell := range []string{"bash", "zsh", "fish"} {
+		t.Run(shell, func(t *testing.T) {
+			t.Parallel()
+			path, err := exec.LookPath(shell)
+			if err != nil {
+				t.Skip(err)
+			}
+			s := setStage(t, "alterm", "", "LC_ALL=C.UTF-8")
+			nap, sh := filepath.Join(s.dir, "nap"), "/bin/sh"
+			if err := os.Symlink(sh, nap); err != nil {
+				t.Fatal(err)
+			}
+			for name, text := range map[string]string{".zshrc": "PS1='$ '\n", ".config/fish/config.fish": "function fish_greeting; end\n", ".bashrc": "PS1='$ '\n"} {
+				os.MkdirAll(filepath.Dir(filepath.Join(s.dir, name)), 0o700)
+				os.WriteFile(filepath.Join(s.dir, name), []byte(text), 0o600)
+			}
+			args, run := []string{`"-c"`, fmt.Sprintf("%q", regexp.QuoteMeta(pause)), `"nap"`}, []string{`"printf"`, `"<%s>"`}
+			for i := range words {
+				args, run = append(args, `".*"`), append(run, fmt.Sprintf(`"{%d}"`, i+4))
+			}
+			os.WriteFile(s.settings, []byte(fmt.Sprintf("shell = %q\n%s[restore.programs]\nnap = { args = [%s], run = [%s] }\n", path, eachSecond, strings.Join(args, ", "), strings.Join(run, ", "))), 0o600)
+			cmd := s.serves()
+			c := s.watcher()
+			c.opens(s.dir, wire.Place{}, append([]string{nap, "-c", pause, "nap"}, words...)...)
+			c.until("the program", func(wire.Message) bool { return c.tree.Panes[0].Program == "nap" })
+			cmd.Process.Signal(syscall.SIGTERM)
+			s.ends(cmd)
+			if l := s.kept(); l == nil || !slices.Equal(l.Sessions[0].Args, append([]string{"-c", pause, "nap"}, words...)) {
+				t.Fatalf("on the shelf is %v", l)
+			}
+			s.serves()
+			d := s.watcher()
+			d.send(&wire.Attach{Session: 1, Cols: 60, Rows: 12})
+			want := "<" + strings.Join(words, "><") + ">"
+			d.until("the program run with "+want, func(wire.Message) bool { return strings.Contains(strings.ReplaceAll(d.text(1), "\n", ""), want) })
+		})
+	}
+}
+
 // A line waits for a shell that reads one, gives way to what a user types there first, and is told
 // of where it is not typed
 func TestAProgramIsRunAgainByAShellThatReadsALine(t *testing.T) {
-	file := (&layout{Last: 1, Sessions: []placed{{1, 80, 24, "nvim", "/"}}, Tree: tree{Rev: 1, Last: 1, Group: 1, Tab: 1, Groups: []*group{{ID: 1, Shown: 1, Name: "a", Rev: 1, Tabs: []*tab{{Tab: wire.Tab{ID: 1, Focus: 1, Parts: []wire.Part{{ID: 1}}}, Rev: 1}}}}}}).bytes()
+	file := (&layout{Last: 1, Sessions: []placed{{1, 80, 24, "nvim", "/", nil}}, Tree: tree{Rev: 1, Last: 1, Group: 1, Tab: 1, Groups: []*group{{ID: 1, Shown: 1, Name: "a", Rev: 1, Tabs: []*tab{{Tab: wire.Tab{ID: 1, Focus: 1, Parts: []wire.Part{{ID: 1}}}, Rev: 1}}}}}}).bytes()
 	for _, first := range []bool{false, true} {
 		f := &fake{state: pty.State{Terminal: -1}, out: make(chan []byte), ended: make(chan struct{})}
 		f.job = func() (string, string, time.Duration) { return "shell", "/", 0 }
-		s, _ := shelved(t, keeping(0), map[string][]byte{keptNow: file}, func(uint32, []string, string, int, int) (program, error) { return f, nil })
+		s, _ := shelved(t, keeping(0), map[string][]byte{keptNow: file}, func(uint32, uint32, []string, string, int, int) (program, error) { return f, nil })
 		s.says = nil
 		time.Sleep(50 * time.Millisecond)
 		if f.sent(t, 0) != "" {
@@ -1244,8 +1419,8 @@ func TestAProgramIsRunAgainByAShellThatReadsALine(t *testing.T) {
 			}
 			time.Sleep(10 * time.Millisecond)
 		}
-		if got := f.sent(t, 1); got != "x" || !slices.Equal(s.says, []string{"  session 1: nvim ran in it, and is not run again: something else was typed first"}) {
-			t.Errorf("behind a key typed the shell is sent %q, and the server tells %q", got, s.says)
+		if got := f.sent(t, 1); got != "x" || len(s.says) != 1 || s.says[0].Session != 1 || s.says[0].Text != "nvim ran in it, and is not run again: something else was typed first" {
+			t.Errorf("behind a key typed the shell is sent %q, and the server tells %+v", got, s.says)
 		}
 	}
 }

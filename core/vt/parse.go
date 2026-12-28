@@ -537,8 +537,7 @@ func (v *VT) csiDispatch(b byte) {
 		v.repeat(n)
 	case 'c':
 		if v.arg(0, 0) == 0 {
-			// Level 4, with selective erase, horizontal scrolling, color and rectangles
-			v.reply(len(v.replies), "\x1b[?64;6;21;22;28c")
+			v.attributes()
 		}
 	case 'd':
 		x, _ := v.at()

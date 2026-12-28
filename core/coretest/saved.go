@@ -23,40 +23,52 @@ const tells = "x\x1b[2b" + told + "\x1b[?47h" + told + "\x1b[?47l" + told +
 
 const told = "\x1bP$qm\x1b\\\x1bP$qr\x1b\\\x1bP$qs\x1b\\\x1bP$q\"q\x1b\\\x1bP$q*x\x1b\\" +
 	"\x1b[4$p\x1b[20$p\x1b[?6$p\x1b[?7$p\x1b[?45$p\x1b[?69$p\x1b[?1045$p" +
+	"\x1bP+q4d73;5463\x1b\\\x1b[c\x1b]52;s;?\x1b\\\x1b]52;;?\a" +
 	"\x1b]4;1;?;256;?;257;?;258;?;259;?;260;?\a\x1b]10;?;?;?;?;?;?;?;?;?;?\a" +
 	"\x1b[?6n\x1b[?u\x1b[<u\x1b[?ulq\x0el\x0fq\x1b7\r\t1\t2\t3\x1b8\x1b[1K" +
 	"\x1b8\x1b[?6nq\x1b[2b\x1bP$qm\x1b\\\x1b[?2K\x1b[3;1H\n\n"
 
-// save is k saved, a part after another and those below 0 last, none past what a caller has
-// room for
-func save(t testing.TB, k core.Core, in []byte) (parts [][]byte) {
-	t.Helper()
-	for n := 0; ; {
-		p := k.Save([]byte("kept"), n)
-		if string(p[:min(4, len(p))]) != "kept" || len(p) > 4+core.PartMost {
-			t.Fatalf("%q: part %d of the core saved is %d bytes behind %q, of %d at most", in, len(parts), len(p)-4, p[:min(4, len(p))], core.PartMost)
-		}
-		switch {
-		case len(p) > 4 && n >= 0:
-			n++
-		case len(p) > 4 || n > 0:
-			n = min(n, 0) - 1
-		default:
-			return parts
-		}
-		if len(p) > 4 {
-			parts = append(parts, p[4:])
-		}
+// tell feeds k tells, and answers what it was asked for a selection
+func tell(k core.Core) {
+	k.Feed([]byte(tells))
+	for n := range uint32(10) {
+		k.Answer(k.State().Asks+1-n, fmt.Append(nil, "answer ", n))
 	}
 }
 
-// rowsEnd is how many of parts, k's as save has them, are not below 0: those after them, which
-// may be left out, are what a shell said
-func rowsEnd(k core.Core) (n int) {
-	for len(k.Save(nil, n)) > 0 {
-		n++
+// save is k saved, a part after another, those below 0 behind the rest and those from
+// core.PartLate down last, none past what a caller has room for
+func save(t testing.TB, k core.Core, in []byte) (parts [][]byte) {
+	t.Helper()
+	for i, from := range [...]int{0, -1, core.PartLate} {
+		for n := from; ; {
+			p := k.Save([]byte("kept"), n)
+			if string(p[:min(4, len(p))]) != "kept" || len(p) > 4+core.PartMost {
+				t.Fatalf("%q: part %d of the core saved is %d bytes behind %q, of %d at most", in, len(parts), len(p)-4, p[:min(4, len(p))], core.PartMost)
+			}
+			if len(p) == 4 {
+				break
+			}
+			if parts = append(parts, p[4:]); i == 0 {
+				n++
+			} else {
+				n--
+			}
+		}
 	}
-	return n
+	return parts
+}
+
+// ended is how many of k's parts, as save has them, come before those below 0, which may be left
+// out, and how many before those from core.PartLate down, which alone may be too
+func ended(k core.Core) (rows, shell int) {
+	for len(k.Save(nil, rows)) > 0 {
+		rows++
+	}
+	for shell = rows; len(k.Save(nil, rows-shell-1)) > 0; {
+		shell++
+	}
+	return rows, shell
 }
 
 // load gives k the parts of a saved core and the empty one that ends them, and reports
@@ -165,7 +177,7 @@ func goesOn(t testing.TB, new New, parts [][]byte, what string) {
 			t.Fatalf("%s: a core made of them names a new link %d, one of its others %d and the link it holds %d", what, other[0].Link, most, row[0].Link)
 		}
 	}
-	k.Feed([]byte(tells))
+	tell(k)
 	snap(k).sound(t, in)
 }
 
@@ -196,7 +208,8 @@ func join(parts [][]byte) (b []byte) {
 func ends(t *testing.T, new New) {
 	in := []byte(wealth)
 	k, less := wealthy(new, in), new(1, 1, 0)
-	parts, end := save(t, k, in), rowsEnd(k)
+	parts := save(t, k, in)
+	end, late := ended(k)
 	if !load(new(80, 24, 1000), parts) {
 		t.Fatal("the core saved is refused")
 	}
@@ -205,6 +218,18 @@ func ends(t *testing.T, new New) {
 	} else if b = snap(less); len(a.marks) == 0 || len(b.marks) > 0 || b.dir != "" || b.state.Commands > 0 || b.state.Mark > 0 || !slices.Equal(a.cells, b.cells) {
 		t.Errorf("a core made of one saved, less what a shell said, is\n%s\nfor\n%s", b, a)
 	}
+	// Less which commands its marks are of, each end that says a status but 0 is a failed one's
+	full, less := new(10, 4, 4), new(1, 1, 0)
+	full.Feed([]byte("\x1b]133;D;1\a" + markA + markB + markC + "\x1b]52;c;?\ax\x1b]133;D;2\a"))
+	first, _ := ended(full)
+	if parts := save(t, full, in); !load(less, parts[:len(parts)-2]) || len(parts) != first+4 {
+		t.Errorf("a core saved in %d and %d parts, less which commands its marks are of, is refused", first, len(parts)-first)
+	} else if a, b := snap(full), snap(less); len(a.failed) != 2 || fmt.Sprint(a.marks, a.failed[0]) != fmt.Sprint(b.marks, b.failed[1]) || len(b.failed) != 4 ||
+		slices.ContainsFunc(b.marks, func(m signed) bool { return m.Command != 0 }) || a.state.Asks != 1 || b.state.Asks != 0 {
+		t.Errorf("a core made of one saved, less which commands its marks are of, is\n%s\nfailed %v, for\n%s\nfailed %v", b, b.failed, a, a.failed)
+	} else {
+		made(t, new, save(t, less, in), in)
+	}
 	refused := func(what string, parts [][]byte) {
 		t.Helper()
 		if load(new(80, 24, 1000), parts) {
@@ -212,7 +237,7 @@ func ends(t *testing.T, new New) {
 		}
 	}
 	for n := range parts {
-		if n != end {
+		if n != end && n != late {
 			refused(fmt.Sprintf("that ends after %d of %d parts", n, len(parts)), parts[:n])
 		}
 		refused(fmt.Sprintf("whose part %d is cut short", n), slices.Concat(parts[:n], [][]byte{parts[n][:len(parts[n])-1]}, parts[n+1:]))
@@ -282,7 +307,7 @@ func largest(t *testing.T, tier Tier, new New) {
 // and a sequence half read
 const wealth = "\n\n\n\n\n\n\n\n\n\n\x1b[2J\x1b[Hfirst\r\n\r\n\r\n\r\n\r\n\r\nlost\x1b[2;1H\x00" +
 	"\x1b[?1000;2004h\x1b[?1000;1006;2004s\x1b[>5u\x1b[>1u\x1b]0;a title\a\x1b]4;1;#102030;200;rgb:4/5/6\a\x1b]10;#a0b0c0\a\x1b]12;#010203\a\x1b]5;0;#040506\a" +
-	"\x1b]52;c;aGVsbG8=\a\x1b]52;p;d29ybGQ=\aplain text that wraps over rows\r\n\x1b[1;31mred \x1b[4:3;58;2;9;8;7mcurly\x1b[0m\r\n" +
+	"\x1b]52;c;aGVsbG8=\a\x1b]52;p;d29ybGQ=\a\x1b]52;c;?\a\x1b]52;p;?\x1b\\plain text that wraps over rows\r\n\x1b[1;31mred \x1b[4:3;58;2;9;8;7mcurly\x1b[0m\r\n" +
 	"\x1b]8;id=1;https://example.org/\x1b\\link\x1b]8;;\x1b\\ e\u0301👨\u200d👩 漢字漢字漢字漢\r\n\x1b[1\"qkept\x1b[0\"q\x1b[44m\x1b[K\r\n" +
 	markA + "$ " + markB + "sh\r\n" + markC + "\x1b]7;file://host/dir\a" + "\x1b]133;D;130\a\r\n" + markA + markB +
 	"\x1b[3g\x1b[1;4H\x1bH\x1b[1;9H\x1bH\x1b[4;2H\x1b[32m\x1b7\x1b[?47h" + markC + "\x1b[=9;1ualternate\x1b[2;3H\x1b[7m\x1b)0\x0e\x1b7\x1b[?69h\x1b[2;11s\x1b[2;4r\x1b[?6h" +
@@ -321,7 +346,14 @@ func kept(t *testing.T, new New) {
 		if took := load(k, file.parts); took != (form >= core.FormLeast) {
 			t.Errorf("a core of form %d is taken: %v; core.FormLeast is %d", form, took, core.FormLeast)
 		} else if took {
-			alike(t, wealthy(new, in), k, "its program leaves and the core kept as "+file.name)
+			was := wealthy(new, in)
+			if rows, late := ended(was); len(file.parts) == late && late > rows { // of before its marks had numbers
+				parts := save(t, was, in)[:late]
+				if was = new(1, 1, 0); !load(was, parts) {
+					t.Fatal("the core saved is refused")
+				}
+			}
+			alike(t, was, k, "its program leaves and the core kept as "+file.name)
 		}
 	}
 	if least != core.Form {
@@ -363,8 +395,13 @@ func Swap(t *testing.T, a, b New) {
 func alike(t *testing.T, a, b core.Core, what string) {
 	t.Helper()
 	for _, more := range []string{"", ";3mx", tells} {
-		a.Feed([]byte(more))
-		b.Feed([]byte(more))
+		if more == tells {
+			tell(a)
+			tell(b)
+		} else {
+			a.Feed([]byte(more))
+			b.Feed([]byte(more))
+		}
 		if x, y := snap(a), snap(b); !x.equal(y) {
 			t.Fatalf("%s, fed %q, differ:\n%s\nand\n%s", what, more, x, y)
 		}
