@@ -149,6 +149,9 @@ lays out its frames and `config` reads its settings.
   is when terminal would, 530 ms each for 28 of them. It stops at rest, and for a steady cursor or a hidden
   one there is none.
 - Nested the terminal blinks its own, which a frame each half second over a slow link would do no better.
+- `cursor_find` has the frame light the pane (`view.View.find`), over its cells as above, so the frame behind
+  it is the one ahead of it cell for cell. The cursor then blinks by the same timer nested too, 100 ms each,
+  as a terminal's own half may be longer than the marks are there.
 
 ## Keys
 

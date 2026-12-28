@@ -27,6 +27,7 @@ type pointed struct {
 	*client
 	term *fake
 	at   [5]*wire.Update // by its session's number
+	has  [5][]core.Cell  // and the cells it has
 }
 
 func newPointed(t *testing.T, text string, window bool, seed uint64) *pointed {
@@ -51,6 +52,12 @@ func newPointed(t *testing.T, text string, window bool, seed uint64) *pointed {
 				}
 			}
 		}
+		for range 1 + r.IntN(w*h/4) { // and blanks, as most of a screen is
+			if i := r.IntN(w * h); cells[i].Attrs&(terminal.AttrWide|terminal.AttrSpacer) == 0 {
+				cells[i] = core.Cell{Rune: ' ', Attrs: terminal.AttrFgDefault | terminal.AttrBgDefault}
+			}
+		}
+		p.has[s.id] = cells
 		u := update(s.id, 0, w, h, cells, core.ModeCursorVisible)
 		u.State.CursorX, u.State.CursorY = int32(r.IntN(w)), int32(r.IntN(h))
 		u.State.Cursor = uint8(r.IntN(7))
@@ -204,6 +211,138 @@ func TestAWindowWithoutTheFocusHasACursorOfItsOwn(t *testing.T) {
 			}
 		}
 	}
+}
+
+// The command lights the pane with the focus for the settings' time, but for what a program gave a ground
+// of its own, and in it whole the row and the column of the cursor, over the cells of a wide rune both,
+// and has the cursor blink however it is; then all is as it was, cell for cell, and nothing wakes the
+// client. A cursor that is not there has no row nor column: hidden.
+func TestTheCursorIsFound(t *testing.T) {
+	const ms = time.Millisecond
+	pane, lines := color.RGB{R: 1, G: 2, B: 3}, color.RGB{R: 4, G: 5, B: 6}
+	lit := 0
+	for seed := range uint64(60) {
+		synctest.Test(t, func(t *testing.T) {
+			window, most := seed%2 == 0, []time.Duration{500 * ms, 250 * ms}[seed/2%2]
+			text := fmt.Sprintf("[cursor]\nblink = %q\nfind = { pane = \"#010203\", lines = \"#040506\", time = %d }\n[chords]\ncursor_find = \"f9\"\n[bindings]\ncursor_find = \"9\"\n",
+				[]string{"never", "always", "program"}[seed%3], most.Milliseconds())
+			if seed%5 == 0 {
+				text += "[colors]\nbackground = \"#101010\"\n"
+			}
+			p := newPointed(t, text, window, seed)
+			shown := seed%4 < 3
+			p.at[1].State.Modes = 0
+			p.at[1].State.Cursor = uint8(seed % 7)
+			if shown {
+				p.at[1].State.Modes = core.ModeCursorVisible
+			}
+			if seed%7 == 0 {
+				p.at[1].State.Modes |= core.ModeReverseScreen
+			}
+			p.handle(arrives(p.at[1]))
+			p.halves(time.Minute)
+			was, at := slices.Clone(p.view.Cells), p.term.placed
+			said(p.client)
+			for _, k := range [][]string{{"f9"}, {"ctrl_b", "9"}}[map[bool]int{true: 0, false: 1}[window]] {
+				p.event(stroke(t, k))
+			}
+			p.draw()
+			from, to := p.over(1)
+			w := p.term.w
+			place := p.focus.pane.Place
+			for i, c := range p.view.Cells {
+				x, y := i%w, i/w
+				if x < place.X || x >= place.X+place.W || y < place.Y || y >= place.Y+place.H {
+					if c != was[i] {
+						t.Fatalf("seed %d: cell %d,%d of no pane with the focus is %+v, was %+v", seed, x, y, c, was[i])
+					}
+					continue
+				}
+				_, ground := terminal.CellColors(c)
+				crossed := shown && (y == from/w || x >= from%w && x <= (to-1)%w)
+				beside := shown && (x == from%w-1 && c.Attrs&terminal.AttrWide != 0 || x == (to-1)%w+1 && c.Attrs&terminal.AttrSpacer != 0)
+				_, before := terminal.CellColors(was[i])
+				free := before == color.RGB{} || seed%5 == 0 && window && before == color.RGB{R: 16, G: 16, B: 16}
+				switch {
+				case crossed && ground != lines, !crossed && ground != pane && ground != before && !(beside && ground == lines):
+					t.Fatalf("seed %d: cell %d,%d of the pane is on %v, crossed %v, the cursor at %d,%d", seed, x, y, ground, crossed, from%w, from/w)
+				case ground == pane && !free && seed%7 != 0:
+					t.Fatalf("seed %d: cell %d,%d is lit, whose ground was %v", seed, x, y, before)
+				}
+				if blank := p.has[1][(y-place.Y)*place.W+x-place.X] == (core.Cell{Rune: ' ', Attrs: terminal.AttrFgDefault | terminal.AttrBgDefault}); blank && !crossed {
+					if lit++; ground != pane {
+						t.Fatalf("seed %d: cell %d,%d of the terminal's own ground is on %v", seed, x, y, ground)
+					}
+				}
+				if x+1 < place.X+place.W && c.Attrs&terminal.AttrWide != 0 && p.view.Cells[i+1].Attrs&terminal.AttrSpacer != 0 {
+					if _, half := terminal.CellColors(p.view.Cells[i+1]); (half == lines) != (ground == lines) {
+						t.Fatalf("seed %d: half of the wide rune at %d,%d is lit", seed, x, y)
+					}
+				}
+				if c.Rune != was[i].Rune {
+					t.Fatalf("seed %d: cell %d,%d shows %q, not %q", seed, x, y, c.Rune, was[i].Rune)
+				}
+			}
+			if now := p.term.placed; now.Visible != shown || shown && now.Shape&1 != 0 || len(said(p.client)) > 0 {
+				t.Fatalf("seed %d: the cursor is %+v as its marks come", seed, p.term.placed)
+			}
+			turns, woke := p.halves(most + ms)
+			want := 0
+			if shown {
+				want = int(most / (200 * ms) * 2)
+			}
+			if len(turns) != want || woke != want+1 {
+				t.Fatalf("seed %d: in %v the cursor is shown or hidden at %v, woken %d", seed, most, turns, woke)
+			}
+			if !slices.Equal(p.view.Cells, was) || p.term.placed != at {
+				t.Fatalf("seed %d: past its time the cursor is %+v, was %+v, or a cell is another", seed, p.term.placed, at)
+			}
+			if p.caret.at.Visible && window && p.caret.at.Shape&1 != 0 {
+				if turns, _ := p.halves(time.Second); len(turns) == 0 || turns[0] != 529*ms {
+					t.Fatalf("seed %d: past its time a cursor that blinks is hidden at %v", seed, turns)
+				}
+			}
+		})
+	}
+	if lit < 200 {
+		t.Errorf("%d cells were of the terminal's own ground: too few to tell", lit)
+	}
+}
+
+// Scrolled back past the cursor's line no row nor column is lit, and in the mode those of its cursor are
+func TestTheCursorIsFoundWhereItsViewIs(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := play(set(t, "[cursor]\nfind = { pane = \"#010203\", lines = \"#040506\" }\n[chords]\ncursor_find = \"f9\"\n"), true)
+		for _, c := range []struct {
+			keys string
+			x, y int // the cursor's cell, x -1 for none
+		}{{"f9", 3, 0}, {"shift_page_up f9", 3, 23}, {"shift_page_up f9", -1, 0}, {"shift_end ctrl_shift_space j l ctrl_b ctrl_f f9", -1, 0}} {
+			for _, k := range strings.Fields(c.keys) {
+				p.event(stroke(t, k))
+				p.serve()
+			}
+			if p.focus.mode != nil {
+				if at := p.term.placed; c.x < 0 {
+					c.x, c.y = at.X, at.Y
+				}
+			}
+			for i, cell := range p.view.Cells[:80*24] {
+				crossed := c.x >= 0 && (i%80 == c.x || i/80 == c.y) // its program gave every other a ground
+				if (cell.Bg == color.RGB{R: 4, G: 5, B: 6}) != crossed {
+					t.Fatalf("after %s cell %d,%d is on %v, crossed %v", c.keys, i%80, i/80, cell.Bg, crossed)
+				}
+			}
+			p.event(stroke(t, "ctrl_b"))
+			p.event(stroke(t, "s"))
+			if p.serve(); slices.ContainsFunc(p.view.Cells, func(c terminal.Cell) bool { return c.Bg == color.RGB{R: 4, G: 5, B: 6} }) {
+				t.Fatalf("after %s the list is lit", c.keys)
+			}
+			p.event(stroke(t, "escape"))
+			time.Sleep(time.Second)
+			p.owed = true
+			p.serve()
+		}
+	})
 }
 
 // The cursor of the mode, and of a text typed, takes the settings' color and is no other shape: a line

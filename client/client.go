@@ -25,6 +25,7 @@ import (
 	"github.com/lixenwraith/alterm/core"
 	"github.com/lixenwraith/alterm/view"
 	"github.com/lixenwraith/alterm/wire"
+	"github.com/lixenwraith/color"
 	"github.com/lixenwraith/terminal"
 )
 
@@ -335,7 +336,7 @@ func (c *client) use(cfg config.Config) {
 	line := view.Over(cfg.Panes.Line, config.Plain)
 	focused := view.Over(cfg.Panes.Focused, line)
 	c.view.Line, c.view.Focused = &line, &focused
-	c.view.Idle = idle(cfg.Cursor.Pane)
+	c.view.Idle, c.view.Found = idle(cfg.Cursor.Pane), [2]color.RGB{cfg.Cursor.Find.Pane, cfg.Cursor.Find.Lines}
 	c.lay()
 	c.untold = true
 	c.view.Resize(c.view.W, c.view.H)
@@ -570,6 +571,7 @@ func (c *client) draw() {
 	if c.renames {
 		c.rename()
 	}
+	f.Finds = c.finds()
 	c.setCursor(c.view.Draw(f))
 	if linked || c.view.Inked() {
 		c.extras = c.view.Extras(c.extras)
@@ -1035,6 +1037,7 @@ var commands = [config.Commands]struct {
 	config.CommandTextTake:     {text: (*client).takeText},
 	config.CommandTextLeave:    {text: (*client).untyped},
 	config.CommandTextErase:    {text: (*client).erase},
+	config.CommandCursorFind:   {run: func(c *client, _ *session) { c.caret.found, c.owed = time.Now(), true }},
 	config.CommandReload:       {run: func(c *client, _ *session) { c.reload() }},
 	config.CommandLeft:         {mode: goes(view.Left)},
 	config.CommandRight:        {mode: goes(view.Right)},

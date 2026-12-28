@@ -261,6 +261,8 @@ func TestAValueAltermCannotUseIsRefusedByItsKey(t *testing.T) {
 		"[cursor]\nblink_time = 99":                                          "cursor.blink_time: 99 is not from 100 to 5000",
 		"[cursor]\nblink_rest = -1":                                          "cursor.blink_rest: -1 is not from 0 to 3600",
 		"[cursor]\npane_unfocused = { shape = \"bar\" }":                     "cursor.pane_unfocused.shape: \"bar\" is not none, block or underline",
+		"[cursor]\nfind = { pane = \"\" }":                                   "cursor.find.pane: \"\" is no color",
+		"[cursor]\nfind = { time = 99 }":                                     "cursor.find.time: 99 is not from 100 to 10000",
 		"[cursor]\nwindow_unfocused = { shape = \"thin\" }":                  "cursor.window_unfocused.shape: \"thin\" is not none, block, underline or bar",
 	} {
 		_, err := Load(settings(t, text))
@@ -488,7 +490,7 @@ func FuzzAnySettingsAreTakenOrRefused(f *testing.F) {
 		"[[strip.right]]\ntext = \"{prefix}\"\n[[strip.right]]\ntext = \"{\"\n",
 		"[strip]\nright = [{ run = [\"/a/status.sh\", \"-sgr\", \"\"], every = 1, style = \"#afd7d7\" }, { run = [\"b\"], every = 86400, when = \"prefix\" }, { time = \"%F %T+00:00 \", utc = true }, { time = \"%% %s\" }]\n", "strip = \"tabs\"\n",
 		"[cursor]\ncolor = \"#ffb000\"\nbar = { color = \"#2ee66b\", as = \"block\" }\nunderline = {}\nshape = \"bar\"\nblink = \"always\"\nblink_time = 100\nblink_rest = 0\n" +
-			"pane_unfocused = { shape = \"underline\", color = \"#555555\" }\nwindow_unfocused = { shape = \"none\" }\n"} {
+			"pane_unfocused = { shape = \"underline\", color = \"#555555\" }\nwindow_unfocused = { shape = \"none\" }\nfind = { lines = \"#d0b060\", time = 900 }\n[chords]\ncursor_find = \"f9\"\n"} {
 		f.Add([]byte(text))
 	}
 	f.Fuzz(func(t *testing.T, data []byte) {
@@ -594,6 +596,7 @@ func spellCursor(f *file, c *Cursor) {
 	set := &f.Cursor
 	set.Shape, set.Blink, set.BlinkTime, set.BlinkRest = shape(c.Shape), blinks[c.Blink], int(c.BlinkTime/time.Millisecond), int(c.BlinkRest/time.Second)
 	set.Block, set.Underline, set.Bar = drawn{ink(c.Block.Color), shape(c.Block.As)}, drawn{ink(c.Underline.Color), shape(c.Underline.As)}, drawn{ink(c.Bar.Color), shape(c.Bar.As)}
+	set.Find.Pane, set.Find.Lines, set.Find.Time = c.Find.Pane.Hex(), c.Find.Lines.Hex(), int(c.Find.Time/time.Millisecond)
 	set.PaneUnfocused, set.WindowUnfocused = shaped{shape(c.Pane.As), ink(c.Pane.Color)}, shaped{shape(c.Window.As), ink(c.Window.Color)}
 }
 

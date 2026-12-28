@@ -191,13 +191,15 @@ The commands, after the prefix, `ctrl_b`:
   back and forth ([below](#a-selection-by-keys-and-a-search))
 - `=` and `-` the window's text a size larger and smaller, `0` the size it opened
   at, and `f` full screen and back
+- `cursor_find` where the cursor is: for half a second its pane is lit, in that its row and its column, and
+  it blinks ([below](#the-cursor))
 - `reload` the settings read again ([below](#settings-read-again))
 - those of [tabs, panes and groups](#tabs-panes-and-groups)
 - a program of your own, over what is shown or with no terminal, by the key the settings give it
   ([below](#programs-that-keys-run))
 - the prefix again sends it to the program; any other key drops it
 
-`tab_1` to `tab_10`, `tab_last`, `reload` and those of tabs, panes and groups have the keys that the
+`tab_1` to `tab_10`, `tab_last`, `cursor_find`, `reload` and those of tabs, panes and groups have the keys that the
 settings give them, and none else.
 
 The server goes on as the alterm it was started as, whatever is installed since, until
@@ -599,6 +601,7 @@ zoom_in = "="
 zoom_out = "-"
 zoom_reset = "0"
 fullscreen = "f"
+cursor_find = ""     # marks where the cursor is, for a moment
 reload = ""          # reads this file again
 
 # each command's key alone, in the window, and nested with nested_chords; or a list; empty, none
@@ -677,6 +680,7 @@ zoom_in = ["ctrl_=", "ctrl_+"]
 zoom_out = "ctrl_-"
 zoom_reset = "ctrl_0"
 fullscreen = ""
+cursor_find = ""
 reload = ""
 
 [select]             # each command's key in the mode that selects, or a list; empty, none
@@ -757,6 +761,8 @@ blink_time = 530     # in the window, the milliseconds it is shown, and then hid
 blink_rest = 15      # in the window, the seconds it blinks for once it last moved, up to 3600; 0, without end
 pane_unfocused = { shape = "none", color = "" } # in a pane without the focus: none, block or underline
 window_unfocused = { shape = "", color = "" } # in a window without it: none, block, underline or bar; empty, as it is
+# what cursor_find lights: the pane, and in it the cursor's row and column; and the milliseconds it does, from 100 to 10000
+find = { pane = "#1c2630", lines = "#6b5300", time = 500 }
 
 [links]              # a program's links, opened by a click
 modifier = "ctrl"    # the key held with the click: ctrl, alt or shift
@@ -1000,6 +1006,11 @@ pane_unfocused = { shape = "block", color = "#555555" }
   colors, blinks as `blink` says and is no other shape.
 - A program that hides the cursor and draws one of its own, as some that fill the screen do, is not reached by
   any of this.
+
+`cursor_find`, bound as any command is, shows where it is for the time `find` has, in a window and nested
+alike. Its pane is lit but where a program gave cells a background of their own, as a theme does; the row and
+the column of the cursor are lit over whatever is there; and it blinks, whatever `blink` says. Then all is as
+it was. Hidden by its program, or above a view scrolled back, it has neither, and the pane alone is lit.
 
 ### The strip
 

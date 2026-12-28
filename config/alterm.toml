@@ -88,6 +88,7 @@ zoom_in = "="
 zoom_out = "-"
 zoom_reset = "0"
 fullscreen = "f"
+cursor_find = ""     # marks where the cursor is, for a moment
 reload = ""          # reads this file again
 
 # each command's key alone, in the window, and nested with nested_chords; or a list; empty, none
@@ -166,6 +167,7 @@ zoom_in = ["ctrl_=", "ctrl_+"]
 zoom_out = "ctrl_-"
 zoom_reset = "ctrl_0"
 fullscreen = ""
+cursor_find = ""
 reload = ""
 
 [select]             # each command's key in the mode that selects, or a list; empty, none
@@ -246,6 +248,8 @@ blink_time = 530     # in the window, the milliseconds it is shown, and then hid
 blink_rest = 15      # in the window, the seconds it blinks for once it last moved, up to 3600; 0, without end
 pane_unfocused = { shape = "none", color = "" } # in a pane without the focus: none, block or underline
 window_unfocused = { shape = "", color = "" } # in a window without it: none, block, underline or bar; empty, as it is
+# what cursor_find lights: the pane, and in it the cursor's row and column; and the milliseconds it does, from 100 to 10000
+find = { pane = "#1c2630", lines = "#6b5300", time = 500 }
 
 [links]              # a program's links, opened by a click
 modifier = "ctrl"    # the key held with the click: ctrl, alt or shift

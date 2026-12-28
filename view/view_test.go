@@ -1314,13 +1314,14 @@ func TestWhatIsDrawnOverAFrameIsOfThatAlone(t *testing.T) {
 				s.Modes, s.CursorX, s.CursorY = core.ModeCursorVisible, int32(rng.IntN(int(s.Cols))), int32(rng.IntN(int(s.Rows)))
 			}
 			v.Idle = &Idle{Attr: terminal.AttrReverse, Ink: color.RGB{G: 1}, Colored: rng.IntN(2) == 0}
+			f.Finds = rng.IntN(2) == 0
 			at := v.Draw(f)
 			v.Ink(at, color.RGB{B: 1})
 			if rng.IntN(2) == 0 {
 				v.Ink(at, color.RGB{R: 1})
 			}
 			over := slices.Clone(v.Cells)
-			if v.Idle = nil; rng.IntN(4) == 0 {
+			if v.Idle, f.Finds = nil, false; rng.IntN(4) == 0 {
 				laid(1+rng.IntN(30), 1+rng.IntN(12))
 			}
 			w := *f // whose panes another view draws too

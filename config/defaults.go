@@ -9,6 +9,7 @@ func ownAs() (file, loose) {
 				"border_right":  []string{""},
 				"border_up":     []string{""},
 				"copy":          []string{"y"},
+				"cursor_find":   []string{""},
 				"detach":        []string{"d"},
 				"fill":          []string{""},
 				"focus_down":    []string{""},
@@ -83,6 +84,7 @@ func ownAs() (file, loose) {
 				"border_right":  []string{""},
 				"border_up":     []string{""},
 				"copy":          []string{"ctrl_shift_c"},
+				"cursor_find":   []string{""},
 				"detach":        []string{""},
 				"fill":          []string{""},
 				"focus_down":    []string{""},
@@ -199,7 +201,16 @@ func ownAs() (file, loose) {
 				BlinkRest       int    "toml:\"blink_rest\""
 				PaneUnfocused   shaped "toml:\"pane_unfocused\""
 				WindowUnfocused shaped "toml:\"window_unfocused\""
-			}{Color: "", Block: drawn{Color: "", As: ""}, Underline: drawn{Color: "", As: ""}, Bar: drawn{Color: "", As: ""}, Shape: "", Blink: "program", BlinkTime: 530, BlinkRest: 15, PaneUnfocused: shaped{Shape: "none", Color: ""}, WindowUnfocused: shaped{Shape: "", Color: ""}}, Links: struct {
+				Find            struct {
+					Pane  string "toml:\"pane\""
+					Lines string "toml:\"lines\""
+					Time  int    "toml:\"time\""
+				} "toml:\"find\""
+			}{Color: "", Block: drawn{Color: "", As: ""}, Underline: drawn{Color: "", As: ""}, Bar: drawn{Color: "", As: ""}, Shape: "", Blink: "program", BlinkTime: 530, BlinkRest: 15, PaneUnfocused: shaped{Shape: "none", Color: ""}, WindowUnfocused: shaped{Shape: "", Color: ""}, Find: struct {
+				Pane  string "toml:\"pane\""
+				Lines string "toml:\"lines\""
+				Time  int    "toml:\"time\""
+			}{Pane: "#1c2630", Lines: "#6b5300", Time: 500}}, Links: struct {
 				Modifier string   "toml:\"modifier\""
 				Schemes  []string "toml:\"schemes\""
 				Opener   []string "toml:\"opener\""
@@ -229,7 +240,16 @@ func ownAs() (file, loose) {
 				BlinkRest       int    "toml:\"blink_rest\""
 				PaneUnfocused   shaped "toml:\"pane_unfocused\""
 				WindowUnfocused shaped "toml:\"window_unfocused\""
-			}{Color: "", Block: drawn{Color: "", As: ""}, Underline: drawn{Color: "", As: ""}, Bar: drawn{Color: "", As: ""}, Shape: "", Blink: "program", BlinkTime: 530, BlinkRest: 15, PaneUnfocused: shaped{Shape: "none", Color: ""}, WindowUnfocused: shaped{Shape: "", Color: ""}}, Links: struct {
+				Find            struct {
+					Pane  string "toml:\"pane\""
+					Lines string "toml:\"lines\""
+					Time  int    "toml:\"time\""
+				} "toml:\"find\""
+			}{Color: "", Block: drawn{Color: "", As: ""}, Underline: drawn{Color: "", As: ""}, Bar: drawn{Color: "", As: ""}, Shape: "", Blink: "program", BlinkTime: 530, BlinkRest: 15, PaneUnfocused: shaped{Shape: "none", Color: ""}, WindowUnfocused: shaped{Shape: "", Color: ""}, Find: struct {
+				Pane  string "toml:\"pane\""
+				Lines string "toml:\"lines\""
+				Time  int    "toml:\"time\""
+			}{Pane: "#1c2630", Lines: "#6b5300", Time: 500}}, Links: struct {
 				Modifier string "toml:\"modifier\""
 				Schemes  any    "toml:\"schemes\""
 				Opener   any    "toml:\"opener\""

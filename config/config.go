@@ -145,6 +145,7 @@ const (
 	CommandTextTake     // take the text typed on the strip, over it alone
 	CommandTextLeave    // leave it, over it alone
 	CommandTextErase    // erase its last character, over it alone
+	CommandCursorFind   // mark where the cursor is
 	CommandReload       // read the settings again
 
 	CommandLeft         // the mode's cursor back a cell; from here on, the mode's alone
@@ -271,6 +272,7 @@ var commands = [Commands]struct {
 	CommandTextTake:     {"text_take", OverText},
 	CommandTextLeave:    {"text_leave", OverText},
 	CommandTextErase:    {"text_erase", OverText},
+	CommandCursorFind:   {"cursor_find", pressed},
 	CommandReload:       {"reload", pressed},
 	CommandLeft:         {"left", InMode},
 	CommandRight:        {"right", InMode},
@@ -399,6 +401,7 @@ type Cursor struct {
 	Blink                 Blink
 	BlinkTime, BlinkRest  time.Duration // in the window: how long it is shown, and hidden; and after what it rests shown, 0 never
 	Pane, Window          Drawn         // in a pane without the focus, and in a window without it
+	Find                  Find
 }
 
 // Drawn is a cursor as it is drawn: in another shape, or CursorDefault in its own, and in a color
@@ -426,6 +429,12 @@ const (
 )
 
 var blinks = [...]string{BlinkProgram: "program", BlinkAlways: "always", BlinkNever: "never"}
+
+// Find is what the command that marks the cursor lights, and for how long
+type Find struct {
+	Pane, Lines color.RGB // the pane, and there the cursor's row and column
+	Time        time.Duration
+}
 
 // stepMost bounds the cells a border moves by
 const stepMost = 100
@@ -517,6 +526,11 @@ type document[list, keys, named, lines, pieces any] struct {
 		BlinkRest       int    `toml:"blink_rest"`
 		PaneUnfocused   shaped `toml:"pane_unfocused"`
 		WindowUnfocused shaped `toml:"window_unfocused"`
+		Find            struct {
+			Pane  string `toml:"pane"`
+			Lines string `toml:"lines"`
+			Time  int    `toml:"time"`
+		} `toml:"find"`
 	} `toml:"cursor"`
 	Links struct {
 		Modifier string `toml:"modifier"`
@@ -996,7 +1010,7 @@ func (f file) config(given [len(tables)]spelled) (Config, []fault) {
 	}
 	within("panes.step", f.Panes.Step, 1, stepMost)
 	cfg.Panes = Panes{styleOf(refuse, "panes.line", f.Panes.Line), styleOf(refuse, "panes.focused", f.Panes.Focused), f.Panes.Step}
-	cfg.Cursor = f.cursor(pick, within, inked)
+	cfg.Cursor = f.cursor(pick, within, colored, inked)
 programs:
 	for _, name := range slices.Sorted(maps.Keys(f.Programs)) {
 		p, key, place := f.Programs[name], toml.Key{"programs", name}.String(), 0
@@ -1096,7 +1110,7 @@ programs:
 
 // cursor is the Cursor f spells, each value it cannot be refused by its key
 func (f *file) cursor(pick func(key, value string, names []string) int, within func(key string, v, least, most int),
-	inked func(key, spelled string) Ink) (c Cursor) {
+	colored func(key, spelled string) color.RGB, inked func(key, spelled string) Ink) (c Cursor) {
 	set := &f.Cursor
 	shape := func(key, name string, from, to int) terminal.CursorShape { // of cursorNames' from one up to another
 		return cursorShapes[from+pick(key, name, cursorNames[from:to])]
@@ -1118,9 +1132,11 @@ func (f *file) cursor(pick func(key, value string, names []string) int, within f
 	c = Cursor{Shape: orOwn("cursor.shape", set.Shape, 1), Block: draws("cursor.block", set.Block), Underline: draws("cursor.underline", set.Underline), Bar: draws("cursor.bar", set.Bar),
 		Blink: Blink(pick("cursor.blink", set.Blink, blinks[:])), BlinkTime: time.Duration(set.BlinkTime) * time.Millisecond, BlinkRest: time.Duration(set.BlinkRest) * time.Second,
 		Pane:   Drawn{shape("cursor.pane_unfocused.shape", set.PaneUnfocused.Shape, 0, 3), inked("cursor.pane_unfocused.color", set.PaneUnfocused.Color)},
-		Window: Drawn{orOwn("cursor.window_unfocused.shape", set.WindowUnfocused.Shape, 0), inked("cursor.window_unfocused.color", set.WindowUnfocused.Color)}}
+		Window: Drawn{orOwn("cursor.window_unfocused.shape", set.WindowUnfocused.Shape, 0), inked("cursor.window_unfocused.color", set.WindowUnfocused.Color)},
+		Find:   Find{colored("cursor.find.pane", set.Find.Pane), colored("cursor.find.lines", set.Find.Lines), time.Duration(set.Find.Time) * time.Millisecond}}
 	within("cursor.blink_time", set.BlinkTime, 100, 5000)
 	within("cursor.blink_rest", set.BlinkRest, 0, 3600)
+	within("cursor.find.time", set.Find.Time, 100, 10000)
 	return c
 }
 

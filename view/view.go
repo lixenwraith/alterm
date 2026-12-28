@@ -261,6 +261,7 @@ type Frame struct {
 	Fits        string // what that finds, beside it
 	List        *List
 	Bare        bool
+	Finds       bool // the pane with the focus is lit, and in it its cursor's row and column
 }
 
 // focused is the pane with the focus, nil where there is none
@@ -346,6 +347,8 @@ type View struct {
 	// Idle is the cursor of a pane without the focus, drawn in its cells: a block, or else a line
 	// under them; nil for none
 	Idle *Idle
+	// Found is the ground of a pane lit as its cursor is found, and that of the cursor's row and column
+	Found [2]color.RGB
 
 	whole    bool    // every cell is drawn at the next Draw
 	listed   bool    // the last Draw had a list,
@@ -446,6 +449,9 @@ func (v *View) Draw(f *Frame) terminal.Cursor {
 	if v.Idle != nil && !listed {
 		v.idle(f, p)
 	}
+	if f.Finds && !listed && p != nil {
+		v.find(p)
+	}
 	return cursor
 }
 
@@ -472,18 +478,74 @@ func (v *View) idle(f *Frame, p *Pane) {
 	}
 }
 
+// find lights p: the row and the column of its cursor, where the pane shows that, and beside them the
+// cells on a ground no program gave them
+func (v *View) find(p *Pane) {
+	at, own := p.cursor(), []terminal.Cell{{Attrs: plain}}
+	if p.turned {
+		turn(own)
+	}
+	if p.palette != nil {
+		p.palette.paint(own)
+	}
+	at.Shape = terminal.CursorBlock // as wide as a block is
+	from, to := at.Over(v.Cells, v.W, v.H)
+	x0, x1 := from%max(v.W, 1), from%max(v.W, 1)+to-from
+	for y := p.y; y < p.y+p.h; y++ {
+		row := v.Cells[y*v.W:][:v.W]
+		lo, hi := x0, x1
+		if lo < hi && lo > p.x && row[lo].Attrs&terminal.AttrSpacer != 0 { // a wide rune is lit whole
+			lo--
+		}
+		if lo < hi && hi < p.x+p.w && row[hi].Attrs&terminal.AttrSpacer != 0 {
+			hi++
+		}
+		for x := p.x; x < p.x+p.w; x++ {
+			switch crosses := from < to && y == at.Y || x >= lo && x < hi; {
+			case crosses:
+				light(v.over(y*v.W+x), v.Found[1])
+			case groundOf(row[x]) == groundOf(own[0]):
+				light(v.over(y*v.W+x), v.Found[0])
+			}
+		}
+	}
+}
+
 // Ink has the text of the cells that c is over be of a color, until the next Draw: a terminal draws
 // each shape of its cursor in that of the text there
 func (v *View) Ink(c terminal.Cursor, of color.RGB) {
 	for i, to := c.Over(v.Cells, v.W, v.H); i < to; i++ {
 		cell := v.over(i)
-		if cell.Attrs&terminal.AttrReverse != 0 {
-			cell.Bg, cell.Attrs = of, cell.Attrs&^terminal.AttrBgColor
-		} else {
-			cell.Fg, cell.Attrs = of, cell.Attrs&^terminal.AttrFgColor
-		}
-		cell.Attrs &^= terminal.AttrDim // which has it at half
+		cell.Attrs ^= terminal.AttrReverse // whose ground is its text's color
+		light(cell, of)
+		cell.Attrs = (cell.Attrs ^ terminal.AttrReverse) &^ terminal.AttrDim // which has it at half
 	}
+}
+
+// light has a cell's ground be of a color
+func light(c *terminal.Cell, of color.RGB) {
+	if c.Attrs&terminal.AttrReverse != 0 {
+		c.Fg, c.Attrs = of, c.Attrs&^terminal.AttrFgColor
+	} else {
+		c.Bg, c.Attrs = of, c.Attrs&^terminal.AttrBgColor
+	}
+}
+
+// ground is a cell's as it is read: a color, an index or one of the terminal's own two
+type ground struct {
+	color.RGB
+	read terminal.Attr
+}
+
+func groundOf(c terminal.Cell) ground {
+	g := ground{c.Bg, c.Attrs & terminal.AttrBgColor}
+	if c.Attrs&terminal.AttrReverse != 0 {
+		g = ground{c.Fg, c.Attrs & terminal.AttrFgColor}
+	}
+	if g.read&plain != 0 { // whatever color lies there
+		g.RGB = color.RGB{}
+	}
+	return g
 }
 
 // arrange blanks the frame's rows but the strip's, draws the lines there and has each pane be

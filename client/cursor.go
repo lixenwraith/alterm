@@ -18,7 +18,12 @@ type caret struct {
 	since time.Time
 	due   *time.Timer
 	waits bool
+
+	found time.Time // when the command that marks it was given, zero for no marks
 }
+
+// findHalf is how long the cursor is shown, and hidden, while it is marked
+const findHalf = 100 * time.Millisecond
 
 // idle is a setting's cursor as a view draws it in cells, nil for none
 func idle(d config.Drawn) *view.Idle {
@@ -39,7 +44,7 @@ func (c *client) setCursor(cursor terminal.Cursor) {
 		cursor.Shape, ink = c.drawn(cursor.Shape)
 		cursor.Visible = cursor.Shape != config.NoCursor
 	}
-	if c.desktop != nil {
+	if c.desktop != nil || c.frame.Finds {
 		cursor = c.blink(cursor)
 	}
 	if cursor.Visible {
@@ -96,11 +101,33 @@ func (c *client) drawn(asked terminal.CursorShape) (shape terminal.CursorShape, 
 	return shape, ink
 }
 
-// blink is a window's cursor as it is now: one that blinks is steady, and shown and hidden in turn
-// from when it was last another, until it rests shown
+// finds reports whether the cursor is marked still, and as that ends has it blink from there on
+func (c *client) finds() bool {
+	if c.caret.found.IsZero() {
+		return false
+	}
+	if time.Since(c.caret.found) < c.cfg.Cursor.Find.Time {
+		return true
+	}
+	c.caret.found, c.caret.at = time.Time{}, terminal.Cursor{}
+	c.wait(0)
+	return false
+}
+
+// blink is a window's cursor as it is now, or any that is marked: one that blinks is steady, and shown
+// and hidden in turn from when it was last another, until it rests shown. Marked, it blinks whatever it
+// is, by a time that a terminal's own may be past.
 func (c *client) blink(cursor terminal.Cursor) terminal.Cursor {
 	if cursor != c.caret.at {
 		c.caret.at, c.caret.since = cursor, time.Time{}
+	}
+	if c.frame.Finds {
+		gone, next := time.Since(c.caret.found), c.cfg.Cursor.Find.Time
+		if half := gone / findHalf; cursor.Visible {
+			cursor.Shape, cursor.Visible, next = cursor.Shape+cursor.Shape&1, half%2 == 0, min((half+1)*findHalf, next)
+		}
+		c.wait(next - gone)
+		return cursor
 	}
 	if !cursor.Visible || cursor.Shape&1 == 0 {
 		c.wait(0)
