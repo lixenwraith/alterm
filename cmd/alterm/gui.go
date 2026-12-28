@@ -30,7 +30,7 @@ func init() {
 		hack.Fallback = faces
 		win, err := window.Open(window.Config{Title: "alterm", Class: "alterm", Font: hack, Cols: 80, Rows: 24,
 			Cell: float64(cfg.TextSize), Maximized: cfg.Maximized, Backdrop: cfg.Colors.Background,
-			NoRefreshWait: !cfg.VSync, NoPasteChords: true, NoFullscreenChords: true})
+			NoRefreshWait: !cfg.VSync, NoPasteChords: true, NoFullscreenChords: true, OddLines: true})
 		if err != nil {
 			return nil, err
 		}

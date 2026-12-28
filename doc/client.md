@@ -385,28 +385,21 @@ lays out its frames and `config` reads its settings.
   the size it gives has held for 100 ms, or after a second: a session's program starts at
   that size. Under a slower manager it is told the size as it comes, though that be while
   the server is asked for the session.
-- Hack is a bitmap at three sizes, its strikes: 12, 16 and 24 pixels a line. A line
-  of any other is drawn from the tallest strike no taller, stretched, each pixel in
-  the shade of how much of it the strike's cover: a stem keeps its weight, and its
-  edges go gray. Only a strike, or a whole multiple of the one it is drawn from, is
-  whole pixels; how much of the ink of a page of text lies in gray ones:
-
-```
-pixels a line     12   14   16   20   24   26   32   36   48   60   72   84   96
-of the strike     12   12   16   16   24   24   24   24   24   24   24   24   24
-ink in gray, %     0   65    0   48    0   52   28   21    0   13    0    9    0
-```
-
-- So the zoom steps through 12, 16, 24, 48, 72 and 96, `config.TextSizes`, which a test
-  holds to the font: every size a window takes that is drawn whole. `text_size` opens
-  it at any from 12 to 96, 36 being the clearest between 24 and 48; a step from there
-  lands on the next of the six, and `zoom_reset` goes back to it.
+- Hack is outlines since terminal v0.43.0, drawn for the cell of each size: its strokes
+  on whole pixels, its edges in shades. No size is another stretched. A cell is half as
+  wide as its line is tall, and the window is asked for odd lines too
+  (`window.Config.OddLines`): one of 17 pixels has the cell of 16, 8 wide, with a row
+  more between lines.
+- The zoom steps through every even size from 12 to 96, `config.TextSizes`, which a test
+  holds to the font: every size a window takes whose cell is twice as tall as wide.
+  `text_size` opens it at any from 12 to 96; a step from an odd one lands on the next
+  even one, and `zoom_reset` goes back to it.
 - The steps are the display's own pixels, which a line is `Density` times its size of. A
   Windows display's scale is in that, and the window takes 96 times it: at 150 % one that
-  opens at 24 is 36 pixels a line, and the steps go on from 96 to 120 and 144.
-- The strikes hold no wide rune. Signs and letters of one column that Hack lacks are in
-  them from DejaVu Sans Mono, and a rune in neither is drawn by the first face of
-  `fallback_fonts` that has it, at the strike's size and stretched with it, or is ▯. Each
+  opens at 24 is 36 pixels a line, and the steps go on from 96 to 144.
+- The font holds no wide rune. Signs and letters of one column that Hack lacks are in
+  it from DejaVu Sans Mono, and a rune in neither is drawn by the first face of
+  `fallback_fonts` that has it, asked at the cell's size, or is ▯. Each
   file is read whole as the window opens: the one a name spells whole, else the one before
   its last `#`. The first that does not open is said on the strip, why and then its name,
   number and all, and the window opens all the same, since a setting is mended in a

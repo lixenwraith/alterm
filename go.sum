@@ -8,8 +8,12 @@ github.com/lixenwraith/font v0.3.0 h1:dIzPXdzQwgh6ts92TxdzOQQRJV1ZWBIVfCF6A3GCEM
 github.com/lixenwraith/font v0.3.0/go.mod h1:HRsknGs5sc+7an6JugczP+T+tfsxsUnPHMckLxtqZgE=
 github.com/lixenwraith/terminal v0.42.0 h1:dE1lsm0YhE6M7ZXAZvCrbTr6vQvP4DNSGQkpwqMfTLg=
 github.com/lixenwraith/terminal v0.42.0/go.mod h1:8aoQO+5quZpobyIXv0/at8QGUYK3wIKpg1gPmpC8GOE=
+github.com/lixenwraith/terminal v0.43.0 h1:QQ5Btl1B2v/V0raMai6MCTOA+HmbtaMQRyz1S/vIYbA=
+github.com/lixenwraith/terminal v0.43.0/go.mod h1:8aoQO+5quZpobyIXv0/at8QGUYK3wIKpg1gPmpC8GOE=
 github.com/lixenwraith/terminal/window v0.42.0 h1:FhzeiqLgSmLE56bO7R8vJOTr7NHqgoHvjD94KzoR72U=
 github.com/lixenwraith/terminal/window v0.42.0/go.mod h1:xt3kNA9cLvI1E+XPa5jtvLqM+dmP/LWi0Q2Y/XvRBgY=
+github.com/lixenwraith/terminal/window v0.43.0 h1:cMTLB7XsGqdfCI2qxdba4lm7XG9oQ5om6KTiyg1tOVg=
+github.com/lixenwraith/terminal/window v0.43.0/go.mod h1:xyPPcBVyUSPMKDR8tv3EOxDxOPVRIiIaupg9v9aLeOM=
 github.com/lixenwraith/toml v0.13.0 h1:ucaM+FvejFtUOq+1cvyfvDX/Khl+hvZtTXZeyr1s3cs=
 github.com/lixenwraith/toml v0.13.0/go.mod h1:itcT/Vt5mwmX9KVGCMsWZr6vbU/JgZ24wV/I0J5cMt0=
 golang.org/x/image v0.49.0 h1:Qtqdy1fMtVp/Lg1555q6Xv/m6KmImY62ehi5b+qsbxI=

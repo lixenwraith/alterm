@@ -145,17 +145,17 @@ func press(term terminal.Terminal, ev terminal.Event) {
 	term.PostEvent(ev)
 }
 
-// The sizes the zoom steps through are those of all a window takes that its font draws in
-// whole pixels of the display's, whatever its scale: a strike's own, or a whole multiple of
-// the one drawing it. The size a window opens at with no setting is the font's own.
+// The sizes the zoom steps through are those of all a window takes that its font draws in a
+// cell twice as tall as it is wide, whatever the display's scale: every even one, from the
+// font's smallest to four times its own. The size a window opens at with no setting is the
+// font's own.
 func TestTheZoomsSizesAreThoseTheFontDrawsWhole(t *testing.T) {
 	font := atlas.HackFamily()
-	strikes := font.Strikes()
-	least, face := strikes[0].Height, strikes[len(strikes)-1].Height
+	least, own := font.Sizes()
 	for _, density := range []float64{1, 110. / 96, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 3, 3.5} {
 		var whole []int
-		for size := least; float64(size) <= 4*float64(face)*density; size++ {
-			if a, w, h := font.Cell(density, float64(size)/density); h == size && w%a.Width == 0 && h%a.Height == 0 && w/a.Width == h/a.Height {
+		for size := least; float64(size) <= 4*float64(own)*density; size++ {
+			if font.Cell(density, float64(size)/density).Height == size {
 				whole = append(whole, size)
 			}
 		}
@@ -163,8 +163,8 @@ func TestTheZoomsSizesAreThoseTheFontDrawsWhole(t *testing.T) {
 			t.Errorf("at %v of the display's pixels to one the font draws %v whole; the zoom steps through %v", density, whole, steps)
 		}
 	}
-	if own := config.Default().TextSize; own != face {
-		t.Errorf("the window opens at %d, the font's own size %d", own, face)
+	if opens := config.Default().TextSize; opens != own {
+		t.Errorf("the window opens at %d, the font's own size %d", opens, own)
 	}
 }
 
@@ -309,7 +309,7 @@ func TestTheWindowDrawsWhatHackLacksWithTheFacesThatOpen(t *testing.T) {
 		cells[0], cells[1], cells[2] = terminal.Cell{Rune: '中', Attrs: own | terminal.AttrWide}, terminal.Cell{Attrs: own | terminal.AttrSpacer}, terminal.Cell{Rune: '█', Attrs: own}
 		term.Flush(cells, 80, 24)
 		at := seen(t, 2*12+6, 12, ink) // the block behind it, drawn with it
-		if left, right := at(9, 12), at(15, 12); left != c.left || right != c.right {
+		if left, right := at(9, 12), at(14, 12); left != c.left || right != c.right {
 			t.Errorf("with %q the halves of a wide rune are drawn %v and %v, want %v and %v", c.fonts, left, right, c.left, c.right)
 		}
 		term.Fini()
@@ -604,7 +604,7 @@ func TestTheWindowZoomsFillsTheScreenAndLeavesItsSessions(t *testing.T) {
 	for _, step := range []struct {
 		key  rune
 		size int
-	}{{'=', 48}, {'=', 72}, {'=', 96}, {'0', 24}, {'-', 16}, {'-', 12}, {'=', 16}, {'0', 24}} {
+	}{{'=', 26}, {'=', 28}, {'=', 30}, {'0', 24}, {'-', 22}, {'-', 20}, {'=', 22}, {'0', 24}} {
 		key(step.key)
 		sized(fmt.Sprintf("a line of %d pixels", step.size), 80*12/(step.size/2), 24*24/step.size)
 	}
@@ -724,7 +724,7 @@ func TestAnEdgeDraggedAfterAZoomStopsAtWholeCells(t *testing.T) {
 		fmt.Sscan(says(t, name+":", "xwininfo", "-id", id), &n)
 		return n
 	}
-	for _, line := range []int{48, 72} {
+	for _, line := range []int{26, 28} {
 		press(term, terminal.Event{Key: terminal.KeyRune, Rune: '=', Modifiers: terminal.ModCtrl})
 		says(t, fmt.Sprintf("resize increment: %d by %d", line/2, line), "xprop", "-id", id, "WM_NORMAL_HINTS")
 		width, height := place("Width"), place("Height")
