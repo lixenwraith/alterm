@@ -113,6 +113,8 @@ var others = map[string][]string{
 	"program_copy": {"false"}, "prefix": {`"ctrl_a"`, `"f12"`, `"c"`}, "strip.row": {`"tabs"`}, "strip.at": {`"top"`}, "strip.align": {`"center"`}, "strip.style": {`"on #262626"`},
 	"strip.left": {`[{ text = "a" }, { time = "%T", utc = true }]`}, "strip.tab": {`{ style = "bold" }`, "{}"}, "strip.shown": {`{ text = "[{number}]" }`}, "strip.bell": {"{}"}, "strip.unseen": {`{ style = "bold" }`},
 	"strip.right": {`[{ run = ["a"], every = 5 }]`}, "panes.line": {`{ style = "#262626" }`}, "panes.focused": {"{}"}, "panes.step": {"9"}, "links.modifier": {`"alt"`}, "links.schemes": {"[]", `["gemini"]`},
+	"restore.every": {"0", "900"}, "restore.history": {"2_000"},
+	"restore.programs": {`{ htop = { run = ["htop"] } }`, `{ nvim = [{ file = "Session.vim", run = ["nvim", "-S"] }, { run = ["nvim"] }] }`},
 	"links.opener": {`["a", "b"]`}, "colors.foreground": {`"#a9b1d6"`}, "colors.background": {`"#1a1b26"`}, "colors.palette": {strings.TrimPrefix(sixteen("#0a0b0c"), "palette = ")},
 }
 
@@ -244,6 +246,7 @@ func upgradeHolds(t *testing.T, was []byte) bool {
 			switch {
 			case is && there && (same || len(key) == 1): // what [strip]'s tab holds is its value
 				within(key, table, under, same)
+			case is && len(table) == 0 && len(key) > 1 && !same: // no key, which a table spelled { } is not given
 			case b[k] == nil && !slices.ContainsFunc(did, func(c Change) bool { return c.To != "" && c.Key == key.String() }), same && b[k] != nil && !reflect.DeepEqual(v, b[k]) && key.String() != "strip":
 				t.Fatalf("%q upgraded has %s at %v, for %v", was, key, b[k], v)
 			}
@@ -306,7 +309,7 @@ func TestAnUpgradeSaysWhatItDid(t *testing.T) {
 		said.WriteString(c.String() + "\n")
 	}
 	for _, want := range []string{"line 1: strip renamed, strip.row now\n", ": bindings.search_take renamed, bindings.text_take now\n", ": bindings.zoom_out added, less what the file gives another\n",
-		": chords.zoom_in added, less what the file gives another\n", ": chords.search_leave left, which alterm has no setting for and refuses\n", ": links.old left, ", ": programs added\n", ": history added\n"} {
+		": chords.zoom_in added, less what the file gives another\n", ": chords.search_leave left, which alterm has no setting for and refuses\n", ": links.old left, ", ": programs added\n", ": restore.programs added\n", ": history added\n"} {
 		if strings.Count(said.String(), want) != 1 {
 			t.Errorf("it does not say %q once:\n%s", want, said.String())
 		}

@@ -179,7 +179,11 @@ func ownAs() (file, loose) {
 				"view_top":       []string{"H"},
 				"word_back":      []string{"b", "ctrl_left"},
 				"word_end":       []string{"e"},
-				"word_forth":     []string{"w", "ctrl_right"}}, Programs: map[string]program{},
+				"word_forth":     []string{"w", "ctrl_right"}}, Programs: map[string]program{}, Restore: struct {
+				Every    int                "toml:\"every\""
+				History  int                "toml:\"history\""
+				Programs map[string][]Again "toml:\"programs\""
+			}{Every: 60, History: 0, Programs: map[string][]Again{}},
 			Strip: stripped[[]piece]{Row: "always", At: "foot", Align: "left", Style: "", Left: []piece{}, Tab: texted{Text: " {number}{ title}{marks} ", Style: "", When: ""}, Shown: texted{Text: "", Style: "", When: ""}, Bell: styled{Style: ""}, Unseen: styled{Style: ""}, Right: []piece{}}, Panes: struct {
 				Line    styled "toml:\"line\""
 				Focused styled "toml:\"focused\""
@@ -194,7 +198,11 @@ func ownAs() (file, loose) {
 				Palette    []string "toml:\"palette\""
 			}{Foreground: "#c0c0c0", Background: "#000000", Palette: []string{"#000000", "#cd0000", "#00cd00", "#cdcd00", "#0000ee", "#cd00cd", "#00cdcd", "#e5e5e5", "#7f7f7f", "#ff0000", "#00ff00", "#ffff00", "#5c5cff", "#ff00ff", "#00ffff", "#ffffff"}}},
 		loose{Frontend: "auto", Maximized: false, VSync: true, TextSize: 24, FallbackFonts: []any{}, Pointer: "terminal", PointerModifier: "shift", ZoomModifier: "ctrl", KeyForm: "full", NestedChords: false, Shell: "", History: 100000, ProgramCopy: true, Prefix: "ctrl_b",
-			Bindings: any(nil), Chords: any(nil), Select: any(nil), Programs: any(nil),
+			Bindings: any(nil), Chords: any(nil), Select: any(nil), Programs: any(nil), Restore: struct {
+				Every    int "toml:\"every\""
+				History  int "toml:\"history\""
+				Programs any "toml:\"programs\""
+			}{Every: 60, History: 0, Programs: any(nil)},
 			Strip: stripped[any]{Row: "always", At: "foot", Align: "left", Style: "", Left: []any{}, Tab: texted{Text: " {number}{ title}{marks} ", Style: "", When: ""}, Shown: texted{Text: "", Style: "", When: ""}, Bell: styled{Style: ""}, Unseen: styled{Style: ""}, Right: []any{}}, Panes: struct {
 				Line    styled "toml:\"line\""
 				Focused styled "toml:\"focused\""

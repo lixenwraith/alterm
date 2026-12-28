@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -194,38 +195,45 @@ func TestARefusalNamesItsLines(t *testing.T) {
 // window's or with no prefix any, is a chord
 func TestAValueAltermCannotUseIsRefusedByItsKey(t *testing.T) {
 	for text, key := range map[string]string{
-		`frontend = "tab"`:                                "frontend: ",
-		`key_form = "kitty"`:                              "key_form: \"kitty\" is not full or legacy",
-		`pointer = "window"`:                              "pointer: \"window\" is not terminal or alterm",
-		`history = -1`:                                    "history: ",
-		`history = "many"`:                                "history: ",
-		`maximized = "yes"`:                               "maximized: ",
-		`text_size = 11`:                                  "text_size: 11 is not from 12 to 96",
-		`text_size = 97`:                                  "text_size: 97 is not from 12 to 96",
-		`zoom_modifier = "super"`:                         "zoom_modifier: \"super\" is not ctrl, alt or shift",
-		`fallback_fonts = "/a.ttf"`:                       "fallback_fonts: ",
-		`fallback_fonts = ["b.ttf"]`:                      "fallback_fonts: \"b.ttf\" is not a file's whole path",
-		`prefix = "alt_alt_b"`:                            "prefix: ",
-		`prefix = "fn_b"`:                                 "prefix: ",
-		`prefix = "left_super"`:                           "prefix: \"left_super\" is a modifier",
-		"[bindings]\nkill = \"c\"\nnew = \"c\"":           "bindings.kill: c is new's key",
-		"[bindings]\nkill = [\"&\", \"p\"]\nprev = \"p\"": "bindings.kill: p is prev's key",
-		"[bindings]\nnew = [\"c\", 3]":                    "bindings.new[1]: ",
-		"[bindings]\nnew = \"ctrl_b\"":                    "bindings.new: ctrl_b is the prefix",
-		`prefix = ""`:                                     "bindings.new: c types",
-		"[bindings]\nlist = 3":                            "bindings.list: ",
-		"[links]\nmodifier = \"super\"":                   "links.modifier: \"super\" is not ctrl, alt or shift",
-		"[links]\nschemes = [\"http://\"]":                "links.schemes: \"http://\" is no scheme",
-		"[links]\nschemes = [\"-x\"]":                     "links.schemes: \"-x\" is no scheme",
-		"[links]\nopener = []":                            "links.opener: it names no program",
-		"[colors]\nforeground = \"red\"":                  "colors.foreground: \"red\" is no color",
-		"[colors]\nforeground = \"#fff\"":                 "colors.foreground: \"#fff\" is no color",
-		"[colors]\nbackground = \"\"":                     "colors.background: \"\" is no color",
-		"[colors]\nbackground = \"00ff00\"":               "colors.background: \"00ff00\" is no color",
-		"[colors]\nbackground = 0":                        "colors.background: ",
-		"[colors]\npalette = []":                          "colors.palette: it has 0 colors, not 16",
-		"[colors]\npalette = \"#000000\"":                 "colors.palette: ",
-		"[colors]\n" + sixteen("#00000g"):                 "colors.palette: \"#00000g\" is no color",
+		`frontend = "tab"`:                                             "frontend: ",
+		`key_form = "kitty"`:                                           "key_form: \"kitty\" is not full or legacy",
+		`pointer = "window"`:                                           "pointer: \"window\" is not terminal or alterm",
+		`history = -1`:                                                 "history: ",
+		`history = "many"`:                                             "history: ",
+		"[restore]\nevery = 86401":                                     "restore.every: 86401 is not from 0 to 86400",
+		"[restore]\nhistory = 1000001":                                 "restore.history: 1000001 is not from 0 to 1000000",
+		"[restore.programs]\nvi = \"vi\"":                              "restore.programs.vi",
+		"[restore.programs]\nvi = {}":                                  "restore.programs.vi[0].run: it names no program",
+		"[restore.programs]\nvi = { run = [\"vi\", \"a\\nb\"] }":       "restore.programs.vi[0].run: it holds a control character",
+		"[restore.programs]\nvi = { run = [\"vi\"], file = \"../a\" }": "restore.programs.vi[0].file: \"../a\" is no file of the pane's own directory",
+		"[restore.programs]\nvi = { run = [\"vi\"], fle = \"a\" }":     "unknown key \"restore.programs.vi.fle\"",
+		`maximized = "yes"`:                                            "maximized: ",
+		`text_size = 11`:                                               "text_size: 11 is not from 12 to 96",
+		`text_size = 97`:                                               "text_size: 97 is not from 12 to 96",
+		`zoom_modifier = "super"`:                                      "zoom_modifier: \"super\" is not ctrl, alt or shift",
+		`fallback_fonts = "/a.ttf"`:                                    "fallback_fonts: ",
+		`fallback_fonts = ["b.ttf"]`:                                   "fallback_fonts: \"b.ttf\" is not a file's whole path",
+		`prefix = "alt_alt_b"`:                                         "prefix: ",
+		`prefix = "fn_b"`:                                              "prefix: ",
+		`prefix = "left_super"`:                                        "prefix: \"left_super\" is a modifier",
+		"[bindings]\nkill = \"c\"\nnew = \"c\"":                        "bindings.kill: c is new's key",
+		"[bindings]\nkill = [\"&\", \"p\"]\nprev = \"p\"":              "bindings.kill: p is prev's key",
+		"[bindings]\nnew = [\"c\", 3]":                                 "bindings.new[1]: ",
+		"[bindings]\nnew = \"ctrl_b\"":                                 "bindings.new: ctrl_b is the prefix",
+		`prefix = ""`:                                                  "bindings.new: c types",
+		"[bindings]\nlist = 3":                                         "bindings.list: ",
+		"[links]\nmodifier = \"super\"":                                "links.modifier: \"super\" is not ctrl, alt or shift",
+		"[links]\nschemes = [\"http://\"]":                             "links.schemes: \"http://\" is no scheme",
+		"[links]\nschemes = [\"-x\"]":                                  "links.schemes: \"-x\" is no scheme",
+		"[links]\nopener = []":                                         "links.opener: it names no program",
+		"[colors]\nforeground = \"red\"":                               "colors.foreground: \"red\" is no color",
+		"[colors]\nforeground = \"#fff\"":                              "colors.foreground: \"#fff\" is no color",
+		"[colors]\nbackground = \"\"":                                  "colors.background: \"\" is no color",
+		"[colors]\nbackground = \"00ff00\"":                            "colors.background: \"00ff00\" is no color",
+		"[colors]\nbackground = 0":                                     "colors.background: ",
+		"[colors]\npalette = []":                                       "colors.palette: it has 0 colors, not 16",
+		"[colors]\npalette = \"#000000\"":                              "colors.palette: ",
+		"[colors]\n" + sixteen("#00000g"):                              "colors.palette: \"#00000g\" is no color",
 		"[colors]\n" + strings.Replace(sixteen("#000000"), "]", ", \"#000000\"]", 1): "colors.palette: it has 17 colors, not 16",
 		"[chords]\nlist = \"L\"":                                             "chords.list: shift_l types",
 		"[chords]\nlist = \"ctrl_tab\"\nnext = \"ctrl_tab\"":                 "chords.list: ctrl_tab is next's key",
@@ -371,6 +379,33 @@ func TestAProgramIsBoundByItsName(t *testing.T) {
 		if _, err := Load(settings(t, text)); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q: %v, want it refused as %q", text, err, want)
 		}
+	}
+}
+
+// A program run again has one line or a list of them, and the server's state directory is named for
+// its socket's: no two have one, and a server that starts after a reboot finds the one before's
+func TestASessionIsKeptByItsSettings(t *testing.T) {
+	cfg, err := Load(settings(t, "[restore]\nevery = 5\nhistory = 2000\n[restore.programs]\nhtop = { run = [\"htop\", \"-d\"] }\n"+
+		"nvim = [{ file = \"Session.vim\", run = [\"nvim\", \"-S\"] }, { run = [\"nvim\"] }]\n"))
+	want := Restore{5 * time.Second, 2000, map[string][]Again{"htop": {{Run: []string{"htop", "-d"}}}, "nvim": {{"Session.vim", []string{"nvim", "-S"}}, {Run: []string{"nvim"}}}}}
+	if err != nil || !reflect.DeepEqual(cfg.Restore, want) {
+		t.Errorf("the settings are %+v, %v; want %+v", cfg.Restore, err, want)
+	}
+	if runtime.GOOS == "windows" {
+		return
+	}
+	t.Setenv("HOME", "/home/user")
+	for _, c := range [][3]string{{"", "/run/user/1000/alterm/server.sock", "/home/user/.local/state/alterm/%run%user%1000%alterm"}, {"state", "/tmp/alterm-1001/server.sock", "/home/user/.local/state/alterm/%tmp%alterm-1001"},
+		{"/state", "/a%b/alterm/server.sock", "/state/alterm/%a%%b%alterm"}, {"/state", "/a/b/alterm/server.sock", "/state/alterm/%a%b%alterm"}} {
+		if t.Setenv("XDG_STATE_HOME", c[0]); State(c[1]) != c[2] {
+			t.Errorf("with the state directory %q a server at %s keeps its sessions in %s, not in %s", c[0], c[1], State(c[1]), c[2])
+		}
+	}
+	if t.Setenv("HOME", ""); State("/a/server.sock") != "/state/alterm/%a" {
+		t.Error("a state directory that is set wants a home")
+	}
+	if t.Setenv("XDG_STATE_HOME", ""); State("/a/server.sock") != "" {
+		t.Error("with no home there is a state directory")
 	}
 }
 

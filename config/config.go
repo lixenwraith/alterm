@@ -13,12 +13,14 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"runtime"
 	"slices"
 	"sort"
 	"strings"
 	"sync"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -352,10 +354,29 @@ type Config struct {
 	Chords          Keys              // each command's keys pressed alone, in the window, and nested with NestedChords
 	Select          Keys              // each command's keys in the mode that selects, pressed alone
 	Programs        []Program         // those that keys run, by their names' order
+	Restore         Restore           // how the sessions are kept for a server after this one
 	Links           Links
 	Colors          Colors
 	File            string // the settings file read, its whole path, "" for none
 }
+
+// Restore is how the server keeps its groups, tabs and panes in a file, for one that starts where
+// none runs to bring back
+type Restore struct {
+	Every    time.Duration      // from one save to the next at least; 0, nothing is kept nor brought back
+	History  int                // the last lines of each session kept with them
+	Programs map[string][]Again // those run again, by the name of the program that was in a pane's foreground
+}
+
+// Again is a line that runs a program again, typed to its pane's new shell: the first of its
+// program's whose File is in the pane's directory, "" for whatever is there
+type Again struct {
+	File string   `toml:"file"`
+	Run  []string `toml:"run"`
+}
+
+// keepMost bounds the seconds from one save to the next
+const keepMost = 86400
 
 // Panes are the lines between a tab's panes: their style, that over it of those at the pane with
 // the focus, and the cells a border moves by
@@ -410,7 +431,7 @@ type Keys [][]Chord
 
 // document is the settings file's keys as it spells them, its lists and its tables of names as
 // file has them, for which toml names the element it refuses, or as loose does
-type document[list, keys, named, pieces any] struct {
+type document[list, keys, named, lines, pieces any] struct {
 	Frontend        string `toml:"frontend"`
 	Maximized       bool   `toml:"maximized"`
 	VSync           bool   `toml:"vsync"`
@@ -429,6 +450,12 @@ type document[list, keys, named, pieces any] struct {
 	Chords          keys   `toml:"chords"`
 	Select          keys   `toml:"select"`
 	Programs        named  `toml:"programs"`
+
+	Restore struct {
+		Every    int   `toml:"every"`
+		History  int   `toml:"history"`
+		Programs lines `toml:"programs"`
+	} `toml:"restore"`
 
 	Strip stripped[pieces] `toml:"strip"`
 
@@ -450,10 +477,10 @@ type document[list, keys, named, pieces any] struct {
 }
 
 type (
-	file document[[]string, spelled, map[string]program, []piece]
+	file document[[]string, spelled, map[string]program, map[string][]Again, []piece]
 	// loose is what config takes a path for each key from, a list's and a table of names' of any
 	// value, which costs a start half of what their types do
-	loose document[any, any, any, any]
+	loose document[any, any, any, any, any]
 )
 
 // program is one of [programs] as the settings file spells it
@@ -509,16 +536,18 @@ func spelledOut(windows bool) (f file, l loose) {
 	if err = cmp.Or(err, toml.Decode(tree, &f), toml.Decode(tree, &l)); err != nil {
 		panic("config: alterm.toml is refused: " + err.Error())
 	}
-	l.Bindings, l.Chords, l.Select, l.Programs = nil, nil, nil, nil
+	l.Bindings, l.Chords, l.Select, l.Programs, l.Restore.Programs = nil, nil, nil, nil, nil
 	return f, l
 }
 
-// listed has each key of tree's table name that is spelled alone be a list of one
-func listed(tree map[string]any, name string) {
-	keys, _ := tree[name].(map[string]any)
-	for command, key := range keys {
-		if key, ok := key.(string); ok {
-			keys[command] = []any{key}
+// listed has each key of tree's table name that is spelled alone, a string or a table, be a list
+// of one
+func listed(tree map[string]any, name ...string) {
+	keys, _ := held(tree, name).(map[string]any)
+	for key, v := range keys {
+		switch v.(type) {
+		case string, map[string]any:
+			keys[key] = []any{v}
 		}
 	}
 }
@@ -599,12 +628,14 @@ func (cfg *Config) Keep(was *Config) (own, servers []string) {
 		{"vsync", cfg.VSync == was.VSync, &own},
 		{"fallback_fonts", slices.Equal(cfg.FallbackFonts, was.FallbackFonts), &own},
 		{"shell", cfg.Shell == was.Shell, &servers}, {"history", cfg.History == was.History, &servers},
+		{"restore", reflect.DeepEqual(cfg.Restore, was.Restore), &servers},
 	} {
 		if !s.same {
 			*s.of = append(*s.of, s.name)
 		}
 	}
-	cfg.Frontend, cfg.Maximized, cfg.VSync, cfg.FallbackFonts, cfg.Shell, cfg.History = was.Frontend, was.Maximized, was.VSync, was.FallbackFonts, was.Shell, was.History
+	cfg.Frontend, cfg.Maximized, cfg.VSync, cfg.FallbackFonts = was.Frontend, was.Maximized, was.VSync, was.FallbackFonts
+	cfg.Shell, cfg.History, cfg.Restore = was.Shell, was.History, was.Restore
 	return own, servers
 }
 
@@ -785,6 +816,7 @@ func take(data []byte, windows bool) (r reading, err error) {
 		listed(tree, tables[i].name)
 		*keys = nil
 	}
+	listed(tree, "restore", "programs")
 	if err := toml.Decode(tree, &f); err != nil {
 		key, _, _ := strings.Cut(err.Error(), ": ")
 		return r, refusal(data, []fault{{key: key, why: err.Error()}})
@@ -908,6 +940,24 @@ programs:
 		}
 		cfg.Programs = append(cfg.Programs, Program{name, p.Run, place == 0})
 	}
+	within("restore.every", f.Restore.Every, 0, keepMost)
+	within("restore.history", f.Restore.History, 0, MaxHistory)
+	for _, name := range slices.Sorted(maps.Keys(f.Restore.Programs)) {
+		key := toml.Key{"restore", "programs", name}.String()
+		for i, line := range f.Restore.Programs[name] {
+			at := fmt.Sprintf("%s[%d]", key, i)
+			if len(line.Run) == 0 || line.Run[0] == "" {
+				clash(at+".run", key, "it names no program")
+			}
+			if slices.ContainsFunc(line.Run, func(word string) bool { return strings.ContainsFunc(word, unicode.IsControl) }) {
+				clash(at+".run", key, "it holds a control character, which a shell would act on")
+			}
+			if line.File != "" && !filepath.IsLocal(line.File) {
+				clash(at+".file", key, "%q is no file of the pane's own directory", line.File)
+			}
+		}
+	}
+	cfg.Restore = Restore{time.Duration(f.Restore.Every) * time.Second, f.Restore.History, f.Restore.Programs}
 	var err error
 	if cfg.Prefix, err = ParseChord(f.Prefix); err != nil {
 		refuse("prefix", "%v", err)
@@ -1177,6 +1227,21 @@ func (c Chord) String() string {
 		b.WriteRune(c.Rune)
 	}
 	return b.String()
+}
+
+// State is the directory in which the server at socket keeps its sessions for the next one: under
+// alterm's in the user's state directory, named for the socket's own, each / a % and each % two,
+// as an editor names an undo file. "" where the user has none.
+func State(socket string) string {
+	dir := os.Getenv("XDG_STATE_HOME")
+	if !filepath.IsAbs(dir) {
+		home, err := os.UserHomeDir()
+		if err != nil || !filepath.IsAbs(home) {
+			return ""
+		}
+		dir = filepath.Join(home, ".local", "state")
+	}
+	return filepath.Join(dir, "alterm", strings.NewReplacer("%", "%%", string(filepath.Separator), "%").Replace(filepath.Dir(socket)))
 }
 
 // Socket is the path of the server's socket: in a directory of alterm's under

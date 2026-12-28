@@ -658,6 +658,15 @@ search_prev = ["N", "shift_f3"]
 # name = { run = ["a program", "its argument"], place = "tab" }
 [programs]
 
+[restore]            # the groups, tabs and panes, kept in a file and brought back by a server started where none runs
+every = 60           # the seconds from one save to the next, up to 86400; 0, nothing is saved nor brought back
+history = 0          # the last lines of each session kept with them, up to 1000000; 0, none
+
+# programs run again in their panes, by name: what is typed to the pane's new shell, or a list,
+# of which the first whose file is in the pane's directory:
+# nvim = [{ file = "Session.vim", run = ["nvim", "-S"] }, { run = ["nvim"] }]
+[restore.programs]
+
 [strip]              # the strip of tabs, and pieces of text beside them
 row = "always"       # its row: always, or tabs, while there are two or more
 at = "foot"          # where that is: foot, or top
