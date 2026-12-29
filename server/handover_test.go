@@ -1178,30 +1178,25 @@ func TestWhatAClientWaitsForComesAcrossAHandOver(t *testing.T) {
 			}
 			s.replaced("alterm")
 			got := map[uint32]string{}
-			hears := func(id uint32, want string) {
+			hears := func(id, counted uint32, want string) { // and the update that counts them, by the server there is then
 				t.Helper()
-				a.until("its lines", func(m wire.Message) bool {
-					switch m := m.(type) {
-					case *wire.Line:
-						got[m.Session] += fmt.Sprintf("%d%s ", m.N, m.Text)
-					case *wire.Update:
-						if m.Session == id && m.Edited && got[id] == want {
-							return true
-						}
+				for end := time.Now().Add(10 * time.Second); got[id] != want || a.states[id].Edits != counted || !strings.Contains(a.text(id), "here"); {
+					m := a.next(time.Until(end))
+					if m == nil {
+						t.Fatalf("session %d has told %q and counted %d lines, want %q and %d", id, got[id], a.states[id].Edits, want, counted)
 					}
-					return got[id] == want && strings.Contains(a.text(id), "here") && len(want) < 26
-				})
+					if m, ok := m.(*wire.Line); ok {
+						got[m.Session] += fmt.Sprintf("%d%s ", m.N, m.Text)
+					}
+				}
 			}
-			hears(one, "1one 2one 3one 4one 5one ")
-			hears(two, "1two 2two 3two 4two 5two ")
+			hears(one, 0, "1one 2one 3one 4one 5one ")
+			hears(two, 0, "1two 2two 3two 4two 5two ")
 			for _, id := range []uint32{one, two} {
 				a.send(typed(id, "\n"))
 			}
-			hears(one, "1one 2one 3one 4one 5one 6 ")
-			hears(two, "1two 2two 3two 4two 5two 6 ")
-			if n := a.states[one].Edits; n != 1 {
-				t.Errorf("the server that took its place counts %d lines", n)
-			}
+			hears(one, 1, "1one 2one 3one 4one 5one 6 ")
+			hears(two, 1, "1two 2two 3two 4two 5two 6 ")
 		}},
 		{"an end", "alterm", func(t *testing.T, s *stage, a, b *client) {
 			b.attach(0, 20, 5, "sh", "-c", "read x")

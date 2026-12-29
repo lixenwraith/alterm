@@ -768,7 +768,7 @@ func (ss *session) tally() {
 	args, rest := ss.arguments(name)
 	ss.mu.Lock()
 	defer ss.mu.Unlock()
-	if again > 0 && !ss.looks {
+	if again > 0 && !ss.looks && !ss.ended {
 		ss.lookIn(again)
 	}
 	ss.tells(name, args, rest, dir, group)

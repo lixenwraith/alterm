@@ -899,6 +899,33 @@ func TestNoClientKeepsAnEndedSessionPastItsGrace(t *testing.T) {
 	}
 }
 
+// A look that is under way as the program ends, and is told to wait, asks for no other: that would hold
+// the session for as long
+func TestALookAsAProgramEndsIsTheLast(t *testing.T) {
+	start, programs := fakes(1)
+	var s *server
+	a := dial(t, serve(t, config.Default(), start, func(made *server) { s = made }), true)
+	a.attach(0, 20, 5)
+	kept := weak.Make(s.session(1))
+	func() {
+		f, looks, ended := <-programs, make(chan struct{}, 9), make(chan struct{})
+		f.job = func() (string, string, time.Duration) {
+			looks <- struct{}{}
+			<-ended
+			return "", "", time.Hour
+		}
+		f.write("x")
+		<-looks
+		f.Close()
+		a.until("its end", func(m wire.Message) bool { _, ok := m.(*wire.Exited); return ok })
+		close(ended)
+	}()
+	within(t, "the session that ended is held", func() bool {
+		runtime.GC()
+		return kept.Value() == nil
+	})
+}
+
 // alone is a session with no client, on a server with no socket, and the fake it runs
 func alone(t *testing.T) (*session, *fake) {
 	t.Helper()
