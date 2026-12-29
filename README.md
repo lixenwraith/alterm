@@ -103,7 +103,8 @@ A client draws in one of two places and is the same program in both:
   has it. That gives it a color in both (nested by OSC 12, given back by 112), and a look of its own
   as the window loses the focus: nested the terminal has that.
 - The wedge that [`mark`](#the-panes) puts on the lines of the pane with the focus is drawn by the
-  window. Nested it is a tee with a light stem.
+  window. Nested it is a tee with a light stem. A `band` there is as thick across as upright to the pixel, and
+  nested to half a cell, or on a terminal of few colors a whole one.
 - The window draws every style in Hack, blinking text steady, and signs and letters that
   Hack lacks, such as ❤ ☀ ✔ ➜, in DejaVu Sans Mono. What neither has, as CJK, a Nerd Font's
   icons and a letter with its marks, the files of [`fallback_fonts`](#settings) draw. Where
@@ -1233,8 +1234,8 @@ right = []           # the pieces at its right
 [panes]              # the panes of a tab
 # the lines between them: light, heavy, double or block; and with no style the window's or the terminal's own colors
 line = { kind = "light", style = "" }
-# over that, where one is at the pane with the focus: half too, of a cell, at its side; empty, as the others are; and
-# nested another kind, or empty that one
+# over that, where one is at the pane with the focus: half too, of a cell, at its side; or band, solid and as thick
+# across as upright; empty, as the others are; and nested another kind, or empty that one
 focused = { kind = "", nested = "", style = "#00cd00" }
 # what points into that pane from the middle of each of its lines: none; wedge, drawn on the line in the window, and
 # nested a tee with a light stem; tee, of the line's own kind; or arrow, by the characters below
@@ -1505,10 +1506,17 @@ mark = "wedge" # or tee, or arrow
 - The kinds are `light`, `heavy`, `double`, `block`, all of a cell, and at that pane `half`, the half of the cell
   at its side. Lines of two kinds are joined where Unicode has a rune for both. Where it has none, as for most
   joints of a light line and a double one, the lines of that pane close at its corner, and the other ends beside.
+- `band`, for that pane too, is solid and of one thickness: a whole cell upright, and across half of one, the half at
+  the pane's side, which the window draws to the pixel. The others go on from it. Between two panes side by side it is
+  the same whichever has the focus: there `ground` or a mark tells.
+- Nested a band is of half blocks, and a line that goes on from it begins as one in its own color. Where `TERM` names
+  a console or a VT, of 16 colors at most, or `NO_COLOR` is set, it is a whole cell across too. That is a blank in
+  reverse video, so a terminal of plain ASCII shows it as well, and with `line = { kind = "block" }` every line. No
+  terminal says that it has many colors and no half block: `nested = "block"` is for one.
 - `nested` is a kind for that pane's lines nested alone: a console's font may draw a heavy line as a light one.
 - A mark stands in the middle of its line, or right beside what is there: where another line joins it, or `label`.
-  A side too short for one has none. Of two panes the line between is that pane's alone with a mark or a `half`,
-  and else either's by its halves.
+  A side too short for one has none. Of two panes the line between is that pane's alone with a mark, a `half` or a
+  `band`, and else either's by its halves.
 - `tee` is a tee of the line's own kind, whose stem touches the pane.
 - `wedge` stands on the line and ends clear of the text beside it, at any size: the window draws it with the line,
   as no character does both. Nested it is a tee with a light stem, `╧` on a double line, which any font has; and so

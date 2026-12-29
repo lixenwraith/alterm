@@ -72,7 +72,8 @@ type fake struct {
 	mu      sync.Mutex
 	w, h    int
 	waits   bool
-	keep    bool // each frame flushed is kept
+	keep    bool               // each frame flushed is kept
+	depth   terminal.ColorMode // the colors it has, 256 where a test says none
 	frames  [][]terminal.Cell
 	planes  [][][]core.Extra // each frame's plane, nil for a frame flushed with none
 	named   map[rune]string  // the clusters named, by number, and the links
@@ -289,7 +290,7 @@ func (f *fake) PostEvent(ev terminal.Event) {
 
 func (f *fake) Suspend() error                          { return nil }
 func (f *fake) ResizeChan() <-chan terminal.ResizeEvent { return nil }
-func (f *fake) ColorMode() terminal.ColorMode           { return terminal.ColorModeTrueColor }
+func (f *fake) ColorMode() terminal.ColorMode           { return f.depth }
 func (f *fake) Blocked() time.Duration                  { return 0 }
 func (f *fake) Clear(color.RGB)                         {}
 func (f *fake) Sync()                                   {}

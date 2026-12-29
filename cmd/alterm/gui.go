@@ -27,8 +27,8 @@ func init() {
 	openWindow = func(cfg config.Config) (terminal.Terminal, error) {
 		hack := atlas.HackFamily()
 		faces, lacks := fallback(cfg.FallbackFonts)
-		if hack.Fallback = faces; cfg.Panes.DrawnWedge {
-			hack.Fallback = append([]glyph.Face{&wedgeFace{lines: glyph.NewTextures(hack)}}, faces...)
+		if hack.Fallback = faces; cfg.Panes.Drawn {
+			hack.Fallback = append([]glyph.Face{&lineFace{lines: glyph.NewTextures(hack)}}, faces...)
 		}
 		win, err := window.Open(window.Config{Title: "alterm", Class: "alterm", Font: hack, Cols: 80, Rows: 24,
 			Cell: float64(cfg.TextSize), Maximized: cfg.Maximized, Backdrop: cfg.Colors.Background,

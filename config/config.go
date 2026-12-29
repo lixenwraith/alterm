@@ -484,7 +484,7 @@ type Panes struct {
 	Line, Focused         Style
 	Mark                  Mark
 	Arrows                [4]string // an arrow's characters, up, down, left and right; "" for alterm's own
-	DrawnWedge            bool      // a wedge is drawn on its line by a window opened so, and else is a stem
+	Drawn                 bool      // a wedge and a band are drawn by a window opened so, and else are characters
 	Dim                   bool
 	Ground                Ink
 	PromptFailed          Ink // the background of the prompt of a command that failed
@@ -500,10 +500,11 @@ const (
 	LineHeavy
 	LineDouble
 	LineBlock
-	LineHalf // for the pane with the focus alone, at whose side it is
+	LineHalf // for the pane with the focus alone, at whose side it is, as the next is
+	LineBand
 )
 
-var lineKinds = [...]string{LineLight: "light", LineHeavy: "heavy", LineDouble: "double", LineBlock: "block", LineHalf: "half"}
+var lineKinds = [...]string{LineLight: "light", LineHeavy: "heavy", LineDouble: "double", LineBlock: "block", LineHalf: "half", LineBand: "band"}
 
 // Mark is what points into the pane with the focus, in view's order
 type Mark uint8
@@ -909,7 +910,7 @@ func (cfg *Config) Keep(was *Config) (own, servers []string) {
 	}
 	cfg.Frontend, cfg.Maximized, cfg.VSync, cfg.FallbackFonts = was.Frontend, was.Maximized, was.VSync, was.FallbackFonts
 	cfg.Shell, cfg.History, cfg.Restore, cfg.ProgramPaste = was.Shell, was.History, was.Restore, was.ProgramPaste
-	cfg.Panes.DrawnWedge = was.Panes.DrawnWedge // by the face its window opened with
+	cfg.Panes.Drawn = was.Panes.Drawn // by the face its window opened with
 	return own, servers
 }
 
@@ -1208,10 +1209,10 @@ func (f file) config(given [allTables]spelled) (Config, []fault) {
 		Line: styleOf(refuse, "panes.line", styled{f.Panes.Line.Style}), Focused: styleOf(refuse, "panes.focused", styled{f.Panes.Focused.Style}),
 		Mark: Mark(pick("panes.mark", f.Panes.Mark, marks[:])), Dim: f.Panes.Dim, Ground: inked("panes.ground", f.Panes.Ground),
 		PromptFailed: inked("panes.prompt_failed.ground", f.Panes.PromptFailed.Ground), Step: f.Panes.Step}
-	cfg.Panes.DrawnWedge = cfg.Panes.Mark == MarkWedge
 	if cfg.Panes.FocusedKind = cfg.Panes.LineKind; f.Panes.Focused.Kind != "" {
 		cfg.Panes.FocusedKind = LineKind(pick("panes.focused.kind", f.Panes.Focused.Kind, lineKinds[:]))
 	}
+	cfg.Panes.Drawn = cfg.Panes.Mark == MarkWedge || cfg.Panes.FocusedKind == LineBand
 	if cfg.Panes.NestedKind = cfg.Panes.FocusedKind; f.Panes.Focused.Nested != "" {
 		cfg.Panes.NestedKind = LineKind(pick("panes.focused.nested", f.Panes.Focused.Nested, lineKinds[:]))
 	}

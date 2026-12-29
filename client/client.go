@@ -394,12 +394,15 @@ func (c *client) use(cfg config.Config) {
 	line := view.Over(cfg.Panes.Line, config.Plain)
 	focused := view.Over(cfg.Panes.Focused, line)
 	c.view.Line, c.view.Focused, c.view.Dim, c.view.Ground = &line, &focused, cfg.Panes.Dim, nil
-	kind := cfg.Panes.FocusedKind
+	kind, whole := cfg.Panes.FocusedKind, false
 	if c.desktop == nil {
-		kind = cfg.Panes.NestedKind
+		if kind = cfg.Panes.NestedKind; kind == config.LineBand {
+			mode := c.term.ColorMode()
+			whole = mode != terminal.ColorModeTrueColor && mode != terminal.ColorMode256
+		}
 	}
 	c.view.Lines = view.Lines{Kind: view.Kind(cfg.Panes.LineKind), Focused: view.Kind(kind), Mark: view.Mark(cfg.Panes.Mark),
-		Arrows: cfg.Panes.Arrows, Drawn: c.desktop != nil && cfg.Panes.DrawnWedge}
+		Arrows: cfg.Panes.Arrows, Drawn: c.desktop != nil && cfg.Panes.Drawn, Whole: whole}
 	if cfg.Panes.Ground.Set {
 		c.view.Ground = c.view.Own.On(cfg.Panes.Ground.RGB)
 	}
@@ -427,10 +430,15 @@ func (c *client) reload() {
 		return
 	}
 	size := c.cfg.TextSize
-	drawn := cfg.Panes.DrawnWedge
+	drawn := cfg.Panes.Drawn
 	own, servers := cfg.Keep(&c.cfg)
-	if c.desktop != nil && drawn && !cfg.Panes.DrawnWedge { // a stem until then
-		own = append(own, "panes.mark")
+	if c.desktop != nil && drawn && !cfg.Panes.Drawn { // characters until then
+		if cfg.Panes.Mark == config.MarkWedge {
+			own = append(own, "panes.mark")
+		}
+		if cfg.Panes.FocusedKind == config.LineBand {
+			own = append(own, "panes.focused.kind")
+		}
 	}
 	c.message = readAs(own, servers)
 	if c.use(cfg); c.desktop != nil && cfg.TextSize != size { // a zoom stays else
