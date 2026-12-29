@@ -110,6 +110,10 @@ techniques, a bullet each. Delete a note the code has since made impossible.
 - What a program asks of a terminal is read by running it on a `pty.PTY` whose far end is a `vt` core that answers,
   and printing each DCS, OSC with a `?` and CSI that asks: each time `COLORTERM` unset too, as over SSH, where
   Neovim asks four capabilities more. A capability it asks for is found nowhere in its documents.
+- Neovim 0.12 runs here on Arch's packages unpacked beside their own glibc, its `interpreter` and `rpath` set to
+  that by `patchelf`: called through that glibc's loader it starts itself anew as the loader, and ends.
+- A run of mutants begins with none: while a case of the suite fails by itself each one reads as caught.
+- A property whose programs come from ranging over a map finds a fault under a seed that then has none.
 - `for i := range in` over a string steps by runes: a harness that fed `in[i:i+1]` so wrote no
   wide rune at all, and found nothing.
 
@@ -571,6 +575,13 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   pause: a pass that begins again each time it is outrun never ends, and a slower writer hides it.
 - What a timer does may set it again: a server at rest is counted from outside, its threads'
   `voluntary_ctxt_switches` over a minute, with each setting that has it do something.
+- zsh has a paste bracketed only from behind its prompt on, where bash asks ahead of it: a test that types at the
+  prompt's mark waits for `ModeBracketedPaste` too, or a tab in its line completes. fish takes the space ahead of
+  a pasted line and the tabs in it away.
+- bash's `HISTCMD` stays as it was behind a line that its history leaves out: by that alone a hook knows that
+  `history 1` is the line before.
+- A suite started by `&` from a script has SIGINT ignored, and its programs too: a test that interrupts one waits for
+  ever. `env --default-signal=INT` ahead of it puts that right.
 - A size, a color or a count kept as bytes may hold a line feed's: a cut is made where a line was begun, never
   at the next byte that is one.
 
