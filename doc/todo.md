@@ -71,16 +71,14 @@ Closes with each line, or the line dropped as never owed.
 ## FreeBSD is run in qemu alone
 
 - Priority: P2
-- Affected files: `core/coretest/`, `server/`, `pty/`
+- Affected files: `core/coretest/`, `server/`
 
 `make verify` passes on FreeBSD 15.1 in qemu under its own make, and the pty
-and server tests with `-race`, as root and as a user, but for
-`TestWhatAProgramWroteIsSettledOnceReadAndDoneWith`: a master whose program ended
-polls as readable, so `Settled` says it writes on. The cases' check against
+and server tests with `-race`, as root and as a user. The cases' check against
 tmux skips there with no tmux, and nothing is measured there but a terminal's
 reads and a session's start, under emulation, where its leader nearly doubles it.
-Closes with that end told apart, that check run on FreeBSD, and the benchmarks,
-bench and the start on bare metal (lixenwraith/scratch's `alterm-eval/bench.sh`).
+Closes with that check run on FreeBSD, and the benchmarks, bench and the start on
+bare metal (lixenwraith/scratch's `alterm-eval/bench.sh`).
 
 ## Nothing says that the server is an older alterm
 

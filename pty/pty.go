@@ -34,12 +34,13 @@ type PTY struct {
 	job     job
 
 	// A read's: take, which the poller calls, what it is to fill and what came of it; and whether
-	// the reader waits, all that was read before done with
-	take  func(fd uintptr) bool
-	b     []byte
-	n     int
-	err   error
-	waits atomic.Bool
+	// the reader waits, all that was read before done with, and was told that nothing comes any more
+	take   func(fd uintptr) bool
+	b      []byte
+	n      int
+	err    error
+	waits  atomic.Bool
+	atLast atomic.Bool
 }
 
 // ErrHeld is what a read or a write returns that Hold kept from waiting
@@ -123,12 +124,14 @@ func (p *PTY) Read(b []byte) (int, error) {
 		if err = p.control(func(fd uintptr) { n, rerr = unix.Read(int(fd), b[:min(len(b), p.left)]) }); err != nil {
 			return 0, err
 		}
-		if n <= 0 || rerr != nil {
-			return 0, io.EOF
+		if p.left -= max(n, 0); n <= 0 || rerr != nil {
+			n, err = 0, io.EOF
 		}
-		p.left -= n
 	case errors.Is(err, unix.EIO): // Linux's end: every holder closed the terminal
 		err = io.EOF
+	}
+	if err == io.EOF {
+		p.atLast.Store(true)
 	}
 	return n, err
 }
@@ -165,8 +168,12 @@ func (p *PTY) taken(fd uintptr) bool {
 }
 
 // Settled is whether all that the program has written by now was read, and is done with: who reads
-// has come for more, and there is none
+// has come for more, and there is none. FreeBSD polls a terminal whose program ended as readable for
+// good, so there the reader's word is asked.
 func (p *PTY) Settled() bool {
+	if p.atLast.Load() {
+		return true
+	}
 	unread := false
 	waits := p.waits.Load()
 	p.control(func(fd uintptr) { // a poll has the kernel hand on what it holds yet, as a read has
