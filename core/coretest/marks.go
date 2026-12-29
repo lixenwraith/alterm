@@ -193,7 +193,7 @@ var markCases = []kase{
 		check: all(marked("A0:0 C0:3"), command(1, -1, core.MarkOutput)), cursor: [2]int{4, 0}},
 	{name: "a command's line is what its shell told behind the C, by %XX as fish has it", tier: Tier2,
 		in:     "\x1b]133;C;cmdline_url=a%20b%0a%e6%bc%a2%1B%25%3bc;x=y\a\r\n\x1b]133;C;aid=1;cmdline_url=100%+%zz%4\x1b\\\r\n" + markC + "\r\n\x1b]133;C;cmdline_url=\a",
-		cursor: [2]int{0, 3}, check: lines("a b\n漢\x1b%;c", "100%+%zz%4", "", "")},
+		cursor: [2]int{0, 3}, check: lines("a b\n漢\x1b%;c;x=y", "100%+%zz%4", "", "")},
 	{name: "or as printf %q quotes one, in bash and in zsh, and none where a quote is not closed", tier: Tier2,
 		in: "\x1b]133;C;cmdline=echo\\ \\\"a\\;\\ b\\'\\\\;\x1b\\\r\n\x1b]133;C;cmdline=$'a\\n\\t\\'\\E[1m\\001\\303\\251\\x41g\\u6f22\\cA\\\\\\z\"'\a\r\n" +
 			"\x1b]133;C;cmdline=a\\ b$'\\n'$'\\033'\\[1m\\ é'c d'$x\\\a\r\n\x1b]133;C;cmdline=a$'b\a",

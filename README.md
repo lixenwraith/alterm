@@ -543,9 +543,11 @@ alterm focus -pane "$a"
 - `facts` prints a name and its value in each line, or of names given the values alone:
   - where the pane is: `pane`, `group`, `tab` by its place, `tab_name`, `shown` by its group, `focus`, `fill`,
     `sync`, `cols`, `rows`, and how many `clients` show it
-  - what is there: `program`, `title`, `dir` and the `host` that is on, and whether a shell `reads` a line
+  - what is there: `program`, `title`, `dir` and the `host` that is on, whether a shell `reads` a line, and the
+    `cursor_color` that a program set, as `#ff8800`
   - what the shell's last command did, where that [says](#a-shells-lines): `command`, one of `prompt`, `runs`
-    and `ended`, its `status`, when it `began` and how long it `took`, in seconds
+    and `ended`, its `status`, when it `began`, how long it `took`, in seconds, and its `line`, on one line and with
+    no character that a terminal acts on
   - whether it `wrote` or `rang` with no client there
 - `send` takes a pane to a tab of its own, the last of its group or of the one that `-group` names, made where there
   is none, or with `-tab` below the pane with the focus in the one at that place; or to a side of another pane.

@@ -294,19 +294,20 @@ type told struct {
 // the oldest are let go of
 const toldMost, toldHead = 1 << 20, 32
 
-// tells keeps the line of the command that just began, where the parameters behind its C have it:
-// cmdline_url's by %XX, as fish says it, or cmdline's as a shell's %q quotes one, as kitty's lines do,
-// with every semicolon behind it
+// tells keeps the line of the command that just began, where the parameters behind its C have it, last
+// of them and with every semicolon in it: cmdline_url's by %XX, as fish says it, or cmdline's as a
+// shell's %q quotes one, as kitty's lines do
 func (v *VT) tells(params []byte) {
 	var line []byte
-	for more := true; more && line == nil; {
-		var is []byte
-		all := params
-		if is, params, more = cut(params); bytes.HasPrefix(is, []byte("cmdline_url=")) {
-			line = unescaped(is[len("cmdline_url="):])
-		} else if bytes.HasPrefix(is, []byte("cmdline=")) {
-			line, more = unquoted(all[len("cmdline="):]), false
+	for more := true; more; {
+		if url, ok := bytes.CutPrefix(params, []byte("cmdline_url=")); ok {
+			line = unescaped(url)
+			break
+		} else if word, ok := bytes.CutPrefix(params, []byte("cmdline=")); ok {
+			line = unquoted(word)
+			break
 		}
+		_, params, more = cut(params)
 	}
 	if len(line) == 0 || len(line) > core.LineMost {
 		return
