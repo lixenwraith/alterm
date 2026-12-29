@@ -45,21 +45,27 @@ struct core_extra {
 
 /* Form is the version of the form Save gives a core in, which doc/core.md lays out,
  * FormLeast the oldest that Load takes, and PartMost the bytes a part has at most. From
- * PartLate down are the parts that a core of before there were any does not take. */
+ * PartLate down are the parts that a core of before there were any does not take, and from
+ * PartLines down those that came later still. */
 #define CORE_FORM 1
 #define CORE_FORM_LEAST 1
 #define CORE_PART_MOST 4194304
 #define CORE_PART_LATE -65536
+#define CORE_PART_LINES -131072
 
 /* ABI is the version of the boundary in C, which a library answers with: any change to
  * altcore.h makes the next */
-#define CORE_ABI 3
+#define CORE_ABI 4
 
 /* PaletteLen is how many colors Palette gives, and ColorsLen how many a terminal has, as Own
  * numbers them: Palette's, those of OSC 12 to 19 from 258 on, the cursor's the first, and those
  * of OSC 5 from 266 on */
 #define CORE_PALETTE_LEN 258
 #define CORE_COLORS_LEN 271
+
+/* Behind is the first row, as Rows numbers them, of the main screen's while the alternate one shows:
+ * row Behind+y is its row y, and is erased cells while the main one shows */
+#define CORE_BEHIND 65536
 
 /* The selections a program sets, as Clipboard numbers them */
 #define CORE_SEL_CLIPBOARD 0 /* OSC 52's c, and its selection named by none */
@@ -80,6 +86,9 @@ struct core_extra {
 /* MarkMost is how many marks a row holds: one more is dropped */
 #define CORE_MARK_MOST 255
 
+/* LineMost is the bytes of a command's line that is kept: a longer one is not told of */
+#define CORE_LINE_MOST 65536
+
 /* Mark is where a shell's mark stands: before cell X of row Y, or with X the width past its
  * last; the status that MarkEnd gave, -1 where it gave none; and which command it began or
  * ended, by State.Commands as that one began, 0 for none or one not known any more */
@@ -87,6 +96,27 @@ struct core_mark {
 	int32_t y, x, status;
 	uint32_t command;
 };
+
+/* EditsHeld is how many of the lines that a shell's editor says a core keeps, the last ones */
+#define CORE_EDITS_HELD 8
+
+/* Edit is a line that a shell's editor holds, by State.Edits as it said so, 0 for one the core holds no
+ * more; Commands as State's was then; the question, 0 to 9, that it answers, -1 where a line begins; and
+ * its cursor in runes, as the shell has it: LineMost at most, past the line's end or not */
+struct core_edit {
+	uint32_t n, commands;
+	int32_t asked, x;
+};
+
+/* Place is a cell: X of row Y, as Rows numbers them */
+struct core_place {
+	int32_t y, x;
+};
+
+/* What Where answers */
+#define CORE_WHERE_NONE 0 /* the core knows no row that was that */
+#define CORE_WHERE_FOUND 1 /* its place now */
+#define CORE_WHERE_MORE 2 /* not yet: asked again it goes on from as far as it came */
 
 /* State is what a view and an input encoder read of a core beside its cells.
  * It is laid out as its C struct: fixed-width fields and no pointers. */
@@ -108,6 +138,8 @@ struct core_state {
 	uint8_t cursor; /* the cursor's shape as DECSCUSR numbers it, 0 the terminal's own */
 	uint8_t asked; /* which selection each of the last eight questions was for, the last's the lowest bit: set for the primary */
 	uint32_t asks; /* the questions for a selection so far, but those a program that may not is answered at once */
+	uint32_t cursor_color; /* the color the program set for the cursor, OSC 12, as Palette has one, 0 for none */
+	uint32_t edits; /* the lines that a shell's editor said it holds so far, which a saved core has none of */
 };
 
 /* Mode is the set of modes a program has turned on */
@@ -181,7 +213,8 @@ void core_feed(struct core *c, const uint8_t *p, size_t len);
 void core_resize(struct core *c, int32_t cols, int32_t rows);
 
 /* Copies n rows from row y on, core_state's cols cells each. Row 0 is the screen's first
- * and row -1 history's newest line; a row past either end is erased cells. */
+ * and row -1 history's newest line, and those from CORE_BEHIND on are the main screen's while
+ * the alternate one shows; any other row is erased cells. So it is in the next three calls. */
 void core_rows(struct core *c, struct core_cell *cells, int32_t y, int32_t n);
 
 /* Copies the extras of the same cells */
@@ -205,6 +238,13 @@ void core_state(struct core *c, struct core_state *state);
  * or 0 where there is none and at is all 0 */
 int32_t core_mark(struct core *c, uint8_t kind, int32_t y, int32_t x, int32_t back, struct core_mark *at);
 
+/* Finds cell x of row y of the main screen's and history's, as those were numbered while the
+ * state's lines was lines, and sets at to where a new width has taken its text: a CORE_WHERE_*, at
+ * all 0 but where it is found. It reads as many as rows rows at most, one whose cells it goes through
+ * counted as four, and is to be asked again while it answers CORE_WHERE_MORE. Of a row that was the
+ * screen's it tells where that would be, had nothing been written there since. */
+uint8_t core_where(struct core *c, uint64_t lines, int32_t y, int32_t x, int32_t rows, struct core_place *at);
+
 /* The CORE_PALETTE_LEN colors the program set: the palette's 256, then the terminal's own
  * foreground and background, each 1 << 24 | red << 16 | green << 8 | blue, 0 for none */
 void core_palette(struct core *c, uint32_t *words);
@@ -212,7 +252,8 @@ void core_palette(struct core *c, uint32_t *words);
 /* Tells the core of the terminal it is shown in, for what a program asks of that: the first n
  * of its CORE_COLORS_LEN colors as core_palette has them, n at most as many, 0 and the rest for
  * ones not known; and what the program may do with the system's selections, CORE_MAY_* bits. It
- * holds until the next call, whatever core_load makes of the core. */
+ * holds until the next call, whatever core_load makes of the core. core_replies has the report of a
+ * change of the first CORE_PALETTE_LEN where the program asked to be told: the first call is none. */
 void core_own(struct core *c, const uint32_t *words, size_t n, uint8_t may);
 
 /* Gives the program the len bytes at p, what its question n for a selection asked for, where
@@ -239,14 +280,25 @@ size_t core_title(struct core *c, uint8_t *buf, size_t cap);
 /* The directory the program told last, OSC 7's URI as it came */
 size_t core_dir(struct core *c, uint8_t *buf, size_t cap);
 
+/* The line of command n, a mark's or the state's commands of the last, as its shell told it,
+ * none where that told none or the core holds it no more. It is a program's bytes, a control
+ * character or any other among them. */
+size_t core_line(struct core *c, uint32_t n, uint8_t *buf, size_t cap);
+
+/* The text of the n-th line that a shell's editor said, by the state's edits, and at of what else
+ * that said of it: all 0 where it is none of the last CORE_EDITS_HELD. It is UTF-8 of CORE_LINE_MOST
+ * bytes at most with no NUL, any other control character among it: whoever printed it. */
+size_t core_edit(struct core *c, uint32_t n, uint8_t *buf, size_t cap, struct core_edit *of);
+
 /* What the program last put on selection sel, a CORE_SEL_*, and at set the state's copies
  * it was put there at: 0 where it put nothing, and for any other sel */
 size_t core_clipboard(struct core *c, int32_t sel, uint8_t *buf, size_t cap, uint32_t *set);
 
 /* Part n, from 0, of the core saved, none past the last: core_load makes of them a core
- * that goes on as this one does. Behind the last go those from -1 down, what a shell said, and
- * behind these those from CORE_PART_LATE down, which commands its marks are of and what the
- * program asked: the last of the three may be left out, or the last two. It changes nothing. */
+ * that goes on as this one does. Behind the last go those from -1 down, what a shell said, behind
+ * these those from CORE_PART_LATE down, which commands its marks are of and what the program
+ * asked, and last those from CORE_PART_LINES down, the lines of its commands. Each of the three
+ * may be left out, with those behind it. It changes nothing. */
 size_t core_save(struct core *c, int32_t n, uint8_t *buf, size_t cap);
 
 /* Takes a saved core's parts into one just made, in order, and then one of len 0, which

@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"maps"
 	"math"
+	"math/bits"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -533,8 +534,8 @@ const styleMark, styleSize = 1, 8
 
 var ownColors = style{attrs: terminal.AttrFgDefault | terminal.AttrBgDefault}
 
-// lines are the last of ss's rows, most at most: history's and the screen's as far as it is
-// written, or while a program has the alternate screen those above the other. They are read as a
+// lines are the last of ss's rows, most at most: history's and the main screen's as far as it is
+// written, though a program has the alternate one. They are read as a
 // search reads them, a step at a time, and with a rest between two while the program writes, but
 // where the server is about to end. Where history lets go of lines faster than they are read, which
 // steps would never catch up with, the last are read in one.
@@ -567,18 +568,14 @@ func (w *scribe) lines(ss *session, most int, over bool) []byte {
 			rows = max(onceCells/cols, 1)
 		}
 		if !begun || once || was.Cols != st.Cols || was.Lines>>32 != st.Lines>>32 { // or they are numbered anew
-			if end = top; st.Modes&core.ModeAltScreen == 0 {
-				end += int64(st.Rows)
-			}
+			end = top + int64(st.Rows)
 			if next = end - int64(most); once {
 				next = max(next, end-int64(rows))
 			}
 			w.out, w.starts, is, blank, next = w.out[:head], w.starts[:0], ownColors, 0, max(next, oldest)
 		}
 		n := min(rows, int(max(end-next, 0)))
-		w.cells = slices.Grow(w.cells[:0], n*cols)[:n*cols]
-		ss.core.Rows(w.cells, int(next-top), n)
-		w.wraps = ss.core.Wraps(w.wraps, int(next-top), n)
+		w.read(ss.core, &st, int(next-top), n)
 		names := ss.names
 		ss.mu.Unlock()
 		gate.leave()
@@ -595,7 +592,7 @@ func (w *scribe) lines(ss *session, most int, over bool) []byte {
 			break
 		}
 	}
-	if !w.ended(head) { // it goes on behind the alternate screen
+	if !w.ended(head) { // the last row wraps, below a program's margins
 		w.row(nil, nil, false, is, 0, head)
 	}
 	if more := len(w.out) - linesMost + 4; more > 0 { // the last of them, from a line's start on
@@ -604,6 +601,30 @@ func (w *scribe) lines(ss *session, most int, over bool) []byte {
 		w.out = slices.Delete(w.out, head, w.starts[i])
 	}
 	return summed(w.out)
+}
+
+// read copies n rows from row y on, history's and the main screen's, whichever screen shows
+func (w *scribe) read(k core.Core, st *core.State, y, n int) {
+	cols, above, behind := int(st.Cols), n, 0
+	if st.Modes&core.ModeAltScreen != 0 {
+		above = min(max(-y, 0), n)
+		behind = n - above
+	}
+	w.cells = slices.Grow(w.cells[:0], n*cols)[:n*cols]
+	k.Rows(w.cells[:above*cols], y, above)
+	w.wraps = k.Wraps(w.wraps, y, above)
+	if behind == 0 {
+		return
+	}
+	k.Rows(w.cells[above*cols:], core.Behind+y+above, behind)
+	for i, word := range k.Wraps(nil, core.Behind+y+above, behind) {
+		for ; word != 0; word &= word - 1 {
+			at := above + (i<<6 | bits.TrailingZeros64(word))
+			w.wraps = append(w.wraps, make([]uint64, max(at>>6+1-len(w.wraps), 0))...)
+			w.wraps[at>>6] |= 1 << (at & 63)
+		}
+	}
+	w.wraps = append(w.wraps, make([]uint64, max((n+63)>>6-len(w.wraps), 0))...)
 }
 
 // ended is whether no line is begun in what is written from head on

@@ -153,6 +153,123 @@ func BenchmarkSearch(b *testing.B) {
 	}
 }
 
+// How fast a session of a million lines is fed, 64 KiB of a screen drawn over at a time as fast as it takes
+// them, with no one reading its lines, while a cell of another width is looked for among all of them, one
+// after another, and while a text is
+func BenchmarkFedMeanwhile(b *testing.B) {
+	const most, cols = 1_000_000, 80
+	ss := &session{core: vt.New(cols, 24, most)}
+	for some := []byte(strings.Repeat(strings.Repeat("word ", 9)+"\r\n", 1000)); ss.core.State().Lines < most; {
+		ss.core.Feed(some)
+	}
+	var widths []uint64 // of each numbering, that a look at one be no help to the next
+	for i := range 40 {
+		widths = append(widths, ss.core.State().Lines)
+		ss.core.Resize(cols+1+i, 24)
+	}
+	ss.collect()
+	frame := []byte(strings.Repeat("\x1b[H"+strings.Repeat(strings.Repeat("plain text ", 7)+"\r\n", 23), 40))[:64<<10]
+	n := 0
+	for _, c := range []struct {
+		name string
+		step func() bool // and whether it is done
+	}{{"no one reading", nil}, {"a cell looked for", func() bool {
+		f, _ := ss.locate(&wire.Where{Lines: widths[n%len(widths)], At: wire.Spot{Row: 100 - most}})
+		return f != nil
+	}}, {"a text looked for", nil}} {
+		if c.name == "a text looked for" {
+			s := newSeeker(&wire.Search{Back: true, Lines: ss.state.Lines, Text: "none"})
+			c.step = func() bool {
+				if ss.step(s) != nil {
+					s = newSeeker(&wire.Search{Back: true, Lines: ss.state.Lines, Text: "none"})
+					return true
+				}
+				return false
+			}
+		}
+		b.Run(c.name, func(b *testing.B) {
+			stop, stopped := make(chan struct{}), make(chan int)
+			go func() {
+				var p pace
+				steps, from := 0, n
+				for ; c.step != nil; steps++ {
+					select {
+					case <-stop:
+						if n-from > len(widths) {
+							b.Error("a width is looked for twice")
+						}
+						stopped <- steps
+						return
+					default:
+						p.rest(ss)
+						if c.step() {
+							n++
+						}
+						p.stepped(ss.fed.Load())
+					}
+				}
+				<-stop
+				stopped <- 0
+			}()
+			b.SetBytes(int64(len(frame)))
+			for b.Loop() {
+				ss.mu.Lock()
+				ss.fed.Add(1)
+				ss.core.Feed(frame)
+				ss.collect()
+				ss.mu.Unlock()
+			}
+			took := b.Elapsed()
+			close(stop)
+			b.ReportMetric(float64(<-stopped)/took.Seconds(), "steps/s")
+		})
+	}
+}
+
+// Where a cell a million rows back is, at another width: plain lines, a row each at both, and ones that
+// wrap over two; and how long a step holds the session
+func BenchmarkWhere(b *testing.B) {
+	const most, cols = 1_000_000, 80
+	for name, text := range map[string]string{"a row each": strings.Repeat("word ", 9), "two rows each": strings.Repeat("word ", 27)} {
+		ss := &session{core: vt.New(cols, 24, most)}
+		for some := []byte(strings.Repeat(text+"\r\n", 1000)); ss.core.State().Lines < most; {
+			ss.core.Feed(some)
+		}
+		ss.collect()
+		var held []time.Duration
+		looks := func() (steps int) {
+			m := &wire.Where{Lines: ss.state.Lines, At: wire.Spot{Row: 100 - int(ss.state.History)}}
+			ss.mu.Lock()
+			ss.core.Resize(cols+61-int(ss.state.Cols)+cols, 24)
+			ss.collect()
+			ss.mu.Unlock()
+			for f := (*wire.Found)(nil); f == nil; steps++ {
+				at := time.Now()
+				f, _ = ss.locate(m)
+				held = append(held, time.Since(at))
+			}
+			return steps
+		}
+		b.Run(name, func(b *testing.B) {
+			held = held[:0]
+			var took time.Duration
+			for b.Loop() {
+				n := len(held)
+				looks()
+				for _, d := range held[n:] {
+					took += d
+				}
+			}
+			slices.Sort(held)
+			us := func(at int) float64 { return float64(held[at].Nanoseconds()) / 1e3 }
+			b.ReportMetric(took.Seconds()*1e3/float64(b.N), "ms/cell")
+			b.ReportMetric(us(len(held)/2), "held-us")
+			b.ReportMetric(us(len(held)*999/1000), "held-us-p99.9")
+			b.ReportMetric(us(len(held)-1), "held-us-max")
+		})
+	}
+}
+
 // The collection that hands memory back, with thirty sessions of 100,000 lines of text held and
 // one that let go of as many: its time, and the longest that one of the thirty waits meanwhile
 // for a line to be fed, beside the longest in the same time with none
@@ -206,7 +323,7 @@ func BenchmarkShelf(b *testing.B) {
 	data := text(12 << 20)
 	s := newServer(config.Default(), nil, nil)
 	for id := range uint32(30) {
-		ss := s.newSession(nil, vt.New(161, 50, 100_000))
+		ss := s.newSession(nil, vt.New(161, 50, 100_000), nil)
 		ss.prog = &fake{ended: make(chan struct{})}
 		ss.runs(id+1, []string{"/bin/sh"}, "/usr/lib")
 		ss.core.Feed(data)

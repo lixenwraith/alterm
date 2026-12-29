@@ -142,6 +142,10 @@ selections it did, and whether a row changed or its bell rang with no client att
   the session is, and those before it [while a mark of theirs is held](#a-commands-time).
 - With no client attached it notes that a command ended, and whether one of those had a status but 0:
   the last one's is the state's, and those of any before it in the same read are asked of the core.
+- Of a command its shell said the line of, that is asked of the core by the command's number, and is no part of
+  what the tree tells: a `Look`'s facts have the last one's. It is a program's bytes, of any length up to 64 KiB
+  ([wire.md](wire.md#a-commands-line)), and lies in no file: what is [kept](#what-it-holds) are the lines of the
+  screen.
 - A shell in a session's shell, over SSH as well, that has marks of its own is told of as the one
   shell: its commands are the session's, and the time of the `ssh` that brought it is lost.
 - A client that sends a `Look` is told all this as it is then: the kernel is asked anew, and what the
@@ -186,6 +190,8 @@ That is 46 bytes a command, or 4.6 a line. A line of a session whose shell has n
   beforehand of the terminal: its colors by the client that typed last in the tab, as that one says or
   as another begins to type, and by the settings' `[colors]` where that one said none, or none typed
   yet. A client that leaves is the last until another types.
+- A program that asked for it by mode 2031 is told as those change, ahead of what the client types: so
+  Neovim's background follows a client whose settings are read again, and one of other colors that is typed at.
 - With them it is told what a program may do with the system's selections, as the server's settings have
   it: `program_copy`, by which it tells a program that one can be set, and `program_paste`.
 - Where that is off a question for a selection never reaches the server. Where it is on the client that
@@ -228,7 +234,10 @@ bound of history it was made with. In order:
   until then its program's. One whose connection the new server cannot have is told why.
 - So `alterm replace` leaves no client of another version at a server. One that is started then, or
   before the server is replaced, finds a `Hello` of another version and ends: the newer of the two
-  names `alterm replace`, and the older says that the server is another version of alterm.
+  names `alterm replace`, and the older says that the server is another version of alterm
+  (`TestAnOlderAltermAndThisOneTakeEachOthersPlace`).
+- A client that stays may be of another build than the new server, or that be the one it was started
+  with again: it is said to it by a [`Hello`](wire.md#which-alterm-it-is), where it asked.
 - The stand-in is sent every descriptor, and the server becomes the binary, where the file is
   the one the stand-in was started from still. `alterm -server handed <n>` names the memory
   by its descriptor, and the list there the rest: nothing is said in the environment.
@@ -236,7 +245,7 @@ bound of history it was made with. In order:
   terminal read again, and whoever asked is answered.
 
 Between versions hold the words, a saved core's form, the list, of which `testdata` keeps one
-of each version, and the leader's end. The list is of version 4:
+of each version, and the leader's end. The list is of version 5:
 
 - It has the tree, whose walk (`tree.walk`) hangs on nothing else of it, what that tells of each
   session, and beside those each one's program as it was started, its arguments and all, and
@@ -244,8 +253,16 @@ of each version, and the leader's end. The list is of version 4:
 - It has each session's commands' times, the colors its core was told, and what there was to tell of
   the sessions kept; and of a client the colors it draws in, that it answers for a selection, the
   questions it was asked and did not answer yet, and how much of what is to tell it heard.
-- Version 3, of an alterm of v0.32.0 to v0.37.0, had none of that. It is written for an alterm whose
-  messages are of version 8, and each core's parts from `PartLate` down are left out for it: so going
+- It has of a client the cursor's color and the count of an editor's lines it was told in each session, whether it
+  hears which alterm serves and of such lines, and the cells it asked for that it was not told of yet. The lines
+  themselves are in no saved core: those a client was still to be sent lie among its own bytes, and the next server
+  counts from 0.
+- Version 4, of an alterm of v0.38.0 to v0.40.1, had none of those. It is written for an alterm whose messages are
+  of version 9, and each core's parts from `PartLines` down are left out for it: so going back to such a one, and
+  on again, loses the lines of commands and where the rows of other widths went, and has a program that asked to be
+  told of its colors told no more.
+- Version 3, of an alterm of v0.32.0 to v0.37.0, had nothing of the commands' times, the colors and the questions. It
+  is written for an alterm whose messages are of version 8, and each core's parts from `PartLate` down are left out for it: so going
   back to such a one, and on again, loses the times of all commands but the last.
 - Version 2, of an alterm of v0.26.0 to v0.31.0, had nothing of a shell's marks. It is written for
   an alterm whose messages are of version 7, and each core's parts below 0
@@ -322,8 +339,9 @@ groups, of 70 panes, that is 9 KB.
   character is taken, so what a file has the new core do is show text. They are no saved core
   ([core.md](core.md#a-saved-core)): that is had only with its session held for all of it, 26 ms for
   100,000 lines at worst, is whole or nothing, and would bring back a dead program's modes.
-- Left out of them are where links lead, an underline's color, and what the main screen shows behind
-  the alternate one.
+- With a program on the alternate screen they go on from history to the main screen behind it, as far as that is
+  written: what the shell showed as the program was started.
+- Left out of them are where links lead and an underline's color.
 
 ### A program's arguments
 
@@ -428,6 +446,9 @@ not by a client's `Kill` or `Change`, counts as there for five seconds:
   those the core marks as holding any. One is in flight a client: the next goes
   once an `Ack` names it, carrying all that changed meanwhile, so a client that
   never acknowledges is sent nothing more and costs its marks alone.
+- A line that a shell's editor holds goes to each client that asked for those as it is said, ahead of the next
+  update, whose state counts it: what a client was sent is known by that count, and the core has the last eight, so
+  nothing is kept for a client that is slow. Who did not ask is not woken for one.
 - A screen is no larger than an update of every row, each cell with its extras,
   carries in a frame.
 - While the program holds a synchronized update open (mode 2026) the updates
@@ -466,6 +487,14 @@ names, are answered with no bytes.
   bit for each cell of the text beside it says whether a match as far as there lacks a mark.
 - A session keeps each cluster's runes as it is made, and a step takes them under the lock
   and reads its rows by them outside it.
+
+## A cell on a new width
+
+- A `Where` is asked of the core on a goroutine of its own, one a client, by steps: the core reads 512 rows at most
+  at one, or 128 whose cells it goes through, and the session is let go of between two, and fed, as between a
+  search's. While the program writes, steps are 0.4 ms apart as those are.
+- What a step found the core keeps, so that a client that leaves, or another that asks for the same width, loses
+  none of it. The questions still open go with a hand-over, and are asked of the new server's core.
 
 ## Input
 
@@ -650,6 +679,28 @@ ls                        3.44      3.40    list-panes -a
   three waits for a shell, is there in 0.17 s.
 - 100,000 lines of 80 columns are read, and printed, in 0.32 s.
 - Ten sessions at rest wake the server twice in a minute, as before.
+
+With what version 10 of the messages has, against v0.40.0 and a copy of it, instructions under callgrind and the
+bytes of an update:
+
+```
+                        before      copy      this    bytes, before and now
+an update of one row     3,427     3,410     3,389      3,002     3,002
+          every row     57,330    57,334    57,687    190,202   190,202
+          a line up      3,420     3,439     3,383      3,002     3,002
+```
+
+- An update of one cell of a screen of 80 columns, its row, is 1,066 bytes as it was. One that tells of another color
+  of the cursor is four more, 110 for 106 with no row, and so is one that counts an editor's lines, to a client that
+  asked for those: neither count nor color goes with any other.
+- An update of every row takes 5 instructions a row more, to ask which screen's that is.
+- Where a cell a million rows back went is found in 12 ms where a row is a line, and in 31 where two are, in steps
+  that hold the session 5.5 and 7.1 us, the median, and 33 the longest of a thousand; a search's of the same lines hold
+  it 12 and 34 (`BenchmarkWhere`, `BenchmarkSearch`). The next cell of that width is told at once or from there on.
+- A session drawn over as fast as it takes it, 64 KiB at a time, is fed 1,269 MB/s with no one reading its lines, 1,173
+  while cells are looked for so one after another, and 1,143 while a text is (`BenchmarkFedMeanwhile`).
+- Ten sessions at rest, their shells with the README's lines, wake the server twice in a minute, as before, a client on
+  a tab of theirs or none.
 
 What the kernel is asked at a look, `BenchmarkForeground` in `pty`, on a machine of 1,000 processes
 beside the session's own; FreeBSD is 15.1 in qemu, which emulates its processors:

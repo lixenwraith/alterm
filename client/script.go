@@ -468,7 +468,8 @@ func Send(cfg config.Config, pane uint32, side uint8, to uint32, group string, n
 }
 
 // facts are what a script is told of a pane, each by the name it asks for it by
-func (s *errand) facts(g *wire.Group, tab *wire.Tab, p *wire.Pane) [][2]string {
+func (s *errand) facts(g *wire.Group, tab *wire.Tab, f *wire.Facts) [][2]string {
+	p, cursor := &f.Pane, ""
 	yes := func(is bool) string { return map[bool]string{true: "yes", false: "no"}[is] }
 	seconds := func(ns int64) string {
 		if ns == 0 {
@@ -483,19 +484,32 @@ func (s *errand) facts(g *wire.Group, tab *wire.Tab, p *wire.Pane) [][2]string {
 	if p.Status >= 0 {
 		status = strconv.Itoa(p.Status)
 	}
+	if f.CursorColor != 0 {
+		cursor = fmt.Sprintf("#%06x", f.CursorColor&0xffffff)
+	}
+	// A program's bytes, of which the terminal this is printed on is to act on none
+	line := strings.Map(func(r rune) rune {
+		switch {
+		case r == '\n', r == '\t':
+			return ' '
+		case r == utf8.RuneError, unicode.IsControl(r):
+			return -1
+		}
+		return r
+	}, f.Line)
 	return [][2]string{
 		{"pane", fmt.Sprint(p.ID)}, {"group", g.Name}, {"tab", fmt.Sprint(slices.Index(g.Tabs, tab.ID) + 1)}, {"tab_name", tab.Name},
 		{"shown", yes(g.Shown == tab.ID)}, {"focus", yes(tab.Focus == p.ID)}, {"fill", yes(tab.Fill && tab.Focus == p.ID)}, {"sync", yes(p.Synced)},
 		{"cols", fmt.Sprint(is[0])}, {"rows", fmt.Sprint(is[1])}, {"clients", fmt.Sprint(clients)},
-		{"program", p.Program}, {"title", p.Title}, {"dir", p.Dir}, {"host", p.Host}, {"reads", yes(p.Reads)},
+		{"program", p.Program}, {"title", p.Title}, {"dir", p.Dir}, {"host", p.Host}, {"reads", yes(p.Reads)}, {"cursor_color", cursor},
 		{"command", map[uint8]string{core.MarkPrompt: "prompt", core.MarkLine: "prompt", core.MarkOutput: "runs", core.MarkEnd: "ended"}[p.Mark]},
-		{"status", status}, {"began", seconds(p.Began)}, {"took", seconds(p.Took)}, {"wrote", yes(p.Wrote)}, {"rang", yes(p.Rang)},
+		{"status", status}, {"began", seconds(p.Began)}, {"took", seconds(p.Took)}, {"line", line}, {"wrote", yes(p.Wrote)}, {"rang", yes(p.Rang)},
 	}
 }
 
 // FactNames are the names of what Facts tells of a pane, in its order
 func FactNames() (names []string) {
-	for _, f := range new(errand).facts(new(wire.Group), new(wire.Tab), new(wire.Pane)) {
+	for _, f := range new(errand).facts(new(wire.Group), new(wire.Tab), new(wire.Facts)) {
 		names = append(names, f[0])
 	}
 	return names
@@ -514,7 +528,7 @@ func Facts(cfg config.Config, pane uint32, names []string, out io.Writer) error 
 	if err != nil {
 		return err
 	}
-	all, b := s.facts(g, tab, &f.Pane), []byte(nil)
+	all, b := s.facts(g, tab, f), []byte(nil)
 	for _, name := range names {
 		b = append(append(b, all[slices.IndexFunc(all, func(f [2]string) bool { return f[0] == name })][1]...), '\n')
 	}

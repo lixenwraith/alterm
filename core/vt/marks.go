@@ -1,10 +1,12 @@
 package vt
 
 import (
+	"bytes"
 	"cmp"
 	"math"
 	"slices"
 	"strconv"
+	"unicode/utf8"
 
 	"github.com/lixenwraith/alterm/core"
 	"github.com/lixenwraith/terminal"
@@ -53,8 +55,12 @@ func statusOf(status []byte) uint16 {
 // shell acts on OSC 133: A as a prompt begins, B as the command line does, C as a command does
 // and D as it ends, with its status. A D with no C ahead of it ends none, but where it is one said
 // again, as zsh does: once ahead of its sign for output that ends in no line's end, and once by its hook.
+// E is no mark: a line that the shell's editor holds.
 func (v *VT) shell(arg []byte) {
 	what, more, args := cut(arg)
+	if string(what) == "E" {
+		v.editor(more)
+	}
 	if len(what) != 1 || what[0] < 'A' || what[0] > 'D' {
 		return
 	}
@@ -69,7 +75,9 @@ func (v *VT) shell(arg []byte) {
 		}
 	case core.MarkOutput:
 		v.commands++
-		v.status, n = 0, v.commands
+		if v.status, n = 0, v.commands; args && !v.long {
+			v.tells(more)
+		}
 	case core.MarkEnd:
 		is, _, _ := cut(more)
 		if status = statusOf(is); v.lastMark == core.MarkOutput {
@@ -279,3 +287,228 @@ func (v *VT) Mark(kind uint8, y, x int, back bool) (core.Mark, bool) {
 }
 
 func (v *VT) Dir(dst []byte) []byte { return append(dst, v.dir...) }
+
+// told is a command's line as its shell told it, by the command's number
+type told struct {
+	n    uint32
+	line string
+}
+
+// toldMost bounds the bytes that the lines told take in all, each with toldHead of its own: past it
+// the oldest are let go of
+const toldMost, toldHead = 1 << 20, 32
+
+// tells keeps the line of the command that just began, where the parameters behind its C have it, last
+// of them and with every semicolon in it: cmdline_url's by %XX, as fish says it, or cmdline's as a
+// shell's %q quotes one, as kitty's lines do
+func (v *VT) tells(params []byte) {
+	var line []byte
+	for more := true; more; {
+		if url, ok := bytes.CutPrefix(params, []byte("cmdline_url=")); ok {
+			line = unescaped(url)
+			break
+		} else if word, ok := bytes.CutPrefix(params, []byte("cmdline=")); ok {
+			line = unquoted(word)
+			break
+		}
+		_, params, more = cut(params)
+	}
+	if len(line) == 0 || len(line) > core.LineMost {
+		return
+	}
+	v.forget(v.eldest())
+	for v.toldSize += len(line) + toldHead; v.toldSize > toldMost; {
+		v.forget(v.told[0].n + 1)
+	}
+	v.told = append(v.told, told{v.commands, string(line)})
+}
+
+// forget lets go of the lines of commands from before number n
+func (v *VT) forget(n uint32) {
+	i := 0
+	for ; i < len(v.told) && v.told[i].n < n; i++ {
+		v.toldSize -= len(v.told[i].line) + toldHead
+		v.told[i].line = ""
+	}
+	v.told = v.told[i:]
+}
+
+// eldest is the first command that a mark is held of, or the last there is: the lines of those
+// before are let go of
+func (v *VT) eldest() uint32 {
+	eldest := v.commands
+	for s, all := range v.marksOf {
+		if s == 0 {
+			all = all[v.seek(0, -v.hist.n, 0):]
+		}
+		i := slices.IndexFunc(all, func(m mark) bool { return m.n != 0 })
+		switch {
+		case i < 0:
+			continue
+		case all[i].n == unnumbered:
+			return 0
+		case i+1 < len(all) && all[i+1].line == all[i].line && all[i+1].x == all[i].x && all[i+1].n != 0:
+			eldest = min(eldest, all[i+1].n) // the end of the one before, at the cell where this one began
+		}
+		eldest = min(eldest, all[i].n)
+	}
+	return eldest
+}
+
+// Line gives command n's line where the shell told it, and a mark of that one or of one before is held
+func (v *VT) Line(dst []byte, n uint32) []byte {
+	i, ok := slices.BinarySearchFunc(v.told, n, func(t told, n uint32) int { return cmp.Compare(t.n, n) })
+	if !ok || n < v.eldest() {
+		return dst
+	}
+	return append(dst, v.told[i].line...)
+}
+
+// edit is a line that a shell's editor said, text what it holds
+type edit struct {
+	core.Edit
+	text []byte
+}
+
+// editor keeps the line of OSC 133;E;n;x;text: n is the digit of the question it answers, or none as a
+// line begins, which is empty; x is its cursor; and text is the rest, every control character and % in
+// it as %XX. One of any other form is dropped whole, and not counted.
+func (v *VT) editor(params []byte) {
+	n, params, _ := cut(params)
+	at, text, whole := cut(params)
+	x, err := strconv.ParseUint(string(at), 10, 32)
+	if !whole || err != nil || x > core.LineMost || v.long || len(n) > 1 || len(n) == 1 && n[0]-'0' > 9 {
+		return
+	}
+	asked := int32(-1)
+	if len(n) == 1 {
+		asked = int32(n[0] - '0')
+	} else if x > 0 || len(text) > 0 {
+		return
+	}
+	k := 0 // what is decoded lies ahead of what is read, in the same bytes
+	for i := 0; i < len(text); i, k = i+1, k+1 {
+		b := text[i]
+		if b < ' ' || b == 0x7f {
+			return
+		}
+		if b == '%' {
+			if i+2 >= len(text) {
+				return
+			}
+			d, ok := digits(text[i+1 : i+3])
+			if !ok {
+				return
+			}
+			b, i = byte(d), i+2
+		}
+		text[k] = b
+	}
+	if text = text[:k]; k > core.LineMost || !utf8.Valid(text) || bytes.IndexByte(text, 0) >= 0 {
+		return
+	}
+	v.edits++
+	e := &v.edited[v.edits%core.EditsHeld]
+	e.Edit, e.text = core.Edit{N: v.edits, Commands: v.commands, Asked: asked, X: int32(x)}, append(e.text[:0], text...)
+}
+
+// Edit gives the n-th line that an editor said, where it is one of the last
+func (v *VT) Edit(dst []byte, n uint32) ([]byte, core.Edit) {
+	if e := &v.edited[n%core.EditsHeld]; e.N == n {
+		return append(dst, e.text...), e.Edit
+	}
+	return dst, core.Edit{}
+}
+
+// unescaped is b with each %XX the byte it names, any other % as it is
+func unescaped(b []byte) []byte {
+	line := make([]byte, 0, len(b))
+	for i := 0; i < len(b); i++ {
+		if b[i] == '%' && i+2 < len(b) {
+			if n, ok := digits(b[i+1 : i+3]); ok {
+				line, i = append(line, byte(n)), i+2
+				continue
+			}
+		}
+		line = append(line, b[i])
+	}
+	return line
+}
+
+// controls are the escapes of a letter that $'...' has, each with what it stands for
+const controls = "a\ab\be\x1bE\x1bf\fn\nr\rt\tv\v"
+
+// unquoted is the one word that b is to a shell, as printf %q of bash's and of zsh's quotes any text: a
+// backslash ahead of a character, '...' and $'...', whose escapes are C's. It is nil where a quote is
+// not closed.
+func unquoted(b []byte) []byte {
+	line := make([]byte, 0, len(b))
+	for i := 0; i < len(b); i++ {
+		c, isC := b[i], b[i] == '$' && i+1 < len(b) && b[i+1] == '\''
+		switch {
+		case c == '\\' && i+1 < len(b):
+			i++
+			line = append(line, b[i])
+		case c == '\'' || isC:
+			if isC {
+				i++
+			}
+			for i++; i < len(b) && b[i] != '\''; i++ {
+				if isC && b[i] == '\\' && i+1 < len(b) {
+					n := 0
+					line, n = escaped(line, b[i+1:])
+					i += n
+				} else {
+					line = append(line, b[i])
+				}
+			}
+			if i >= len(b) {
+				return nil
+			}
+		default:
+			line = append(line, c)
+		}
+	}
+	return line
+}
+
+// escaped appends what the escape of $'...' stands for that b goes on with behind its backslash, and
+// returns how many bytes of b that is
+func escaped(line, b []byte) ([]byte, int) {
+	number := func(from, most, base int) (n, end int) {
+		for end = from; end < len(b) && end < from+most; end++ {
+			d, ok := digits(b[end : end+1])
+			if !ok || d >= base {
+				break
+			}
+			n = n*base + d
+		}
+		return n, end
+	}
+	at := -1
+	for i := 0; i < len(controls); i += 2 {
+		if controls[i] == b[0] {
+			at = i + 1
+		}
+	}
+	switch c := b[0]; {
+	case at >= 0:
+		return append(line, controls[at]), 1
+	case c >= '0' && c <= '7':
+		n, end := number(0, 3, 8)
+		return append(line, byte(n)), end
+	case c == 'x':
+		if n, end := number(1, 2, 16); end > 1 {
+			return append(line, byte(n)), end
+		}
+	case c == 'u', c == 'U':
+		if n, end := number(1, map[byte]int{'u': 4, 'U': 8}[c], 16); end > 1 {
+			return utf8.AppendRune(line, rune(n)), end
+		}
+	case c == 'c' && len(b) > 1:
+		return append(line, b[1]&0x1f), 2
+	case c == '\\', c == '\'', c == '"', c == '?':
+		return append(line, c), 1
+	}
+	return append(line, '\\', b[0]), 1
+}

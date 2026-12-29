@@ -53,7 +53,7 @@ argument)
 	split) _arguments $pane '-d[leave the focus, and the tab shown]' '1:side:(left right up down)' '*::command:_normal' ;;
 	type) _arguments $pane '-wait[once a shell reads a line there]' '-enter[and Enter behind it]' '1:text' ;;
 	read) _arguments $pane '-from[the first row]:row' '-to[the last]:row' '-all[all there are]' '-join[a line that wraps as one]' '-styles[what draws them]' ;;
-	facts) _arguments $pane '*:name:(pane group tab tab_name shown focus fill sync cols rows clients program title dir host reads command status began took wrote rang)' ;;
+	facts) _arguments $pane '*:name:(pane group tab tab_name shown focus fill sync cols rows clients program title dir host reads cursor_color command status began took line wrote rang)' ;;
 	press) _arguments $pane '*:key' ;;
 	focus) _arguments $pane ;;
 	swap) _arguments $pane '1:pane:_alterm_panes' ;;

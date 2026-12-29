@@ -93,25 +93,37 @@ type VT struct {
 	clipAt  [core.Selections]uint32
 	copies  uint32
 
-	// What Own told, and the questions for a selection: how many, and each of the last eight by
-	// its number, 0 once it is answered
-	owns  [core.ColorsLen]uint32
-	may   uint8
-	asks  uint32
-	asked [asksHeld]question
+	// What Own told, whether it did, and mode 2031, by which the program is told as those colors
+	// change; and the questions for a selection: how many, and each of the last eight by its
+	// number, 0 once it is answered
+	owns    [core.ColorsLen]uint32
+	may     uint8
+	owned   bool
+	notices bool
+	asks    uint32
+	asked   [asksHeld]question
 
 	parser
 	loading *loading // while Load is given its parts
 
 	// What a shell said: its marks by screen, and whether there ever was one; the last
-	// one's kind, the commands begun and the last one's status as statusOf has it; and the
-	// directory OSC 7 told, and how often it did
+	// one's kind, the commands begun and the last one's status as statusOf has it; the
+	// directory OSC 7 told, and how often it did; and the lines of its commands
 	marksOf        [2][]mark
 	marked         bool
 	lastMark       uint8
 	status         uint16
 	commands, dirs uint32
 	dir            []byte
+	told           []told
+	toldSize       int
+
+	// The lines that its editor said it holds, how many and the last of them, each by its number
+	edits  uint32
+	edited [core.EditsHeld]edit
+
+	widths []former // those the main screen had, for the numbers its lines had then,
+	since  uint32   // and the first numbering of the one it has
 }
 
 // past keeps every line that leaves the main screen as cells, in the place of history: the
@@ -152,7 +164,7 @@ func (v *VT) reset() {
 	v.cursor = cursor{pen: core.Cell{Attrs: terminal.AttrFgDefault | terminal.AttrBgDefault}}
 	v.saved = [2]cursor{v.cursor, v.cursor}
 	v.modes, v.insert, v.nowrap, v.newline = core.ModeCursorVisible, false, false, false
-	v.rewrap, v.rewrapTo, v.shield, v.extent = false, false, false, 0
+	v.rewrap, v.rewrapTo, v.shield, v.extent, v.notices = false, false, false, 0, false
 	v.sides, v.top, v.bot, v.lft, v.rgt = false, 0, max(v.rows-1, 0), 0, v.cols
 	v.keys, v.depth, v.shape, v.last = [2][16]uint8{}, [2]int{1, 1}, 0, 0
 	v.part()
@@ -232,6 +244,9 @@ func (v *VT) Resize(cols, rows int) {
 	}
 	v.top, v.bot, v.lft, v.rgt = 0, rows-1, 0, cols
 	v.touch(0, rows-1)
+	if len(v.widths) > 0 {
+		v.lift()
+	}
 }
 
 // anew is what numbering every row anew adds to each number: past every one before,
@@ -310,7 +325,8 @@ func (v *VT) reflow(cur *cursor, old, cols, n int) {
 		v.hist.add(v.packed)
 		v.release(r)
 	}
-	f.rows = v.hist.n
+	f.rows, f.bases = v.hist.n, v.leave(old, held)
+	let := v.hist.letGo()
 	f.walk(false)
 	top := max(f.nk, f.row+1) - v.rows
 	if f.row < top {
@@ -320,7 +336,7 @@ func (v *VT) reflow(cur *cursor, old, cols, n int) {
 	f.from, f.top, f.to = max(top-v.limit, 0), top, min(top+v.rows, f.k)
 	f.scr = v.screens[0][:0]
 	f.walk(true)
-	v.hist = f.hist
+	v.hist, v.hist.let = f.hist, let+uint64(f.from)
 	v.hist.trim()
 	for len(f.scr) < v.rows {
 		f.scr = append(f.scr, v.blankRow())
@@ -330,6 +346,12 @@ func (v *VT) reflow(cur *cursor, old, cols, n int) {
 	v.marksOf[0] = tidy(f.moved, uint32(v.lines))
 	v.lines += anew
 	v.cleared, v.foot, v.scrolled = v.lines-uint64(top-f.ek), 0, 0
+	for i := range f.bases {
+		if f.bases[i].row -= f.from; i >= f.based { // of a row there is none of
+			f.bases[i].row = -1
+		}
+	}
+	v.rebase(f.bases, cols)
 }
 
 // flow cuts lines of old columns, the packed rows of a history, into rows of cols: it counts
@@ -359,6 +381,8 @@ type flow struct {
 	padding       bool   // the row ends at a wide rune that does not fit
 	marks, moved  []mark // those of the rows not read yet, and those of the rows written
 	due           []mark // those read and not written: line is the cells of its line ahead of each
+	bases         []base // the rows that widths go on from, those there were as the rows are counted, and those there are behind that
+	based         int
 }
 
 // walk cuts every line into rows: it counts them and finds the cursor's place, or writes the
@@ -367,6 +391,13 @@ func (f *flow) walk(write bool) {
 	f.k, f.writing = 0, write
 	parted := 0 // the rows to here that no line took yet are blank, and lines of their own
 	for i := 0; i < f.rows; {
+		for ; !write && f.based < len(f.bases) && f.bases[f.based].row <= i; f.based++ {
+			if b := &f.bases[f.based]; b.row == i { // which began a line, and does
+				b.row = f.k
+			} else {
+				b.row = -1
+			}
+		}
 		if i != f.cy && f.whole(i) {
 			i++
 			continue
@@ -641,17 +672,28 @@ func bitset(dst []uint64, n int) []uint64 {
 func (v *VT) Rows(dst []core.Cell, y, n int) {
 	for i := range n {
 		row, out := y+i, dst[i*v.cols:(i+1)*v.cols]
+		var r int32
 		switch {
 		case uint(row) < uint(v.rows):
-			if r := v.scr[row]; v.slots[r].text == 0 || !v.readText(out, r) {
-				copy(out, v.cells[int(r)*v.stride:])
-			}
+			r = v.scr[row]
 		case row < 0 && row >= -v.hist.n:
 			unpack(out, v.hist.row(v.hist.n+row))
+			continue
+		case v.isBehind(row):
+			r = v.screens[0][row-core.Behind]
 		default:
 			clearCells(out)
+			continue
+		}
+		if v.slots[r].text == 0 || !v.readText(out, r) {
+			copy(out, v.cells[int(r)*v.stride:])
 		}
 	}
+}
+
+// isBehind is whether row is one of the main screen's behind the alternate one, as core.Behind has them
+func (v *VT) isBehind(row int) bool {
+	return row >= core.Behind && row < core.Behind+v.rows && v.alt == 1
 }
 
 // Wraps marks the rows whose text goes on in the row below
@@ -659,6 +701,11 @@ func (v *VT) Wraps(dst []uint64, y, n int) []uint64 {
 	dst = v.marks(bitset(dst, n), y, n, markWraps)
 	for i := max(-y, 0); i < min(n, v.rows-y); i++ {
 		if v.slots[v.scr[y+i]].ends != 0 {
+			dst[i>>6] |= 1 << (i & 63)
+		}
+	}
+	for i := max(core.Behind-y, 0); i < n && v.isBehind(y+i); i++ {
+		if v.slots[v.screens[0][y+i-core.Behind]].ends != 0 {
 			dst[i>>6] |= 1 << (i & 63)
 		}
 	}
@@ -713,7 +760,7 @@ func (v *VT) State() core.State {
 		History: int32(v.hist.n), Modes: v.modes, Lines: v.lines, Titles: v.titles, Bells: v.bells,
 		Colors: v.colorsN, Copies: v.copies, Clusters: uint32(len(v.names)),
 		Commands: v.commands, Dirs: v.dirs, Status: int32(v.status) - 1, Mark: v.lastMark,
-		Keys: v.keys[v.alt][v.depth[v.alt]-1], Cursor: v.shape}
+		Keys: v.keys[v.alt][v.depth[v.alt]-1], Cursor: v.shape, CursorColor: v.colors[paletteMax], Edits: v.edits}
 }
 
 func (v *VT) Title(dst []byte) []byte { return append(dst, v.title...) }

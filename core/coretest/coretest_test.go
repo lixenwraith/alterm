@@ -18,11 +18,11 @@ import (
 
 var keep = flag.Bool("keep", false, "keep a core saved in core.Form under testdata, where none is yet")
 
-// One core of each version of the form is kept, saved the day that was new, one with what a
-// shell said and one with which commands its marks are of, which came to form 1 later: -keep
-// saves one of a new name, and none is ever saved again
+// One core of each version of the form is kept, saved the day that was new, and one of each block
+// of parts that came to form 1 later: what a shell said, which commands its marks are of, and their
+// lines. -keep saves one of a new name, and none is ever saved again
 func TestACoreOfEachFormIsKept(t *testing.T) {
-	name := filepath.Join("testdata", "asked"+strconv.Itoa(core.Form))
+	name := filepath.Join("testdata", "lines"+strconv.Itoa(core.Form))
 	if _, err := os.Stat(name + ".core"); err == nil {
 		return
 	} else if !*keep {

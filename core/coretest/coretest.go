@@ -90,6 +90,7 @@ func Run(t *testing.T, tier Tier, new New) {
 		t.Run("a core saved by a version before", func(t *testing.T) { kept(t, new) })
 		t.Run("each mark stands where its text does", func(t *testing.T) { stands(t, new) })
 		t.Run("a row and a directory have their bounds", func(t *testing.T) { bounds(t, new) })
+		t.Run("a row of another width is where its text is", func(t *testing.T) { follows(t, new) })
 	}
 }
 
@@ -110,8 +111,11 @@ func Check(t testing.TB, tier Tier, new New, in []byte, cut int) {
 	before := snap(whole)
 	whole.Feed(in)
 	parts.Feed(in[:cut])
-	saved := save(t, parts, in[:cut])
+	saved, edits := save(t, parts, in[:cut]), parts.State().Edits
 	moved := made(t, new, saved, in[:cut])
+	if n := moved.State().Edits; n != 0 {
+		t.Fatalf("%q cut at %d: a core made of the one saved there has %d lines that an editor said", in, cut, n)
+	}
 	parts.Feed(in[cut:])
 	moved.Feed(in[cut:])
 	dirty, scrolled := whole.Damage(nil)
@@ -131,6 +135,9 @@ func Check(t testing.TB, tier Tier, new New, in []byte, cut int) {
 			in, cut, a, dirty, scrolled, b, dirtyMoved, scrolledMoved)
 	}
 	st := whole.State()
+	if n, after := parts.State().Edits, moved.State().Edits; n != st.Edits || after != st.Edits-edits {
+		t.Fatalf("%q has %d lines that an editor said, cut at %d %d, and %d behind it, not %d", in, st.Edits, cut, n, after, st.Edits-edits)
+	}
 	switch {
 	case st.Cols != cols || st.Rows != rows:
 		t.Fatalf("%q leaves a screen of %d by %d, made %d by %d", in, st.Cols, st.Rows, cols, rows)
@@ -200,6 +207,12 @@ func Check(t testing.TB, tier Tier, new New, in []byte, cut int) {
 			}
 			before, was, now = was, now, snap(whole)
 			now.sound(t, in)
+			for y := -int(was.state.History); y < int(was.state.Rows); y++ { // of the rows ahead of it
+				a, is := where(whole, was.state.Lines, y, int(st.CursorX), 1+size[1]%5)
+				if b, too := where(moved, was.state.Lines, y, int(st.CursorX), 9); a != b || is != too {
+					t.Fatalf("%q then a resize to %v has row %d of before at %v, %d, and by a core saved and made anew at %d at %v, %d", in, size, y, a, is, cut, b, too)
+				}
+			}
 			if m := snap(moved); !now.equal(m) {
 				t.Fatalf("%q then a resize to %v, whole and by a core saved and made anew at %d, differ:\n%s\nand\n%s", in, size, cut, now, m)
 			}
@@ -214,8 +227,13 @@ func Check(t testing.TB, tier Tier, new New, in []byte, cut int) {
 			}
 		}
 		if behind {
-			whole.Feed([]byte(leave))
-			moved.Feed([]byte(leave))
+			shown := backOf(whole, core.Behind, int(whole.State().Rows))
+			whole.Feed([]byte("\x1b[?47l"))
+			if now := backOf(whole, 0, int(whole.State().Rows)); !shown.equal(now) {
+				t.Fatalf("%q resized has behind the alternate screen %+v, and once it is left %+v", in, shown, now)
+			}
+			whole.Feed([]byte("\x1b[?47h" + leave))
+			moved.Feed([]byte("\x1b[?47l\x1b[?47h" + leave))
 			a, b, m := snap(whole), snap(parts), snap(moved)
 			if !a.equal(m) {
 				t.Fatalf("%q resized behind the alternate screen, whole and by a core saved and made anew at %d, differ:\n%s\nand\n%s", in, cut, a, m)
@@ -240,11 +258,13 @@ func FuzzCheck(f *testing.F, tier Tier, new New) {
 		"漢\x1b[1m字\x1b]8;;u\a名\x1b[1;2H\x1b[2P\x1b[2P", "漢字ab\x1b[1;2H\x1b[@\x1b[4h仮\x1b[2b", "漢字0\x1b[Z00\x1b[@\x1b0\x1b[4h0000", "00000000000字\x1b[Z0",
 		"\x1b]8;id=1;u\x1b\\a\x1b[4;58:5:3mb\x1b]52;c;eA==\a\x1b]4;1;#123\a\x1b[?1$p\x1bP$qm\x1b\\\x1b[3J",
 		"\x1b[?69h\x1b[2;5s漢字ab漢\r\n\x1b[2;4r\x1b[2;3H\x1b['}\x1bM\x1b6\x1b9\x1b[L\x1b[2S\x1b[P", "\x1b[?1045h漢字\x1b[40D\x1b[?45h\b\b",
-		"\x1b[?69h\x1b[;5s\xe6\xaa0\xe5\xad00",
+		"\x1b[?69h\x1b[;5s\xe6\xaa0\xe5\xad00", "\x1b[?2031h\x1b[?996n\x1b[?2031s\x1bc\x1b[?2031r",
 		"漢字ab\x1b[1\"q仮\x1b]8;;u\ac\x1b[1;2;2;4;1;2;3;1$v\x1b[?2J\x1bV\x1b[2J", "漢字ab\x1b[4m\x1b[88;1;2;2;3$x\x1b[1;2;1;4$z\x1b[;;2;3;0$t\x1b[#|",
 		"abcdefghijklmnopqrstuvwxyz\x1b[2;1H\x1b[1K\x1b[2;2H\x1b[K\x1b[3;1H\x1b[2K\x1b[M", "abcdefghijk字mn\x1b[2;1Hx\x1b[1;4H\x1b[8X\x1b[L",
 		"\x1b[?47h漢a\x1b[?47l\x1b[?47h\x1b[?1049s\x1b[?1047l\x1b[?1049r", "\x1b]12;#123;?\a\x1b]5;0;?\a\x1b[?6n\x1b[?63;1048575n\x1bP$qt\x1b\\\x1b#8",
 		"\x1b]133;A\a$ \x1b]133;B\als\r\n\x1b]133;C\aabcdefghijkl\x1b]133;D;2\a漢\x1b[1;3H\x1b[2@\x1b[K\x1b[L\x1b[2;1H\x1b[P\x1b[J\x1b]7;file://h/d\a",
+		"\x1b]133;C;cmdline_url=a%20%1b%\a\r\n\n\x1b]133;D\a\x1b]133;C;cmdline=a\\ $'\\033\\x1\\u6f22\\c'\a\r\n\n\n\x1b]133;C;cmdline='\a",
+		"\x1b]133;E;;0;\a\x1b]133;E;1;2;a%20%1b字\x1b\\\x1b]133;E;0;65536;%\a\x1b]133;E;9;3;a;b\a\x1b]133;C\a\x1b]133;E;2;0;\n\a",
 		"\x1b[?69h\x1b[2;5s\x1b[2;4rabcd\x1b]133;D\ae\x1b]133;A;k=s\a\x1b[S\x1b[T\x1b['}\x1b[?47h\x1b]133;C\a\r\n\n\n\n",
 		"e\u0301👨\u200d👩x\u2764\ufe0f\x1b[1;1H\u0301👍\U0001f3fd\x1b[2b漢\u0301\x1b[4h\u200d字\r\n\U0001f3fd\u200da"} {
 		f.Add([]byte(s), len(s)/2)
@@ -269,7 +289,7 @@ func (s snapshot) sound(t testing.TB, in []byte) {
 	cols, high, named := int(s.state.Cols), len(s.cells)/int(s.state.Cols), map[string]bool{}
 	if s.state.Modes >= core.ModeReverseScreen<<1 || s.state.Keys > 31 || s.state.Cursor > 6 ||
 		slices.ContainsFunc(s.palette, func(w uint32) bool { return w != 0 && w>>24 != 1 }) ||
-		s.state.Mark > core.MarkEnd || s.state.Status < -1 || s.state.Status > 255 {
+		s.state.CursorColor != 0 && s.state.CursorColor>>24 != 1 || s.state.Mark > core.MarkEnd || s.state.Status < -1 || s.state.Status > 255 {
 		t.Fatalf("%q leaves the state %+v and the colors %x", in, s.state, s.palette)
 	}
 	for i, name := range s.clusters {
@@ -282,6 +302,13 @@ func (s snapshot) sound(t testing.TB, in []byte) {
 		if m.Y < -s.state.History || m.Y >= s.state.Rows || m.X < 0 || int(m.X) > cols || m.Status < -1 || m.Status > 255 ||
 			m.kind != core.MarkEnd && m.Status >= 0 || m.Command > s.state.Commands || m.kind < core.MarkOutput && m.Command != 0 || !slices.Equal(s.marks, s.back) || i >= core.MarkMost && s.marks[i-core.MarkMost].Y == m.Y {
 			t.Fatalf("%q leaves the marks %v, and found from the last up %v", in, s.marks, s.back)
+		}
+	}
+	for i, e := range s.edits {
+		if held := i > 0 && i < len(s.edits)-1; !held && e != (edit{}) ||
+			held && (e.N != s.state.Edits+uint32(i+2-len(s.edits)) || e.Asked < -1 || e.Asked > 9 || e.X < 0 || e.X > core.LineMost || e.Commands > s.state.Commands ||
+				len(e.text) > core.LineMost || !utf8.ValidString(e.text) || strings.Contains(e.text, "\x00") || e.Asked < 0 && (e.X > 0 || e.text != "")) {
+			t.Fatalf("%q leaves %d lines that an editor said, and of those about the last %d %+v", in, s.state.Edits, core.EditsHeld, s.edits)
 		}
 	}
 	n, failed := 0, len(s.failed)/2 // those with a command's number, and any of a core saved with none
@@ -462,7 +489,47 @@ type snapshot struct {
 	marks, back    []signed // a shell's, found forth and back,
 	failed         []signed // and those of commands that failed, forth and then back
 	dir            string
+	behind         back
+	told           string   // the lines of the commands its marks are of, and of the last
+	edits          []edit   // those that an editor said, with the one ahead of what is held and the one to come
 	clusters       []string // each cluster's runes, by its number less core.ClusterFirst
+}
+
+// edit is a line that a shell's editor said
+type edit struct {
+	core.Edit
+	text string
+}
+
+// editsOf is what a core has of the lines numbered around those it holds
+func editsOf(k core.Core) (all []edit) {
+	made := k.State().Edits
+	for n := made - min(made, core.EditsHeld); n-1 != made+1; n++ {
+		text, e := k.Edit([]byte(">"), n)
+		all = append(all, edit{e, string(text[1:])})
+	}
+	return all
+}
+
+// back is the rows of a screen, as a call after another has them
+type back struct {
+	cells         []core.Cell
+	extras        []core.Extra
+	wraps, planes []uint64
+}
+
+func backOf(k core.Core, y, rows int) back {
+	b := back{cells: make([]core.Cell, rows*int(k.State().Cols)), extras: make([]core.Extra, rows*int(k.State().Cols)), wraps: k.Wraps(nil, y, rows), planes: k.Planes(nil, y, rows)}
+	k.Rows(b.cells, y, rows)
+	k.Extras(b.extras, y, rows)
+	return b
+}
+
+// backs is the main screen behind the alternate one, with the row past either end of it
+func backs(k core.Core) back { return backOf(k, core.Behind-1, int(k.State().Rows)+2) }
+
+func (b back) equal(o back) bool {
+	return slices.Equal(b.cells, o.cells) && slices.Equal(b.extras, o.extras) && slices.Equal(b.wraps, o.wraps) && slices.Equal(b.planes, o.planes)
 }
 
 func snap(k core.Core) snapshot {
@@ -474,6 +541,7 @@ func snap(k core.Core) snapshot {
 	k.Rows(s.cells[rows*cols:], -hist, hist)
 	k.Extras(s.extras, 0, rows)
 	k.Extras(s.extras[rows*cols:], -hist, hist)
+	s.behind, s.edits = backs(k), editsOf(k)
 	s.wraps = k.Wraps(nil, -hist, rows+hist)
 	shown, held := k.Planes(nil, 0, rows), k.Planes(nil, -hist, hist)
 	s.planes = make([]uint64, (rows+hist+63)>>6) // the screen's marks, then history's, as the cells lie
@@ -493,6 +561,11 @@ func snap(k core.Core) snapshot {
 		if e.Link != 0 && !seen[e.Link] {
 			seen[e.Link] = true
 			s.links += fmt.Sprintf("%d: %q; ", e.Link, k.Link(nil, e.Link))
+		}
+	}
+	for i, m := range append(slices.Clip(s.marks), signed{Mark: core.Mark{Command: st.Commands}}) {
+		if line := k.Line(nil, m.Command); len(line) > 0 && (i == len(s.marks) || m.kind == core.MarkOutput) {
+			s.told += fmt.Sprintf("%d: %q; ", m.Command, line)
 		}
 	}
 	for n := range rune(st.Clusters) {
@@ -618,16 +691,25 @@ func (s snapshot) under() (core.Cell, bool) {
 	return row[x], x < cols-1 && (x < n || s.on(int(s.state.History)+y))
 }
 
+// equal is whether two cores hold the same: of the lines that an editor said the last alone, as many as both
+// were told, since one made of a saved core has none from before
 func (s snapshot) equal(o snapshot) bool {
+	for i := range int(min(s.state.Edits, o.state.Edits, core.EditsHeld)) {
+		a, b := s.edits[len(s.edits)-2-i], o.edits[len(o.edits)-2-i]
+		if a.N, b.N = a.N-s.state.Edits, b.N-o.state.Edits; a != b {
+			return false
+		}
+	}
+	s.state.Edits, o.state.Edits = 0, 0
 	return s.state == o.state && s.title == o.title && s.replies == o.replies && s.selections == o.selections &&
-		s.links == o.links && slices.Equal(s.marks, o.marks) && slices.Equal(s.failed, o.failed) && s.dir == o.dir && slices.Equal(s.clusters, o.clusters) && slices.Equal(s.cells, o.cells) && slices.Equal(s.extras, o.extras) &&
-		slices.Equal(s.wraps, o.wraps) && slices.Equal(s.planes, o.planes) && slices.Equal(s.palette, o.palette)
+		s.links == o.links && slices.Equal(s.marks, o.marks) && slices.Equal(s.failed, o.failed) && s.dir == o.dir && s.told == o.told && slices.Equal(s.clusters, o.clusters) && slices.Equal(s.cells, o.cells) && slices.Equal(s.extras, o.extras) &&
+		slices.Equal(s.wraps, o.wraps) && slices.Equal(s.planes, o.planes) && slices.Equal(s.palette, o.palette) && s.behind.equal(o.behind)
 }
 
 func (s snapshot) String() string {
 	cols := int(s.state.Cols)
-	return fmt.Sprintf("%s\nstate %+v, title %q, answers %q, wraps %b, planes %b, links %s, selections %s, marks %v, directory %q",
-		show(text(s.cells[:int(s.state.Rows)*cols], cols, s.name)), s.state, s.title, s.replies, s.wraps, s.planes, s.links, s.selections, s.marks, s.dir)
+	return fmt.Sprintf("%s\nstate %+v, title %q, answers %q, wraps %b, planes %b, links %s, selections %s, marks %v, directory %q, lines %s",
+		show(text(s.cells[:int(s.state.Rows)*cols], cols, s.name)), s.state, s.title, s.replies, s.wraps, s.planes, s.links, s.selections, s.marks, s.dir, s.told)
 }
 
 // screen is a core's screen as rows of text, a cluster as its runes, the blanks

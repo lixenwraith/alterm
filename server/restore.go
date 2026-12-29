@@ -334,7 +334,7 @@ func (s *server) remake(m *making) (*session, error) {
 		s.tree.close(m.id)
 		return nil, err
 	}
-	ss := s.newSession(prog, m.core)
+	ss := s.newSession(prog, m.core, nil)
 	ss.runs(m.id, m.argv, m.dir)
 	ss.rev, ss.fresh = s.tree.Rev, time.Now()
 	s.sessions[m.id] = ss

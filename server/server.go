@@ -320,6 +320,8 @@ type conn struct {
 	watches, whole, hears bool
 	reports               bool // it is told what the server says too, of which it heard so much
 	heard                 int
+	lines                 atomic.Bool // it is told of what an editor said it holds
+	hellos, greets        bool        // it is told by a Hello that another alterm serves, and is owed that
 	told                  uint64
 	did, said             uint32
 	group                 uint32
@@ -333,9 +335,9 @@ type conn struct {
 
 	asked     atomic.Pointer[wire.Search] // the search asked for last, nil once answered or ended
 	searching bool                        // a goroutine looks for it; under mu
-	stepped   time.Time                   // that goroutine's: when its last step was,
-	fed       uint64                      // how often the session had been fed then,
-	busy      bool                        // and whether since the step before
+	pace      pace                        // that goroutine's
+	wheres    []wire.Where                // the cells asked for and not answered, looked for one after another; under mu,
+	finding   bool                        // as is that another goroutine does so
 
 	// The reader's: whether a Hello came, the frames read, where the next of them
 	// lies and the most of them held at once, an answer, an event encoded, history's
@@ -450,7 +452,7 @@ func (c *conn) close() {
 	c.s.mu.Unlock()
 	c.mu.Lock()
 	views := c.views
-	c.views = nil
+	c.views, c.wheres = nil, nil
 	c.mu.Unlock()
 	for _, v := range views {
 		c.drop(v)
@@ -583,8 +585,9 @@ func (c *conn) handle(kind wire.Type, payload []byte) bool {
 		})
 	case *wire.Watch:
 		c.s.mu.Lock()
-		c.watches, c.whole, c.told, c.reports, c.script = true, true, 0, m.Reports, m.Script
+		c.watches, c.whole, c.told, c.reports, c.script, c.hellos = true, true, 0, m.Reports, m.Script, m.Hellos
 		c.answers.Store(m.Answers)
+		c.lines.Store(m.Lines)
 		c.owed(c.did)
 		c.s.mu.Unlock()
 	case *wire.Colors:
@@ -653,6 +656,12 @@ func (c *conn) handle(kind wire.Type, payload []byte) bool {
 			c.send(ss.mark(m))
 		} else {
 			c.refuse("no session %s", m.Session)
+		}
+	case *wire.Where:
+		if c.session(m.Session) == nil {
+			c.refuse("no session %s", m.Session)
+		} else if !c.find(*m) {
+			c.send(&wire.Found{Session: m.Session, N: m.N, Lines: m.Lines, Status: -1})
 		}
 	case *wire.Look:
 		if ss := c.session(m.Session); ss != nil {
@@ -846,14 +855,17 @@ func (c *conn) owed(n uint32) {
 
 // tree appends to dst what the client is owed of the tree: what changed since it was told
 // last, whole where it asked for that, and the last of its numbers done; and what the server says
-// that it did not hear yet, where it asks for that. It is not told where
-// it is to hear of an Attached first, whose going wakes its writer.
+// that it did not hear yet, where it asks for that, and ahead of it all a Hello that it is owed. It is
+// not told where it is to hear of an Attached first, whose going wakes its writer.
 func (c *conn) tree(dst []byte) (_ []byte, told bool) {
 	s := c.s
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !c.watches || c.hears {
 		return dst, !c.watches
+	}
+	if c.greets {
+		c.greets, dst = false, wire.Append(dst, &wire.Hello{})
 	}
 	m := s.tree.since(c.told)
 	for _, all := range [...]map[uint32]*session{s.sessions, s.past} {

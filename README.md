@@ -543,9 +543,11 @@ alterm focus -pane "$a"
 - `facts` prints a name and its value in each line, or of names given the values alone:
   - where the pane is: `pane`, `group`, `tab` by its place, `tab_name`, `shown` by its group, `focus`, `fill`,
     `sync`, `cols`, `rows`, and how many `clients` show it
-  - what is there: `program`, `title`, `dir` and the `host` that is on, and whether a shell `reads` a line
+  - what is there: `program`, `title`, `dir` and the `host` that is on, whether a shell `reads` a line, and the
+    `cursor_color` that a program set, as `#ff8800`
   - what the shell's last command did, where that [says](#a-shells-lines): `command`, one of `prompt`, `runs`
-    and `ended`, its `status`, when it `began` and how long it `took`, in seconds
+    and `ended`, its `status`, when it `began`, how long it `took`, in seconds, and its `line`, on one line and with
+    no character that a terminal acts on
   - whether it `wrote` or `rang` with no client there
 - `send` takes a pane to a tab of its own, the last of its group or of the one that `-group` names, made where there
   is none, or with `-tab` below the pane with the focus in the one at that place; or to a side of another pane.
@@ -578,7 +580,7 @@ tmux's commands for the same: `new-window -d`, `split-window`, `send-keys`, `cap
 
 A shell that says where its prompt stands, where a command begins and how it ended has alterm keep
 those places in the session's lines, as they scroll into history and as the window changes width, each
-command's status with them, when it began and how long it took. It says so
+command's line and its status with them, when it began and how long it took. It says so
 by OSC 133, and by OSC 7 the directory it is in, which alterm asks of it only for a shell on another
 machine. Without the lines a session is as it was: its program and its directory are the kernel's to
 tell. With them alterm goes from prompt to prompt and takes what a command printed
@@ -589,9 +591,13 @@ them:
 
 ```bash
 __alterm_end() { local s=$?; printf '\e]133;D;%s\a\e]7;file://%s%s\a' "$s" "$HOSTNAME" "${PWD//%/%25}"; return "$s"; }
-__alterm_prompt() { [[ $PS1 == *'133;A'* ]] || PS1='\[\e]133;A\a\]'$PS1'\[\e]133;B\a\]'; }
+__alterm_prompt() { __alterm_n=$HISTCMD; [[ $PS1 == *'133;A'* ]] || PS1='\[\e]133;A\a\]'$PS1'\[\e]133;B\a\]'; }
+__alterm_begin() {
+    local line=; ((HISTCMD == __alterm_n)) || line=$(HISTTIMEFORMAT= history 1)
+    printf '\e]133;C;cmdline=%q\a' "${line#*[0-9][* ] }"
+}
 PROMPT_COMMAND=(__alterm_end "${PROMPT_COMMAND[@]}" __alterm_prompt)
-PS0+='\e]133;C\a'
+PS0+='$(__alterm_begin)'
 ```
 
 zsh, at the end of `~/.zshrc`:
@@ -599,7 +605,7 @@ zsh, at the end of `~/.zshrc`:
 ```zsh
 __alterm_end() { local s=$?; print -n "\e]133;D;$s\a\e]7;file://$HOST${PWD//\%/%25}\a"; }
 __alterm_prompt() { [[ $PS1 == *'133;A'* ]] || PS1=$'%{\e]133;A\a%}'$PS1$'%{\e]133;B\a%}'; }
-__alterm_begin() { print -n '\e]133;C\a'; }
+__alterm_begin() { [[ -o hist_ignore_space && $1 == ' '* ]] && set --; print -nf '\e]133;C;cmdline=%q\a' -- "$1"; }
 precmd_functions=(__alterm_end $precmd_functions __alterm_prompt)
 preexec_functions+=(__alterm_begin)
 PROMPT_EOL_MARK=$'%{\e]133;D;%?\a%}'${PROMPT_EOL_MARK-%B%S%#%s%b}
@@ -617,7 +623,10 @@ function fish_prompt
     __alterm_status $s; __alterm_prompt
     printf '\e]133;B\a'
 end
-function __alterm_begin --on-event fish_preexec; printf '\e]133;C\a'; end
+function __alterm_begin --on-event fish_preexec
+    string match -q ' *' -- $argv[1]; and set argv ''
+    printf '\e]133;C;cmdline_url=%s\a' (string escape --style=url -- $argv[1])
+end
 function __alterm_end --on-event fish_postexec; printf '\e]133;D;%s\a' $status; end
 ```
 
@@ -625,6 +634,15 @@ function __alterm_end --on-event fish_postexec; printf '\e]133;D;%s\a' $status; 
   time is its own and not the prompt's too.
 - zsh's last line says it ahead of its sign for output that ends in no newline (`PROMPT_EOL_MARK`, a `%`),
   which comes before its hooks: without that line the sign is taken for the command's output.
+- A command's line is as its shell has it, without the prompts of a line that goes on over several, which
+  the screen has between. A shell that says none leaves the screen's.
+- bash's is the one that its history took, a loop typed over several lines joined by `;`. It says none that
+  history leaves out: a line behind a space with `ignorespace` in `HISTCONTROL`, the one before typed again
+  with `ignoredups`, one that `HISTIGNORE` names, and any with history off. alterm then never has it as a
+  command's line, to keep, to tell or to save. What was typed was on the screen all the same, and is among
+  the session's lines as all text there is.
+- zsh with `hist_ignore_space`, and fish by the lines above, say none for a line behind a space either.
+  fish from 4.3 on says that one too.
 - On another machine they go in the files there: what that shell says comes over ssh. A terminal
   multiplexer between, as tmux, keeps them to itself.
 - A program that a shell runs has its session's number in `ALTERM_SESSION`.

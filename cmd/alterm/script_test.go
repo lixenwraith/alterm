@@ -135,6 +135,29 @@ func drawn(m *wire.Tree) string {
 	return b.String()
 }
 
+// The facts of a pane have the color its program set for the cursor, and its shell's last command's line:
+// on one line, with nothing in it for the terminal it is printed on to act on
+func TestTheFactsPrintALineAndNothingItHolds(t *testing.T) {
+	cfg := own(t, "", "")
+	script := `printf '\033]12;rgb:f/8/0\007\033]133;C;cmdline_url=ls%%1b]0;owned%%07%%0aecho%%9b2J%%c2%%9bx%%09é\007run'; read x; printf '\033]112\007\033]133;C\007ran'; read x`
+	if out, says, status := command(cfg, 0, "", "new", "-d", "sh", "-c", script); out != "1\n" {
+		t.Fatalf("a session ends with %d and says %q, %q", status, out, says)
+	}
+	for _, want := range []string{"#ff8800\nls]0;owned echo2Jx é\nruns\n", "\n\nruns\n"} {
+		out := ""
+		for end := time.Now().Add(10 * time.Second); out != want && time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+			out, _, _ = command(cfg, 1, "", "facts", "cursor_color", "line", "command")
+		}
+		if out != want {
+			t.Errorf("the facts are %q, want %q", out, want)
+		}
+		if all, _, _ := command(cfg, 1, "", "facts"); strings.ContainsFunc(all, func(r rune) bool { return r != '\n' && unicode.IsControl(r) || r == utf8.RuneError }) {
+			t.Errorf("among the facts %q is what a terminal acts on", all)
+		}
+		command(cfg, 1, "", "press", "enter")
+	}
+}
+
 // Each command for a script prints what it says it does and nothing else, ends with 0, or with 1 and
 // why where the server does not do it, or with 2 where its arguments are none it takes, and leaves the
 // tree as it says. The pane is the one -pane names, else the one it is run in.

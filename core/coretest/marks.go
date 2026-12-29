@@ -93,6 +93,20 @@ func command(commands uint32, status int32, mark uint8) func(*testing.T, core.Co
 	})
 }
 
+// lines checks the lines of the first commands, "" for one whose shell told none
+func lines(want ...string) func(*testing.T, core.Core) {
+	return func(t *testing.T, k core.Core) {
+		for i, line := range want {
+			if got := string(k.Line([]byte("its "), uint32(i+1))); got != "its "+line {
+				t.Errorf("the line of command %d is %q, want %q", i+1, got[4:], line)
+			}
+		}
+		if got := string(k.Line(nil, uint32(len(want)+1))) + string(k.Line(nil, 0)); got != "" {
+			t.Errorf("a command that never was has the line %q", got)
+		}
+	}
+}
+
 func init() { cases = append(cases, markCases...) }
 
 // A prompt, its command line and a command, as a shell with the lines of README.md prints them
@@ -177,6 +191,55 @@ var markCases = []kase{
 	{name: "what follows a mark's letter is read past, but for the prompt of a line that goes on", tier: Tier2,
 		in:    "\x1b]133;A;click_events=1\x1b\\ \x1b]133;A;cl=m;k=s\a \x1b]133;A;k=c\a \x1b]133;C;cmdline_url=ls\a \x1b]133;P;k=i\a\x1b]133;AB\a\x1b]133\a\x1b]133;\a",
 		check: all(marked("A0:0 C0:3"), command(1, -1, core.MarkOutput)), cursor: [2]int{4, 0}},
+	{name: "a line that the shell's editor holds is kept with its question and its cursor, and is no mark", tier: Tier2,
+		in:     "$ " + markC + "\x1b]133;E;;0;\a\x1b]133;E;3;65536;a%20;%25\u5b57%e5%AD%97%1b%0a\x1b\\x" + markD + markC + "\x1b]133;E;0;007;\a",
+		screen: []string{"$ x"}, cursor: [2]int{3, 0},
+		check: all(edits(edit{core.Edit{N: 1, Commands: 1, Asked: -1}, ""}, edit{core.Edit{N: 2, Commands: 1, Asked: 3, X: 65536}, "a ;%字字\x1b\n"}, edit{core.Edit{N: 3, Commands: 2, X: 7}, ""}),
+			marked("C0:2 C0:3 D0:3=0"), command(2, -1, core.MarkOutput))},
+	{name: "the last eight of those are held", tier: Tier2, in: "\x1b]133;E;;0;\a" + strings.Repeat("\x1b]133;E;1;1;ab\a", 9),
+		check: func(t *testing.T, k core.Core) {
+			var want []edit
+			for n := range uint32(8) {
+				want = append(want, edit{core.Edit{N: n + 3, Asked: 1, X: 1}, "ab"})
+			}
+			edits(want...)(t, k)
+		}},
+	{name: "such a line of any other form is dropped whole, and not counted", tier: Tier2, in: "\x1b]133;E;5;1;kept\a",
+		check: func(t *testing.T, k core.Core) {
+			full, whole := strings.Repeat("%61", core.LineMost), strings.Repeat("a", core.LineMost)
+			for _, in := range []string{"", ";", ";;", ";;0", ";;1;", ";;0;a", ";1", ";1;0", ";1;;", ";1;;a", ";12;0;", ";12;0;a", ";a;0;", ";a;0;a", ";-1;0;a", "; ;0;a", ";1;-1;a", ";1;+1;a", ";1;0x1;a", ";1;1 ;a", ";1;65537;a",
+				";1;4294967296;a", ";1;0;%", ";1;0;a%6", ";1;0;%6g", ";1;0;%%61", ";1;0;%00", ";1;0;a\tb", ";1;0;\n", ";1;\n0;a", ";1;0;\x7f", ";1;0;\xff", ";1;0;%ff", ";1;0;%e5%ad", ";1;0;" + full + "a", ";1;0;a" + whole, ";1;0;" + full + "%", ";1;" + strings.Repeat("0", 4999) + ";" + full} {
+				k.Feed([]byte("\x1b]133;E" + in + "\a"))
+				if n := k.State().Edits; n != 1 {
+					t.Fatalf("E%.40q is counted", in)
+				}
+			}
+			k.Feed([]byte("\x1b]133;F;1;0;a\a\x1b]133;EE;1;0;a\a\x1b]133;E;1;0;a\x18\x1b]133;E;1;0;a\x1a"))
+			edits(edit{core.Edit{N: 1, Asked: 5, X: 1}, "kept"})(t, k)
+			k.Feed([]byte("\x1b]133;E;1;0;" + full + "\a\x1b]133;E;1;0;" + whole + "\a"))
+			edits(edit{core.Edit{N: 1, Asked: 5, X: 1}, "kept"}, edit{core.Edit{N: 2, Asked: 1}, whole}, edit{core.Edit{N: 3, Asked: 1}, whole})(t, k)
+		}},
+	{name: "a command's line is what its shell told behind the C, by %XX as fish has it", tier: Tier2,
+		in:     "\x1b]133;C;cmdline_url=a%20b%0a%e6%bc%a2%1B%25%3bc;x=y\a\r\n\x1b]133;C;aid=1;cmdline_url=100%+%zz%4\x1b\\\r\n" + markC + "\r\n\x1b]133;C;cmdline_url=\a",
+		cursor: [2]int{0, 3}, check: lines("a b\n漢\x1b%;c;x=y", "100%+%zz%4", "", "")},
+	{name: "or as printf %q quotes one, in bash and in zsh, and none where a quote is not closed", tier: Tier2,
+		in: "\x1b]133;C;cmdline=echo\\ \\\"a\\;\\ b\\'\\\\;\x1b\\\r\n\x1b]133;C;cmdline=$'a\\n\\t\\'\\E[1m\\001\\303\\251\\x41g\\u6f22\\cA\\\\\\z\"'\a\r\n" +
+			"\x1b]133;C;cmdline=a\\ b$'\\n'$'\\033'\\[1m\\ é'c d'$x\\\a\r\n\x1b]133;C;cmdline=a$'b\a",
+		cursor: [2]int{0, 3}, check: lines("echo \"a; b'\\;", "a\n\t'\x1b[1m\x01éAg漢\x01\\\\z\"", "a b\n\x1b[1m éc d$x\\", "")},
+	{name: "a command's line is held with its marks, and the last one's without", tier: Tier2, cols: 10, rows: 2,
+		in: "\x1b]133;C;cmdline=a\a\r\n1\r\n" + markD + "\x1b]133;C;cmdline=b\a\r\n2\r\n3\r\n4\r\n", screen: []string{"4"}, cursor: [2]int{0, 1},
+		check: all(lines("a", "b"), func(t *testing.T, k core.Core) {
+			k.Feed([]byte("\r\n\r\n\r\n\r\n")) // its end is history's oldest
+			lines("a", "b")(t, k)
+			k.Feed([]byte("\r\n"))
+			lines("a", "b")(t, k)
+			k.Feed([]byte("\r\n"))
+			lines("", "b")(t, k)
+			k.Feed([]byte("\x1b[3J\x1bc"))
+			lines("", "b")(t, k)
+			k.Feed([]byte(markC))
+			lines("", "", "")(t, k)
+		})},
 	{name: "a full reset takes the screen's marks, and nothing of what a shell said", tier: Tier2, in: markC + "a\x1bc", check: all(marked(""), command(1, -1, core.MarkOutput))},
 	{name: "the directory a program tells is kept as it came, and counted", tier: Tier2, in: "\x1b]7;file://host/a%20b\a\x1b]7;file://host/c;d\x1b\\\x1b]7\a",
 		check: func(t *testing.T, k core.Core) {
@@ -186,7 +249,18 @@ var markCases = []kase{
 		}},
 }
 
-// bounds holds a core to the marks a row has at most, and to a directory of a string's length
+// edits checks the lines that an editor said and a core holds, and that it holds none beside them
+func edits(want ...edit) func(*testing.T, core.Core) {
+	return func(t *testing.T, k core.Core) {
+		t.Helper()
+		if got := editsOf(k); !slices.Equal(got[1:len(got)-1], want) || got[0] != (edit{}) || got[len(got)-1] != (edit{}) {
+			t.Errorf("of the lines that an editor said it holds %.300q, want %.300q", fmt.Sprint(got), fmt.Sprint(want))
+		}
+	}
+}
+
+// bounds holds a core to the marks a row has at most, to a command's line of LineMost bytes, whatever
+// it takes to say them, and to a directory of a string's length
 func bounds(t *testing.T, new New) {
 	k := new(100, 1, 0)
 	k.Feed([]byte(strings.Repeat(markA+markB+markC+"x", 90)))
@@ -201,6 +275,16 @@ func bounds(t *testing.T, new New) {
 		t.Errorf("two rows of 200 marks are one of %d", len(all))
 	}
 	made(t, new, save(t, two, []byte("two rows made one")), []byte("two rows made one"))
+	for i, n := range []int{core.LineMost, core.LineMost + 1, 5 * core.LineMost} {
+		line := strings.Repeat("\xff", n)
+		k.Feed([]byte("\x1b]133;C;cmdline_url=" + strings.ReplaceAll(line, "\xff", "%ff") + "\a"))
+		if n > core.LineMost {
+			line = ""
+		}
+		if st := k.State(); string(k.Line(nil, st.Commands)) != line || st.Commands != 91+uint32(i) {
+			t.Errorf("a command's line of %d bytes leaves %d of command %d", n, len(k.Line(nil, st.Commands)), st.Commands)
+		}
+	}
 	k.Feed([]byte("\x1b]7;file://host/dir\a\x1b]7;file://" + strings.Repeat("x", 5000) + "\a"))
 	if dir := string(k.Dir(nil)); dir != "file://host/dir" || k.State().Dirs != 1 {
 		t.Errorf("a directory past a string's length leaves %q, told %d times", dir, k.State().Dirs)
@@ -246,7 +330,11 @@ func stands(t *testing.T, new New) {
 				} else if is[0] == 'D' && st.Mark == core.MarkOutput {
 					command = st.Commands
 				}
-				feed("\x1b]133;" + is + "\a\x1b]8;;" + strconv.Itoa(int(command)) + is + "\a" + rune + "\x1b]8;;\a")
+				line := "" // and its line is of that command wherever its C has gone
+				if is == "C" {
+					line = ";cmdline=it\\ is\\ " + strconv.Itoa(int(command))
+				}
+				feed("\x1b]133;" + is + line + "\a\x1b]8;;" + strconv.Itoa(int(command)) + is + "\a" + rune + "\x1b]8;;\a")
 			case n < 16 && edited:
 				w := edits[r.IntN(len(edits))]
 				for strings.Contains(w, "%n") {
@@ -283,6 +371,10 @@ func stands(t *testing.T, new New) {
 				if _, status, ok := strings.Cut(is, ";"); ok {
 					n, _ := strconv.Atoi(status)
 					want.Status = int32(n)
+				}
+				eldest := slices.IndexFunc(s.marks, func(m signed) bool { return m.Command != 0 })
+				if line := string(k.Line(nil, command)); is == "C" && line != fmt.Sprint("it is ", command) && (line != "" || eldest < 0 || command >= s.marks[eldest].Command) {
+					t.Fatalf("seed %d: %q leaves command %d with the line %q, and the marks %v", seed, all, command, line, s.marks)
 				}
 				if !slices.Contains(s.marks, want) {
 					t.Fatalf("seed %d: %q leaves the text of a mark at %v, and the marks %v:\n%s", seed, all, want, s.marks, s)

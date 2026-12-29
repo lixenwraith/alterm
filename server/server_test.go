@@ -243,6 +243,8 @@ type client struct {
 	planes  map[uint32][]core.Extra
 	states  map[uint32]core.State
 	tree    wire.Tree // what it was told of that, by Tree.Apply
+	hellos  int       // those told it
+	colored int       // the updates that told a cursor's color
 }
 
 func dial(t testing.TB, path string, acks bool) *client {
@@ -300,6 +302,12 @@ func (c *client) next(wait time.Duration) wire.Message {
 				m.CopyExtras(m.Extras)
 			case *wire.Tree:
 				m.Apply(&c.tree)
+			case *wire.Hello:
+				c.hellos++
+			case *wire.Attached: // whose updates tell the cursor's color and an editor's lines from none on
+				st := c.states[m.Session]
+				st.CursorColor, st.Edits = 0, 0
+				c.states[m.Session] = st
 			}
 			c.buf = append(c.buf[:0], rest...)
 			return m
@@ -326,6 +334,14 @@ func (c *client) apply(u *wire.Update) {
 	}
 	u.Apply(c.screens[u.Session])
 	u.ApplyExtras(c.planes[u.Session])
+	if u.Recolored {
+		c.colored++
+	} else {
+		u.State.CursorColor = c.states[u.Session].CursorColor
+	}
+	if !u.Edited {
+		u.State.Edits = c.states[u.Session].Edits
+	}
 	c.states[u.Session] = u.State
 	if c.acks {
 		c.send(&wire.Ack{Session: u.Session, Seq: u.Seq})
@@ -883,6 +899,33 @@ func TestNoClientKeepsAnEndedSessionPastItsGrace(t *testing.T) {
 	}
 }
 
+// A look that is under way as the program ends, and is told to wait, asks for no other: that would hold
+// the session for as long
+func TestALookAsAProgramEndsIsTheLast(t *testing.T) {
+	start, programs := fakes(1)
+	var s *server
+	a := dial(t, serve(t, config.Default(), start, func(made *server) { s = made }), true)
+	a.attach(0, 20, 5)
+	kept := weak.Make(s.session(1))
+	func() {
+		f, looks, ended := <-programs, make(chan struct{}, 9), make(chan struct{})
+		f.job = func() (string, string, time.Duration) {
+			looks <- struct{}{}
+			<-ended
+			return "", "", time.Hour
+		}
+		f.write("x")
+		<-looks
+		f.Close()
+		a.until("its end", func(m wire.Message) bool { _, ok := m.(*wire.Exited); return ok })
+		close(ended)
+	}()
+	within(t, "the session that ended is held", func() bool {
+		runtime.GC()
+		return kept.Value() == nil
+	})
+}
+
 // alone is a session with no client, on a server with no socket, and the fake it runs
 func alone(t *testing.T) (*session, *fake) {
 	t.Helper()
@@ -1284,6 +1327,50 @@ func TestAColorAskedForIsTheClientsThatTypedLast(t *testing.T) {
 	f.answered(t, "\x1b]11;#010203\a\x1b]11;?\a", "\x1b]11;rgb:0101/0202/0303\a")
 }
 
+// A program that asks to be told as its terminal's colors change is told by those of the client that
+// types, as another does and as that one tells others: of the same none, nor one that did not ask
+func TestAProgramIsToldThatItsColorsChanged(t *testing.T) {
+	start, programs := fakes(2)
+	path := serve(t, config.Default(), start)
+	a, b := dial(t, path, true), dial(t, path, true)
+	const dark, light = "\x1b[?997;1n", "\x1b[?997;2n"
+	tells := func(c *client, ground uint32) { c.send(&wire.Colors{Colors: []uint32{257: 1<<24 | ground}}) }
+	tells(a, 0x102030)
+	tells(b, 0xfdf6e3)
+	id := a.attach(0, 20, 5)
+	b.attach(id, 20, 5)
+	f := <-programs
+	n := 0
+	takes := func(what, want string) {
+		t.Helper()
+		if got := f.sent(t, n+len(want))[n:]; got != want {
+			t.Errorf("%s the program is sent %q, want %q", what, got, want)
+		}
+		n += len(want)
+	}
+	types := func(c *client) {
+		c.send(&wire.Input{Session: id, Event: terminal.Event{Type: terminal.EventPaste, Text: "x"}})
+		c.list()
+	}
+	types(b)
+	types(a)
+	takes("not asked for", "xx")
+	f.write("\x1b[?2031h\x1b[?996n")
+	takes("asked", dark)
+	types(a)
+	takes("as the same client types", "x")
+	types(b)
+	takes("as another types", light+"x")
+	tells(a, 0)
+	tells(b, 0xfdf6e3)
+	b.list()
+	tells(b, 0x0000ff)
+	takes("as that one draws in others", dark)
+	a.list()
+	types(a)
+	takes("as the first types again, black by now", dark+"x")
+}
+
 // What a program may do with the selections is told it as the settings have it, and a question for
 // one is answered at once and in its turn, by nothing, where they do not let it ask, or where the
 // client that typed last answers none
@@ -1370,6 +1457,110 @@ func TestAQuestionForASelectionIsTheClientsToAnswerThatTypedLast(t *testing.T) {
 			t.Errorf("a client that did not type last is asked %+v", m)
 		}
 	}
+}
+
+// Each line that an editor says it holds goes once and in order to each client that asked for them, ahead
+// of the update that counts it, one in flight or not; and to no other, which is owed no update for it. A
+// client that comes later has the last one behind its first update, but where a command began since.
+func TestALineAnEditorHoldsGoesOnceToWhoAsked(t *testing.T) {
+	start, programs := fakes(1)
+	var s *server
+	path := serve(t, config.Default(), start, func(made *server) { s = made })
+	a, slow, none := dial(t, path, true), dial(t, path, false), dial(t, path, true)
+	for _, c := range []*client{a, slow} {
+		c.send(&wire.Watch{Lines: true})
+	}
+	none.send(&wire.Watch{Reports: true})
+	id := a.attach(0, 20, 5)
+	f := <-programs
+	a.update()
+	slow.attach(id, 20, 5)
+	slow.update() // which it never acknowledges
+	none.attach(id, 20, 5)
+	of := none.update().Seq
+	none.drawn = func(u *wire.Update) {
+		if u.Edited || u.Seq != of+1 {
+			t.Errorf("a client that asked for no line is sent update %d behind %d, which tells of one: %v", u.Seq, of, u.Edited)
+		}
+		of = u.Seq
+	}
+	hears := func(c *client, behind bool, count uint32, want ...wire.Line) { // up to an update that counts them, or a round trip
+		t.Helper()
+		var got []wire.Line
+		if !behind {
+			c.send(&wire.List{})
+		}
+		c.until("the lines", func(m wire.Message) bool {
+			switch m := m.(type) {
+			case *wire.Line:
+				got = append(got, *m)
+			case *wire.Update:
+				if !m.Edited || m.State.Edits > count {
+					t.Errorf("%d lines are counted, told: %v, want %d", m.State.Edits, m.Edited, count)
+				}
+				return m.State.Edits == count
+			case *wire.Sessions:
+				return true
+			}
+			return false
+		})
+		if !slices.Equal(got, want) {
+			t.Errorf("a client is told of %+v, want %+v", got, want)
+		}
+	}
+	line := func(n, x int, text string) wire.Line { return wire.Line{Session: id, N: n, X: x, Text: text} }
+	f.write("\x1b]133;E;;0;\a\x1b]133;E;1;2;e%1b\a")
+	hears(a, true, 2, line(-1, 0, ""), line(1, 2, "e\x1b"))
+	hears(slow, false, 0, line(-1, 0, ""), line(1, 2, "e\x1b"))
+	var many string
+	var last []wire.Line
+	for i := range 12 {
+		many += fmt.Sprintf("\x1b]133;E;2;%d;l\a", i)
+		last = append(last, line(2, i, "l"))
+	}
+	f.write(many)
+	hears(a, true, 14, last[4:]...) // the core holds no more
+	hears(slow, false, 0, last[4:]...)
+	f.write("x")
+	none.shows(id, "x")
+	a.shows(id, "x")
+	late := dial(t, path, true)
+	late.send(&wire.Watch{Lines: true})
+	late.attach(id, 20, 5)
+	if u := late.update(); !u.Edited || u.State.Edits != 14 {
+		t.Errorf("a client that came later has %d lines counted, told: %v", u.State.Edits, u.Edited)
+	}
+	hears(late, false, 0, last[11])
+	f.write("\x1b]133;E;3;0;in\a\x1b]133;C\a")
+	hears(late, true, 15, line(3, 0, "in"))
+	hears(a, true, 15, line(3, 0, "in"))
+	after := dial(t, path, true)
+	after.send(&wire.Watch{Lines: true})
+	after.attach(id, 20, 5)
+	after.update()
+	hears(after, false, 0)
+	after.send(&wire.Watch{}) // no more
+	after.list()
+	f.write("\x1b]133;E;4;0;on\a")
+	hears(a, true, 16, line(4, 0, "on"))
+	hears(after, false, 0)
+	after.send(&wire.Watch{Lines: true})
+	after.list()
+	f.write("\x1b]133;E;5;0;off\a")
+	hears(after, true, 17, line(5, 0, "off"))
+	f.write("\r\ny")
+	none.shows(id, "y")
+	idle := s.newConn(nil) // which writes nothing
+	idle.lines.Store(true)
+	ss := s.session(id)
+	v, _, _ := ss.join(idle, &wire.Attach{Cols: 20, Rows: 5}, false)
+	f.write("\x1b]133;E;6;0;more\a")
+	hears(a, true, 18, line(5, 0, "off"), line(6, 0, "more"))
+	want := wire.Append(nil, &wire.Line{Session: id, N: 6, Text: "more"})
+	if one, two := ss.unsaid(v), ss.unsaid(v); !slices.Equal(one, want) || !slices.Equal(two, want) {
+		t.Errorf("for a server after this one there are %q, and once that did not come %q, want %q", one, two, want)
+	}
+	ss.drop(v)
 }
 
 // What the server has to tell is told each client once that asks for it, whether it was there as

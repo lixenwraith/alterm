@@ -5,7 +5,6 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"runtime"
-	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
@@ -27,8 +26,23 @@ func (v *VT) reply(at int, s string) {
 	}
 }
 
-// clipping is whether the OSC being read is OSC 52, which is kept to clipMax
-func (v *VT) clipping() bool { return len(v.osc) >= 3 && string(v.osc[:3]) == "52;" }
+// editing is what the OSC of a line that a shell's editor holds begins with
+var editing = []byte("133;E;")
+
+// longest is how many bytes of the OSC being read are kept: of a selection, of a command that
+// begins, whose line may take four for each of its own, and of an editor's line, which may take three,
+// more than of any other
+func (v *VT) longest() int {
+	switch {
+	case bytes.HasPrefix(v.osc, []byte("52;")):
+		return clipMax
+	case bytes.HasPrefix(v.osc, []byte("133;C;")):
+		return 4*core.LineMost + stringMax
+	case bytes.HasPrefix(v.osc, editing):
+		return 3*core.LineMost + stringMax
+	}
+	return stringMax
+}
 
 // cut splits b at its first semicolon, and says whether it has one
 func cut(b []byte) (before, after []byte, found bool) { return bytes.Cut(b, []byte{';'}) }
@@ -211,10 +225,24 @@ func (v *VT) own(i int) color.RGB {
 	return v.own(256)
 }
 
-// Own keeps the terminal's colors, and what the program may do with its selections
+// Own keeps the terminal's colors, and what the program may do with its selections, and reports
+// a change of those Palette has to a program that asked for that
 func (v *VT) Own(p []uint32, may uint8) {
+	was, told := v.owns, v.owned
 	clear(v.owns[copy(v.owns[:], p):])
-	v.may = may
+	if v.may, v.owned = may, true; told && v.notices && !slices.Equal(was[:paletteMax], v.owns[:paletteMax]) {
+		v.reportScheme()
+	}
+}
+
+// reportScheme says whether the terminal is dark or light, by its own background's luminance as
+// Neovim reads that: what a program asks by CSI ? 996 n, and is told by mode 2031
+func (v *VT) reportScheme() {
+	scheme, c := "\x1b[?997;1n", v.own(257)
+	if 299*int(c.R)+587*int(c.G)+114*int(c.B) >= 1000*255/2 {
+		scheme = "\x1b[?997;2n"
+	}
+	v.reply(len(v.replies), scheme)
 }
 
 // index is where colors has the color OSC osc, 4 or 5, numbers b, one to three
@@ -405,7 +433,7 @@ var deviceReports = [...]struct {
 }
 
 // reportDevice answers DECDSR's question ask: 6 the cursor, 63 the macros' sum
-// under the number that came with it
+// under the number that came with it, 996 whether the terminal is dark or light
 func (v *VT) reportDevice(ask int) {
 	at := len(v.replies)
 	switch ask {
@@ -418,6 +446,8 @@ func (v *VT) reportDevice(ask int) {
 		v.replies = append(v.replies, "\x1bP"...)
 		v.numbers(v.arg(1, 0))
 		v.reply(at, "!~0000\x1b\\")
+	case 996:
+		v.reportScheme()
 	}
 	for _, r := range deviceReports {
 		if r.ask == ask {
@@ -594,21 +624,7 @@ func (v *VT) identify(b byte) {
 // version is alterm's as the build names it, major.minor.patch, "" where it
 // names none; versionNumber is it as major*10000 + minor*100 + patch
 var version, versionNumber = func() (string, int) {
-	const module = "github.com/lixenwraith/alterm"
-	bi, ok := debug.ReadBuildInfo()
-	if !ok {
-		return "", 0
-	}
-	ver := ""
-	if bi.Main.Path == module {
-		ver = bi.Main.Version
-	}
-	for _, d := range bi.Deps {
-		if d.Path == module {
-			ver = d.Version
-		}
-	}
-	ver, _, _ = strings.Cut(strings.TrimPrefix(ver, "v"), "-")
+	ver, _, _ := strings.Cut(strings.TrimPrefix(core.Build, "v"), "-")
 	ver, _, _ = strings.Cut(ver, "+")
 	parts, n := strings.Split(ver, "."), 0
 	if len(parts) != 3 {

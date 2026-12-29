@@ -1,6 +1,7 @@
 package vt
 
 import (
+	"bytes"
 	"encoding/binary"
 	"math/bits"
 	"strconv"
@@ -66,7 +67,7 @@ const (
 	dcsEsc            // it ends at an ESC
 )
 
-// stringMax bounds an OSC's bytes kept but OSC 52's, clipMax that one's, dcsMax a
+// stringMax bounds an OSC's bytes kept but those longest names, clipMax OSC 52's, dcsMax a
 // DCS's, paramMax a CSI's parameters and paramCap a parameter
 const stringMax, clipMax, dcsMax, paramMax, paramCap = 4096, 1 << 20, 64, 32, 1 << 20
 
@@ -116,7 +117,9 @@ var table = func() (t [nstates][256]uint8) {
 	on(csiInter, 0x40, 0x7e, csiDispatch, ground)
 	on(csiIgnore, 0x40, 0x7e, none, ground)
 
-	on(oscString, 0x20, 0xff, oscPut, oscString)
+	on(oscString, 0x00, 0x17, oscPut, oscString)
+	on(oscString, 0x19, 0x19, oscPut, oscString)
+	on(oscString, 0x1c, 0xff, oscPut, oscString)
 	on(oscString, 0x07, 0x07, oscEnd, ground)
 	on(oscString, 0x1b, 0x1b, oscEsc, escape)
 	on(dcsString, 0x20, 0x7e, dcsPut, dcsString)
@@ -165,11 +168,8 @@ func (v *VT) Feed(p []byte) {
 		case oscStart:
 			v.osc, v.long = v.osc[:0], false
 		case oscPut:
-			if len(v.osc) < stringMax || len(v.osc) < clipMax && v.clipping() {
-				v.osc = append(v.osc, b)
-			} else {
-				v.long = true
-			}
+			i += v.gather(p[i:])
+			continue
 		case oscEnd:
 			v.oscEnd("\a")
 		case oscEsc:
@@ -185,6 +185,25 @@ func (v *VT) Feed(p []byte) {
 		}
 		i++
 	}
+}
+
+// gather keeps the run of an OSC's bytes that p starts with, as far as those are kept, and returns
+// its length. A control character is passed over, but in a line of an editor's, which is none by that.
+func (v *VT) gather(p []byte) int {
+	if p[0] < ' ' && !bytes.HasPrefix(v.osc, editing) {
+		return 1
+	}
+	n := 1
+	for n < len(p) && p[n] >= ' ' {
+		n++
+	}
+	k := min(n, max(stringMax-len(v.osc), 0))
+	if v.osc = append(v.osc, p[:k]...); k < n { // what it is shows by now
+		more := min(n-k, max(v.longest()-len(v.osc), 0))
+		v.osc = append(v.osc, p[k:k+more]...)
+		v.long = v.long || k+more < n
+	}
+	return n
 }
 
 // printable is how many bytes p starts with that are printable ASCII, from a
@@ -699,6 +718,7 @@ var privateModes = [...]struct {
 		}
 	}, on: func(v *VT) bool { return v.sides }},
 	{p: 1045, set: func(v *VT, on bool) { v.rewrapTo = on }, on: func(v *VT) bool { return v.rewrapTo }},
+	{p: 2031, set: func(v *VT, on bool) { v.notices = on }, on: func(v *VT) bool { return v.notices }},
 	{p: 47, set: (*VT).show, on: shown},
 	{p: 1047, set: func(v *VT, on bool) {
 		if !on && v.alt == 1 {

@@ -23,13 +23,26 @@ offset  size  field
 
 Every number in a payload is little-endian. Cells cross as they lie in memory,
 twelve bytes each, and their extras eight, which a `Hello` checks: it carries a
-known cell and a known extra beside the version, 9, and a peer that lays either
+known cell and a known extra beside the version, 10, and a peer that lays either
 out otherwise, or speaks another version, is refused. The version is told of one refused, so
 a client knows an older server from a newer.
 
 The version moves where a peer of before would read another thing than is meant. A message to the server
 alone, a `Do` of a `Change` and a flag that a peer passes over move none: a server of before v0.40.0 closes
 on a `Start` and a `Typed`, and refuses the two changes there were not, and who asks says that it is older.
+
+### Which alterm it is
+
+Behind those a `Hello` has the version of the alterm that says it, as its build names it: a line of 64 bytes at
+most, none where the build names none. Two that speak one version of the messages may be of two builds, and a
+server goes on as the one it was started as.
+
+- `Older` tells which of two was made first. Go names a build by its commit's tag; behind one by the version
+  after it and the commit's time (`v0.41.1-0.20270102030405-…`); and where there is no tag by that time alone
+  (`v0.0.0-20270102030405-…`). So all are in the order of semantic versions. A file changed since its commit
+  (`+dirty`) makes a build neither older nor newer than that, and one of no name is neither than any.
+- A client stays as `alterm replace` puts another in its server's place, and knows by its `Watch` (`Hellos`): that
+  one says `Hello` to it, once, ahead of anything it tells of the tree. One that did not ask is sent none.
 
 A frame of type 255 is no message, and none will be of that type: it asks a server, in the
 place of a `Hello`, to become another binary, its sessions kept ([server.md](server.md)), and
@@ -65,18 +78,21 @@ To the server:
 - `Ack`: an update is drawn.
 - `History`: rows asked for, numbered as a core numbers them.
 - `List`: the sessions asked for.
-- `Fetch`: a session's link by its number, a selection, its colors, or its
-  clusters from one on.
+- `Fetch`: a session's link by its number, a selection, its colors, its
+  clusters from one on, or a command's line by its number.
 - `Search`: the match of a text nearest a cell, back or forth, by the client's own
   number: the text 1,024 bytes at most, the cell a `Spot`, its row numbered as with
   `Lines` sent to history.
 - `Mark`: the [shell's mark](core.md#a-shells-marks) of a kind nearest to a cell, ahead of it or
   behind it, by the client's own number: a `Spot` as a `Search` has it. One kind is the end of a
   command that failed.
+- `Where`: the cell that one of the main screen or of history [went to](#a-cell-on-a-new-width), by the
+  client's own number, as its row was numbered with `Lines` sent to history.
 - `Look`: a pane's facts, as they are then.
 - `Watch`: the tree asked for whole, and each change of it from then on; and by a flag each what the
-  server has to tell, by a `Report`, that the client answers an `Asked`, and that it is a `Script`, which shows
-  nothing.
+  server has to tell, by a `Report`, that the client answers an `Asked`, that it is a `Script`, which shows
+  nothing, that it hears [which alterm serves](#which-alterm-it-is), and each line that
+  [a shell's editor holds](#an-editors-line).
 - `Colors`: the [colors](#colors-and-selections) the client draws in.
 - `Answer`: what a selection holds that an `Asked` was for.
 - `Change`: a change of the tree, one of [those there are](#a-change-of-the-tree).
@@ -86,6 +102,10 @@ To the client:
 - `Attached`: the session an `Attach` joined, and its size.
 - `Update`: the lines the screen scrolled by, the rows that changed, the state
   and the rows that wrap, and the extras of the rows changed that may hold one.
+  The color that a program set for the cursor goes with it as that changes alone, four bytes behind the
+  cursor's shape, whose highest bit says so (`Recolored`): 0 gives it back. How many lines an editor said goes
+  behind that alike, by the next bit (`Edited`), to a client that asked for [those](#an-editors-line). Behind an
+  `Attached` there is none of either until an update says one.
   `Update.Parse` reads one into an update a receiver keeps, allocating nothing,
   and `Update.Apply` and `ApplyExtras` bring a client's copy of the cells and
   of their extras up to date.
@@ -97,12 +117,14 @@ To the client:
   `Copies` it was put at; the 258 colors `Palette` gives, four bytes each, with
   the state's `Colors`; the clusters from the one asked for on that fit 32 KiB,
   each a byte of its length and its runes, with the state's `Clusters`, so a
-  client asks on from where an answer ends.
-- `Found`: the answer to a `Search` or a `Mark`, by its number: whether there is a match, and the
+  client asks on from where an answer ends; [a command's line](#a-commands-line).
+- `Found`: the answer to a `Search`, a `Mark` or a `Where`, by its number: whether there is a match, and the
   `Spot`s of its first cell and its last, their rows numbered as with `Lines`. Of a mark both are
-  its cell, `Status` what a `D` said, -1 for any other, and `Began` and `Took` of the command that a
-  `C` began or a `D` ended, as a [`Pane`](#a-pane) has them, 0 where none is known.
-- `Facts`: the answer to a `Look`: a [`Pane`](#a-pane), as a `Tree` has one.
+  its cell, `Status` what a `D` said, -1 for any other, and `Began`, `Took` and `Command` of the command that
+  a `C` began or a `D` ended: the first two as a [`Pane`](#a-pane) has them, and its number, each 0 where
+  none is known.
+- `Facts`: the answer to a `Look`: a [`Pane`](#a-pane), as a `Tree` has one, the color its program set for the
+  cursor, and the last command's line.
 - `Tree`: the groups, tabs and panes, to a client that sent a `Watch`: all there are, and
   after that those that changed. `Tree.Apply` brings a client's copy up to date.
 - `Report`: a thing the server has to tell, in a line, the session it is of, or 0, and when it came
@@ -111,9 +133,10 @@ To the client:
   it came too, behind the first `Tree`; so it may pass over one by its time.
 - `Asked`: a program's question for a selection, by its number in the session, to a client that said
   in its `Watch` that it answers one.
+- `Line`: [a line](#an-editors-line) that a shell's editor holds, to a client that asked by its `Watch`.
 - `Title`, `Sessions`, `Exited`, `Error`.
 
-A client ends where it is sent a message of a type it does not know, so `Report` and `Asked` go to
+A client ends where it is sent a message of a type it does not know, so `Report`, `Asked` and `Line` go to
 those alone that asked for them.
 
 The state in an `Update` has what a shell said so far: the last mark's kind, the commands begun and
@@ -329,6 +352,45 @@ What the command line's commands ask (`client/script.go`), each on a connection 
   `Mark`, by `Lines`, none was looked for, and the client asks again as for a search.
 - It is answered in the order asked, and ends no search.
 
+## A command's line
+
+- A shell that says it has its line kept with the command's marks ([core.md](core.md#a-shells-marks)). A `Fetch` of
+  the kind `FetchLine` asks for it by the command's number, a `Found`'s, or the state's `Commands` for the last. The
+  `Fetched` has nothing where the shell said none, or the session holds it no more: the cells from the `B` to the
+  `C` are then all there is of it.
+- It is a program's bytes, 64 KiB at most: whoever writes to the terminal says what it is, `cat` of a file among
+  them. Line ends, escapes and bytes of no rune come as they were said, so a client draws none of it as it is, and
+  pastes it, or types it, by an event alone, whose text the server makes safe. `alterm facts` prints it with a
+  space for a line's end and a tab, and less every other control character.
+
+## An editor's line
+
+- A shell may say what line its editor holds, by [an OSC](core.md#the-line-of-a-shells-editor). A client whose `Watch`
+  has `Lines` is sent each as a `Line`, of every session it is attached to, whoever typed there: the session, `N`, the
+  question it answers, -1 where a line begins, `X`, its cursor in runes, and the text.
+- Each goes once and in order, ahead of the `Update` whose state counts it (`Edits`), and does not wait for that where
+  one is not acknowledged. The core holds eight: of more, said since a client last took any, it has the last.
+- Behind an attach's first `Update` goes the last one said, whatever that is, where no command began since: so a tab
+  shown later has its line. That update counts all there were.
+- A client that did not ask is sent none, and no update for one.
+- A server that took another's place [counts from 0](server.md#a-server-replaced), as an update says, and has none to
+  send behind an attach until the shell says one. What a client was still to be told it is told.
+- Any program may print one, a file shown by `cat` too. The server says what came, and it is the client that judges
+  whether it asked, and of whom: a pane's facts say what is in front. The text may hold any control character but NUL.
+
+## A cell on a new width
+
+- A resize that changes the width, or brings a line back, numbers every row anew. A client that held a row by its
+  number asks for it by a `Where` as it had it: `Lines` as its state had that then, and the `Spot`. A `Found` has the
+  cell now, as its first and its last, numbered with the `Lines` it says; or none, where history let go of it or
+  [the core](core.md#where-a-row-went) knows it no more: the client then looks for the text.
+- It is asked of any numbering, not of the last alone, so that an update which gathers many resizes takes one. Where
+  a `Found` numbers the rows by another than the client's state, that is of an update still to come.
+- A client may ask for several, 256 at a time, and is answered in their order, each once. It may type meanwhile: they
+  are looked for apart, a step at a time.
+- A cell of a row that was on the screen is told as if nothing had been written there since: asked for right behind
+  the resize that is so.
+
 ## A session's flow
 
 - An `Attach` is answered by an `Attached` and an `Update` of every row, the
@@ -354,7 +416,9 @@ What the command line's commands ask (`client/script.go`), each on a connection 
 
 ## What is refused
 
-A frame of no length, of no type or past 16 MiB; a payload cut short or with
+A frame of no length, of no type or past 16 MiB; a `Hello` whose alterm is past 64 bytes or no line; `Facts`
+of a longer line than there is, or, as an `Update`, of a cursor's color that is none; a `Line` that no core
+keeps; a payload cut short or with
 bytes left over; an `Update` whose marks lie off its screen, whose extras are of
 rows it does not mark, or whose cells and extras are not its marked rows'; a
 `Rows` whose extras are of rows it does not hold; a `Search` whose text is past 1,024

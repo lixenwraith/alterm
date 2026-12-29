@@ -5,7 +5,34 @@
 // the same calls, altcore.h's in C. doc/core.md is its contract.
 package core
 
-import "github.com/lixenwraith/terminal"
+import (
+	"runtime/debug"
+
+	"github.com/lixenwraith/terminal"
+)
+
+// Build is the version of the alterm that this is part of, as its build names it: a tag, or what Go
+// makes of the commit's time where that has none. "" is a build that names none.
+var Build = func() string {
+	const module = "github.com/lixenwraith/alterm"
+	bi, ok := debug.ReadBuildInfo()
+	if !ok {
+		return ""
+	}
+	version := ""
+	if bi.Main.Path == module {
+		version = bi.Main.Version
+	}
+	for _, d := range bi.Deps {
+		if d.Path == module {
+			version = d.Version
+		}
+	}
+	if version == "(devel)" {
+		return ""
+	}
+	return version
+}()
 
 // Cell is a screen cell, terminal's own: twelve bytes, a rune, two colors and
 // the attributes that say how to read them
@@ -34,17 +61,19 @@ const (
 
 // Form is the version of the form Save gives a core in, which doc/core.md lays out,
 // FormLeast the oldest that Load takes, and PartMost the bytes a part has at most. From
-// PartLate down are the parts that a core of before there were any does not take.
+// PartLate down are the parts that a core of before there were any does not take, and from
+// PartLines down those that came later still.
 const (
 	Form      = 1
 	FormLeast = 1
 	PartMost  = 4 << 20
 	PartLate  = -1 << 16
+	PartLines = -2 << 16
 )
 
 // ABI is the version of the boundary in C, which a library answers with: any change to
 // altcore.h makes the next
-const ABI = 3
+const ABI = 4
 
 // PaletteLen is how many colors Palette gives, and ColorsLen how many a terminal has, as Own
 // numbers them: Palette's, those of OSC 12 to 19 from 258 on, the cursor's the first, and those
@@ -53,6 +82,10 @@ const (
 	PaletteLen = 258
 	ColorsLen  = 271
 )
+
+// Behind is the first row, as Rows numbers them, of the main screen's while the alternate one shows:
+// row Behind+y is its row y, and is erased cells while the main one shows
+const Behind = 1 << 16
 
 // The selections a program sets, as Clipboard numbers them
 const (
@@ -79,6 +112,9 @@ const (
 // MarkMost is how many marks a row holds: one more is dropped
 const MarkMost = 255
 
+// LineMost is the bytes of a command's line that is kept: a longer one is not told of
+const LineMost = 64 << 10
+
 // Mark is where a shell's mark stands: before cell X of row Y, or with X the width past its
 // last; the status that MarkEnd gave, -1 where it gave none; and which command it began or
 // ended, by State.Commands as that one began, 0 for none or one not known any more
@@ -86,6 +122,27 @@ type Mark struct {
 	Y, X, Status int32
 	Command      uint32
 }
+
+// EditsHeld is how many of the lines that a shell's editor says a core keeps, the last ones
+const EditsHeld = 8
+
+// Edit is a line that a shell's editor holds, by State.Edits as it said so, 0 for one the core holds no
+// more; Commands as State's was then; the question, 0 to 9, that it answers, -1 where a line begins; and
+// its cursor in runes, as the shell has it: LineMost at most, past the line's end or not
+type Edit struct {
+	N, Commands uint32
+	Asked, X    int32
+}
+
+// Place is a cell: X of row Y, as Rows numbers them
+type Place struct{ Y, X int32 }
+
+// What Where answers
+const (
+	WhereNone  uint8 = iota // the core knows no row that was that
+	WhereFound              // its place now
+	WhereMore               // not yet: asked again it goes on from as far as it came
+)
 
 // Core is one terminal's parser and screen, with the lines that scrolled off it.
 // Rows are numbered from the screen's top row, 0: row -1 is the newest line of
@@ -98,7 +155,8 @@ type Core interface {
 	// Resize makes the screen cols by rows, at least one each
 	Resize(cols, rows int)
 
-	// Rows copies n rows from row y on into dst, State().Cols cells each
+	// Rows copies n rows from row y on into dst, State().Cols cells each. As in the next three,
+	// a row past the screen and history, and off the main screen behind, is blank.
 	Rows(dst []Cell, y, n int)
 
 	// Wraps returns, in dst's storage, a bit for each of n rows from row y on whose
@@ -128,6 +186,22 @@ type Core interface {
 	// Dir appends to dst the directory the program told last, OSC 7's URI as it came
 	Dir(dst []byte) []byte
 
+	// Line appends to dst the line of command n, a Mark's or State().Commands of the last, as its
+	// shell told it: nothing where that told none, or where the core holds it no more. It is a
+	// program's bytes, a control character or any other among them.
+	Line(dst []byte, n uint32) []byte
+
+	// Edit appends to dst the text of the n-th line that a shell's editor said, by State().Edits, and
+	// returns what else that said of it, all 0 where it is none of the last EditsHeld. The text is
+	// UTF-8 of LineMost bytes at most with no NUL, any other control character among it: whoever printed it.
+	Edit(dst []byte, n uint32) ([]byte, Edit)
+
+	// Where finds cell x of row y of the main screen's and history's, as those were numbered while
+	// State().Lines was lines: where a new width has taken its text. It reads as many as rows rows at
+	// most, one whose cells it goes through counted as four, and is to be asked again while it answers
+	// WhereMore. Of a row that was the screen's it tells where that would be, had nothing been written there since.
+	Where(lines uint64, y, x, rows int) (at Place, is uint8)
+
 	// Damage returns, in dst's storage, a bit for each screen row that changed
 	// since the last call, and the lines the main screen moved up into history
 	// by since then: the bits are the rows as they lie after that move
@@ -150,7 +224,8 @@ type Core interface {
 
 	// Own tells the core of the terminal it is shown in, for what a program asks of that: its
 	// colors as Palette has them, ColorsLen at most, 0 and those left out for ones not known;
-	// and what of MayCopy and MayPaste the program may
+	// and what of MayCopy and MayPaste the program may. Replies has the report of a change of
+	// those colors where the program asked to be told of any: the first call is none.
 	Own(p []uint32, may uint8)
 
 	// Answer gives the program p, what its question n for a selection asked for, where that is
@@ -163,9 +238,9 @@ type Core interface {
 
 	// Save appends to dst part n, from 0, of what Load makes a core of that goes on as
 	// this one does, and nothing past the last part. Behind the last go those from -1 down,
-	// what a shell said, and behind these those from PartLate down, which commands its marks
-	// are of and what the program asked. Either may be left out, the first with the second.
-	// It changes nothing.
+	// what a shell said, behind these those from PartLate down, which commands its marks are of
+	// and what the program asked, and last those from PartLines down, the lines of its commands.
+	// Each of the three may be left out, with those behind it. It changes nothing.
 	Save(dst []byte, n int) []byte
 
 	// Load takes a saved core's parts into one just made, in order, and then an empty
@@ -198,6 +273,9 @@ type State struct {
 
 	Asked uint8  // which selection each of the last eight questions was for, the last's the lowest bit: set for the primary
 	Asks  uint32 // the questions for a selection so far, but those a program that may not is answered at once
+
+	CursorColor uint32 // the color the program set for the cursor, OSC 12, as Palette has one, 0 for none
+	Edits       uint32 // the lines that a shell's editor said it holds so far, which a saved core has none of
 }
 
 // Mode is the set of modes a program has turned on

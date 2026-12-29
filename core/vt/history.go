@@ -9,6 +9,7 @@ type history struct {
 	head, tail int      // the blocks that hold lines, the first and the one past the last
 	gone       int      // the rows of the first that were let go of
 	n          int      // the lines held
+	let        uint64   // the rows of blocks let go of at the far end
 	near       int      // the block a line was last looked for in
 	spares     [][]byte // blocks let go of, which the next ones are made of
 }
@@ -93,9 +94,12 @@ func (h *history) drop() {
 	h.n--
 	if h.gone++; h.gone == h.block(h.head).rows {
 		h.free(h.head)
-		h.head, h.gone = h.head+1, 0
+		h.head, h.gone, h.let = h.head+1, 0, h.let+uint64(h.gone)
 	}
 }
+
+// letGo is how many rows were let go of at the far end
+func (h *history) letGo() uint64 { return h.let + uint64(h.gone) }
 
 // pop lets go of the newest line
 func (h *history) pop() {
