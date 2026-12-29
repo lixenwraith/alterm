@@ -268,7 +268,7 @@ var doers = map[Command]func(e *Editor, v *View, a act, r region, on bool){
 		}
 		var in strings.Builder
 		for s := b.of(r.from, r.to); s != ""; {
-			runes, _ := Cell(s)
+			runes, _ := Char(s)
 			if s = s[len(runes):]; runes == "\n" {
 				in.WriteString(runes)
 			} else {
@@ -543,7 +543,7 @@ func (v *View) puts(k key) {
 	switch k.do {
 	case None:
 		for s := k.text; s != "" && v.mode == Replacing; {
-			runes, _ := Cell(s)
+			runes, _ := Char(s)
 			if s = s[len(runes):]; runes == "\n" || at.At == len(b.Line(at.Line)) {
 				v.replaced, v.at = append(v.replaced, "\n"), v.puts1(at, at, runes)
 			} else {

@@ -153,7 +153,7 @@ func (f find) from(v *View, n int, again bool) (moved, bool) {
 		if to == at || to.At == len(s) {
 			return moved{}, false
 		}
-		if runes, _ := Cell(s[to.At:]); runes == f.char && !skip {
+		if runes, _ := Char(s[to.At:]); runes == f.char && !skip {
 			n--
 		}
 		at = to

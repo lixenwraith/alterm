@@ -244,6 +244,36 @@ func (v *View) Begun() bool {
 	return v.waits != None || v.op != None || v.asks.count > 0 || v.asks.name != 0
 }
 
+// Count is the count that is begun, 1 for none, which with what else is of the command is done with: for a key that is
+// no command of these
+func (v *View) Count() int {
+	n := v.asks.times()
+	v.forget()
+	return n
+}
+
+// Take has the view's text be another, which came from elsewhere, with its cursor behind so many bytes, as a change
+// that is undone by itself, and reports whether there was room for it. A mode that types stays, and no other but the
+// one of commands.
+func (v *View) Take(text string, at int) bool {
+	b := v.Buffer
+	if v.forget(); v.mode >= Selecting {
+		v.mode = Commanding
+	}
+	b.close()
+	b.begin(v.at)
+	_, ok := b.change(Pos{}, b.end(b.Lines()-1), clean(text))
+	if v.breaks(); ok {
+		v.at = b.At(at)
+	}
+	v.settle()
+	v.keep()
+	return ok
+}
+
+// Reads is the register that a command which puts one reads, as it is begun
+func (e *Editor) Reads(v *View) rune { return e.Registers.name(v.asks.name) }
+
 func (v *View) forget() { v.asks, v.op, v.ahead, v.waits = act{}, None, 0, None }
 
 // settle has the cursor be on a character, or where the mode allows it past its line's last
@@ -284,7 +314,7 @@ func (e *Editor) Type(v *View, text string) {
 	}
 	do := v.waits
 	v.waits = None
-	char, _ := Cell(text)
+	char, _ := Char(text)
 	switch do {
 	case Literal:
 		e.typed(v, key{text: char})

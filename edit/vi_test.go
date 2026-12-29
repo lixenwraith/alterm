@@ -58,7 +58,7 @@ func pressed(text string) (keys []string) {
 			keys, text = append(keys, text[:i+1]), text[i+1:]
 			continue
 		}
-		runes, _ := Cell(text)
+		runes, _ := Char(text)
 		keys, text = append(keys, runes), text[len(runes):]
 	}
 	return keys

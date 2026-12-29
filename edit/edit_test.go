@@ -34,11 +34,17 @@ func (v *View) sound() string {
 
 // anyKey does a command, a digit or a text, whatever the view waits for
 func anyKey(r *rand.Rand, e *Editor, v *View) {
-	switch r.IntN(5) {
+	switch r.IntN(20) {
 	case 0:
+		if r.IntN(4) == 0 {
+			v.Count()
+		} else {
+			v.Take(anyText(r), r.IntN(60))
+		}
+	case 1, 2, 3:
 		e.Digit(v, r.IntN(10))
-	case 1:
-		e.Type(v, anyOf(r, []string{"a", "b", " ", "(", "\"", "\n", "漢", "\u0301", "\u200d", "👍", "🏽", "\t", "\x01", "x y\nz", "\xff"}))
+	case 4, 5, 6, 7:
+		e.Type(v, anyOf(r, []string{"a", "b", " ", "(", "\"", "\n", "漢", "\u0301", "\u200d", "👍", "🏽", "\t", "\x01", "x y\nz", "\xff", "\u202e", "\u0085"}))
 	default:
 		e.Do(v, Command(r.IntN(int(Commands))))
 	}
@@ -133,7 +139,7 @@ func TestTheDotDoesWhatTheKeysDid(t *testing.T) {
 }
 
 func TestACharacterBeginsWhereALineReadForthHasIt(t *testing.T) {
-	runes := []rune("aé漢\u0301\u200d\ufe0f👍🏽👩💻\t\x01 ")
+	runes := []rune("aé漢\u0301\u200d\ufe0f👍🏽👩💻\t\x01 \u200b\u202e\u0085")
 	for seed := range uint64(3000) {
 		r := rand.New(rand.NewPCG(seed, 7))
 		var s string
@@ -141,7 +147,7 @@ func TestACharacterBeginsWhereALineReadForthHasIt(t *testing.T) {
 			s += string(anyOf(r, runes))
 		}
 		for at := 0; at < len(s); {
-			c, _ := Cell(s[at:])
+			c, _ := Char(s[at:])
 			for i := range c {
 				if begins(s, at+i) != at {
 					t.Fatalf("%q: byte %d is of the character at %d, not %d", s, at+i, at, begins(s, at+i))
@@ -236,4 +242,48 @@ func BenchmarkKey(b *testing.B) {
 			p.e.Do(p.v, Undo)
 		}
 	})
+}
+
+// A text that came from elsewhere takes the place of the one there as one change, and a place in it is as many
+// bytes on as it says
+func TestATextTakenIsUndoneByItself(t *testing.T) {
+	for seed := range uint64(2000) {
+		r := rand.New(rand.NewPCG(seed, 8))
+		e, v := new(Editor), NewView(NewBuffer(anyText(r), 1000))
+		for range r.IntN(20) {
+			anyKey(r, e, v)
+		}
+		was, is, at := v.Buffer.String(), anyText(r), r.IntN(60)
+		if !v.Take(is, at) || v.Buffer.String() != is || v.sound() != "" {
+			t.Fatalf("seed %d: %q taken is %q at %v, %s", seed, is, v.Buffer.String(), v.at, v.sound())
+		}
+		if off := v.Buffer.Offset(v.at); off > at || v.Buffer.At(off) != v.at {
+			t.Fatalf("seed %d: behind %d bytes of %q is %v, which %d lie ahead of", seed, at, is, v.at, off)
+		}
+		if e.Do(v, Leave); was != is {
+			if e.Do(v, Undo); v.Buffer.String() != was {
+				t.Fatalf("seed %d: %q is undone to %q, not %q", seed, is, v.Buffer.String(), was)
+			}
+		}
+	}
+	if v := NewView(NewBuffer("ab", 3)); v.Take("abcd", 0) || v.Buffer.String() != "ab" {
+		t.Error("a text there is no room for is taken")
+	}
+}
+
+// What no terminal draws is shown by its number, in as many columns, and is a character by itself
+func TestWhatHasNoLookIsShown(t *testing.T) {
+	for runes, want := range map[string]string{"\x1b": "^[", "\x7f": "^?", "\u0085": "<85>", "\u202e": "<202e>", "\u200b": "<200b>", "\U000e0001": "<e0001>", "\t": "", "a": "", "漢": "", "\u200d": "<200d>", "\u0301": "<0301>", "👩\u200d💻": ""} {
+		if got := Shown(runes); got != want {
+			t.Errorf("%q is shown as %q, not %q", runes, got, want)
+		} else if first, cols := Char(runes + "a"); want != "" && runes != "\u200d" && (first != runes || Columns(first, cols, 3) != len(want)) {
+			t.Errorf("%q is a character of %q in %d columns", runes, first, Columns(first, cols, 3))
+		}
+	}
+	v := NewView(NewBuffer("ls\u202e x", 100))
+	e := new(Editor)
+	e.Digit(v, 2)
+	if e.Do(v, Right); v.Buffer.Offset(v.Cursor()) != 2 {
+		t.Error("the cursor passes over what is behind the second character")
+	}
 }
