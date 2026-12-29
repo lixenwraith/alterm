@@ -8,10 +8,10 @@ import (
 	"math/bits"
 	"slices"
 	"sort"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/lixenwraith/alterm/core"
+	"github.com/lixenwraith/alterm/edit"
 	"github.com/lixenwraith/color"
 	"github.com/lixenwraith/terminal"
 )
@@ -1121,7 +1121,7 @@ func (v *View) list(l *List, rows int) {
 // of cells cuts one, and a rune of no column in none
 func (v *View) put(cells []terminal.Cell, at int, s string, style terminal.Cell) int {
 	for s != "" && at < len(cells) {
-		runes, cols := cell(s)
+		runes, cols := edit.Cell(s)
 		s = s[len(runes):]
 		switch {
 		case at+cols <= max(at, 0): // it is in no cell, or in none of these
@@ -1145,38 +1145,11 @@ func (v *View) put(cells []terminal.Cell, at int, s string, style terminal.Cell)
 // columns is the cells put writes s in, given as many
 func columns(s string) (n int) {
 	for s != "" {
-		runes, cols := cell(s)
+		runes, cols := edit.Cell(s)
 		n, s = n+cols, s[len(runes):]
 	}
 	return n
 }
-
-// cell is the runes of the first cell a core lays s in (doc/core.md) and the columns they
-// take: a rune and the marks after it, a rune past ASCII after a joiner, or a skin tone
-// after any past ASCII. A rune of no column with none before it is in no cell.
-func cell(s string) (runes string, cols int) {
-	if s[0] >= ' ' && s[0] < 0x7f && (len(s) == 1 || s[1] < utf8.RuneSelf) { // as most text is
-		return s[:1], 1
-	}
-	first, n := utf8.DecodeRuneInString(s)
-	cols = terminal.RuneWidth(first)
-	for last := first; cols > 0; {
-		r, size := utf8.DecodeRuneInString(s[n:])
-		tone := toned(r)
-		switch {
-		case size < 2 || unicode.IsControl(r), // s ends, or goes on with ASCII or bytes of no rune
-			tone && first < utf8.RuneSelf, !tone && terminal.RuneWidth(r) > 0 && last != '\u200d':
-			return s[:n], cols
-		case tone || r == '\ufe0f':
-			cols = 2
-		}
-		n, last = n+size, r
-	}
-	return s[:n], cols
-}
-
-// toned reports whether r is a skin tone, which joins the rune before
-func toned(r rune) bool { return r >= 0x1f3fb && r <= 0x1f3ff }
 
 // runeOf is what a cell of runes holds: the one there is, or the number of a cluster of more,
 // the first of them where there is no number left or none to tell of it

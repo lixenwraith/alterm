@@ -447,6 +447,25 @@ lays out its frames and `config` reads its settings.
   for again as the update that says so comes. The view reads its lines anew for a match,
   which is of the lines as they are.
 
+## vi's commands
+
+- Package `edit` is a text and vi's commands on it, and knows of no key, no screen and no shell. No command of a client's
+  goes to it yet.
+- `Text` is lines; `Buffer` a text, the changes made to it, undone and done again in vi's groups, and the bytes it holds at
+  most; `View` a cursor on a buffer, in a mode; `Editor` what a user's views share: the registers, the last edit, that the
+  dot does again, and the last find. So one line is a buffer as any other is.
+- A command comes as its number and a character that it waits for as a text. `View.Place` says where the next key is to be
+  looked for: at a text typed, among the commands, behind an operator, in visual mode, or as a character.
+- An edit is kept as it was asked for (`act`), with its motion, its count and what was typed, so the dot asks it again.
+- It is as Neovim is by itself, whose `Y` goes to the line's end and whose `dd` keeps the column, but for:
+  - a line begun by `o` has no indent, and erasing goes on past where typing began;
+  - an operator that finds nothing does not move the cursor;
+  - `%` and the brackets' objects count a bracket between quotes as any other;
+  - a line of nothing deleted leaves the registers as they are.
+- Not in it: marks, macros, searches, ex commands, visual mode by block, shifts and filters, sentences, paragraphs and tags,
+  and `Ctrl+A`.
+- `edit.Cell` says which runes are one character, for the texts that alterm writes itself too.
+
 ## A shell's marks
 
 - What a command of the marks' looks for it asks of the server, one `Mark` behind another, each from where the

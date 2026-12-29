@@ -1497,6 +1497,7 @@ too.
 - `server`: the sessions and the socket
 - `client`: a connection, the tree of groups, tabs and panes, and its copy of each screen shown
 - `view`: the screens of a tab's panes and the strip of tabs, laid out in cells
+- `edit`: texts, and vi's commands on them
 - `config`: the settings, `alterm.toml` with every one at its default, and the paths
 - `cmd/alterm`: the command
 - `bench`: the whole path's measurements
