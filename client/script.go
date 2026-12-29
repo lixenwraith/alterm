@@ -626,9 +626,6 @@ func styleOf(c core.Cell, e core.Extra) style {
 	if c.Attrs&terminal.AttrBgDefault != 0 {
 		c.Bg = plain.cell.Bg
 	}
-	if c.Attrs&terminal.AttrUnderline == 0 {
-		e = core.Extra{Link: e.Link}
-	}
 	return style{c, e}
 }
 

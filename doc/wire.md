@@ -265,7 +265,8 @@ What the command line's commands ask (`client/script.go`), each on a connection 
   that is attached to nothing, as a `Fetch` is of the clusters and links there.
 - A client that types gives a tab its sizes, one that attaches is shown, and what it saw is news no more. So a
   script does neither: a session it starts is by `Start`, and what it types by `Typed`, which goes to the one
-  pane whatever the tab has. Each is followed by a `List`, whose answer says that it was done, or by an `Error`.
+  pane whatever the tab has. A `Start` and a `Change` are done once a `Tree` has their number, and a `Typed`, which
+  has none, once a `List` behind it is answered; or an `Error` says why one is not.
 - What a `Script` changes makes it no client that typed last. A tab in which none did takes the sizes of the
   first that shows it. Till then the script gives its panes those it will be shown with, by the rule that
   [each client](#a-tabs-parts) has: a program started where nobody looks so hears of one size.

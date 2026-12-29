@@ -553,7 +553,7 @@ alterm focus -pane "$a"
 - `layout` has the panes of the pane's tab lie side by side, one below another, in rows of as many, or that pane in
   the left half and the rest below one another beside it ([pictures](doc/wire.md#a-layout)).
 - With `sync on` a key and a paste typed in one pane of the tab are typed in each, by whichever client, until
-  `sync off`, or one pane is left, or the server is another. What `type` and `press` type goes to their pane alone.
+  `sync off`, one pane is left or `alterm replace` is run. What `type` and `press` type goes to their pane alone.
 - A script shows nothing, and leaves to each client what is the client's: the group it shows, how far it is
   scrolled back, what is selected. The panes keep the size that who typed last gave them, and those of a tab where
   none did have the room they will be shown with, or 80 by 24 where no client is there.

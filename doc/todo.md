@@ -47,7 +47,7 @@ does for a client that goes its own way.
 
 A program that reads by the line (`cat`, `read` in dash) has the terminal erase, and that takes a byte of é and
 leaves another, as no terminal of alterm's has `IUTF8`, which tmux and xterm set. Closes with it set as the pair is
-opened, on Linux and on FreeBSD.
+opened, where the system has it.
 
 ## A command line is taken as the screen has it
 

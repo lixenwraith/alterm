@@ -614,6 +614,41 @@ throughput, no client, MB/s              102.4       101.3       106.0
 - Ten sessions at rest, their shells with marks, wake the server twice in a minute, as before.
 - What the times take in memory is [above](#a-commands-time).
 
+With what a script asks, against v0.39.1 and a copy of it: `BenchmarkFeed`'s binary is byte for byte the one
+before; instructions under callgrind, of six rounds less one of 3,000 to 20,000 each:
+
+```
+                                        before        copy        this
+a read of 3 KB fed                      56,507      56,510      56,500
+an update of one row                     3,423       3,425       3,422
+a key typed                                467         467         490
+a frame of one row                       3,265       3,266       3,281
+           every row                    53,014      53,070      53,046
+```
+
+A command of the command line from its start to its end, medians of 101 in ms on a quiet machine, with a client on
+the tab of four panes, and tmux 3.4's for the same. `/bin/true` takes 1.09 by itself.
+
+```
+                        alterm      tmux
+facts                     3.45      2.92    display-message -p
+read, a screen            3.51      2.69    capture-pane -p
+type                      3.02      2.60    send-keys -l
+press                     3.42      2.60    send-keys
+focus                     3.42      2.64    select-pane
+swap                      3.41      2.85    swap-pane
+layout                    3.54      2.86    select-layout
+sync                      3.25      2.72    synchronize-panes
+split, of true            3.59      4.41    split-window
+new -d, of true           3.90      4.71    new-window
+ls                        3.44      3.40    list-panes -a
+```
+
+- Most of it is the start of a binary of Go and its settings read. The README's tab of four panes, eleven commands and
+  three waits for a shell, is there in 0.17 s.
+- 100,000 lines of 80 columns are read, and printed, in 0.32 s.
+- Ten sessions at rest wake the server twice in a minute, as before.
+
 What the kernel is asked at a look, `BenchmarkForeground` in `pty`, on a machine of 1,000 processes
 beside the session's own; FreeBSD is 15.1 in qemu, which emulates its processors:
 

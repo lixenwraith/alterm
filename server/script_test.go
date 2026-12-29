@@ -117,6 +117,14 @@ func TestAScriptGivesNoTabItsSizes(t *testing.T) {
 		f.mu.Unlock()
 	}
 	a.until("its focus", func(wire.Message) bool { return a.tree.Tabs[1].Focus == four })
+	a.nc.Close() // with whom the one that typed last there is gone, and the next to show a new pane is it
+	for end := time.Now().Add(10 * time.Second); s.list()[2].Clients > 1 && time.Now().Before(end); {
+	}
+	five := s.starts(&wire.Start{Attach: wire.Attach{Cols: 9, Rows: 4, Place: wire.Place{Side: wire.SideRight, To: four}}})
+	b.attach(five, 19, 6)
+	(<-programs).sized(t, 19, 6)
+	last.sized(t, 40, 6)
+	tab.sized(t, 40, 12)
 	if s.send(&wire.Start{Attach: wire.Attach{N: 7, Place: wire.Place{Side: wire.SideLeft, To: 99}}}); s.until("a refusal", func(m wire.Message) bool { e, ok := m.(*wire.Error); return ok && e.N == 7 }).(*wire.Error).Text != "no pane 99" || len(programs) > 0 {
 		t.Error("a session with no place is started")
 	}
@@ -352,12 +360,12 @@ func TestAServerReplacedKeepsWhatAScriptTypes(t *testing.T) {
 	a.until("both synced", synced(true))
 	var want strings.Builder
 	rng := rand.New(rand.NewPCG(2, 45))
-	const parts = 40 // more than waits for a program
+	const parts, size = 12, 300_000 // more than waits for a program, and past that by more than its terminal takes
 	answered := make(chan string)
 	go func() {
 		why := ""
 		for range parts {
-			text := make([]byte, 64<<10)
+			text := make([]byte, size)
 			for i := range text {
 				text[i] = byte(rng.Uint32())
 			}

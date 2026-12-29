@@ -17,6 +17,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/lixenwraith/alterm/client"
@@ -274,11 +275,97 @@ func TestEachCommandForAScriptDoesWhatItSays(t *testing.T) {
 	}
 }
 
+// plays is a server of one pane, 80 by 24, that answers what it is asked beside by answers, and closes on
+// what that has none for
+func plays(t *testing.T, answers func(wire.Message) wire.Message) {
+	t.Helper()
+	if err := os.Mkdir(filepath.Dir(config.Socket()), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	ln, err := net.Listen("unix", config.Socket())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	tree := &wire.Tree{Order: []uint32{1}, Groups: []wire.Group{{ID: 1, Shown: 1, Name: "main", Tabs: []uint32{1}}}, Tabs: []wire.Tab{{ID: 1, Focus: 1, Parts: []wire.Part{{ID: 1}}}}, Panes: []wire.Pane{{ID: 1}}}
+	serve := func(nc net.Conn) {
+		defer nc.Close()
+		var b []byte
+		for read := make([]byte, 4096); ; {
+			kind, payload, rest, _ := wire.Next(b)
+			if b = rest; kind == 0 {
+				n, err := nc.Read(read)
+				if b = append(b, read[:n]...); err != nil {
+					return
+				}
+				continue
+			}
+			m, _ := wire.Parse(kind, payload)
+			var answer wire.Message
+			switch m.(type) {
+			case *wire.Hello:
+				answer = m
+			case *wire.Watch:
+				answer = tree
+			case *wire.List:
+				answer = &wire.Sessions{List: []wire.Session{{ID: 1, Cols: 80, Rows: 24}}}
+			default:
+				answer = answers(m)
+			}
+			if answer == nil {
+				return
+			}
+			nc.Write(wire.Append(nil, answer))
+		}
+	}
+	go func() {
+		for nc, err := ln.Accept(); err == nil; nc, err = ln.Accept() {
+			go serve(nc)
+		}
+	}()
+}
+
+// Rows that take more answers than one are each read once and in their order though lines come between
+// any two, and where more come than are read it is told that some are gone
+func TestRowsAreReadThoughLinesComeBetweenAnswers(t *testing.T) {
+	for _, come := range []int{0, 7, 29, 5000} {
+		cfg := own(t, "", "")
+		lines, held := 1000, 400
+		plays(t, func(m wire.Message) wire.Message {
+			switch m := m.(type) {
+			case *wire.Look:
+				return &wire.Facts{Pane: wire.Pane{ID: 1}}
+			case *wire.History: // each row its line's number, 60 of them at most
+				first := max(m.Row, -held)
+				r := &wire.Rows{Session: 1, Row: first, Cols: 80, Lines: uint64(lines), Cells: make([]core.Cell, 80*max(min(m.N-(first-m.Row), 60, 24-first), 0))}
+				for i := range r.Cells {
+					if n := fmt.Sprintf("%-80d", lines+first+i/80); n[i%80] != ' ' {
+						r.Cells[i].Rune = rune(n[i%80])
+					}
+				}
+				lines += come
+				return r
+			}
+			return nil
+		})
+		var b bytes.Buffer
+		err := client.Read(cfg, 1, client.Rows{From: -300, To: client.Newest}, &b)
+		got := strings.Split(strings.TrimSuffix(b.String(), "\n"), "\n")
+		for i, line := range got {
+			if line != fmt.Sprint(700+i) {
+				t.Fatalf("with %d lines between two answers row %d reads %q", come, i, line)
+			}
+		}
+		if gone := come == 5000; gone != (err != nil) || !gone && len(got) < 324 || gone && !strings.Contains(err.Error(), "from row -240 on lines are missing") {
+			t.Errorf("with %d lines between two answers %d rows are read, %v", come, len(got), err)
+		}
+	}
+}
+
 // A server that a command of a script asks what it does not know says so, one that does not answer
 // is told of in its time, and either is no hang: status 1
 func TestAServerThatDoesNotKnowAScriptIsToldOf(t *testing.T) {
 	t.Setenv("ALTERM_SESSION", "1")
-	tree := &wire.Tree{Order: []uint32{1}, Groups: []wire.Group{{ID: 1, Shown: 1, Name: "main", Tabs: []uint32{1}}}, Tabs: []wire.Tab{{ID: 1, Focus: 1, Parts: []wire.Part{{ID: 1}}}}, Panes: []wire.Pane{{ID: 1}}}
 	const older = "the server is an older alterm: `alterm replace` puts this one in its place, its sessions kept"
 	for _, of := range []struct{ name, args, says string }{
 		{"older", "split right", "the server closed the connection: it ended, or " + older},
@@ -290,47 +377,18 @@ func TestAServerThatDoesNotKnowAScriptIsToldOf(t *testing.T) {
 	} {
 		t.Run(of.args, func(t *testing.T) {
 			cfg := own(t, "", "")
-			if err := os.Mkdir(filepath.Dir(config.Socket()), 0o700); err != nil {
-				t.Fatal(err)
-			}
-			ln, err := net.Listen("unix", config.Socket())
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer ln.Close()
-			go func() { // as v0.39.1 does
-				for nc, err := ln.Accept(); err == nil; nc, err = ln.Accept() {
-					var b []byte
-					for read, known := make([]byte, 4096), true; known; {
-						kind, payload, rest, _ := wire.Next(b)
-						if b = rest; kind == 0 {
-							n, err := nc.Read(read)
-							if b = append(b, read[:n]...); err != nil {
-								break
-							}
-							continue
-						}
-						m, _ := wire.Parse(kind, payload)
-						switch m := m.(type) {
-						case *wire.Hello:
-							nc.Write(wire.Append(nil, m))
-						case *wire.Watch:
-							nc.Write(wire.Append(nil, tree))
-						case *wire.List:
-							nc.Write(wire.Append(nil, &wire.Sessions{}))
-						case *wire.Look:
-							if of.name == "older" {
-								nc.Write(wire.Append(nil, &wire.Facts{}))
-							}
-						case *wire.Change:
-							nc.Write(wire.Append(nil, &wire.Error{Text: fmt.Sprintf("no change is numbered %d", m.Do)}))
-						default:
-							known = false
-						}
+			plays(t, func(m wire.Message) wire.Message { // as v0.39.1 does
+				switch m := m.(type) {
+				case *wire.Look:
+					if of.name == "silent" {
+						return &wire.Title{}
 					}
-					nc.Close()
+					return &wire.Facts{}
+				case *wire.Change:
+					return &wire.Error{Text: fmt.Sprintf("no change is numbered %d", m.Do)}
 				}
-			}()
+				return nil
+			})
 			if out, says, status := command(cfg, 1, "", strings.Fields(of.args)...); out != "" || says != "alterm: "+of.says || status != 1 {
 				t.Errorf("it ends with %d and says %q, %q", status, says, out)
 			}
@@ -459,7 +517,7 @@ func painting(rng *rand.Rand, cols, rows int) string {
 		case 6:
 			fmt.Fprintf(&b, "\x1b[%d8;2;%d;%d;%dm", 3+rng.IntN(2), rng.IntN(256), rng.IntN(256), rng.IntN(256))
 		case 7:
-			fmt.Fprintf(&b, "\x1b]8;;%s\x1b\\", []string{"", "https://a/b?c", "file:///x y"}[rng.IntN(3)])
+			fmt.Fprintf(&b, "\x1b]8;;%s\x1b\\", []string{"", "https://a/b?c", "file:///x y", "a\u009bb"}[rng.IntN(4)])
 		default:
 			b.WriteString(strings.Repeat([]string{"word ", "漢字", "e\u0301", "👩‍👩‍👧", "~", " "}[rng.IntN(6)], 1+rng.IntN(30)))
 		}
@@ -488,7 +546,11 @@ func rowsOf(c *vt.VT, y, n int) []string {
 		if cell.Attrs&terminal.AttrUnderline == 0 {
 			e.Kind, e.Under = 0, core.Extra{}.Under
 		}
-		out[i/cols] += fmt.Sprintf("%s %v %v %x %d %v %s\n", text, cell.Fg, cell.Bg, uint16(cell.Attrs), e.Kind, e.Under, c.Link(nil, e.Link))
+		link := string(c.Link(nil, e.Link))
+		if strings.ContainsFunc(link, unicode.IsControl) { // which is handed on to no terminal
+			link = ""
+		}
+		out[i/cols] += fmt.Sprintf("%s %v %v %x %d %v %s\n", text, cell.Fg, cell.Bg, uint16(cell.Attrs), e.Kind, e.Under, link)
 	}
 	return out
 }
@@ -557,6 +619,9 @@ func TestWhatIsReadIsWhatIsShown(t *testing.T) {
 		if plain.String() != want || joined.String() != one || !utf8.ValidString(want) {
 			t.Fatalf("seed %d: rows %d to %d are read as\n%q\nand joined as\n%q\nand are\n%q", seed, from, to, plain.String(), joined.String(), want)
 		}
+		if out := styled.String(); strings.ContainsFunc(out, func(r rune) bool { return unicode.IsControl(r) && r != '\n' && r != '\x1b' }) {
+			t.Fatalf("seed %d: a program's own control characters are printed, by %q", seed, out)
+		}
 		again := vt.New(cols, to-from+2, 0)
 		again.Feed([]byte(strings.ReplaceAll(styled.String(), "\n", "\r\n")))
 		if got, want := rowsOf(again, 0, to-from+1), rowsOf(c, from, to-from+1); !slices.Equal(got, want) {
@@ -596,7 +661,7 @@ func TestRowsReadWhileAProgramWritesAreInTheirOrder(t *testing.T) {
 			}
 		}
 	}
-	if whole < 5 || most < 20_000 {
+	if whole < 5 || most < 5_000 { // more than one answer has
 		t.Errorf("%d reads were whole, the longest of %d lines", whole, most)
 	}
 }

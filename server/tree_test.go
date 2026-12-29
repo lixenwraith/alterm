@@ -357,9 +357,11 @@ func (t *tree) sound(open []uint32) error {
 // typed in all of it, or in one pane again
 func (t *tree) anyLay(rng *rand.Rand) *wire.Change {
 	m := &wire.Change{Do: wire.TabLay + uint8(rng.IntN(2)), ID: t.anyID(rng), Place: wire.Place{At: rng.IntN(6), To: t.anyID(rng)}}
-	if g, i := t.tab(func(tb *tab) bool { return tb.ID == m.ID }); g != nil && rng.IntN(4) > 0 {
-		ids := g.Tabs[i].panes()
-		m.To = ids[rng.IntN(len(ids))]
+	if len(t.Groups) > 0 && rng.IntN(4) > 0 {
+		g := t.Groups[rng.IntN(len(t.Groups))]
+		tb := g.Tabs[rng.IntN(len(g.Tabs))]
+		ids := tb.panes()
+		m.ID, m.To, m.At = tb.ID, ids[rng.IntN(len(ids))], 1+rng.IntN(len(layouts)-1)
 	}
 	return m
 }
