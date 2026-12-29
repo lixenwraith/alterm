@@ -30,11 +30,11 @@ var shells = []struct {
 	name, file, ahead, behind string
 	argv                      []string
 }{
-	{"bash", ".bashrc", "PS1='two\\n$ '\n", `PS0+='${own:$((t0=${EPOCHREALTIME/./},0)):0}'
+	{"bash", ".bashrc", "PS1='two\\n$ '\nHISTCONTROL=ignoreboth\nset +H\n", `PS0+='${own:$((t0=${EPOCHREALTIME/./},0)):0}'
 __own() { local s=$?; echo "$s $((t0 ? ${EPOCHREALTIME/./} - t0 : 0))" >> "$own"; t0=0; return "$s"; }
 PROMPT_COMMAND=(__own "${PROMPT_COMMAND[@]}")
 `, []string{"bash", "--noprofile", "--rcfile", "$HOME/.bashrc", "-i"}},
-	{"zsh", ".zshrc", "PS1=$'two\\n$ '\n", `zmodload zsh/datetime
+	{"zsh", ".zshrc", "PS1=$'two\\n$ '\nsetopt hist_ignore_space interactive_comments\nunsetopt bang_hist\n", `zmodload zsh/datetime
 __ownt() { t0=$EPOCHREALTIME; }
 __own() { local s=$?; printf '%d %.0f\n' $s $((t0 ? (EPOCHREALTIME - t0) * 1e6 : 0)) >> $own; t0=0; }
 preexec_functions+=(__ownt); precmd_functions=(__own $precmd_functions)
@@ -229,8 +229,8 @@ func readmeLines(t *testing.T, shell string) string {
 }
 
 // Each shell with the README's lines has the pane tell of a command as the shell has it itself: its
-// status and its time, one that ends, fails or is interrupted, a pipeline and a line that wraps,
-// and nothing new of an empty line. Its marks stand at the prompt, at the line typed and about the
+// status, its time and its line, one that ends, fails or is interrupted, a pipeline and a line that
+// wraps, and nothing new of an empty line; and no line that it was told to forget. Its marks stand at the prompt, at the line typed and about the
 // command's output; and another machine's word is told as long as what brought it is in front.
 func TestAShellsLinesTellOfItsCommands(t *testing.T) {
 	for _, sh := range shells {
@@ -319,7 +319,10 @@ func TestAShellsLinesTellOfItsCommands(t *testing.T) {
 					a.send(&wire.Input{Session: id, Event: terminal.Event{Type: terminal.EventKey, Key: terminal.KeyRune, Rune: 'c', Modifiers: terminal.ModCtrl}})
 				}
 				prompt(core.MarkLine, n)
-				last = facts().Command
+				told := facts()
+				if last = told.Command; told.Line != c.line {
+					t.Errorf("the line %q is told as %q", c.line, told.Line)
+				}
 				b, _ := os.ReadFile(own)
 				var status, us int
 				all := strings.Split(strings.TrimSpace(string(b)), "\n")
@@ -353,6 +356,30 @@ func TestAShellsLinesTellOfItsCommands(t *testing.T) {
 				}
 				if got != c.out {
 					t.Errorf("between the marks of %q is %q, want %q, from %v to %v of\n%s", c.line, got, c.out, from, to, a.text(id))
+				}
+			}
+			// Any line is told as it was typed, but one behind a space, which every shell here forgets
+			words := []string{"a", "é漢", "'q  \"q'", `"d 'd"`, `\;`, `\\`, "%41", "$HOME", "$'\\t'", "\t", "  ", ";:", "&& :", "| :", "~", "*", "# c", "'\n'", `"\\"`, "👍🏽", "e\u0301"}
+			rng := rand.New(rand.NewPCG(4, 133))
+			for i := range 30 {
+				line := ": " + strconv.Itoa(i)
+				for range rng.IntN(8) {
+					w := words[rng.IntN(len(words))]
+					if sh.name == "fish" && (w[0] == '$' && w[1] == '\'' || w == "\t") {
+						continue // which has no such quotes, and pastes no tab
+					}
+					line += " " + w
+				}
+				want := line
+				if i%5 == 4 { // by a key, as fish takes the space from a paste
+					want = ""
+					a.send(&wire.Input{Session: id, Event: terminal.Event{Type: terminal.EventKey, Key: terminal.KeyRune, Rune: ' '}})
+				}
+				types(line)
+				n++
+				prompt(core.MarkLine, n)
+				if got := facts().Line; got != want {
+					t.Errorf("the line %q is told as %q, want %q", line, got, want)
 				}
 			}
 			types(`sh -c 'printf "\033]7;file://far.lan/srv\007th%s" ere; read x'`)
