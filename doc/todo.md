@@ -27,6 +27,37 @@ over what says that what is typed goes to each pane (`Pane.Synced`): who types t
   lit as the focus's is
 - a command of the settings that turns it on and off, and one for each layout, `main` for the pane with the focus
 
+## The strip does not say that the server is an older alterm
+
+- Priority: P2
+- Affected files: `client/`
+
+A server goes on as the alterm it was started as, and names it in its `Hello` (`Hello.Alterm`), which the client reads
+past. Closes with:
+
+- the strip naming `alterm replace` where `wire.Older` has the server's before the client's own, `core.Build`
+- `Hellos` set in the client's `Watch`, and a handler of the `Hello` that another alterm then says as it takes the
+  server's place, by which that is said no more, or is said
+
+## The cursor is not drawn in the color a program set
+
+- Priority: P2
+- Affected files: `client/cursor.go`
+
+An `Update` with `Recolored` set has the color a program set for the cursor (`State.CursorColor`, 0 for none), and the
+client passes over it. Closes with the pane's cursor drawn in it, ahead of the settings' `color`: kept from an update to
+the next that says one, and none behind an `Attached`.
+
+## A command's line is copied as the screen has it
+
+- Priority: P2
+- Affected files: `client/marks.go`
+
+`command_copy` takes the cells from the line's mark to the output's, with the `>` ahead of a line that goes on and a
+prompt at the right. Closes with the line that the shell said asked for by the number that the output's mark has
+(`Found.Command`, a `Fetch` of `wire.FetchLine`), and the cells where that has none. It is a program's bytes: the
+clipboard takes it as it is, and the strip shows it cleaned.
+
 ## What tmux has and alterm has not
 
 - Priority: P3
@@ -40,15 +71,6 @@ Each closes with a command. For the last a client keeps the tab it shows, and th
 the server and the wire need nothing. Open is which of the two the next client finds, and what `alterm focus` then
 does for a client that goes its own way.
 
-## A command line is taken as the screen has it
-
-- Priority: P3
-- Affected files: `core/`, `wire/`, `server/`, `client/marks.go`
-
-`command_copy` takes the cells from the line's mark to the output's, with the `>` ahead of a line that goes on
-and a prompt at the right. fish from 4 on says the line itself behind its `C` (`cmdline_url=`), as kitty's lines
-for bash and zsh do, which the core reads past. Closes with that kept and told, and the README's lines saying it.
-
 ## The window's edge keeps its color as the settings are read again
 
 - Priority: P3, after terminal's window has the call
@@ -57,16 +79,6 @@ for bash and zsh do, which the core reads past. Closes with that kept and told, 
 A window takes the color of its pixels past the last whole cell as it opens (`Backdrop`), so a
 `background` read again is theirs at alterm's next start alone. Closes with a call of terminal's
 window that sets it, its owner's to add, and the client making that as it takes its settings.
-
-## What a pane had is not all kept
-
-- Priority: P3
-- Affected files: `server/`, `config/`
-
-- the main screen behind a program on the alternate one, where links lead and an underline's color, in the
-  lines kept: the first asks for a call of `core.Core`
-
-Closes with each line, or the line dropped as never owed.
 
 ## FreeBSD is run in qemu alone
 
@@ -79,17 +91,6 @@ tmux skips there with no tmux, and nothing is measured there but a terminal's
 reads and a session's start, under emulation, where its leader nearly doubles it.
 Closes with that check run on FreeBSD, and the benchmarks, bench and the start on
 bare metal (lixenwraith/scratch's `alterm-eval/bench.sh`).
-
-## Nothing says that the server is an older alterm
-
-- Priority: P2
-- Affected files: `wire/`, `server/`, `client/`
-
-A server goes on as the alterm it was started as, whatever is installed since. A client
-names `alterm replace` only where the two speak other versions of the messages. Where they
-speak the same it shows the sessions and nothing of that, so a fix in the server reaches
-who thinks of the command. Closes with the version of each end's alterm in its `Hello`, and
-the strip naming the command where the server's is the older.
 
 ## A start pays for lixenwraith/config
 
@@ -187,16 +188,6 @@ A selection that a program asked for comes as any paste does, and one that is em
 a second to be told so, and the user's own paste behind it as long. Closes with a call of terminal's window that hands
 a selection's text to who asked, an empty one's too, and `client.reads` gone.
 
-## A program is not told that its terminal's colors changed
-
-- Priority: P3
-- Affected files: `core/`
-
-Another client that types may draw in others, and a program that asked before keeps those it was told.
-Neovim asks for mode 2031, by which a terminal tells it of a change, and tmux for the scheme itself
-(`CSI ? 996 n`), and the core takes neither. Closes with both, told as `Own` brings a background that is dark where
-the one before was light, or the other way.
-
 ## The system's name is the server's
 
 - Priority: P3
@@ -227,8 +218,6 @@ with no keyboard, printer or status line of its own answers:
 
 - 132 columns, DECCOLM and modes 40 and 41: the core cannot ask for a size, so
   the boundary carries the question first; 5 tests, and vttest's clear
-- the colors of OSC 5 and 12 to 19 reaching a client: `Palette` holds none, so
-  no cursor is drawn in the color a program set
 - DECBKM and X10's mouse mode, a bit of `core.Mode` each
 - concealed text: `terminal.Cell` has no bit for it; 1 test
 - colors by CIE, TekHVC and rgbi, which Xlib's color management reads: 21 tests

@@ -142,6 +142,10 @@ selections it did, and whether a row changed or its bell rang with no client att
   the session is, and those before it [while a mark of theirs is held](#a-commands-time).
 - With no client attached it notes that a command ended, and whether one of those had a status but 0:
   the last one's is the state's, and those of any before it in the same read are asked of the core.
+- Of a command its shell said the line of, that is asked of the core by the command's number, and is no part of
+  what the tree tells: a `Look`'s facts have the last one's. It is a program's bytes, of any length up to 64 KiB
+  ([wire.md](wire.md#a-commands-line)), and lies in no file: what is [kept](#what-it-holds) are the lines of the
+  screen.
 - A shell in a session's shell, over SSH as well, that has marks of its own is told of as the one
   shell: its commands are the session's, and the time of the `ssh` that brought it is lost.
 - A client that sends a `Look` is told all this as it is then: the kernel is asked anew, and what the
@@ -186,6 +190,8 @@ That is 46 bytes a command, or 4.6 a line. A line of a session whose shell has n
   beforehand of the terminal: its colors by the client that typed last in the tab, as that one says or
   as another begins to type, and by the settings' `[colors]` where that one said none, or none typed
   yet. A client that leaves is the last until another types.
+- A program that asked for it by mode 2031 is told as those change, ahead of what the client types: so
+  Neovim's background follows a client whose settings are read again, and one of other colors that is typed at.
 - With them it is told what a program may do with the system's selections, as the server's settings have
   it: `program_copy`, by which it tells a program that one can be set, and `program_paste`.
 - Where that is off a question for a selection never reaches the server. Where it is on the client that
@@ -228,7 +234,10 @@ bound of history it was made with. In order:
   until then its program's. One whose connection the new server cannot have is told why.
 - So `alterm replace` leaves no client of another version at a server. One that is started then, or
   before the server is replaced, finds a `Hello` of another version and ends: the newer of the two
-  names `alterm replace`, and the older says that the server is another version of alterm.
+  names `alterm replace`, and the older says that the server is another version of alterm
+  (`TestAnOlderAltermAndThisOneTakeEachOthersPlace`).
+- A client that stays may be of another build than the new server, or that be the one it was started
+  with again: it is said to it by a [`Hello`](wire.md#which-alterm-it-is), where it asked.
 - The stand-in is sent every descriptor, and the server becomes the binary, where the file is
   the one the stand-in was started from still. `alterm -server handed <n>` names the memory
   by its descriptor, and the list there the rest: nothing is said in the environment.
@@ -236,7 +245,7 @@ bound of history it was made with. In order:
   terminal read again, and whoever asked is answered.
 
 Between versions hold the words, a saved core's form, the list, of which `testdata` keeps one
-of each version, and the leader's end. The list is of version 4:
+of each version, and the leader's end. The list is of version 5:
 
 - It has the tree, whose walk (`tree.walk`) hangs on nothing else of it, what that tells of each
   session, and beside those each one's program as it was started, its arguments and all, and
@@ -244,8 +253,12 @@ of each version, and the leader's end. The list is of version 4:
 - It has each session's commands' times, the colors its core was told, and what there was to tell of
   the sessions kept; and of a client the colors it draws in, that it answers for a selection, the
   questions it was asked and did not answer yet, and how much of what is to tell it heard.
-- Version 3, of an alterm of v0.32.0 to v0.37.0, had none of that. It is written for an alterm whose
-  messages are of version 8, and each core's parts from `PartLate` down are left out for it: so going
+- It has of a client the cursor's color it was told in each session, and whether it hears which alterm serves.
+- Version 4, of an alterm of v0.38.0 to v0.40.1, had not those two. It is written for an alterm whose messages are
+  of version 9, and each core's parts from `PartLines` down are left out for it: so going back to such a one, and
+  on again, loses the lines of commands, and has a program that asked to be told of its colors told no more.
+- Version 3, of an alterm of v0.32.0 to v0.37.0, had nothing of the commands' times, the colors and the questions. It
+  is written for an alterm whose messages are of version 8, and each core's parts from `PartLate` down are left out for it: so going
   back to such a one, and on again, loses the times of all commands but the last.
 - Version 2, of an alterm of v0.26.0 to v0.31.0, had nothing of a shell's marks. It is written for
   an alterm whose messages are of version 7, and each core's parts below 0
@@ -322,8 +335,9 @@ groups, of 70 panes, that is 9 KB.
   character is taken, so what a file has the new core do is show text. They are no saved core
   ([core.md](core.md#a-saved-core)): that is had only with its session held for all of it, 26 ms for
   100,000 lines at worst, is whole or nothing, and would bring back a dead program's modes.
-- Left out of them are where links lead, an underline's color, and what the main screen shows behind
-  the alternate one.
+- With a program on the alternate screen they go on from history to the main screen behind it, as far as that is
+  written: what the shell showed as the program was started.
+- Left out of them are where links lead and an underline's color.
 
 ### A program's arguments
 

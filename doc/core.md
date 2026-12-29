@@ -16,14 +16,15 @@ A core is one terminal's parser and screen, with the lines that scrolled off it:
   bytes, and the rows that may hold any; `Link(dst, n)`: link `n`'s URI.
 - `Cluster(dst, n)`: the runes of cluster `n`, a number a cell's rune holds.
 - `Mark(kind, y, x, back)`: the shell's mark nearest to a cell, ahead of it or behind it, with the
-  command it is of; `Dir(dst)`: the directory the program told ([A shell's marks](#a-shells-marks)).
+  command it is of; `Dir(dst)`: the directory the program told; `Line(dst, n)`: command `n`'s line
+  ([A shell's marks](#a-shells-marks)).
 - `Damage(dst)`: the rows changed and the lines scrolled since the last call.
 - `Replies(dst)`: the bytes that answer the program since the last call.
 - `State()`, `Title(dst)`: the size, the cursor, the modes, the counts; the title.
 - `Palette(dst)`, `Clipboard(dst, sel)`: the colors the program set, and what
   it last put on a selection.
 - `Own(p, may)`: the terminal the core is shown in, for what a program asks of that: its colors, and
-  whether the program may set a selection and ask for one.
+  whether the program may set a selection and ask for one. `Replies` may have the report of a change.
 - `Answer(n, p)`: what the program's question `n` for a selection asked for.
 - `Save(dst, n)`, `Load(p)`: all that a core is, a part after another, and a core just
   made given it ([A saved core](#a-saved-core)).
@@ -96,6 +97,8 @@ marked.
 
 - Row 0 is the screen's top row. Row -1 is the newest line of history, down to
   `-State().History`. A row past either end reads as blank.
+- The rows from `Behind` (65,536) on are the main screen's while the alternate one shows, for `Rows`,
+  `Wraps`, `Extras` and `Planes`: what a program left there is read, and nothing of it changed.
 - `State().Lines` numbers them: row `y` is line `Lines + y`. A line keeps its
   number as it moves into history and as long as history holds it, ED 3 and a
   resize that keeps the width and brings no line back keeping every number: a
@@ -167,8 +170,8 @@ The cursor's line stands where tmux leaves it, but where tmux
 ## A shell's marks
 
 A shell says by OSC 133 where its prompt begins (`A`), where the command line does (`B`), where a
-command begins and what it prints (`C`) and where it ended, with its status (`D;status`). By OSC 7
-it says its directory. The lines that have one say them are in the README.
+command begins and what it prints (`C`) and where it ended, with its status (`D;status`). Behind the `C`
+it may say the command's line. By OSC 7 it says its directory. The lines that have one say them are in the README.
 
 - A mark stands before a cell, the one that the text behind it goes to, or past its row's last. It is
   on the row and the cell its text is on wherever that goes: into history, through a resize, by lines
@@ -197,8 +200,16 @@ it says its directory. The lines that have one say them are in the README.
   on an empty line and on a Ctrl+C at the prompt, leaves its mark and changes no status. Where it is
   the `D` right ahead of it said again, of the same status at the same cell, as zsh says every end with
   the README's lines, the mark is still that of the command which ended.
-- What follows a letter behind a semicolon is read past, but for `D`'s status and `A;k=s` or `A;k=c`,
-  the prompt of a line that goes on, which is no mark. Other letters are none.
+- What follows a letter behind a semicolon is read past, but for `D`'s status, a `C`'s line and `A;k=s` or
+  `A;k=c`, the prompt of a line that goes on, which is no mark. Other letters are none.
+- A `C`'s line is the last behind it, `cmdline_url=` by `%XX`, as fish says it from 4 on, or `cmdline=` as
+  `printf %q` of bash or zsh quotes one, as the README's lines and kitty's do: a backslash ahead of a character,
+  `'...'` and `$'...'`. One of no bytes, of more than `LineMost` (64 KiB), or whose quote is not closed is none.
+- `Line` gives it by the command's number, the bytes as the shell had them, whatever they are. It goes with the
+  marks: a line is held as long as a mark is of its command or of one before it, and the last command's always.
+  Where a program moved the cursor up among prompts, so that a later command's mark is the oldest, those
+  before that one have none. 1 MiB is held in all, each line counted with 32 bytes of its own, the oldest let go
+  of first.
 - `Dir` is OSC 7's URI as it came, one past 4,096 bytes dropped, and `State().Dirs` counts them.
 - RIS and DECSTR change nothing of what a shell said; RIS erases the screen, and its marks so.
 
@@ -263,8 +274,13 @@ it says its directory. The lines that have one say them are in the README.
   `Palette` gives what the program set, `State().Colors` counts the sets and
   resets.
 - OSC 5 and 12 to 19, bold text's colors and the cursor's among them, are set,
-  answered and reset the same way, but `Palette` holds none of them: a client
-  cannot draw them.
+  answered and reset the same way, but `Palette` holds none of them and `Colors` counts none. The cursor's,
+  OSC 12's, is `State().CursorColor`, 0 where the program set none or gave it back.
+- `CSI ? 996 n` asks whether the terminal is dark or light, and is answered `CSI ? 997 ; 1 n` or `; 2 n`: by the
+  luminance of the background that `Own` told, as Neovim reads one, whatever the program set by OSC 11. With mode
+  2031 on the same is said unasked as `Own` tells another of the colors that `Palette` has, though it be as dark as
+  the one before, since a program asks for the colors again behind it; the first `Own` of a core tells of no
+  change. RIS turns the mode off, and DECSTR leaves it.
 - OSC 52 puts the bytes its base64 carries, a string of 1 MiB at most, on the
   clipboard (`c`, or none named) or the primary selection (`p`, `s`); data that
   is no base64 empties them. `State().Copies` counts the sets, and
@@ -324,6 +340,8 @@ core's own, so a core takes what one of another version, or in another language,
   version before them, which refuses a part too many, takes the core of this one less its marks.
 - The parts from `PartLate` down are, behind those, which commands the marks are of, and the questions
   for a selection not answered yet: all of them or none, for a core that has the marks alone.
+- The parts from `PartLines` down are, behind those, the lines of its commands and mode 2031: all of them or
+  none again.
 - A core that refused a part, or the end, is good for being let go of (`core_free`) and no
   other call: what it was is gone.
 - Refused is what would have a core step out of its rows, half a pair, an extra in an erased
@@ -337,8 +355,8 @@ A server reads what another version of it wrote, so the form holds between versi
 - Any other change makes another form and moves `Form`. `FormLeast` is the oldest taken.
 - The number a shorter screen lost rows at is taken as `Lines` where it is past that, as the
   Go core of before v0.29.0 saved it once a taller screen had brought back lines from before.
-- `core/coretest/testdata` keeps a core saved in each form, one with what a shell said, and one with
-  which commands its marks are of, which the suite has every core take, or refuse where it is older than `FormLeast`: letting go of one is
+- `core/coretest/testdata` keeps a core saved in each form, one with what a shell said, one with which
+  commands its marks are of and one with their lines, which the suite has every core take, or refuse where it is older than `FormLeast`: letting go of one is
   a decision.
 
 Every number is little-endian, its bytes ahead of it here. A string is 4 for its length and
@@ -371,7 +389,7 @@ part 0, the head
     strings: the title, the answers not taken, the bytes of a sequence or a rune half read
 
 the lists behind it, each part whole entries of one of them, what a shell said and its marks the
-parts below 0, and the last two those from PartLate down
+parts below 0, the two behind them those from PartLate down, and the rest those from PartLines down
     the selections, the clipboard's and the primary one's: 4 the count it was put at, a string
     the links held, the oldest first: 4 the number, the id and the URI, strings
     the clusters by number: 1 the length of the runes, and they as UTF-8
@@ -383,6 +401,8 @@ parts below 0, and the last two those from PartLate down
     the questions for a selection, one entry: 4 Asks, 1 for each of the last eight, the last first:
       0 where it is answered, or from bit 1 up 1 for c, 2 for p or 3 for s, and bit 0 set for a BEL
     for each of those marks in their order, 4 the command it is of, all ones where none knows it
+    what came later, one entry: 1 bits: mode 2031; 4 how many lines of commands
+    those lines, in the order of their commands: 4 the command's number, a string
 
 a row
  1  bits: it wraps, its last cell is the padding of a wide rune that went on, it changed since
@@ -424,8 +444,8 @@ Each tier holds the ones below it. A core says which it passes.
   1048; DECSTR and RIS; a resize that keeps the cursor's row; wide runes in two
   cells and a cluster in its first rune's.
 - Tier 2, reports and strings: OSC 4, 5, 10 to 19 and their resets, OSC 52 set,
-  OSC 7, 8 and 133, DECRQM, DECRQSS, DECDSR, XTSAVE, XTREPORTSGR, XTGETTCAP, XTVERSION,
-  DA2; a link and an underline's color in the plane; history erased by ED 3; the
+  OSC 7, 8 and 133, DECRQM, DECRQSS, DECDSR, mode 2031, XTSAVE, XTREPORTSGR, XTGETTCAP, XTVERSION,
+  DA2; the main screen's rows behind the alternate one; a link and an underline's color in the plane; history erased by ED 3; the
   key protocol's flags by screen; a screen reflowed on a resize that changes its
   width, and one made taller that takes its lines back from history.
 
@@ -560,7 +580,7 @@ where any cell has a link or an underline's color:
 ```
 
 - A shell's mark takes twelve bytes beside the rows, so a prompt and its command 48: 240 KB for
-  100,000 lines with one every twenty. What the server keeps of a command is in
+  100,000 lines with one every twenty. A command's line that its shell says takes 24 and its own bytes. What the server keeps of a command is in
   [server.md](server.md#a-commands-time).
 - A cell left blank between runes takes a byte as a space does. Those behind the last rune take
   none, but where they were erased in a color.
