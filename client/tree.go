@@ -342,6 +342,9 @@ func (c *client) arrange() {
 		s.shown, s.pane.Place = true, p.at
 		panes = append(panes, s)
 	}
+	if was != focus {
+		c.leavesLine(was)
+	}
 	if was != nil && was != focus && c.focused && was.attached && c.paneOf(was.id) != nil { // as a terminal tells its program
 		c.put(&wire.Input{Session: was.id, Event: terminal.Event{Type: terminal.EventFocus}})
 	}
@@ -355,6 +358,7 @@ func (c *client) arrange() {
 		focus.of.used = c.uses
 		if c.focused {
 			c.put(&wire.Input{Session: focus.id, Event: terminal.Event{Type: terminal.EventFocus, Focused: true}})
+			c.regains(focus)
 		}
 	}
 	if !same || was != focus {
@@ -458,7 +462,7 @@ func (c *client) hidden(s *session) (kept bool) {
 			s.mode.goes, s.mode.then = nil, nil
 		}
 		s.attached, s.owes, s.asking, s.coloring, s.naming, s.told = false, false, false, false, false, size{}
-		s.fails, s.pane.Failed, s.there, s.finds = nil, nil, nil, nil
+		s.fails, s.pane.Failed, s.there, s.finds, s.line, s.pane.Edited = nil, nil, nil, nil, nil, nil
 		c.put(&wire.Detach{Session: s.id})
 	}
 	return s.mode != nil || s.screen.Back > 0 || s.sel != nil

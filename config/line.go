@@ -140,6 +140,16 @@ type Pressed [4]Chord
 // Presses is ev as that
 func Presses(ev terminal.Event) Pressed { return presses(ev) }
 
+// String is the name of the one meant
+func (p Pressed) String() string {
+	for _, k := range p {
+		if k != (Chord{}) {
+			return k.String()
+		}
+	}
+	return ""
+}
+
 // Asks is what keys pressed one behind another at a place ask, in the first of its tables that has them; or with
 // begins, that they lead to others there yet
 func (k *LineKeys) Asks(keys []Pressed, at edit.Place) (does Press, begins bool) {
@@ -256,7 +266,9 @@ func (f *file) lineKeys(given [allTables]spelled, refuse func(key, format string
 			}
 		}
 		slices.SortStableFunc(all[i], func(a, b Keyed) int { // as the table has them, whoever gave them
-			place := func(k Keyed) int { return slices.IndexFunc(t.names, func(a asked) bool { return a.name == names[k.Does] }) }
+			place := func(k Keyed) int {
+				return slices.IndexFunc(t.names, func(a asked) bool { return a.name == names[k.Does] })
+			}
 			return cmp.Or(cmp.Compare(place(a), place(b)), cmp.Compare(a.Does.Digit, b.Does.Digit))
 		})
 	}

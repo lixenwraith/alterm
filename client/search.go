@@ -65,15 +65,19 @@ func searches(back bool) func(*client, *session) {
 }
 
 // typed adds what a key types to the text
-func (c *client) typed(ev terminal.Event) {
+func (c *client) typed(ev terminal.Event) { c.types(typesOf(ev)) }
+
+// typesOf is the text a key types, "" for one that types none or that a modifier makes another
+func typesOf(ev terminal.Event) string {
 	const chord = terminal.ModCtrl | terminal.ModAlt | terminal.ModSuper | terminal.ModHyper | terminal.ModMeta
 	text := ev.Text
 	if text == "" && ev.Key == terminal.KeyRune && ev.Rune != 0 && ev.Report&terminal.KeyReportFull == 0 {
 		text = string(ev.Rune)
 	}
-	if ev.Modifiers&chord == 0 {
-		c.types(text)
+	if ev.Modifiers&chord != 0 || strings.ContainsFunc(text, unicode.IsControl) {
+		return ""
 	}
+	return text
 }
 
 // types adds text to the one typed, as far as its first line's end and as a Search takes it, or a name

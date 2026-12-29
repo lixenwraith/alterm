@@ -55,8 +55,9 @@ var whens = [...]string{WhenPrefix: "prefix", WhenFailed: "failed", WhenRuns: "r
 	WhenInsert: "insert", WhenCommand: "command", WhenVisual: "visual", WhenReplace: "replace", WhenShell: "shell"}
 
 // OfLast and OfLine report whether w is by the last command, and by a line that alterm edits
-func (w When) OfLast() bool { return w >= WhenFailed && w <= WhenPassed }
-func (w When) OfLine() bool { return w >= WhenInsert }
+func (w When) OfLast() bool   { return w >= WhenFailed && w <= WhenPassed }
+func (w When) OfLine() bool   { return w >= WhenInsert }
+func (w When) String() string { return whens[w] }
 
 // Row is when the strip has a row of its own: always, or while there are two tabs or more
 type Row uint8

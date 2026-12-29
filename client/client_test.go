@@ -1114,6 +1114,18 @@ func FuzzAnyBytesFromAServer(f *testing.F) {
 		stream = append(stream, frame...)
 	}
 	f.Add([]byte{1, 0, 0, 0, 0, 1, 0, 0, 0}, uint8(0)) // a frame of no type, then one cut short
+	prompt := update(1, 1, 20, 8, cells, core.ModeCursorVisible|core.ModeBracketedPaste)
+	prompt.State.Mark, prompt.State.CursorY = core.MarkLine, 7
+	runs := update(1, 1, 20, 8, cells, core.ModeCursorVisible)
+	runs.State.Mark, runs.State.Commands = core.MarkOutput, 1
+	var edited []byte // a shell's line, said to begin, answered and run
+	for i, m := range slices.Concat([]wire.Message{ofTabs(0, 0, 1), &wire.Attached{Session: 1, Cols: 20, Rows: 8}, prompt}, slices.Repeat([]wire.Message{&wire.Line{Session: 1, N: -1}, prompt, &wire.Found{Session: 1, Found: true, First: wire.Spot{Row: 7, X: 2}},
+		&wire.Line{Session: 1, X: 3, Text: "a \u202eb\n\x1b"}, &wire.Line{Session: 1, N: 1, X: 90, Text: strings.Repeat("\u6f22", 99)}, prompt, &wire.Line{Session: 1, N: 2}, runs}, 40)) {
+		if found, ok := m.(*wire.Found); ok {
+			m = &wire.Found{Session: 1, N: uint32(i / 3), Found: true, First: found.First}
+		}
+		edited = wire.Append(edited, m)
+	}
 	left := func(x, y int, action terminal.MouseAction) terminal.Event {
 		return pointer(x, y, terminal.MouseBtnLeft, action, 0)
 	}
@@ -1148,8 +1160,9 @@ func FuzzAnyBytesFromAServer(f *testing.F) {
 	for from := range 8 { // and with a row for the strip or none
 		f.Add(stream, uint8(from*32))
 		f.Add(stream, uint8(from*32+1))
+		f.Add(edited, uint8(from*32+4))
 	}
-	cfg, drawn := set(f, paneKeys), set(f, "program_paste = true\n"+paneKeys+"[panes]\ndim = true\nground = \"#14202c\"\nlabel = [\"program\", \"dir\"]\nprompt_failed = { ground = \"#4a1212\" }\n[strip]\nright = [{ text = \"{status}{ took}\" }, { began = \"%S\", when = \"runs\" }]\nended = { mark = \"*\" }\n"+
+	cfg, drawn := set(f, paneKeys), set(f, "program_paste = true\n"+paneKeys+"[line]\nedit = \"vi\"\n[panes]\ndim = true\nground = \"#14202c\"\nlabel = [\"program\", \"dir\"]\nprompt_failed = { ground = \"#4a1212\" }\n[strip]\nright = [{ text = \"{status}{ took}\" }, { began = \"%S\", when = \"runs\" }, { text = \"{mode}{ keys}\" }]\nended = { mark = \"*\" }\n"+
 		"[cursor]\ncolor = \"#ffb000\"\nblink = \"always\"\npane_unfocused = { shape = \"block\", color = \"#555555\" }\nwindow_unfocused = { shape = \"hollow\", color = \"#555555\" }\n")
 	cfg.Links.Schemes, drawn.Links.Schemes = nil, nil // no opener runs
 	f.Fuzz(func(t *testing.T, data []byte, at uint8) {
@@ -1184,6 +1197,9 @@ func FuzzAnyBytesFromAServer(f *testing.F) {
 			}
 			for len(term.events) > 0 { // the grid a zoom left
 				c.event(<-term.events)
+			}
+			if i%4 == 3 {
+				c.dues()
 			}
 			if i%5 == 4 {
 				c.command(c.focus, config.CommandCursorFind)
@@ -2222,20 +2238,23 @@ type driven struct {
 	client *client
 	term   *fake
 	core   *vt.VT
-	sizes  [][2]int            // the session's, as the window is still to make it
-	asked  []wire.Message      // on their way to the server
-	sent   []wire.Message      // and to the client
-	writes []string            // what the session's program is still to write
-	took   func()              // is called as the core takes a size or what was written, or is asked for rows
-	seeks  func(*wire.Search)  // and this as the server takes a search
-	hears  func(wire.Message)  // and this ahead of each message the client takes
-	marks  []*wire.Mark        // those it was asked for
-	typed  []terminal.Event    // the keys the program was handed
-	owed   bool                // an update is
-	waits  bool                // for the last one's Ack
-	seq    uint32              // the last one's
-	check  func(rows []string) // is given each frame's rows, all but the strip
-	strip  int                 // the rows the strip has of its own, 1 or none
+	sizes  [][2]int             // the session's, as the window is still to make it
+	asked  []wire.Message       // on their way to the server
+	sent   []wire.Message       // and to the client
+	writes []string             // what the session's program is still to write
+	took   func()               // is called as the core takes a size or what was written, or is asked for rows
+	seeks  func(*wire.Search)   // and this as the server takes a search
+	hears  func(wire.Message)   // and this ahead of each message the client takes
+	marks  []*wire.Mark         // those it was asked for
+	typed  []terminal.Event     // the keys the program was handed
+	input  func(terminal.Event) // is given each key and paste that it is
+	says   func([]wire.Message) // is given what the client asks, by one event or message at a time
+	edits  uint32               // the lines an editor said that the client was sent
+	owed   bool                 // an update is
+	waits  bool                 // for the last one's Ack
+	seq    uint32               // the last one's
+	check  func(rows []string)  // is given each frame's rows, all but the strip
+	strip  int                  // the rows the strip has of its own, 1 or none
 }
 
 // eitherStrip is the defaults, by turns with a row of the strip's own and with none, and that
@@ -2302,7 +2321,10 @@ func (d *driven) draw(err error) {
 	if _, now := d.term.last(); now > frames {
 		d.check(d.shown())
 	}
-	d.asked = append(d.asked, said(d.client)...)
+	ms := said(d.client)
+	if d.asked = append(d.asked, ms...); d.says != nil {
+		d.says(ms)
+	}
 }
 
 // send has m on its way to the client, as its reader has it
@@ -2326,6 +2348,13 @@ func (d *driven) answer(h *wire.History) *wire.Rows {
 func (d *driven) update() {
 	d.owed, d.waits, d.seq = false, true, d.seq+1
 	st := d.core.State()
+	if d.input != nil {
+		for d.edits = max(d.edits, st.Edits-min(st.Edits, core.EditsHeld)); d.edits < st.Edits; {
+			d.edits++
+			text, e := d.core.Edit(nil, d.edits)
+			d.send(&wire.Line{Session: 1, N: int(e.Asked), X: int(e.X), Text: string(text)})
+		}
+	}
 	u := update(1, d.seq, int(st.Cols), int(st.Rows), d.rows(0, int(st.Rows)), 0)
 	u.State, u.Wraps = st, d.core.Wraps(nil, 0, int(st.Rows))
 	d.send(u)
@@ -2382,6 +2411,9 @@ func (d *driven) settle(r *rand.Rand) {
 				if m.Event.Type == terminal.EventKey {
 					d.typed = append(d.typed, m.Event)
 				}
+				if d.input != nil {
+					d.input(m.Event)
+				}
 			}
 			return true
 		},
@@ -2399,7 +2431,7 @@ func (d *driven) settle(r *rand.Rand) {
 				return false
 			}
 			d.update()
-			if n := len(d.sent); n > 1 && r.IntN(2) == 0 {
+			if n := len(d.sent); n > 1 && d.sent[n-2].Type() != wire.TypeLine && r.IntN(2) == 0 {
 				d.sent[n-2], d.sent[n-1] = d.sent[n-1], d.sent[n-2]
 			}
 			return true

@@ -23,6 +23,7 @@ import (
 
 	"github.com/lixenwraith/alterm/config"
 	"github.com/lixenwraith/alterm/core"
+	"github.com/lixenwraith/alterm/edit"
 	"github.com/lixenwraith/alterm/view"
 	"github.com/lixenwraith/alterm/wire"
 	"github.com/lixenwraith/color"
@@ -74,7 +75,7 @@ func Run(open func() (terminal.Terminal, error), cfg config.Config, ask Ask) err
 		return err
 	}
 	defer conn.Close()
-	first, err := request(conn, r, wire.TypeTree, &wire.Watch{Reports: true, Answers: cfg.ProgramPaste})
+	first, err := request(conn, r, wire.TypeTree, watch(cfg))
 	if err != nil {
 		return err
 	}
@@ -100,6 +101,11 @@ func Run(open func() (terminal.Terminal, error), cfg config.Config, ask Ask) err
 	}
 	defer c.strip.rest()
 	return c.run(r)
+}
+
+// watch is what a client asks to be told of
+func watch(cfg config.Config) *wire.Watch {
+	return &wire.Watch{Reports: true, Answers: cfg.ProgramPaste, Lines: cfg.Line.Vi}
 }
 
 // within is why a tree has not what is asked for, nil where it has
@@ -174,6 +180,7 @@ type session struct {
 
 	sel  *selection // the cells selected
 	mode *mode      // the mode that selects by keys, nil where it is off
+	line *line      // the line at its shell's prompt, nil where none is known to be edited here
 
 	fails *fails // the commands that failed among its lines, nil where the settings show none
 	began int64  // when its last command did, as an update that said so came, in nanoseconds since 1970
@@ -214,7 +221,8 @@ type client struct {
 	view     view.View
 	frame    view.Frame
 	strip    strip
-	owed     bool        // something shown changed since the last frame
+	owed     bool        // something shown changed since the last frame,
+	frames   int         // of which so many were flushed
 	retry    *time.Timer // a frame tried again, while the terminal would hold it
 
 	// The tree as the server told it last, and what the client knows of each pane beside; the
@@ -304,6 +312,12 @@ type client struct {
 	questions []question
 	look      *look
 
+	// What edits a shell's line: vi's commands, with the registers, and that of them whose text the clipboard
+	// was asked for; and when a line waits for something next
+	vi      edit.Editor
+	pulling rune
+	lines   *time.Timer
+
 	guards int // those asked for past the first
 	caret  caret
 	reads  reads
@@ -333,6 +347,9 @@ type offered struct {
 func newClient(term terminal.Terminal, w io.Writer, cfg config.Config) *client {
 	c := &client{term: term, w: w, retry: time.NewTimer(time.Hour), focused: true, strip: newStrip(), records: make(map[uint32]*record),
 		edge: time.NewTimer(time.Hour), at: nowhere, failed: make(chan error, 1), caret: caret{due: time.NewTimer(time.Hour)}, reads: reads{due: time.NewTimer(time.Hour)}}
+	c.lines = time.NewTimer(time.Hour)
+	c.lines.Stop()
+	c.vi.Registers.Tell = c.tellsSystem
 	c.caret.due.Stop()
 	c.reads.due.Stop()
 	c.retry.Stop()
@@ -351,6 +368,15 @@ func newClient(term terminal.Terminal, w io.Writer, cfg config.Config) *client {
 // use has the client be as cfg has it, in all that may change while it runs: as it starts, and
 // as its settings are read again, when every cell is drawn anew
 func (c *client) use(cfg config.Config) {
+	if c.vi.Registers.System = cfg.Line.Clipboard; cfg.Line.Vi != c.cfg.Line.Vi && c.begun {
+		c.put(watch(cfg))
+	}
+	if !cfg.Line.Vi {
+		for _, s := range c.sessions {
+			c.leavesLine(s)
+			s.line, s.pane.Edited = nil, nil
+		}
+	}
 	c.cfg, c.prefix, c.chorded, c.warned = cfg, cfg.Prefix.String(), c.desktop != nil || cfg.NestedChords, false
 	if c.pointing = c.desktop != nil || cfg.Pointer == config.PointerAlterm; !c.pointing { // it is the terminal's
 		c.at, c.grab, c.held = nowhere, grabNone, nil
@@ -536,6 +562,8 @@ func (c *client) run(r *reader) error {
 			c.tick()
 		case <-c.reads.due.C:
 			c.givesUp()
+		case <-c.lines.C:
+			c.dues()
 		case m := <-c.strip.prints:
 			c.takes(m)
 		case err := <-c.failed:
@@ -549,6 +577,8 @@ func (c *client) run(r *reader) error {
 		if !c.done {
 			c.tend()
 			c.draw()
+		} else {
+			c.leavesLines()
 		}
 		if err := c.write(); err != nil || c.done {
 			return err
@@ -586,7 +616,7 @@ func (c *client) draw() {
 		if !waits {
 			for _, s := range c.panes { // each asks for what it lacks, tested here for a frame that lacks nothing
 				if st := &s.screen.State; !s.applied || s.colors != st.Colors || int(st.Clusters) != len(s.screen.Names) ||
-					s.screen.Back > 0 || s.sel != nil || s.mode != nil {
+					s.screen.Back > 0 || s.sel != nil || s.mode != nil || s.line != nil && s.line.asks != 0 {
 					waits = c.awaits(s) || waits
 				}
 			}
@@ -611,6 +641,9 @@ func (c *client) draw() {
 	if c.strip.told && c.focus != nil {
 		c.asksThere(c.focus)
 	}
+	if c.strip.lines {
+		c.relines()
+	}
 	f.Bare, f.Prefix, f.Message, f.List, f.Asks = c.bare(c.tabs), "", c.message, nil, ""
 	if t := c.typing; t != nil {
 		if f.Asks, f.Text, f.Fits = t.asks, t.text, ""; t.fits != nil {
@@ -627,6 +660,9 @@ func (c *client) draw() {
 			if s.pane.Selected = nil; sel != nil && sel.some {
 				s.pane.Selected = &sel.cells
 			}
+		}
+		if s.line != nil {
+			c.overlays(s)
 		}
 		if s.mode != nil {
 			s.pane.Mode = s.mode.shown(c, s)
@@ -665,7 +701,12 @@ func (c *client) draw() {
 	} else {
 		c.term.Flush(c.view.Cells, c.view.W, c.view.H)
 	}
-	c.owed = false
+	c.owed, c.frames = false, c.frames+1
+	for _, s := range c.panes {
+		if s.line != nil {
+			s.line.saw(c.frames)
+		}
+	}
 	c.entitle()
 	c.ring()
 	if c.offers {
@@ -694,6 +735,7 @@ func (c *client) draw() {
 func (c *client) awaits(s *session) bool {
 	return !s.applied && time.Since(s.joined) < rowsWait || s.colors != s.screen.State.Colors && c.recolor(s) ||
 		int(s.screen.State.Clusters) != len(s.screen.Names) && c.learn(s) ||
+		s.line != nil && s.line.asks != 0 && s.pane.Edited != nil && time.Since(s.line.since) < rowsWait ||
 		(s.screen.Back > 0 || s.sel != nil || s.mode != nil) && c.waits(s)
 }
 
@@ -897,6 +939,7 @@ var handlers = [...]func(*client, wire.Message) error{
 	wire.TypeExited: (*client).exited, wire.TypeError: (*client).refused,
 	wire.TypeFetched: (*client).fetched, wire.TypeFound: (*client).found,
 	wire.TypeFacts: (*client).facts, wire.TypeReport: (*client).news, wire.TypeAsked: (*client).questioned,
+	wire.TypeLine: (*client).said,
 }
 
 func (c *client) handle(m wire.Message) error {
@@ -984,6 +1027,9 @@ func (c *client) update(m wire.Message) error {
 	}
 	if s.fails != nil {
 		c.follows(s, u)
+	}
+	if s.line != nil {
+		c.keepsUp(s)
 	}
 	if !s.shown {
 		c.ack(s)
@@ -1307,10 +1353,12 @@ func (c *client) key(ev terminal.Event) error {
 			c.taken = slices.Delete(c.taken, at, at+1)
 		} else if c.modal() && c.list == nil {
 			c.claim(ev)
+		} else {
+			c.edits(ev)
 		}
 		return nil
 	case ev.Action != terminal.KeyPress:
-	case c.claim(ev):
+	case c.claim(ev) || c.edits(ev):
 		if c.reports&terminal.KeyReportReleases != 0 && at < 0 {
 			c.taken = append(c.taken, held)
 		}
@@ -1413,7 +1461,16 @@ func (c *client) paste(ev terminal.Event) error {
 	} else if c.list == nil && s != nil && s.mode != nil {
 		c.leaveMode(s)
 	}
-	for text := ev.Text; text != ""; {
+	if c.list == nil && c.pasteEdited(ev) {
+		return nil
+	}
+	c.pastesTo(ev.Text)
+	return nil
+}
+
+// pastesTo hands a text to the program as a paste, in parts
+func (c *client) pastesTo(text string) {
+	for text != "" {
 		n := min(len(text), pasteBytes)
 		for n < len(text) && n > 0 && !utf8.RuneStart(text[n]) {
 			n--
@@ -1424,7 +1481,6 @@ func (c *client) paste(ev terminal.Event) error {
 		c.input(terminal.Event{Type: terminal.EventPaste, Text: text[:n]})
 		text = text[n:]
 	}
-	return nil
 }
 
 // left takes the link shown away as the pointer leaves the window, until it is back
@@ -1436,6 +1492,9 @@ func (c *client) left(terminal.Event) error {
 func (c *client) refocused(ev terminal.Event) error {
 	if c.focused = ev.Focused; !c.focused {
 		c.left(ev)
+		c.leavesLine(c.focus)
+	} else if c.focus != nil {
+		c.regains(c.focus)
 	}
 	c.owed = c.owed || c.desktop != nil && c.cfg.Cursor.Window != config.Drawn{}
 	return c.input(ev)
@@ -1461,6 +1520,8 @@ var ErrGone = errors.New("the terminal is gone")
 
 // lost ends the client whose terminal is gone, as the read or the write that failed says
 func (c *client) lost(ev terminal.Event) error {
+	c.leavesLines()
+	c.write()
 	if errors.Is(ev.Err, io.EOF) {
 		return ErrGone
 	}

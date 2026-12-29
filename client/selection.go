@@ -425,6 +425,7 @@ func (c *client) copy(sel terminal.Selection, text string) bool {
 		c.owed, c.untold = true, true
 	}
 	c.offered[sel], c.setBy[sel] = offered{}, 0
+	c.holdsText(sel, text)
 	return true
 }
 

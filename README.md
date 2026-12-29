@@ -672,6 +672,131 @@ first two; elsewhere each has the keys that the settings give it, and none else:
 - Where there is nothing to go to or to take the strip says so until a key, and nothing moves: `this shell marks
   no prompts` where it has none of those lines, or `no prompt above`, `no command failed`, `it printed nothing`.
 
+### A line edited in alterm
+
+With `edit = "vi"` in [`[line]`](#settings) and the shell's lines below, the line at a shell's prompt is alterm's to
+edit: by vi's keys, in the client, so that no key waits for the shell or for the machine it is on. Enter sends the line
+whole. With the setting off, as it is with nothing set, or at a shell without the lines, every key goes to the shell as
+it always did.
+
+- It begins in insert mode, and Escape goes to command mode: motions, operators and text objects, counts, registers,
+  `.`, `u` and `ctrl_r`, and visual mode by characters and by rows. The keys are those of [`[vi.*]`](#settings), and
+  ahead of them the line's own of `[line.*]`. The cursor has a shape for each mode, and the strip a piece that tells it
+  where [`[strip]`](#the-strip) has one.
+- What is the shell's stays its own. It is handed the line for that, and the line comes back as the shell has it then:
+  - `complete` (Tab) completes, and Tab again lists or goes through what there is, by the shell's own keys, until the
+    next key that types.
+  - `history_prev` and `history_next` go through its history: in a line of several rows a row first.
+  - `search` (`ctrl_r`, and `/` in command mode) is its own search, fzf's where that is bound: every key is its own
+    until Escape, which brings the line back, or Enter. So it is with a chord that has no command here, as `ctrl_z`.
+  - What was typed ahead of a prompt is in the line that begins there. A line that the shell finds unfinished goes on at
+    its `>`, or in fish as it stands.
+- `ctrl_c` leaves the line where it is and begins another, on which `u` has it back.
+- A paste is put in at the cursor, a row for each of its lines, and a control character shows as `^[` or `<202e>`.
+- Enter sends nothing from elsewhere that was not shown: with a part of a paste, of a completion or of a line of
+  history not seen yet it shows that, and the strip says so. Pressed again it sends the line.
+- A prompt that came by itself, as another client's Enter has one come, leaves the line as it is, and the first Enter
+  there does nothing but have the strip say so.
+- A password's prompt, a program that asks, a shell within the shell and one with no marks are typed to as always. But
+  a prompt's marks are any program's to print: behind a file that holds them, shown by the same command, a line may be
+  edited where a program reads. What is typed there shows, and goes to it with Enter alone.
+- The shell has the line where the pane loses the focus or the client ends. Two clients on a pane have a line each: the
+  one entered is what runs.
+
+Each goes behind [the lines above](#a-shells-lines), at the end of the file, and fish's from 4.3 on alone. bash, from
+5.1 on:
+
+```bash
+if [[ $ALTERM_SESSION$SSH_TTY && $- == *i* ]]; then
+  __alterm_begins() { local s=$?; printf '\e]133;E;;0;\a'; return "$s"; }
+  __alterm_says() {
+    local l=${READLINE_LINE//%/%25} o= i c n
+    if [[ $l == *[[:cntrl:]]* ]]; then
+      for ((i = 0; i < ${#l}; i++)); do
+        c=${l:i:1}; printf -v n %d "'$c"; ((n < 32 || n == 127)) && printf -v c %%%02x "$n"; o+=$c
+      done; l=$o
+    fi
+    printf '\e]133;E;%s;%s;%s\a' "$1" "$READLINE_POINT" "$l"
+  }
+  __alterm_takes() {
+    local no at n text; read -r no at n text <<<"$READLINE_LINE"
+    READLINE_LINE= READLINE_POINT=0
+    [[ $no == : && $at == +([0-9]) && ${#at} -lt 6 && $n == +([0-9]) && ${#text} == "$n" && $text != *[!A-Za-z0-9_./%-]* ]] &&
+      printf -v READLINE_LINE %b "${text//%/\\x}" && READLINE_POINT=$at
+    __alterm_says 2
+  }
+  __alterm_none() { READLINE_LINE= READLINE_POINT=0; }
+  for m in emacs-standard vi-insert; do # each given $_ last, which so stays the user's
+    bind -m $m -x '"\e[20;8;1~": __alterm_says 0 "$_"'; bind -m $m -x '"\e[21;8;1~": __alterm_says 1 "$_"'
+    bind -m $m -x '"\e[23;8;1~": __alterm_none "$_"'; bind -m $m -x '"\e[24;8;1~": __alterm_takes "$_"'
+    for k in 20 21 23 24; do bind -m $m "\"\e[$k;8~\": \"\e[$k;8;1~\""; done # as a search ends by a macro alone
+  done
+  for k in 20 21 23; do bind -m vi-command "\"\e[$k;8~\": \"i\e[$k;8~\""; done; unset m k
+  PROMPT_COMMAND+=(__alterm_begins)
+fi
+```
+
+zsh:
+
+```zsh
+if [[ -n $ALTERM_SESSION$SSH_TTY ]]; then
+  __alterm_begins() { print -n '\e]133;E;;0;\a'; }
+  __alterm_say() {
+    local l=${BUFFER//\%/%25} o= c
+    if [[ $l == *[[:cntrl:]]* ]]; then
+      for c in ${(s::)l}; do (( #c < 32 || #c == 127 )) && printf -v c %%%02x $(( #c )); o+=$c; done; l=$o
+    fi
+    print -rn -- $'\e]133;E;'"$1;$CURSOR;$l"$'\a'
+  }
+  __alterm_say0() { __alterm_say 0; }; __alterm_say1() { __alterm_say 1; }; __alterm_none() { BUFFER= CURSOR=0; }
+  __alterm_take() {
+    local -a w=(${=BUFFER}); BUFFER= CURSOR=0
+    [[ $#w == 4 && $w[1] == : && $w[2] == <0-65536> && $w[3] == ${#w[4]} && $w[4] != *[^A-Za-z0-9_./%-]* ]] &&
+      printf -v BUFFER %b "${w[4]//\%/\\x}" && CURSOR=$w[2]
+    __alterm_say 2
+  }
+  () { local w m; for w in say0 say1 none take; do zle -N __alterm_$w; done
+    for m in emacs viins vicmd; do bindkey -M $m '\e[20;8~' __alterm_say0 '\e[21;8~' __alterm_say1 '\e[23;8~' __alterm_none '\e[24;8~' __alterm_take; done; }
+  precmd_functions+=(__alterm_begins)
+fi
+```
+
+fish:
+
+```fish
+if test -n "$ALTERM_SESSION$SSH_TTY"
+    function __alterm_begins --on-event fish_prompt; printf '\e]133;E;;0;\a'; end
+    function __alterm_say
+        printf '\e]133;E;%s;%s;%s\a' $argv[1] (commandline -C) (string join %0a -- (string escape --style=url -- (commandline -b)))
+    end
+    function __alterm_take
+        set -l l (commandline -b); commandline -r ''
+        if test (count $l) = 1; and string match -qr '^: [0-9]{1,5} [0-9]{1,6} [A-Za-z0-9_./%-]+$' -- $l
+            set -l w (string split ' ' -- $l)
+            if test (string length -- $w[4]) = $w[3]
+                commandline -r -- (string unescape --style=url -- $w[4]); commandline -C $w[2]
+            end
+        end
+        __alterm_say 2
+    end
+    function __alterm_keys --on-event fish_prompt
+        functions -e __alterm_keys # once, behind what sets the keys
+        for m in default insert visual paste
+            bind -M $m \e\[20\;8~ '__alterm_say 0'; bind -M $m \e\[21\;8~ '__alterm_say 1'
+            bind -M $m \e\[23\;8~ 'commandline -r ""'; bind -M $m \e\[24\;8~ __alterm_take
+        end
+    end
+end
+```
+
+- They bind `Ctrl+Alt+Shift` with `F9` to `F12` in the shell's editor, by which alterm asks for its line (`F9` and
+  `F10`), empties it (`F11`) and has it take the one pasted (`F12`). A key of your own there gives way.
+- They do nothing in a terminal that is not alterm's, but in a login over ssh, on a host that has them, whatever
+  terminal that comes from: the shell there cannot tell. There they print at each prompt what other terminals pass over,
+  and the four chords are bound.
+- `set -o vi` or `editing-mode vi` may stay, and `enable-bracketed-paste` has to be on, as it is by itself. What tells
+  that editor's mode in the prompt, `show-mode-in-prompt` with its two strings, may go: it is in insert mode always.
+
 ### What a program asks of alterm
 
 - A color it did not set (OSC 4 and 10 to 19), a dark background or a light one by them, is that of the client
@@ -1157,7 +1282,8 @@ On Windows `opener` is `["rundll32", "url.dll,FileProtocolHandler"]`, the chords
 `fullscreen` are `["f11", "alt_enter"]`, and a line is `text_size` pixels times the
 display's scale.
 
-`[bindings]`, `[chords]` and `[select]` hold every key alterm acts on but the prefix. A
+`[bindings]`, `[chords]`, `[select]` and, at [a line edited here](#a-line-edited-in-alterm), the tables of `[line]`
+and `[vi]` hold every key alterm acts on but the prefix. A
 command takes one key or a list of them, `new = ["c", "ctrl_c"]`, in place of those it
 has by default. A key is one command's in each place it is pressed, and refused where the file has
 two for the same:
@@ -1169,6 +1295,13 @@ two for the same:
   of either
 - over a text typed: `text_take`, `text_leave` and `text_erase` of either
 - in the mode that selects by keys: `[select]`
+- at a shell's line, `[line.insert]` and behind it `[vi.insert]` as it types, else `[line.command]` and
+  `[vi.command]`. Behind an operator and in visual mode `[vi.object]` counts, there ahead of both `[vi.visual]`, and
+  last what the line has of its own.
+
+In those last a key may be several, one behind another with a blank between, `"g u"`, and none waits by the clock: so
+one that begins as another does in the same table is refused too. An operator's own last key again is whole rows, `d d`
+and `g u u`, which no setting has.
 
 So `n` is `next` after the prefix and `search_next` in the mode, and `enter` chooses from
 the list, takes a text and copies; `next = "c"` beside `new = "c"` is refused.
@@ -1471,8 +1604,9 @@ shown `shown`'s. A piece is a table with one of `text`, `run`, `time` and `began
 have `text`:
 
 - `text`, which may hold names in braces: `{host}`, the machine's name up to its first dot,
-  `{prefix}`, the key that leads a command, `{group}`, the name of the group shown, and `{status}` and
-  `{took}`, of [the last command](#the-last-command-on-the-strip). In `tab` and
+  `{prefix}`, the key that leads a command, `{group}`, the name of the group shown, `{status}` and
+  `{took}`, of [the last command](#the-last-command-on-the-strip), and `{mode}` and `{keys}`, of
+  [the line edited](#the-mode-of-a-line-on-the-strip). In `tab` and
   `shown` they are `{number}`, the tab's place, by which `tab_1` shows it, `{title}`, the title set by the
   program of its pane with the focus, `{name}`, the name the tab was given or else that program's, each 24
   cells of it at most, and `{marks}`, the `!`, `#`, `-`, `Z` and `+` above.
@@ -1492,7 +1626,8 @@ have `text`:
 - `when = "prefix"`: the piece shows while the prefix waits for a command's key, and is blank
   cells of its width otherwise, so that nothing beside it moves. With no such piece the
   prefix's name shows then, before what is at the right. `when = "failed"`, `"passed"` or `"runs"`: it
-  shows as the last command did or does, and otherwise takes no cell. A tab's has `prefix` alone.
+  shows as the last command did or does, and otherwise takes no cell; and so by a line that is edited
+  `"insert"`, `"command"`, `"visual"`, `"replace"` or `"shell"`. A tab's has `prefix` alone.
 
 A blank or a sign beside a name in its braces shows only as the name has something to show:
 `{ title}` leaves no blank where a tab has no title, and `{ marks}` parts them from the text
@@ -1550,6 +1685,24 @@ failed = { mark = "x", style = "#ff8787" }
 - `ended` is for a tab in which a command ended while no client showed it, before this one started among them, and
   `failed` over that where one failed: a style over the tab's, under `bell`'s, and a mark behind the `#`, any text,
   of which there is none until it is set. Both go as any client shows the tab.
+
+#### The mode of a line on the strip
+
+Where [a shell's line is edited in alterm](#a-line-edited-in-alterm) these tell of the one in the pane with the focus:
+
+```toml
+[strip]
+right = [
+  { text = " {keys} ", when = "command", style = "#87d7d7" },
+  { text = " {mode} ", when = "insert", style = "bold #000000 on #2ee66b" },
+  { text = " {mode} ", when = "command", style = "bold #000000 on #ffb000" },
+  { text = " {mode} ", when = "visual", style = "bold #000000 on #87afff" },
+  { text = " {mode} ", when = "shell", style = "bold #ffffff on #5f5f5f" },
+]
+```
+
+- `{mode}` is the word that `when` has for it: `shell` while the line is lent to the shell, as it completes or searches.
+- `{keys}` is what was pressed of a command so far, `2d` or `"a`.
 
 #### Commands on the strip
 

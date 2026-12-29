@@ -78,7 +78,10 @@ func (c *client) offer() {
 	c.offers = false
 	for sel, o := range c.offered {
 		c.offered[sel] = offered{}
-		if o.text != nil && c.term.Copy(terminal.Selection(sel), *o.text) && c.setBy[sel] != o.by {
+		if o.text == nil || !c.term.Copy(terminal.Selection(sel), *o.text) {
+			continue
+		}
+		if c.holdsText(terminal.Selection(sel), *o.text); c.setBy[sel] != o.by {
 			c.setBy[sel], c.owed, c.untold = o.by, true, true
 			c.retry.Reset(retryAfter)
 		}
