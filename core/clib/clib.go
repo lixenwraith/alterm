@@ -44,6 +44,7 @@ const (
 	fnOwn
 	fnAnswer
 	fnLine
+	fnEdit
 	functions
 )
 
@@ -51,7 +52,7 @@ var names = [functions]string{fnABI: "core_abi", fnNew: "core_new", fnFree: "cor
 	fnRows: "core_rows", fnExtras: "core_extras", fnWraps: "core_wraps", fnPlanes: "core_planes", fnDamage: "core_damage",
 	fnState: "core_state", fnPalette: "core_palette", fnLink: "core_link", fnCluster: "core_cluster", fnReplies: "core_replies",
 	fnTitle: "core_title", fnClipboard: "core_clipboard", fnSave: "core_save", fnLoad: "core_load", fnMark: "core_mark", fnDir: "core_dir",
-	fnOwn: "core_own", fnAnswer: "core_answer", fnLine: "core_line"}
+	fnOwn: "core_own", fnAnswer: "core_answer", fnLine: "core_line", fnEdit: "core_edit"}
 
 // Library is a library's functions, by their addresses
 type Library struct{ fn [functions]uintptr }
@@ -106,6 +107,7 @@ type handle struct {
 	lent       unsafe.Pointer
 	state      core.State
 	mark       core.Mark
+	edit       core.Edit
 	copies     uint32
 	cols, rows int
 }
@@ -218,6 +220,13 @@ func (h *handle) Dir(dst []byte) []byte {
 
 func (h *handle) Line(dst []byte, n uint32) []byte {
 	return h.bytes(dst, func(buf, size uintptr) uintptr { return h.call(fnLine, uintptr(n), buf, size) })
+}
+
+func (h *handle) Edit(dst []byte, n uint32) ([]byte, core.Edit) {
+	dst = h.bytes(dst, func(buf, size uintptr) uintptr {
+		return h.call(fnEdit, uintptr(n), buf, size, uintptr(unsafe.Pointer(&h.edit)))
+	})
+	return dst, h.edit
 }
 
 func (h *handle) Own(p []uint32, may uint8) {

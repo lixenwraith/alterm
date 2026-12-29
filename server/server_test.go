@@ -304,9 +304,9 @@ func (c *client) next(wait time.Duration) wire.Message {
 				m.Apply(&c.tree)
 			case *wire.Hello:
 				c.hellos++
-			case *wire.Attached: // whose updates tell the cursor's color from none on
+			case *wire.Attached: // whose updates tell the cursor's color and an editor's lines from none on
 				st := c.states[m.Session]
-				st.CursorColor = 0
+				st.CursorColor, st.Edits = 0, 0
 				c.states[m.Session] = st
 			}
 			c.buf = append(c.buf[:0], rest...)
@@ -338,6 +338,9 @@ func (c *client) apply(u *wire.Update) {
 		c.colored++
 	} else {
 		u.State.CursorColor = c.states[u.Session].CursorColor
+	}
+	if !u.Edited {
+		u.State.Edits = c.states[u.Session].Edits
 	}
 	c.states[u.Session] = u.State
 	if c.acks {
@@ -1427,6 +1430,110 @@ func TestAQuestionForASelectionIsTheClientsToAnswerThatTypedLast(t *testing.T) {
 			t.Errorf("a client that did not type last is asked %+v", m)
 		}
 	}
+}
+
+// Each line that an editor says it holds goes once and in order to each client that asked for them, ahead
+// of the update that counts it, one in flight or not; and to no other, which is owed no update for it. A
+// client that comes later has the last one behind its first update, but where a command began since.
+func TestALineAnEditorHoldsGoesOnceToWhoAsked(t *testing.T) {
+	start, programs := fakes(1)
+	var s *server
+	path := serve(t, config.Default(), start, func(made *server) { s = made })
+	a, slow, none := dial(t, path, true), dial(t, path, false), dial(t, path, true)
+	for _, c := range []*client{a, slow} {
+		c.send(&wire.Watch{Lines: true})
+	}
+	none.send(&wire.Watch{Reports: true})
+	id := a.attach(0, 20, 5)
+	f := <-programs
+	a.update()
+	slow.attach(id, 20, 5)
+	slow.update() // which it never acknowledges
+	none.attach(id, 20, 5)
+	of := none.update().Seq
+	none.drawn = func(u *wire.Update) {
+		if u.Edited || u.Seq != of+1 {
+			t.Errorf("a client that asked for no line is sent update %d behind %d, which tells of one: %v", u.Seq, of, u.Edited)
+		}
+		of = u.Seq
+	}
+	hears := func(c *client, behind bool, count uint32, want ...wire.Line) { // up to an update that counts them, or a round trip
+		t.Helper()
+		var got []wire.Line
+		if !behind {
+			c.send(&wire.List{})
+		}
+		c.until("the lines", func(m wire.Message) bool {
+			switch m := m.(type) {
+			case *wire.Line:
+				got = append(got, *m)
+			case *wire.Update:
+				if !m.Edited || m.State.Edits > count {
+					t.Errorf("%d lines are counted, told: %v, want %d", m.State.Edits, m.Edited, count)
+				}
+				return m.State.Edits == count
+			case *wire.Sessions:
+				return true
+			}
+			return false
+		})
+		if !slices.Equal(got, want) {
+			t.Errorf("a client is told of %+v, want %+v", got, want)
+		}
+	}
+	line := func(n, x int, text string) wire.Line { return wire.Line{Session: id, N: n, X: x, Text: text} }
+	f.write("\x1b]133;E;;0;\a\x1b]133;E;1;2;e%1b\a")
+	hears(a, true, 2, line(-1, 0, ""), line(1, 2, "e\x1b"))
+	hears(slow, false, 0, line(-1, 0, ""), line(1, 2, "e\x1b"))
+	var many string
+	var last []wire.Line
+	for i := range 12 {
+		many += fmt.Sprintf("\x1b]133;E;2;%d;l\a", i)
+		last = append(last, line(2, i, "l"))
+	}
+	f.write(many)
+	hears(a, true, 14, last[4:]...) // the core holds no more
+	hears(slow, false, 0, last[4:]...)
+	f.write("x")
+	none.shows(id, "x")
+	a.shows(id, "x")
+	late := dial(t, path, true)
+	late.send(&wire.Watch{Lines: true})
+	late.attach(id, 20, 5)
+	if u := late.update(); !u.Edited || u.State.Edits != 14 {
+		t.Errorf("a client that came later has %d lines counted, told: %v", u.State.Edits, u.Edited)
+	}
+	hears(late, false, 0, last[11])
+	f.write("\x1b]133;E;3;0;in\a\x1b]133;C\a")
+	hears(late, true, 15, line(3, 0, "in"))
+	hears(a, true, 15, line(3, 0, "in"))
+	after := dial(t, path, true)
+	after.send(&wire.Watch{Lines: true})
+	after.attach(id, 20, 5)
+	after.update()
+	hears(after, false, 0)
+	after.send(&wire.Watch{}) // no more
+	after.list()
+	f.write("\x1b]133;E;4;0;on\a")
+	hears(a, true, 16, line(4, 0, "on"))
+	hears(after, false, 0)
+	after.send(&wire.Watch{Lines: true})
+	after.list()
+	f.write("\x1b]133;E;5;0;off\a")
+	hears(after, true, 17, line(5, 0, "off"))
+	f.write("\r\ny")
+	none.shows(id, "y")
+	idle := s.newConn(nil) // which writes nothing
+	idle.lines.Store(true)
+	ss := s.session(id)
+	v, _, _ := ss.join(idle, &wire.Attach{Cols: 20, Rows: 5}, false)
+	f.write("\x1b]133;E;6;0;more\a")
+	hears(a, true, 18, line(5, 0, "off"), line(6, 0, "more"))
+	want := wire.Append(nil, &wire.Line{Session: id, N: 6, Text: "more"})
+	if one, two := ss.unsaid(v), ss.unsaid(v); !slices.Equal(one, want) || !slices.Equal(two, want) {
+		t.Errorf("for a server after this one there are %q, and once that did not come %q, want %q", one, two, want)
+	}
+	ss.drop(v)
 }
 
 // What the server has to tell is told each client once that asks for it, whether it was there as

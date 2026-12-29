@@ -253,8 +253,11 @@ of each version, and the leader's end. The list is of version 5:
 - It has each session's commands' times, the colors its core was told, and what there was to tell of
   the sessions kept; and of a client the colors it draws in, that it answers for a selection, the
   questions it was asked and did not answer yet, and how much of what is to tell it heard.
-- It has of a client the cursor's color it was told in each session, and whether it hears which alterm serves.
-- Version 4, of an alterm of v0.38.0 to v0.40.1, had not those two. It is written for an alterm whose messages are
+- It has of a client the cursor's color and the count of an editor's lines it was told in each session, whether it
+  hears which alterm serves and of such lines. The lines
+  themselves are in no saved core: those a client was still to be sent lie among its own bytes, and the next server
+  counts from 0.
+- Version 4, of an alterm of v0.38.0 to v0.40.1, had none of those. It is written for an alterm whose messages are
   of version 9, and each core's parts from `PartLines` down are left out for it: so going back to such a one, and
   on again, loses the lines of commands, and has a program that asked to be told of its colors told no more.
 - Version 3, of an alterm of v0.32.0 to v0.37.0, had nothing of the commands' times, the colors and the questions. It
@@ -442,6 +445,9 @@ not by a client's `Kill` or `Change`, counts as there for five seconds:
   those the core marks as holding any. One is in flight a client: the next goes
   once an `Ack` names it, carrying all that changed meanwhile, so a client that
   never acknowledges is sent nothing more and costs its marks alone.
+- A line that a shell's editor holds goes to each client that asked for those as it is said, ahead of the next
+  update, whose state counts it: what a client was sent is known by that count, and the core has the last eight, so
+  nothing is kept for a client that is slow. Who did not ask is not woken for one.
 - A screen is no larger than an update of every row, each cell with its extras,
   carries in a frame.
 - While the program holds a synchronized update open (mode 2026) the updates

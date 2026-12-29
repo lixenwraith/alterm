@@ -89,7 +89,8 @@ To the server:
 - `Look`: a pane's facts, as they are then.
 - `Watch`: the tree asked for whole, and each change of it from then on; and by a flag each what the
   server has to tell, by a `Report`, that the client answers an `Asked`, that it is a `Script`, which shows
-  nothing, and that it hears [which alterm serves](#which-alterm-it-is).
+  nothing, that it hears [which alterm serves](#which-alterm-it-is), and each line that
+  [a shell's editor holds](#an-editors-line).
 - `Colors`: the [colors](#colors-and-selections) the client draws in.
 - `Answer`: what a selection holds that an `Asked` was for.
 - `Change`: a change of the tree, one of [those there are](#a-change-of-the-tree).
@@ -100,8 +101,9 @@ To the client:
 - `Update`: the lines the screen scrolled by, the rows that changed, the state
   and the rows that wrap, and the extras of the rows changed that may hold one.
   The color that a program set for the cursor goes with it as that changes alone, four bytes behind the
-  cursor's shape, whose highest bit says so (`Recolored`): 0 gives it back. Behind an `Attached` there is none
-  until an update says one.
+  cursor's shape, whose highest bit says so (`Recolored`): 0 gives it back. How many lines an editor said goes
+  behind that alike, by the next bit (`Edited`), to a client that asked for [those](#an-editors-line). Behind an
+  `Attached` there is none of either until an update says one.
   `Update.Parse` reads one into an update a receiver keeps, allocating nothing,
   and `Update.Apply` and `ApplyExtras` bring a client's copy of the cells and
   of their extras up to date.
@@ -129,9 +131,10 @@ To the client:
   it came too, behind the first `Tree`; so it may pass over one by its time.
 - `Asked`: a program's question for a selection, by its number in the session, to a client that said
   in its `Watch` that it answers one.
+- `Line`: [a line](#an-editors-line) that a shell's editor holds, to a client that asked by its `Watch`.
 - `Title`, `Sessions`, `Exited`, `Error`.
 
-A client ends where it is sent a message of a type it does not know, so `Report` and `Asked` go to
+A client ends where it is sent a message of a type it does not know, so `Report`, `Asked` and `Line` go to
 those alone that asked for them.
 
 The state in an `Update` has what a shell said so far: the last mark's kind, the commands begun and
@@ -358,6 +361,21 @@ What the command line's commands ask (`client/script.go`), each on a connection 
   pastes it, or types it, by an event alone, whose text the server makes safe. `alterm facts` prints it with a
   space for a line's end and a tab, and less every other control character.
 
+## An editor's line
+
+- A shell may say what line its editor holds, by [an OSC](core.md#the-line-of-a-shells-editor). A client whose `Watch`
+  has `Lines` is sent each as a `Line`, of every session it is attached to, whoever typed there: the session, `N`, the
+  question it answers, -1 where a line begins, `X`, its cursor in runes, and the text.
+- Each goes once and in order, ahead of the `Update` whose state counts it (`Edits`), and does not wait for that where
+  one is not acknowledged. The core holds eight: of more, said since a client last took any, it has the last.
+- Behind an attach's first `Update` goes the last one said, whatever that is, where no command began since: so a tab
+  shown later has its line. That update counts all there were.
+- A client that did not ask is sent none, and no update for one.
+- A server that took another's place [counts from 0](server.md#a-server-replaced), as an update says, and has none to
+  send behind an attach until the shell says one. What a client was still to be told it is told.
+- Any program may print one, a file shown by `cat` too. The server says what came, and it is the client that judges
+  whether it asked, and of whom: a pane's facts say what is in front. The text may hold any control character but NUL.
+
 ## A session's flow
 
 - An `Attach` is answered by an `Attached` and an `Update` of every row, the
@@ -384,7 +402,8 @@ What the command line's commands ask (`client/script.go`), each on a connection 
 ## What is refused
 
 A frame of no length, of no type or past 16 MiB; a `Hello` whose alterm is past 64 bytes or no line; `Facts`
-of a longer line than there is, or, as an `Update`, of a cursor's color that is none; a payload cut short or with
+of a longer line than there is, or, as an `Update`, of a cursor's color that is none; a `Line` that no core
+keeps; a payload cut short or with
 bytes left over; an `Update` whose marks lie off its screen, whose extras are of
 rows it does not mark, or whose cells and extras are not its marked rows'; a
 `Rows` whose extras are of rows it does not hold; a `Search` whose text is past 1,024

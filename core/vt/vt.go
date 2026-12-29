@@ -117,6 +117,10 @@ type VT struct {
 	dir            []byte
 	told           []told
 	toldSize       int
+
+	// The lines that its editor said it holds, how many and the last of them, each by its number
+	edits  uint32
+	edited [core.EditsHeld]edit
 }
 
 // past keeps every line that leaves the main screen as cells, in the place of history: the
@@ -734,7 +738,7 @@ func (v *VT) State() core.State {
 		History: int32(v.hist.n), Modes: v.modes, Lines: v.lines, Titles: v.titles, Bells: v.bells,
 		Colors: v.colorsN, Copies: v.copies, Clusters: uint32(len(v.names)),
 		Commands: v.commands, Dirs: v.dirs, Status: int32(v.status) - 1, Mark: v.lastMark,
-		Keys: v.keys[v.alt][v.depth[v.alt]-1], Cursor: v.shape, CursorColor: v.colors[paletteMax]}
+		Keys: v.keys[v.alt][v.depth[v.alt]-1], Cursor: v.shape, CursorColor: v.colors[paletteMax], Edits: v.edits}
 }
 
 func (v *VT) Title(dst []byte) []byte { return append(dst, v.title...) }

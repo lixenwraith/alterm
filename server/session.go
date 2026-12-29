@@ -166,6 +166,7 @@ type view struct {
 	titles     uint32      // the session's titles as of the last it was sent
 	asks       int         // the updates it acknowledges yet before it can have no selection left to ask for
 	asked      []asking    // the program's questions that its client is to answer
+	edits      uint32      // the lines its editor said, up to the last that the client was told or is to be told no more
 	gone       bool        // detached, or sent the session's end
 	late       *time.Timer // lets the session go endGrace after its end
 }
@@ -576,8 +577,14 @@ func (ss *session) due(v *view, dst []byte) (_ []byte, done bool) {
 			dst = wire.Append(dst, &wire.Asked{Session: ss.id, N: a.N, Sel: a.Sel})
 		}
 	}
+	if v.seq > 0 && v.edits != ss.state.Edits && v.c.lines.Load() {
+		dst = ss.lines(v, dst)
+	}
 	if ss.owes(v) {
-		dst = ss.update(v, dst)
+		first := v.seq == 0
+		if dst = ss.update(v, dst); first {
+			dst = ss.last(v, dst)
+		}
 	}
 	if !ss.ended || ss.behind(v) {
 		return dst, false
@@ -593,7 +600,54 @@ func (ss *session) owes(v *view) bool { return !v.waiting && !ss.held && !v.gone
 // sent, or, the program ended, of neither, for its client to acknowledge while it may
 // ask for a selection yet; under the lock
 func (ss *session) behind(v *view) bool {
-	return v.damaged() || v.state != ss.state || ss.ended && v.asks > 0
+	return v.damaged() || v.state != ss.state && ss.news(v) || ss.ended && v.asks > 0
+}
+
+// news is whether a state that is another is so to v's client: how many lines an editor said is none
+// to one that is told of no line
+func (ss *session) news(v *view) bool {
+	st := v.state
+	if !v.c.lines.Load() {
+		st.Edits = ss.state.Edits
+	}
+	return st != ss.state
+}
+
+// lines appends to dst those that an editor said since v's client was told of one, as many as the core
+// holds
+func (ss *session) lines(v *view, dst []byte) []byte {
+	if ss.state.Edits-v.edits > core.EditsHeld {
+		v.edits = ss.state.Edits - core.EditsHeld
+	}
+	for v.edits != ss.state.Edits {
+		v.edits++
+		text, e := ss.core.Edit(nil, v.edits)
+		dst = wire.Append(dst, &wire.Line{Session: ss.id, N: int(e.Asked), X: int(e.X), Text: string(text)})
+	}
+	return dst
+}
+
+// last appends to dst the last of them, for a client just attached, where no command began since
+func (ss *session) last(v *view, dst []byte) []byte {
+	if v.edits = ss.state.Edits; v.edits > 0 && v.c.lines.Load() {
+		if _, e := ss.core.Edit(nil, v.edits); e.Commands == ss.state.Commands {
+			v.edits--
+			return ss.lines(v, dst)
+		}
+	}
+	return dst
+}
+
+// unsaid is the lines that v's client is still to be told, for the server after this one, whose core has
+// none: v stays as it is, should there be no such server
+func (ss *session) unsaid(v *view) []byte {
+	ss.mu.Lock()
+	defer ss.mu.Unlock()
+	if v.seq == 0 || v.edits == ss.state.Edits || !v.c.lines.Load() {
+		return nil
+	}
+	was := *v
+	return ss.lines(&was, nil)
 }
 
 // update appends v's update: the lines scrolled and the rows marked since its
@@ -606,6 +660,7 @@ func (ss *session) update(v *view, dst []byte) []byte {
 	v.seq++
 	u := &ss.u
 	u.Recolored = v.state.CursorColor != ss.state.CursorColor
+	u.Edited = v.state.Edits != ss.state.Edits && v.c.lines.Load()
 	v.waiting, v.state = true, ss.state
 	rows := int(ss.state.Rows)
 	ss.wraps, ss.planes = ss.core.Wraps(ss.wraps, 0, rows), ss.core.Planes(ss.planes, 0, rows)
@@ -915,6 +970,7 @@ func (ss *session) collect() {
 		ss.asksFor(st)
 	}
 	st.Asks, st.Asked = 0, 0 // no client's to know, who would be owed an update
+	edited := st.Edits != ss.state.Edits
 	ss.state = st
 	ss.modes.Store(uint64(st.Modes) | uint64(st.Keys)<<32)
 	if on := st.Modes&core.ModeSynchronized != 0; on != ss.syncOn {
@@ -931,7 +987,10 @@ func (ss *session) collect() {
 		} else {
 			v.owe(ss.dmg, scrolled, rows)
 		}
-		if titled || ss.owes(v) {
+		if edited && !v.c.lines.Load() {
+			v.edits = st.Edits
+		}
+		if titled || edited && v.edits != st.Edits || ss.owes(v) {
 			v.c.wake()
 		}
 	}

@@ -178,7 +178,7 @@ func (s *server) cut(short bool) {
 // listLeast the oldest this one does. Version 1 had no tree, nor what a session and a client
 // have for it, up to 2 none had what a shell says, nor the cores beside it, up to 3 none when
 // the commands before the last began, what a client draws in and answers, nor what was told, and up
-// to 4 none the color of a cursor, nor whether a client hears of another alterm.
+// to 4 none the color of a cursor, whether a client hears of another alterm, nor of what an editor holds.
 const listVersion, listLeast = 5, 1
 
 // listFor is the version of list an alterm reads that speaks a version of the messages: up to
@@ -258,6 +258,7 @@ type joined struct {
 	Heard          int
 	Answers        bool
 	Hellos         bool
+	Lines          bool
 	Draws          bool // it told of the colors it draws in
 	Colors         []uint32
 	c              *conn // in the server made of the list
@@ -432,7 +433,7 @@ func (l *list) walk(p *pack) {
 				})
 			}
 			if l.Version > 4 {
-				num(p, &st.CursorColor)
+				num(p, &st.CursorColor, &st.Edits)
 			}
 		})
 		if l.Version > 1 {
@@ -447,7 +448,7 @@ func (l *list) walk(p *pack) {
 			drawn(p, &j.Draws, &j.Colors)
 		}
 		if l.Version > 4 {
-			p.flag(&j.Hellos)
+			p.flag(&j.Hellos, &j.Lines)
 		}
 	})
 	if l.Version > 1 {
@@ -958,7 +959,7 @@ func (s *server) staying(asker *conn) (all []joined) {
 		}
 		j := joined{Socket: descriptor(c.nc), Hello: c.hello, Read: c.buf[c.at:], Kept: c.kept,
 			Watches: c.watches, Whole: c.whole, Told: c.told, Did: c.did, Said: c.said, Group: c.group,
-			Reports: c.reports, Heard: c.heard, Answers: c.answers.Load(), Hellos: c.hellos}
+			Reports: c.reports, Heard: c.heard, Answers: c.answers.Load(), Hellos: c.hellos, Lines: c.lines.Load()}
 		if m := c.colors.Load(); m != nil {
 			j.Draws, j.Colors = true, m.Colors
 		}
@@ -976,6 +977,11 @@ func (s *server) staying(asker *conn) (all []joined) {
 				Waiting: v.waiting, State: v.state, Titles: v.titles, Asks: v.asks, Asked: v.asked}
 			if n.Over, n.Status = v.ss == nil, v.exited.Status; !n.Over {
 				n.Typist = v.ss.typist.Load() == v
+				if says := v.ss.unsaid(v); n.First != nil { // the next core has none of them
+					n.First = slices.Concat(n.First, says)
+				} else if says != nil {
+					j.Kept = slices.Concat(j.Kept, says)
+				}
 			}
 			j.Views = append(j.Views, n)
 		}
@@ -1180,6 +1186,7 @@ func rebuild(cfg config.Config, l *list, k *chest) (*server, error) {
 		c.reports, c.heard = j.Reports, min(j.Heard, len(s.says))
 		c.hellos, c.greets = j.Hellos, j.Hellos
 		c.answers.Store(j.Answers)
+		c.lines.Store(j.Lines)
 		c.colors.Store(colorsOf(j.Draws, j.Colors))
 		c.moved.Store(c.watches)
 		s.tree.tab(func(tb *tab) bool {

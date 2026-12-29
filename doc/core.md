@@ -18,6 +18,7 @@ A core is one terminal's parser and screen, with the lines that scrolled off it:
 - `Mark(kind, y, x, back)`: the shell's mark nearest to a cell, ahead of it or behind it, with the
   command it is of; `Dir(dst)`: the directory the program told; `Line(dst, n)`: command `n`'s line
   ([A shell's marks](#a-shells-marks)).
+- `Edit(dst, n)`: a line that a shell's editor said it holds ([The line of a shell's editor](#the-line-of-a-shells-editor)).
 - `Damage(dst)`: the rows changed and the lines scrolled since the last call.
 - `Replies(dst)`: the bytes that answer the program since the last call.
 - `State()`, `Title(dst)`: the size, the cursor, the modes, the counts; the title.
@@ -201,7 +202,7 @@ it may say the command's line. By OSC 7 it says its directory. The lines that ha
   the `D` right ahead of it said again, of the same status at the same cell, as zsh says every end with
   the README's lines, the mark is still that of the command which ended.
 - What follows a letter behind a semicolon is read past, but for `D`'s status, a `C`'s line and `A;k=s` or
-  `A;k=c`, the prompt of a line that goes on, which is no mark. Other letters are none.
+  `A;k=c`, the prompt of a line that goes on, which is no mark. Other letters but `E` are none.
 - A `C`'s line is the last behind it, `cmdline_url=` by `%XX`, as fish says it from 4 on, or `cmdline=` as
   `printf %q` of bash or zsh quotes one, as the README's lines and kitty's do: a backslash ahead of a character,
   `'...'` and `$'...'`. One of no bytes, of more than `LineMost` (64 KiB), or whose quote is not closed is none.
@@ -210,8 +211,24 @@ it may say the command's line. By OSC 7 it says its directory. The lines that ha
   Where a program moved the cursor up among prompts, so that a later command's mark is the oldest, those
   before that one have none. 1 MiB is held in all, each line counted with 32 bytes of its own, the oldest let go
   of first.
+- `E` is no mark: `OSC 133 ; E ; n ; x ; text`, the line that the shell's editor [holds](#the-line-of-a-shells-editor).
 - `Dir` is OSC 7's URI as it came, one past 4,096 bytes dropped, and `State().Dirs` counts them.
 - RIS and DECSTR change nothing of what a shell said; RIS erases the screen, and its marks so.
+
+### The line of a shell's editor
+
+`OSC 133 ; E ; n ; x ; text`, ended by BEL or ST, says what the line is that a shell's editor holds.
+
+- `n` is one digit, the question that the line answers, whoever put that. With none a line begins: `x` is 0 then and
+  `text` empty.
+- `x` is the cursor in runes from 0, 65,536 at most. A core does not hold it to the text.
+- `text` is all the rest, a semicolon too: any byte may be `%XX`, and a `%`, a control character below U+0020 and
+  DEL always are. As it is meant it is UTF-8 with no NUL, 64 KiB at most.
+- One of any other form is dropped whole and not counted: no text is cut, and none is told by halves.
+- `State().Edits` counts them, and `Edit` gives one of the last eight by that count: its question, -1 for none, its
+  cursor, its text, and `State().Commands` as it was said, so that a caller knows whether a command began since.
+- It lays no mark and changes no row. A saved core has none: one made of it counts from 0.
+- Any program may print it. A core judges neither who did nor what the text is.
 
 ## Damage
 

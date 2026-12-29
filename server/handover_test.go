@@ -1152,6 +1152,57 @@ func TestWhatAClientWaitsForComesAcrossAHandOver(t *testing.T) {
 			}
 			s.put("stop")
 		}},
+		{"the lines an editor said", "alterm", func(t *testing.T, s *stage, a, b *client) {
+			const says = `read x; for n in 1 2 3 4 5; do printf '\033]133;E;%d;0;%s\a' $n $0; done; echo here; read x; printf '\033]133;E;6;0;\a'; read x`
+			a.send(&wire.Watch{Lines: true})
+			one := a.attach(0, 20, 5, "sh", "-c", says, "one")
+			a.update()
+			a.send(&wire.Attach{Cols: 500, Rows: 200, Argv: []string{"sh", "-c", "read x"}})
+			first := make([]byte, 100) // as above: nothing more goes while this is not read
+			if _, err := io.ReadFull(a.nc, first); err != nil {
+				t.Fatal(err)
+			}
+			a.buf = append(a.buf, first...)
+			a.send(&wire.Attach{Cols: 20, Rows: 5, Argv: []string{"sh", "-c", says, "two"}}) // whose first update waits too
+			two := uint32(0)
+			for i := 0; i < 5000 && two == 0; i++ {
+				if l := b.list(); len(l) == 3 {
+					two = l[2].ID
+				}
+				time.Sleep(time.Millisecond)
+			}
+			for _, id := range []uint32{one, two} {
+				b.attach(id, 20, 5)
+				b.send(typed(id, "\n"))
+				b.shows(id, "here")
+			}
+			s.replaced("alterm")
+			got := map[uint32]string{}
+			hears := func(id uint32, want string) {
+				t.Helper()
+				a.until("its lines", func(m wire.Message) bool {
+					switch m := m.(type) {
+					case *wire.Line:
+						got[m.Session] += fmt.Sprintf("%d%s ", m.N, m.Text)
+					case *wire.Update:
+						if m.Session == id && m.Edited && got[id] == want {
+							return true
+						}
+					}
+					return got[id] == want && strings.Contains(a.text(id), "here") && len(want) < 26
+				})
+			}
+			hears(one, "1one 2one 3one 4one 5one ")
+			hears(two, "1two 2two 3two 4two 5two ")
+			for _, id := range []uint32{one, two} {
+				a.send(typed(id, "\n"))
+			}
+			hears(one, "1one 2one 3one 4one 5one 6 ")
+			hears(two, "1two 2two 3two 4two 5two 6 ")
+			if n := a.states[one].Edits; n != 1 {
+				t.Errorf("the server that took its place counts %d lines", n)
+			}
+		}},
 		{"an end", "alterm", func(t *testing.T, s *stage, a, b *client) {
 			b.attach(0, 20, 5, "sh", "-c", "read x")
 			a.acks = false

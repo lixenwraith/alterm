@@ -97,6 +97,17 @@ struct core_mark {
 	uint32_t command;
 };
 
+/* EditsHeld is how many of the lines that a shell's editor says a core keeps, the last ones */
+#define CORE_EDITS_HELD 8
+
+/* Edit is a line that a shell's editor holds, by State.Edits as it said so, 0 for one the core holds no
+ * more; Commands as State's was then; the question, 0 to 9, that it answers, -1 where a line begins; and
+ * its cursor in runes, as the shell has it: LineMost at most, past the line's end or not */
+struct core_edit {
+	uint32_t n, commands;
+	int32_t asked, x;
+};
+
 /* State is what a view and an input encoder read of a core beside its cells.
  * It is laid out as its C struct: fixed-width fields and no pointers. */
 struct core_state {
@@ -118,6 +129,7 @@ struct core_state {
 	uint8_t asked; /* which selection each of the last eight questions was for, the last's the lowest bit: set for the primary */
 	uint32_t asks; /* the questions for a selection so far, but those a program that may not is answered at once */
 	uint32_t cursor_color; /* the color the program set for the cursor, OSC 12, as Palette has one, 0 for none */
+	uint32_t edits; /* the lines that a shell's editor said it holds so far, which a saved core has none of */
 };
 
 /* Mode is the set of modes a program has turned on */
@@ -255,6 +267,11 @@ size_t core_dir(struct core *c, uint8_t *buf, size_t cap);
  * none where that told none or the core holds it no more. It is a program's bytes, a control
  * character or any other among them. */
 size_t core_line(struct core *c, uint32_t n, uint8_t *buf, size_t cap);
+
+/* The text of the n-th line that a shell's editor said, by the state's edits, and at of what else
+ * that said of it: all 0 where it is none of the last CORE_EDITS_HELD. It is UTF-8 of CORE_LINE_MOST
+ * bytes at most with no NUL, any other control character among it: whoever printed it. */
+size_t core_edit(struct core *c, uint32_t n, uint8_t *buf, size_t cap, struct core_edit *of);
 
 /* What the program last put on selection sel, a CORE_SEL_*, and at set the state's copies
  * it was put there at: 0 where it put nothing, and for any other sel */

@@ -75,7 +75,7 @@ func TestAMessageParsesBackAsItWasSent(t *testing.T) {
 		&Facts{Pane: Pane{ID: 9, Copies: 2, Rang: true, Program: "sh", Title: "t", Dir: "/", Host: "h", Command: Command{Mark: 3, Status: -1, Began: 5}},
 			CursorColor: 1<<24 | 0x102030, Line: strings.Repeat("\x1b", core.LineMost)},
 		&Facts{Pane: Pane{ID: 9, Synced: true, Reads: true}}, &Facts{Pane: Pane{ID: 9, Reads: true}},
-		&Watch{}, &Watch{Reports: true}, &Watch{Answers: true}, &Watch{Script: true}, &Watch{Hellos: true}, &Watch{Reports: true, Script: true, Hellos: true},
+		&Watch{}, &Watch{Reports: true}, &Watch{Answers: true}, &Watch{Script: true}, &Watch{Hellos: true}, &Watch{Lines: true}, &Watch{Reports: true, Script: true, Hellos: true, Lines: true}, &Line{Session: 1 << 31, N: -1}, &Line{Session: 2, N: 9, X: 1 << 16, Text: "a\x1b字"},
 		&Start{Attach: Attach{Cols: 1, Rows: 1, Dir: "/", Argv: []string{"sh"}, N: 3, Place: Place{Side: SideLeft, To: 9}}, Stay: true}, &Start{},
 		&Typed{Session: 9, Text: "a\x00\xff\n", Event: terminal.Event{Type: terminal.EventKey, Key: terminal.KeyEnter}}, &Typed{Session: 9},
 		&Typed{Session: 9, Event: terminal.Event{Type: terminal.EventPaste, Text: "a\nb"}},
@@ -280,9 +280,9 @@ func TestAnAltermIsOlderAsItsBuildWasMade(t *testing.T) {
 	}
 }
 
-// The color that a program set for the cursor goes with an update as it changes, and with no other: an
-// update with none is what it was
-func TestACursorsColorGoesAsItChanges(t *testing.T) {
+// The color that a program set for the cursor and how many lines an editor said go with an update as they
+// change, and with no other: an update with neither is what it was
+func TestAColorAndACountGoAsTheyChange(t *testing.T) {
 	st := core.State{Cols: 1, Rows: 1, Cursor: 6, Keys: 3}
 	none := Append(nil, &Update{Seq: 1, State: st})
 	st.CursorColor = 1<<24 | 0x102030
@@ -293,9 +293,33 @@ func TestACursorsColorGoesAsItChanges(t *testing.T) {
 	if u := parsed(t, said).(*Update); !u.Recolored || u.State != st || len(said) != len(none)+4 {
 		t.Errorf("one that says it is of %d bytes, for %d, and parses as %+v", len(said), len(none), u)
 	}
+	st.Edits = 1 << 31 // and how many lines an editor said alike
+	if b := Append(nil, &Update{Seq: 1, State: st}); !slices.Equal(b, none) {
+		t.Errorf("an update that does not say how many lines there were is %q, and with none %q", b, none)
+	}
+	said = Append(nil, &Update{Seq: 1, State: st, Recolored: true, Edited: true})
+	if u := parsed(t, said).(*Update); !u.Recolored || !u.Edited || u.State != st || len(said) != len(none)+8 {
+		t.Errorf("one that says both is of %d bytes, for %d, and parses as %+v", len(said), len(none), u)
+	}
 	st.CursorColor = 1
 	if _, err := Parse(TypeUpdate, Append(nil, &Update{State: st, Recolored: true})[5:]); err != ErrPayload {
 		t.Errorf("a color that is none: %v, want %v", err, ErrPayload)
+	}
+}
+
+// A line that no core keeps is refused: of a question or a cursor there is none of, one that begins and
+// holds something, and a text too long, with a NUL or that is no UTF-8
+func TestALineNoEditorSaidIsRefused(t *testing.T) {
+	whole := strings.Repeat("a", core.LineMost)
+	for _, m := range []Line{{N: 9, X: core.LineMost, Text: whole}, {N: -1}, {Text: "é\x1b\n"}} {
+		if got := parsed(t, Append(nil, &m)).(*Line); *got != m {
+			t.Errorf("%.80q parses as %.80q", fmt.Sprint(m), fmt.Sprint(*got))
+		}
+	}
+	for _, m := range []Line{{N: 10}, {N: -2}, {X: core.LineMost + 1}, {X: -1}, {N: -1, X: 1}, {N: -1, Text: "a"}, {Text: whole + "a"}, {Text: "a\x00"}, {Text: "\xff"}} {
+		if _, err := Parse(TypeLine, Append(nil, &m)[5:]); err != ErrPayload {
+			t.Errorf("%.80q: %v, want %v", fmt.Sprint(m), err, ErrPayload)
+		}
 	}
 }
 
@@ -484,6 +508,7 @@ func FuzzAnyBytesAreMessagesOrRefused(f *testing.F) {
 		&Search{N: 1, Back: true, Lines: 1 << 33, From: Spot{-9, -1}, Text: "ё x"}, &Found{N: 1, Found: true, First: Spot{-9, 2}, Last: Spot{-8, 0}},
 		&Mark{N: 2, Kind: 4, From: Spot{-9, -1}}, &Look{Session: 1}, &Facts{Pane: Pane{ID: 1, Host: "h", Command: Command{Status: -1}}, CursorColor: 1 << 24, Line: "l\x1b"},
 		&Hello{Alterm: "v0.41.0"}, &Update{State: core.State{Cols: 3, Rows: 2, CursorColor: 1<<24 | 5}, Recolored: true},
+		&Line{Session: 1, N: 3, X: 2, Text: "a é"}, &Update{State: core.State{Cols: 3, Rows: 2, Edits: 7}, Edited: true},
 		&Update{State: core.State{Cols: 3, Rows: 2}, Dirty: []uint64{3}, Planes: []uint64{1}, Row: func(int) []core.Cell { return cells },
 			Extra: func(int) []core.Extra { return extras }},
 		&Attach{N: 3, Place: Place{Side: SideRight, To: 1}}, &Kill{Session: 1, N: 4}, &Error{Text: "no pane 1", N: 4}, &Watch{Reports: true},

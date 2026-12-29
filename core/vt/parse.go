@@ -1,6 +1,7 @@
 package vt
 
 import (
+	"bytes"
 	"encoding/binary"
 	"math/bits"
 	"strconv"
@@ -116,7 +117,9 @@ var table = func() (t [nstates][256]uint8) {
 	on(csiInter, 0x40, 0x7e, csiDispatch, ground)
 	on(csiIgnore, 0x40, 0x7e, none, ground)
 
-	on(oscString, 0x20, 0xff, oscPut, oscString)
+	on(oscString, 0x00, 0x17, oscPut, oscString)
+	on(oscString, 0x19, 0x19, oscPut, oscString)
+	on(oscString, 0x1c, 0xff, oscPut, oscString)
 	on(oscString, 0x07, 0x07, oscEnd, ground)
 	on(oscString, 0x1b, 0x1b, oscEsc, escape)
 	on(dcsString, 0x20, 0x7e, dcsPut, dcsString)
@@ -185,8 +188,11 @@ func (v *VT) Feed(p []byte) {
 }
 
 // gather keeps the run of an OSC's bytes that p starts with, as far as those are kept, and returns
-// its length
+// its length. A control character is passed over, but in a line of an editor's, which is none by that.
 func (v *VT) gather(p []byte) int {
+	if p[0] < ' ' && !bytes.HasPrefix(v.osc, editing) {
+		return 1
+	}
 	n := 1
 	for n < len(p) && p[n] >= ' ' {
 		n++

@@ -123,6 +123,17 @@ type Mark struct {
 	Command      uint32
 }
 
+// EditsHeld is how many of the lines that a shell's editor says a core keeps, the last ones
+const EditsHeld = 8
+
+// Edit is a line that a shell's editor holds, by State.Edits as it said so, 0 for one the core holds no
+// more; Commands as State's was then; the question, 0 to 9, that it answers, -1 where a line begins; and
+// its cursor in runes, as the shell has it: LineMost at most, past the line's end or not
+type Edit struct {
+	N, Commands uint32
+	Asked, X    int32
+}
+
 // Core is one terminal's parser and screen, with the lines that scrolled off it.
 // Rows are numbered from the screen's top row, 0: row -1 is the newest line of
 // history, down to -State().History. A Core is not safe for concurrent use.
@@ -169,6 +180,11 @@ type Core interface {
 	// shell told it: nothing where that told none, or where the core holds it no more. It is a
 	// program's bytes, a control character or any other among them.
 	Line(dst []byte, n uint32) []byte
+
+	// Edit appends to dst the text of the n-th line that a shell's editor said, by State().Edits, and
+	// returns what else that said of it, all 0 where it is none of the last EditsHeld. The text is
+	// UTF-8 of LineMost bytes at most with no NUL, any other control character among it: whoever printed it.
+	Edit(dst []byte, n uint32) ([]byte, Edit)
 
 	// Damage returns, in dst's storage, a bit for each screen row that changed
 	// since the last call, and the lines the main screen moved up into history
@@ -243,6 +259,7 @@ type State struct {
 	Asks  uint32 // the questions for a selection so far, but those a program that may not is answered at once
 
 	CursorColor uint32 // the color the program set for the cursor, OSC 12, as Palette has one, 0 for none
+	Edits       uint32 // the lines that a shell's editor said it holds so far, which a saved core has none of
 }
 
 // Mode is the set of modes a program has turned on

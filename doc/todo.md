@@ -58,6 +58,16 @@ prompt at the right. Closes with the line that the shell said asked for by the n
 (`Found.Command`, a `Fetch` of `wire.FetchLine`), and the cells where that has none. It is a program's bytes: the
 clipboard takes it as it is, and the strip shows it cleaned.
 
+## No client asks for the line that a shell's editor holds
+
+- Priority: P2
+- Affected files: `client/`
+
+A shell may say by `OSC 133 ; E` what line its editor holds, and a client that sets `wire.Watch.Lines` is sent each as
+a `wire.Line`, ahead of the update whose `State.Edits` counts it. Closes with a line edited in alterm, begun and gone on
+with by what those say. Any program may print one: the client takes one for its question alone, of the pane it asked,
+with a shell in front there, and draws no control character of its text.
+
 ## What tmux has and alterm has not
 
 - Priority: P3

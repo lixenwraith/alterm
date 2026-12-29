@@ -139,6 +139,13 @@ func core_line(c *C.struct_core, n C.uint32_t, buf *C.uint8_t, size C.size_t) C.
 	return put(at(c).Line(nil, uint32(n)), buf, size)
 }
 
+//export core_edit
+func core_edit(c *C.struct_core, n C.uint32_t, buf *C.uint8_t, size C.size_t, of *C.struct_core_edit) C.size_t {
+	text, e := at(c).Edit(nil, uint32(n))
+	*(*core.Edit)(unsafe.Pointer(of)) = e
+	return put(text, buf, size)
+}
+
 //export core_mark
 func core_mark(c *C.struct_core, kind C.uint8_t, y, x, back C.int32_t, found *C.struct_core_mark) C.int32_t {
 	m, ok := at(c).Mark(uint8(kind), int(y), int(x), back != 0)

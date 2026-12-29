@@ -320,7 +320,8 @@ type conn struct {
 	watches, whole, hears bool
 	reports               bool // it is told what the server says too, of which it heard so much
 	heard                 int
-	hellos, greets        bool // it is told by a Hello that another alterm serves, and is owed that
+	lines                 atomic.Bool // it is told of what an editor said it holds
+	hellos, greets        bool        // it is told by a Hello that another alterm serves, and is owed that
 	told                  uint64
 	did, said             uint32
 	group                 uint32
@@ -586,6 +587,7 @@ func (c *conn) handle(kind wire.Type, payload []byte) bool {
 		c.s.mu.Lock()
 		c.watches, c.whole, c.told, c.reports, c.script, c.hellos = true, true, 0, m.Reports, m.Script, m.Hellos
 		c.answers.Store(m.Answers)
+		c.lines.Store(m.Lines)
 		c.owed(c.did)
 		c.s.mu.Unlock()
 	case *wire.Colors:

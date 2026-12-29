@@ -110,8 +110,11 @@ func Check(t testing.TB, tier Tier, new New, in []byte, cut int) {
 	before := snap(whole)
 	whole.Feed(in)
 	parts.Feed(in[:cut])
-	saved := save(t, parts, in[:cut])
+	saved, edits := save(t, parts, in[:cut]), parts.State().Edits
 	moved := made(t, new, saved, in[:cut])
+	if n := moved.State().Edits; n != 0 {
+		t.Fatalf("%q cut at %d: a core made of the one saved there has %d lines that an editor said", in, cut, n)
+	}
 	parts.Feed(in[cut:])
 	moved.Feed(in[cut:])
 	dirty, scrolled := whole.Damage(nil)
@@ -131,6 +134,9 @@ func Check(t testing.TB, tier Tier, new New, in []byte, cut int) {
 			in, cut, a, dirty, scrolled, b, dirtyMoved, scrolledMoved)
 	}
 	st := whole.State()
+	if n, after := parts.State().Edits, moved.State().Edits; n != st.Edits || after != st.Edits-edits {
+		t.Fatalf("%q has %d lines that an editor said, cut at %d %d, and %d behind it, not %d", in, st.Edits, cut, n, after, st.Edits-edits)
+	}
 	switch {
 	case st.Cols != cols || st.Rows != rows:
 		t.Fatalf("%q leaves a screen of %d by %d, made %d by %d", in, st.Cols, st.Rows, cols, rows)
@@ -251,6 +257,7 @@ func FuzzCheck(f *testing.F, tier Tier, new New) {
 		"\x1b[?47h漢a\x1b[?47l\x1b[?47h\x1b[?1049s\x1b[?1047l\x1b[?1049r", "\x1b]12;#123;?\a\x1b]5;0;?\a\x1b[?6n\x1b[?63;1048575n\x1bP$qt\x1b\\\x1b#8",
 		"\x1b]133;A\a$ \x1b]133;B\als\r\n\x1b]133;C\aabcdefghijkl\x1b]133;D;2\a漢\x1b[1;3H\x1b[2@\x1b[K\x1b[L\x1b[2;1H\x1b[P\x1b[J\x1b]7;file://h/d\a",
 		"\x1b]133;C;cmdline_url=a%20%1b%\a\r\n\n\x1b]133;D\a\x1b]133;C;cmdline=a\\ $'\\033\\x1\\u6f22\\c'\a\r\n\n\n\x1b]133;C;cmdline='\a",
+		"\x1b]133;E;;0;\a\x1b]133;E;1;2;a%20%1b字\x1b\\\x1b]133;E;0;65536;%\a\x1b]133;E;9;3;a;b\a\x1b]133;C\a\x1b]133;E;2;0;\n\a",
 		"\x1b[?69h\x1b[2;5s\x1b[2;4rabcd\x1b]133;D\ae\x1b]133;A;k=s\a\x1b[S\x1b[T\x1b['}\x1b[?47h\x1b]133;C\a\r\n\n\n\n",
 		"e\u0301👨\u200d👩x\u2764\ufe0f\x1b[1;1H\u0301👍\U0001f3fd\x1b[2b漢\u0301\x1b[4h\u200d字\r\n\U0001f3fd\u200da"} {
 		f.Add([]byte(s), len(s)/2)
@@ -288,6 +295,13 @@ func (s snapshot) sound(t testing.TB, in []byte) {
 		if m.Y < -s.state.History || m.Y >= s.state.Rows || m.X < 0 || int(m.X) > cols || m.Status < -1 || m.Status > 255 ||
 			m.kind != core.MarkEnd && m.Status >= 0 || m.Command > s.state.Commands || m.kind < core.MarkOutput && m.Command != 0 || !slices.Equal(s.marks, s.back) || i >= core.MarkMost && s.marks[i-core.MarkMost].Y == m.Y {
 			t.Fatalf("%q leaves the marks %v, and found from the last up %v", in, s.marks, s.back)
+		}
+	}
+	for i, e := range s.edits {
+		if held := i > 0 && i < len(s.edits)-1; !held && e != (edit{}) ||
+			held && (e.N != s.state.Edits+uint32(i+2-len(s.edits)) || e.Asked < -1 || e.Asked > 9 || e.X < 0 || e.X > core.LineMost || e.Commands > s.state.Commands ||
+				len(e.text) > core.LineMost || !utf8.ValidString(e.text) || strings.Contains(e.text, "\x00") || e.Asked < 0 && (e.X > 0 || e.text != "")) {
+			t.Fatalf("%q leaves %d lines that an editor said, and of those about the last %d %+v", in, s.state.Edits, core.EditsHeld, s.edits)
 		}
 	}
 	n, failed := 0, len(s.failed)/2 // those with a command's number, and any of a core saved with none
@@ -470,7 +484,24 @@ type snapshot struct {
 	dir            string
 	behind         back
 	told           string   // the lines of the commands its marks are of, and of the last
+	edits          []edit   // those that an editor said, with the one ahead of what is held and the one to come
 	clusters       []string // each cluster's runes, by its number less core.ClusterFirst
+}
+
+// edit is a line that a shell's editor said
+type edit struct {
+	core.Edit
+	text string
+}
+
+// editsOf is what a core has of the lines numbered around those it holds
+func editsOf(k core.Core) (all []edit) {
+	made := k.State().Edits
+	for n := made - min(made, core.EditsHeld); n-1 != made+1; n++ {
+		text, e := k.Edit([]byte(">"), n)
+		all = append(all, edit{e, string(text[1:])})
+	}
+	return all
 }
 
 // back is the rows of a screen, as a call after another has them
@@ -503,7 +534,7 @@ func snap(k core.Core) snapshot {
 	k.Rows(s.cells[rows*cols:], -hist, hist)
 	k.Extras(s.extras, 0, rows)
 	k.Extras(s.extras[rows*cols:], -hist, hist)
-	s.behind = backs(k)
+	s.behind, s.edits = backs(k), editsOf(k)
 	s.wraps = k.Wraps(nil, -hist, rows+hist)
 	shown, held := k.Planes(nil, 0, rows), k.Planes(nil, -hist, hist)
 	s.planes = make([]uint64, (rows+hist+63)>>6) // the screen's marks, then history's, as the cells lie
@@ -653,7 +684,16 @@ func (s snapshot) under() (core.Cell, bool) {
 	return row[x], x < cols-1 && (x < n || s.on(int(s.state.History)+y))
 }
 
+// equal is whether two cores hold the same: of the lines that an editor said the last alone, as many as both
+// were told, since one made of a saved core has none from before
 func (s snapshot) equal(o snapshot) bool {
+	for i := range int(min(s.state.Edits, o.state.Edits, core.EditsHeld)) {
+		a, b := s.edits[len(s.edits)-2-i], o.edits[len(o.edits)-2-i]
+		if a.N, b.N = a.N-s.state.Edits, b.N-o.state.Edits; a != b {
+			return false
+		}
+	}
+	s.state.Edits, o.state.Edits = 0, 0
 	return s.state == o.state && s.title == o.title && s.replies == o.replies && s.selections == o.selections &&
 		s.links == o.links && slices.Equal(s.marks, o.marks) && slices.Equal(s.failed, o.failed) && s.dir == o.dir && s.told == o.told && slices.Equal(s.clusters, o.clusters) && slices.Equal(s.cells, o.cells) && slices.Equal(s.extras, o.extras) &&
 		slices.Equal(s.wraps, o.wraps) && slices.Equal(s.planes, o.planes) && slices.Equal(s.palette, o.palette) && s.behind.equal(o.behind)

@@ -81,6 +81,7 @@ const (
 	TypeAnswer // to the server, only in answer to an Asked
 	TypeStart  // to the server, as is the next, each of one that shows nothing
 	TypeTyped
+	TypeLine // to the client
 )
 
 // Errors a frame or a payload is refused with
@@ -247,13 +248,14 @@ type Attached struct {
 // the rows Dirty marks, with its state and the rows that wrap, and the extras
 // of those of them Planes marks. Row and Extra give a sender each marked row's
 // cells and extras; a receiver calls Apply, and ApplyExtras to keep the extras. State's
-// CursorColor is told where Recolored is set, and else is the one told last, none yet
-// behind an Attached.
+// CursorColor is told where Recolored is set, and its Edits, to a client that asked for each Line, where
+// Edited is: else either is the one told last, none yet behind an Attached.
 type Update struct {
 	Session, Seq  uint32
 	Scrolled      int
 	State         core.State
 	Recolored     bool
+	Edited        bool
 	Wraps, Dirty  []uint64
 	Planes        []uint64 // rows of Dirty that may hold an extra
 	Row           func(y int) []core.Cell
@@ -394,8 +396,20 @@ type (
 // thing the server has to tell, by a Report; and with Answers the client says that it answers an
 // Asked. A client that says neither is sent neither. One of a Script shows nothing: what it changes
 // makes it no client that typed last, whose sizes a tab takes. With Hellos a server that takes this
-// one's place says Hello to the client, which stays: the alterm it is may be another.
-type Watch struct{ Reports, Answers, Script, Hellos bool }
+// one's place says Hello to the client, which stays: the alterm it is may be another. With Lines it
+// is sent each Line of the sessions it is attached to.
+type Watch struct{ Reports, Answers, Script, Hellos, Lines bool }
+
+// Line is a line that a shell's editor said it holds, as core.Core.Edit has it: the question N, 0 to 9,
+// that it answers, -1 where a line begins, its cursor X in runes and its text. Each goes once, in order,
+// ahead of the Update whose State counts it, but those that a client is too slow for; and the last one
+// behind an attach's first Update, where no command began since. Any program may say one, with any
+// control characters in its text but NUL.
+type Line struct {
+	Session uint32
+	N, X    int
+	Text    string
+}
 
 // Colors are those the client draws in, as core.Core.Own takes them: with them a program that
 // asks is answered while this client is the one that typed last
@@ -570,6 +584,7 @@ func (*Asked) Type() Type    { return TypeAsked }
 func (*Answer) Type() Type   { return TypeAnswer }
 func (*Start) Type() Type    { return TypeStart }
 func (*Typed) Type() Type    { return TypeTyped }
+func (*Line) Type() Type     { return TypeLine }
 
 // news makes an empty message of each type
 var news = [...]func() Message{
@@ -589,6 +604,7 @@ var news = [...]func() Message{
 	TypeColors: func() Message { return new(Colors) }, TypeReport: func() Message { return new(Report) },
 	TypeAsked: func() Message { return new(Asked) }, TypeAnswer: func() Message { return new(Answer) },
 	TypeStart: func() Message { return new(Start) }, TypeTyped: func() Message { return new(Typed) },
+	TypeLine: func() Message { return new(Line) },
 }
 
 // Append appends m's frame to dst
@@ -986,11 +1002,24 @@ func (d *dec) color() uint32 {
 }
 
 func (m *Watch) put(b []byte) []byte {
-	return append(b, bitsOf(m.Reports, m.Script, m.Hellos), bitsOf(m.Answers))
+	return append(b, bitsOf(m.Reports, m.Script, m.Hellos, m.Lines), bitsOf(m.Answers))
 }
 func (m *Watch) get(d *dec) {
 	asks := d.u8()
-	m.Reports, m.Script, m.Hellos, m.Answers = asks&1 != 0, asks&2 != 0, asks&4 != 0, d.flag()
+	m.Reports, m.Script, m.Hellos, m.Lines, m.Answers = asks&1 != 0, asks&2 != 0, asks&4 != 0, asks&8 != 0, d.flag()
+}
+
+func (m *Line) put(b []byte) []byte {
+	return str(u32(append(u32(b, m.Session), byte(m.N)), uint32(m.X)), m.Text)
+}
+
+// A Line is refused where no editor's is so: a core drops such
+func (m *Line) get(d *dec) {
+	m.Session, m.N, m.X, m.Text = d.u32(), int(int8(d.u8())), int(d.u32()), d.str()
+	if m.N < -1 || m.N > 9 || m.X > core.LineMost || len(m.Text) > core.LineMost || !utf8.ValidString(m.Text) || strings.IndexByte(m.Text, 0) >= 0 ||
+		m.N < 0 && (m.X > 0 || m.Text != "") {
+		d.err = ErrPayload
+	}
 }
 
 // bitsOf is a byte of flags, the first its lowest bit. A peer passes over one it does not know.
@@ -1213,13 +1242,20 @@ func marked(m []uint64) (n int) {
 	return n
 }
 
-// recolored is the bit of an Update's byte of the cursor's shape that says its color comes behind it
-const recolored = 1 << 7
+// What the bits of an Update's byte of the cursor's shape above that say comes behind it: its color, and
+// how many lines an editor said
+const recolored, edited = 1 << 7, 1 << 6
 
 func (m *Update) put(b []byte) []byte {
-	if b = putState(u32(u32(u32(b, m.Session), m.Seq), uint32(m.Scrolled)), m.State); m.Recolored {
-		b[len(b)-1] |= recolored
+	b = putState(u32(u32(u32(b, m.Session), m.Seq), uint32(m.Scrolled)), m.State)
+	shape := len(b) - 1
+	if m.Recolored {
+		b[shape] |= recolored
 		b = u32(b, m.State.CursorColor)
+	}
+	if m.Edited {
+		b[shape] |= edited
+		b = u32(b, m.State.Edits)
 	}
 	b = words(words(words(b, m.Wraps), m.Dirty), m.Planes)
 	for w, word := range m.Dirty {
@@ -1240,8 +1276,13 @@ func (m *Update) put(b []byte) []byte {
 // those of the rows marked
 func (m *Update) get(d *dec) {
 	m.Session, m.Seq, m.Scrolled, m.State = d.u32(), d.u32(), int(d.u32()), d.state()
-	if m.Recolored = m.State.Cursor&recolored != 0; m.Recolored {
-		m.State.Cursor, m.State.CursorColor = m.State.Cursor&^recolored, d.color()
+	says := m.State.Cursor
+	m.State.Cursor &^= recolored | edited
+	if m.Recolored = says&recolored != 0; m.Recolored {
+		m.State.CursorColor = d.color()
+	}
+	if m.Edited = says&edited != 0; m.Edited {
+		m.State.Edits = d.u32()
 	}
 	m.Wraps, m.Dirty, m.Planes = d.words(m.Wraps), d.words(m.Dirty), d.words(m.Planes)
 	cols, rows := int(m.State.Cols), int(m.State.Rows)

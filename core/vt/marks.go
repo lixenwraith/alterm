@@ -55,8 +55,12 @@ func statusOf(status []byte) uint16 {
 // shell acts on OSC 133: A as a prompt begins, B as the command line does, C as a command does
 // and D as it ends, with its status. A D with no C ahead of it ends none, but where it is one said
 // again, as zsh does: once ahead of its sign for output that ends in no line's end, and once by its hook.
+// E is no mark: a line that the shell's editor holds.
 func (v *VT) shell(arg []byte) {
 	what, more, args := cut(arg)
+	if string(what) == "E" {
+		v.editor(more)
+	}
 	if len(what) != 1 || what[0] < 'A' || what[0] > 'D' {
 		return
 	}
@@ -358,6 +362,62 @@ func (v *VT) Line(dst []byte, n uint32) []byte {
 		return dst
 	}
 	return append(dst, v.told[i].line...)
+}
+
+// edit is a line that a shell's editor said, text what it holds
+type edit struct {
+	core.Edit
+	text []byte
+}
+
+// editor keeps the line of OSC 133;E;n;x;text: n is the digit of the question it answers, or none as a
+// line begins, which is empty; x is its cursor; and text is the rest, every control character and % in
+// it as %XX. One of any other form is dropped whole, and not counted.
+func (v *VT) editor(params []byte) {
+	n, params, _ := cut(params)
+	at, text, whole := cut(params)
+	x, err := strconv.ParseUint(string(at), 10, 32)
+	if !whole || err != nil || x > core.LineMost || v.long || len(n) > 1 || len(n) == 1 && n[0]-'0' > 9 {
+		return
+	}
+	asked := int32(-1)
+	if len(n) == 1 {
+		asked = int32(n[0] - '0')
+	} else if x > 0 || len(text) > 0 {
+		return
+	}
+	k := 0 // what is decoded lies ahead of what is read, in the same bytes
+	for i := 0; i < len(text); i, k = i+1, k+1 {
+		b := text[i]
+		if b < ' ' || b == 0x7f {
+			return
+		}
+		if b == '%' {
+			if i+2 >= len(text) {
+				return
+			}
+			d, ok := digits(text[i+1 : i+3])
+			if !ok {
+				return
+			}
+			b, i = byte(d), i+2
+		}
+		text[k] = b
+	}
+	if text = text[:k]; k > core.LineMost || !utf8.Valid(text) || bytes.IndexByte(text, 0) >= 0 {
+		return
+	}
+	v.edits++
+	e := &v.edited[v.edits%core.EditsHeld]
+	e.Edit, e.text = core.Edit{N: v.edits, Commands: v.commands, Asked: asked, X: int32(x)}, append(e.text[:0], text...)
+}
+
+// Edit gives the n-th line that an editor said, where it is one of the last
+func (v *VT) Edit(dst []byte, n uint32) ([]byte, core.Edit) {
+	if e := &v.edited[n%core.EditsHeld]; e.N == n {
+		return append(dst, e.text...), e.Edit
+	}
+	return dst, core.Edit{}
 }
 
 // unescaped is b with each %XX the byte it names, any other % as it is

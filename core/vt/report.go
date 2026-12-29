@@ -26,14 +26,20 @@ func (v *VT) reply(at int, s string) {
 	}
 }
 
-// longest is how many bytes of the OSC being read are kept: of a selection, and of a command that
-// begins, whose line may take four for each of its own, more than of any other
+// editing is what the OSC of a line that a shell's editor holds begins with
+var editing = []byte("133;E;")
+
+// longest is how many bytes of the OSC being read are kept: of a selection, of a command that
+// begins, whose line may take four for each of its own, and of an editor's line, which may take three,
+// more than of any other
 func (v *VT) longest() int {
 	switch {
 	case bytes.HasPrefix(v.osc, []byte("52;")):
 		return clipMax
 	case bytes.HasPrefix(v.osc, []byte("133;C;")):
 		return 4*core.LineMost + stringMax
+	case bytes.HasPrefix(v.osc, editing):
+		return 3*core.LineMost + stringMax
 	}
 	return stringMax
 }
