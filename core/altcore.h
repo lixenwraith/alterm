@@ -108,6 +108,16 @@ struct core_edit {
 	int32_t asked, x;
 };
 
+/* Place is a cell: X of row Y, as Rows numbers them */
+struct core_place {
+	int32_t y, x;
+};
+
+/* What Where answers */
+#define CORE_WHERE_NONE 0 /* the core knows no row that was that */
+#define CORE_WHERE_FOUND 1 /* its place now */
+#define CORE_WHERE_MORE 2 /* not yet: asked again it goes on from as far as it came */
+
 /* State is what a view and an input encoder read of a core beside its cells.
  * It is laid out as its C struct: fixed-width fields and no pointers. */
 struct core_state {
@@ -227,6 +237,13 @@ void core_state(struct core *c, struct core_state *state);
  * last ahead of it where back is not 0 and else the first behind it, and sets at to it: 1,
  * or 0 where there is none and at is all 0 */
 int32_t core_mark(struct core *c, uint8_t kind, int32_t y, int32_t x, int32_t back, struct core_mark *at);
+
+/* Finds cell x of row y of the main screen's and history's, as those were numbered while the
+ * state's lines was lines, and sets at to where a new width has taken its text: a CORE_WHERE_*, at
+ * all 0 but where it is found. It reads as many as rows rows at most, one whose cells it goes through
+ * counted as four, and is to be asked again while it answers CORE_WHERE_MORE. Of a row that was the
+ * screen's it tells where that would be, had nothing been written there since. */
+uint8_t core_where(struct core *c, uint64_t lines, int32_t y, int32_t x, int32_t rows, struct core_place *at);
 
 /* The CORE_PALETTE_LEN colors the program set: the palette's 256, then the terminal's own
  * foreground and background, each 1 << 24 | red << 16 | green << 8 | blue, 0 for none */

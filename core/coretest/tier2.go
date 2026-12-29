@@ -147,6 +147,25 @@ const (
 	blankBelow = "1\r\n2\r\n3\r\n4\r\n5\r\n6\r\n7\x1b[2;1H\x1b[J\x1b[1;2H\x1b[J\r\n$ "
 )
 
+// letGo has a new width of cols, a step taken towards row far, and as many lines written: of row gone, which may
+// go on from what history let go of, nothing is told then, and of row left, a line's first, where that is
+func letGo(cols, far, lines, gone, left int) func(*testing.T, core.Core) {
+	return func(t *testing.T, k core.Core) {
+		was := k.State().Lines
+		k.Resize(cols, 2)
+		if at, is := k.Where(was, far, 0, 4); is != core.WhereMore {
+			t.Errorf("a step on row %d is told at %v, %d", far, at, is)
+		}
+		k.Feed([]byte(strings.Repeat("\r\n", lines)))
+		if at, is := where(k, was, gone, 0, 99); is != core.WhereNone {
+			t.Errorf("row %d is told at %v, %d", gone, at, is)
+		}
+		if at, is := where(k, was, left, 0, 99); is != core.WhereFound || at.Y >= 0 || at.X != 0 {
+			t.Errorf("row %d is told at %v, %d", left, at, is)
+		}
+	}
+}
+
 // erasedWhole is the case of a screen made taller once erase, named how, erased it
 // whole and lines scrolled off it since
 func erasedWhole(how, erase string) kase {
@@ -636,6 +655,78 @@ var tier2Cases = []kase{
 		resize: [2]int{10, 2}, screen: []string{"5", "$"}, cursor: [2]int{2, 1},
 		check: all(resized(9, 2, "\x1b[A", []string{"5", "$"}, 2, 0), resized(9, 1, "", []string{"5"}, 2, 0),
 			resized(9, 5, "", []string{"2", "3", "4", "5"}, 2, 3))},
+	{name: "a cell is told where a new width has taken it, one past its row's text as the end of that, and one there never was as none", tier: Tier2,
+		cols: 8, rows: 2, in: "abcdefghijkl\r\nmno\r\npq字rstuvw\r\n$ ", screen: []string{"vw", "$"}, cursor: [2]int{2, 1},
+		check: func(t *testing.T, k core.Core) {
+			was := k.State().Lines
+			k.Resize(5, 2) // abcde fghij kl mno pq字r and on the screen stuvw and $
+			told := func(y, x int, want core.Place, is uint8) {
+				t.Helper()
+				if at, got := where(k, was, y, x, 1); at != want || got != is {
+					t.Errorf("cell %d of row %d is told at %v, %d, want %v, %d", x, y, at, got, want, is)
+				}
+			}
+			for _, c := range []struct{ y, x, toY, toX int }{{-4, 0, -5, 0}, {-4, 7, -4, 2}, {-3, 0, -4, 3}, {-3, 3, -3, 1}, {-3, 6, -3, 2}, {-4, 99, -4, 3}, {-2, 1, -2, 1}, {-1, 2, -1, 2}, {-1, 5, 0, 0}, {0, 0, 0, 3}, {1, 0, 1, 0}} {
+				told(c.y, c.x, core.Place{Y: int32(c.toY), X: int32(c.toX)}, core.WhereFound)
+			}
+			told(-5, 0, core.Place{}, core.WhereNone)
+			told(2, 0, core.Place{}, core.WhereNone)
+			was = k.State().Lines
+			told(-1, 2, core.Place{Y: -1, X: 2}, core.WhereFound)
+			for range 33 { // two widths each
+				told(-1, 2, core.Place{Y: -1, X: 2}, core.WhereFound)
+				k.Resize(11-int(k.State().Cols), 2) // 6, then 5 again
+				k.Resize(11-int(k.State().Cols), 2)
+			}
+			told(-1, 2, core.Place{}, core.WhereNone) // the last 64 are remembered
+			was = k.State().Lines + 7<<32             // which is still to come
+			told(0, 0, core.Place{}, core.WhereNone)
+		}},
+	{name: "of a cell above the first line there is whole nothing is told, whatever is written there since", tier: Tier2,
+		cols: 8, rows: 4, in: "\r\n\r\nabcdefghijklmnopqrstuvwxyz\r\n12\r\n", screen: []string{"qrstuvwx", "yz", "12", ""}, cursor: [2]int{0, 3},
+		check: func(t *testing.T, k core.Core) {
+			was := k.State().Lines
+			k.Resize(2, 4) // history holds gh to uv, and the screen wx, yz and 12
+			if at, is := where(k, was, 2, 1, 9); at != (core.Place{Y: 2, X: 1}) || is != core.WhereFound {
+				t.Errorf("the 2 is told at %v, %d", at, is)
+			}
+			none := func() {
+				t.Helper()
+				if at, is := where(k, was, 1, 0, 9); is != core.WhereNone {
+					t.Errorf("the y is told at %v, %d", at, is)
+				}
+			}
+			none()
+			k.Feed([]byte("\x1b[2T"))
+			none()
+			k.Feed([]byte("\r\n\r\n\x1b[2;1H"))
+			none()
+			k.Resize(2, 3)
+			none()
+		}},
+	{name: "a cell is looked for by steps, a line written between, and one that history or ED 3 let go of is told as none", tier: Tier2,
+		cols: 8, rows: 2, in: strings.Repeat("ab\r\n", 9), screen: []string{"ab", ""}, cursor: [2]int{0, 1},
+		check: func(t *testing.T, k core.Core) {
+			was := k.State().Lines
+			k.Resize(7, 2)
+			if at, is := k.Where(was, -6, 1, 1); is != core.WhereMore {
+				t.Errorf("one row looked at, the cell is told at %v, %d", at, is)
+			}
+			k.Feed([]byte("cd\r\n")) // history's oldest row may be the end of the line that this lets go of
+			for y, want := range map[int]core.Place{-6: {Y: -7, X: 1}, -7: {}, -8: {}} {
+				if at, is := where(k, was, y, 1, 1); at != want || (is == core.WhereFound) != (want.X > 0) {
+					t.Errorf("behind another line the cell of row %d is told at %v, %d, want %v", y, at, is, want)
+				}
+			}
+			k.Feed([]byte("\x1b[3J"))
+			if at, is := where(k, was, -6, 1, 1); is != core.WhereNone {
+				t.Errorf("behind ED 3 the cell is told at %v, %d", at, is)
+			}
+		}},
+	{name: "a look goes on though history let go of the rows that it had counted", tier: Tier2,
+		cols: 4, rows: 2, in: strings.Repeat("abcdefgh\r\n", 9), screen: []string{"efgh", ""}, cursor: [2]int{0, 1}, check: letGo(8, -6, 6, -5, -3)},
+	{name: "a look goes on though history let go of the row that it had come back to in a line", tier: Tier2,
+		cols: 8, rows: 2, in: "abcdefghijklmnopqrstuvwx\r\nyz\r\n1\r\n", screen: []string{"1", ""}, cursor: [2]int{0, 1}, check: letGo(4, -4, 6, -2, -1)},
 	{name: "a resize that changes the width or brings a line back numbers every row anew, and another keeps their numbers", tier: Tier2,
 		cols: 4, rows: 2, in: "1\r\n2\r\n3\r\n4", screen: []string{"3", "4"}, cursor: [2]int{1, 1},
 		check: func(t *testing.T, k core.Core) {

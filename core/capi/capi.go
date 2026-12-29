@@ -155,6 +155,13 @@ func core_mark(c *C.struct_core, kind C.uint8_t, y, x, back C.int32_t, found *C.
 	return 0
 }
 
+//export core_where
+func core_where(c *C.struct_core, lines C.uint64_t, y, x, rows C.int32_t, found *C.struct_core_place) C.uint8_t {
+	at, is := at(c).Where(uint64(lines), int(y), int(x), int(rows))
+	*(*core.Place)(unsafe.Pointer(found)) = at
+	return C.uint8_t(is)
+}
+
 //export core_clipboard
 func core_clipboard(c *C.struct_core, sel C.int32_t, buf *C.uint8_t, size C.size_t, set *C.uint32_t) C.size_t {
 	b, copies := at(c).Clipboard(nil, int(sel))

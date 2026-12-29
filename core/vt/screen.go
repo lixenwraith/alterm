@@ -765,6 +765,7 @@ func (v *VT) part() {
 // their numbers
 func (v *VT) eraseHistory() {
 	v.hist.clear()
+	v.widths = nil
 	if v.past != nil {
 		v.past.clear()
 	}

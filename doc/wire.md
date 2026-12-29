@@ -86,6 +86,8 @@ To the server:
 - `Mark`: the [shell's mark](core.md#a-shells-marks) of a kind nearest to a cell, ahead of it or
   behind it, by the client's own number: a `Spot` as a `Search` has it. One kind is the end of a
   command that failed.
+- `Where`: the cell that one of the main screen or of history [went to](#a-cell-on-a-new-width), by the
+  client's own number, as its row was numbered with `Lines` sent to history.
 - `Look`: a pane's facts, as they are then.
 - `Watch`: the tree asked for whole, and each change of it from then on; and by a flag each what the
   server has to tell, by a `Report`, that the client answers an `Asked`, that it is a `Script`, which shows
@@ -116,7 +118,7 @@ To the client:
   the state's `Colors`; the clusters from the one asked for on that fit 32 KiB,
   each a byte of its length and its runes, with the state's `Clusters`, so a
   client asks on from where an answer ends; [a command's line](#a-commands-line).
-- `Found`: the answer to a `Search` or a `Mark`, by its number: whether there is a match, and the
+- `Found`: the answer to a `Search`, a `Mark` or a `Where`, by its number: whether there is a match, and the
   `Spot`s of its first cell and its last, their rows numbered as with `Lines`. Of a mark both are
   its cell, `Status` what a `D` said, -1 for any other, and `Began`, `Took` and `Command` of the command that
   a `C` began or a `D` ended: the first two as a [`Pane`](#a-pane) has them, and its number, each 0 where
@@ -375,6 +377,19 @@ What the command line's commands ask (`client/script.go`), each on a connection 
   send behind an attach until the shell says one. What a client was still to be told it is told.
 - Any program may print one, a file shown by `cat` too. The server says what came, and it is the client that judges
   whether it asked, and of whom: a pane's facts say what is in front. The text may hold any control character but NUL.
+
+## A cell on a new width
+
+- A resize that changes the width, or brings a line back, numbers every row anew. A client that held a row by its
+  number asks for it by a `Where` as it had it: `Lines` as its state had that then, and the `Spot`. A `Found` has the
+  cell now, as its first and its last, numbered with the `Lines` it says; or none, where history let go of it or
+  [the core](core.md#where-a-row-went) knows it no more: the client then looks for the text.
+- It is asked of any numbering, not of the last alone, so that an update which gathers many resizes takes one. Where
+  a `Found` numbers the rows by another than the client's state, that is of an update still to come.
+- A client may ask for several, 256 at a time, and is answered in their order, each once. It may type meanwhile: they
+  are looked for apart, a step at a time.
+- A cell of a row that was on the screen is told as if nothing had been written there since: asked for right behind
+  the resize that is so.
 
 ## A session's flow
 

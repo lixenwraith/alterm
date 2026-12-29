@@ -112,15 +112,17 @@ where the file has every key. Closes with a start timed again on config's next v
 [client.md](client.md#measured) has it, and with `config.loose` gone if a path of a list's own type costs no
 more there.
 
-## A line is found again on a new width by its text
+## A view finds its line on a new width by its text
 
 - Priority: P3
-- Affected files: `core/`, `wire/`, `server/`, `client/`
+- Affected files: `client/history.go`, `client/mode.go`, `client/selection.go`
 
-No message says where a new width put a line, so a view scrolled back reads history
-around where it should be and looks for what it showed, 16,384 rows either way at
-most. Closes with the core answering, for a line numbered before a resize, its
-number after it, and the view placed by that.
+A view scrolled back reads history around where it should be and looks for what it showed, 16,384 rows either way at
+most, and what is selected is dropped. The server answers where a cell went (`wire.Where`, by a `Found`). Closes with:
+
+- the view's first cell asked for as an update numbers the lines anew, and the view placed by the answer; the text is
+  looked for as now where that has none
+- the mode's cursor, a selection's two ends and the match a search is at asked for beside it, and kept
 
 ## A search takes no regular expression
 

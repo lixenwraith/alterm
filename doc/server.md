@@ -254,12 +254,13 @@ of each version, and the leader's end. The list is of version 5:
   the sessions kept; and of a client the colors it draws in, that it answers for a selection, the
   questions it was asked and did not answer yet, and how much of what is to tell it heard.
 - It has of a client the cursor's color and the count of an editor's lines it was told in each session, whether it
-  hears which alterm serves and of such lines. The lines
+  hears which alterm serves and of such lines, and the cells it asked for that it was not told of yet. The lines
   themselves are in no saved core: those a client was still to be sent lie among its own bytes, and the next server
   counts from 0.
 - Version 4, of an alterm of v0.38.0 to v0.40.1, had none of those. It is written for an alterm whose messages are
   of version 9, and each core's parts from `PartLines` down are left out for it: so going back to such a one, and
-  on again, loses the lines of commands, and has a program that asked to be told of its colors told no more.
+  on again, loses the lines of commands and where the rows of other widths went, and has a program that asked to be
+  told of its colors told no more.
 - Version 3, of an alterm of v0.32.0 to v0.37.0, had nothing of the commands' times, the colors and the questions. It
   is written for an alterm whose messages are of version 8, and each core's parts from `PartLate` down are left out for it: so going
   back to such a one, and on again, loses the times of all commands but the last.
@@ -487,6 +488,14 @@ names, are answered with no bytes.
 - A session keeps each cluster's runes as it is made, and a step takes them under the lock
   and reads its rows by them outside it.
 
+## A cell on a new width
+
+- A `Where` is asked of the core on a goroutine of its own, one a client, by steps: the core reads 512 rows at most
+  at one, or 128 whose cells it goes through, and the session is let go of between two, and fed, as between a
+  search's. While the program writes, steps are 0.4 ms apart as those are.
+- What a step found the core keeps, so that a client that leaves, or another that asks for the same width, loses
+  none of it. The questions still open go with a hand-over, and are asked of the new server's core.
+
 ## Input
 
 A client's events are sent through terminal's encoders as the modes the program
@@ -685,6 +694,11 @@ an update of one row     3,427     3,410     3,389      3,002     3,002
   of the cursor is four more, 110 for 106 with no row, and so is one that counts an editor's lines, to a client that
   asked for those: neither count nor color goes with any other.
 - An update of every row takes 5 instructions a row more, to ask which screen's that is.
+- Where a cell a million rows back went is found in 12 ms where a row is a line, and in 31 where two are, in steps
+  that hold the session 5.5 and 7.1 us, the median, and 33 the longest of a thousand; a search's of the same lines hold
+  it 12 and 34 (`BenchmarkWhere`, `BenchmarkSearch`). The next cell of that width is told at once or from there on.
+- A session drawn over as fast as it takes it, 64 KiB at a time, is fed 1,269 MB/s with no one reading its lines, 1,173
+  while cells are looked for so one after another, and 1,143 while a text is (`BenchmarkFedMeanwhile`).
 - Ten sessions at rest, their shells with the README's lines, wake the server twice in a minute, as before, a client on
   a tab of theirs or none.
 

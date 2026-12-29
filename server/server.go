@@ -335,9 +335,9 @@ type conn struct {
 
 	asked     atomic.Pointer[wire.Search] // the search asked for last, nil once answered or ended
 	searching bool                        // a goroutine looks for it; under mu
-	stepped   time.Time                   // that goroutine's: when its last step was,
-	fed       uint64                      // how often the session had been fed then,
-	busy      bool                        // and whether since the step before
+	pace      pace                        // that goroutine's
+	wheres    []wire.Where                // the cells asked for and not answered, looked for one after another; under mu,
+	finding   bool                        // as is that another goroutine does so
 
 	// The reader's: whether a Hello came, the frames read, where the next of them
 	// lies and the most of them held at once, an answer, an event encoded, history's
@@ -452,7 +452,7 @@ func (c *conn) close() {
 	c.s.mu.Unlock()
 	c.mu.Lock()
 	views := c.views
-	c.views = nil
+	c.views, c.wheres = nil, nil
 	c.mu.Unlock()
 	for _, v := range views {
 		c.drop(v)
@@ -656,6 +656,12 @@ func (c *conn) handle(kind wire.Type, payload []byte) bool {
 			c.send(ss.mark(m))
 		} else {
 			c.refuse("no session %s", m.Session)
+		}
+	case *wire.Where:
+		if c.session(m.Session) == nil {
+			c.refuse("no session %s", m.Session)
+		} else if !c.find(*m) {
+			c.send(&wire.Found{Session: m.Session, N: m.N, Lines: m.Lines, Status: -1})
 		}
 	case *wire.Look:
 		if ss := c.session(m.Session); ss != nil {

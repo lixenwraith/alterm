@@ -81,7 +81,8 @@ const (
 	TypeAnswer // to the server, only in answer to an Asked
 	TypeStart  // to the server, as is the next, each of one that shows nothing
 	TypeTyped
-	TypeLine // to the client
+	TypeWhere // to the server
+	TypeLine  // to the client
 )
 
 // Errors a frame or a payload is refused with
@@ -353,7 +354,7 @@ type Search struct {
 	Text       string
 }
 
-// Found answers the Search N that no later one ended, and a Mark: where Found is set, with the
+// Found answers the Search N that no later one ended, a Where, and a Mark: where Found is set, with the
 // first cell and the last of the match, their rows numbered as with Lines sent to history, or
 // with a mark's cell as both and the Status a core.MarkEnd gave, -1 for any other. Where that
 // numbers the lines anew since the Search, none was looked for to the end. Began and Took are of
@@ -378,6 +379,16 @@ type Mark struct {
 	Back       bool
 	Lines      uint64
 	From       Spot
+}
+
+// Where asks where the cell At of a session's main screen and history is, its row numbered as with
+// Lines sent to history: a new width may have taken its text to another. A Found answers, by the
+// client's number N, with that cell as its first and last; or with none, where history let go of it or
+// the session knows of it no more.
+type Where struct {
+	Session, N uint32
+	Lines      uint64
+	At         Spot
 }
 
 // Look asks for the Facts of a session's pane as they are then, where a Tree tells them once a
@@ -584,6 +595,7 @@ func (*Asked) Type() Type    { return TypeAsked }
 func (*Answer) Type() Type   { return TypeAnswer }
 func (*Start) Type() Type    { return TypeStart }
 func (*Typed) Type() Type    { return TypeTyped }
+func (*Where) Type() Type    { return TypeWhere }
 func (*Line) Type() Type     { return TypeLine }
 
 // news makes an empty message of each type
@@ -604,7 +616,7 @@ var news = [...]func() Message{
 	TypeColors: func() Message { return new(Colors) }, TypeReport: func() Message { return new(Report) },
 	TypeAsked: func() Message { return new(Asked) }, TypeAnswer: func() Message { return new(Answer) },
 	TypeStart: func() Message { return new(Start) }, TypeTyped: func() Message { return new(Typed) },
-	TypeLine: func() Message { return new(Line) },
+	TypeWhere: func() Message { return new(Where) }, TypeLine: func() Message { return new(Line) },
 }
 
 // Append appends m's frame to dst
@@ -982,6 +994,9 @@ func (m *Mark) put(b []byte) []byte {
 func (m *Mark) get(d *dec) {
 	m.Session, m.N, m.Kind, m.Back, m.Lines, m.From = d.u32(), d.u32(), d.u8(), d.flag(), d.u64(), d.spot()
 }
+
+func (m *Where) put(b []byte) []byte { return spot(u64(u32(u32(b, m.Session), m.N), m.Lines), m.At) }
+func (m *Where) get(d *dec)          { m.Session, m.N, m.Lines, m.At = d.u32(), d.u32(), d.u64(), d.spot() }
 
 func (m *Look) put(b []byte) []byte  { return u32(b, m.Session) }
 func (m *Look) get(d *dec)           { m.Session = d.u32() }

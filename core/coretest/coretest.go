@@ -90,6 +90,7 @@ func Run(t *testing.T, tier Tier, new New) {
 		t.Run("a core saved by a version before", func(t *testing.T) { kept(t, new) })
 		t.Run("each mark stands where its text does", func(t *testing.T) { stands(t, new) })
 		t.Run("a row and a directory have their bounds", func(t *testing.T) { bounds(t, new) })
+		t.Run("a row of another width is where its text is", func(t *testing.T) { follows(t, new) })
 	}
 }
 
@@ -206,6 +207,12 @@ func Check(t testing.TB, tier Tier, new New, in []byte, cut int) {
 			}
 			before, was, now = was, now, snap(whole)
 			now.sound(t, in)
+			for y := -int(was.state.History); y < int(was.state.Rows); y++ { // of the rows ahead of it
+				a, is := where(whole, was.state.Lines, y, int(st.CursorX), 1+size[1]%5)
+				if b, too := where(moved, was.state.Lines, y, int(st.CursorX), 9); a != b || is != too {
+					t.Fatalf("%q then a resize to %v has row %d of before at %v, %d, and by a core saved and made anew at %d at %v, %d", in, size, y, a, is, cut, b, too)
+				}
+			}
 			if m := snap(moved); !now.equal(m) {
 				t.Fatalf("%q then a resize to %v, whole and by a core saved and made anew at %d, differ:\n%s\nand\n%s", in, size, cut, now, m)
 			}

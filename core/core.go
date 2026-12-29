@@ -134,6 +134,16 @@ type Edit struct {
 	Asked, X    int32
 }
 
+// Place is a cell: X of row Y, as Rows numbers them
+type Place struct{ Y, X int32 }
+
+// What Where answers
+const (
+	WhereNone  uint8 = iota // the core knows no row that was that
+	WhereFound              // its place now
+	WhereMore               // not yet: asked again it goes on from as far as it came
+)
+
 // Core is one terminal's parser and screen, with the lines that scrolled off it.
 // Rows are numbered from the screen's top row, 0: row -1 is the newest line of
 // history, down to -State().History. A Core is not safe for concurrent use.
@@ -185,6 +195,12 @@ type Core interface {
 	// returns what else that said of it, all 0 where it is none of the last EditsHeld. The text is
 	// UTF-8 of LineMost bytes at most with no NUL, any other control character among it: whoever printed it.
 	Edit(dst []byte, n uint32) ([]byte, Edit)
+
+	// Where finds cell x of row y of the main screen's and history's, as those were numbered while
+	// State().Lines was lines: where a new width has taken its text. It reads as many as rows rows at
+	// most, one whose cells it goes through counted as four, and is to be asked again while it answers
+	// WhereMore. Of a row that was the screen's it tells where that would be, had nothing been written there since.
+	Where(lines uint64, y, x, rows int) (at Place, is uint8)
 
 	// Damage returns, in dst's storage, a bit for each screen row that changed
 	// since the last call, and the lines the main screen moved up into history

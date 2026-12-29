@@ -54,6 +54,9 @@ func TestEveryFieldOfACoreIsSaved(t *testing.T) {
 	} {
 		v := New(12, 5, 4)
 		v.Own(nil, core.MayPaste)
+		v.Feed([]byte("\r\n\r\n\r\n\r\n\r\n"))
+		v.Resize(13, 5)
+		v.Resize(12, 5)
 		v.Feed([]byte("\r\n\r\n\r\n\r\n\r\n\x1b[2J\x1b[H"))
 		v.Resize(12, 3) // rows below the cursor's lost
 		v.Feed([]byte(in))

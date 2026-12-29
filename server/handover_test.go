@@ -1198,6 +1198,29 @@ func TestWhatAClientWaitsForComesAcrossAHandOver(t *testing.T) {
 			hears(one, 1, "1one 2one 3one 4one 5one 6 ")
 			hears(two, 1, "1two 2two 3two 4two 5two 6 ")
 		}},
+		{"cells of another width", "alterm", func(t *testing.T, s *stage, a, b *client) {
+			lines := filepath.Join(s.dir, "lines")
+			if err := os.WriteFile(lines, bytes.Repeat([]byte("\n"), 200_000), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			id := a.attach(0, 10, 5, "sh", "-c", `cat "$0"; echo end; read x; while [ ! -e "$1" ]; do echo; done`, lines, filepath.Join(s.dir, "stop"))
+			a.shows(id, "end")
+			was := a.states[id].Lines
+			a.send(&wire.Resize{Session: id, Cols: 12, Rows: 5})
+			a.send(typed(id, "\n")) // while its program writes the look rests between its steps
+			a.until("the program's lines", func(wire.Message) bool { return a.states[id].Lines > was+1<<32+100 })
+			for n := range 9 { // from the oldest on
+				a.send(&wire.Where{Session: id, N: uint32(n), Lines: was, At: wire.Spot{Row: 20_000*n - 190_000}})
+			}
+			s.replaced("alterm")
+			for n := range 9 {
+				f := a.until("its answer", func(m wire.Message) bool { _, ok := m.(*wire.Found); return ok }).(*wire.Found)
+				if at := int32(uint32(f.Lines)-uint32(was)) + int32(f.First.Row); f.N != uint32(n) || !f.Found || int(at) != 20_000*n-190_000 {
+					t.Errorf("of the cell asked for as the %d-th the client is told %+v", n, f)
+				}
+			}
+			s.put("stop")
+		}},
 		{"an end", "alterm", func(t *testing.T, s *stage, a, b *client) {
 			b.attach(0, 20, 5, "sh", "-c", "read x")
 			a.acks = false

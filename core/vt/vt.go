@@ -121,6 +121,9 @@ type VT struct {
 	// The lines that its editor said it holds, how many and the last of them, each by its number
 	edits  uint32
 	edited [core.EditsHeld]edit
+
+	widths []former // those the main screen had, for the numbers its lines had then,
+	since  uint32   // and the first numbering of the one it has
 }
 
 // past keeps every line that leaves the main screen as cells, in the place of history: the
@@ -241,6 +244,9 @@ func (v *VT) Resize(cols, rows int) {
 	}
 	v.top, v.bot, v.lft, v.rgt = 0, rows-1, 0, cols
 	v.touch(0, rows-1)
+	if len(v.widths) > 0 {
+		v.lift()
+	}
 }
 
 // anew is what numbering every row anew adds to each number: past every one before,
@@ -319,7 +325,8 @@ func (v *VT) reflow(cur *cursor, old, cols, n int) {
 		v.hist.add(v.packed)
 		v.release(r)
 	}
-	f.rows = v.hist.n
+	f.rows, f.bases = v.hist.n, v.leave(old, held)
+	let := v.hist.letGo()
 	f.walk(false)
 	top := max(f.nk, f.row+1) - v.rows
 	if f.row < top {
@@ -329,7 +336,7 @@ func (v *VT) reflow(cur *cursor, old, cols, n int) {
 	f.from, f.top, f.to = max(top-v.limit, 0), top, min(top+v.rows, f.k)
 	f.scr = v.screens[0][:0]
 	f.walk(true)
-	v.hist = f.hist
+	v.hist, v.hist.let = f.hist, let+uint64(f.from)
 	v.hist.trim()
 	for len(f.scr) < v.rows {
 		f.scr = append(f.scr, v.blankRow())
@@ -339,6 +346,12 @@ func (v *VT) reflow(cur *cursor, old, cols, n int) {
 	v.marksOf[0] = tidy(f.moved, uint32(v.lines))
 	v.lines += anew
 	v.cleared, v.foot, v.scrolled = v.lines-uint64(top-f.ek), 0, 0
+	for i := range f.bases {
+		if f.bases[i].row -= f.from; i >= f.based { // of a row there is none of
+			f.bases[i].row = -1
+		}
+	}
+	v.rebase(f.bases, cols)
 }
 
 // flow cuts lines of old columns, the packed rows of a history, into rows of cols: it counts
@@ -368,6 +381,8 @@ type flow struct {
 	padding       bool   // the row ends at a wide rune that does not fit
 	marks, moved  []mark // those of the rows not read yet, and those of the rows written
 	due           []mark // those read and not written: line is the cells of its line ahead of each
+	bases         []base // the rows that widths go on from, those there were as the rows are counted, and those there are behind that
+	based         int
 }
 
 // walk cuts every line into rows: it counts them and finds the cursor's place, or writes the
@@ -376,6 +391,13 @@ func (f *flow) walk(write bool) {
 	f.k, f.writing = 0, write
 	parted := 0 // the rows to here that no line took yet are blank, and lines of their own
 	for i := 0; i < f.rows; {
+		for ; !write && f.based < len(f.bases) && f.bases[f.based].row <= i; f.based++ {
+			if b := &f.bases[f.based]; b.row == i { // which began a line, and does
+				b.row = f.k
+			} else {
+				b.row = -1
+			}
+		}
 		if i != f.cy && f.whole(i) {
 			i++
 			continue

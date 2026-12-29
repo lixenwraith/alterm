@@ -178,6 +178,12 @@ func goesOn(t testing.TB, new New, parts [][]byte, what string) {
 				most = max(most, e.Link)
 			}
 		}
+		for i := range uint64(9) { // of the lines numbered as they are and as they were, and past either
+			at, is := where(k, st.Lines-i<<32, int(i*i)-20, int(i), 50)
+			if now := k.State(); is == core.WhereFound && (at.Y < -now.History || at.Y >= now.Rows || at.X < 0 || at.X > now.Cols) || is > core.WhereMore {
+				t.Fatalf("%s: a core made of them has a row of before at %v, of the state %+v", what, at, now)
+			}
+		}
 		k.Feed([]byte("\x1b7\x1b[2S\x1b[T\x1b[?6;69l\x1b[r\x1b[4l\x1b[H\x1b]8;id=1;https://example.org/\aA\r\n\x1b]8;;" + strconv.Itoa(size[0]) + "\aB\x1b]8;;\a"))
 		row, other := make([]core.Extra, k.State().Cols), make([]core.Extra, k.State().Cols)
 		k.Extras(row, 0, 1)

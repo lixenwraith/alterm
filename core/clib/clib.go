@@ -44,6 +44,7 @@ const (
 	fnOwn
 	fnAnswer
 	fnLine
+	fnWhere
 	fnEdit
 	functions
 )
@@ -52,7 +53,7 @@ var names = [functions]string{fnABI: "core_abi", fnNew: "core_new", fnFree: "cor
 	fnRows: "core_rows", fnExtras: "core_extras", fnWraps: "core_wraps", fnPlanes: "core_planes", fnDamage: "core_damage",
 	fnState: "core_state", fnPalette: "core_palette", fnLink: "core_link", fnCluster: "core_cluster", fnReplies: "core_replies",
 	fnTitle: "core_title", fnClipboard: "core_clipboard", fnSave: "core_save", fnLoad: "core_load", fnMark: "core_mark", fnDir: "core_dir",
-	fnOwn: "core_own", fnAnswer: "core_answer", fnLine: "core_line", fnEdit: "core_edit"}
+	fnOwn: "core_own", fnAnswer: "core_answer", fnLine: "core_line", fnWhere: "core_where", fnEdit: "core_edit"}
 
 // Library is a library's functions, by their addresses
 type Library struct{ fn [functions]uintptr }
@@ -107,6 +108,7 @@ type handle struct {
 	lent       unsafe.Pointer
 	state      core.State
 	mark       core.Mark
+	place      core.Place
 	edit       core.Edit
 	copies     uint32
 	cols, rows int
@@ -244,6 +246,11 @@ func (h *handle) Mark(kind uint8, y, x int, back bool) (core.Mark, bool) {
 	}
 	ok := h.call(fnMark, uintptr(kind), number(y), number(x), number(way), uintptr(unsafe.Pointer(&h.mark)))
 	return h.mark, int32(ok) != 0
+}
+
+func (h *handle) Where(lines uint64, y, x, rows int) (core.Place, uint8) {
+	is := h.call(fnWhere, uintptr(lines), number(y), number(x), number(rows), uintptr(unsafe.Pointer(&h.place)))
+	return h.place, uint8(is)
 }
 
 func (h *handle) Clipboard(dst []byte, sel int) ([]byte, uint32) {

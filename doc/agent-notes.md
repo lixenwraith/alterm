@@ -113,6 +113,8 @@ techniques, a bullet each. Delete a note the code has since made impossible.
 - Neovim 0.12 runs here on Arch's packages unpacked beside their own glibc, its `interpreter` and `rpath` set to
   that by `patchelf`: called through that glibc's loader it starts itself anew as the loader, and ends.
 - A run of mutants begins with none: while a case of the suite fails by itself each one reads as caught.
+- What goes by steps is left half done for turns on end too, the program writing meanwhile. Asked to its end each
+  time, `Where` passed 6,000 programs with either of its guards for that taken out.
 - A property whose programs come from ranging over a map finds a fault under a seed that then has none.
 - `for i := range in` over a string steps by runes: a harness that fed `in[i:i+1]` so wrote no
   wide rune at all, and found nothing.

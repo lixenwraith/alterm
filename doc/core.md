@@ -18,6 +18,8 @@ A core is one terminal's parser and screen, with the lines that scrolled off it:
 - `Mark(kind, y, x, back)`: the shell's mark nearest to a cell, ahead of it or behind it, with the
   command it is of; `Dir(dst)`: the directory the program told; `Line(dst, n)`: command `n`'s line
   ([A shell's marks](#a-shells-marks)).
+- `Where(lines, y, x, rows)`: where a new width has taken a cell of the rows as they were numbered
+  ([Where a row went](#where-a-row-went)).
 - `Edit(dst, n)`: a line that a shell's editor said it holds ([The line of a shell's editor](#the-line-of-a-shells-editor)).
 - `Damage(dst)`: the rows changed and the lines scrolled since the last call.
 - `Replies(dst)`: the bytes that answer the program since the last call.
@@ -167,6 +169,24 @@ The cursor's line stands where tmux leaves it, but where tmux
 - drops a row left blank under one that still wraps, and the cell a wide rune left
   free as it wrapped though another rune was written where that one went;
 - resizes the main screen behind the alternate one once, as it is left.
+
+### Where a row went
+
+`Where` finds a cell by the numbers of before: row `y` as rows are counted from the screen's top while
+`State().Lines` was `lines`, and its cell `x`. It answers with that cell's row and column as they are now, on
+the main screen and in history whichever screen shows, or that it knows of none.
+
+- A row of a width that was begins at some cell of the line it is of now. No table says which: the lines there
+  are, cut again at that width, begin where the rows there were did, so from one row that is known the others are
+  counted. A width takes some hundred bytes for that, and the last 64 that the main screen had are remembered.
+- It is exact for each row that was history's then and has been since. Of one that was the screen's it tells where
+  that would be had nothing been written there since, which is so right behind a resize.
+- It knows nothing of a line whose beginning history let go of since, which is the oldest line there is at the most;
+  of the lines that were the screen's, once all that stood above them is gone; from before ED 3 or a screen of one
+  column, which loses pairs; nor past 1,024 blank rows that all wrap, which a program's edits alone leave.
+- It is asked again while it answers `WhereMore`: a call looks at as many as `rows` rows, one whose cells it goes
+  through counted as four. What a call found is kept till the next new width, so that another cell of that width is
+  told at once or from there on, whoever asks. Nothing of this costs a line that is fed anything.
 
 ## A shell's marks
 
@@ -357,8 +377,8 @@ core's own, so a core takes what one of another version, or in another language,
   version before them, which refuses a part too many, takes the core of this one less its marks.
 - The parts from `PartLate` down are, behind those, which commands the marks are of, and the questions
   for a selection not answered yet: all of them or none, for a core that has the marks alone.
-- The parts from `PartLines` down are, behind those, the lines of its commands and mode 2031: all of them or
-  none again.
+- The parts from `PartLines` down are, behind those, the lines of its commands, mode 2031 and the widths that the
+  main screen had: all of them or none again.
 - A core that refused a part, or the end, is good for being let go of (`core_free`) and no
   other call: what it was is gone.
 - Refused is what would have a core step out of its rows, half a pair, an extra in an erased
@@ -418,8 +438,12 @@ parts below 0, the two behind them those from PartLate down, and the rest those 
     the questions for a selection, one entry: 4 Asks, 1 for each of the last eight, the last first:
       0 where it is answered, or from bit 1 up 1 for c, 2 for p or 3 for s, and bit 0 set for a BEL
     for each of those marks in their order, 4 the command it is of, all ones where none knows it
-    what came later, one entry: 1 bits: mode 2031; 4 how many lines of commands
+    what came later, one entry: 1 bits: mode 2031; 4 how many lines of commands; 1 how many widths; 4 the high
+      half of Lines as the width there is began; 8 the rows that history let go of at its far end
     those lines, in the order of their commands: 4 the command's number, a string
+    those widths, the last one last: 4 and 4 the high half of Lines as it began and as it ended, 2 the columns, 8
+      the rows let go of by then, 4 a row that began a line, the low half of its number then, 4 that of the row
+      it begins at now, 1 bits: nothing is known above it
 
 a row
  1  bits: it wraps, its last cell is the padding of a wide rune that went on, it changed since
@@ -464,7 +488,7 @@ Each tier holds the ones below it. A core says which it passes.
   OSC 7, 8 and 133, DECRQM, DECRQSS, DECDSR, mode 2031, XTSAVE, XTREPORTSGR, XTGETTCAP, XTVERSION,
   DA2; the main screen's rows behind the alternate one; a link and an underline's color in the plane; history erased by ED 3; the
   key protocol's flags by screen; a screen reflowed on a resize that changes its
-  width, and one made taller that takes its lines back from history.
+  width, one made taller that takes its lines back from history, and where either has taken a row.
 
 ## The suite
 
@@ -496,6 +520,9 @@ Package `core/coretest` is the contract as tests:
   with every byte of one in turn another.
 - Programs of marks, each with a rune behind it whose link names it, hold every mark to the cell its
   rune is at, after each of 1,500 programs' edits, scrolls, resizes and saves.
+- Programs whose every rune has a link of its own hold `Where` to the cell that has the link now, after each of
+  their edits, scrolls, resizes and saves, of cells as they were numbered at any time before, with looks left half
+  done while the program writes on (`ALTERM_TEST_SEEDS` names how many programs).
 - `coretest.FuzzCheck` and `coretest.FuzzLoad` are those two fuzz targets whole, their seeds
   with them.
 - `coretest.Swap(t, a, b)` holds two cores to the one saved form: each goes on as what the
@@ -725,7 +752,8 @@ frames, scroll     42.69   42.69   42.66              333     340     344
 - An update carries 13 bytes more, 3,002 for 2,989 of one row, and takes 3,430 instructions for
   3,395.
 
-With a command's line, its cursor's color told and what an editor holds, against v0.40.0 and a copy of it: millions of instructions a pass, of ten passes less one, forty for the last:
+With a command's line, its cursor's color told, what an editor holds and where a new width takes a row, against
+v0.40.0 and a copy of it: millions of instructions a pass, of ten passes less one, forty for the last:
 
 ```
                     before      copy      this
@@ -741,6 +769,9 @@ frames, scroll       42.68     42.68     42.23
   four marks take 5,581 instructions for 5,959; with the command's line of 29 bytes behind its `C`, 8,099 by `cmdline=`
   and 8,333 by `cmdline_url=`, for 7,958 and 8,614 of a core that read past it.
 - An editor's line of 29 bytes takes 1,872 instructions, and was read past in 2,111.
+- Nothing is noted as a row is written or scrolls off for where a new width takes it.
+- A million lines of 45 letters are at a new width in 35.6 ms for 35.8, and of 150, two rows at 120 columns, in 231 for
+  228 and back in 273 for 271; the copy took 35.0, 231 and 273. The height alone takes 5 us as before.
 
 ## A core in another language
 

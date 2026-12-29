@@ -4,6 +4,7 @@ package server
 
 import (
 	"fmt"
+	"math/rand/v2"
 	"net"
 	"runtime"
 	"slices"
@@ -337,7 +338,7 @@ func TestASearchRestsWhileItsProgramWrites(t *testing.T) {
 			ss.core = w
 			ss.fed.Add(1)
 			ss.collect()
-			c := &conn{s: newServer(config.Default(), nil, nil), nc: new(net.UnixConn), views: map[uint32]*view{1: {ss: ss}}, fed: 1} // which takes no answer
+			c := &conn{s: newServer(config.Default(), nil, nil), nc: new(net.UnixConn), views: map[uint32]*view{1: {ss: ss}}, pace: pace{fed: 1}} // which takes no answer
 			for n := range uint32(3) {
 				c.look(&wire.Search{Session: 1, N: n + 1, Back: true, Lines: ss.state.Lines, From: wire.Spot{Row: 4}, Text: "none"})
 				for c.asked.Load() != nil {
@@ -359,9 +360,84 @@ func TestASearchRestsWhileItsProgramWrites(t *testing.T) {
 	}
 }
 
-// A search of a million lines holds no session: each line its program writes meanwhile is
-// shown before what an update may be held for has passed, all are there after it, and it ends
+// A client is told where a new width took each cell it asks of, each by its number and once: the row
+// there reads on from that cell as it did, though the program wrote on. A cell there never was is
+// answered as not known.
+func TestAClientIsToldWhereANewWidthTookACell(t *testing.T) {
+	start, programs := fakes(1)
+	a := dial(t, serve(t, config.Default(), start), true)
+	id := a.attach(0, 40, 6)
+	f, rng := <-programs, rand.New(rand.NewPCG(8, 8))
+	for i := range 60 {
+		var b []byte
+		for range 50 {
+			b = fmt.Appendf(b, "%d:%s\r\n", i, strings.Repeat(string(rune('a'+rng.IntN(26)))+strconv.Itoa(rng.IntN(1e6))+"漢", rng.IntN(9)))
+		}
+		f.write(string(b))
+	}
+	f.write("last")
+	a.shows(id, "last")
+	rows := func(row, n int) *wire.Rows {
+		a.send(&wire.History{Session: id, Row: row, N: n})
+		return a.until("rows", func(m wire.Message) bool { _, ok := m.(*wire.Rows); return ok }).(*wire.Rows)
+	}
+	was, before := a.states[id], rows(-3000, 3000)
+	a.send(&wire.Resize{Session: id, Cols: 27, Rows: 9})
+	a.until("the new width", func(wire.Message) bool { return a.states[id].Cols == 27 })
+	f.write("\r\nmore\r\nof it")
+	asked := map[uint32]wire.Spot{}
+	for n := uint32(1); n <= 200; n++ {
+		at := wire.Spot{Row: before.Row + rng.IntN(before.N()), X: rng.IntN(20)}
+		if before.Cells[(at.Row-before.Row)*40+at.X].Rune == 0 {
+			continue
+		}
+		asked[n] = at
+		a.send(&wire.Where{Session: id, N: n, Lines: was.Lines, At: at})
+	}
+	var told []*wire.Found
+	for range asked {
+		told = append(told, a.until("a cell's place", isFound).(*wire.Found))
+	}
+	for _, w := range told {
+		at, ok := asked[w.N]
+		if delete(asked, w.N); !ok || !w.Found || w.First != w.Last || w.Session != id {
+			t.Fatalf("asked for %v the client is told %+v", at, w)
+		}
+		text := func(r *wire.Rows, at wire.Spot) (s string) {
+			for _, c := range r.Cells[(at.Row-r.Row)*r.Cols:][at.X:r.Cols] {
+				if c.Attrs&terminal.AttrSpacer == 0 {
+					s += string(max(c.Rune, ' '))
+				}
+			}
+			return strings.TrimRight(s, " ")
+		}
+		now := rows(w.First.Row-int(a.states[id].Lines-w.Lines), 2)
+		one, two := text(before, at), text(now, wire.Spot{Row: now.Row, X: w.First.X})
+		if n := min(len(one), len(two)); one[:n] != two[:n] || n == 0 {
+			t.Errorf("the cell at %v, of %q, is told at %v, where %q is", at, one, w.First, two)
+		}
+	}
+	for range 3 {
+		a.send(&wire.Where{Session: id, N: 1000, Lines: was.Lines - 1<<40, At: wire.Spot{}})
+		if w := a.until("no place", isFound).(*wire.Found); w.Found || w.N != 1000 {
+			t.Errorf("a cell there never was is told as %+v", w)
+		}
+	}
+	a.send(&wire.Where{Session: 9, N: 1})
+	if e, ok := a.next(10 * time.Second).(*wire.Error); !ok || e.Text != "no session 9" {
+		t.Errorf("a cell of no session is answered %+v", e)
+	}
+}
+
+// A search of a million lines holds no session, nor does a cell looked for among as many: each line its
+// program writes meanwhile is shown before what an update may be held for has passed, all are there after
+// it, and it ends
 func TestASearchOfAMillionLinesHoldsNoSession(t *testing.T) {
+	t.Run("a text", func(t *testing.T) { holdsNone(t, 500, false) })
+	t.Run("a cell of another width", func(t *testing.T) { holdsNone(t, 50, true) })
+}
+
+func holdsNone(t *testing.T, least int, cell bool) {
 	const lines = 1_000_000
 	start, programs := fakes(1)
 	cfg := config.Default()
@@ -378,7 +454,14 @@ func TestASearchOfAMillionLinesHoldsNoSession(t *testing.T) {
 	ss.collect()
 	ss.mu.Unlock()
 	a.shows(id, "a line")
-	b.send(&wire.Search{Session: id, N: 1, Back: true, Lines: a.states[id].Lines, From: wire.Spot{Row: 4}, Text: "none"})
+	if cell {
+		was := a.states[id]
+		a.send(&wire.Resize{Session: id, Cols: 9, Rows: 5})
+		a.until("the new width", func(wire.Message) bool { return a.states[id].Cols == 9 })
+		b.send(&wire.Where{Session: id, N: 1, Lines: was.Lines, At: wire.Spot{Row: -900_000, X: 3}})
+	} else {
+		b.send(&wire.Search{Session: id, N: 1, Back: true, Lines: a.states[id].Lines, From: wire.Spot{Row: 4}, Text: "none"})
+	}
 	ended, wrote, longest := make(chan *wire.Found, 1), 0, time.Duration(0)
 	go func() { ended <- b.next(time.Minute).(*wire.Found) }()
 	for answer := (*wire.Found)(nil); answer == nil; {
@@ -389,15 +472,15 @@ func TestASearchOfAMillionLinesHoldsNoSession(t *testing.T) {
 		longest = max(longest, time.Since(began))
 		select {
 		case answer = <-ended:
-			if answer.Found {
-				t.Errorf("found at %+v what is in no line", answer.First)
+			if answer.Found != cell || cell && (answer.First.X != 3 || answer.First.Row < -900_000-wrote || answer.First.Row > -900_000) {
+				t.Errorf("%d lines later it is told %+v", wrote, answer)
 			}
 		default:
 		}
 	}
 	t.Logf("%d lines written meanwhile, each shown within %v", wrote, longest)
-	if wrote < 500 || longest > syncMax {
-		t.Errorf("%d lines written while it ran, one shown only after %v: want some 500 at least, each within %v", wrote, longest, syncMax)
+	if wrote < least || longest > syncMax {
+		t.Errorf("%d lines written while it ran, one shown only after %v: want some %d at least, each within %v", wrote, longest, least, syncMax)
 	}
 	a.send(&wire.History{Session: id, Row: 4 - wrote, N: wrote})
 	r := a.until("the lines written", func(m wire.Message) bool { _, ok := m.(*wire.Rows); return ok }).(*wire.Rows)

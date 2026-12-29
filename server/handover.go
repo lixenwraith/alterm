@@ -178,7 +178,8 @@ func (s *server) cut(short bool) {
 // listLeast the oldest this one does. Version 1 had no tree, nor what a session and a client
 // have for it, up to 2 none had what a shell says, nor the cores beside it, up to 3 none when
 // the commands before the last began, what a client draws in and answers, nor what was told, and up
-// to 4 none the color of a cursor, whether a client hears of another alterm, nor of what an editor holds.
+// to 4 none the color of a cursor, whether a client hears of another alterm or of what an editor holds,
+// nor where it asked to be told a cell is.
 const listVersion, listLeast = 5, 1
 
 // listFor is the version of list an alterm reads that speaks a version of the messages: up to
@@ -259,7 +260,8 @@ type joined struct {
 	Answers        bool
 	Hellos         bool
 	Lines          bool
-	Draws          bool // it told of the colors it draws in
+	Wheres         []wire.Where // the cells it asked for and was not told of, each looked for from the start
+	Draws          bool         // it told of the colors it draws in
 	Colors         []uint32
 	c              *conn // in the server made of the list
 }
@@ -449,6 +451,11 @@ func (l *list) walk(p *pack) {
 		}
 		if l.Version > 4 {
 			p.flag(&j.Hellos, &j.Lines)
+			several(p, &j.Wheres, func(w *wire.Where) {
+				num(p, &w.Session, &w.N)
+				num(p, &w.Lines)
+				num(p, &w.At.Row, &w.At.X)
+			})
 		}
 	})
 	if l.Version > 1 {
@@ -959,7 +966,7 @@ func (s *server) staying(asker *conn) (all []joined) {
 		}
 		j := joined{Socket: descriptor(c.nc), Hello: c.hello, Read: c.buf[c.at:], Kept: c.kept,
 			Watches: c.watches, Whole: c.whole, Told: c.told, Did: c.did, Said: c.said, Group: c.group,
-			Reports: c.reports, Heard: c.heard, Answers: c.answers.Load(), Hellos: c.hellos, Lines: c.lines.Load()}
+			Reports: c.reports, Heard: c.heard, Answers: c.answers.Load(), Hellos: c.hellos, Lines: c.lines.Load(), Wheres: c.wheres}
 		if m := c.colors.Load(); m != nil {
 			j.Draws, j.Colors = true, m.Colors
 		}
@@ -1184,7 +1191,7 @@ func rebuild(cfg config.Config, l *list, k *chest) (*server, error) {
 		j.c, c.hello, c.buf, c.kept = c, j.Hello, j.Read, j.Kept
 		c.watches, c.whole, c.told, c.did, c.said, c.group = j.Watches, j.Whole, j.Told, j.Did, j.Said, j.Group
 		c.reports, c.heard = j.Reports, min(j.Heard, len(s.says))
-		c.hellos, c.greets = j.Hellos, j.Hellos
+		c.hellos, c.greets, c.wheres = j.Hellos, j.Hellos, j.Wheres
 		c.answers.Store(j.Answers)
 		c.lines.Store(j.Lines)
 		c.colors.Store(colorsOf(j.Draws, j.Colors))
@@ -1278,6 +1285,9 @@ func (s *server) goOn(path string, l *list, what string) error {
 		if q := c.asked.Load(); q != nil { // before a later one is read
 			c.look(q)
 		}
+		c.mu.Lock()
+		c.finds()
+		c.mu.Unlock()
 		s.gate.join()
 		go s.attend(c, c.serve)
 		c.wake()
