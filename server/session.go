@@ -180,12 +180,20 @@ func clamp(cols, rows int) (int, int) {
 // names none, in a's directory, else that of the program it goes beside or the user's
 // home, at a's size. run reads it. by, who asks, is the one that typed last in its tab.
 func (s *server) open(a *wire.Attach, by *conn) (*session, error) {
+	return s.begin(a, by, s.tree.plant)
+}
+
+// begin is open, the pane put where that is to go by put; by is nobody for a script
+func (s *server) begin(a *wire.Attach, by *conn, put func(uint32, wire.Place) error) (*session, error) {
 	s.mu.Lock()
 	err, beside := s.takes(a.Place), s.sessions[a.To]
 	if err == nil {
 		s.last++ // the number is the session's from here on, and no other's where none comes of it
 	}
-	id := s.last
+	id, as := s.last, by
+	if _, tb := s.tree.pane(a.To); by == nobody && a.Side != 0 && tb != nil {
+		as = tb.typist
+	}
 	s.mu.Unlock()
 	if err != nil {
 		return nil, err
@@ -206,7 +214,7 @@ func (s *server) open(a *wire.Attach, by *conn) (*session, error) {
 		return nil, err
 	}
 	ss := s.newSession(prog, vt.New(cols, rows, s.cfg.History))
-	ss.own(by)
+	ss.own(as)
 	ss.runs(id, argv, dir)
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -214,11 +222,15 @@ func (s *server) open(a *wire.Attach, by *conn) (*session, error) {
 		prog.Close()
 		return nil, err
 	}
-	s.tree.plant(id, a.Place)
-	_, tb := s.tree.pane(id)
-	tb.typist = by
+	put(id, a.Place)
+	if _, tb := s.tree.pane(id); by != nobody {
+		tb.typist = by
+	} else if tb.typist == nil {
+		tb.typist = nobody
+	}
 	ss.rev = s.tree.Rev
 	s.sessions[id] = ss
+	s.resync()
 	s.changed()
 	return ss, nil
 }
@@ -338,6 +350,9 @@ func (ss *session) shown(c *conn, n uint32) (typed bool) {
 	p := ss.pane
 	p.Wrote, p.Rang, p.Ended, p.Failed = false, false, false, false
 	s.tell(ss, p)
+	if tb.typist == nobody { // the first that shows it gives it its size
+		tb.typist, c.took = c, true
+	}
 	return tb.typist == c
 }
 
@@ -406,6 +421,24 @@ var pointerModes = [...]core.Mode{
 // encoded in enc's storage, which it returns. A client whose key, paste or
 // pointer reaches the program types, and gives the session its size first.
 func (ss *session) input(v *view, ev *terminal.Event, enc []byte) []byte {
+	if enc = ss.encoded(ev, enc); len(enc) > 0 {
+		if ev.Type != terminal.EventFocus && ss.typist.Load() != v && !ss.srv.gate.shut.Load() { // a core saved keeps its size
+			v.c.types(ss.id)
+		}
+		if ev.Type != terminal.EventFocus && ss.again.Load() {
+			ss.again.Store(false)
+		}
+		ss.queue(enc)
+	}
+	if cap(enc) > readSize {
+		return nil
+	}
+	return enc
+}
+
+// encoded is enc and behind it the bytes of ev as the modes the program set ask, none where they
+// ask for none
+func (ss *session) encoded(ev *terminal.Event, enc []byte) []byte {
 	m := ss.modes.Load()
 	modes, keys := core.Mode(m), uint8(m>>32)
 	switch ev.Type {
@@ -426,18 +459,6 @@ func (ss *session) input(v *view, ev *terminal.Event, enc []byte) []byte {
 		if modes&core.ModeFocusReports != 0 {
 			enc = terminal.AppendFocus(enc, ev.Focused)
 		}
-	}
-	if len(enc) > 0 {
-		if ev.Type != terminal.EventFocus && ss.typist.Load() != v && !ss.srv.gate.shut.Load() { // a core saved keeps its size
-			v.c.types(ss.id)
-		}
-		if ev.Type != terminal.EventFocus && ss.again.Load() {
-			ss.again.Store(false)
-		}
-		ss.queue(enc)
-	}
-	if cap(enc) > readSize {
-		return nil
 	}
 	return enc
 }
@@ -757,7 +778,7 @@ func (ss *session) tells(name string, args []string, rest bool, dir string, grou
 // facts is what there is to tell of the session, name, dir and group its program's, or as they
 // were known last where they are not; under the lock and the server's mu
 func (ss *session) facts(name, dir string, group int) wire.Pane {
-	p := wire.Pane{ID: ss.id, Copies: ss.state.Copies, Wrote: ss.wrote, Rang: ss.rang, Ended: ss.ran, Failed: ss.failed, Command: ss.command,
+	p := wire.Pane{ID: ss.id, Copies: ss.state.Copies, Wrote: ss.wrote, Rang: ss.rang, Ended: ss.ran, Failed: ss.failed, Synced: ss.pane.Synced, Command: ss.command,
 		Program: clean(name, wire.MaxName), Title: clean(string(ss.title), wire.MaxName)}
 	if p.Program == "" {
 		p.Program = ss.pane.Program
@@ -835,12 +856,15 @@ func (ss *session) asked() *wire.Facts {
 	for end := time.Now().Add(feedMost); !ss.prog.Settled() && time.Now().Before(end); {
 		time.Sleep(feedStep)
 	}
+	reads, _ := readsLine(ss.prog.Reader())
 	name, dir, group, _ := ss.prog.Foreground()
 	ss.mu.Lock()
 	defer ss.mu.Unlock()
 	ss.srv.mu.Lock()
 	defer ss.srv.mu.Unlock()
-	return &wire.Facts{Pane: ss.facts(name, dir, group)}
+	p := ss.facts(name, dir, group)
+	p.Reads = reads
+	return &wire.Facts{Pane: p}
 }
 
 // clean is text as a line may hold it, most bytes at most
@@ -971,6 +995,7 @@ func (s *server) part(ss *session) {
 		s.kept.miss()
 		delete(s.sessions, ss.id)
 		s.tree.close(ss.id)
+		s.resync()
 		s.changed()
 	}
 	read := false
@@ -1011,11 +1036,12 @@ func (ss *session) over(v *view) {
 	v.ss, v.exited = nil, wire.Exited{Session: ss.id, Status: ss.status}
 }
 
-// queue sends p to the program after what it has not taken: with inputMax
-// waiting, more is dropped, as a program that reads nothing would never take it
-func (ss *session) queue(p []byte) {
+// queue sends p to the program after what it has not taken, and reports whether it did: with
+// inputMax waiting, more is dropped, as a program that reads nothing would never take it
+func (ss *session) queue(p []byte) bool {
 	ss.inMu.Lock()
-	if len(ss.in) < inputMax {
+	takes := len(ss.in) < inputMax
+	if takes {
 		ss.in = append(ss.in, p...)
 	}
 	ss.inMu.Unlock()
@@ -1023,6 +1049,7 @@ func (ss *session) queue(p []byte) {
 	case ss.inKick <- struct{}{}:
 	default:
 	}
+	return takes
 }
 
 // write writes the input queued as the program takes it, waiting in the poller

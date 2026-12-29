@@ -922,6 +922,12 @@ func (s *server) save(l *list, k *chest) error {
 		l.Rest = slices.DeleteFunc(l.Rest, func(pid int) bool { return pid == st.Pid && !st.Ended })
 	}
 	l.Tree, l.Says, l.Read = s.tree, s.says, s.read
+	for i := range l.Sessions { // what is typed goes to one pane again there, and the clients are told
+		if is := &l.Sessions[i]; is.Pane.Synced {
+			l.Tree.Rev++
+			is.Pane.Synced, is.Rev = false, l.Tree.Rev
+		}
+	}
 	err := l.each(func(is *listed) (err error) {
 		is.ss.mu.Lock()
 		defer is.ss.mu.Unlock()

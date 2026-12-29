@@ -348,8 +348,7 @@ func (s *server) retype(ss *session, m *making) {
 		s.gate.enter()
 		name, args := ss.prog.Reader()
 		s.gate.leave()
-		quotes, shell := shellNames[name]
-		shell = shell && prompts(args)
+		shell, quotes := readsLine(name, args)
 		reads := shell && (quotes || line == strings.Join(m.again, " "))
 		switch {
 		case !ss.again.Load():
@@ -379,6 +378,13 @@ func (s *server) retype(ss *session, m *making) {
 // whether each reads words that are quoted as quoted does
 var shellNames = map[string]bool{"ash": true, "bash": true, "dash": true, "fish": true, "ksh": true, "ksh93": true, "mksh": true, "sh": true, "zsh": true,
 	"csh": false, "elvish": false, "nu": false, "tcsh": false}
+
+// readsLine is whether the program that takes the terminal's keys, by its name and its arguments, is
+// a shell at its prompt, and whether one that reads words in quotes as quoted writes them
+func readsLine(name string, args []string) (shell, quotes bool) {
+	quotes, shell = shellNames[name]
+	return shell && prompts(args), quotes
+}
 
 // prompts is whether a shell run with args reads its commands from the terminal: from no script
 // nor, by -c, from its arguments. An option of a value it does not know it takes for a script's.

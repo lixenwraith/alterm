@@ -1455,6 +1455,9 @@ func TestAListOfEachVersionIsReadOrRefused(t *testing.T) {
 	full := &list{}
 	every(reflect.ValueOf(full).Elem(), new(int))
 	full.Version = listVersion
+	for i := range full.Sessions { // which end with the hand-over, or are never told but as asked
+		full.Sessions[i].Pane.Synced, full.Sessions[i].Pane.Reads = false, false
+	}
 	b := full.bytes()
 	if l, err := parseList(b); err != nil || !reflect.DeepEqual(l, full) {
 		t.Errorf("a list of every field is read, %v, as\n%+v\nand was\n%+v", err, l, full)

@@ -85,6 +85,16 @@ more than their sessions' numbers.
   went meanwhile has the program hung up, and the client told.
 - A program beside a pane, asked for with no directory, starts where that one's is, asked of the
   kernel then, or where it was told to be last; and at home where that is gone.
+- What a script starts and changes, by a connection that says it is one, gives no tab its sizes. A tab in which
+  no client typed yet has `nobody` as who did (`server/script.go`), and the first client that shows it is that
+  one from then on: so a pane a script made is as large as it is drawn, with no key pressed there.
+- A session that a script starts to be seen later (`Stay`) leaves the tab its focus and the pane that fills it,
+  and the group the tab it shows.
+- A tab laid anew (`layouts`) has splits of new numbers.
+- Whether a tab is synced is the tab's (`tab.sync`), and each of its panes tells it, as the wire has a mark to
+  spare there that an older client passes over. A pane that comes is in, one that leaves is out. It is on no
+  shelf, and a hand-over's list has it off, with the panes told anew: so typing for all never outlives who
+  asked for it unseen.
 - The group shown last is that of the session a client attached to last, and as a client's
   connection ends the one of its own last: so who closes a terminal finds the group it showed.
 
