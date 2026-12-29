@@ -671,6 +671,23 @@ ls                        3.44      3.40    list-panes -a
 - 100,000 lines of 80 columns are read, and printed, in 0.32 s.
 - Ten sessions at rest wake the server twice in a minute, as before.
 
+With what version 10 of the messages has, against v0.40.0 and a copy of it, instructions under callgrind and the
+bytes of an update:
+
+```
+                        before      copy      this    bytes, before and now
+an update of one row     3,427     3,410     3,389      3,002     3,002
+          every row     57,330    57,334    57,687    190,202   190,202
+          a line up      3,420     3,439     3,383      3,002     3,002
+```
+
+- An update of one cell of a screen of 80 columns, its row, is 1,066 bytes as it was. One that tells of another color
+  of the cursor is four more, 110 for 106 with no row, and so is one that counts an editor's lines, to a client that
+  asked for those: neither count nor color goes with any other.
+- An update of every row takes 5 instructions a row more, to ask which screen's that is.
+- Ten sessions at rest, their shells with the README's lines, wake the server twice in a minute, as before, a client on
+  a tab of theirs or none.
+
 What the kernel is asked at a look, `BenchmarkForeground` in `pty`, on a machine of 1,000 processes
 beside the session's own; FreeBSD is 15.1 in qemu, which emulates its processors:
 

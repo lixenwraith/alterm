@@ -725,6 +725,23 @@ frames, scroll     42.69   42.69   42.66              333     340     344
 - An update carries 13 bytes more, 3,002 for 2,989 of one row, and takes 3,430 instructions for
   3,395.
 
+With a command's line, its cursor's color told and what an editor holds, against v0.40.0 and a copy of it: millions of instructions a pass, of ten passes less one, forty for the last:
+
+```
+                    before      copy      this
+plain                96.64     96.66     95.57
+styled              243.36    243.38    240.70
+utf8                529.04    529.08    527.26
+marked              117.14    117.14    114.55
+frames, plasma      188.86    188.87    187.81
+frames, scroll       42.68     42.68     42.23
+```
+
+- An OSC's bytes are kept a run at a time and no longer one by one: hence `marked`. A prompt and a command with their
+  four marks take 5,581 instructions for 5,959; with the command's line of 29 bytes behind its `C`, 8,099 by `cmdline=`
+  and 8,333 by `cmdline_url=`, for 7,958 and 8,614 of a core that read past it.
+- An editor's line of 29 bytes takes 1,872 instructions, and was read past in 2,111.
+
 ## A core in another language
 
 A core in another language is a library of the functions `core/altcore.h` declares: one for
