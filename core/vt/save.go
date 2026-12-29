@@ -1,6 +1,7 @@
 package vt
 
 import (
+	"cmp"
 	"encoding/binary"
 	"slices"
 	"strconv"
@@ -98,6 +99,8 @@ const (
 	listMarks    // and its marks, the main screen's and history's and then the alternate screen's
 	listAsks     // from here on those from core.PartLate down, there where the shell's are: the questions for a selection,
 	listCommands // and the command each mark is of
+	listLater    // from here on those from core.PartLines down, there where these are: how many of each there is of what follows,
+	listLines    // the lines of its commands
 	nlists
 )
 
@@ -126,6 +129,8 @@ var lists = [nlists]struct {
 	listMarks:      {64 << 10, (*VT).saveMark},
 	listAsks:       {1, (*VT).saveAsks},
 	listCommands:   {64 << 10, (*VT).saveCommand},
+	listLater:      {1, (*VT).saveLater},
+	listLines:      {64 << 10, (*VT).saveLine},
 }
 
 // counts is how many entries of each of lists there are
@@ -134,7 +139,7 @@ func (v *VT) counts() [nlists]int {
 	if marks > 0 || v.commands > 0 || v.dirs > 0 || v.lastMark > 0 || v.asks > 0 {
 		said = 1
 	}
-	return [...]int{listShell: said, listMarks: marks, listAsks: said, listCommands: marks, listSelections: core.Selections, listLinks: int(min(v.lastLink, linkMax)), listClusters: len(v.names),
+	return [...]int{listShell: said, listMarks: marks, listAsks: said, listCommands: marks, listLater: said, listLines: len(v.held()), listSelections: core.Selections, listLinks: int(min(v.lastLink, linkMax)), listClusters: len(v.names),
 		listRows: len(v.screens[0]) + len(v.screens[1]) + v.hist.n}
 }
 
@@ -146,8 +151,10 @@ func (v *VT) Save(dst []byte, n int) []byte {
 	}
 	first, last := 0, listShell
 	switch {
+	case n <= core.PartLines:
+		n, first, last = core.PartLines-n+1, listLater, nlists
 	case n <= core.PartLate:
-		n, first, last = core.PartLate-n+1, listAsks, nlists
+		n, first, last = core.PartLate-n+1, listAsks, listLater
 	case n < 0:
 		n, first, last = -n, listShell, listAsks
 	}
@@ -185,7 +192,7 @@ func (v *VT) Load(p []byte) bool {
 		for l.list < len(lists) && l.at == l.count[l.list] {
 			l.list, l.at = l.list+1, 0
 		}
-		if len(p) == 0 && (l.list == len(lists) || l.list == listShell || l.list == listAsks) { // which may be left out
+		if len(p) == 0 && (l.list == len(lists) || l.list == listShell || l.list == listAsks || l.list == listLater) { // which may be left out
 			v.loaded()
 			return true
 		}
@@ -276,7 +283,7 @@ func (v *VT) saveHead(c *codec, l *loading) {
 	if alternate {
 		l.shown *= 2
 	}
-	l.count[listSelections], l.count[listRows], l.count[listShell], l.count[listAsks] = core.Selections, l.shown+history, 1, 1
+	l.count[listSelections], l.count[listRows], l.count[listShell], l.count[listAsks], l.count[listLater] = core.Selections, l.shown+history, 1, 1, 1
 	// What a core would step out of its rows by, count lines twice or lose
 	c.need(uint64(history) <= v.lines && uint64(v.scrolled) <= v.lines && v.lines < lineMost && v.cleared <= v.lines)
 	v.lost = min(v.lost, v.lines) // past it, as a core once left it that took back lines from before
@@ -462,6 +469,39 @@ func (v *VT) saveAsks(c *codec, _ int) {
 		q := &v.asked[(v.asks-i)%asksHeld]
 		num(c, 1, q)
 		c.need(*q == 0 || *q > 1 && int(*q) < 2*len(letters)+2 && i < v.asks)
+	}
+}
+
+// held are the lines of commands that Line gives
+func (v *VT) held() []told {
+	i, _ := slices.BinarySearchFunc(v.told, v.eldest(), func(t told, n uint32) int { return cmp.Compare(t.n, n) })
+	return v.told[i:]
+}
+
+// saveLater is how many entries each list behind it has
+func (v *VT) saveLater(c *codec, _ int) {
+	lines := len(v.held())
+	if num(c, 4, &lines); c.load {
+		v.loading.count[listLines] = lines
+	}
+}
+
+// saveLine is the i-th line of a command's held: its number, past the one before it, and the line
+func (v *VT) saveLine(c *codec, i int) {
+	var t told
+	var line []byte
+	if !c.load {
+		t = v.held()[i]
+		line = []byte(t.line)
+	}
+	num(c, 4, &t.n)
+	if c.str(&line, core.LineMost); c.load {
+		n := len(v.told)
+		if c.need(len(line) > 0 && t.n > 0 && t.n <= v.commands && (n == 0 || v.told[n-1].n < t.n)); !c.bad {
+			t.line = string(line)
+			v.told, v.toldSize = append(v.told, t), v.toldSize+len(line)+toldHead
+			c.need(v.toldSize <= toldMost)
+		}
 	}
 }
 

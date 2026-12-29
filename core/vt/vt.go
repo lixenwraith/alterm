@@ -104,14 +104,16 @@ type VT struct {
 	loading *loading // while Load is given its parts
 
 	// What a shell said: its marks by screen, and whether there ever was one; the last
-	// one's kind, the commands begun and the last one's status as statusOf has it; and the
-	// directory OSC 7 told, and how often it did
+	// one's kind, the commands begun and the last one's status as statusOf has it; the
+	// directory OSC 7 told, and how often it did; and the lines of its commands
 	marksOf        [2][]mark
 	marked         bool
 	lastMark       uint8
 	status         uint16
 	commands, dirs uint32
 	dir            []byte
+	told           []told
+	toldSize       int
 }
 
 // past keeps every line that leaves the main screen as cells, in the place of history: the

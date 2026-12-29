@@ -43,6 +43,7 @@ const (
 	fnDir
 	fnOwn
 	fnAnswer
+	fnLine
 	functions
 )
 
@@ -50,7 +51,7 @@ var names = [functions]string{fnABI: "core_abi", fnNew: "core_new", fnFree: "cor
 	fnRows: "core_rows", fnExtras: "core_extras", fnWraps: "core_wraps", fnPlanes: "core_planes", fnDamage: "core_damage",
 	fnState: "core_state", fnPalette: "core_palette", fnLink: "core_link", fnCluster: "core_cluster", fnReplies: "core_replies",
 	fnTitle: "core_title", fnClipboard: "core_clipboard", fnSave: "core_save", fnLoad: "core_load", fnMark: "core_mark", fnDir: "core_dir",
-	fnOwn: "core_own", fnAnswer: "core_answer"}
+	fnOwn: "core_own", fnAnswer: "core_answer", fnLine: "core_line"}
 
 // Library is a library's functions, by their addresses
 type Library struct{ fn [functions]uintptr }
@@ -213,6 +214,10 @@ func (h *handle) Title(dst []byte) []byte {
 
 func (h *handle) Dir(dst []byte) []byte {
 	return h.bytes(dst, func(buf, size uintptr) uintptr { return h.call(fnDir, buf, size) })
+}
+
+func (h *handle) Line(dst []byte, n uint32) []byte {
+	return h.bytes(dst, func(buf, size uintptr) uintptr { return h.call(fnLine, uintptr(n), buf, size) })
 }
 
 func (h *handle) Own(p []uint32, may uint8) {

@@ -66,7 +66,7 @@ const (
 	dcsEsc            // it ends at an ESC
 )
 
-// stringMax bounds an OSC's bytes kept but OSC 52's, clipMax that one's, dcsMax a
+// stringMax bounds an OSC's bytes kept but those longest names, clipMax OSC 52's, dcsMax a
 // DCS's, paramMax a CSI's parameters and paramCap a parameter
 const stringMax, clipMax, dcsMax, paramMax, paramCap = 4096, 1 << 20, 64, 32, 1 << 20
 
@@ -165,7 +165,7 @@ func (v *VT) Feed(p []byte) {
 		case oscStart:
 			v.osc, v.long = v.osc[:0], false
 		case oscPut:
-			if len(v.osc) < stringMax || len(v.osc) < clipMax && v.clipping() {
+			if len(v.osc) < stringMax || len(v.osc) < v.longest() {
 				v.osc = append(v.osc, b)
 			} else {
 				v.long = true

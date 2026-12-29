@@ -25,7 +25,7 @@ func FuzzAnyBytesLeaveASoundScreen(f *testing.F) { coretest.FuzzCheck(f, coretes
 
 // parts is a core saved, those below 0 with it, and the empty part that ends it
 func parts(v *VT) (all [][]byte) {
-	for _, from := range []int{0, -1, core.PartLate} {
+	for _, from := range []int{0, -1, core.PartLate, core.PartLines} {
 		step := 1
 		if from < 0 {
 			step = -1
@@ -50,7 +50,7 @@ func TestEveryFieldOfACoreIsSaved(t *testing.T) {
 	set := map[string]bool{}
 	for _, in := range []string{
 		"\x1b[?1049h\x1b[4h\x1b[20h\x1b[?7l\x1b[?45;1045;69;1004h\x1b[?1004;45s\x1bV\x1b[2*x\x1b[3;9s\x1b[2;3r\x1b[?6h\x1b[3 q\x1b[>5u\a",
-		"\x1b]7;file://h/d\a\x1b]133;C\a\r\n\x1b]133;D;3\a\r\n\x1b]8;id=a;u\a\x1b[4;58:5:3;1me\u0301\x1b7\x1b]0;t\a\x1b]4;1;#123\a\x1b]52;c;aGk=\a\x1b]52;c;?\a\x1b[c\x1b[H",
+		"\x1b]7;file://h/d\a\x1b]133;C;cmdline=ls\a\r\n\x1b]133;D;3\a\r\n\x1b]8;id=a;u\a\x1b[4;58:5:3;1me\u0301\x1b7\x1b]0;t\a\x1b]4;1;#123\a\x1b]52;c;aGk=\a\x1b]52;c;?\a\x1b[c\x1b[H",
 	} {
 		v := New(12, 5, 4)
 		v.Own(nil, core.MayPaste)
@@ -113,6 +113,16 @@ func TestACoreNoProgramLeavesIsRefused(t *testing.T) {
 		"a last mark of no kind":   func(v *VT) { v.lastMark = 5 },
 		"a prompt of a command":    func(v *VT) { v.commands, v.marksOf[0][0].n = 1, 1 },
 		"a command that never was": func(v *VT) { v.marksOf[0][2].n = 2 },
+		"a line of no command":     func(v *VT) { v.told[0].n = 2 },
+		"a line of no bytes":       func(v *VT) { v.told[0].line = "" },
+		"a line too long":          func(v *VT) { v.told[0].line = strings.Repeat("e", core.LineMost+1) },
+		"a command of two lines":   func(v *VT) { v.told = append(v.told, v.told[0]) },
+		"lines past their bound": func(v *VT) {
+			v.commands = 99
+			for n := range uint32(17) {
+				v.told = append(v.told, told{n + 2, strings.Repeat("e", core.LineMost)})
+			}
+		},
 		"a question of no name":    func(v *VT) { v.asks, v.asked[1] = 1, 1 },
 		"a question past the last": func(v *VT) { v.asks, v.asked[1] = 1, 8 },
 		"a question not asked yet": func(v *VT) { v.asks, v.asked[2] = 1, 2 },
@@ -125,7 +135,7 @@ func TestACoreNoProgramLeavesIsRefused(t *testing.T) {
 		},
 	} {
 		v, w := New(12, 5, 4), New(1, 1, 0)
-		v.Feed([]byte("\x1b]8;;u\ae\u0301\r\n\x1b]133;A\aab\x1b]133;B\a\x1b]133;C\a"))
+		v.Feed([]byte("\x1b]8;;u\ae\u0301\r\n\x1b]133;A\aab\x1b]133;B\a\x1b]133;C;cmdline=ls\a"))
 		breaks(v)
 		took := !slices.ContainsFunc(parts(v), func(p []byte) bool { return !w.Load(p) })
 		if took != (name == "none broken" || name == once) {

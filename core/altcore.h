@@ -45,15 +45,17 @@ struct core_extra {
 
 /* Form is the version of the form Save gives a core in, which doc/core.md lays out,
  * FormLeast the oldest that Load takes, and PartMost the bytes a part has at most. From
- * PartLate down are the parts that a core of before there were any does not take. */
+ * PartLate down are the parts that a core of before there were any does not take, and from
+ * PartLines down those that came later still. */
 #define CORE_FORM 1
 #define CORE_FORM_LEAST 1
 #define CORE_PART_MOST 4194304
 #define CORE_PART_LATE -65536
+#define CORE_PART_LINES -131072
 
 /* ABI is the version of the boundary in C, which a library answers with: any change to
  * altcore.h makes the next */
-#define CORE_ABI 3
+#define CORE_ABI 4
 
 /* PaletteLen is how many colors Palette gives, and ColorsLen how many a terminal has, as Own
  * numbers them: Palette's, those of OSC 12 to 19 from 258 on, the cursor's the first, and those
@@ -79,6 +81,9 @@ struct core_extra {
 
 /* MarkMost is how many marks a row holds: one more is dropped */
 #define CORE_MARK_MOST 255
+
+/* LineMost is the bytes of a command's line that is kept: a longer one is not told of */
+#define CORE_LINE_MOST 65536
 
 /* Mark is where a shell's mark stands: before cell X of row Y, or with X the width past its
  * last; the status that MarkEnd gave, -1 where it gave none; and which command it began or
@@ -239,14 +244,20 @@ size_t core_title(struct core *c, uint8_t *buf, size_t cap);
 /* The directory the program told last, OSC 7's URI as it came */
 size_t core_dir(struct core *c, uint8_t *buf, size_t cap);
 
+/* The line of command n, a mark's or the state's commands of the last, as its shell told it,
+ * none where that told none or the core holds it no more. It is a program's bytes, a control
+ * character or any other among them. */
+size_t core_line(struct core *c, uint32_t n, uint8_t *buf, size_t cap);
+
 /* What the program last put on selection sel, a CORE_SEL_*, and at set the state's copies
  * it was put there at: 0 where it put nothing, and for any other sel */
 size_t core_clipboard(struct core *c, int32_t sel, uint8_t *buf, size_t cap, uint32_t *set);
 
 /* Part n, from 0, of the core saved, none past the last: core_load makes of them a core
- * that goes on as this one does. Behind the last go those from -1 down, what a shell said, and
- * behind these those from CORE_PART_LATE down, which commands its marks are of and what the
- * program asked: the last of the three may be left out, or the last two. It changes nothing. */
+ * that goes on as this one does. Behind the last go those from -1 down, what a shell said, behind
+ * these those from CORE_PART_LATE down, which commands its marks are of and what the program
+ * asked, and last those from CORE_PART_LINES down, the lines of its commands. Each of the three
+ * may be left out, with those behind it. It changes nothing. */
 size_t core_save(struct core *c, int32_t n, uint8_t *buf, size_t cap);
 
 /* Takes a saved core's parts into one just made, in order, and then one of len 0, which

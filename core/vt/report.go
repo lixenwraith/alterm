@@ -27,8 +27,17 @@ func (v *VT) reply(at int, s string) {
 	}
 }
 
-// clipping is whether the OSC being read is OSC 52, which is kept to clipMax
-func (v *VT) clipping() bool { return len(v.osc) >= 3 && string(v.osc[:3]) == "52;" }
+// longest is how many bytes of the OSC being read are kept: of a selection, and of a command that
+// begins, whose line may take four for each of its own, more than of any other
+func (v *VT) longest() int {
+	switch {
+	case bytes.HasPrefix(v.osc, []byte("52;")):
+		return clipMax
+	case bytes.HasPrefix(v.osc, []byte("133;C;")):
+		return 4*core.LineMost + stringMax
+	}
+	return stringMax
+}
 
 // cut splits b at its first semicolon, and says whether it has one
 func cut(b []byte) (before, after []byte, found bool) { return bytes.Cut(b, []byte{';'}) }

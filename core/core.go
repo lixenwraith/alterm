@@ -34,17 +34,19 @@ const (
 
 // Form is the version of the form Save gives a core in, which doc/core.md lays out,
 // FormLeast the oldest that Load takes, and PartMost the bytes a part has at most. From
-// PartLate down are the parts that a core of before there were any does not take.
+// PartLate down are the parts that a core of before there were any does not take, and from
+// PartLines down those that came later still.
 const (
 	Form      = 1
 	FormLeast = 1
 	PartMost  = 4 << 20
 	PartLate  = -1 << 16
+	PartLines = -2 << 16
 )
 
 // ABI is the version of the boundary in C, which a library answers with: any change to
 // altcore.h makes the next
-const ABI = 3
+const ABI = 4
 
 // PaletteLen is how many colors Palette gives, and ColorsLen how many a terminal has, as Own
 // numbers them: Palette's, those of OSC 12 to 19 from 258 on, the cursor's the first, and those
@@ -78,6 +80,9 @@ const (
 
 // MarkMost is how many marks a row holds: one more is dropped
 const MarkMost = 255
+
+// LineMost is the bytes of a command's line that is kept: a longer one is not told of
+const LineMost = 64 << 10
 
 // Mark is where a shell's mark stands: before cell X of row Y, or with X the width past its
 // last; the status that MarkEnd gave, -1 where it gave none; and which command it began or
@@ -128,6 +133,11 @@ type Core interface {
 	// Dir appends to dst the directory the program told last, OSC 7's URI as it came
 	Dir(dst []byte) []byte
 
+	// Line appends to dst the line of command n, a Mark's or State().Commands of the last, as its
+	// shell told it: nothing where that told none, or where the core holds it no more. It is a
+	// program's bytes, a control character or any other among them.
+	Line(dst []byte, n uint32) []byte
+
 	// Damage returns, in dst's storage, a bit for each screen row that changed
 	// since the last call, and the lines the main screen moved up into history
 	// by since then: the bits are the rows as they lie after that move
@@ -163,9 +173,9 @@ type Core interface {
 
 	// Save appends to dst part n, from 0, of what Load makes a core of that goes on as
 	// this one does, and nothing past the last part. Behind the last go those from -1 down,
-	// what a shell said, and behind these those from PartLate down, which commands its marks
-	// are of and what the program asked. Either may be left out, the first with the second.
-	// It changes nothing.
+	// what a shell said, behind these those from PartLate down, which commands its marks are of
+	// and what the program asked, and last those from PartLines down, the lines of its commands.
+	// Each of the three may be left out, with those behind it. It changes nothing.
 	Save(dst []byte, n int) []byte
 
 	// Load takes a saved core's parts into one just made, in order, and then an empty

@@ -36,11 +36,15 @@ func tell(k core.Core) {
 	}
 }
 
-// save is k saved, a part after another, those below 0 behind the rest and those from
-// core.PartLate down last, none past what a caller has room for
+// blocks are the first of each run of a saved core's parts, of which every one but the first may be
+// left out, with those behind it
+var blocks = [...]int{0, -1, core.PartLate, core.PartLines}
+
+// save is k saved, a part after another, a block behind the one before, none past what a caller
+// has room for
 func save(t testing.TB, k core.Core, in []byte) (parts [][]byte) {
 	t.Helper()
-	for i, from := range [...]int{0, -1, core.PartLate} {
+	for i, from := range blocks {
 		for n := from; ; {
 			p := k.Save([]byte("kept"), n)
 			if string(p[:min(4, len(p))]) != "kept" || len(p) > 4+core.PartMost {
@@ -59,16 +63,20 @@ func save(t testing.TB, k core.Core, in []byte) (parts [][]byte) {
 	return parts
 }
 
-// ended is how many of k's parts, as save has them, come before those below 0, which may be left
-// out, and how many before those from core.PartLate down, which alone may be too
-func ended(k core.Core) (rows, shell int) {
-	for len(k.Save(nil, rows)) > 0 {
-		rows++
+// ended is how many parts k is saved in, as save has them, up to the end of each block but the last
+func ended(k core.Core) (ends []int) {
+	n := 0
+	for i, from := range blocks[:len(blocks)-1] {
+		step := 1
+		if i > 0 {
+			step = -1
+		}
+		for ; len(k.Save(nil, from)) > 0; from += step {
+			n++
+		}
+		ends = append(ends, n)
 	}
-	for shell = rows; len(k.Save(nil, rows-shell-1)) > 0; {
-		shell++
-	}
-	return rows, shell
+	return ends
 }
 
 // load gives k the parts of a saved core and the empty one that ends them, and reports
@@ -209,7 +217,8 @@ func ends(t *testing.T, new New) {
 	in := []byte(wealth)
 	k, less := wealthy(new, in), new(1, 1, 0)
 	parts := save(t, k, in)
-	end, late := ended(k)
+	ends := ended(k)
+	end := ends[0]
 	if !load(new(80, 24, 1000), parts) {
 		t.Fatal("the core saved is refused")
 	}
@@ -221,8 +230,8 @@ func ends(t *testing.T, new New) {
 	// Less which commands its marks are of, each end that says a status but 0 is a failed one's
 	full, less := new(10, 4, 4), new(1, 1, 0)
 	full.Feed([]byte("\x1b]133;D;1\a" + markA + markB + markC + "\x1b]52;c;?\ax\x1b]133;D;2\a"))
-	first, _ := ended(full)
-	if parts := save(t, full, in); !load(less, parts[:len(parts)-2]) || len(parts) != first+4 {
+	first := ended(full)[0]
+	if parts := save(t, full, in); !load(less, parts[:first+2]) || len(parts) != first+5 {
 		t.Errorf("a core saved in %d and %d parts, less which commands its marks are of, is refused", first, len(parts)-first)
 	} else if a, b := snap(full), snap(less); len(a.failed) != 2 || fmt.Sprint(a.marks, a.failed[0]) != fmt.Sprint(b.marks, b.failed[1]) || len(b.failed) != 4 ||
 		slices.ContainsFunc(b.marks, func(m signed) bool { return m.Command != 0 }) || a.state.Asks != 1 || b.state.Asks != 0 {
@@ -237,7 +246,7 @@ func ends(t *testing.T, new New) {
 		}
 	}
 	for n := range parts {
-		if n != end && n != late {
+		if !slices.Contains(ends, n) {
 			refused(fmt.Sprintf("that ends after %d of %d parts", n, len(parts)), parts[:n])
 		}
 		refused(fmt.Sprintf("whose part %d is cut short", n), slices.Concat(parts[:n], [][]byte{parts[n][:len(parts[n])-1]}, parts[n+1:]))
@@ -309,7 +318,7 @@ const wealth = "\n\n\n\n\n\n\n\n\n\n\x1b[2J\x1b[Hfirst\r\n\r\n\r\n\r\n\r\n\r\nlo
 	"\x1b[?1000;2004h\x1b[?1000;1006;2004s\x1b[>5u\x1b[>1u\x1b]0;a title\a\x1b]4;1;#102030;200;rgb:4/5/6\a\x1b]10;#a0b0c0\a\x1b]12;#010203\a\x1b]5;0;#040506\a" +
 	"\x1b]52;c;aGVsbG8=\a\x1b]52;p;d29ybGQ=\a\x1b]52;c;?\a\x1b]52;p;?\x1b\\plain text that wraps over rows\r\n\x1b[1;31mred \x1b[4:3;58;2;9;8;7mcurly\x1b[0m\r\n" +
 	"\x1b]8;id=1;https://example.org/\x1b\\link\x1b]8;;\x1b\\ e\u0301👨\u200d👩 漢字漢字漢字漢\r\n\x1b[1\"qkept\x1b[0\"q\x1b[44m\x1b[K\r\n" +
-	markA + "$ " + markB + "sh\r\n" + markC + "\x1b]7;file://host/dir\a" + "\x1b]133;D;130\a\r\n" + markA + markB +
+	markA + "$ " + markB + "sh\r\n\x1b]133;C;cmdline_url=sh%20-c%20%1b\a\x1b]7;file://host/dir\a" + "\x1b]133;D;130\a\r\n" + markA + markB +
 	"\x1b[3g\x1b[1;4H\x1bH\x1b[1;9H\x1bH\x1b[4;2H\x1b[32m\x1b7\x1b[?47h" + markC + "\x1b[=9;1ualternate\x1b[2;3H\x1b[7m\x1b)0\x0e\x1b7\x1b[?69h\x1b[2;11s\x1b[2;4r\x1b[?6h" +
 	"\x1b[3;3Hlqk\x1b[c\x1b[6 q\x1b[4h\x1b[?45h\x1b[2*x\x1b[38;2;1;2"
 
@@ -347,8 +356,8 @@ func kept(t *testing.T, new New) {
 			t.Errorf("a core of form %d is taken: %v; core.FormLeast is %d", form, took, core.FormLeast)
 		} else if took {
 			was := wealthy(new, in)
-			if rows, late := ended(was); len(file.parts) == late && late > rows { // of before its marks had numbers
-				parts := save(t, was, in)[:late]
+			if n := len(file.parts); slices.Contains(ended(was), n) { // of before there were the blocks behind
+				parts := save(t, was, in)[:n]
 				if was = new(1, 1, 0); !load(was, parts) {
 					t.Fatal("the core saved is refused")
 				}

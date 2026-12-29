@@ -245,6 +245,7 @@ func FuzzCheck(f *testing.F, tier Tier, new New) {
 		"abcdefghijklmnopqrstuvwxyz\x1b[2;1H\x1b[1K\x1b[2;2H\x1b[K\x1b[3;1H\x1b[2K\x1b[M", "abcdefghijk字mn\x1b[2;1Hx\x1b[1;4H\x1b[8X\x1b[L",
 		"\x1b[?47h漢a\x1b[?47l\x1b[?47h\x1b[?1049s\x1b[?1047l\x1b[?1049r", "\x1b]12;#123;?\a\x1b]5;0;?\a\x1b[?6n\x1b[?63;1048575n\x1bP$qt\x1b\\\x1b#8",
 		"\x1b]133;A\a$ \x1b]133;B\als\r\n\x1b]133;C\aabcdefghijkl\x1b]133;D;2\a漢\x1b[1;3H\x1b[2@\x1b[K\x1b[L\x1b[2;1H\x1b[P\x1b[J\x1b]7;file://h/d\a",
+		"\x1b]133;C;cmdline_url=a%20%1b%\a\r\n\n\x1b]133;D\a\x1b]133;C;cmdline=a\\ $'\\033\\x1\\u6f22\\c'\a\r\n\n\n\x1b]133;C;cmdline='\a",
 		"\x1b[?69h\x1b[2;5s\x1b[2;4rabcd\x1b]133;D\ae\x1b]133;A;k=s\a\x1b[S\x1b[T\x1b['}\x1b[?47h\x1b]133;C\a\r\n\n\n\n",
 		"e\u0301👨\u200d👩x\u2764\ufe0f\x1b[1;1H\u0301👍\U0001f3fd\x1b[2b漢\u0301\x1b[4h\u200d字\r\n\U0001f3fd\u200da"} {
 		f.Add([]byte(s), len(s)/2)
@@ -462,6 +463,7 @@ type snapshot struct {
 	marks, back    []signed // a shell's, found forth and back,
 	failed         []signed // and those of commands that failed, forth and then back
 	dir            string
+	told           string   // the lines of the commands its marks are of, and of the last
 	clusters       []string // each cluster's runes, by its number less core.ClusterFirst
 }
 
@@ -493,6 +495,11 @@ func snap(k core.Core) snapshot {
 		if e.Link != 0 && !seen[e.Link] {
 			seen[e.Link] = true
 			s.links += fmt.Sprintf("%d: %q; ", e.Link, k.Link(nil, e.Link))
+		}
+	}
+	for i, m := range append(slices.Clip(s.marks), signed{Mark: core.Mark{Command: st.Commands}}) {
+		if line := k.Line(nil, m.Command); len(line) > 0 && (i == len(s.marks) || m.kind == core.MarkOutput) {
+			s.told += fmt.Sprintf("%d: %q; ", m.Command, line)
 		}
 	}
 	for n := range rune(st.Clusters) {
@@ -620,14 +627,14 @@ func (s snapshot) under() (core.Cell, bool) {
 
 func (s snapshot) equal(o snapshot) bool {
 	return s.state == o.state && s.title == o.title && s.replies == o.replies && s.selections == o.selections &&
-		s.links == o.links && slices.Equal(s.marks, o.marks) && slices.Equal(s.failed, o.failed) && s.dir == o.dir && slices.Equal(s.clusters, o.clusters) && slices.Equal(s.cells, o.cells) && slices.Equal(s.extras, o.extras) &&
+		s.links == o.links && slices.Equal(s.marks, o.marks) && slices.Equal(s.failed, o.failed) && s.dir == o.dir && s.told == o.told && slices.Equal(s.clusters, o.clusters) && slices.Equal(s.cells, o.cells) && slices.Equal(s.extras, o.extras) &&
 		slices.Equal(s.wraps, o.wraps) && slices.Equal(s.planes, o.planes) && slices.Equal(s.palette, o.palette)
 }
 
 func (s snapshot) String() string {
 	cols := int(s.state.Cols)
-	return fmt.Sprintf("%s\nstate %+v, title %q, answers %q, wraps %b, planes %b, links %s, selections %s, marks %v, directory %q",
-		show(text(s.cells[:int(s.state.Rows)*cols], cols, s.name)), s.state, s.title, s.replies, s.wraps, s.planes, s.links, s.selections, s.marks, s.dir)
+	return fmt.Sprintf("%s\nstate %+v, title %q, answers %q, wraps %b, planes %b, links %s, selections %s, marks %v, directory %q, lines %s",
+		show(text(s.cells[:int(s.state.Rows)*cols], cols, s.name)), s.state, s.title, s.replies, s.wraps, s.planes, s.links, s.selections, s.marks, s.dir, s.told)
 }
 
 // screen is a core's screen as rows of text, a cluster as its runes, the blanks
