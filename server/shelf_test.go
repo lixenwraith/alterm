@@ -384,14 +384,11 @@ func FuzzAnyFileIsRefusedOrBringsBackASoundTree(f *testing.F) {
 	f.Fuzz(func(t *testing.T, b []byte) { bringsBack(t, summed(b)) }) // the sum made good
 }
 
-// shown is a core's lines, each its cells over all the rows it wraps on, those that hold nothing
-// at a row's end apart, and with no blank line behind the last
+// shownLines is a core's lines, history's and the screen's, each its cells over all the rows it wraps
+// on, those that hold nothing at a row's end apart, and with no blank line behind the last
 func shownLines(k core.Core) (all [][]core.Cell) {
 	st := k.State()
 	from, to := -int(st.History), int(st.Rows)
-	if st.Modes&core.ModeAltScreen != 0 {
-		to = 0
-	}
 	row, line := make([]core.Cell, st.Cols), []core.Cell(nil)
 	for y := from; y < to; y++ {
 		k.Rows(row, y, 1)
@@ -452,7 +449,7 @@ func anyText(rng *rand.Rand, n int) []byte {
 		case 12:
 			b.WriteString("\x1b]8;;http://a\x1b\\link\x1b]8;;\x1b\\")
 		case 13:
-			if rng.IntN(20) == 0 {
+			if rng.IntN(6) == 0 {
 				b.WriteString([]string{"\x1b[?1049h", "\x1b[?1049l", "\x1b[3J"}[rng.IntN(3)])
 			}
 		}
@@ -463,13 +460,19 @@ func anyText(rng *rand.Rand, n int) []byte {
 // ofCore is a session of k alone, all its writing done
 func ofCore(k core.Core) *session {
 	s := newServer(config.Default(), nil, nil)
-	return s.newSession(nil, k)
+	return s.newSession(nil, k, nil)
 }
 
 // What a session's lines are kept as brings them back as they were, their styles and how they
-// wrap: what a program left on the main screen or, over that, the alternate one's history. No more
+// wrap: what a program left on the main screen, though the alternate one is over it. No more
 // of them are kept than are asked for, and a file of them that is not as it was written is refused.
 func TestASessionsLinesComeBackAsTheyWere(t *testing.T) {
+	over := 0
+	defer func() {
+		if over < 100 {
+			t.Errorf("%d of the seeds leave the alternate screen over the lines", over)
+		}
+	}()
 	for seed := range uint64(2000) {
 		rng := rand.New(rand.NewPCG(seed, 32))
 		cols, rows := 2+rng.IntN(20), 1+rng.IntN(8)
@@ -478,6 +481,10 @@ func TestASessionsLinesComeBackAsTheyWere(t *testing.T) {
 		k.Feed(in)
 		w := &scribe{}
 		b := slices.Clone(w.lines(ofCore(k), 1000, seed%2 == 0))
+		if k.State().Modes&core.ModeAltScreen != 0 {
+			over++
+			k.Feed([]byte("\x1b[?47l"))
+		}
 		back := vt.New(cols, rows, 1000)
 		if err := feedLines(back, b); err != nil {
 			t.Fatalf("seed %d: %q is kept as %q, and refused: %v", seed, in, b, err)

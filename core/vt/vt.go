@@ -648,15 +648,27 @@ func (v *VT) Rows(dst []core.Cell, y, n int) {
 		row, out := y+i, dst[i*v.cols:(i+1)*v.cols]
 		switch {
 		case uint(row) < uint(v.rows):
-			if r := v.scr[row]; v.slots[r].text == 0 || !v.readText(out, r) {
-				copy(out, v.cells[int(r)*v.stride:])
-			}
+			v.copyRow(out, v.scr[row])
 		case row < 0 && row >= -v.hist.n:
 			unpack(out, v.hist.row(v.hist.n+row))
+		case v.isBehind(row):
+			v.copyRow(out, v.screens[0][row-core.Behind])
 		default:
 			clearCells(out)
 		}
 	}
+}
+
+// copyRow copies the cells of pool row r, as many as out has
+func (v *VT) copyRow(out []core.Cell, r int32) {
+	if v.slots[r].text == 0 || !v.readText(out, r) {
+		copy(out, v.cells[int(r)*v.stride:])
+	}
+}
+
+// isBehind is whether row is one of the main screen's behind the alternate one, as core.Behind has them
+func (v *VT) isBehind(row int) bool {
+	return row >= core.Behind && row < core.Behind+v.rows && v.alt == 1
 }
 
 // Wraps marks the rows whose text goes on in the row below
@@ -664,6 +676,11 @@ func (v *VT) Wraps(dst []uint64, y, n int) []uint64 {
 	dst = v.marks(bitset(dst, n), y, n, markWraps)
 	for i := max(-y, 0); i < min(n, v.rows-y); i++ {
 		if v.slots[v.scr[y+i]].ends != 0 {
+			dst[i>>6] |= 1 << (i & 63)
+		}
+	}
+	for i := max(core.Behind-y, 0); i < n && v.isBehind(y+i); i++ {
+		if v.slots[v.screens[0][y+i-core.Behind]].ends != 0 {
 			dst[i>>6] |= 1 << (i & 63)
 		}
 	}

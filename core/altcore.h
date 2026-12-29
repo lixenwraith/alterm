@@ -63,6 +63,10 @@ struct core_extra {
 #define CORE_PALETTE_LEN 258
 #define CORE_COLORS_LEN 271
 
+/* Behind is the first row, as Rows numbers them, of the main screen's while the alternate one shows:
+ * row Behind+y is its row y, and is erased cells while the main one shows */
+#define CORE_BEHIND 65536
+
 /* The selections a program sets, as Clipboard numbers them */
 #define CORE_SEL_CLIPBOARD 0 /* OSC 52's c, and its selection named by none */
 #define CORE_SEL_PRIMARY 1 /* its p and s */
@@ -187,7 +191,8 @@ void core_feed(struct core *c, const uint8_t *p, size_t len);
 void core_resize(struct core *c, int32_t cols, int32_t rows);
 
 /* Copies n rows from row y on, core_state's cols cells each. Row 0 is the screen's first
- * and row -1 history's newest line; a row past either end is erased cells. */
+ * and row -1 history's newest line, and those from CORE_BEHIND on are the main screen's while
+ * the alternate one shows; any other row is erased cells. So it is in the next three calls. */
 void core_rows(struct core *c, struct core_cell *cells, int32_t y, int32_t n);
 
 /* Copies the extras of the same cells */

@@ -206,7 +206,7 @@ func BenchmarkShelf(b *testing.B) {
 	data := text(12 << 20)
 	s := newServer(config.Default(), nil, nil)
 	for id := range uint32(30) {
-		ss := s.newSession(nil, vt.New(161, 50, 100_000))
+		ss := s.newSession(nil, vt.New(161, 50, 100_000), nil)
 		ss.prog = &fake{ended: make(chan struct{})}
 		ss.runs(id+1, []string{"/bin/sh"}, "/usr/lib")
 		ss.core.Feed(data)

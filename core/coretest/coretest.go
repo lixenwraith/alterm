@@ -214,8 +214,13 @@ func Check(t testing.TB, tier Tier, new New, in []byte, cut int) {
 			}
 		}
 		if behind {
-			whole.Feed([]byte(leave))
-			moved.Feed([]byte(leave))
+			shown := backOf(whole, core.Behind, int(whole.State().Rows))
+			whole.Feed([]byte("\x1b[?47l"))
+			if now := backOf(whole, 0, int(whole.State().Rows)); !shown.equal(now) {
+				t.Fatalf("%q resized has behind the alternate screen %+v, and once it is left %+v", in, shown, now)
+			}
+			whole.Feed([]byte("\x1b[?47h" + leave))
+			moved.Feed([]byte("\x1b[?47l\x1b[?47h" + leave))
 			a, b, m := snap(whole), snap(parts), snap(moved)
 			if !a.equal(m) {
 				t.Fatalf("%q resized behind the alternate screen, whole and by a core saved and made anew at %d, differ:\n%s\nand\n%s", in, cut, a, m)
@@ -463,8 +468,30 @@ type snapshot struct {
 	marks, back    []signed // a shell's, found forth and back,
 	failed         []signed // and those of commands that failed, forth and then back
 	dir            string
+	behind         back
 	told           string   // the lines of the commands its marks are of, and of the last
 	clusters       []string // each cluster's runes, by its number less core.ClusterFirst
+}
+
+// back is the rows of a screen, as a call after another has them
+type back struct {
+	cells         []core.Cell
+	extras        []core.Extra
+	wraps, planes []uint64
+}
+
+func backOf(k core.Core, y, rows int) back {
+	b := back{cells: make([]core.Cell, rows*int(k.State().Cols)), extras: make([]core.Extra, rows*int(k.State().Cols)), wraps: k.Wraps(nil, y, rows), planes: k.Planes(nil, y, rows)}
+	k.Rows(b.cells, y, rows)
+	k.Extras(b.extras, y, rows)
+	return b
+}
+
+// backs is the main screen behind the alternate one, with the row past either end of it
+func backs(k core.Core) back { return backOf(k, core.Behind-1, int(k.State().Rows)+2) }
+
+func (b back) equal(o back) bool {
+	return slices.Equal(b.cells, o.cells) && slices.Equal(b.extras, o.extras) && slices.Equal(b.wraps, o.wraps) && slices.Equal(b.planes, o.planes)
 }
 
 func snap(k core.Core) snapshot {
@@ -476,6 +503,7 @@ func snap(k core.Core) snapshot {
 	k.Rows(s.cells[rows*cols:], -hist, hist)
 	k.Extras(s.extras, 0, rows)
 	k.Extras(s.extras[rows*cols:], -hist, hist)
+	s.behind = backs(k)
 	s.wraps = k.Wraps(nil, -hist, rows+hist)
 	shown, held := k.Planes(nil, 0, rows), k.Planes(nil, -hist, hist)
 	s.planes = make([]uint64, (rows+hist+63)>>6) // the screen's marks, then history's, as the cells lie
@@ -628,7 +656,7 @@ func (s snapshot) under() (core.Cell, bool) {
 func (s snapshot) equal(o snapshot) bool {
 	return s.state == o.state && s.title == o.title && s.replies == o.replies && s.selections == o.selections &&
 		s.links == o.links && slices.Equal(s.marks, o.marks) && slices.Equal(s.failed, o.failed) && s.dir == o.dir && s.told == o.told && slices.Equal(s.clusters, o.clusters) && slices.Equal(s.cells, o.cells) && slices.Equal(s.extras, o.extras) &&
-		slices.Equal(s.wraps, o.wraps) && slices.Equal(s.planes, o.planes) && slices.Equal(s.palette, o.palette)
+		slices.Equal(s.wraps, o.wraps) && slices.Equal(s.planes, o.planes) && slices.Equal(s.palette, o.palette) && s.behind.equal(o.behind)
 }
 
 func (s snapshot) String() string {

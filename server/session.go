@@ -214,8 +214,7 @@ func (s *server) begin(a *wire.Attach, by *conn, put func(uint32, wire.Place) er
 	if err != nil {
 		return nil, err
 	}
-	ss := s.newSession(prog, vt.New(cols, rows, s.cfg.History))
-	ss.own(as)
+	ss := s.newSession(prog, vt.New(cols, rows, s.cfg.History), as.drawn())
 	ss.runs(id, argv, dir)
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -289,14 +288,14 @@ func (ss *session) where() string {
 	return dir
 }
 
-// newSession is prog and the core that reads it, of no number yet
-func (s *server) newSession(prog program, k core.Core) *session {
-	ss := &session{srv: s, prog: prog, done: make(chan struct{}), core: k, inKick: make(chan struct{}, 1), command: wire.Command{Status: -1}}
+// newSession is prog and the core that reads it, shown in colors, of no number yet
+func (s *server) newSession(prog program, k core.Core, colors *wire.Colors) *session {
+	ss := &session{srv: s, prog: prog, done: make(chan struct{}), core: k, colors: colors, inKick: make(chan struct{}, 1), command: wire.Command{Status: -1}}
 	ss.u.Row, ss.u.Extra = ss.rowAt, ss.extraAt
 	st := k.State() // what it was told before is no news
 	ss.asks, ss.state.Commands, ss.state.Mark = st.Asks, st.Commands, st.Mark
 	ss.collect()
-	ss.own(nil)
+	ss.owns()
 	return ss
 }
 

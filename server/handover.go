@@ -1135,14 +1135,12 @@ func rebuild(cfg config.Config, l *list, k *chest) (*server, error) {
 		if err != nil {
 			return err
 		}
-		is.ss = s.newSession(nil, c)
+		is.ss = s.newSession(nil, c, colorsOf(is.Draws, is.Colors))
 		is.ss.id, is.ss.in, is.ss.argv, is.ss.dir = is.ID, is.Input, is.Argv, is.Dir
 		is.ss.pane, is.ss.rev, is.ss.wrote, is.ss.rang = is.Pane, is.Rev, is.Pane.Wrote, is.Pane.Rang
 		is.ss.said, is.ss.group, is.ss.local = is.Said, is.Group, is.Local
 		is.ss.command, is.ss.began = is.Pane.Command, time.Now().Add(-time.Duration(clock()-is.Began))
 		is.ss.ran, is.ss.failed, is.ss.times = is.Pane.Ended, is.Pane.Failed, is.Times
-		is.ss.colors = colorsOf(is.Draws, is.Colors)
-		is.ss.owns()
 		is.ss.place()
 		return nil
 	}); err != nil {

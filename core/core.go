@@ -56,6 +56,10 @@ const (
 	ColorsLen  = 271
 )
 
+// Behind is the first row, as Rows numbers them, of the main screen's while the alternate one shows:
+// row Behind+y is its row y, and is erased cells while the main one shows
+const Behind = 1 << 16
+
 // The selections a program sets, as Clipboard numbers them
 const (
 	SelClipboard = iota // OSC 52's c, and its selection named by none
@@ -103,7 +107,8 @@ type Core interface {
 	// Resize makes the screen cols by rows, at least one each
 	Resize(cols, rows int)
 
-	// Rows copies n rows from row y on into dst, State().Cols cells each
+	// Rows copies n rows from row y on into dst, State().Cols cells each. As in the next three,
+	// a row past the screen and history, and off the main screen behind, is blank.
 	Rows(dst []Cell, y, n int)
 
 	// Wraps returns, in dst's storage, a bit for each of n rows from row y on whose

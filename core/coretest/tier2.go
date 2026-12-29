@@ -265,6 +265,20 @@ var tier2Cases = []kase{
 		replies: "\x1b]4;1;rgb:1111/2222/3333\a\x1b]4;2;" + rgb(color.Xterm256(2)) + "\a\x1b]10;rgb:4444/5555/6666\a\x1b]11;rgb:7777/8888/9999\a" +
 			"\x1b]12;rgb:aaaa/bbbb/cccc\a\x1b]13;rgb:4444/5555/6666\a\x1b]14;rgb:7777/8888/9999\a\x1b]19;rgb:7777/8888/9999\a\x1b]5;0;rgb:4444/5555/6666\a" +
 			"\x1b]4;1;rgb:0101/0202/0303\a\x1b]4;1;rgb:1111/2222/3333\a"},
+	{name: "the main screen's rows are there behind the alternate one, and nowhere once that is left", tier: Tier2,
+		in: "a\x1b]8;;u\ab\x1b]8;;\a\r\nabcdefghijk\x1b[?1049h\x1b[Halt", screen: []string{"alt"}, cursor: [2]int{3, 0},
+		check: func(t *testing.T, k core.Core) {
+			reads := func(want string) {
+				t.Helper()
+				b := backs(k) // from the row ahead of its first to the one behind its last
+				if got := strings.Join(text(b.cells, 10, named(k)), "|") + fmt.Sprintf(" %b %b %d", b.wraps, b.planes, b.extras[11].Link); got != want {
+					t.Errorf("behind the screen lies %s, want %s", got, want)
+				}
+			}
+			reads("|ab|abcdefghij|k [100] [10] 1")
+			k.Feed([]byte("\x1b[?1049l"))
+			reads(" [0] [0] 0")
+		}},
 	{name: "the cursor's color is in the state, until it is given back or all is reset", tier: Tier2, in: "\x1b]12;#102030\a\x1b]10;#fff\a",
 		check: func(t *testing.T, k core.Core) {
 			for _, w := range []struct {

@@ -80,6 +80,11 @@ func (v *VT) Planes(dst []uint64, y, n int) []uint64 {
 			dst[i>>6] |= 1 << (i & 63)
 		}
 	}
+	for i := max(core.Behind-y, 0); i < n && v.isBehind(y+i); i++ {
+		if v.planed(v.screens[0][y+i-core.Behind]) {
+			dst[i>>6] |= 1 << (i & 63)
+		}
+	}
 	return dst
 }
 
@@ -93,6 +98,8 @@ func (v *VT) Extras(dst []core.Extra, y, n int) {
 		switch {
 		case row >= 0 && row < v.rows && v.planed(v.scr[row]):
 			copy(out, v.extraRow(v.scr[row]))
+		case v.isBehind(row) && v.planed(v.screens[0][row-core.Behind]):
+			copy(out, v.extraRow(v.screens[0][row-core.Behind]))
 		case p != nil && p[0]&markPlaned != 0:
 			unpackExtras(out, behind(p))
 		default:

@@ -1284,6 +1284,50 @@ func TestAColorAskedForIsTheClientsThatTypedLast(t *testing.T) {
 	f.answered(t, "\x1b]11;#010203\a\x1b]11;?\a", "\x1b]11;rgb:0101/0202/0303\a")
 }
 
+// A program that asks to be told as its terminal's colors change is told by those of the client that
+// types, as another does and as that one tells others: of the same none, nor one that did not ask
+func TestAProgramIsToldThatItsColorsChanged(t *testing.T) {
+	start, programs := fakes(2)
+	path := serve(t, config.Default(), start)
+	a, b := dial(t, path, true), dial(t, path, true)
+	const dark, light = "\x1b[?997;1n", "\x1b[?997;2n"
+	tells := func(c *client, ground uint32) { c.send(&wire.Colors{Colors: []uint32{257: 1<<24 | ground}}) }
+	tells(a, 0x102030)
+	tells(b, 0xfdf6e3)
+	id := a.attach(0, 20, 5)
+	b.attach(id, 20, 5)
+	f := <-programs
+	n := 0
+	takes := func(what, want string) {
+		t.Helper()
+		if got := f.sent(t, n+len(want))[n:]; got != want {
+			t.Errorf("%s the program is sent %q, want %q", what, got, want)
+		}
+		n += len(want)
+	}
+	types := func(c *client) {
+		c.send(&wire.Input{Session: id, Event: terminal.Event{Type: terminal.EventPaste, Text: "x"}})
+		c.list()
+	}
+	types(b)
+	types(a)
+	takes("not asked for", "xx")
+	f.write("\x1b[?2031h\x1b[?996n")
+	takes("asked", dark)
+	types(a)
+	takes("as the same client types", "x")
+	types(b)
+	takes("as another types", light+"x")
+	tells(a, 0)
+	tells(b, 0xfdf6e3)
+	b.list()
+	tells(b, 0x0000ff)
+	takes("as that one draws in others", dark)
+	a.list()
+	types(a)
+	takes("as the first types again, black by now", dark+"x")
+}
+
 // What a program may do with the selections is told it as the settings have it, and a question for
 // one is answered at once and in its turn, by nothing, where they do not let it ask, or where the
 // client that typed last answers none

@@ -68,17 +68,28 @@ func (ss *session) reply(a asking, p []byte) {
 // own has the core answer a program that asks for a color by those that c, the client that typed
 // last, says it draws in, or the settings' where it says nothing or there is none. Under the lock.
 func (ss *session) own(c *conn) {
-	if ss.colors = nil; c != nil {
-		ss.colors = c.colors.Load()
-	}
+	ss.colors = c.drawn()
 	ss.owns()
 }
 
-// owns tells the core of the terminal the session is shown in
+// drawn is the colors that the client told it draws in, nil where it told none or there is none
+func (c *conn) drawn() *wire.Colors {
+	if c == nil {
+		return nil
+	}
+	return c.colors.Load()
+}
+
+// owns tells the core of the terminal the session is shown in, and the program that its colors
+// changed where it asked to be told
 func (ss *session) owns() {
 	colors := ss.srv.colors
 	if ss.colors != nil {
 		colors = ss.colors.Colors
 	}
-	ss.core.Own(colors, ss.srv.may)
+	if ss.core.Own(colors, ss.srv.may); ss.prog != nil { // else a core just made, told for the first time
+		if says := ss.core.Replies(nil); len(says) > 0 {
+			ss.queue(says)
+		}
+	}
 }
