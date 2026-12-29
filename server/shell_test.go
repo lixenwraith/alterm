@@ -230,8 +230,9 @@ func readmeLines(t *testing.T, shell string) string {
 
 // Each shell with the README's lines has the pane tell of a command as the shell has it itself: its
 // status, its time and its line, one that ends, fails or is interrupted, a pipeline and a line that
-// wraps, and nothing new of an empty line; and no line that it was told to forget. Its marks stand at the prompt, at the line typed and about the
-// command's output; and another machine's word is told as long as what brought it is in front.
+// wraps, and nothing new of an empty line; and by the README's lines none that it was told to forget.
+// Its marks stand at the prompt, at the line typed and about the command's output; and another
+// machine's word is told as long as what brought it is in front.
 func TestAShellsLinesTellOfItsCommands(t *testing.T) {
 	for _, sh := range shells {
 		t.Run(sh.name, func(t *testing.T) {
@@ -245,6 +246,7 @@ func TestAShellsLinesTellOfItsCommands(t *testing.T) {
 			if out, _ := exec.Command(exe, "--version").Output(); sh.name == "fish" && regexp.MustCompile(`version (4\.([3-9]|\d\d)|[5-9])`).Match(out) {
 				lines = "" // it needs none
 			}
+			forgets := lines != ""
 			file := filepath.Join(home, sh.file)
 			if err := os.MkdirAll(filepath.Dir(file), 0o700); err == nil {
 				err = os.WriteFile(file, []byte(sh.ahead+lines+sh.behind), 0o600)
@@ -272,9 +274,13 @@ func TestAShellsLinesTellOfItsCommands(t *testing.T) {
 				}
 				return f.First
 			}
-			prompt := func(mark uint8, commands uint32) { // the shell says so, its command line empty
+			prompt := func(mark uint8, commands uint32) { // the shell says so, its command line empty and open to a paste
 				t.Helper()
-				for end := time.Now().Add(20 * time.Second); a.states[id].Mark != mark || a.states[id].Commands != commands; a.next(100 * time.Millisecond) {
+				ready := func() bool { // zsh takes a paste as one only from behind its prompt on
+					st := a.states[id]
+					return st.Mark == mark && st.Commands == commands && (mark != core.MarkLine || st.Modes&core.ModeBracketedPaste != 0)
+				}
+				for end := time.Now().Add(20 * time.Second); !ready(); a.next(100 * time.Millisecond) {
 					if a.eof || time.Now().After(end) {
 						t.Fatalf("waited for mark %d behind %d commands; the state is %+v and the screen\n%s", mark, commands, a.states[id], a.text(id))
 					}
@@ -358,7 +364,7 @@ func TestAShellsLinesTellOfItsCommands(t *testing.T) {
 					t.Errorf("between the marks of %q is %q, want %q, from %v to %v of\n%s", c.line, got, c.out, from, to, a.text(id))
 				}
 			}
-			// Any line is told as it was typed, but one behind a space, which every shell here forgets
+			// Any line is told as it was typed, but one behind a space where the README's lines are what tells
 			words := []string{"a", "é漢", "'q  \"q'", `"d 'd"`, `\;`, `\\`, "%41", "$HOME", "$'\\t'", "\t", "  ", ";:", "&& :", "| :", "~", "*", "# c", "'\n'", `"\\"`, "👍🏽", "e\u0301"}
 			rng := rand.New(rand.NewPCG(4, 133))
 			for i := range 30 {
@@ -372,7 +378,9 @@ func TestAShellsLinesTellOfItsCommands(t *testing.T) {
 				}
 				want := line
 				if i%5 == 4 { // by a key, as fish takes the space from a paste
-					want = ""
+					if want = " " + line; forgets {
+						want = ""
+					}
 					a.send(&wire.Input{Session: id, Event: terminal.Event{Type: terminal.EventKey, Key: terminal.KeyRune, Rune: ' '}})
 				}
 				types(line)
