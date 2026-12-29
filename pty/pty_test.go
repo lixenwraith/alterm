@@ -93,6 +93,15 @@ func TestAProgramReadsWhatIsWrittenAndIsRead(t *testing.T) {
 	}
 }
 
+// A program that reads by the line has a letter of two bytes, and one of three, erased whole
+func TestAnEraseTakesALetterWhole(t *testing.T) {
+	p, o := start(t, 80, 24, "sh", "-c", `read x; echo "got [$x]"`)
+	p.Write([]byte("é\x7fa€\x7f\n"))
+	if got, _ := o.end(t, p); !strings.Contains(got, "got [a]\r\n") {
+		t.Errorf("é erased, and € behind an a, the program wrote %q", got)
+	}
+}
+
 // A program starts at the size it was given and reads a new one back
 func TestAProgramReadsItsSize(t *testing.T) {
 	p, o := start(t, 100, 30, "sh", "-c", "stty size; read x; stty size")
