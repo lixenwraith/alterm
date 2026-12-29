@@ -85,6 +85,16 @@ more than their sessions' numbers.
   went meanwhile has the program hung up, and the client told.
 - A program beside a pane, asked for with no directory, starts where that one's is, asked of the
   kernel then, or where it was told to be last; and at home where that is gone.
+- What a script starts and changes, by a connection that says it is one, gives no tab its sizes. A tab in which
+  no client typed yet has `nobody` as who did (`server/script.go`), and the first client that shows it is that
+  one from then on: so a pane a script made is as large as it is drawn, with no key pressed there.
+- A session that a script starts to be seen later (`Stay`) leaves the tab its focus and the pane that fills it,
+  and the group the tab it shows.
+- A tab laid anew (`layouts`) has splits of new numbers.
+- Whether a tab is synced is the tab's (`tab.sync`), and each of its panes tells it, as the wire has a mark to
+  spare there that an older client passes over. A pane that comes is in, one that leaves is out. It is on no
+  shelf, and a hand-over's list has it off, with the panes told anew: so typing for all never outlives who
+  asked for it unseen.
 - The group shown last is that of the session a client attached to last, and as a client's
   connection ends the one of its own last: so who closes a terminal finds the group it showed.
 
@@ -378,7 +388,8 @@ not by a client's `Kill` or `Change`, counts as there for five seconds:
   seconds is no output unseen.
 - A program's line is typed as soon as a shell takes keys as they come (`ICANON` is off, which a master
   tells of), ten seconds at most: typed ahead of that it would show twice, or be the answer to what the
-  shell asks as it starts. The words are quoted for sh, bash, zsh, fish and ksh alike; csh, tcsh, nu and
+  shell asks as it starts. The shell has read one for 50 ms by then, as a file of its own may turn the
+  terminal so and then run a program. The words are quoted for sh, bash, zsh, fish and ksh alike; csh, tcsh, nu and
   elvish, which read quotes in ways of their own, are typed a line that has none.
 - What was brought back and what was not, and since when nothing can be kept, is told each client once that
   asks for it, for as long as the server is there, with the time it came to be so
@@ -396,6 +407,8 @@ not by a client's `Kill` or `Change`, counts as there for five seconds:
   script runs its programs in its own group, and so does a shell while it reads its files: a tmux that
   either of them starts is in front there though the group is the script's or the shell's, and is typed
   nothing. Nor is an ssh, nor a script that asks something itself. `alterm ls` says what was in front.
+- At its prompt a shell sleeps. One that is yet to start the next program of a file, the terminal turned by
+  the one before, does not, however long it waits for a processor.
 - A program that a shell's file leaves behind it (`&`) is in the shell's group too, but holds no terminal in
   bash. fish leaves one that does as it first starts, for a second or so, and the line waits for its end.
 - `/etc/shells` is no judge: Debian's tmux and screen put themselves there.
@@ -600,6 +613,41 @@ throughput, no client, MB/s              102.4       101.3       106.0
   times, and the mark looked back to of one that ended unseen.
 - Ten sessions at rest, their shells with marks, wake the server twice in a minute, as before.
 - What the times take in memory is [above](#a-commands-time).
+
+With what a script asks, against v0.39.1 and a copy of it: `BenchmarkFeed`'s binary is byte for byte the one
+before; instructions under callgrind, of six rounds less one of 3,000 to 20,000 each:
+
+```
+                                        before        copy        this
+a read of 3 KB fed                      56,507      56,510      56,500
+an update of one row                     3,423       3,425       3,422
+a key typed                                467         467         490
+a frame of one row                       3,265       3,266       3,281
+           every row                    53,014      53,070      53,046
+```
+
+A command of the command line from its start to its end, medians of 101 in ms on a quiet machine, with a client on
+the tab of four panes, and tmux 3.4's for the same. `/bin/true` takes 1.09 by itself.
+
+```
+                        alterm      tmux
+facts                     3.45      2.92    display-message -p
+read, a screen            3.51      2.69    capture-pane -p
+type                      3.02      2.60    send-keys -l
+press                     3.42      2.60    send-keys
+focus                     3.42      2.64    select-pane
+swap                      3.41      2.85    swap-pane
+layout                    3.54      2.86    select-layout
+sync                      3.25      2.72    synchronize-panes
+split, of true            3.59      4.41    split-window
+new -d, of true           3.90      4.71    new-window
+ls                        3.44      3.40    list-panes -a
+```
+
+- Most of it is the start of a binary of Go and its settings read. The README's tab of four panes, eleven commands and
+  three waits for a shell, is there in 0.17 s.
+- 100,000 lines of 80 columns are read, and printed, in 0.32 s.
+- Ten sessions at rest wake the server twice in a minute, as before.
 
 What the kernel is asked at a look, `BenchmarkForeground` in `pty`, on a machine of 1,000 processes
 beside the session's own; FreeBSD is 15.1 in qemu, which emulates its processors:

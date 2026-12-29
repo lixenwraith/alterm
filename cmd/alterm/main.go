@@ -11,16 +11,12 @@ import (
 	"os/signal"
 	"runtime"
 	"slices"
-	"strconv"
 	"strings"
 	"syscall"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/lixenwraith/alterm/client"
 	"github.com/lixenwraith/alterm/config"
 	"github.com/lixenwraith/alterm/server"
-	"github.com/lixenwraith/alterm/wire"
 	"github.com/lixenwraith/terminal"
 	"golang.org/x/term"
 )
@@ -53,7 +49,7 @@ type verb struct {
 var verbs = [...]verb{
 	{"", "", "show the group shown last, or a new one, main, where there is none", none, show},
 	{"attach", "<group | id>", "show a group, by its name, or session id", named, show},
-	{"new", "[-group name] [command]", "show a new tab running command, the shell with none, in the group shown last, or in the one named, made where there is none", fresh, show},
+	{"new", "[-d] [-group name] [command]", "show a new tab running command, the shell with none, in the group shown last, or in the one named, made where there is none; with -d show nothing and print its session's id", fresh, begin},
 	{"ls", "", "list the groups, their tabs and the sessions in those, each with its shell's last command, and say once what a start brought back", none, func(cfg config.Config, _ client.Ask) error {
 		lines, err := client.List(cfg)
 		for _, l := range lines {
@@ -67,7 +63,7 @@ var verbs = [...]verb{
 		}
 		return err
 	}},
-	{"kill", "<group | id>", "end every session of a group, by its name, or session id", named, client.Kill},
+	{"kill", "[group | id]", "end every session of a group, by its name, or session id, or the one it is run in", killed, end},
 	{"replace", "", "put this alterm in the running server's place, its sessions kept", none, func(cfg config.Config, _ client.Ask) error {
 		said, err := client.Replace(cfg)
 		if err == nil {
@@ -81,6 +77,18 @@ var verbs = [...]verb{
 		}
 		return none(nil, args)
 	}, nil},
+
+	// For a script, each on the pane it is run in or that -pane names by its session's id
+	{"split", "[-pane id] [-d] <side> [command]", "start command, the shell with none, in a pane left, right, up or down of one, and print its session's id; with -d the focus stays, and the tab shown", splitArgs(), acts},
+	{"type", "[-pane id] [-wait] [-enter] <text | ->", "type a text, its bytes as they are, or what comes in by standard input; with -wait once a shell reads a line there, with -enter and Enter behind it", typeArgs(), acts},
+	{"press", "[-pane id] <key>...", "press keys, as the settings name them", onPane(nil, pressArgs), acts},
+	{"read", "[-pane id] [-from n] [-to n] [-all] [-join] [-styles]", "print the screen's rows, or those from one to another, 0 the screen's first and history's below it, or all; with -join a line that wraps as one, with -styles what draws them", readArgs(), acts},
+	{"facts", "[-pane id] [name]...", "print what there is to tell of a pane, a name and its value in a line, or of those named the values alone", onPane(nil, factsArgs), acts},
+	{"focus", "[-pane id]", "give a pane the focus, and show its tab", onPane(nil, focusArgs), acts},
+	{"swap", "[-pane id] <id>", "have two panes change places", onPane(nil, swapArgs), acts},
+	{"send", "[-pane id] [-group name] [-tab n] | <side> <id>", "send a pane to a tab of its own, the last of its group or of the one named, or to the nth there, or to a side of another", sendArgs(), acts},
+	{"layout", "[-pane id] <beside | below | tiled | main>", "have the panes of a tab lie side by side, one below another, in rows, or the pane at the left and the rest at its right", onPane(nil, layoutArgs), acts},
+	{"sync", "[-pane id] <on | off>", "have what is typed in one pane of a tab typed in each, or no more", onPane(nil, syncArgs), acts},
 }
 
 func main() {
@@ -97,8 +105,11 @@ func main() {
 	v, ask, err := parse(args)
 	switch {
 	case err != nil:
-		fmt.Fprintln(os.Stderr, "alterm:", err)
-		usage()
+		if fmt.Fprintln(os.Stderr, "alterm:", err); v.name != "" {
+			fmt.Fprintln(os.Stderr, "usage:", v)
+		} else {
+			usage()
+		}
 		os.Exit(2)
 	case *window && *nested:
 		fail(errors.New("-window and -nested are one or the other"))
@@ -132,16 +143,22 @@ func fail(err error) {
 	os.Exit(1)
 }
 
+// String is how v is given
+func (v verb) String() string { return strings.Join(strings.Fields("alterm "+v.name+" "+v.args), " ") }
+
 func usage() {
 	w := flag.CommandLine.Output()
 	fmt.Fprintln(w, "usage: alterm [-config file] [-window | -nested] [command]")
 	for _, v := range verbs {
-		fmt.Fprintf(w, "  %-36s %s\n", strings.Join(strings.Fields("alterm "+v.name+" "+v.args), " "), v.does)
+		if fmt.Fprintf(w, "  %-36s", v); len(v.String()) > 36 {
+			fmt.Fprintf(w, "\n  %36s", "")
+		}
+		fmt.Fprintf(w, " %s\n", v.does)
 	}
 	flag.PrintDefaults()
 }
 
-// parse is the verb args name and what it asks of the server
+// parse is the verb args name, where there is one, and what it asks of the server
 func parse(args []string) (verb, client.Ask, error) {
 	name := ""
 	if len(args) > 0 {
@@ -153,7 +170,7 @@ func parse(args []string) (verb, client.Ask, error) {
 	}
 	var ask client.Ask
 	if err := verbs[i].parse(&ask, args); err != nil {
-		return verb{}, client.Ask{}, fmt.Errorf("%s: %w", name, err)
+		return verbs[i], client.Ask{}, fmt.Errorf("%s: %w", name, err)
 	}
 	return verbs[i], ask, nil
 }
@@ -175,26 +192,53 @@ func named(ask *client.Ask, args []string) error {
 		ask.Group = args[0]
 		return nil
 	}
-	id, err := strconv.ParseUint(args[0], 10, 32)
-	if err != nil || id == 0 {
-		return fmt.Errorf("%s is no session's id", args[0])
-	}
-	ask.Session = uint32(id)
-	return nil
+	id, err := numbered(args[0])
+	ask.Session = id
+	return err
 }
 
-// fresh takes a group's name behind -group, and a command
-func fresh(ask *client.Ask, args []string) error {
-	if len(args) > 0 && (args[0] == "-group" || args[0] == "--group") {
-		if len(args) < 2 || args[1] == "" || len(args[1]) > wire.MaxName || !utf8.ValidString(args[1]) || strings.ContainsFunc(args[1], unicode.IsControl) {
-			return errors.New("-group takes a group's name")
-		}
-		ask.Group, args = args[1], args[2:]
+// killed is named, or with nothing named the session it is run in
+func killed(ask *client.Ask, args []string) error {
+	if ask.Session = here(); len(args) == 0 && ask.Session != 0 {
+		return nil
 	}
+	ask.Session = 0
+	return named(ask, args)
+}
+
+// fresh takes a group's name behind -group, whether nothing is to be shown, and a command
+func fresh(ask *client.Ask, args []string) error {
+	hidden := false
+	args, err := options(args, func(f *flag.FlagSet) {
+		f.BoolVar(&hidden, "d", false, "")
+		f.Func("group", "", func(name string) error {
+			ask.Group = name
+			return groupName(name)
+		})
+	})
 	if ask.New = true; len(args) > 0 {
 		ask.Argv = args
 	}
-	return nil
+	if act = nil; hidden {
+		act = func(cfg config.Config) error { return started(client.New(cfg, ask.Group, here(), ask.Argv)) }
+	}
+	return err
+}
+
+// end ends the sessions of a group, or one
+func end(cfg config.Config, ask client.Ask) error {
+	if ask.Session != 0 {
+		return client.End(cfg, ask.Session)
+	}
+	return client.Kill(cfg, ask)
+}
+
+// begin is show, or what fresh found for a script to do
+func begin(cfg config.Config, ask client.Ask) error {
+	if act != nil {
+		return act(cfg)
+	}
+	return show(cfg, ask)
 }
 
 // settle brings the settings file named, or with "" the user's own, up to this alterm's, and says

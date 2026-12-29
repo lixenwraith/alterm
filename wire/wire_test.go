@@ -68,7 +68,11 @@ func TestAMessageParsesBackAsItWasSent(t *testing.T) {
 		&Found{Session: 9, N: 3, Found: true, Lines: 1<<40 + 5, First: Spot{-1 << 31, 0}, Last: Spot{23, 1<<31 - 1}, Status: -1, Began: 1<<62 + 1, Took: 1<<40 + 3},
 		&Mark{Session: 9, N: 4, Kind: core.MarkLine, Back: true, Lines: 1<<40 + 5, From: Spot{-7, 1<<31 - 1}}, &Look{Session: 9},
 		&Facts{Pane{ID: 9, Copies: 2, Rang: true, Program: "sh", Title: "t", Dir: "/", Host: "h", Command: Command{Mark: 3, Status: -1, Began: 5}}},
-		&Watch{}, &Watch{Reports: true}, &Watch{Answers: true},
+		&Facts{Pane{ID: 9, Synced: true, Reads: true}}, &Facts{Pane{ID: 9, Reads: true}},
+		&Watch{}, &Watch{Reports: true}, &Watch{Answers: true}, &Watch{Script: true}, &Watch{Reports: true, Script: true},
+		&Start{Attach: Attach{Cols: 1, Rows: 1, Dir: "/", Argv: []string{"sh"}, N: 3, Place: Place{Side: SideLeft, To: 9}}, Stay: true}, &Start{},
+		&Typed{Session: 9, Text: "a\x00\xff\n", Event: terminal.Event{Type: terminal.EventKey, Key: terminal.KeyEnter}}, &Typed{Session: 9},
+		&Typed{Session: 9, Event: terminal.Event{Type: terminal.EventPaste, Text: "a\nb"}},
 		&Colors{}, &Colors{Colors: []uint32{0, 1<<24 | 0x010203, core.ColorsLen - 1: 1<<25 - 1}},
 		&Report{Session: 1 << 31, At: 1<<62 + 1, Text: "é"}, &Asked{Session: 9, N: 1 << 31, Sel: core.SelPrimary}, &Answer{Session: 9, N: 2, Data: "a\x00\xff"},
 		&Change{N: 1, Do: SplitShare, ID: 1 << 31, Shares: []uint16{Whole - 9, 9}},
@@ -380,7 +384,8 @@ func FuzzAnyBytesAreMessagesOrRefused(f *testing.F) {
 			Extra: func(int) []core.Extra { return extras }},
 		&Attach{N: 3, Place: Place{Side: SideRight, To: 1}}, &Kill{Session: 1, N: 4}, &Error{Text: "no pane 1", N: 4}, &Watch{Reports: true},
 		&Colors{Colors: []uint32{0, 1<<24 | 0x010203}}, &Report{Session: 1, At: 5, Text: "é"}, &Asked{Session: 1, N: 2, Sel: 1}, &Answer{Session: 1, N: 2, Data: "x"},
-		&Change{N: 5, Do: SplitShare, ID: 1, Shares: []uint16{1, 2}}, &Change{Do: GroupName, Place: Place{At: 2, Name: "é"}}, tree} {
+		&Change{N: 5, Do: SplitShare, ID: 1, Shares: []uint16{1, 2}}, &Change{Do: GroupName, Place: Place{At: 2, Name: "é"}},
+		&Start{Attach: Attach{Argv: []string{"a"}, N: 2, Place: Place{Side: SideRight, To: 1}}, Stay: true}, &Typed{Session: 1, Text: "a\x00", Event: terminal.Event{Type: terminal.EventKey, Key: terminal.KeyEnter}}, tree} {
 		f.Add(Append(nil, m))
 	}
 	f.Add(Append(Append(nil, tree), &Tree{N: 2, Order: []uint32{1}, Groups: []Group{{ID: 1, Tabs: []uint32{2, 2, 5}}}}))

@@ -1239,11 +1239,13 @@ func TestAPaneComesBackWithItsProgramOrSaysWhatItLost(t *testing.T) {
 		c.types(id, "echo in "+name+"; "+nap+" 100\n")
 	}
 	id := c.opens("/", wire.Place{})
-	c.types(id, "echo in none; sleep 100\n")
+	os.Symlink("/bin/sh", filepath.Join(s.dir, "ksh")) // a shell that runs a script is no shell at its prompt
+	os.WriteFile(filepath.Join(s.dir, "script"), []byte("sleep 100\n:\n"), 0o600)
+	c.types(id, "echo in none; "+s.dir+"/ksh "+s.dir+"/script\n")
 	c.until("their programs", func(wire.Message) bool {
 		n := 0
 		for _, p := range c.tree.Panes {
-			if p.Program == "nap" || p.Program == "sleep" {
+			if p.Program == "nap" || p.Program == "ksh" {
 				n++
 			}
 		}
@@ -1258,7 +1260,7 @@ func TestAPaneComesBackWithItsProgramOrSaysWhatItLost(t *testing.T) {
 	home := s.dir
 	for i, wants := range [][]string{ // over as many rows as each takes
 		{"in with", back, "it's \\ $HOME"}, {"in without", back, "echo nonenone"}, {"in others", back, map[bool]string{true: "echo nonenone", false: ""}[theirs]},
-		{"in gone", back, "[" + gone + ": no such file or directory: its shell starts at home][nap ran in it]"}, {"in none", back, "[sleep ran in it]"},
+		{"in gone", back, "[" + gone + ": no such file or directory: its shell starts at home][nap ran in it]"}, {"in none", back, "[ksh ran in it]"},
 	} {
 		id := uint32(i + 1)
 		d.send(&wire.Attach{Session: id, Cols: 150, Rows: 12})
@@ -1276,7 +1278,7 @@ func TestAPaneComesBackWithItsProgramOrSaysWhatItLost(t *testing.T) {
 		t.Errorf("the pane whose directory is gone is in %s", p.Dir)
 	}
 	want := "5 sessions are back of 5, from "
-	if says := s.says(); !strings.HasPrefix(says, want) || !strings.HasSuffix(says, "\n  session 4: "+gone+": no such file or directory: its shell starts at home\n  session 4: nap ran in it\n  session 5: sleep ran in it") {
+	if says := s.says(); !strings.HasPrefix(says, want) || !strings.HasSuffix(says, "\n  session 4: "+gone+": no such file or directory: its shell starts at home\n  session 4: nap ran in it\n  session 5: ksh ran in it") {
 		t.Errorf("the server tells %q", says)
 	}
 }
@@ -1411,6 +1413,7 @@ func TestAShellIsToldByWhatItIs(t *testing.T) {
 			script, nap := filepath.Join(s.dir, "script"), filepath.Join(s.dir, "nap")
 			os.WriteFile(script, []byte("#!"+bash+"\ncd "+s.dir+"\n"+of.script+"\n"), 0o700)
 			os.WriteFile(filepath.Join(s.dir, "rc"), []byte("PS1='$ '\n"), 0o600)
+			os.WriteFile(filepath.Join(s.dir, ".inputrc"), []byte("set enable-bracketed-paste off\n"), 0o600)
 			sleep, _ := exec.LookPath("sleep")
 			os.Symlink(sleep, nap)
 			set := func(shell string) {
@@ -1421,12 +1424,22 @@ func TestAShellIsToldByWhatItIs(t *testing.T) {
 			}
 			cmd := s.serves()
 			c := s.watcher()
+			facts := func(id uint32, what string, holds func(*wire.Facts) bool) { // by the kernel's word, which the tree has a while later
+				c.send(&wire.Look{Session: id})
+				c.until(what, func(m wire.Message) bool {
+					f, ok := m.(*wire.Facts)
+					if ok && !holds(f) {
+						c.send(&wire.Look{Session: id})
+					}
+					return ok && holds(f)
+				})
+			}
 			for id := range uint32(2) {
 				c.opens(s.dir, wire.Place{})
-				c.types(id+1, "echo from $FROM\n")
+				facts(id+1, "its shell's prompt", func(f *wire.Facts) bool { return f.Reads && f.Program == "bash" })
 			}
-			c.types(2, nap+" 100\n")
-			c.until("its programs", func(wire.Message) bool { return c.tree.Panes[0].Program == "bash" && c.tree.Panes[1].Program == "nap" })
+			c.types(2, "echo from $FROM; "+nap+" 100\n")
+			facts(2, "its program", func(f *wire.Facts) bool { return f.Program == "nap" })
 			cmd.Process.Signal(syscall.SIGTERM)
 			s.ends(cmd)
 			set(script)

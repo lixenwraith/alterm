@@ -1737,6 +1737,9 @@ func FuzzAnyBytesFromAClient(f *testing.F) {
 	f.Add(frames(&wire.Hello{}, &wire.Attach{Cols: 9, Rows: 3}, &wire.Attach{Cols: 9, Rows: 3, Place: wire.Place{To: 1, At: 1}}, &wire.Change{Do: wire.GroupName, ID: 1, Place: wire.Place{Name: "c"}},
 		&wire.Change{Do: wire.TabName, ID: 2, Place: wire.Place{Name: "é"}}, &wire.Change{Do: wire.TabMove, ID: 2, Place: wire.Place{Name: "d"}}, &wire.Change{Do: wire.GroupMove, ID: 2, Place: wire.Place{At: 1}},
 		&wire.Change{Do: wire.TabShow, ID: 1}, &wire.Change{Do: wire.PaneFocus, ID: 1}, &wire.Change{Do: wire.TabClose, ID: 1}, &wire.Change{Do: wire.GroupEnd, ID: 2}, &wire.Change{Do: 200, ID: 1}))
+	f.Add(frames(&wire.Hello{}, &wire.Watch{Script: true}, &wire.Start{Attach: *beside(0, 0, 1)}, &wire.Start{Attach: *beside(wire.SideRight, 1, 2), Stay: true}, &wire.Typed{Session: 1, Text: "a\r", Event: terminal.Event{Type: terminal.EventKey, Key: terminal.KeyUp}},
+		&wire.Change{N: 3, Do: wire.TabLay, ID: 1, Place: wire.Place{At: wire.LayMain, To: 2}}, &wire.Change{N: 4, Do: wire.TabSync, ID: 1, Place: wire.Place{At: 1}}, &wire.Resize{Session: 2, Cols: 7, Rows: 7},
+		&wire.Attach{Session: 2, Cols: 9, Rows: 3}, &wire.Input{Session: 2, Event: terminal.Event{Type: terminal.EventPaste, Text: "x"}}, &wire.Look{Session: 1}, &wire.Kill{Session: 1}, &wire.Typed{Session: 9}))
 	f.Add(append(frames(&wire.Hello{}), 0xff, 0xff, 0xff, 0x00, 1))
 	f.Add(append(binary.LittleEndian.AppendUint32(nil, 1), make([]byte, readSize)...)) // a whole frame of type 0, and a full read
 	dir := shortDir(f)

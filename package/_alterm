@@ -7,6 +7,12 @@ _alterm_groups() {
 	compadd -a groups
 }
 
+_alterm_panes() {
+	local -a panes
+	panes=(${(f)"$(alterm ls 2>/dev/null | sed -n 's/^    \([0-9]*\): /\1:/p')"})
+	_describe pane panes
+}
+
 local -a verbs
 verbs=(
 	'attach:show a group, by its name, or session id'
@@ -15,9 +21,19 @@ verbs=(
 	'kill:end every session of a group, by its name, or session id'
 	"replace:put this alterm in the running server's place, its sessions kept"
 	'settings:make the settings file, or add to it the keys it lacks'
+	'split:start a command, or the shell, in a pane beside one'
+	'type:type a text into a pane'
+	'press:press keys in a pane'
+	"read:print a pane's screen, or its history"
+	'facts:print what there is to tell of a pane'
+	'focus:give a pane the focus, and show it'
+	'swap:have two panes change places'
+	'send:send a pane to a tab, a group or a side of another'
+	'layout:have the panes of a tab lie anew'
+	'sync:have what is typed in one pane of a tab typed in each'
 )
 
-local curcontext=$curcontext state line
+local curcontext=$curcontext state line pane='-pane[the pane, by its id]:pane:_alterm_panes'
 typeset -A opt_args
 _arguments -C \
 	'-config[read the settings from a file]:file:_files' \
@@ -32,7 +48,17 @@ verb) _describe command verbs ;;
 argument)
 	case $words[1] in
 	attach|kill) ((CURRENT != 2)) || _alterm_groups ;;
-	new) _arguments '-group[the group it is in]:group:_alterm_groups' '*::command:_normal' ;;
+	new) _arguments '-d[show nothing, and print its id]' '-group[the group it is in]:group:_alterm_groups' '*::command:_normal' ;;
 	settings) _arguments '-n[say what would be done, and write nothing]' ;;
+	split) _arguments $pane '-d[leave the focus, and the tab shown]' '1:side:(left right up down)' '*::command:_normal' ;;
+	type) _arguments $pane '-wait[once a shell reads a line there]' '-enter[and Enter behind it]' '1:text' ;;
+	read) _arguments $pane '-from[the first row]:row' '-to[the last]:row' '-all[all there are]' '-join[a line that wraps as one]' '-styles[what draws them]' ;;
+	facts) _arguments $pane '*:name:(pane group tab tab_name shown focus fill sync cols rows clients program title dir host reads command status began took wrote rang)' ;;
+	press) _arguments $pane '*:key' ;;
+	focus) _arguments $pane ;;
+	swap) _arguments $pane '1:pane:_alterm_panes' ;;
+	send) _arguments $pane '-group[the group it goes to]:group:_alterm_groups' '-tab[the tab there, by its place]:tab' '1:side:(left right up down)' '2:pane:_alterm_panes' ;;
+	layout) _arguments $pane '1:layout:(beside below tiled main)' ;;
+	sync) _arguments $pane '1:whether:(on off)' ;;
 	esac ;;
 esac

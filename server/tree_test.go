@@ -69,6 +69,7 @@ func (t *tree) String() string {
 // step is a pane put at a place, or a change, and the tree after it, or why it is refused
 type step struct {
 	put  uint32 // the pane, 0 for the change, and closed, where that is not 0
+	sow  bool   // put with no one to see it
 	end  uint32
 	at   wire.Place
 	do   wire.Change
@@ -227,6 +228,30 @@ func TestAChangeDoesWhatIsSaidOfIt(t *testing.T) {
 			{do: to(wire.PaneSend, 1, 9, 0), want: "no group 9"},
 			{do: wire.Change{Do: wire.PaneSend, ID: 1, Place: by(left, 3)}, want: "main: 4*=(<1>|3); dev: 3*=(<2>|4)"},
 		},
+		"a layout": {
+			{put: 1}, {do: to(wire.TabLay, 1, 0, wire.LayTiled), want: "main: 1*=<1>"},
+			{put: 2, at: by(below, 1)}, {do: to(wire.TabLay, 1, 2, wire.LayMain), want: "main: 1*=(<2>|1)"},
+			{put: 3, at: by(below, 1)}, {put: 4, at: by(right, 3)}, {put: 5, at: by(above, 4), want: "main: 1*=(2|(1/(3|(<5>/4))))"},
+			{do: to(wire.PaneFill, 3, 0, 1)},
+			{do: to(wire.TabLay, 1, 0, wire.LayTiled), want: "main: 1*=(21.3330078125:(2|1)/21.3330078125:(<3>|5)/21.333984375:4)"},
+			{do: to(wire.TabLay, 1, 3, wire.LayMain), want: "main: 1*=(<3>|(16:2/16:1/16:5/16:4))"},
+			{do: to(wire.TabLay, 1, 0, wire.LayBeside), want: "main: 1*=(12.7998046875:<3>|12.7998046875:2|12.7998046875:1|12.7998046875:5|12.80078125:4)"},
+			{end: 5}, {do: to(wire.TabLay, 1, 0, wire.LayBelow), want: "main: 1*=(16:<3>/16:2/16:1/16:4)"},
+			{do: to(wire.TabLay, 1, 0, wire.LayTiled), want: "main: 1*=((<3>|2)/(1|4))"},
+			{do: to(wire.TabLay, 1, 0, 0), want: "no layout is numbered 0"}, {do: to(wire.TabLay, 1, 0, 5), want: "no layout is numbered 5"},
+			{do: to(wire.TabLay, 1, 5, wire.LayMain), want: "tab 1 has no pane 5"}, {do: to(wire.TabLay, 9, 0, 1), want: "no tab 9"},
+		},
+		"a pane put with no one to see it": {
+			{put: 1, sow: true, want: "main: 1*=<1>"}, // there is none else to show
+			{put: 2, sow: true, want: "main: 1*=<1> 2=<2>"},
+			{put: 3, want: "main: 1'=<1> 2=<2> 3*=<3>"},
+			{put: 4, sow: true, at: wire.Place{To: 1, At: 1}, want: "main: 4=<4> 1'=<1> 2=<2> 3*=<3>"},
+			{put: 5, sow: true, at: by(right, 2), want: "main: 4=<4> 1'=<1> 2=(<2>|5) 3*=<3>"},
+			{put: 6, at: by(right, 3)}, {do: to(wire.PaneFill, 3, 0, 1)},
+			{put: 7, sow: true, at: by(below, 6), want: "main: 4=<4> 1'=<1> 2=(<2>|5) 3*=(<<3>>|(6/7))"},
+			{put: 8, sow: true, at: in("dev"), want: "main: 4=<4> 1'=<1> 2=(<2>|5) 3*=(<<3>>|(6/7)); dev: 5*=<8>"},
+			{put: 9, sow: true, at: by(right, 10), want: "no pane 10"}, {put: 9, sow: true, at: wire.Place{To: 9}, want: "no group 9"},
+		},
 		"shares": {
 			{put: 1}, {put: 2, at: by(right, 1)}, {put: 3, at: by(below, 2), want: "main: 1*=(1|(2/<3>))"},
 			{do: wire.Change{Do: wire.SplitShare, ID: 1, Shares: []uint16{3 << 14, 1 << 14}}, want: "main: 1*=(48:1|16:(2/<3>))"},
@@ -243,6 +268,8 @@ func TestAChangeDoesWhatIsSaidOfIt(t *testing.T) {
 			for i, s := range steps {
 				before, err := tr.String(), error(nil)
 				switch {
+				case s.sow:
+					err = tr.sow(s.put, s.at)
 				case s.put > 0:
 					err = tr.plant(s.put, s.at)
 				case s.end > 0:
@@ -296,8 +323,8 @@ func (t *tree) sound(open []uint32) error {
 		of := []uint32{}
 		for _, tb := range g.Tabs {
 			of, panes = append(of, tb.ID), append(panes, tb.panes()...)
-			if tb.Rev > t.Rev || tb.Fill && len(tb.Parts) == 1 {
-				return fmt.Errorf("tab %d is of change %d of %d, or filled by its one pane", tb.ID, tb.Rev, t.Rev)
+			if tb.Rev > t.Rev || (tb.Fill || tb.sync) && len(tb.Parts) == 1 {
+				return fmt.Errorf("tab %d is of change %d of %d, or filled by its one pane, or typed in all of it", tb.ID, tb.Rev, t.Rev)
 			}
 			for i, p := range tb.Parts {
 				if len(lifted(tb.Parts, i)) != len(tb.Parts) {
@@ -326,9 +353,26 @@ func (t *tree) sound(open []uint32) error {
 	return nil
 }
 
-// anyChange is a change of what t has, or now and then of what it has not
+// anyLay is a layout of a tab that t has, or now and then of what it has not, or what is typed there
+// typed in all of it, or in one pane again
+func (t *tree) anyLay(rng *rand.Rand) *wire.Change {
+	m := &wire.Change{Do: wire.TabLay + uint8(rng.IntN(2)), ID: t.anyID(rng), Place: wire.Place{At: rng.IntN(6), To: t.anyID(rng)}}
+	if len(t.Groups) > 0 && rng.IntN(4) > 0 {
+		g := t.Groups[rng.IntN(len(t.Groups))]
+		tb := g.Tabs[rng.IntN(len(g.Tabs))]
+		ids := tb.panes()
+		m.ID, m.To, m.At = tb.ID, ids[rng.IntN(len(ids))], 1+rng.IntN(len(layouts)-1)
+	}
+	return m
+}
+
+// anyChange is a change of what t has, or now and then of what it has not. The layouts kept of each
+// version are made by it, so its draws hold still: what else there is to do is anyLay's.
 func (t *tree) anyChange(rng *rand.Rand) *wire.Change {
-	m := &wire.Change{Do: uint8(rng.IntN(len(changes) + 1)), ID: t.anyID(rng), Place: t.anyPlace(rng)}
+	m := &wire.Change{Do: uint8(rng.IntN(int(wire.SplitShare) + 2)), ID: t.anyID(rng), Place: t.anyPlace(rng)}
+	if m.Do > wire.SplitShare {
+		m.Do = 99 // which there is none of
+	}
 	if tb, i := t.part(m.ID, true); m.Do == wire.SplitShare && tb != nil {
 		left := wire.Whole
 		for k := tb.Parts[i].Of; k > 1; k-- {
@@ -372,7 +416,8 @@ func TestAnyRunOfChangesLeavesASoundTree(t *testing.T) {
 			switch n := rng.IntN(10); {
 			case n < 3 || len(open) == 0:
 				p := tr.anyPlace(rng)
-				if what, err = fmt.Sprintf("pane %d at %+v", last+1, p), tr.plant(last+1, p); err == nil {
+				put := []func(uint32, wire.Place) error{tr.plant, tr.sow}[rng.IntN(2)]
+				if what, err = fmt.Sprintf("pane %d at %+v", last+1, p), put(last+1, p); err == nil {
 					last++
 					open = append(open, last)
 				}
@@ -382,6 +427,9 @@ func TestAnyRunOfChangesLeavesASoundTree(t *testing.T) {
 				what, open = fmt.Sprint("the end of ", id), slices.DeleteFunc(open, func(s uint32) bool { return s == id })
 			default:
 				m := tr.anyChange(rng)
+				if n == 4 {
+					m = tr.anyLay(rng)
+				}
 				var ends []uint32
 				ends, err = tr.change(m)
 				what, open = fmt.Sprintf("%+v", m), slices.DeleteFunc(open, func(s uint32) bool { return slices.Contains(ends, s) })
@@ -477,6 +525,10 @@ func TestClientsHoldOneTreeWhateverTheyChange(t *testing.T) {
 					c.send(a)
 				case k == 6:
 					c.send(&wire.Kill{Session: pane(), N: n})
+				case k < 9:
+					m := t.anyLay(rng)
+					m.N = n
+					c.send(m)
 				default:
 					m := t.anyChange(rng)
 					if m.N = n; int(m.Do) < len(changes) && changes[m.Do].pane != nil {

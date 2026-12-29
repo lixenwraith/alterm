@@ -137,15 +137,20 @@ A client draws in one of two places and is the same program in both:
 ```
 alterm                               show the group shown last, or a new one, main, where there is none
 alterm attach <group | id>           show a group, by its name, or session id
-alterm new [-group name] [command]   show a new tab running command, the shell with none, in the group shown
-                                     last, or in the one named, made where there is none
+alterm new [-d] [-group name] [command]
+                                     show a new tab running command, the shell with none, in the group shown
+                                     last, or in the one named, made where there is none; with -d show nothing
+                                     and print its session's id
 alterm ls                            list the groups, their tabs and the sessions in those, each with its shell's
                                      last command, and say once what a start brought back
-alterm kill <group | id>             end every session of a group, by its name, or session id
+alterm kill [group | id]             end every session of a group, by its name, or session id, or the one it
+                                     is run in
 alterm replace                       put this alterm in the running server's place, its sessions kept
 alterm settings [-n]                 make the settings file, or add to it the keys it lacks, and say what was
                                      done; with -n say it alone
 ```
+
+Those that split a pane, type into one and read one, for a script, are [below](#panes-by-a-script).
 
 A session is a program and its screen, and has a pane. Panes lie side by side and one above
 another in a tab, and tabs in a group, which has a name. A number is a session's, and anything else
@@ -487,6 +492,87 @@ rm -r "${XDG_STATE_HOME:-$HOME/.local/state}/alterm"
 
 A file that alterm does not take, or that ended the server as it was brought back, is left there as
 `sessions.last` and not tried again; `alterm ls` says so.
+
+### Panes by a script
+
+```
+alterm split [-pane id] [-d] <left | right | up | down> [command]
+alterm type [-pane id] [-wait] [-enter] <text | ->
+alterm press [-pane id] <key>...
+alterm read [-pane id] [-from n] [-to n] [-all] [-join] [-styles]
+alterm facts [-pane id] [name]...
+alterm focus [-pane id]
+alterm swap [-pane id] <id>
+alterm send [-pane id] [-group name] [-tab n]
+alterm send [-pane id] <left | right | up | down> <id>
+alterm layout [-pane id] <beside | below | tiled | main>
+alterm sync [-pane id] <on | off>
+```
+
+Each acts on the pane that `-pane` names by its session's id, and with none on the one it is run in
+(`ALTERM_SESSION`). Four panes with a program in each, whoever looks on or none does:
+
+```bash
+#!/bin/sh -e
+a=$(alterm new -d -group work)
+pane=$a
+for run in htop 'tail -f /var/log/syslog' 'make watch'; do
+  pane=$(alterm split -d -pane "$pane" right)
+  alterm type -pane "$pane" -wait -enter "$run"
+done
+alterm layout -pane "$a" tiled
+alterm type -pane "$a" -wait -enter 'git status'
+alterm type -pane "$a" -wait ''        # till that has run
+alterm read -pane "$a"
+alterm focus -pane "$a"
+```
+
+- `split` and `new -d` print the id of the session they start, in the directory they are run in, and the others
+  nothing but what they read. Each ends with 0 once the server has done it; with 1 where it does not, as for
+  a session that is gone, and says why; and with 2 where its arguments are none it takes.
+- `split` gives the pane the focus and shows its tab, as the keys do, and with `-d` leaves both as they are.
+  `new -d` opens its tab in the group of the pane it is run in, or that `-group` names, and starts the server
+  where none runs. `focus` shows a pane.
+- `type` types a text, each byte as it is, or what comes in by its standard input, and `press` keys by the names
+  that the settings have for them, `ctrl_c` or `f5`, as the pane's program asks for its keys. Behind text goes
+  Enter with `-enter`. With `-wait` it is typed once a shell reads a line there, or not at all and with 1 after ten
+  seconds; so with no text it waits for that alone. A text that begins with a dash goes behind `--`.
+- `read` prints the screen's rows, once all that the program wrote is there, or with `-from` and `-to` others: 0 is
+  the screen's first, history's newest is -1, and `-all` is all there are. A line that wraps is one with `-join`.
+  With `-styles` it has its colors, attributes and links, by the sequences that draw them.
+- `facts` prints a name and its value in each line, or of names given the values alone:
+  - where the pane is: `pane`, `group`, `tab` by its place, `tab_name`, `shown` by its group, `focus`, `fill`,
+    `sync`, `cols`, `rows`, and how many `clients` show it
+  - what is there: `program`, `title`, `dir` and the `host` that is on, and whether a shell `reads` a line
+  - what the shell's last command did, where that [says](#a-shells-lines): `command`, one of `prompt`, `runs`
+    and `ended`, its `status`, when it `began` and how long it `took`, in seconds
+  - whether it `wrote` or `rang` with no client there
+- `send` takes a pane to a tab of its own, the last of its group or of the one that `-group` names, made where there
+  is none, or with `-tab` below the pane with the focus in the one at that place; or to a side of another pane.
+  `swap` has two panes change places.
+- `layout` has the panes of the pane's tab lie side by side, one below another, in rows of as many, or that pane in
+  the left half and the rest below one another beside it ([pictures](doc/wire.md#a-layout)).
+- With `sync on` a key and a paste typed in one pane of the tab are typed in each, by whichever client, until
+  `sync off`, one pane is left or `alterm replace` is run. What `type` and `press` type goes to their pane alone.
+- A script shows nothing, and leaves to each client what is the client's: the group it shows, how far it is
+  scrolled back, what is selected. The panes keep the size that who typed last gave them, and those of a tab where
+  none did have the room they will be shown with, or 80 by 24 where no client is there.
+- No script reaches a session of another user's: the server asks the kernel whose each connection is. One that is an
+  older alterm says so, and `alterm replace` brings it up to date.
+
+In the settings a program of yours may be such a script, which finds the pane its key was pressed over in
+`ALTERM_SESSION`: a tab of three panes with a program in each, in that pane's directory.
+
+```toml
+[programs]
+work = { run = ["sh", "-ec", "cd \"$(alterm facts dir)\"; a=$(alterm new -d nvim); b=$(alterm split -d -pane $a right htop); alterm split -d -pane $b down make watch; alterm focus -pane $a"], place = "background" }
+
+[bindings]
+work = "W"
+```
+
+tmux's commands for the same: `new-window -d`, `split-window`, `send-keys`, `capture-pane -p`, `display-message -p`,
+`select-pane`, `swap-pane`, `join-pane` and `break-pane`, `select-layout`, and `synchronize-panes`.
 
 ### A shell's lines
 

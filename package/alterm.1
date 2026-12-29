@@ -24,17 +24,22 @@ Show the group shown last, or a new one, main, where there is none.
 .BI "alterm attach " "group" " | " "id"
 Show a group, by its name, or a session, by its id, which every number is.
 .TP
-.BI "alterm new \fR[\fB\-group " name "\fR] [\fIcommand\fR]"
+.BI "alterm new \fR[\fB\-d\fR] [\fB\-group " name "\fR] [\fIcommand\fR]"
 Show a new tab running a command, the shell with none, in the group shown last,
 or in the one named, made where there is none.
+With
+.B \-d
+show nothing and print its session's id: the tab is in the group of the pane this is run in,
+or in the one named.
 .TP
 .B alterm ls
 List the groups, their tabs and the sessions in those, each with how its shell's last command
 ended, how long it took and when it began, and say once what a start brought back, and what it
 could not.
 .TP
-.BI "alterm kill " "group" " | " "id"
-End every session of a group, by its name, or the session of an id.
+.BI "alterm kill \fR[" "group" " | " "id" "\fR]"
+End every session of a group, by its name, or the session of an id, or with neither
+the one it is run in.
 .TP
 .B alterm replace
 Put this alterm in the running server's place, its sessions kept.
@@ -45,6 +50,63 @@ lacks, with their comments, and say what was done, by its lines.
 With
 .B \-n
 say it alone, and write nothing.
+.SH COMMANDS FOR A SCRIPT
+Each acts on the pane that
+.BI "\-pane " id
+names by its session, and with none on the one it is run in, by
+.BR ALTERM_SESSION .
+It ends with 0 once that is done, with 1 where the server does not do it, and says why, and with 2
+where its arguments are none it takes.
+.TP
+.BI "alterm split \fR[\fB\-pane " id "\fR] [\fB\-d\fR] \fBleft\fR|\fBright\fR|\fBup\fR|\fBdown\fR [" command \fR]
+Start a command, the shell with none, in a pane on that side of it, with half its room, and print
+its session's id.
+With
+.B \-d
+the focus stays, and the tab shown.
+.TP
+.BI "alterm type \fR[\fB\-pane " id "\fR] [\fB\-wait\fR] [\fB\-enter\fR] " "text" " | " "\-"
+Type a text, its bytes as they are, or what comes in by the standard input.
+With
+.B \-wait
+once a shell reads a line there, ten seconds at most, and with
+.B \-enter
+and Enter behind it.
+.TP
+.BI "alterm press \fR[\fB\-pane " id "\fR] " key \fR...
+Press keys, by the names the settings file has for them.
+.TP
+.BI "alterm read \fR[\fB\-pane " id "\fR] [\fB\-from " n "\fR] [\fB\-to " n "\fR] [\fB\-all\fR] [\fB\-join\fR] [\fB\-styles\fR]"
+Print the rows of its screen, or those from one to another, 0 the screen's first and \-1 history's
+newest, or all there are; with
+.B \-join
+a line that wraps as one, and with
+.B \-styles
+the sequences that draw them.
+.TP
+.BI "alterm facts \fR[\fB\-pane " id "\fR] [" name \fR]...
+Print what there is to tell of it, a name and its value in a line, or of those named the values
+alone.
+.TP
+.BI "alterm focus \fR[\fB\-pane " id \fR]
+Give it the focus, and show its tab.
+.TP
+.BI "alterm swap \fR[\fB\-pane " id "\fR] " id
+Have it change places with another.
+.TP
+.BI "alterm send \fR[\fB\-pane " id "\fR] [\fB\-group " name "\fR] [\fB\-tab " n \fR]
+Send it to a tab of its own, the last of its group or of the one named, made where there is none, or
+to the tab at that place there.
+.TP
+.BI "alterm send \fR[\fB\-pane " id "\fR] \fBleft\fR|\fBright\fR|\fBup\fR|\fBdown\fR " id
+Send it to a side of another.
+.TP
+.BI "alterm layout \fR[\fB\-pane " id "\fR] \fBbeside\fR|\fBbelow\fR|\fBtiled\fR|\fBmain"
+Have the panes of its tab lie side by side, one below another, in rows of as many, or it in the left
+half and the rest beside it.
+.TP
+.BI "alterm sync \fR[\fB\-pane " id "\fR] \fBon\fR|\fBoff"
+Have what is typed in one pane of its tab typed in each, or no more.
 .SH OPTIONS
 .TP
 .BI \-config " file"

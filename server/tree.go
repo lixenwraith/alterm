@@ -32,6 +32,7 @@ type tab struct {
 	wire.Tab
 	Rev    uint64
 	typist *conn // the client that typed in it last, whose sizes its sessions take
+	sync   bool  // what is typed in one of its panes is typed in each: no hand-over, nor a file, has it
 }
 
 func gone(what string, id uint32) error { return fmt.Errorf("no %s %d", what, id) }
@@ -101,7 +102,7 @@ type does struct {
 var changes = [...]does{
 	wire.GroupName: {group: (*tree).nameGroup}, wire.GroupMove: {group: (*tree).moveGroup}, wire.GroupEnd: {group: (*tree).endGroup},
 	wire.TabName: {tab: (*tree).nameTab}, wire.TabMove: {tab: (*tree).moveTab}, wire.TabShow: {tab: (*tree).showTab},
-	wire.TabClose: {tab: (*tree).closeTab}, wire.TabRotate: {tab: (*tree).rotate},
+	wire.TabClose: {tab: (*tree).closeTab}, wire.TabRotate: {tab: (*tree).rotate}, wire.TabLay: {tab: (*tree).layTab}, wire.TabSync: {tab: (*tree).syncTab},
 	wire.PaneFocus: {pane: (*tree).focusPane}, wire.PaneFill: {pane: (*tree).fill}, wire.PaneSwap: {pane: (*tree).swap}, wire.PaneSend: {pane: (*tree).send},
 	wire.SplitShare: {split: (*tree).share},
 }
@@ -243,6 +244,80 @@ func (t *tree) rotate(g *group, i int, m *wire.Change) ([]uint32, error) {
 	return nil, nil
 }
 
+// layouts are the parts of a tab of panes ids, by the layout: the first is the one LayMain gives its half
+var layouts = [...]func(t *tree, ids []uint32) []wire.Part{
+	wire.LayBeside: func(t *tree, ids []uint32) []wire.Part { return t.evenly(false, each(ids)...) },
+	wire.LayBelow:  func(t *tree, ids []uint32) []wire.Part { return t.evenly(true, each(ids)...) },
+	wire.LayTiled: func(t *tree, ids []uint32) []wire.Part {
+		rows, cols := 1, 1
+		for rows*cols < len(ids) {
+			if rows++; rows*cols < len(ids) {
+				cols++
+			}
+		}
+		var of [][]wire.Part
+		for row := range slices.Chunk(ids, cols) {
+			of = append(of, t.evenly(false, each(row)...))
+		}
+		return t.evenly(true, of...)
+	},
+	wire.LayMain: func(t *tree, ids []uint32) []wire.Part {
+		return t.evenly(false, append(each(ids[:1]), t.evenly(true, each(ids[1:])...))...)
+	},
+}
+
+// each is a part of each pane
+func each(ids []uint32) (parts [][]wire.Part) {
+	for _, id := range ids {
+		parts = append(parts, []wire.Part{{ID: id}})
+	}
+	return parts
+}
+
+// evenly is a split of parts of a like share each, or the one there is
+func (t *tree) evenly(down bool, of ...[]wire.Part) []wire.Part {
+	if len(of) == 1 {
+		return of[0]
+	}
+	t.Split++
+	parts := []wire.Part{{ID: t.Split, Of: uint16(len(of)), Down: down}}
+	for k, part := range of {
+		part[0].Share = uint16((k+1)*wire.Whole/len(of) - k*wire.Whole/len(of))
+		parts = append(parts, part...)
+	}
+	return parts
+}
+
+// layTab has a tab's panes lie by a layout, in the order they have, each shown and the focus where
+// it is: with LayMain the one that To names is ahead of the rest
+func (t *tree) layTab(g *group, i int, m *wire.Change) ([]uint32, error) {
+	tb := g.Tabs[i]
+	ids := tb.panes()
+	if m.At < 1 || m.At >= len(layouts) {
+		return nil, fmt.Errorf("no layout is numbered %d", m.At)
+	}
+	if m.At == wire.LayMain {
+		k := slices.Index(ids, m.To)
+		if k < 0 {
+			return nil, fmt.Errorf("tab %d has no pane %d", tb.ID, m.To)
+		}
+		ids = slices.Insert(slices.Delete(ids, k, k+1), 0, m.To)
+	}
+	if len(ids) > 1 {
+		tb.Parts, tb.Fill, tb.Rev = layouts[m.At](t, ids), false, t.Rev
+	}
+	return nil, nil
+}
+
+func (t *tree) syncTab(g *group, i int, m *wire.Change) ([]uint32, error) {
+	tb := g.Tabs[i]
+	if m.At != 0 && len(tb.Parts) == 1 {
+		return nil, fmt.Errorf("tab %d has one pane, and no other to type in", tb.ID)
+	}
+	tb.sync = m.At != 0
+	return nil, nil
+}
+
 func (t *tree) focusPane(tb *tab, _ int, m *wire.Change) error {
 	t.focus(tb, m.ID)
 	return nil
@@ -369,6 +444,38 @@ func (t *tree) plant(id uint32, p wire.Place) error {
 	return nil
 }
 
+// sow is plant with no one to see it: the tab has its focus, and the group shows its tab, as they
+// were ahead of it, where there were any
+func (t *tree) sow(id uint32, p wire.Place) error {
+	i := t.named(cmp.Or(p.Name, wire.MainGroup))
+	if p.To != 0 {
+		i = t.group(p.To)
+	}
+	var g *group
+	var tb *tab
+	if p.Side != 0 {
+		g, tb = t.pane(p.To)
+	} else if i >= 0 {
+		g = t.Groups[i]
+	}
+	var shows group
+	var has wire.Tab
+	if g != nil {
+		shows = *g
+	}
+	if tb != nil {
+		has = tb.Tab
+	}
+	err := t.plant(id, p)
+	if g != nil {
+		g.Shown, g.Before = shows.Shown, shows.Before
+	}
+	if tb != nil {
+		tb.Focus, tb.Fill = has.Focus, has.Fill
+	}
+	return err
+}
+
 // close takes pane id out of the tab it is in, which it returns, nil where that is none
 func (t *tree) close(id uint32) *tab {
 	tb, i := t.part(id, false)
@@ -456,7 +563,7 @@ func (t *tree) leave(tb *tab, i int) {
 		t.focus(tb, heir)
 	}
 	if tb.Rev = t.Rev; len(tb.Parts) == 1 {
-		tb.Fill = false
+		tb.Fill, tb.sync = false, false
 	}
 }
 

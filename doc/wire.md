@@ -27,6 +27,10 @@ known cell and a known extra beside the version, 9, and a peer that lays either
 out otherwise, or speaks another version, is refused. The version is told of one refused, so
 a client knows an older server from a newer.
 
+The version moves where a peer of before would read another thing than is meant. A message to the server
+alone, a `Do` of a `Change` and a flag that a peer passes over move none: a server of before v0.40.0 closes
+on a `Start` and a `Typed`, and refuses the two changes there were not, and who asks says that it is older.
+
 A frame of type 255 is no message, and none will be of that type: it asks a server, in the
 place of a `Hello`, to become another binary, its sessions kept ([server.md](server.md)), and
 answers it. The two may speak any versions, so its payload is one between all of them: `altm`,
@@ -47,8 +51,13 @@ To the server:
   directory, the user's shell with none, at a place in [the tree](#the-tree). It
   carries the client's size, and for a program that a key starts the session that key was pressed
   over, which the program finds in `ALTERM_OVER`.
+- `Start`: start a session as an `Attach` does, and join none to it; `Stay` has the tab keep its focus, and
+  the group show the tab it did. An `Attached` answers. [By a script](#by-a-script).
+- `Typed`: what a script types in a session: a text, its bytes as they are, and behind it a key or a paste
+  as an `Input` has it.
 - `Detach`, `Kill`: leave a session, which goes on; end it, and close its pane.
-- `Resize`: the client's size, which the session takes once that client types.
+- `Resize`: the client's size, which the session takes once that client types; or by a `Script` that is not
+  attached, one that it takes for as long as no client typed in its tab.
 - `Input`: a key, a pointer event, a paste or a focus change, as an event. The
   server sends the program its bytes as the modes that program set ask. A key
   goes in full, as terminal's `Event` has it: unshifted, with Shift and in the
@@ -66,7 +75,8 @@ To the server:
   command that failed.
 - `Look`: a pane's facts, as they are then.
 - `Watch`: the tree asked for whole, and each change of it from then on; and by a flag each what the
-  server has to tell, by a `Report`, and that the client answers an `Asked`.
+  server has to tell, by a `Report`, that the client answers an `Asked`, and that it is a `Script`, which shows
+  nothing.
 - `Colors`: the [colors](#colors-and-selections) the client draws in.
 - `Answer`: what a selection holds that an `Asked` was for.
 - `Change`: a change of the tree, one of [those there are](#a-change-of-the-tree).
@@ -171,7 +181,9 @@ What a `Change` does (`Do`) to the group, tab, pane or split of its `ID`:
 
 - A group: name it (`Name`), move it (`At`, its place from 1, or 0 for the last), end it.
 - A tab: name it (`Name`, or none), move it (`To` and `At`, as a place's), show it, close it,
-  rotate it, each pane to the place of the next or of the one before (`At`).
+  rotate it, each pane to the place of the next or of the one before (`At`), lay it anew by one of the
+  [layouts](#a-layout) (`At`), have what is typed in one of its panes [typed in each](#by-a-script), or no
+  more (`At`).
 - A pane: focus it, have it fill its tab or no more (`At`), swap it with another (`To`), send
   it to a place.
 - A split: set its shares (`Shares`).
@@ -190,6 +202,30 @@ tab its group.
   its first `Update`. For one that ended or was killed the `Tree` that has its pane no more
   comes ahead of its `Exited`, and rows of it may come between the two.
 
+### A layout
+
+`TabLay` has a tab's panes, in the order they have, lie by `At`, each split's parts of like shares, and shows all
+of them. The focus stays with its pane.
+
+```
+1 beside      2 below       3 tiled       4 main
+┌─┬─┬─┬─┬─┐   ┌─────────┐   ┌────┬────┐   ┌────┬────┐
+│1│2│3│4│5│   │1        │   │1   │2   │   │1   │2   │
+│ │ │ │ │ │   ├─────────┤   │    │    │   │    ├────┤
+│ │ │ │ │ │   │2        │   ├────┼────┤   │    │3   │
+│ │ │ │ │ │   ├─────────┤   │3   │4   │   │    ├────┤
+│ │ │ │ │ │   │3        │   │    │    │   │    │4   │
+│ │ │ │ │ │   ├─────────┤   ├────┴────┤   │    ├────┤
+│ │ │ │ │ │   │4        │   │5        │   │    │5   │
+│ │ │ │ │ │   ├─────────┤   │         │   │    │    │
+│ │ │ │ │ │   │5        │   │         │   │    │    │
+└─┴─┴─┴─┴─┘   └─────────┘   └─────────┘   └────┴────┘
+```
+
+- `tiled` has as many rows as columns or one more, the last row of what is left. tmux's `tiled` is the same.
+- `main` gives pane `To` the left half and has it come first: tmux's `main-vertical`. Its `main-horizontal`,
+  the one pane above and the rest beside one another, has none here: of five panes at 160 columns four are of 39.
+
 ### A pane
 
 What the server knows of a session, attached to or not, a program's name, its title and its
@@ -201,6 +237,9 @@ its own, by the number in `ALTERM_SESSION`, right behind the `D` that ended the 
 - `Wrote`, `Rang`, `Ended` and `Failed` say that it changed a row, that its bell rang, that a command
   of its shell's ended, and that one of those did with a status but 0, with no client attached. They
   go as one attaches.
+- `Synced` says that what is typed in another pane of its tab is typed there too. `Reads`, which `Facts` alone
+  have, says that a shell [reads a line](server.md#what-a-panes-shell-is) there: with that a script knows a
+  prompt of a shell that prints no marks. Behind a line that a script typed it says so only once the shell wrote.
 - `Copies` counts the selections its program set. As it moves a client fetches both, attached
   or not, and one put at a count past the last it took is new. What the first `Tree` counts
   was set before, and a pane that comes later began at 0.
@@ -217,6 +256,25 @@ its own, by the number in `ALTERM_SESSION`, right behind the `D` that ended the 
   is one here.
 - A name, a title and a machine's hold no control character. A directory is a path's bytes, whatever
   they are.
+
+## By a script
+
+What the command line's commands ask (`client/script.go`), each on a connection of its own, which shows nothing.
+
+- Reading needs no word of its own: a `Look` waits for what the program wrote, and a `History` is answered to one
+  that is attached to nothing, as a `Fetch` is of the clusters and links there.
+- A client that types gives a tab its sizes, one that attaches is shown, and what it saw is news no more. So a
+  script does neither: a session it starts is by `Start`, and what it types by `Typed`, which goes to the one
+  pane whatever the tab has. A `Start` and a `Change` are done once a `Tree` has their number, and a `Typed`, which
+  has none, once a `List` behind it is answered; or an `Error` says why one is not.
+- What a `Script` changes makes it no client that typed last. A tab in which none did takes the sizes of the
+  first that shows it. Till then the script gives its panes those it will be shown with, by the rule that
+  [each client](#a-tabs-parts) has: a program started where nobody looks so hears of one size.
+- A `Typed` is its program's whole or is refused. With 1 MiB ahead of it that is not taken yet it waits 3 s, and
+  so does what the connection sent behind it.
+- With a tab synced (`TabSync`) the server types a client's key and its paste in each pane, as the modes of that
+  one's program ask. The pointer and the focus are the one pane's. It holds for whichever client types, and is
+  off again with the tab's last pane but one, with `alterm replace` and with the server.
 
 ## Colors and selections
 

@@ -76,6 +76,8 @@ const (
 	TypeReport // to the client, as is the next, each only once a Watch asked for it
 	TypeAsked
 	TypeAnswer // to the server, only in answer to an Asked
+	TypeStart  // to the server, as is the next, each of one that shows nothing
+	TypeTyped
 )
 
 // Errors a frame or a payload is refused with
@@ -190,6 +192,23 @@ type (
 type Resize struct {
 	Session    uint32
 	Cols, Rows int
+}
+
+// Start starts a session as its Attach does, of session 0, and joins no one to it: Cols and Rows are
+// what it has until a client shows it. With Stay the tab keeps its focus, and the group shows the
+// tab it did, where it had one. An Attached answers, or an Error by its N.
+type Start struct {
+	Attach
+	Stay bool
+}
+
+// Typed is what a script types in a session, attached to it or not: Text, its bytes as they are,
+// and behind it Event, where that is a key or a paste, as an Input's. The session keeps its size,
+// and who typed last. It waits a while for a program that has taken nothing, and is then refused.
+type Typed struct {
+	Session uint32
+	Text    string
+	Event   terminal.Event
 }
 
 // Input is a key, a pointer event, a paste or a focus change for a session's
@@ -356,8 +375,9 @@ type (
 
 // Watch asks for the tree whole, and for each change of it from then on; with Reports for each
 // thing the server has to tell, by a Report; and with Answers the client says that it answers an
-// Asked. A client that says neither is sent neither.
-type Watch struct{ Reports, Answers bool }
+// Asked. A client that says neither is sent neither. One of a Script shows nothing: what it changes
+// makes it no client that typed last, whose sizes a tab takes.
+type Watch struct{ Reports, Answers, Script bool }
 
 // Colors are those the client draws in, as core.Core.Own takes them: with them a program that
 // asks is answered while this client is the one that typed last
@@ -411,6 +431,17 @@ const (
 	PaneSwap   // To, the pane whose place it takes, and which has its
 	PaneSend   // a Place
 	SplitShare // Shares, one for each of its parts, which come to Whole
+	TabLay     // At, one of the layouts below, and To the pane that LayMain gives its half
+	TabSync    // At, 1 for what is typed in one of its panes typed in each, or 0 for that no more
+)
+
+// The layouts of a tab: its panes side by side, or one below another, each of a like share; in rows
+// of as many, the last of what is left; and one in the left half, the rest below one another beside it
+const (
+	LayBeside = iota + 1
+	LayBelow
+	LayTiled
+	LayMain
 )
 
 // Whole is what the shares of a split's parts come to
@@ -457,11 +488,14 @@ type Part struct {
 // Pane is what the server knows of a session: the program in its foreground, the title that
 // set, the directory it is in, and the machine that is on where a shell says that it is
 // another than the server's; how many selections were set, and whether with no client attached
-// it changed a row, rang, or its shell's command ended, and one of those with a status but 0
+// it changed a row, rang, or its shell's command ended, and one of those with a status but 0;
+// whether what is typed in its tab's other panes is typed there; and, in Facts alone, whether a
+// shell reads a line there
 type Pane struct {
 	ID, Copies                uint32
 	Wrote, Rang               bool
 	Ended, Failed             bool
+	Synced, Reads             bool
 	Program, Title, Dir, Host string
 	Command
 }
@@ -516,6 +550,8 @@ func (*Colors) Type() Type   { return TypeColors }
 func (*Report) Type() Type   { return TypeReport }
 func (*Asked) Type() Type    { return TypeAsked }
 func (*Answer) Type() Type   { return TypeAnswer }
+func (*Start) Type() Type    { return TypeStart }
+func (*Typed) Type() Type    { return TypeTyped }
 
 // news makes an empty message of each type
 var news = [...]func() Message{
@@ -534,6 +570,7 @@ var news = [...]func() Message{
 	TypeLook: func() Message { return new(Look) }, TypeFacts: func() Message { return new(Facts) },
 	TypeColors: func() Message { return new(Colors) }, TypeReport: func() Message { return new(Report) },
 	TypeAsked: func() Message { return new(Asked) }, TypeAnswer: func() Message { return new(Answer) },
+	TypeStart: func() Message { return new(Start) }, TypeTyped: func() Message { return new(Typed) },
 }
 
 // Append appends m's frame to dst
@@ -745,6 +782,9 @@ func (m *Attach) get(d *dec) {
 	m.N, m.Place, m.Over = d.u32(), d.place(), d.u32()
 }
 
+func (m *Start) put(b []byte) []byte { return m.Attach.put(flag(b, m.Stay)) }
+func (m *Start) get(d *dec)          { m.Stay = d.flag(); m.Attach.get(d) }
+
 func (m *Detach) put(b []byte) []byte { return u32(b, m.Session) }
 func (m *Detach) get(d *dec)          { m.Session = d.u32() }
 func (m *Kill) put(b []byte) []byte   { return u32(u32(b, m.Session), m.N) }
@@ -758,9 +798,14 @@ func (m *Attached) get(d *dec)          { m.Session, m.Cols, m.Rows = d.u32(), d
 
 // An Input carries the fields of its event's type alone: a key's, in full where
 // its Report says so, a pointer's, a paste's text or a focus
-func (m *Input) put(b []byte) []byte {
-	ev := &m.Event
-	b = append(u32(b, m.Session), byte(ev.Type), byte(ev.Modifiers))
+func (m *Input) put(b []byte) []byte { return event(u32(b, m.Session), &m.Event) }
+func (m *Input) get(d *dec)          { m.Session = d.u32(); d.event(&m.Event) }
+
+func (m *Typed) put(b []byte) []byte { return event(str(u32(b, m.Session), m.Text), &m.Event) }
+func (m *Typed) get(d *dec)          { m.Session, m.Text = d.u32(), d.str(); d.event(&m.Event) }
+
+func event(b []byte, ev *terminal.Event) []byte {
+	b = append(b, byte(ev.Type), byte(ev.Modifiers))
 	switch ev.Type {
 	case terminal.EventKey:
 		b = append(i32(u16(b, int(ev.Key)), int(ev.Rune)), byte(ev.Action), byte(ev.Report))
@@ -775,9 +820,8 @@ func (m *Input) put(b []byte) []byte {
 	return b
 }
 
-func (m *Input) get(d *dec) {
-	ev := &m.Event
-	m.Session, ev.Type, ev.Modifiers = d.u32(), terminal.EventType(d.u8()), terminal.Modifier(d.u8())
+func (d *dec) event(ev *terminal.Event) {
+	ev.Type, ev.Modifiers = terminal.EventType(d.u8()), terminal.Modifier(d.u8())
 	switch ev.Type {
 	case terminal.EventKey:
 		ev.Key, ev.Rune, ev.Action = terminal.Key(d.u16()), rune(d.i32()), terminal.KeyAction(d.u8())
@@ -854,8 +898,23 @@ func (m *Look) get(d *dec)           { m.Session = d.u32() }
 func (m *Facts) put(b []byte) []byte { return pane(b, &m.Pane) }
 func (m *Facts) get(d *dec)          { m.Pane = d.pane() }
 
-func (m *Watch) put(b []byte) []byte { return flag(flag(b, m.Reports), m.Answers) }
-func (m *Watch) get(d *dec)          { m.Reports, m.Answers = d.flag(), d.flag() }
+func (m *Watch) put(b []byte) []byte {
+	return append(b, bitsOf(m.Reports, m.Script), bitsOf(m.Answers))
+}
+func (m *Watch) get(d *dec) {
+	asks := d.u8()
+	m.Reports, m.Script, m.Answers = asks&1 != 0, asks&2 != 0, d.flag()
+}
+
+// bitsOf is a byte of flags, the first its lowest bit. A peer passes over one it does not know.
+func bitsOf(flags ...bool) (b uint8) {
+	for i, set := range flags {
+		if set {
+			b |= 1 << i
+		}
+	}
+	return b
+}
 
 func (m *Colors) put(b []byte) []byte { return ids(b, m.Colors) }
 
@@ -898,15 +957,12 @@ const (
 	markRang
 	markEnded
 	markFailed
+	markSynced
+	markReads
 )
 
 func pane(b []byte, p *Pane) []byte {
-	var marks uint8
-	for i, set := range [...]bool{p.Wrote, p.Rang, p.Ended, p.Failed} {
-		if set {
-			marks |= markWrote << i
-		}
-	}
+	marks := bitsOf(p.Wrote, p.Rang, p.Ended, p.Failed, p.Synced, p.Reads)
 	b = str(str(str(append(u32(u32(b, p.ID), p.Copies), marks), p.Program), p.Title), p.Dir)
 	return u64(u64(i32(append(str(b, p.Host), p.Mark), p.Status), uint64(p.Began)), uint64(p.Took))
 }
@@ -915,6 +971,7 @@ func (d *dec) pane() Pane {
 	p := Pane{ID: d.u32(), Copies: d.u32()}
 	marks := d.u8()
 	p.Wrote, p.Rang, p.Ended, p.Failed = marks&markWrote != 0, marks&markRang != 0, marks&markEnded != 0, marks&markFailed != 0
+	p.Synced, p.Reads = marks&markSynced != 0, marks&markReads != 0
 	if p.Program, p.Title, p.Dir, p.Host = d.line(MaxName), d.line(MaxName), d.str(), d.line(MaxName); len(p.Dir) > MaxDir {
 		d.err = ErrPayload
 	}

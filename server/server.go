@@ -203,6 +203,7 @@ type server struct {
 	conns    map[*conn]bool
 	last     uint32 // the last session's number
 	closing  bool
+	synced   atomic.Bool // a tab has what is typed in one of its panes typed in each: set under mu
 }
 
 func newServer(cfg config.Config, ln *net.UnixListener, lock *os.File) *server {
@@ -323,6 +324,9 @@ type conn struct {
 	did, said             uint32
 	group                 uint32
 	moved                 atomic.Bool
+	script                bool // it shows nothing, and is no client that typed last
+
+	took bool // the reader's: its Attach made it the one whose sizes a tab takes that no one had shown
 
 	answers atomic.Bool                 // it answers a program's question for a selection
 	colors  atomic.Pointer[wire.Colors] // those it draws in, nil where it told none
@@ -579,7 +583,7 @@ func (c *conn) handle(kind wire.Type, payload []byte) bool {
 		})
 	case *wire.Watch:
 		c.s.mu.Lock()
-		c.watches, c.whole, c.told, c.reports = true, true, 0, m.Reports
+		c.watches, c.whole, c.told, c.reports, c.script = true, true, 0, m.Reports, m.Script
 		c.answers.Store(m.Answers)
 		c.owed(c.did)
 		c.s.mu.Unlock()
@@ -598,11 +602,19 @@ func (c *conn) handle(kind wire.Type, payload []byte) bool {
 	case *wire.Resize:
 		if ss, v := c.view(m.Session); ss != nil {
 			ss.resize(v, m.Cols, m.Rows)
+		} else if ss := c.s.session(m.Session); ss != nil && c.script {
+			ss.sized(m.Cols, m.Rows)
 		}
 	case *wire.Input:
 		if ss, v := c.view(m.Session); ss != nil {
-			c.enc = ss.input(v, &m.Event, c.enc[:0])
+			if c.enc = ss.input(v, &m.Event, c.enc[:0]); c.s.synced.Load() {
+				c.s.alike(ss.id, &m.Event)
+			}
 		}
+	case *wire.Typed:
+		c.typed(m, 5+len(payload))
+	case *wire.Start:
+		c.start(m)
 	case *wire.Ack:
 		if ss, v := c.view(m.Session); ss != nil {
 			ss.ack(v, m.Seq)
@@ -678,7 +690,8 @@ func (c *conn) attach(a *wire.Attach) {
 		c.hear(false)
 		return
 	}
-	if made { // ahead of the answer: who types there from then on has typed last
+	if made || c.took { // ahead of the answer: who types there from then on has typed last
+		c.took = false
 		c.fits(ss.id)
 	}
 	// The view is the session's, marked and counted, before the client hears of
@@ -747,10 +760,16 @@ func (c *conn) alter(n uint32, do func(t *tree) (ends []uint32, used []*tab, err
 	}
 	var ids []uint32
 	for _, tb := range slices.Compact(used) {
-		if g, _ := s.tree.tab(func(of *tab) bool { return of == tb }); g != nil {
+		if g, _ := s.tree.tab(func(of *tab) bool { return of == tb }); g == nil {
+			continue
+		}
+		if !c.script {
 			tb.typist, ids = c, append(ids, tb.panes()...)
+		} else if tb.typist == nil {
+			tb.typist = nobody
 		}
 	}
+	s.resync()
 	c.owed(n)
 	s.changed()
 	s.mu.Unlock()

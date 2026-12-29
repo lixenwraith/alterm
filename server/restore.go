@@ -29,6 +29,7 @@ const (
 	freshMost = 5 * time.Second
 	againMost = 10 * time.Second
 	againStep = 10 * time.Millisecond
+	againRest = 50 * time.Millisecond // how long it reads one before that is typed: a file of its own may be at what turns the terminal so ahead of a program
 )
 
 // cellsMost bounds the cells of all the screens brought back, whose sizes a file may give as it
@@ -343,18 +344,20 @@ func (s *server) remake(m *making) (*session, error) {
 // retype types a program's line to the new shell of a pane, once that reads one as its line editor
 // does: ahead of that the line would show twice, or answer what the shell asks as it starts
 func (s *server) retype(ss *session, m *making) {
-	line, why := quoted(m.again), ""
-	for end := time.Now().Add(againMost); why == ""; time.Sleep(againStep) {
+	line, why, rest := quoted(m.again), "", time.Now()
+	for end := rest.Add(againMost); why == ""; time.Sleep(againStep) {
 		s.gate.enter()
 		name, args := ss.prog.Reader()
 		s.gate.leave()
-		quotes, shell := shellNames[name]
-		shell = shell && prompts(args)
+		shell, quotes := readsLine(name, args)
 		reads := shell && (quotes || line == strings.Join(m.again, " "))
+		if !reads {
+			rest = time.Now()
+		}
 		switch {
 		case !ss.again.Load():
 			why = "something else was typed first"
-		case reads && ss.again.CompareAndSwap(true, false):
+		case time.Since(rest) >= againRest && ss.again.CompareAndSwap(true, false):
 			ss.queue([]byte(line + "\r"))
 			return
 		case time.Now().Before(end):
@@ -379,6 +382,13 @@ func (s *server) retype(ss *session, m *making) {
 // whether each reads words that are quoted as quoted does
 var shellNames = map[string]bool{"ash": true, "bash": true, "dash": true, "fish": true, "ksh": true, "ksh93": true, "mksh": true, "sh": true, "zsh": true,
 	"csh": false, "elvish": false, "nu": false, "tcsh": false}
+
+// readsLine is whether the program that takes the terminal's keys, by its name and its arguments, is
+// a shell at its prompt, and whether one that reads words in quotes as quoted writes them
+func readsLine(name string, args []string) (shell, quotes bool) {
+	quotes, shell = shellNames[name]
+	return shell && prompts(args), quotes
+}
 
 // prompts is whether a shell run with args reads its commands from the terminal: from no script
 // nor, by -c, from its arguments. An option of a value it does not know it takes for a script's.
