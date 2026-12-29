@@ -99,7 +99,7 @@ const (
 	listMarks    // and its marks, the main screen's and history's and then the alternate screen's
 	listAsks     // from here on those from core.PartLate down, there where the shell's are: the questions for a selection,
 	listCommands // and the command each mark is of
-	listLater    // from here on those from core.PartLines down, there where these are: how many of each there is of what follows,
+	listLater    // from here on those from core.PartLines down, there where these are: mode 2031, and how many there are of what follows,
 	listLines    // the lines of its commands
 	nlists
 )
@@ -136,7 +136,7 @@ var lists = [nlists]struct {
 // counts is how many entries of each of lists there are
 func (v *VT) counts() [nlists]int {
 	said, marks := 0, len(v.marksOf[0])-v.seek(0, -v.hist.n, 0)+len(v.marksOf[1])
-	if marks > 0 || v.commands > 0 || v.dirs > 0 || v.lastMark > 0 || v.asks > 0 {
+	if marks > 0 || v.commands > 0 || v.dirs > 0 || v.lastMark > 0 || v.asks > 0 || v.notices {
 		said = 1
 	}
 	return [...]int{listShell: said, listMarks: marks, listAsks: said, listCommands: marks, listLater: said, listLines: len(v.held()), listSelections: core.Selections, listLinks: int(min(v.lastLink, linkMax)), listClusters: len(v.names),
@@ -184,7 +184,7 @@ func (v *VT) Load(p []byte) bool {
 	switch {
 	case l == nil:
 		l = &loading{}
-		*v = VT{loading: l, owns: v.owns, may: v.may} // what is told of the terminal is no part of a core
+		*v = VT{loading: l, owns: v.owns, may: v.may, owned: v.owned} // what is told of the terminal is no part of a core
 		v.saveHead(c, l)
 	case l.bad:
 		return false
@@ -478,9 +478,10 @@ func (v *VT) held() []told {
 	return v.told[i:]
 }
 
-// saveLater is how many entries each list behind it has
+// saveLater is the modes that came later, a bit each, and how many entries each list behind it has
 func (v *VT) saveLater(c *codec, _ int) {
 	lines := len(v.held())
+	c.flags(1, &v.notices)
 	if num(c, 4, &lines); c.load {
 		v.loading.count[listLines] = lines
 	}

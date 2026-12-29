@@ -19,10 +19,10 @@ import (
 // margins, the modes and those XTSAVE kept, the key flags, the cursors saved, the colors
 // asked for and the next link's number
 const tells = "x\x1b[2b" + told + "\x1b[?47h" + told + "\x1b[?47l" + told +
-	"\x1b[?1;5;6;7;25;45;66;69;1000;1002;1003;1004;1006;1045;2004;2026;47r" + told + "\x1b]8;id=a;u\al\x1bc"
+	"\x1b[?1;5;6;7;25;45;66;69;1000;1002;1003;1004;1006;1045;2004;2026;2031;47r" + told + "\x1b]8;id=a;u\al\x1bc"
 
 const told = "\x1bP$qm\x1b\\\x1bP$qr\x1b\\\x1bP$qs\x1b\\\x1bP$q\"q\x1b\\\x1bP$q*x\x1b\\" +
-	"\x1b[4$p\x1b[20$p\x1b[?6$p\x1b[?7$p\x1b[?45$p\x1b[?69$p\x1b[?1045$p" +
+	"\x1b[4$p\x1b[20$p\x1b[?6$p\x1b[?7$p\x1b[?45$p\x1b[?69$p\x1b[?1045$p\x1b[?2031$p" +
 	"\x1bP+q4d73;5463\x1b\\\x1b[c\x1b]52;s;?\x1b\\\x1b]52;;?\a" +
 	"\x1b]4;1;?;256;?;257;?;258;?;259;?;260;?\a\x1b]10;?;?;?;?;?;?;?;?;?;?\a" +
 	"\x1b[?6n\x1b[?u\x1b[<u\x1b[?ulq\x0el\x0fq\x1b7\r\t1\t2\t3\x1b8\x1b[1K" +
@@ -314,7 +314,7 @@ func largest(t *testing.T, tier Tier, new New) {
 // padding, clusters, links, selections, colors, cursors saved, margins, tab stops, modes,
 // those kept, key flags on both screens, a title, a shell's marks on both and its directory, answers
 // and a sequence half read
-const wealth = "\n\n\n\n\n\n\n\n\n\n\x1b[2J\x1b[Hfirst\r\n\r\n\r\n\r\n\r\n\r\nlost\x1b[2;1H\x00" +
+const wealth = "\x1b[?2031h\n\n\n\n\n\n\n\n\n\n\x1b[2J\x1b[Hfirst\r\n\r\n\r\n\r\n\r\n\r\nlost\x1b[2;1H\x00" +
 	"\x1b[?1000;2004h\x1b[?1000;1006;2004s\x1b[>5u\x1b[>1u\x1b]0;a title\a\x1b]4;1;#102030;200;rgb:4/5/6\a\x1b]10;#a0b0c0\a\x1b]12;#010203\a\x1b]5;0;#040506\a" +
 	"\x1b]52;c;aGVsbG8=\a\x1b]52;p;d29ybGQ=\a\x1b]52;c;?\a\x1b]52;p;?\x1b\\plain text that wraps over rows\r\n\x1b[1;31mred \x1b[4:3;58;2;9;8;7mcurly\x1b[0m\r\n" +
 	"\x1b]8;id=1;https://example.org/\x1b\\link\x1b]8;;\x1b\\ e\u0301👨\u200d👩 漢字漢字漢字漢\r\n\x1b[1\"qkept\x1b[0\"q\x1b[44m\x1b[K\r\n" +

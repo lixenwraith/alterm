@@ -240,7 +240,7 @@ func FuzzCheck(f *testing.F, tier Tier, new New) {
 		"漢\x1b[1m字\x1b]8;;u\a名\x1b[1;2H\x1b[2P\x1b[2P", "漢字ab\x1b[1;2H\x1b[@\x1b[4h仮\x1b[2b", "漢字0\x1b[Z00\x1b[@\x1b0\x1b[4h0000", "00000000000字\x1b[Z0",
 		"\x1b]8;id=1;u\x1b\\a\x1b[4;58:5:3mb\x1b]52;c;eA==\a\x1b]4;1;#123\a\x1b[?1$p\x1bP$qm\x1b\\\x1b[3J",
 		"\x1b[?69h\x1b[2;5s漢字ab漢\r\n\x1b[2;4r\x1b[2;3H\x1b['}\x1bM\x1b6\x1b9\x1b[L\x1b[2S\x1b[P", "\x1b[?1045h漢字\x1b[40D\x1b[?45h\b\b",
-		"\x1b[?69h\x1b[;5s\xe6\xaa0\xe5\xad00",
+		"\x1b[?69h\x1b[;5s\xe6\xaa0\xe5\xad00", "\x1b[?2031h\x1b[?996n\x1b[?2031s\x1bc\x1b[?2031r",
 		"漢字ab\x1b[1\"q仮\x1b]8;;u\ac\x1b[1;2;2;4;1;2;3;1$v\x1b[?2J\x1bV\x1b[2J", "漢字ab\x1b[4m\x1b[88;1;2;2;3$x\x1b[1;2;1;4$z\x1b[;;2;3;0$t\x1b[#|",
 		"abcdefghijklmnopqrstuvwxyz\x1b[2;1H\x1b[1K\x1b[2;2H\x1b[K\x1b[3;1H\x1b[2K\x1b[M", "abcdefghijk字mn\x1b[2;1Hx\x1b[1;4H\x1b[8X\x1b[L",
 		"\x1b[?47h漢a\x1b[?47l\x1b[?47h\x1b[?1049s\x1b[?1047l\x1b[?1049r", "\x1b]12;#123;?\a\x1b]5;0;?\a\x1b[?6n\x1b[?63;1048575n\x1bP$qt\x1b\\\x1b#8",
@@ -270,7 +270,7 @@ func (s snapshot) sound(t testing.TB, in []byte) {
 	cols, high, named := int(s.state.Cols), len(s.cells)/int(s.state.Cols), map[string]bool{}
 	if s.state.Modes >= core.ModeReverseScreen<<1 || s.state.Keys > 31 || s.state.Cursor > 6 ||
 		slices.ContainsFunc(s.palette, func(w uint32) bool { return w != 0 && w>>24 != 1 }) ||
-		s.state.Mark > core.MarkEnd || s.state.Status < -1 || s.state.Status > 255 {
+		s.state.CursorColor != 0 && s.state.CursorColor>>24 != 1 || s.state.Mark > core.MarkEnd || s.state.Status < -1 || s.state.Status > 255 {
 		t.Fatalf("%q leaves the state %+v and the colors %x", in, s.state, s.palette)
 	}
 	for i, name := range s.clusters {

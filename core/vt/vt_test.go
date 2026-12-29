@@ -46,10 +46,10 @@ func parts(v *VT) (all [][]byte) {
 func TestEveryFieldOfACoreIsSaved(t *testing.T) {
 	anew := map[string]string{"cells": "the pool, whose rows Check compares", "slots": "", "stride": "", "textRoom": "", "free": "",
 		"screens": "", "scr": "", "hist": "", "extras": "", "spares": "", "spare": "of the screen's size", "packed": "a row's storage",
-		"blanks": "", "joined": "a rune's storage", "buf": "", "past": "nil but in the tests' core of cells", "parser": "what the half of a sequence fed last leaves", "owns": "told, and no part of a core", "may": "", "loading": "nil but in a load"}
+		"blanks": "", "joined": "a rune's storage", "buf": "", "past": "nil but in the tests' core of cells", "parser": "what the half of a sequence fed last leaves", "owns": "told, and no part of a core", "may": "", "owned": "", "loading": "nil but in a load"}
 	set := map[string]bool{}
 	for _, in := range []string{
-		"\x1b[?1049h\x1b[4h\x1b[20h\x1b[?7l\x1b[?45;1045;69;1004h\x1b[?1004;45s\x1bV\x1b[2*x\x1b[3;9s\x1b[2;3r\x1b[?6h\x1b[3 q\x1b[>5u\a",
+		"\x1b[?1049h\x1b[4h\x1b[20h\x1b[?7l\x1b[?45;1045;69;1004;2031h\x1b[?1004;45s\x1bV\x1b[2*x\x1b[3;9s\x1b[2;3r\x1b[?6h\x1b[3 q\x1b[>5u\a",
 		"\x1b]7;file://h/d\a\x1b]133;C;cmdline=ls\a\r\n\x1b]133;D;3\a\r\n\x1b]8;id=a;u\a\x1b[4;58:5:3;1me\u0301\x1b7\x1b]0;t\a\x1b]4;1;#123\a\x1b]52;c;aGk=\a\x1b]52;c;?\a\x1b[c\x1b[H",
 	} {
 		v := New(12, 5, 4)
@@ -204,7 +204,7 @@ func TestAWarmCoreAllocatesNothing(t *testing.T) {
 		"\x1b[?69h\x1b[3;40s\x1b[2;9r\x1b[9;5Hab\n\x1bM\x1b[3S\x1b[2T\x1b[L\x1b[M\x1b['}\x1b['~\x1b6\x1b9\x1b[?45h\x1b[99D\x1b[?69;45l\x1b[r"+
 		"\x1b[1\"qkept\x1b[0\"q\x1b[1;1;5;40;;8;9$v\x1b[88;3;3;4;50$x\x1b[2;2;6;6$z\x1b[1;1;9;9${\x1b[1;1;9;9;1;4$r\x1b[1;1;9;9;0$t\x1b[?2J\x1b[1;1;9;9#|"+
 		"\x1b[?1;1049s\x1b[?1;1049r\x1b[?47halt\x1b[?47l\x1b[?6;15n\x1bP$qs\x1b\\\x1bP+q436f;4d73;5463;zz\x1b\\\x1bP+q73657472676266;71756572792d6f732d6e616d65\x1b\\\x1b]52;c;?\a\x1b]12;#123;?\a\x1b]5;0;?\a\x1b]105\a\x1b#8"+
-		"\x1b]7;file://host/dir\a\x1b]133;D;1\a\x1b]133;A\a$ \x1b]133;B\als\x1b[3G\x1b[@\x1b[K\r\n\x1b]133;C\a\r\n"+
+		"\x1b[?2031h\x1b[?996n\x1b[?2031l\x1b]7;file://host/dir\a\x1b]133;D;1\a\x1b]133;A\a$ \x1b]133;B\als\x1b[3G\x1b[@\x1b[K\r\n\x1b]133;C\a\r\n"+
 		"e\u0301👨\u200d👩\u200d👧\u2764\ufe0f👍\U0001f3fd"...)
 	in = append(in, lines(16<<10, true, plainWords)...)
 	v := New(80, 24, 100)

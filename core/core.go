@@ -160,7 +160,8 @@ type Core interface {
 
 	// Own tells the core of the terminal it is shown in, for what a program asks of that: its
 	// colors as Palette has them, ColorsLen at most, 0 and those left out for ones not known;
-	// and what of MayCopy and MayPaste the program may
+	// and what of MayCopy and MayPaste the program may. Replies has the report of a change of
+	// those colors where the program asked to be told of any: the first call is none.
 	Own(p []uint32, may uint8)
 
 	// Answer gives the program p, what its question n for a selection asked for, where that is
@@ -208,6 +209,8 @@ type State struct {
 
 	Asked uint8  // which selection each of the last eight questions was for, the last's the lowest bit: set for the primary
 	Asks  uint32 // the questions for a selection so far, but those a program that may not is answered at once
+
+	CursorColor uint32 // the color the program set for the cursor, OSC 12, as Palette has one, 0 for none
 }
 
 // Mode is the set of modes a program has turned on

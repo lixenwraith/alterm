@@ -265,6 +265,45 @@ var tier2Cases = []kase{
 		replies: "\x1b]4;1;rgb:1111/2222/3333\a\x1b]4;2;" + rgb(color.Xterm256(2)) + "\a\x1b]10;rgb:4444/5555/6666\a\x1b]11;rgb:7777/8888/9999\a" +
 			"\x1b]12;rgb:aaaa/bbbb/cccc\a\x1b]13;rgb:4444/5555/6666\a\x1b]14;rgb:7777/8888/9999\a\x1b]19;rgb:7777/8888/9999\a\x1b]5;0;rgb:4444/5555/6666\a" +
 			"\x1b]4;1;rgb:0101/0202/0303\a\x1b]4;1;rgb:1111/2222/3333\a"},
+	{name: "the cursor's color is in the state, until it is given back or all is reset", tier: Tier2, in: "\x1b]12;#102030\a\x1b]10;#fff\a",
+		check: func(t *testing.T, k core.Core) {
+			for _, w := range []struct {
+				in    string
+				color uint32
+			}{{"", 0x102030}, {"\x1b]10;?\a\x1b[!p\x1b]104\a", 0x102030}, {"\x1b]11;#1;#abcdef\a", 0xabcdef}, {"\x1b]112\a", 0}, {"\x1b]12;#123456\a", 0x123456}, {"\x1bc", 0}} {
+				if k.Feed([]byte(w.in)); w.color != 0 {
+					w.color |= 1 << 24
+				}
+				if got := k.State().CursorColor; got != w.color {
+					t.Errorf("behind %q the cursor's color is %#x, want %#x", w.in, got, w.color)
+				}
+			}
+		}},
+	{name: "whether the terminal is dark or light is asked for, and told a program that asked to be as its colors change", tier: Tier2,
+		colors: []uint32{257: 1<<24 | 0x1e1e2e}, in: "\x1b[?996n\x1b[?2031$p\x1b[?2031h\x1b[?2031$p\x1b]11;#fff\a\x1b[?996n",
+		check: func(t *testing.T, k core.Core) {
+			const dark, light = "\x1b[?997;1n", "\x1b[?997;2n"
+			replied(dark+"\x1b[?2031;2$y\x1b[?2031;1$y"+dark)(t, k)
+			white, gray := []uint32{257: 1<<24 | 0xffffff}, uint32(1<<24|0x7f7f7f)
+			for i, own := range []struct {
+				p    []uint32
+				told string
+			}{{[]uint32{257: 1<<24 | 0x1e1e2e}, ""}, {white, light}, {white, ""}, {append([]uint32{1<<24 | 1}, white[1:]...), light}, {white, light},
+				{append(slices.Clip(white), 1<<24|0x112233), ""}, {[]uint32{257: gray}, dark}, {[]uint32{257: gray + 0x000100}, light}, {nil, dark}, {[]uint32{270: 1 << 24}, ""}} {
+				if k.Own(own.p, uint8(i)&core.MayCopy); string(k.Replies(nil)) != own.told {
+					t.Errorf("colors told the %d-th time are not reported as %q", i+1, own.told)
+				}
+			}
+			k.Feed([]byte("\x1b[?2031s\x1b[?2031l"))
+			k.Own(white, 0)
+			replied("")(t, k)
+			k.Feed([]byte("\x1b[?2031r"))
+			k.Own(nil, 0)
+			replied(dark)(t, k)
+			k.Feed([]byte("\x1bc"))
+			k.Own(white, 0)
+			replied("")(t, k)
+		}},
 	{name: "colors told anew are all there are, and none the program set is another", tier: Tier2,
 		colors: []uint32{1: 1<<24 | 0x112233, 257: 1<<24 | 0x778899}, in: "\x1b]4;1;?\a\x1b]10;#010203\a", check: func(t *testing.T, k core.Core) {
 			k.Own([]uint32{1<<24 | 0xaabbcc}, 0)

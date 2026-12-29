@@ -113,6 +113,7 @@ struct core_state {
 	uint8_t cursor; /* the cursor's shape as DECSCUSR numbers it, 0 the terminal's own */
 	uint8_t asked; /* which selection each of the last eight questions was for, the last's the lowest bit: set for the primary */
 	uint32_t asks; /* the questions for a selection so far, but those a program that may not is answered at once */
+	uint32_t cursor_color; /* the color the program set for the cursor, OSC 12, as Palette has one, 0 for none */
 };
 
 /* Mode is the set of modes a program has turned on */
@@ -217,7 +218,8 @@ void core_palette(struct core *c, uint32_t *words);
 /* Tells the core of the terminal it is shown in, for what a program asks of that: the first n
  * of its CORE_COLORS_LEN colors as core_palette has them, n at most as many, 0 and the rest for
  * ones not known; and what the program may do with the system's selections, CORE_MAY_* bits. It
- * holds until the next call, whatever core_load makes of the core. */
+ * holds until the next call, whatever core_load makes of the core. core_replies has the report of a
+ * change of the first CORE_PALETTE_LEN where the program asked to be told: the first call is none. */
 void core_own(struct core *c, const uint32_t *words, size_t n, uint8_t may);
 
 /* Gives the program the len bytes at p, what its question n for a selection asked for, where

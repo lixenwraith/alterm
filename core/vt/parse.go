@@ -699,6 +699,7 @@ var privateModes = [...]struct {
 		}
 	}, on: func(v *VT) bool { return v.sides }},
 	{p: 1045, set: func(v *VT, on bool) { v.rewrapTo = on }, on: func(v *VT) bool { return v.rewrapTo }},
+	{p: 2031, set: func(v *VT, on bool) { v.notices = on }, on: func(v *VT) bool { return v.notices }},
 	{p: 47, set: (*VT).show, on: shown},
 	{p: 1047, set: func(v *VT, on bool) {
 		if !on && v.alt == 1 {

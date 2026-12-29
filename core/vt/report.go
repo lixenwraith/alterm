@@ -220,10 +220,24 @@ func (v *VT) own(i int) color.RGB {
 	return v.own(256)
 }
 
-// Own keeps the terminal's colors, and what the program may do with its selections
+// Own keeps the terminal's colors, and what the program may do with its selections, and reports
+// a change of those Palette has to a program that asked for that
 func (v *VT) Own(p []uint32, may uint8) {
+	was, told := v.owns, v.owned
 	clear(v.owns[copy(v.owns[:], p):])
-	v.may = may
+	if v.may, v.owned = may, true; told && v.notices && !slices.Equal(was[:paletteMax], v.owns[:paletteMax]) {
+		v.reportScheme()
+	}
+}
+
+// reportScheme says whether the terminal is dark or light, by its own background's luminance as
+// Neovim reads that: what a program asks by CSI ? 996 n, and is told by mode 2031
+func (v *VT) reportScheme() {
+	scheme, c := "\x1b[?997;1n", v.own(257)
+	if 299*int(c.R)+587*int(c.G)+114*int(c.B) >= 1000*255/2 {
+		scheme = "\x1b[?997;2n"
+	}
+	v.reply(len(v.replies), scheme)
 }
 
 // index is where colors has the color OSC osc, 4 or 5, numbers b, one to three
@@ -414,7 +428,7 @@ var deviceReports = [...]struct {
 }
 
 // reportDevice answers DECDSR's question ask: 6 the cursor, 63 the macros' sum
-// under the number that came with it
+// under the number that came with it, 996 whether the terminal is dark or light
 func (v *VT) reportDevice(ask int) {
 	at := len(v.replies)
 	switch ask {
@@ -427,6 +441,8 @@ func (v *VT) reportDevice(ask int) {
 		v.replies = append(v.replies, "\x1bP"...)
 		v.numbers(v.arg(1, 0))
 		v.reply(at, "!~0000\x1b\\")
+	case 996:
+		v.reportScheme()
 	}
 	for _, r := range deviceReports {
 		if r.ask == ask {

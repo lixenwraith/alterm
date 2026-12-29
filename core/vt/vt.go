@@ -93,12 +93,15 @@ type VT struct {
 	clipAt  [core.Selections]uint32
 	copies  uint32
 
-	// What Own told, and the questions for a selection: how many, and each of the last eight by
-	// its number, 0 once it is answered
-	owns  [core.ColorsLen]uint32
-	may   uint8
-	asks  uint32
-	asked [asksHeld]question
+	// What Own told, whether it did, and mode 2031, by which the program is told as those colors
+	// change; and the questions for a selection: how many, and each of the last eight by its
+	// number, 0 once it is answered
+	owns    [core.ColorsLen]uint32
+	may     uint8
+	owned   bool
+	notices bool
+	asks    uint32
+	asked   [asksHeld]question
 
 	parser
 	loading *loading // while Load is given its parts
@@ -154,7 +157,7 @@ func (v *VT) reset() {
 	v.cursor = cursor{pen: core.Cell{Attrs: terminal.AttrFgDefault | terminal.AttrBgDefault}}
 	v.saved = [2]cursor{v.cursor, v.cursor}
 	v.modes, v.insert, v.nowrap, v.newline = core.ModeCursorVisible, false, false, false
-	v.rewrap, v.rewrapTo, v.shield, v.extent = false, false, false, 0
+	v.rewrap, v.rewrapTo, v.shield, v.extent, v.notices = false, false, false, 0, false
 	v.sides, v.top, v.bot, v.lft, v.rgt = false, 0, max(v.rows-1, 0), 0, v.cols
 	v.keys, v.depth, v.shape, v.last = [2][16]uint8{}, [2]int{1, 1}, 0, 0
 	v.part()
@@ -715,7 +718,7 @@ func (v *VT) State() core.State {
 		History: int32(v.hist.n), Modes: v.modes, Lines: v.lines, Titles: v.titles, Bells: v.bells,
 		Colors: v.colorsN, Copies: v.copies, Clusters: uint32(len(v.names)),
 		Commands: v.commands, Dirs: v.dirs, Status: int32(v.status) - 1, Mark: v.lastMark,
-		Keys: v.keys[v.alt][v.depth[v.alt]-1], Cursor: v.shape}
+		Keys: v.keys[v.alt][v.depth[v.alt]-1], Cursor: v.shape, CursorColor: v.colors[paletteMax]}
 }
 
 func (v *VT) Title(dst []byte) []byte { return append(dst, v.title...) }
