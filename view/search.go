@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/lixenwraith/alterm/core"
+	"github.com/lixenwraith/alterm/edit"
 	"github.com/lixenwraith/terminal"
 )
 
@@ -135,7 +136,7 @@ func NewSearch(text string, from Spot, back bool) *Search {
 	s := &Search{back: back, from: from, line: from.Line}
 	fold := !slices.ContainsFunc([]rune(text), unicode.IsUpper)
 	for text != "" {
-		runes, _ := cell(text)
+		runes, _ := edit.Cell(text)
 		text = text[len(runes):]
 		for i, r := range runes {
 			switch l := letterOf(r, fold); {

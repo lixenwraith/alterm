@@ -447,6 +447,26 @@ lays out its frames and `config` reads its settings.
   for again as the update that says so comes. The view reads its lines anew for a match,
   which is of the lines as they are.
 
+## vi's commands
+
+- Package `edit` is a text and vi's commands on it, and knows of no key, no screen and no shell. A client has one
+  `Editor` for [the lines it edits](#a-shells-line).
+- `Text` is lines; `Buffer` a text, the changes made to it, undone and done again in vi's groups, and the bytes it holds at
+  most; `View` a cursor on a buffer, in a mode; `Editor` what a user's views share: the registers, the last edit, that the
+  dot does again, and the last find. So one line is a buffer as any other is.
+- A command comes as its number and a character that it waits for as a text. `View.Place` says where the next key is to be
+  looked for: at a text typed, among the commands, behind an operator, in visual mode, or as a character.
+- An edit is kept as it was asked for (`act`), with its motion, its count and what was typed, so the dot asks it again.
+- It is as Neovim is by itself, whose `Y` goes to the line's end and whose `dd` keeps the column, but for:
+  - a line begun by `o` has no indent, and erasing goes on past where typing began;
+  - an operator that finds nothing does not move the cursor;
+  - `%` and the brackets' objects count a bracket between quotes as any other;
+  - a line of nothing deleted leaves the registers as they are.
+- Not in it: marks, macros, searches, ex commands, visual mode by block, shifts and filters, sentences, paragraphs and tags,
+  and `Ctrl+A`.
+- `edit.Cell` says which runes are one character, for the texts that alterm writes itself too, and `edit.Char` the same
+  of a text that is edited, in which what no terminal draws is one by itself and is shown by its number (`edit.Shown`).
+
 ## A shell's marks
 
 - What a command of the marks' looks for it asks of the server, one `Mark` behind another, each from where the
@@ -467,6 +487,70 @@ lays out its frames and `config` reads its settings.
   them, and two marks more for each. What is known stays so for lines above, whatever comes: a page beside asks
   for its own lines alone, and the screen's are asked for again as a command ends there. A prompt written on, lines
   numbered anew and the other screen are known no more.
+
+## A shell's line
+
+`client/line.go` has the line at a shell's prompt where `edit = "vi"`: whose the keys are, what the shell has of it, and
+what it was asked.
+
+### Whose the keys are
+
+- The client's (`ours`): no byte of it goes out, so a key is as fast as one of the mode that selects, and as fast
+  over ssh. It is so where the shell said that a line begins (`OSC 133 ; E`,
+  [core.md](core.md#the-line-of-a-shells-editor)), its last mark is the prompt's, it is on the main screen and bracketed
+  paste is on, which bash, zsh and fish turn on as their editor begins to read. What runs behind a `C` never is: `read
+  -s`, `read -e`, `vared`, a Python, a shell within the shell.
+- Lent (`lent`) as it completes, up to the next key that types, and given (`given`) as it searches or a chord with no
+  command here opens what it likes, up to Escape.
+- Nobody's (`nobodys`) behind Enter and as a command runs: each key goes as anywhere.
+- fish 4 takes bracketed paste back for a moment as it runs what a key is bound to: a key that comes then waits for it,
+  100 ms at most.
+
+### How it is handed over
+
+- To the shell (`client.handsOver`): `F11` empties its line, a paste of `: 12 27 git%20commit...`, the cursor in
+  characters, the length and the line as one word of letters, digits, `_./-` and `%XX`, and `F12`, by which the shell
+  makes its line of that and says what it has. The key that asked for it goes behind, in the same write. So no byte of a
+  line ends a paste or is a key, and no shell drops or escapes one, as fish does a tab.
+- From the shell: `F9` or `F10`, in turn, which it answers by 0 or 1. An answer counts by the number asked last.
+- A lost byte shows: of the text the length does not fit, the shell's line stays empty and Enter runs nothing; of `F12`
+  what is entered is `: 12 27 git%20commit...`, which does nothing in any of the three. The shell's word is held to what
+  was sent, the strip says where they differ, and undo has the line.
+- As soon as the line here is another than the shell has its own is emptied, so that no more of it is drawn beneath.
+- `ctrl_c` goes once the shell has the line: sent with it the system lets go of both. bash and fish may see to it with
+  the next key alone, or let go of it as they run a function, so the question goes 100 ms on, and it once more where the
+  line is there still.
+- A search of bash's or zsh's ends with a question. fzf takes none, and takes Escape with a key right behind it for
+  another key: where the program asks for the pointer, or nothing answers in 150 ms, Escape goes alone and the question
+  as fzf is gone.
+- A shell that answers nothing for 2 s has its own keys from there on, and is asked again as each line begins.
+
+### Where it lies
+
+- The text is laid over the frame's cells (`view.Edited`), as an idle cursor is, and those are put back as the next
+  frame begins: a frame without one pays for a test. It begins at the last `B`, asked for (`Mark`) with each update that
+  comes meanwhile, which the frame waits for, 45 us. Where the shell has what it is known to and its cursor is elsewhere
+  the line lies as much further: a job wrote over the prompt, or it goes on at a `>`.
+- What the shell draws behind its end goes, a suggestion or a prompt at the right that the text meets: what is shown
+  there is no part of what is sent. A live view goes down past the screen's last row for a line that has more rows.
+- Handed over it stays for as long as the shell's own takes to be there, 150 ms at most.
+
+### What any program may print
+
+Marks, a line that begins, answers: a client cannot tell who did.
+
+- A line begins empty, whoever says so, and only the answer to a question that is out is taken, in the shell's name.
+- What came from elsewhere, an answer, a paste, a register put, is unseen until a frame that holds it is flushed
+  (`line.unseen`), and of a line larger than the pane the rows that were not shown. No key that may enter the line does
+  with any unseen as it was pressed, one that waited among them: the view goes there, and the next one may. What its
+  user typed is none.
+- A prompt, a command or an answer that came by itself while a line is edited leaves the text (`line.moved`), and the
+  first key that would enter it does not. Else a program that prints a prompt as `echo rm x` is typed would have `rm x`
+  entered.
+- Enter goes only for a key pressed. So a program that prints all of a shell's marks has what its user typed, saw and
+  entered.
+- It may have a line edited where another program reads a password with nothing marked between: a client does not know
+  what the terminal's own line says of an echo.
 
 ## The window's size, and its text's
 
@@ -1131,3 +1215,20 @@ a start in the window         127.4   127.7   127.8
   more: a view's (`view.Cursor`) has none.
 - A client at rest wakes for nothing, nested and in the window, with every piece, the grounds and `program_paste`
   set too: what it is told comes with an update, or is asked for as a view moves.
+
+A key typed at bash's prompt, from its byte at the nested client's terminal to the first byte of the frame that shows
+it: 40 rounds of 20 keys in turn, the build before (v0.41.0), a copy of it, this one with nothing set and with `edit =
+"vi"`; 4 vCPUs:
+
+```
+                          p50, ms   p90, ms   the rounds' medians
+before                       0.67      0.90          0.58 to 0.91
+control                      0.66      0.87          0.59 to 0.87
+edit = "shell"               0.66      0.87          0.57 to 0.84
+edit = "vi"                  0.34      0.45          0.28 to 0.40
+```
+
+- With it off a one-row frame of `BenchmarkFrame` runs 3358 instructions for 3303, and every row 53099 for 53021: timed,
+  both are within the rounds' spread. At rest neither client nor server wakes, off or on.
+- A line handed over is there in 2 ms in bash, 2.5 in zsh and 3 to 4 in fish, and a question answered in 0.4, 0.4 and
+  0.8.

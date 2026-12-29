@@ -111,15 +111,13 @@ func upgrade(was []byte, windows bool) (is []byte, did []Change, err error) {
 		return nil, nil, err
 	}
 	less := make(map[string]bool)
-	for i, keys := range before.cfg.keys() { // what a command keeps of its keys, and no more
-		for c, bound := range (*keys)[:Commands] {
-			name := commands[c].name
-			spelled := []string{}
-			for _, k := range bound {
-				spelled = append(spelled, k.String())
-			}
-			own := slices.DeleteFunc(slices.Clone(before.own[i][name]), func(s string) bool { return s == "" })
-			if _, set := before.given[i][name]; set || len(own) == len(spelled) {
+	bound := func(keys []string) int {
+		return len(slices.DeleteFunc(slices.Clone(keys), func(s string) bool { return s == "" }))
+	}
+	for i := range allTables { // what each name keeps of its keys, and no more
+		for name, spelled := range before.kept(i) {
+			own, there := before.own[i][name]
+			if _, set := before.given[i][name]; set || !there || bound(own) == bound(spelled) {
 				continue
 			}
 			var v any = spelled
@@ -129,7 +127,7 @@ func upgrade(was []byte, windows bool) (is []byte, did []Change, err error) {
 			case 1:
 				v = spelled[0]
 			}
-			key := toml.Key{tables[i].name, name}
+			key := append(tableOf(i), name)
 			if err := src.Set(key, v); err != nil {
 				return nil, nil, err
 			}

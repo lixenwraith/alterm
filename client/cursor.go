@@ -123,12 +123,12 @@ func (c *client) tellColors() {
 }
 
 // drawn is the shape a cursor asked for as asked is drawn in, blinking or not, and its color. That of
-// the mode, and of a text typed, is alterm's own, whose shape says something: it stays. Nested the
-// terminal draws its own cursor as its window loses the focus.
+// the mode, of a line edited and of a text typed is alterm's own, whose shape says something: it
+// stays. Nested the terminal draws its own cursor as its window loses the focus.
 func (c *client) drawn(asked terminal.CursorShape) (shape terminal.CursorShape, ink config.Ink) {
 	set, blinks := &c.cfg.Cursor, asked&1 != 0
 	shape, as := c.setting(asked)
-	if as.As != terminal.CursorDefault && c.typing == nil && c.focus.mode == nil {
+	if as.As != terminal.CursorDefault && c.typing == nil && c.focus.mode == nil && c.focus.pane.Edited == nil {
 		shape = as.As
 	}
 	if ink = as.Color; c.desktop != nil && !c.focused {

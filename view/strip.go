@@ -9,6 +9,7 @@ import (
 
 	"github.com/lixenwraith/alterm/core"
 	"github.com/lixenwraith/alterm/core/vt"
+	"github.com/lixenwraith/alterm/edit"
 	"github.com/lixenwraith/terminal"
 )
 
@@ -68,8 +69,8 @@ func swapped(c terminal.Cell) terminal.Cell {
 func Cut(s string, most int) string {
 	end := 0
 	for n := 0; end < len(s); {
-		runes, cols := cell(s[end:])
-		if first, _ := utf8.DecodeRuneInString(runes); n == 0 && (cols == 0 || toned(first)) {
+		runes, cols := edit.Cell(s[end:])
+		if first, _ := utf8.DecodeRuneInString(runes); n == 0 && (cols == 0 || edit.IsTone(first)) {
 			s = s[len(runes):]
 			continue
 		}
@@ -116,7 +117,7 @@ func Read(line []byte, under terminal.Cell) (pieces []Piece) {
 		n := len(pieces)
 		joined := ""
 		if n > 0 && runes[0] >= utf8.RuneSelf {
-			joined, _ = cell(last + runes)
+			joined, _ = edit.Cell(last + runes)
 		}
 		if n == 0 || c != was || extra != pieces[n-1].Under || len(joined) > len(last) { // the last beside a rune the core had apart
 			pieces = append(pieces, Piece{Style: Over(c, under), Under: extra})
@@ -296,7 +297,7 @@ func asked(asks string) string { return " " + asks + ": " }
 func (v *View) ask(row []terminal.Cell, own terminal.Cell) int {
 	at, text := v.put(row, 0, asked(v.stripped.asks), own), v.stripped.text
 	for over := columns(text) - max(len(row)-at-1, 0); over > 0 && text != ""; {
-		runes, cols := cell(text)
+		runes, cols := edit.Cell(text)
 		over, text = over-cols, text[len(runes):]
 	}
 	return v.put(row, at, text, own)

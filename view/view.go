@@ -8,10 +8,10 @@ import (
 	"math/bits"
 	"slices"
 	"sort"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/lixenwraith/alterm/core"
+	"github.com/lixenwraith/alterm/edit"
 	"github.com/lixenwraith/color"
 	"github.com/lixenwraith/terminal"
 )
@@ -331,7 +331,9 @@ type Pane struct {
 	under      [][]core.Extra // a row's extras where an underline's index is read otherwise by those two, else none
 	x, y       int            // the frame's cell its first is
 
-	Mode   *Mode // the mode that selects by keys, nil where it is off
+	Mode   *Mode   // the mode that selects by keys, nil where it is off
+	Edited *Edited // the text that is edited over the screen, nil for none
+	down   int     // the rows that a live view has gone down for that
 	Place  Rect
 	Planes []uint64 // the screen's rows that may hold an extra, a bit each
 	mixed  Palette  // where there are colors of its program's and the window's
@@ -480,7 +482,14 @@ func (v *View) Draw(f *Frame) Cursor {
 		v.inOwn(v.body)
 	} else {
 		for _, of := range f.Panes {
-			of.draw(v, of == p)
+			if of.Edited == nil && of.down == 0 {
+				of.draw(v, of == p)
+				continue
+			}
+			of.goDown(v)
+			if of.draw(v, of == p); of.Edited != nil {
+				v.edits(of)
+			}
 		}
 	}
 	if v.Idle == nil && !f.Finds || listed {
@@ -646,7 +655,7 @@ func (p *Pane) put(v *View) {
 // was damaged.
 func (p *Pane) draw(v *View, focused bool) {
 	s := p.Screen
-	cols, rows, back, turned := int(s.State.Cols), int(s.State.Rows), max(s.Back, 0), s.State.Modes&core.ModeReverseScreen != 0
+	cols, rows, back, turned := int(s.State.Cols), int(s.State.Rows), p.goneBack(), s.State.Modes&core.ModeReverseScreen != 0
 	moved, held := back != p.back, s.Held
 	if held || p.held {
 		moved = held != p.held || s.first() != p.first
@@ -684,6 +693,14 @@ func (p *Pane) draw(v *View, focused bool) {
 	clear(p.damaged)
 }
 
+// goneBack is how many lines the view is scrolled back by, below 0 where it has gone down
+func (p *Pane) goneBack() int {
+	if p.down > 0 {
+		return -p.down
+	}
+	return max(p.Screen.Back, 0)
+}
+
 // Extras is, in dst's storage, the extras of each row of the frame the last Draw
 // made, as the terminal takes a plane beside its cells, an underline's index read as
 // its cells' are: nil for a row that holds none. Of a live screen no row is read but those
@@ -708,7 +725,7 @@ func (p *Pane) extras(v *View, dst [][]core.Extra) {
 	if s == nil {
 		return
 	}
-	if p.held || p.back > 0 || p.lead > 0 {
+	if p.held || p.back != 0 || p.lead > 0 {
 		top := s.Top() - int64(p.back-p.lead)
 		if p.held {
 			top = p.first + int64(p.lead)
@@ -738,7 +755,15 @@ func (p *Pane) extra(v *View, dst [][]core.Extra, y int, e []core.Extra) {
 	if (p.palette != nil || p.turned) && y < len(p.under) && len(p.under[y]) > 0 {
 		e = p.under[y]
 	}
-	if w := min(p.cols, p.w, len(e)); p.w == v.W && p.shown.Links == nil {
+	w := min(p.cols, p.w, len(e))
+	if of := p.Edited; of != nil && of.drawn && y >= of.row && y < of.row+of.rows { // the text has none
+		if w = 0; y == of.row {
+			w = min(of.At.X, p.cols, p.w, len(e))
+		}
+		v.beside(dst, p.x, p.y+y, e[:w], p.shown.Links)
+		return
+	}
+	if p.w == v.W && p.shown.Links == nil {
 		dst[p.y+y] = e[:w]
 	} else {
 		v.beside(dst, p.x, p.y+y, e[:w], p.shown.Links)
@@ -789,7 +814,7 @@ func (p *Pane) anew(v *View, lead int, focused bool) {
 		p.damaged[i] = ^uint64(0)
 	}
 	p.whole, p.lead, p.shown, p.link, p.numbered = false, lead, s, p.Link, s.Numbers != nil
-	p.cols, p.rows, p.back, p.set, p.first = int(s.State.Cols), int(s.State.Rows), max(s.Back, 0), s.Palette, 0
+	p.cols, p.rows, p.back, p.set, p.first = int(s.State.Cols), int(s.State.Rows), p.goneBack(), s.Palette, 0
 	p.palette, p.failed = p.set.over(own, &p.mixed), p.Failed
 	p.turned = s.State.Modes&core.ModeReverseScreen != 0
 	if p.held = s.Held; p.held {
@@ -840,6 +865,9 @@ func (v *View) finish(f *Frame, p *Pane) Cursor {
 // cursor is the pane's, as it was drawn: its program's, or the mode's
 func (p *Pane) cursor() Cursor {
 	st, m := &p.Screen.State, p.Mode
+	if m == nil && p.Edited != nil && p.Edited.drawn {
+		return p.Edited.cursor
+	}
 	if m == nil && st.Modes&core.ModeCursorVisible == 0 {
 		return Cursor{}
 	}
@@ -1121,7 +1149,7 @@ func (v *View) list(l *List, rows int) {
 // of cells cuts one, and a rune of no column in none
 func (v *View) put(cells []terminal.Cell, at int, s string, style terminal.Cell) int {
 	for s != "" && at < len(cells) {
-		runes, cols := cell(s)
+		runes, cols := edit.Cell(s)
 		s = s[len(runes):]
 		switch {
 		case at+cols <= max(at, 0): // it is in no cell, or in none of these
@@ -1145,38 +1173,11 @@ func (v *View) put(cells []terminal.Cell, at int, s string, style terminal.Cell)
 // columns is the cells put writes s in, given as many
 func columns(s string) (n int) {
 	for s != "" {
-		runes, cols := cell(s)
+		runes, cols := edit.Cell(s)
 		n, s = n+cols, s[len(runes):]
 	}
 	return n
 }
-
-// cell is the runes of the first cell a core lays s in (doc/core.md) and the columns they
-// take: a rune and the marks after it, a rune past ASCII after a joiner, or a skin tone
-// after any past ASCII. A rune of no column with none before it is in no cell.
-func cell(s string) (runes string, cols int) {
-	if s[0] >= ' ' && s[0] < 0x7f && (len(s) == 1 || s[1] < utf8.RuneSelf) { // as most text is
-		return s[:1], 1
-	}
-	first, n := utf8.DecodeRuneInString(s)
-	cols = terminal.RuneWidth(first)
-	for last := first; cols > 0; {
-		r, size := utf8.DecodeRuneInString(s[n:])
-		tone := toned(r)
-		switch {
-		case size < 2 || unicode.IsControl(r), // s ends, or goes on with ASCII or bytes of no rune
-			tone && first < utf8.RuneSelf, !tone && terminal.RuneWidth(r) > 0 && last != '\u200d':
-			return s[:n], cols
-		case tone || r == '\ufe0f':
-			cols = 2
-		}
-		n, last = n+size, r
-	}
-	return s[:n], cols
-}
-
-// toned reports whether r is a skin tone, which joins the rune before
-func toned(r rune) bool { return r >= 0x1f3fb && r <= 0x1f3ff }
 
 // runeOf is what a cell of runes holds: the one there is, or the number of a cluster of more,
 // the first of them where there is no number left or none to tell of it

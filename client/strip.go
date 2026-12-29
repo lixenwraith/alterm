@@ -26,7 +26,9 @@ type strip struct {
 	marked     bool          // a piece shows while it does, for which the strip's end shows it else
 	tab, shown part          // a tab's piece, and the shown one's
 	values     config.Values // what the names of the sides' texts stand for
-	told       bool          // a piece tells of the last command
+	told       bool          // a piece tells of the last command,
+	lines      bool          // and one of the line that is edited, or shows by that
+	line       config.When   // whose or in what mode that is, as they tell it
 	counts     time.Time     // when one that runs has run for another time, as a text has that; zero for no such
 
 	// Its commands and clocks: whether it has a row for them, when one is due next, what the
@@ -42,7 +44,8 @@ type part struct {
 	*config.Piece
 	style terminal.Cell
 	shows []view.Piece
-	tells bool // it is of the last command of the pane with the focus
+	tells bool // it is of the last command of the pane with the focus,
+	lines bool // or of the line edited there
 
 	// A command's or a clock's: when it is due next, and was last, by the machine's clock; and a
 	// command's settings' key, its last run, and whether the strip said why it did not start
@@ -78,26 +81,31 @@ func (st *strip) set(cfg *config.Config, v *view.View) {
 	host, _ := os.Hostname()
 	host, _, _ = strings.Cut(host, ".")
 	st.values = config.Values{config.NameHost: host, config.NamePrefix: cfg.Prefix.String(), config.NameGroup: st.values[config.NameGroup]}
-	st.sides, st.marked, st.told = [2][]part{}, false, false
+	st.sides, st.marked, st.told, st.lines, st.line = [2][]part{}, false, false, false, config.Always
 	for i, side := range [...][]config.Piece{set.Left, set.Right} {
 		for j := range side {
 			p := part{Piece: &side[j], style: view.Over(side[j].Style, own), key: fmt.Sprintf("strip.%s[%d]", [...]string{"left", "right"}[i], j)}
-			p.tells = p.When > config.WhenPrefix || p.Began.Format != "" || p.Text.Has(config.NameStatus, config.NameTook)
-			if !p.isTimed() && !p.tells {
+			p.lines = p.Text.Has(config.NameMode, config.NameKeys)
+			p.tells = p.When.OfLast() || p.Began.Format != "" || p.Text.Has(config.NameStatus, config.NameTook)
+			if !p.isTimed() && !p.tells && !p.lines {
 				p.shows = []view.Piece{{Text: p.Text.Fill(&st.values), Style: p.style}}
 			}
-			st.sides[i], st.marked, st.told = append(st.sides[i], p), st.marked || p.When == config.WhenPrefix, st.told || p.tells
+			st.sides[i], st.marked = append(st.sides[i], p), st.marked || p.When == config.WhenPrefix
+			st.told, st.lines = st.told || p.tells, st.lines || p.lines || p.When.OfLine()
 		}
 	}
 }
 
 // lay gives the frame what each side shows, a piece that waits for the prefix blank but while
-// that leads a command
+// that leads a command, and none that is for a line edited in another mode
 func (c *client) lay() {
 	c.strip.leading = c.leading
 	for i, shows := range [...]*[]view.Piece{&c.frame.Left, &c.frame.Right} {
 		*shows = nil // the view has the last to compare
 		for _, p := range c.strip.sides[i] {
+			if p.When.OfLine() && p.When != c.strip.line {
+				continue
+			}
 			for _, piece := range p.shows {
 				piece.Blank = p.When == config.WhenPrefix && !c.leading
 				*shows = append(*shows, piece)
@@ -111,7 +119,7 @@ func (st *strip) grouped(name string) {
 	st.values[config.NameGroup] = name
 	for i := range st.sides {
 		for j := range st.sides[i] {
-			if p := &st.sides[i][j]; !p.isTimed() && !p.tells {
+			if p := &st.sides[i][j]; !p.isTimed() && !p.tells && !p.lines {
 				p.shows = []view.Piece{{Text: p.Text.Fill(&st.values), Style: p.style}}
 			}
 		}
@@ -247,7 +255,7 @@ func (c *client) retell(now time.Time) (another bool) {
 			}
 			text := ""
 			switch {
-			case p.When > config.WhenPrefix && p.When != when:
+			case p.When.OfLast() && p.When != when:
 			case p.Began.Format == "":
 				text = p.Text.Fill(&st.values)
 			case of.Began != 0:
@@ -262,6 +270,29 @@ func (c *client) retell(now time.Time) (another bool) {
 		}
 	}
 	return another
+}
+
+// relines has the pieces that tell of the line edited in the pane with the focus tell of it as it is now
+func (c *client) relines() {
+	st := &c.strip
+	when, keys := c.lineTold()
+	if when == st.line && keys == st.values[config.NameKeys] {
+		return
+	}
+	st.line, st.values[config.NameMode], st.values[config.NameKeys] = when, when.String(), keys
+	if when == config.Always {
+		st.values[config.NameMode] = ""
+	}
+	for i := range st.sides {
+		for j := range st.sides[i] {
+			if p := &st.sides[i][j]; p.lines && !p.When.OfLast() {
+				if p.shows = nil; p.Text.Fill(&st.values) != "" {
+					p.shows = []view.Piece{{Text: p.Text.Fill(&st.values), Style: p.style}}
+				}
+			}
+		}
+	}
+	c.lay()
 }
 
 // retold follows what may be news of that command: the pieces tell it, and one that runs is counted

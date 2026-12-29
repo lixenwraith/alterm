@@ -58,15 +58,35 @@ prompt at the right. Closes with the line that the shell said asked for by the n
 (`Found.Command`, a `Fetch` of `wire.FetchLine`), and the cells where that has none. It is a program's bytes: the
 clipboard takes it as it is, and the strip shows it cleaned.
 
-## No client asks for the line that a shell's editor holds
+## The mode that selects has keys of its own beside vi's
 
-- Priority: P2
-- Affected files: `client/`
+- Priority: P3
+- Affected files: `config/`, `client/mode.go`
 
-A shell may say by `OSC 133 ; E` what line its editor holds, and a client that sets `wire.Watch.Lines` is sent each as
-a `wire.Line`, ahead of the update whose `State.Edits` counts it. Closes with a line edited in alterm, begun and gone on
-with by what those say. Any program may print one: the client takes one for its question alone, of the pane it asked,
-with a shell in front there, and draws no control character of its text.
+`[select]` has `h`, `w`, `0` and the like for itself, and `[vi.command]` has them again for a line that is edited: a
+user who binds one binds two. The mode's motions are of a screen's rows and not a text's lines, and it has `y`, `v` and
+`space` for what vi has others for. Closes with a word whether `[select]` takes the motions it has no key for from
+`[vi.command]`, its own ahead of them, and what a file that has `[select]` whole means then.
+
+## A shell's line has not all that an editor has
+
+- Priority: P3
+- Affected files: `client/line.go`, `edit/`
+
+The pointer's press moves no cursor in it, `/` is the shell's search and none in the line, and it has no marks, no
+macros, no `Ctrl+A` and no colors: zsh's highlighting and fish's suggestions are gone from the first key that changes a
+line. What was typed is lost with a client that is killed, where the shell had it. Each closes by itself, the press
+first (`view.Edited` knows the cell of each character).
+
+## A client does not know that a program reads with no echo
+
+- Priority: P3
+- Affected files: `server/`, `wire/`, `client/line.go`
+
+A program that prints a prompt's marks and then has another read a password has that shown as a line that is edited,
+though it goes nowhere but there. On the server's machine the terminal's own state tells: a password is read by lines
+with no echo, a shell's editor reads by characters. Closes with that told in an `Update`'s state, and no line edited
+with it so.
 
 ## What tmux has and alterm has not
 
@@ -163,9 +183,9 @@ kept apart from the view's.
 ## Which runes join in a cell is written twice
 
 - Priority: P3
-- Affected files: `core/vt/`, `view/`
+- Affected files: `core/vt/`, `edit/`
 
-`view.cell` lays the texts alterm writes itself, and those it searches for, as `core/vt`
+`edit.Cell` lays the texts alterm writes itself, and those it searches for, as `core/vt`
 lays a program's, and says again which runes join: a test holds one to the other. Closes
 with one function that both call, terminal's own beside its `RuneWidth` for one.
 

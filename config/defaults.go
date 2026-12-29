@@ -202,7 +202,143 @@ func ownAs() (file, loose) {
 				"view_top":       []string{"H"},
 				"word_back":      []string{"b", "ctrl_left"},
 				"word_end":       []string{"e"},
-				"word_forth":     []string{"w", "ctrl_right"}}, Programs: map[string]program{}, Restore: struct {
+				"word_forth":     []string{"w", "ctrl_right"}}, Programs: map[string]program{}, Line: struct {
+				Edit      string "toml:\"edit\""
+				Begins    string "toml:\"begins\""
+				Clipboard bool   "toml:\"clipboard\""
+				Cursor    struct {
+					Insert  string "toml:\"insert\""
+					Command string "toml:\"command\""
+					Visual  string "toml:\"visual\""
+					Replace string "toml:\"replace\""
+				} "toml:\"cursor\""
+				Insert  spelled "toml:\"insert\""
+				Command spelled "toml:\"command\""
+			}{Edit: "shell", Begins: "insert", Clipboard: false, Cursor: struct {
+				Insert  string "toml:\"insert\""
+				Command string "toml:\"command\""
+				Visual  string "toml:\"visual\""
+				Replace string "toml:\"replace\""
+			}{Insert: "bar", Command: "block", Visual: "block", Replace: "underline"}, Insert: spelled{"complete": []string{"tab"},
+				"end":          []string{"ctrl_d"},
+				"enter":        []string{"enter"},
+				"history_next": []string{"down"},
+				"history_prev": []string{"up"},
+				"interrupt":    []string{"ctrl_c"},
+				"redraw":       []string{"ctrl_l"},
+				"row_new":      []string{"alt_enter"},
+				"search":       []string{"ctrl_r"}}, Command: spelled{"complete": []string{""},
+				"end":          []string{"ctrl_d"},
+				"enter":        []string{"enter"},
+				"history_next": []string{"j", "down"},
+				"history_prev": []string{"k", "up"},
+				"interrupt":    []string{"ctrl_c"},
+				"redraw":       []string{"ctrl_l"},
+				"row_new":      []string{""},
+				"search":       []string{"/", "?"}}}, Vi: struct {
+				Insert  spelled "toml:\"insert\""
+				Command spelled "toml:\"command\""
+				Visual  spelled "toml:\"visual\""
+				Object  spelled "toml:\"object\""
+			}{Insert: spelled{"command": []string{"escape"},
+				"delete":     []string{"delete"},
+				"erase":      []string{"backspace", "ctrl_h"},
+				"erase_line": []string{"ctrl_u"},
+				"erase_word": []string{"ctrl_w"},
+				"left":       []string{"left"},
+				"line_end":   []string{"end"},
+				"line_start": []string{"home"},
+				"literal":    []string{"ctrl_v"},
+				"register":   []string{""},
+				"right":      []string{"right"},
+				"row_down":   []string{"down"},
+				"row_up":     []string{"up"},
+				"word_back":  []string{"ctrl_left"},
+				"word_forth": []string{"ctrl_right"}}, Command: spelled{"again": []string{"."},
+				"append":              []string{"a"},
+				"append_end":          []string{"A"},
+				"blank_word_back":     []string{"B"},
+				"blank_word_end":      []string{"E"},
+				"blank_word_end_back": []string{"g E"},
+				"blank_word_forth":    []string{"W"},
+				"bottom":              []string{"G"},
+				"change":              []string{"c"},
+				"change_one":          []string{"s"},
+				"change_row":          []string{"S"},
+				"change_to_end":       []string{"C"},
+				"column":              []string{"|"},
+				"copy":                []string{"y"},
+				"copy_to_end":         []string{"Y"},
+				"count":               []string{"0", "1", "2", "3", "4", "5", "6", "7", "8", "9"},
+				"delete":              []string{"d"},
+				"delete_one":          []string{"x", "delete"},
+				"delete_one_back":     []string{"X"},
+				"delete_to_end":       []string{"D"},
+				"find_again":          []string{";"},
+				"find_back":           []string{"F"},
+				"find_forth":          []string{"f"},
+				"find_other":          []string{","},
+				"insert":              []string{"i"},
+				"insert_first":        []string{"I"},
+				"join":                []string{"J"},
+				"leave":               []string{"escape"},
+				"left":                []string{"h", "left", "backspace"},
+				"line_end":            []string{"$", "end"},
+				"line_first":          []string{"^", "_"},
+				"line_start":          []string{"home"},
+				"lower":               []string{"g u"},
+				"open_above":          []string{"O"},
+				"open_below":          []string{"o"},
+				"pair":                []string{"%"},
+				"put_ahead":           []string{"P"},
+				"put_behind":          []string{"p"},
+				"redo":                []string{"ctrl_r"},
+				"register":            []string{"\""},
+				"replace":             []string{"R"},
+				"replace_one":         []string{"r"},
+				"right":               []string{"l", "right", "space"},
+				"row_down":            []string{"j", "down"},
+				"row_up":              []string{"k", "up"},
+				"swap_case":           []string{"g ~"},
+				"swap_case_one":       []string{"~"},
+				"till_back":           []string{"T"},
+				"till_forth":          []string{"t"},
+				"top":                 []string{"g g"},
+				"undo":                []string{"u"},
+				"upper":               []string{"g U"},
+				"visual":              []string{"v"},
+				"visual_again":        []string{"g v"},
+				"visual_rows":         []string{"V"},
+				"word_back":           []string{"b", "ctrl_left"},
+				"word_end":            []string{"e"},
+				"word_end_back":       []string{"g e"},
+				"word_forth":          []string{"w", "ctrl_right"}}, Visual: spelled{"change": []string{"c", "s"},
+				"change_rows": []string{"C", "S", "R"},
+				"copy_rows":   []string{"Y"},
+				"delete":      []string{"d", "x", "delete"},
+				"delete_rows": []string{"D", "X"},
+				"leave":       []string{"escape"},
+				"lower":       []string{"u"},
+				"other_end":   []string{"o"},
+				"swap_case":   []string{"~"},
+				"upper":       []string{"U"}}, Object: spelled{"around_angles": []string{"a <", "a >"},
+				"around_back_quotes":   []string{"a `"},
+				"around_blank_word":    []string{"a W"},
+				"around_braces":        []string{"a {", "a }", "a B"},
+				"around_brackets":      []string{"a [", "a ]"},
+				"around_double_quotes": []string{"a \""},
+				"around_parens":        []string{"a (", "a )", "a b"},
+				"around_single_quotes": []string{"a '"},
+				"around_word":          []string{"a w"},
+				"inner_angles":         []string{"i <", "i >"},
+				"inner_back_quotes":    []string{"i `"},
+				"inner_blank_word":     []string{"i W"},
+				"inner_braces":         []string{"i {", "i }", "i B"},
+				"inner_brackets":       []string{"i [", "i ]"},
+				"inner_double_quotes":  []string{"i \""},
+				"inner_parens":         []string{"i (", "i )", "i b"},
+				"inner_single_quotes":  []string{"i '"},
+				"inner_word":           []string{"i w"}}}, Restore: struct {
 				Every    int                "toml:\"every\""
 				History  int                "toml:\"history\""
 				Programs map[string][]Again "toml:\"programs\""
@@ -269,7 +405,29 @@ func ownAs() (file, loose) {
 				Palette    []string "toml:\"palette\""
 			}{Foreground: "#c0c0c0", Background: "#000000", Palette: []string{"#000000", "#cd0000", "#00cd00", "#cdcd00", "#0000ee", "#cd00cd", "#00cdcd", "#e5e5e5", "#7f7f7f", "#ff0000", "#00ff00", "#ffff00", "#5c5cff", "#ff00ff", "#00ffff", "#ffffff"}}},
 		loose{Frontend: "auto", Maximized: false, VSync: true, TextSize: 24, FallbackFonts: []any{}, Pointer: "terminal", PointerModifier: "shift", ZoomModifier: "ctrl", KeyForm: "full", NestedChords: false, Shell: "", History: 100000, ProgramCopy: true, ProgramPaste: false, Prefix: "ctrl_b", TapTime: 500,
-			Bindings: any(nil), Chords: any(nil), Select: any(nil), Programs: any(nil), Restore: struct {
+			Bindings: any(nil), Chords: any(nil), Select: any(nil), Programs: any(nil), Line: struct {
+				Edit      string "toml:\"edit\""
+				Begins    string "toml:\"begins\""
+				Clipboard bool   "toml:\"clipboard\""
+				Cursor    struct {
+					Insert  string "toml:\"insert\""
+					Command string "toml:\"command\""
+					Visual  string "toml:\"visual\""
+					Replace string "toml:\"replace\""
+				} "toml:\"cursor\""
+				Insert  any "toml:\"insert\""
+				Command any "toml:\"command\""
+			}{Edit: "shell", Begins: "insert", Clipboard: false, Cursor: struct {
+				Insert  string "toml:\"insert\""
+				Command string "toml:\"command\""
+				Visual  string "toml:\"visual\""
+				Replace string "toml:\"replace\""
+			}{Insert: "bar", Command: "block", Visual: "block", Replace: "underline"}, Insert: any(nil), Command: any(nil)}, Vi: struct {
+				Insert  any "toml:\"insert\""
+				Command any "toml:\"command\""
+				Visual  any "toml:\"visual\""
+				Object  any "toml:\"object\""
+			}{Insert: any(nil), Command: any(nil), Visual: any(nil), Object: any(nil)}, Restore: struct {
 				Every    int "toml:\"every\""
 				History  int "toml:\"history\""
 				Programs any "toml:\"programs\""

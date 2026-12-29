@@ -375,6 +375,7 @@ type Config struct {
 	Select          Keys              // each command's keys in the mode that selects, pressed alone
 	Programs        []Program         // those that keys run, by their names' order
 	Restore         Restore           // how the sessions are kept for a server after this one
+	Line            Line              // how a shell's line is edited
 	Links           Links
 	Colors          Colors
 	File            string // the settings file read, its whole path, "" for none
@@ -647,6 +648,26 @@ type document[list, keys, named, lines, pieces any] struct {
 	Select          keys   `toml:"select"`
 	Programs        named  `toml:"programs"`
 
+	Line struct {
+		Edit      string `toml:"edit"`
+		Begins    string `toml:"begins"`
+		Clipboard bool   `toml:"clipboard"`
+		Cursor    struct {
+			Insert  string `toml:"insert"`
+			Command string `toml:"command"`
+			Visual  string `toml:"visual"`
+			Replace string `toml:"replace"`
+		} `toml:"cursor"`
+		Insert  keys `toml:"insert"`
+		Command keys `toml:"command"`
+	} `toml:"line"`
+	Vi struct {
+		Insert  keys `toml:"insert"`
+		Command keys `toml:"command"`
+		Visual  keys `toml:"visual"`
+		Object  keys `toml:"object"`
+	} `toml:"vi"`
+
 	Restore struct {
 		Every    int   `toml:"every"`
 		History  int   `toml:"history"`
@@ -739,8 +760,10 @@ type program struct {
 // spelled is a table of keys as the settings file has it: each command's by its name
 type spelled map[string][]string
 
-// keys are f's tables of keys, as tables names them
-func (f *file) keys() [len(tables)]*spelled { return [...]*spelled{&f.Bindings, &f.Chords, &f.Select} }
+// keys are f's tables of keys, as tables names them and behind those lineTables
+func (f *file) keys() [allTables]*spelled {
+	return [...]*spelled{&f.Bindings, &f.Chords, &f.Select, &f.Line.Insert, &f.Line.Command, &f.Vi.Insert, &f.Vi.Command, &f.Vi.Visual, &f.Vi.Object}
+}
 
 // onWindows is whether this build's defaults are Windows' own
 const onWindows = runtime.GOOS == "windows"
@@ -777,13 +800,14 @@ func defaults(windows bool) (file, loose) {
 // are laid over them key by key.
 func spelledOut(windows bool) (f file, l loose) {
 	tree, err := toml.NewParser([]byte(shipped(windows))).Parse()
-	for _, t := range tables {
-		listed(tree, t.name)
+	for i := range allTables {
+		listed(tree, tableOf(i)...)
 	}
 	if err = cmp.Or(err, toml.Decode(tree, &f), toml.Decode(tree, &l)); err != nil {
 		panic("config: alterm.toml is refused: " + err.Error())
 	}
 	l.Bindings, l.Chords, l.Select, l.Programs, l.Restore.Programs = nil, nil, nil, nil, nil
+	l.Line.Insert, l.Line.Command, l.Vi.Insert, l.Vi.Command, l.Vi.Visual, l.Vi.Object = nil, nil, nil, nil, nil, nil
 	return f, l
 }
 
@@ -802,7 +826,7 @@ func listed(tree map[string]any, name ...string) {
 // Default is alterm with no settings file
 func Default() Config {
 	f, _ := defaults(onWindows)
-	cfg, faults := f.config([len(tables)]spelled{})
+	cfg, faults := f.config([allTables]spelled{})
 	if len(faults) > 0 {
 		panic("config: a default is refused: " + faults[0].why)
 	}
@@ -1030,9 +1054,10 @@ func (t text) Store([]byte) error    { return errors.ErrUnsupported }
 // reading is what a settings file's text reads as
 type reading struct {
 	cfg        Config
-	given, own [len(tables)]spelled // its keys as it has them, and those that stand by default
-	unknown    []fault              // each key alterm has no setting for, which cfg is read without
-	faults     []fault              // each value it cannot use
+	file       file
+	given, own [allTables]spelled // its keys as it has them, and those that stand by default
+	unknown    []fault            // each key alterm has no setting for, which cfg is read without
+	faults     []fault            // each value it cannot use
 }
 
 // read is the settings of data, refused where any of them is unknown or cannot be used
@@ -1063,7 +1088,7 @@ func take(data []byte, windows bool) (r reading, err error) {
 	}
 	was := f
 	for i, keys := range f.keys() { // one key is a list of one
-		listed(tree, tables[i].name)
+		listed(tree, tableOf(i)...)
 		*keys = nil
 	}
 	listed(tree, "restore", "programs")
@@ -1080,8 +1105,8 @@ func take(data []byte, windows bool) (r reading, err error) {
 		r.given[i], r.own[i] = *set, *keys
 		for name := range *set {
 			_, ok := (*keys)[name]
-			if _, program := f.Programs[name]; !ok && (!program || tables[i].at&pressed == 0) {
-				unknown = append(unknown, toml.Key{tables[i].name, name}.String())
+			if _, program := f.Programs[name]; !ok && (!program || i >= len(tables) || tables[i].at&pressed == 0) {
+				unknown = append(unknown, append(tableOf(i), name).String())
 			}
 		}
 		*set = maps.Clone(*keys)
@@ -1092,6 +1117,7 @@ func take(data []byte, windows bool) (r reading, err error) {
 		r.unknown = append(r.unknown, fault{key: key, why: fmt.Sprintf("unknown key %q%s", key, now(key))})
 	}
 	r.cfg, r.faults = f.config(r.given)
+	r.file = f
 	r.cfg.Unsent = r.cfg.unsent(r.given[1], r.own[1])
 	return r, nil
 }
@@ -1115,7 +1141,7 @@ func untaken(data []byte, err error) Refusal {
 
 // config is the Config f spells, and each value it cannot be. Of its keys those given are a
 // file's, which come ahead of any that a command has by default.
-func (f file) config(given [len(tables)]spelled) (Config, []fault) {
+func (f file) config(given [allTables]spelled) (Config, []fault) {
 	var faults []fault
 	clash := func(key, beside, format string, v ...any) {
 		faults = append(faults, fault{key, beside, key + ": " + fmt.Sprintf(format, v...)})
@@ -1204,6 +1230,7 @@ func (f file) config(given [len(tables)]spelled) (Config, []fault) {
 		cfg.Panes.Label = append(cfg.Panes.Label, Label(pick("panes.label", name, paneLabels[:])))
 	}
 	cfg.Cursor = f.cursor(pick, within, colored, inked)
+	cfg.Line = f.line(given, pick, refuse)
 	within("tap_time", f.TapTime, 100, 2000)
 	cfg.TapTime = time.Duration(f.TapTime) * time.Millisecond
 programs:
@@ -1427,6 +1454,13 @@ func (cfg *Config) Taps(chorded bool) (taps terminal.Modifier) {
 		}
 	}
 	of(cfg.Prefix)
+	for _, table := range cfg.Line.Keys {
+		for _, k := range table {
+			for _, c := range k.Keys {
+				of(c)
+			}
+		}
+	}
 	for _, keys := range cfg.keys() {
 		if keys == &cfg.Chords && !chorded {
 			continue

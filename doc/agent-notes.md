@@ -402,6 +402,17 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   1 ms. Whether a mark touches the text beside it is counted there.
 - Debian's console fonts draw heavy and double lines as light ones, and have `▴` and `▸` and neither `►` nor
   any half block: `psfgettable` lists what one has.
+- vi's commands are held to Neovim by a Lua script of its (`nvim --clean --headless -l`), text, cursor, mode and
+  registers behind each row of a table: a command fed alone, `silent!` and with `ttimeoutlen=0`, as one that fails drops
+  the keys behind it and a message waits for a key.
+- A shell's editor is tried in alterm whole, a client over its server in a terminal of the test's (`editsIn`), and at
+  once with every other test on the machine: what a shell does 100 ms late, or not until the next key, shows under load
+  alone.
+- What shells' editors do that their manuals do not say: bash's `bind -x` finds no command where a search replays its
+  key, but for one behind a macro; readline and zsh take Escape and a chord behind it for `\e\e[...`; fish runs what a
+  key is bound to with bracketed paste off, lets go of a Ctrl+C that comes then, and has Enter right behind a paste be
+  of the paste now and then; zsh evaluates what is assigned to `CURSOR`, and bash what is compared by `-eq`.
+- A person's Escape is a write of its own: with a key right behind it, it is Alt with that key.
 
 ## Keys by hand
 
