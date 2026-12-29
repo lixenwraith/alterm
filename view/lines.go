@@ -232,19 +232,17 @@ func (v *View) rule(f *Frame) {
 	}
 }
 
-// middle is where n cells of a side of so many begin that are free, the nearest to its middle, with one free
-// at either end if there is any such place; below 0 where there is none
+// middle is where n cells of a side of so many begin that are free, the nearest to its middle, so that a mark
+// steps aside for a joint alone and by no more than that takes; below 0 where there is none
 func middle(cells, n int, free func(k int) bool) int {
-	for beside := 1; beside >= 0; beside-- {
-		for off := range cells {
-			for _, at := range [...]int{(cells-n)/2 - off, (cells-n)/2 + off} {
-				k := at - beside
-				for k < at+n+beside && free(k) {
-					k++
-				}
-				if k == at+n+beside {
-					return at
-				}
+	for off := range cells {
+		for _, at := range [...]int{(cells-n)/2 - off, (cells-n)/2 + off} {
+			k := at
+			for k < at+n && free(k) {
+				k++
+			}
+			if k == at+n {
+				return at
 			}
 		}
 	}

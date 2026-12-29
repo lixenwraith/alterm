@@ -3,6 +3,7 @@ package view
 import (
 	"math/rand/v2"
 	"slices"
+	"strings"
 	"testing"
 	"unicode/utf8"
 
@@ -65,7 +66,7 @@ func TestAJointGoesOnAsItsPlaceSays(t *testing.T) {
 // What a line between panes is drawn as says whose it is: those at the pane with the focus, all of them
 // that one's with a mark or a half, are in their kind and style and the rest in theirs, light and heavy
 // joined whatever meets; and on each side of that pane is one mark, that points into it, on the line alone,
-// beside no joint nor label where there is any other place, and no nearer to the middle one that is free
+// where no other joins it nor a label stands, no nearer to the middle one that is free
 func TestTheLinesTellThePaneWithTheFocus(t *testing.T) {
 	rng := rand.New(rand.NewPCG(7, 8))
 	line, focused := terminal.Cell{Fg: color.RGB{R: 1}}, terminal.Cell{Fg: color.RGB{R: 2}}
@@ -116,8 +117,8 @@ func TestTheLinesTellThePaneWithTheFocus(t *testing.T) {
 				out := [4][2]int{{0, 1}, {0, -1}, {1, 0}, {-1, 0}}[way]
 				return k >= 0 && k < s.n && !isLine(x+out[0], y+out[1]) && (y != labeled || k > min(utf8.RuneCountInString(f.Label), q.W-2)+1)
 			}
-			fits := func(k, beside int) bool {
-				for i := k - beside; i < k+len(runes)+beside; i++ {
+			fits := func(k int) bool {
+				for i := k; i < k+len(runes); i++ {
 					if !free(i) {
 						return false
 					}
@@ -125,11 +126,9 @@ func TestTheLinesTellThePaneWithTheFocus(t *testing.T) {
 				return true
 			}
 			best, far := -1, func(k int) int { return max(k-(s.n-len(runes))/2, (s.n-len(runes))/2-k) }
-			for beside := 1; beside >= 0 && best < 0; beside-- {
-				for k := range s.n {
-					if fits(k, beside) && (best < 0 || far(k) < far(best)) {
-						best = k
-					}
+			for k := range s.n {
+				if fits(k) && (best < 0 || far(k) < far(best)) {
+					best = k
 				}
 			}
 			if best < 0 {
@@ -153,6 +152,9 @@ func TestTheLinesTellThePaneWithTheFocus(t *testing.T) {
 				c, of := at(x, y), 0
 				if c.Fg == focused.Fg {
 					of = 1
+				}
+				if _, _, drawn := DrawnWedge(c.Rune); drawn || strings.ContainsRune("^<>▴▾◂▸", c.Rune) {
+					t.Fatalf("%+v, pane %d of %v: a second mark, %q, is at %d,%d", v.Lines, f.Focus, places, c.Rune, x, y)
 				}
 				if !halved && (of == 1) != near(x, y) {
 					t.Fatalf("%+v, pane %d of %v: the line's cell %d,%d is at the focus %v", v.Lines, f.Focus, places, x, y, of == 1)

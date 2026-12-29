@@ -1506,8 +1506,9 @@ mark = "wedge" # or tee, or arrow
   at its side. Lines of two kinds are joined where Unicode has a rune for both. Where it has none, as for most
   joints of a light line and a double one, the lines of that pane close at its corner, and the other ends beside.
 - `nested` is a kind for that pane's lines nested alone: a console's font may draw a heavy line as a light one.
-- A mark stands in the middle of its line, or beside where another line joins it there or `label` stands. Of two
-  panes the line between is that pane's alone with a mark or a `half`, and else either's by its halves.
+- A mark stands in the middle of its line, or right beside what is there: where another line joins it, or `label`.
+  A side too short for one has none. Of two panes the line between is that pane's alone with a mark or a `half`,
+  and else either's by its halves.
 - `tee` is a tee of the line's own kind, whose stem touches the pane.
 - `wedge` stands on the line and ends clear of the text beside it, at any size: the window draws it with the line,
   as no character does both. Nested it is a tee with a light stem, `╧` on a double line, which any font has; and so
