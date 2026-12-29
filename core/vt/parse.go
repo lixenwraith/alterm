@@ -165,11 +165,8 @@ func (v *VT) Feed(p []byte) {
 		case oscStart:
 			v.osc, v.long = v.osc[:0], false
 		case oscPut:
-			if len(v.osc) < stringMax || len(v.osc) < v.longest() {
-				v.osc = append(v.osc, b)
-			} else {
-				v.long = true
-			}
+			i += v.gather(p[i:])
+			continue
 		case oscEnd:
 			v.oscEnd("\a")
 		case oscEsc:
@@ -185,6 +182,22 @@ func (v *VT) Feed(p []byte) {
 		}
 		i++
 	}
+}
+
+// gather keeps the run of an OSC's bytes that p starts with, as far as those are kept, and returns
+// its length
+func (v *VT) gather(p []byte) int {
+	n := 1
+	for n < len(p) && p[n] >= ' ' {
+		n++
+	}
+	k := min(n, max(stringMax-len(v.osc), 0))
+	if v.osc = append(v.osc, p[:k]...); k < n { // what it is shows by now
+		more := min(n-k, max(v.longest()-len(v.osc), 0))
+		v.osc = append(v.osc, p[k:k+more]...)
+		v.long = v.long || k+more < n
+	}
+	return n
 }
 
 // printable is how many bytes p starts with that are printable ASCII, from a
