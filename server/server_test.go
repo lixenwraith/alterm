@@ -243,6 +243,8 @@ type client struct {
 	planes  map[uint32][]core.Extra
 	states  map[uint32]core.State
 	tree    wire.Tree // what it was told of that, by Tree.Apply
+	hellos  int       // those told it
+	colored int       // the updates that told a cursor's color
 }
 
 func dial(t testing.TB, path string, acks bool) *client {
@@ -300,6 +302,12 @@ func (c *client) next(wait time.Duration) wire.Message {
 				m.CopyExtras(m.Extras)
 			case *wire.Tree:
 				m.Apply(&c.tree)
+			case *wire.Hello:
+				c.hellos++
+			case *wire.Attached: // whose updates tell the cursor's color from none on
+				st := c.states[m.Session]
+				st.CursorColor = 0
+				c.states[m.Session] = st
 			}
 			c.buf = append(c.buf[:0], rest...)
 			return m
@@ -326,6 +334,11 @@ func (c *client) apply(u *wire.Update) {
 	}
 	u.Apply(c.screens[u.Session])
 	u.ApplyExtras(c.planes[u.Session])
+	if u.Recolored {
+		c.colored++
+	} else {
+		u.State.CursorColor = c.states[u.Session].CursorColor
+	}
 	c.states[u.Session] = u.State
 	if c.acks {
 		c.send(&wire.Ack{Session: u.Session, Seq: u.Seq})

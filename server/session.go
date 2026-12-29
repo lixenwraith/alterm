@@ -521,6 +521,7 @@ var fetchers = [...]func(k core.Core, n uint32, dst []byte) ([]byte, uint32){
 		}
 		return dst, made
 	},
+	wire.FetchLine: func(k core.Core, n uint32, dst []byte) ([]byte, uint32) { return k.Line(dst, n), 0 },
 }
 
 // fetch answers f from the core, in dst's storage; a kind no Fetch names is
@@ -603,6 +604,8 @@ func (ss *session) update(v *view, dst []byte) []byte {
 		v.asks = rounds
 	}
 	v.seq++
+	u := &ss.u
+	u.Recolored = v.state.CursorColor != ss.state.CursorColor
 	v.waiting, v.state = true, ss.state
 	rows := int(ss.state.Rows)
 	ss.wraps, ss.planes = ss.core.Wraps(ss.wraps, 0, rows), ss.core.Planes(ss.planes, 0, rows)
@@ -613,7 +616,6 @@ func (ss *session) update(v *view, dst []byte) []byte {
 			held = i + 1
 		}
 	}
-	u := &ss.u
 	u.Session, u.Seq, u.Scrolled, u.State, u.Wraps, u.Dirty, u.Planes = ss.id, v.seq, v.scrolled, ss.state, ss.wraps, v.dirty, ss.sent[:held]
 	dst = wire.Append(dst, u)
 	clear(v.dirty)
@@ -865,7 +867,7 @@ func (ss *session) asked() *wire.Facts {
 	defer ss.srv.mu.Unlock()
 	p := ss.facts(name, dir, group)
 	p.Reads = reads
-	return &wire.Facts{Pane: p}
+	return &wire.Facts{Pane: p, CursorColor: ss.state.CursorColor, Line: string(ss.core.Line(nil, ss.state.Commands))}
 }
 
 // clean is text as a line may hold it, most bytes at most

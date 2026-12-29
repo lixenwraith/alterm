@@ -129,6 +129,6 @@ func (ss *session) mark(m *wire.Mark) *wire.Found {
 	f.Found, f.First, f.Status = true, wire.Spot{Row: int(at.Y), X: int(at.X)}, int(at.Status)
 	f.Last = f.First
 	is := ss.times.of(at.Command)
-	f.Began, f.Took = is.Began, is.Took
+	f.Began, f.Took, f.Command = is.Began, is.Took, at.Command
 	return f
 }

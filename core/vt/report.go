@@ -5,7 +5,6 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"runtime"
-	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
@@ -619,21 +618,7 @@ func (v *VT) identify(b byte) {
 // version is alterm's as the build names it, major.minor.patch, "" where it
 // names none; versionNumber is it as major*10000 + minor*100 + patch
 var version, versionNumber = func() (string, int) {
-	const module = "github.com/lixenwraith/alterm"
-	bi, ok := debug.ReadBuildInfo()
-	if !ok {
-		return "", 0
-	}
-	ver := ""
-	if bi.Main.Path == module {
-		ver = bi.Main.Version
-	}
-	for _, d := range bi.Deps {
-		if d.Path == module {
-			ver = d.Version
-		}
-	}
-	ver, _, _ = strings.Cut(strings.TrimPrefix(ver, "v"), "-")
+	ver, _, _ := strings.Cut(strings.TrimPrefix(core.Build, "v"), "-")
 	ver, _, _ = strings.Cut(ver, "+")
 	parts, n := strings.Split(ver, "."), 0
 	if len(parts) != 3 {

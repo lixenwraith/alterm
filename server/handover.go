@@ -176,13 +176,14 @@ func (s *server) cut(short bool) {
 
 // listVersion is the version of list, which another version of the server reads, and
 // listLeast the oldest this one does. Version 1 had no tree, nor what a session and a client
-// have for it, up to 2 none had what a shell says, nor the cores beside it, and up to 3 none when
-// the commands before the last began, what a client draws in and answers, nor what was told.
-const listVersion, listLeast = 4, 1
+// have for it, up to 2 none had what a shell says, nor the cores beside it, up to 3 none when
+// the commands before the last began, what a client draws in and answers, nor what was told, and up
+// to 4 none the color of a cursor, nor whether a client hears of another alterm.
+const listVersion, listLeast = 5, 1
 
 // listFor is the version of list an alterm reads that speaks a version of the messages: up to
-// 6 those had no tree, up to 7 nothing of a shell's marks, and at 8 no time in a Found, and so
-// has the list
+// 6 those had no tree, up to 7 nothing of a shell's marks, at 8 no time in a Found, and at 9 no
+// cursor's color, and so has the list
 func listFor(messages string) int {
 	n, err := strconv.Atoi(messages)
 	switch {
@@ -192,6 +193,8 @@ func listFor(messages string) int {
 		return 2
 	case err == nil && n == 8:
 		return 3
+	case err == nil && n == 9:
+		return 4
 	}
 	return listVersion
 }
@@ -254,6 +257,7 @@ type joined struct {
 	Reports        bool
 	Heard          int
 	Answers        bool
+	Hellos         bool
 	Draws          bool // it told of the colors it draws in
 	Colors         []uint32
 	c              *conn // in the server made of the list
@@ -427,6 +431,9 @@ func (l *list) walk(p *pack) {
 					p.flag(&a.Sent)
 				})
 			}
+			if l.Version > 4 {
+				num(p, &st.CursorColor)
+			}
 		})
 		if l.Version > 1 {
 			p.flag(&j.Watches, &j.Whole)
@@ -438,6 +445,9 @@ func (l *list) walk(p *pack) {
 			p.flag(&j.Reports, &j.Answers)
 			num(p, &j.Heard)
 			drawn(p, &j.Draws, &j.Colors)
+		}
+		if l.Version > 4 {
+			p.flag(&j.Hellos)
 		}
 	})
 	if l.Version > 1 {
@@ -526,12 +536,12 @@ func (k *chest) write(b []byte) (int64, error) {
 }
 
 // save puts a core's parts in the chest, for a list of version: up to 2 without those below 0,
-// what a shell said, and up to 3 without those from core.PartLate down, which an alterm of before
-// they were does not take
+// what a shell said, up to 3 without those from core.PartLate down, and up to 4 without those from
+// core.PartLines down, which an alterm of before they were does not take
 func (k *chest) save(c core.Core, version int) (parts []int64, err error) {
 	buf := make([]byte, 4, 1<<20)
-	for i, n := range []int{0, -1, core.PartLate}[:min(max(version-1, 1), 3)] {
-		for step := []int{1, -1, -1}[i]; ; n += step {
+	for i, n := range []int{0, -1, core.PartLate, core.PartLines}[:max(version-1, 1)] {
+		for step := []int{1, -1, -1, -1}[i]; ; n += step {
 			if buf = c.Save(buf[:4], n); len(buf) == 4 {
 				break
 			}
@@ -948,7 +958,7 @@ func (s *server) staying(asker *conn) (all []joined) {
 		}
 		j := joined{Socket: descriptor(c.nc), Hello: c.hello, Read: c.buf[c.at:], Kept: c.kept,
 			Watches: c.watches, Whole: c.whole, Told: c.told, Did: c.did, Said: c.said, Group: c.group,
-			Reports: c.reports, Heard: c.heard, Answers: c.answers.Load()}
+			Reports: c.reports, Heard: c.heard, Answers: c.answers.Load(), Hellos: c.hellos}
 		if m := c.colors.Load(); m != nil {
 			j.Draws, j.Colors = true, m.Colors
 		}
@@ -1168,6 +1178,7 @@ func rebuild(cfg config.Config, l *list, k *chest) (*server, error) {
 		j.c, c.hello, c.buf, c.kept = c, j.Hello, j.Read, j.Kept
 		c.watches, c.whole, c.told, c.did, c.said, c.group = j.Watches, j.Whole, j.Told, j.Did, j.Said, j.Group
 		c.reports, c.heard = j.Reports, min(j.Heard, len(s.says))
+		c.hellos, c.greets = j.Hellos, j.Hellos
 		c.answers.Store(j.Answers)
 		c.colors.Store(colorsOf(j.Draws, j.Colors))
 		c.moved.Store(c.watches)

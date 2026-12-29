@@ -3,7 +3,11 @@ package wire
 import (
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"math/rand/v2"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -40,7 +44,7 @@ var tree = &Tree{N: 1 << 31, Last: 2, Order: []uint32{2, 1},
 // A message parses back as it was sent, and no part of its frame is a frame
 func TestAMessageParsesBackAsItWasSent(t *testing.T) {
 	for _, m := range []Message{
-		&Hello{},
+		&Hello{Alterm: "v0.41.1-0.20270102030405-0123456789ab+dirty"},
 		&Attach{Session: 7, Cols: 120, Rows: 40, Dir: "/tmp/é", Argv: []string{"sh", "-c", "echo 'a b'"}},
 		&Attach{Cols: 1, Rows: 1},
 		&Attach{Cols: 1, Rows: 1, N: 1 << 31, Place: Place{Side: SideBelow, To: 9, At: 3, Name: "dév"}, Over: 1<<31 + 1},
@@ -65,11 +69,13 @@ func TestAMessageParsesBackAsItWasSent(t *testing.T) {
 		&Fetched{Session: 9, Kind: FetchSelection, N: 1, Set: 7, Data: "héllo\x00"},
 		&Search{Session: 9, N: 1 << 31, Back: true, Lines: 1<<32 + 5, From: Spot{-7, -1}, Text: strings.Repeat("ё ", MaxText/3) + "x"},
 		&Search{Session: 9},
-		&Found{Session: 9, N: 3, Found: true, Lines: 1<<40 + 5, First: Spot{-1 << 31, 0}, Last: Spot{23, 1<<31 - 1}, Status: -1, Began: 1<<62 + 1, Took: 1<<40 + 3},
+		&Found{Session: 9, N: 3, Found: true, Lines: 1<<40 + 5, First: Spot{-1 << 31, 0}, Last: Spot{23, 1<<31 - 1}, Status: -1, Began: 1<<62 + 1, Took: 1<<40 + 3, Command: 1<<31 + 1},
+		&Fetch{Session: 9, Kind: FetchLine, N: 1 << 31}, &Fetched{Session: 9, Kind: FetchLine, N: 1, Data: "ls\x1b[m\xff"},
 		&Mark{Session: 9, N: 4, Kind: core.MarkLine, Back: true, Lines: 1<<40 + 5, From: Spot{-7, 1<<31 - 1}}, &Look{Session: 9},
-		&Facts{Pane{ID: 9, Copies: 2, Rang: true, Program: "sh", Title: "t", Dir: "/", Host: "h", Command: Command{Mark: 3, Status: -1, Began: 5}}},
-		&Facts{Pane{ID: 9, Synced: true, Reads: true}}, &Facts{Pane{ID: 9, Reads: true}},
-		&Watch{}, &Watch{Reports: true}, &Watch{Answers: true}, &Watch{Script: true}, &Watch{Reports: true, Script: true},
+		&Facts{Pane: Pane{ID: 9, Copies: 2, Rang: true, Program: "sh", Title: "t", Dir: "/", Host: "h", Command: Command{Mark: 3, Status: -1, Began: 5}},
+			CursorColor: 1<<24 | 0x102030, Line: strings.Repeat("\x1b", core.LineMost)},
+		&Facts{Pane: Pane{ID: 9, Synced: true, Reads: true}}, &Facts{Pane: Pane{ID: 9, Reads: true}},
+		&Watch{}, &Watch{Reports: true}, &Watch{Answers: true}, &Watch{Script: true}, &Watch{Hellos: true}, &Watch{Reports: true, Script: true, Hellos: true},
 		&Start{Attach: Attach{Cols: 1, Rows: 1, Dir: "/", Argv: []string{"sh"}, N: 3, Place: Place{Side: SideLeft, To: 9}}, Stay: true}, &Start{},
 		&Typed{Session: 9, Text: "a\x00\xff\n", Event: terminal.Event{Type: terminal.EventKey, Key: terminal.KeyEnter}}, &Typed{Session: 9},
 		&Typed{Session: 9, Event: terminal.Event{Type: terminal.EventPaste, Text: "a\nb"}},
@@ -104,8 +110,8 @@ func TestAFrameOrAPeerOfAnotherKindIsRefused(t *testing.T) {
 			t.Errorf("a frame of type 0, %d bytes: %v, want %v", len(frame), err, ErrFrame)
 		}
 	}
-	hello := Append(nil, &Hello{})
-	for at, version := range map[int]int{5: 0, 9: Version + 1, len(hello) - 1: Version} { // its mark, its version, its cell
+	hello := Append(nil, &Hello{Alterm: "v0.41.0"})
+	for at, version := range map[int]int{5: 0, 9: Version + 1, len(hello) - 12: Version} { // its mark, its version, its extra
 		frame := slices.Clone(hello)
 		frame[at]++
 		if _, err := Parse(TypeHello, frame[5:]); !errors.Is(err, ErrPeer) || err != error(PeerError{version}) {
@@ -140,6 +146,7 @@ func TestATextNoLineHoldsIsRefused(t *testing.T) {
 	for most, with := range map[int][]func(string) Message{
 		MaxText:   {func(s string) Message { return &Search{Text: s} }},
 		MaxReport: {func(s string) Message { return &Report{Text: s} }},
+		MaxAlterm: {func(s string) Message { return &Hello{Alterm: s} }},
 		MaxName: {
 			func(s string) Message { return &Attach{Place: Place{Name: s}} },
 			func(s string) Message { return &Change{Do: TabName, Place: Place{Name: s}} },
@@ -193,6 +200,102 @@ func TestATabThatIsNoWholeIsRefused(t *testing.T) {
 	}
 	if _, err := Parse(TypeTree, Append(nil, &Tree{Panes: []Pane{{Dir: strings.Repeat("d", MaxDir+1)}}})[5:]); err != ErrPayload {
 		t.Errorf("a directory past its bound: %v, want %v", err, ErrPayload)
+	}
+}
+
+// Which of two alterms is the older is told by what Go names their builds: of commits that no tag is
+// ahead of by their time, of those behind a tag, or at one, and of one changed since as of its commit.
+// One whose build names none is neither.
+func TestAnAltermIsOlderAsItsBuildWasMade(t *testing.T) {
+	for _, tool := range []string{"go", "git"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skip(err)
+		}
+	}
+	dir := t.TempDir()
+	at := 0
+	run := func(argv ...string) string {
+		t.Helper()
+		cmd := exec.Command(argv[0], argv[1:]...)
+		when := fmt.Sprintf("2027-01-02T03:04:%02dZ", at)
+		cmd.Dir, cmd.Env = dir, append(os.Environ(), "GIT_AUTHOR_DATE="+when, "GIT_COMMITTER_DATE="+when, "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_SYSTEM="+os.DevNull,
+			"GOPROXY=off", "GOFLAGS=", "GOWORK=off")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%q: %v: %s", argv, err, out)
+		}
+		return string(out)
+	}
+	write := func(text string) {
+		if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n\nfunc main() {}\n"+text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	built := func(flags ...string) string {
+		run(append([]string{"go", "build", "-o", "it"}, flags...)...)
+		_, mod, _ := strings.Cut(run("go", "version", "-m", "it"), "\tmod\t")
+		line, _, _ := strings.Cut(mod, "\n")
+		if fields := strings.Fields(line); len(fields) > 1 && fields[1] != "(devel)" {
+			return fields[1]
+		}
+		return ""
+	}
+	commit := func() {
+		at++
+		write(fmt.Sprintf("\n// %d\n", at))
+		run("git", "add", "-A")
+		run("git", "-c", "user.name=a", "-c", "user.email=a", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "a")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.org/it\n\ngo 1.27\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".gitignore"), []byte("it\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	run("git", "init", "-q")
+	var all []string // in the order they were made
+	for _, tag := range []string{"", "", "v0.41.0", "", "", "v0.41.1", "", "v0.100.0"} {
+		if commit(); tag != "" {
+			run("git", "tag", tag)
+		}
+		all = append(all, built())
+	}
+	none := built("-buildvcs=false")
+	if want := "v0.0.0-20270102030401-"; !strings.HasPrefix(all[0], want) || all[2] != "v0.41.0" || !strings.HasPrefix(all[3], "v0.41.1-0.20270102030404-") || none != "" {
+		t.Fatalf("the builds are named %q, and one of no version %q", all, none)
+	}
+	for i, a := range all {
+		for j, b := range all {
+			if got := Older(a, b); got != (i < j) {
+				t.Errorf("%s is older than %s: %v", a, b, got)
+			}
+		}
+		if Older(a, none) || Older(none, a) || Older(a, "(devel)") || Older("v0.41", a) {
+			t.Errorf("%s is older or newer than one that names none", a)
+		}
+	}
+	write("\n// changed since\n")
+	if a, last := built(), all[len(all)-1]; a == last || Older(a, last) || Older(last, a) || !Older(all[0], a) {
+		t.Errorf("%s, of a commit's files changed, is older or newer than %s", a, last)
+	}
+}
+
+// The color that a program set for the cursor goes with an update as it changes, and with no other: an
+// update with none is what it was
+func TestACursorsColorGoesAsItChanges(t *testing.T) {
+	st := core.State{Cols: 1, Rows: 1, Cursor: 6, Keys: 3}
+	none := Append(nil, &Update{Seq: 1, State: st})
+	st.CursorColor = 1<<24 | 0x102030
+	if unsaid := Append(nil, &Update{Seq: 1, State: st}); !slices.Equal(none, unsaid) {
+		t.Errorf("an update that does not say the color is %q, and with none set %q", unsaid, none)
+	}
+	said := Append(nil, &Update{Seq: 1, State: st, Recolored: true})
+	if u := parsed(t, said).(*Update); !u.Recolored || u.State != st || len(said) != len(none)+4 {
+		t.Errorf("one that says it is of %d bytes, for %d, and parses as %+v", len(said), len(none), u)
+	}
+	st.CursorColor = 1
+	if _, err := Parse(TypeUpdate, Append(nil, &Update{State: st, Recolored: true})[5:]); err != ErrPayload {
+		t.Errorf("a color that is none: %v, want %v", err, ErrPayload)
 	}
 }
 
@@ -379,7 +482,8 @@ func FuzzAnyBytesAreMessagesOrRefused(f *testing.F) {
 		&Input{Event: terminal.Event{Type: terminal.EventKey, Key: terminal.KeyRune, Rune: 'x', Text: "x", Report: terminal.KeyReportFull}},
 		&Fetch{Kind: FetchClusters, N: 3}, &Fetched{Kind: FetchLink, Data: "u"},
 		&Search{N: 1, Back: true, Lines: 1 << 33, From: Spot{-9, -1}, Text: "ё x"}, &Found{N: 1, Found: true, First: Spot{-9, 2}, Last: Spot{-8, 0}},
-		&Mark{N: 2, Kind: 4, From: Spot{-9, -1}}, &Look{Session: 1}, &Facts{Pane{ID: 1, Host: "h", Command: Command{Status: -1}}},
+		&Mark{N: 2, Kind: 4, From: Spot{-9, -1}}, &Look{Session: 1}, &Facts{Pane: Pane{ID: 1, Host: "h", Command: Command{Status: -1}}, CursorColor: 1 << 24, Line: "l\x1b"},
+		&Hello{Alterm: "v0.41.0"}, &Update{State: core.State{Cols: 3, Rows: 2, CursorColor: 1<<24 | 5}, Recolored: true},
 		&Update{State: core.State{Cols: 3, Rows: 2}, Dirty: []uint64{3}, Planes: []uint64{1}, Row: func(int) []core.Cell { return cells },
 			Extra: func(int) []core.Extra { return extras }},
 		&Attach{N: 3, Place: Place{Side: SideRight, To: 1}}, &Kill{Session: 1, N: 4}, &Error{Text: "no pane 1", N: 4}, &Watch{Reports: true},
@@ -414,6 +518,10 @@ func FuzzAnyBytesAreMessagesOrRefused(f *testing.F) {
 			case *Search:
 				if len(m.Text) > MaxText || !utf8.ValidString(m.Text) || strings.ContainsAny(m.Text, "\x00\n\x1b\u0085") {
 					t.Fatalf("a search for %q is taken", m.Text)
+				}
+			case *Facts:
+				if len(m.Line) > core.LineMost || m.CursorColor>>25 != 0 {
+					t.Fatalf("facts of a line of %d bytes and the color %#x are taken", len(m.Line), m.CursorColor)
 				}
 			case *Colors:
 				if len(m.Colors) > core.ColorsLen || slices.ContainsFunc(m.Colors, func(w uint32) bool { return w>>25 != 0 }) {

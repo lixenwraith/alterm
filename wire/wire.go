@@ -6,10 +6,12 @@
 package wire
 
 import (
+	"cmp"
 	"encoding/binary"
 	"errors"
 	"math/bits"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -21,7 +23,7 @@ import (
 )
 
 // Version is the protocol's, which a Hello carries: the two ends must agree
-const Version = 9
+const Version = 10
 
 // MaxFrame bounds a frame's type and payload, so no peer can ask for more memory, and
 // MaxText the bytes of the text a Search looks for. A Tree is held to a frame by the rest: the
@@ -35,6 +37,7 @@ const (
 	MaxDir      = 1 << 10
 	MaxSessions = 1 << 12
 	MaxPanes    = 256 // a tab's
+	MaxAlterm   = 64  // an alterm's version, as its build names it
 )
 
 // treeMost is the longest Tree there can be, each session in a tab and a group of its own and
@@ -141,8 +144,11 @@ type Message interface {
 }
 
 // Hello opens a connection each way. Its payload carries a known cell as it lies
-// in memory beside the version: a peer that lays cells out otherwise is refused.
-type Hello struct{}
+// in memory beside the version: a peer that lays cells out otherwise is refused. Alterm
+// is the version of the alterm that says it, as Older reads one, "" where its build names
+// none; one sent with none says this one's. Behind the first a server says it again as it
+// takes another's place, to a client whose Watch asked for that.
+type Hello struct{ Alterm string }
 
 // Attach joins this connection to a session, or with Session 0 starts one at its
 // Place: Argv in Dir, the user's shell with no Argv. Cols and Rows are the client's
@@ -240,11 +246,14 @@ type Attached struct {
 // Update is what changed on a session's screen: the lines it scrolled by, then
 // the rows Dirty marks, with its state and the rows that wrap, and the extras
 // of those of them Planes marks. Row and Extra give a sender each marked row's
-// cells and extras; a receiver calls Apply, and ApplyExtras to keep the extras.
+// cells and extras; a receiver calls Apply, and ApplyExtras to keep the extras. State's
+// CursorColor is told where Recolored is set, and else is the one told last, none yet
+// behind an Attached.
 type Update struct {
 	Session, Seq  uint32
 	Scrolled      int
 	State         core.State
+	Recolored     bool
 	Wraps, Dirty  []uint64
 	Planes        []uint64 // rows of Dirty that may hold an extra
 	Row           func(y int) []core.Cell
@@ -302,14 +311,15 @@ const (
 	FetchSelection                  // N a selection, as core numbers them; Set the Copies it was put at; Data its text
 	FetchColors                     // Set the State's Colors read; Data Palette's 258 colors, four bytes each
 	FetchClusters                   // N the first wanted, less core.ClusterFirst; Set the State's Clusters; Data their runes
+	FetchLine                       // N a command's number; Data its line as core.Core.Line has it, a program's bytes and no text to draw as it is
 )
 
 // MaxClusters bounds a Fetched's clusters in bytes: one holds those from N on that
 // fit, each a byte of its length and then its runes, and a client asks on from there
 const MaxClusters = 32 << 10
 
-// Fetch asks for one of a session's links, selections, colors or clusters, as Kind
-// says
+// Fetch asks for one of a session's links, selections, colors, clusters or commands' lines, as
+// Kind says
 type Fetch struct {
 	Session uint32
 	Kind    uint8
@@ -345,7 +355,8 @@ type Search struct {
 // first cell and the last of the match, their rows numbered as with Lines sent to history, or
 // with a mark's cell as both and the Status a core.MarkEnd gave, -1 for any other. Where that
 // numbers the lines anew since the Search, none was looked for to the end. Began and Took are of
-// the command that a mark began or ended, as Command has them, 0 where the server knows of none.
+// the command that a mark began or ended, as Command has them, 0 where the server knows of none,
+// and Command is that one's number, as FetchLine takes it, 0 for none.
 type Found struct {
 	Session, N  uint32
 	Found       bool
@@ -353,6 +364,7 @@ type Found struct {
 	First, Last Spot
 	Status      int
 	Began, Took int64
+	Command     uint32
 }
 
 // Mark asks for the mark of Kind, as core numbers them, that a shell printed nearest to From: the
@@ -367,17 +379,23 @@ type Mark struct {
 }
 
 // Look asks for the Facts of a session's pane as they are then, where a Tree tells them once a
-// second at most
+// second at most; and with them the color its program set for the cursor, as core has one, and
+// its last command's line, a program's bytes as FetchLine has them
 type (
 	Look  struct{ Session uint32 }
-	Facts struct{ Pane }
+	Facts struct {
+		Pane
+		CursorColor uint32
+		Line        string
+	}
 )
 
 // Watch asks for the tree whole, and for each change of it from then on; with Reports for each
 // thing the server has to tell, by a Report; and with Answers the client says that it answers an
 // Asked. A client that says neither is sent neither. One of a Script shows nothing: what it changes
-// makes it no client that typed last, whose sizes a tab takes.
-type Watch struct{ Reports, Answers, Script bool }
+// makes it no client that typed last, whose sizes a tab takes. With Hellos a server that takes this
+// one's place says Hello to the client, which stays: the alterm it is may be another.
+type Watch struct{ Reports, Answers, Script, Hellos bool }
 
 // Colors are those the client draws in, as core.Core.Own takes them: with them a program that
 // asks is answered while this client is the one that typed last
@@ -752,18 +770,74 @@ func (d *dec) line(most int) string {
 	return s
 }
 
-func (*Hello) put(b []byte) []byte {
-	return append(append(u16(append(b, mark...), Version), cellBytes(probe[:])...), extraBytes(probeExtra[:])...)
+func (m *Hello) put(b []byte) []byte {
+	return str(append(append(u16(append(b, mark...), Version), cellBytes(probe[:])...), extraBytes(probeExtra[:])...), cmp.Or(m.Alterm, alterm))
 }
 
-func (*Hello) get(d *dec) {
+func (m *Hello) get(d *dec) {
 	version := 0
 	if string(d.take(len(mark))) == mark {
 		version = d.u16()
 	}
 	if version != Version || string(d.take(cellSize)) != string(cellBytes(probe[:])) || string(d.take(extraSize)) != string(extraBytes(probeExtra[:])) {
 		d.p, d.err = nil, PeerError{version}
+		return
 	}
+	m.Alterm = d.line(MaxAlterm)
+}
+
+// alterm is this one's version, less one that no Hello holds
+var alterm = func() string {
+	if len(core.Build) > MaxAlterm {
+		return ""
+	}
+	return core.Build
+}()
+
+// Older is whether alterm a was made before b, each by the version its build names: a tag's, one a
+// build behind a tag has for its commit's time, or where there is no tag for that time alone. They are
+// in semantic versioning's order. One that names none is neither older nor newer than any.
+func Older(a, b string) bool {
+	x, preA, okA := release(a)
+	y, preB, okB := release(b)
+	if c := slices.Compare(x[:], y[:]); !okA || !okB || c != 0 {
+		return okA && okB && c < 0
+	}
+	if preA == "" || preB == "" { // a release comes behind all that lead to it
+		return preA != "" && preB == ""
+	}
+	return slices.CompareFunc(strings.Split(preA, "."), strings.Split(preB, "."), func(a, b string) int {
+		n, aerr := strconv.ParseUint(a, 10, 64)
+		m, berr := strconv.ParseUint(b, 10, 64)
+		switch {
+		case aerr == nil && berr == nil:
+			return cmp.Compare(n, m)
+		case aerr == nil:
+			return -1
+		case berr == nil:
+			return 1
+		}
+		return strings.Compare(a, b)
+	}) < 0
+}
+
+// release is the three numbers of version v, what stands behind them but for a build's own mark, and
+// whether v is one
+func release(v string) (of [3]uint64, pre string, ok bool) {
+	v, _, _ = strings.Cut(strings.TrimPrefix(v, "v"), "+")
+	v, pre, _ = strings.Cut(v, "-")
+	parts := strings.Split(v, ".")
+	if len(parts) != len(of) {
+		return of, "", false
+	}
+	for i, p := range parts {
+		n, err := strconv.ParseUint(p, 10, 64)
+		if err != nil {
+			return of, "", false
+		}
+		of[i] = n
+	}
+	return of, pre, true
 }
 
 func (m *Attach) put(b []byte) []byte {
@@ -877,12 +951,12 @@ func (m *Search) get(d *dec) {
 
 func (m *Found) put(b []byte) []byte {
 	b = i32(spot(spot(u64(flag(u32(u32(b, m.Session), m.N), m.Found), m.Lines), m.First), m.Last), m.Status)
-	return u64(u64(b, uint64(m.Began)), uint64(m.Took))
+	return u32(u64(u64(b, uint64(m.Began)), uint64(m.Took)), m.Command)
 }
 
 func (m *Found) get(d *dec) {
 	m.Session, m.N, m.Found, m.Lines, m.First, m.Last, m.Status = d.u32(), d.u32(), d.flag(), d.u64(), d.spot(), d.spot(), d.i32()
-	m.Began, m.Took = int64(d.u64()), int64(d.u64())
+	m.Began, m.Took, m.Command = int64(d.u64()), int64(d.u64()), d.u32()
 }
 
 func (m *Mark) put(b []byte) []byte {
@@ -895,15 +969,28 @@ func (m *Mark) get(d *dec) {
 
 func (m *Look) put(b []byte) []byte  { return u32(b, m.Session) }
 func (m *Look) get(d *dec)           { m.Session = d.u32() }
-func (m *Facts) put(b []byte) []byte { return pane(b, &m.Pane) }
-func (m *Facts) get(d *dec)          { m.Pane = d.pane() }
+func (m *Facts) put(b []byte) []byte { return str(u32(pane(b, &m.Pane), m.CursorColor), m.Line) }
+func (m *Facts) get(d *dec) {
+	if m.Pane, m.CursorColor, m.Line = d.pane(), d.color(), d.str(); len(m.Line) > core.LineMost {
+		d.err = ErrPayload
+	}
+}
+
+// color is a color as core's Palette has one, refused where it is none
+func (d *dec) color() uint32 {
+	w := d.u32()
+	if w != 0 && w>>24 != 1 {
+		d.err = ErrPayload
+	}
+	return w
+}
 
 func (m *Watch) put(b []byte) []byte {
-	return append(b, bitsOf(m.Reports, m.Script), bitsOf(m.Answers))
+	return append(b, bitsOf(m.Reports, m.Script, m.Hellos), bitsOf(m.Answers))
 }
 func (m *Watch) get(d *dec) {
 	asks := d.u8()
-	m.Reports, m.Script, m.Answers = asks&1 != 0, asks&2 != 0, d.flag()
+	m.Reports, m.Script, m.Hellos, m.Answers = asks&1 != 0, asks&2 != 0, asks&4 != 0, d.flag()
 }
 
 // bitsOf is a byte of flags, the first its lowest bit. A peer passes over one it does not know.
@@ -1126,9 +1213,15 @@ func marked(m []uint64) (n int) {
 	return n
 }
 
+// recolored is the bit of an Update's byte of the cursor's shape that says its color comes behind it
+const recolored = 1 << 7
+
 func (m *Update) put(b []byte) []byte {
-	b = words(putState(u32(u32(u32(b, m.Session), m.Seq), uint32(m.Scrolled)), m.State), m.Wraps)
-	b = words(words(b, m.Dirty), m.Planes)
+	if b = putState(u32(u32(u32(b, m.Session), m.Seq), uint32(m.Scrolled)), m.State); m.Recolored {
+		b[len(b)-1] |= recolored
+		b = u32(b, m.State.CursorColor)
+	}
+	b = words(words(words(b, m.Wraps), m.Dirty), m.Planes)
 	for w, word := range m.Dirty {
 		for ; word != 0; word &= word - 1 {
 			b = append(b, cellBytes(m.Row(w<<6 | bits.TrailingZeros64(word))[:m.State.Cols])...)
@@ -1146,8 +1239,11 @@ func (m *Update) put(b []byte) []byte {
 // rows whose extras it carries are rows it marks, and its cells and extras are
 // those of the rows marked
 func (m *Update) get(d *dec) {
-	m.Session, m.Seq, m.Scrolled, m.State, m.Wraps = d.u32(), d.u32(), int(d.u32()), d.state(), d.words(m.Wraps)
-	m.Dirty, m.Planes = d.words(m.Dirty), d.words(m.Planes)
+	m.Session, m.Seq, m.Scrolled, m.State = d.u32(), d.u32(), int(d.u32()), d.state()
+	if m.Recolored = m.State.Cursor&recolored != 0; m.Recolored {
+		m.State.Cursor, m.State.CursorColor = m.State.Cursor&^recolored, d.color()
+	}
+	m.Wraps, m.Dirty, m.Planes = d.words(m.Wraps), d.words(m.Dirty), d.words(m.Planes)
 	cols, rows := int(m.State.Cols), int(m.State.Rows)
 	rest := d.take(len(d.p))
 	if d.err != nil {

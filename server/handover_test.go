@@ -81,24 +81,27 @@ func faulty(more ...[2]string) [][2]string {
 
 // The binaries of the hand-over's tests, each alterm's own but for lines of its files: one whose
 // saved form or whose messages are of the next version; those of before a shell's marks, their
-// commands' times and the tree, whose core takes no part of what they had not; one that fails where
+// commands' times, their lines and the tree, whose core takes no part of what they had not; one that fails where
 // told to, and that with short bounds; and one that knows no word for what a server has to tell, and
 // one that ends as it brings back what was kept
 var variants = map[string]map[string][][2]string{
 	"alterm": nil,
-	"unmarked": {"wire/wire.go": {{"const Version = 9\n", "const Version = 7\n"}},
-		"server/handover.go": {{"const listVersion, listLeast = 4, 1\n", "const listVersion, listLeast = 2, 1\n"}},
-		"core/vt/save.go":    {{"= core.Selections, l.shown+history, 1, 1\n", "= core.Selections, l.shown+history, 0, 0\n"}}},
-	"untimed": {"wire/wire.go": {{"const Version = 9\n", "const Version = 8\n"}},
-		"server/handover.go": {{"const listVersion, listLeast = 4, 1\n", "const listVersion, listLeast = 3, 1\n"}},
-		"core/vt/save.go": {{"= core.Selections, l.shown+history, 1, 1\n", "= core.Selections, l.shown+history, 1, 0\n"},
+	"unmarked": {"wire/wire.go": {{"const Version = 10\n", "const Version = 7\n"}},
+		"server/handover.go": {{"const listVersion, listLeast = 5, 1\n", "const listVersion, listLeast = 2, 1\n"}},
+		"core/vt/save.go":    {{"= core.Selections, l.shown+history, 1, 1, 1\n", "= core.Selections, l.shown+history, 0, 0, 0\n"}}},
+	"untimed": {"wire/wire.go": {{"const Version = 10\n", "const Version = 8\n"}},
+		"server/handover.go": {{"const listVersion, listLeast = 5, 1\n", "const listVersion, listLeast = 3, 1\n"}},
+		"core/vt/save.go": {{"= core.Selections, l.shown+history, 1, 1, 1\n", "= core.Selections, l.shown+history, 1, 0, 0\n"},
 			{"		v.loading.count[listCommands] = of[0] + of[1]\n", ""}}},
-	"before": {"wire/wire.go": {{"const Version = 9\n", "const Version = 6\n"}},
-		"server/handover.go": {{"const listVersion, listLeast = 4, 1\n", "const listVersion, listLeast = 1, 1\n"}}},
+	"unlined": {"wire/wire.go": {{"const Version = 10\n", "const Version = 9\n"}},
+		"server/handover.go": {{"const listVersion, listLeast = 5, 1\n", "const listVersion, listLeast = 4, 1\n"}},
+		"core/vt/save.go":    {{"= core.Selections, l.shown+history, 1, 1, 1\n", "= core.Selections, l.shown+history, 1, 1, 0\n"}}},
+	"before": {"wire/wire.go": {{"const Version = 10\n", "const Version = 6\n"}},
+		"server/handover.go": {{"const listVersion, listLeast = 5, 1\n", "const listVersion, listLeast = 1, 1\n"}}},
 	"deaf":   {"server/handover.go": {{"	if err == nil && w == wire.WordReport {\n", "	if false {\n"}}},
 	"frail":  {"server/restore.go": {{"	makes := make([]making, len(l.Sessions))\n", "	panic(\"it was told to\")\n	makes := make([]making, len(l.Sessions))\n"}}},
 	"form":   {"core/core.go": {{"	Form      = 1\n	FormLeast = 1\n", "	Form      = 2\n	FormLeast = 2\n"}}},
-	"wire":   {"wire/wire.go": {{"const Version = 9\n", "const Version = 10\n"}}},
+	"wire":   {"wire/wire.go": {{"const Version = 10\n", "const Version = 11\n"}}},
 	"faulty": {"server/handover.go": faulty()},
 	"hasty": {"server/handover.go": faulty([2]string{"	hereWait  = 5 * time.Second\n", "	hereWait  = 2 * time.Second\n"},
 		[2]string{"	loadWait  = 10 * time.Second\n", "	loadWait  = time.Second\n"}),
@@ -516,15 +519,130 @@ func TestABinaryOfAnotherVersionTakesTheServersPlaceOrIsRefused(t *testing.T) {
 	b.shows(id, "still")
 }
 
-// What a shell said is handed on with its session: where its marks stand, and the time of each
-// command. An alterm of before those had one keeps the marks and the last one's, by which an end
-// that failed is still found, and one of before there were marks has the sessions less that, as the
-// one that comes after either finds them.
+// shows runs a client of the binary named so on a terminal of its own until that shows want, and returns
+// what gives all that is on the terminal once the client has ended
+func (s *stage) shows(name, want string) (ended func() string) {
+	s.t.Helper()
+	p, err := pty.Start([]string{build(s.t, name), "-config", s.settings}, "/", 80, 10, s.env[len(os.Environ()):]...)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	k, seen, done := vt.New(80, 10, 100), make(chan struct{}, 1), make(chan struct{})
+	text := func() string {
+		cells := make([]core.Cell, 800)
+		k.Rows(cells, 0, 10)
+		return string(slices.Collect(func(yield func(rune) bool) {
+			for _, c := range cells {
+				if !yield(max(c.Rune, ' ')) {
+					return
+				}
+			}
+		}))
+	}
+	go func() {
+		defer close(done)
+		for b := make([]byte, 4096); ; {
+			n, err := p.Read(b)
+			if k.Feed(b[:n]); strings.Contains(text(), want) {
+				select {
+				case seen <- struct{}{}:
+				default:
+				}
+			}
+			if p.Write(k.Replies(nil)); err != nil {
+				return
+			}
+		}
+	}()
+	select {
+	case <-seen:
+	case <-time.After(10 * time.Second):
+		s.t.Fatalf("a client %s does not show %q", name, want)
+	}
+	return func() string {
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+			s.t.Fatalf("a client %s does not end, and shows %q", name, text())
+		}
+		return text()
+	}
+}
+
+// Between an alterm of the messages before these and this one either's server is replaced by the other,
+// its sessions kept and their clients let go of, told why. A client that is started then, or before,
+// is told of a server that is the older by the command that mends it, and of a newer by what it is.
+func TestAnOlderAltermAndThisOneTakeEachOthersPlace(t *testing.T) {
+	t.Parallel()
+	for _, way := range [][3]string{{"unlined", "alterm", "`alterm replace`"}, {"alterm", "unlined", "another version of alterm"}} {
+		s := onStage(t, way[0], "")
+		if out, err := s.run(way[0], "new", "-d", "sh", "-c", `printf '\033]12;#102030\007kept'; exec sleep 600`); err != nil {
+			t.Fatalf("%s starts no session: %v: %s", way[0], err, out)
+		}
+		if out, err := s.run(way[1], "ls"); err == nil || !strings.Contains(out, way[2]) {
+			t.Errorf("a client %s at the server %s says %q, %v; want %s", way[1], way[0], out, err, way[2])
+		}
+		shown := s.shows(way[0], "kept")
+		if said := s.replaced(way[1]); !strings.Contains(said, "1 session kept") {
+			t.Errorf("replaced by %s: %q", way[1], said)
+		}
+		if said := shown(); !strings.Contains(said, "another version of alterm serves now, its sessions kept") {
+			t.Errorf("the client %s is let go of, and says %q", way[0], said)
+		}
+		for i, name := range way[:2] {
+			if out, err := s.run(name, "read", "-pane", "1"); (err == nil) != (i == 1) || i == 1 && !strings.HasPrefix(out, "kept") {
+				t.Errorf("at the server %s a client %s reads %q, %v", way[1], name, out, err)
+			}
+		}
+		s.run(way[1], "kill", "1")
+	}
+}
+
+// A client that stays is told by a Hello that another alterm serves, where it asked for that, each time;
+// one that did not is sent none, which would end it. The color of a cursor is told it no second time,
+// and one set since as ever.
+func TestAClientThatStaysHearsOfAnotherAlterm(t *testing.T) {
+	t.Parallel()
+	s := onStage(t, "alterm", "")
+	a, b := dial(t, s.socket(), true), dial(t, s.socket(), true)
+	id := a.attach(0, 30, 6, "sh", "-c", `printf '\033]12;#102030\007kept'; read x; printf '\033]12;#405060\007more'; read x`)
+	a.shows(id, "kept")
+	b.attach(id, 30, 6)
+	b.shows(id, "kept")
+	a.send(&wire.Watch{Hellos: true})
+	b.send(&wire.Watch{Reports: true})
+	isHello := func(m wire.Message) bool { _, ok := m.(*wire.Hello); return ok }
+	for hop := range 2 {
+		s.replaced("alterm")
+		if m := a.until("a hello", isHello).(*wire.Hello); m.Alterm != core.Build && !strings.HasPrefix(m.Alterm, "v") {
+			t.Errorf("hand-over %d: the alterm that serves is told as %q", hop, m.Alterm)
+		}
+		b.list()
+	}
+	if got := a.states[id].CursorColor; got != 1<<24|0x102030 {
+		t.Errorf("the cursor's color is %#x", got)
+	}
+	a.send(&wire.Input{Session: id, Event: terminal.Event{Type: terminal.EventPaste, Text: "x\n"}})
+	for _, c := range []*client{a, b} {
+		c.shows(id, "more")
+		if got := c.states[id].CursorColor; got != 1<<24|0x405060 || c.colored != 2 {
+			t.Errorf("set anew the cursor's color is %#x, told %d times", got, c.colored)
+		}
+	}
+	if b.hellos != 1 {
+		t.Errorf("a client that did not ask is told of another alterm %d times", b.hellos-1)
+	}
+}
+
+// What a shell said is handed on with its session: where its marks stand, the time of each command
+// and its line. An alterm of before the lines keeps the rest, one of before each had a time the marks
+// and the last one's, by which an end that failed is still found, and one of before there were marks
+// has the sessions less that, as the one that comes after either finds them.
 func TestAShellsMarksAreHandedOnOrLeftOut(t *testing.T) {
 	t.Parallel()
 	s := onStage(t, "alterm", "")
 	a := dial(t, s.socket(), true)
-	id := a.attach(0, 30, 6, "sh", "-c", `printf '\033]133;D;7\007\033]133;A\007$ \033]133;B\007ls\n\033]133;C\007out'; read x; printf '\033]133;D;5\007done'; read x`)
+	id := a.attach(0, 30, 6, "sh", "-c", `printf '\033]133;D;7\007\033]133;A\007$ \033]133;B\007ls\n\033]133;C;cmdline_url=ls%%20%%1b\007out'; read x; printf '\033]133;D;5\007done'; read x`)
 	a.shows(id, "out")
 	facts := func(c *client) wire.Command {
 		c.send(&wire.Look{Session: id})
@@ -538,13 +656,29 @@ func TestAShellsMarksAreHandedOnOrLeftOut(t *testing.T) {
 		}
 		return all
 	}
+	line := func(c *client) string {
+		c.send(&wire.Mark{Session: id, Kind: core.MarkOutput, Lines: c.states[id].Lines, From: wire.Spot{X: -1}})
+		n := c.until("a mark's answer", isFound).(*wire.Found).Command
+		c.send(&wire.Fetch{Session: id, Kind: wire.FetchLine, N: n})
+		c.send(&wire.Look{Session: id})
+		f := c.until("a line", func(m wire.Message) bool { _, ok := m.(*wire.Fetched); return ok }).(*wire.Fetched)
+		told := c.until("the facts", func(m wire.Message) bool { _, ok := m.(*wire.Facts); return ok }).(*wire.Facts).Line
+		if f.Data != told || f.N != n {
+			t.Errorf("command %d has the line %q, and the last one %q", f.N, f.Data, told)
+		}
+		return fmt.Sprintf("%d: %q", n, f.Data)
+	}
+	const itsLine = `1: "ls \x1b"`
+	if got := line(a); got != itsLine {
+		t.Errorf("the command's line is %s, want %s", got, itsLine)
+	}
 	was, at := facts(a), marks(a)
 	if was.Mark != core.MarkOutput || was.Status != -1 || was.Began == 0 || at != "true {0 0} -1 false, true {0 2} -1 false, true {1 0} -1 true, true {0 0} 7 false, false {0 0} -1 false, " {
 		t.Fatalf("the session's command is %+v, and its marks %s", was, at)
 	}
 	s.replaced("alterm")
-	if got, now := facts(a), marks(a); got != was || now != at {
-		t.Errorf("handed on the command is %+v, for %+v, and the marks %s, for %s", got, was, now, at)
+	if got, now := facts(a), marks(a); got != was || now != at || line(a) != itsLine {
+		t.Errorf("handed on the command is %+v, for %+v, of line %s, and the marks %s, for %s", got, was, line(a), now, at)
 	}
 	a.send(&wire.Input{Session: id, Event: terminal.Event{Type: terminal.EventPaste, Text: "x\n"}})
 	a.shows(id, "done")
@@ -556,6 +690,17 @@ func TestAShellsMarksAreHandedOnOrLeftOut(t *testing.T) {
 	was = facts(a)
 	if s.replaced("alterm"); facts(a) != was || marks(a) != fmt.Sprintf(ended, true) {
 		t.Errorf("handed on the command is %+v, for %+v, and the marks %s", facts(a), was, marks(a))
+	}
+	s.replaced("unlined")
+	if got := s.sessions("unlined"); len(got) != 1 {
+		t.Fatalf("an alterm of before the lines has the sessions %v", got)
+	}
+	s.replaced("alterm")
+	a = dial(t, s.socket(), true)
+	a.attach(id, 30, 6)
+	a.shows(id, "done")
+	if got, now := facts(a), marks(a); got != was || now != fmt.Sprintf(ended, true) || line(a) != `1: ""` {
+		t.Errorf("back from it the command is %+v, for %+v, of line %s, and the marks %s", got, was, line(a), now)
 	}
 	s.replaced("untimed")
 	if got := s.sessions("untimed"); len(got) != 1 {
