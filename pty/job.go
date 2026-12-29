@@ -37,8 +37,9 @@ func (p *PTY) Group() int {
 
 // Reader is the program, by its name and its arguments, that takes the terminal's keys as they are
 // typed, as a shell's line editor does for as long as it waits for a line; "" while they come by the
-// line. It is the last begun of the foreground's process group that holds the terminal: a script, and
-// a shell as it reads its own files, runs a program in its own group and leaves the terminal to that.
+// line, or while it does not sleep, as one that is yet to start another. It is the last begun of the
+// foreground's process group that holds the terminal: a script, and a shell as it reads its own
+// files, runs a program in its own group and leaves the terminal to that.
 func (p *PTY) Reader() (name string, args []string) {
 	var t *unix.Termios
 	err := p.control(func(fd uintptr) { t, _ = unix.IoctlGetTermios(int(fd), getTermios) })
@@ -52,7 +53,11 @@ func (p *PTY) Reader() (name string, args []string) {
 	if group := p.Group(); group == 0 || group != j.group {
 		return "", nil
 	}
-	return program(p.last(j.group, j.pid))
+	pid := p.last(j.group, j.pid)
+	if !sleeps(pid) {
+		return "", nil
+	}
+	return program(pid)
 }
 
 // Foreground is the name of the program in the terminal's foreground, its directory, each

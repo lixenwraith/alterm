@@ -1,6 +1,7 @@
 package pty
 
 import (
+	"bytes"
 	"errors"
 	"io/fs"
 	"math"
@@ -128,6 +129,12 @@ func (p *PTY) last(group, pid int) int {
 		}
 		pid = of[len(of)-1]
 	}
+}
+
+// sleeps is whether process pid waits for something: its state is behind its name, in parentheses
+func sleeps(pid int) bool {
+	b, _ := os.ReadFile(proc(pid) + "/stat")
+	return bytes.HasPrefix(b[bytes.LastIndexByte(b, ')')+1:], []byte(" S "))
 }
 
 // holds is whether process pid may read the terminal tty: that is its standard input, or open beside

@@ -3,6 +3,7 @@
 package server
 
 import (
+	"bytes"
 	"fmt"
 	"time"
 
@@ -34,6 +35,23 @@ func (c *conn) start(m *wire.Start) {
 	ss.run()
 	ss.mu.Unlock()
 	c.send(&at)
+	c.s.mu.Lock()
+	c.owed(m.N)
+	c.s.mu.Unlock()
+}
+
+// sized gives the session a size that a script says, while no client typed in its tab
+func (ss *session) sized(cols, rows int) {
+	ss.mu.Lock()
+	defer ss.mu.Unlock()
+	ss.srv.mu.Lock()
+	_, tb := ss.srv.tree.pane(ss.id)
+	free := tb != nil && (tb.typist == nil || tb.typist == nobody)
+	ss.srv.mu.Unlock()
+	if v := (&view{}); free {
+		v.cols, v.rows = clamp(cols, rows)
+		ss.fit(v)
+	}
 }
 
 // typed gives a session's program what a script types there, whole or not at all: it waits for that
@@ -54,6 +72,9 @@ func (c *conn) typed(m *wire.Typed, n int) {
 		return
 	}
 	ss.again.Store(false)
+	if bytes.ContainsAny(enc, "\r\n") {
+		ss.lined.Store(ss.fed.Load() + 1)
+	}
 	for end := time.Now().Add(typedMost); !ss.queue(enc); time.Sleep(againStep) {
 		select {
 		case <-ss.done:

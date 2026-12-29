@@ -87,6 +87,8 @@ func TestAScriptGivesNoTabItsSizes(t *testing.T) {
 	if g := a.tree.Groups[0]; g.Shown != 1 || a.tree.Tabs[0].Focus != one || len(g.Tabs) != 2 {
 		t.Errorf("behind two sessions no one asked to see the tree is %+v", a.tree)
 	}
+	s.asks(&wire.Resize{Session: one, Cols: 50, Rows: 50}, &wire.Resize{Session: two, Cols: 50, Rows: 50}, &wire.Resize{Session: three, Cols: 50, Rows: 9})
+	tab.sized(t, 50, 9) // which no client typed in
 	a.attach(two, 14, 10)
 	beside.sized(t, 14, 10)
 	a.send(&wire.Resize{Session: one, Cols: 15, Rows: 10})
@@ -108,10 +110,51 @@ func TestAScriptGivesNoTabItsSizes(t *testing.T) {
 	b.list()
 	a.attach(four, 31, 5)
 	last.sized(t, 31, 5)
+	for _, f := range []*fake{first, beside, tab, last} {
+		if f.mu.Lock(); f != tab && slices.Contains(f.sizes, [2]int{50, 50}) {
+			t.Error("a script sizes a session of a tab that a client typed in")
+		}
+		f.mu.Unlock()
+	}
 	a.until("its focus", func(wire.Message) bool { return a.tree.Tabs[1].Focus == four })
 	if s.send(&wire.Start{Attach: wire.Attach{N: 7, Place: wire.Place{Side: wire.SideLeft, To: 99}}}); s.until("a refusal", func(m wire.Message) bool { e, ok := m.(*wire.Error); return ok && e.N == 7 }).(*wire.Error).Text != "no pane 99" || len(programs) > 0 {
 		t.Error("a session with no place is started")
 	}
+}
+
+// A pane's facts say that a shell reads a line there while one does, at its prompt, and behind a line
+// that a script typed only once the shell wrote: till then it has not seen that
+func TestFactsTellOfAShellThatReadsALine(t *testing.T) {
+	start, programs := fakes(1)
+	s := script(t, serve(t, config.Default(), start))
+	id := s.starts(&wire.Start{Attach: wire.Attach{Cols: 20, Rows: 5}})
+	f := <-programs
+	reads := func() bool {
+		s.send(&wire.Look{Session: id})
+		return s.until("its facts", func(m wire.Message) bool { _, ok := m.(*wire.Facts); return ok }).(*wire.Facts).Reads
+	}
+	is := func(what string, want bool) {
+		t.Helper()
+		if reads() != want {
+			t.Errorf("%s it is told that a shell reads a line: %v", what, !want)
+		}
+	}
+	f.mu.Lock()
+	f.job = func() (string, string, time.Duration) { return "bash", "/", 0 }
+	f.mu.Unlock()
+	is("with keys taken by the line", false)
+	f.edits.Store(true)
+	is("at a shell's prompt", true)
+	s.asks(&wire.Typed{Session: id, Text: "mak"}, &wire.Typed{Session: id, Text: "e"})
+	is("behind a part of a line", true)
+	s.asks(&wire.Typed{Session: id, Event: terminal.Event{Type: terminal.EventKey, Key: terminal.KeyEnter}})
+	is("behind a line not seen yet", false)
+	f.write("make\r\n")
+	is("at the prompt again", true)
+	f.mu.Lock()
+	f.args = []string{"x.sh"}
+	f.mu.Unlock()
+	is("with a script that asks", false)
 }
 
 // stuck is a program that takes nothing it is sent until it may
@@ -218,16 +261,18 @@ func TestWhatIsTypedInASyncedTabIsTypedInEachPane(t *testing.T) {
 	synced := func(want string) {
 		t.Helper()
 		for _, c := range []*client{a, b} {
-			got := ""
-			c.until("the panes synced "+want, func(wire.Message) bool {
-				got = ""
+			are := func(wire.Message) bool {
+				got := ""
 				for _, p := range c.tree.Panes {
 					if p.Synced {
 						got += string(rune('0' + p.ID))
 					}
 				}
 				return got == want
-			})
+			}
+			if !are(nil) { // it may have heard so behind something else it asked
+				c.until("the panes synced "+want, are)
+			}
 		}
 	}
 	typed := func(c *client, id uint32, ev terminal.Event, want ...string) {

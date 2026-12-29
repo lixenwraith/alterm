@@ -56,7 +56,8 @@ To the server:
 - `Typed`: what a script types in a session: a text, its bytes as they are, and behind it a key or a paste
   as an `Input` has it.
 - `Detach`, `Kill`: leave a session, which goes on; end it, and close its pane.
-- `Resize`: the client's size, which the session takes once that client types.
+- `Resize`: the client's size, which the session takes once that client types; or by a `Script` that is not
+  attached, one that it takes for as long as no client typed in its tab.
 - `Input`: a key, a pointer event, a paste or a focus change, as an event. The
   server sends the program its bytes as the modes that program set ask. A key
   goes in full, as terminal's `Event` has it: unshifted, with Shift and in the
@@ -238,7 +239,7 @@ its own, by the number in `ALTERM_SESSION`, right behind the `D` that ended the 
   go as one attaches.
 - `Synced` says that what is typed in another pane of its tab is typed there too. `Reads`, which `Facts` alone
   have, says that a shell [reads a line](server.md#what-a-panes-shell-is) there: with that a script knows a
-  prompt of a shell that prints no marks.
+  prompt of a shell that prints no marks. Behind a line that a script typed it says so only once the shell wrote.
 - `Copies` counts the selections its program set. As it moves a client fetches both, attached
   or not, and one put at a count past the last it took is new. What the first `Tree` counts
   was set before, and a pane that comes later began at 0.
@@ -266,7 +267,8 @@ What the command line's commands ask (`client/script.go`), each on a connection 
   script does neither: a session it starts is by `Start`, and what it types by `Typed`, which goes to the one
   pane whatever the tab has. Each is followed by a `List`, whose answer says that it was done, or by an `Error`.
 - What a `Script` changes makes it no client that typed last. A tab in which none did takes the sizes of the
-  first that shows it.
+  first that shows it. Till then the script gives its panes those it will be shown with, by the rule that
+  [each client](#a-tabs-parts) has: a program started where nobody looks so hears of one size.
 - A `Typed` is its program's whole or is refused. With 1 MiB ahead of it that is not taken yet it waits 3 s, and
   so does what the connection sent behind it.
 - With a tab synced (`TabSync`) the server types a client's key and its paste in each pane, as the modes of that

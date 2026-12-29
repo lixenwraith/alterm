@@ -388,7 +388,8 @@ not by a client's `Kill` or `Change`, counts as there for five seconds:
   seconds is no output unseen.
 - A program's line is typed as soon as a shell takes keys as they come (`ICANON` is off, which a master
   tells of), ten seconds at most: typed ahead of that it would show twice, or be the answer to what the
-  shell asks as it starts. The words are quoted for sh, bash, zsh, fish and ksh alike; csh, tcsh, nu and
+  shell asks as it starts. The shell has read one for 50 ms by then, as a file of its own may turn the
+  terminal so and then run a program. The words are quoted for sh, bash, zsh, fish and ksh alike; csh, tcsh, nu and
   elvish, which read quotes in ways of their own, are typed a line that has none.
 - What was brought back and what was not, and since when nothing can be kept, is told each client once that
   asks for it, for as long as the server is there, with the time it came to be so
@@ -406,6 +407,8 @@ not by a client's `Kill` or `Change`, counts as there for five seconds:
   script runs its programs in its own group, and so does a shell while it reads its files: a tmux that
   either of them starts is in front there though the group is the script's or the shell's, and is typed
   nothing. Nor is an ssh, nor a script that asks something itself. `alterm ls` says what was in front.
+- At its prompt a shell sleeps. One that is yet to start the next program of a file, the terminal turned by
+  the one before, does not, however long it waits for a processor.
 - A program that a shell's file leaves behind it (`&`) is in the shell's group too, but holds no terminal in
   bash. fish leaves one that does as it first starts, for a second or so, and the line waits for its end.
 - `/etc/shells` is no judge: Debian's tmux and screen put themselves there.

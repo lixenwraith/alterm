@@ -602,6 +602,8 @@ func (c *conn) handle(kind wire.Type, payload []byte) bool {
 	case *wire.Resize:
 		if ss, v := c.view(m.Session); ss != nil {
 			ss.resize(v, m.Cols, m.Rows)
+		} else if ss := c.s.session(m.Session); ss != nil && c.script {
+			ss.sized(m.Cols, m.Rows)
 		}
 	case *wire.Input:
 		if ss, v := c.view(m.Session); ss != nil {

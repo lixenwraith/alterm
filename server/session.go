@@ -134,6 +134,7 @@ type session struct {
 	replies []byte      // the reader's
 
 	again  atomic.Bool          // a line waits to be typed to its shell, unless something else is first
+	lined  atomic.Uint64        // fed as a script last typed a line's end, and one more, of which a shell writes: till then it reads none
 	fed    atomic.Uint64        // how often the core was fed, counted under the lock
 	typist atomic.Pointer[view] // the client that typed last, whose size the session takes
 	modes  atomic.Uint64        // State's modes, and its key flags above them, read by input without the lock
@@ -857,6 +858,7 @@ func (ss *session) asked() *wire.Facts {
 		time.Sleep(feedStep)
 	}
 	reads, _ := readsLine(ss.prog.Reader())
+	reads = reads && ss.lined.Load() != ss.fed.Load()+1
 	name, dir, group, _ := ss.prog.Foreground()
 	ss.mu.Lock()
 	defer ss.mu.Unlock()

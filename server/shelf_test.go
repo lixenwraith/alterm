@@ -1411,6 +1411,7 @@ func TestAShellIsToldByWhatItIs(t *testing.T) {
 			script, nap := filepath.Join(s.dir, "script"), filepath.Join(s.dir, "nap")
 			os.WriteFile(script, []byte("#!"+bash+"\ncd "+s.dir+"\n"+of.script+"\n"), 0o700)
 			os.WriteFile(filepath.Join(s.dir, "rc"), []byte("PS1='$ '\n"), 0o600)
+			os.WriteFile(filepath.Join(s.dir, ".inputrc"), []byte("set enable-bracketed-paste off\n"), 0o600)
 			sleep, _ := exec.LookPath("sleep")
 			os.Symlink(sleep, nap)
 			set := func(shell string) {
@@ -1426,7 +1427,16 @@ func TestAShellIsToldByWhatItIs(t *testing.T) {
 				c.types(id+1, "echo from $FROM\n")
 			}
 			c.types(2, nap+" 100\n")
-			c.until("its programs", func(wire.Message) bool { return c.tree.Panes[0].Program == "bash" && c.tree.Panes[1].Program == "nap" })
+			for id, program := range map[uint32]string{1: "bash", 2: "nap"} { // by the kernel's word, which the tree has a while later
+				c.send(&wire.Look{Session: id})
+				c.until(program, func(m wire.Message) bool {
+					f, ok := m.(*wire.Facts)
+					if ok && f.Program != program {
+						c.send(&wire.Look{Session: id})
+					}
+					return ok && f.Program == program
+				})
+			}
 			cmd.Process.Signal(syscall.SIGTERM)
 			s.ends(cmd)
 			set(script)

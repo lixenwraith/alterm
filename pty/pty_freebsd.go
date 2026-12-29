@@ -86,6 +86,7 @@ func (p *PTY) leader() int { return p.pid }
 // What the kernel is asked of processes, by sysctl(3)'s numbers under KERN_PROC, and where a
 // kinfo_file has its path
 const (
+	procOne       = 1  // KERN_PROC_PID, the kinfo_proc of one
 	procGroup     = 2  // KERN_PROC_PGRP, a kinfo_proc for each process of a group
 	procArguments = 7  // KERN_PROC_ARGS
 	procFiles     = 33 // KERN_PROC_FILEDESC, a kinfo_file for each descriptor
@@ -131,7 +132,7 @@ func directory(pid int) string {
 	return unix.ByteSliceToString(file[min(pathAt, len(file)):])
 }
 
-// process is a kinfo_proc as far as when it started
+// process is a kinfo_proc as far as its state
 type process struct {
 	size, _     int32
 	_           [8]uintptr
@@ -141,6 +142,14 @@ type process struct {
 	_           [6]int32
 	_           int64
 	start       unix.Timeval
+	_           [9]int32
+	state       int8
+}
+
+// sleeps is whether process pid waits for something: SSLEEP
+func sleeps(pid int) bool {
+	b, _ := whole(procOne, pid)
+	return len(b) >= int(unsafe.Sizeof(process{})) && (*process)(unsafe.Pointer(&b[0])).state == 3
 }
 
 // grouped are the processes of group, the last begun last, the session's leader being none

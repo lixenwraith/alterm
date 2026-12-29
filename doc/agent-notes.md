@@ -440,6 +440,8 @@ techniques, a bullet each. Delete a note the code has since made impossible.
 
 ## Builds
 
+- A test binary started in the background of a script (`&`) ignores SIGINT, and one under `nohup` SIGHUP: a window's
+  test then waits for ever. `env --default-signal=INT,HUP` ahead of it has them back.
 - `make verify` under `nohup` waits for ever in `TestAWindowAskedToEndLeavesItsTabs`: a client heeds a SIGHUP
   that was ignored as it started, and the test asks it to end by one.
 
@@ -526,6 +528,14 @@ techniques, a bullet each. Delete a note the code has since made impossible.
 
 - The server's suite takes a minute in one process and 25 s in three: `go test -c`, and each run in `server/`
   with every third of the names that `-test.list .` gives. Many of its tests wait and few compute.
+- `anyChange` made the layouts that `testdata` keeps of each version: a draw more or less in it is another tree,
+  and those tests fail. What else there is to do to a tree is `anyLay`'s.
+- `TestAShellRunsBehindTheServer` ends with status 0 for 129 at one run in 100 under load, in v0.39.1 as well: the
+  shell reads its terminal's end ahead of the hang-up.
+- What is typed to a shell by one command of a script is not read yet as the next asks: a shell at its prompt looks
+  as one that has the line still to read. The next is typed ahead, or a read comes too soon, once in a while.
+- The rows of a program that writes on are read in several answers: a screen's blank row in one is text in
+  the next, so the answer that has the screen's last row is the last.
 - What a program is typed in a shell's place is tried with `stty -icanon -echo; exec cat > file`, which takes keys
   as a line editor does, and the file has them: as the shell, behind `.bashrc`'s last line, and behind a pipe.
 - fish leaves a python in its own process group as it first starts in a home, and once that ended its zombie, till
