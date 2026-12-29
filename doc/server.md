@@ -29,7 +29,9 @@ says.
   terminal as its controlling one, nothing else open, its signals at their
   default though the server ignores some (as under `nohup`),
   `TERM=xterm-256color` and `COLORTERM=truecolor`, and none of what named the
-  terminal the server was started in (`TMUX`, `TERM_PROGRAM`). `ALTERM_SESSION` is the session's
+  terminal the server was started in (`TMUX`, `TERM_PROGRAM`). Its terminal takes what is typed for
+  UTF-8 (`IUTF8`), so that a program which reads by the line has a letter erased whole: Linux's is
+  told to, and FreeBSD's does from the start. `ALTERM_SESSION` is the session's
   number, for a program run in it to ask of that ([wire.md](wire.md#a-pane)), and `ALTERM_OVER`, where
   a key started it, that of the session the key was pressed over.
 - On Linux the program leads its session. FreeBSD drops what a terminal holds

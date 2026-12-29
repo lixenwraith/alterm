@@ -29,11 +29,28 @@ func open() (master, slave *os.File, err error) {
 	if err == nil {
 		s, err = unix.Open(name, unix.O_RDWR|unix.O_NOCTTY|unix.O_CLOEXEC, 0)
 	}
+	if err == nil {
+		err = letters(s)
+	}
 	if err != nil {
 		unix.Close(m)
+		if s > 0 {
+			unix.Close(s)
+		}
 		return nil, nil, err
 	}
 	return os.NewFile(uintptr(m), "/dev/ptmx"), os.NewFile(uintptr(s), name), nil
+}
+
+// letters has the terminal, where a program leaves the line to it, erase a rune whole and not its
+// last byte, as FreeBSD's does from the start
+func letters(fd int) error {
+	t, err := unix.IoctlGetTermios(fd, getTermios)
+	if err != nil {
+		return err
+	}
+	t.Iflag |= unix.IUTF8
+	return unix.IoctlSetTermios(fd, unix.TCSETS, t)
 }
 
 // devName is the slave's of the master fd

@@ -40,15 +40,6 @@ Each closes with a command. For the last a client keeps the tab it shows, and th
 the server and the wire need nothing. Open is which of the two the next client finds, and what `alterm focus` then
 does for a client that goes its own way.
 
-## A letter of more bytes than one is erased by the byte
-
-- Priority: P3
-- Affected files: `pty/`
-
-A program that reads by the line (`cat`, `read` in dash) has the terminal erase, and that takes a byte of é and
-leaves another, as no terminal of alterm's has `IUTF8`, which tmux and xterm set. Closes with it set as the pair is
-opened, where the system has it.
-
 ## A command line is taken as the screen has it
 
 - Priority: P3
