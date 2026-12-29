@@ -15,6 +15,7 @@ const (
 	Double
 	Block // the whole of a cell
 	Half  // the half of it at the pane with the focus, for whose lines alone this is
+	Band  // for those alone too: a line of one thickness, the whole of a cell upright and the half of one across
 	Kinds
 )
 
@@ -35,7 +36,8 @@ type Lines struct {
 	Kind, Focused Kind
 	Mark          Mark
 	Arrows        [4]string // an Arrow's characters, a column each, along the line, by the Way it points; "" for this package's own
-	Drawn         bool      // the terminal draws DrawnWedge's runes
+	Drawn         bool      // the terminal draws the runes of DrawnWedge and DrawnBand
+	Whole         bool      // a band across is all of a cell too, for a terminal that may lack half blocks and colors
 }
 
 // Way is where a mark points
@@ -73,6 +75,9 @@ var joints = []rune("" +
 var (
 	halves  = [...]rune{PointsUp: '▀', PointsDown: '▄', PointsLeft: '▌', PointsRight: '▐'}
 	corners = [...][2]rune{PointsUp: {'▘', '▝'}, PointsDown: {'▖', '▗'}}
+	// what a band leaves of a cell that it turns a corner in, or a line goes on from: with the band as its ground
+	// there is no seam in that, whatever a font has a half end short of
+	beyond = [...]rune{PointsUp: '▄', PointsDown: '▀'}
 )
 
 // The marks: a block's tee is a stem cut out of it, and a half's a notch; an arrow is a small one, clear of
@@ -85,8 +90,8 @@ var (
 )
 
 // wedgeFirst is the first of the runes for wedges, which a window draws itself: of a plane that no font it is
-// given has any in
-const wedgeFirst = 0xf0000
+// given has any in; and bandFirst that of those for a band that lies across
+const wedgeFirst, bandFirst = 0xf0000, 0xf0100
 
 // DrawnWedge is what r is of the wedges that a window draws, and whether it is any: on a line of a kind, and
 // where it points
@@ -95,15 +100,31 @@ func DrawnWedge(r rune) (kind Kind, way Way, ok bool) {
 	return Kind(n / 4), Way(n & 3), n >= 0 && n < rune(Kinds)*4
 }
 
+// DrawnBand is what r is of a band that lies across, as a window draws it, and whether it is any: the pane is where
+// it points, up or down, and a line of a kind goes on from it the other way, or with Kinds none does
+func DrawnBand(r rune) (way Way, on Kind, ok bool) {
+	n := r - bandFirst
+	if on = Kind(n >> 1); on == Block {
+		on = Kinds
+	}
+	return Way(n & 1), on, n >= 0 && n <= rune(Block)<<1|1
+}
+
 // text is the mark that points a way on a line of a kind, and whether it is cut out of that. A wedge that
 // no window draws is a light stem.
 func (l *Lines) text(kind Kind, way Way) (text string, cut bool) {
+	if l.Mark == Wedge && l.Drawn {
+		return string(wedgeFirst + rune(kind)*4 + rune(way)), false
+	}
+	if kind == Band { // which is a block upright, and else a half
+		if kind = Block; way < PointsLeft && !l.Whole {
+			kind = Half
+		}
+	}
 	stem := int(kind) + 1
 	switch {
 	case l.Mark == NoMark:
 		return "", false
-	case l.Mark == Wedge && l.Drawn:
-		return string(wedgeFirst + rune(kind)*4 + rune(way)), false
 	case l.Mark == Arrow && l.Arrows[way] != "":
 		return l.Arrows[way], kind == Block
 	case l.Mark == Arrow:
@@ -132,7 +153,7 @@ const (
 // rule draws the lines between f's panes, joined where they meet, those at the pane with the focus in their
 // own kind and style, with the marks that point into it, and what f says of that one on its line. The one
 // line between two is at both: its first half is the first's, but where a mark or its own side tells whose
-// it is.
+// it is, and a band is whole.
 func (v *View) rule(f *Frame) {
 	if v.label = f.Label; len(f.Borders) == 0 {
 		return
@@ -153,7 +174,7 @@ func (v *View) rule(f *Frame) {
 	if of != nil {
 		q = of.Place
 	}
-	halved := len(f.Panes) == 2 && v.Lines.Mark == NoMark && kinds[1] != Half
+	halved := len(f.Panes) == 2 && v.Lines.Mark == NoMark && kinds[1] < Half
 	for _, l := range f.Borders {
 		each(l, func(x, y, i int) {
 			lines[i] = onLine
@@ -184,6 +205,8 @@ func (v *View) rule(f *Frame) {
 				c.Rune, c.Attrs = ' ', c.Attrs^terminal.AttrReverse
 			case Half:
 				c.Rune = half(q, x, y)
+			case Band:
+				v.band(lines, styles, q, x, y)
 			default:
 				c.Rune = v.joint(lines, kinds, x, y)
 			}
@@ -232,23 +255,64 @@ func (v *View) rule(f *Frame) {
 	}
 }
 
-// middle is where n cells of a side of so many begin that are free, the nearest to its middle, with one free
-// at either end if there is any such place; below 0 where there is none
+// middle is where n cells of a side of so many begin that are free, the nearest to its middle, so that a mark
+// steps aside for a joint alone and by no more than that takes; below 0 where there is none
 func middle(cells, n int, free func(k int) bool) int {
-	for beside := 1; beside >= 0; beside-- {
-		for off := range cells {
-			for _, at := range [...]int{(cells-n)/2 - off, (cells-n)/2 + off} {
-				k := at - beside
-				for k < at+n+beside && free(k) {
-					k++
-				}
-				if k == at+n+beside {
-					return at
-				}
+	for off := range cells {
+		for _, at := range [...]int{(cells-n)/2 - off, (cells-n)/2 + off} {
+			k := at
+			for k < at+n && free(k) {
+				k++
+			}
+			if k == at+n {
+				return at
 			}
 		}
 	}
 	return -1
+}
+
+// band draws a line's cell of that kind at the pane in q: all of one beside it, and of one above it or below it, its
+// corners' too, the half at its side, as thick as the line is upright where a window draws it. Another line goes on
+// from that, in the band's color where a window draws it, and else as the cell's other half in its own.
+func (v *View) band(lines []uint8, styles [2]terminal.Cell, q Rect, x, y int) {
+	c := &v.Cells[y*v.W+x]
+	if y >= q.Y && y < q.Y+q.H || v.Lines.Whole {
+		c.Rune, c.Attrs = ' ', c.Attrs^terminal.AttrReverse
+		return
+	}
+	way, on := PointsUp, y+1
+	if y < q.Y {
+		way, on = PointsDown, y-1
+	}
+	goesOn := on >= 0 && on < v.H && lines[on*v.W+x] != 0
+	switch alone := bandFirst + rune(Block)<<1 + rune(way); {
+	case v.Lines.Drawn && !goesOn:
+		c.Rune = alone
+	case v.Lines.Drawn && v.Lines.Kind == Block:
+		*c = over(alone, styles[1], styles[0])
+	case v.Lines.Drawn:
+		c.Rune = bandFirst + rune(v.Lines.Kind)<<1 + rune(way)
+	case goesOn:
+		*c = over(beyond[way], styles[0], styles[1])
+	case x < q.X || x >= q.X+q.W:
+		c.Rune, c.Attrs = beyond[way], c.Attrs^terminal.AttrReverse
+	default:
+		c.Rune = halves[way]
+	}
+}
+
+// over is a rune in the color of a line's style on that of another's. The terminal's own foreground is a ground in
+// reverse alone.
+func over(r rune, ink, ground terminal.Cell) terminal.Cell {
+	const fg, next = terminal.AttrFgColor, terminal.AttrBgColor / terminal.AttrFgColor
+	if ground.Attrs&terminal.AttrFgDefault == 0 {
+		return terminal.Cell{Rune: r, Fg: ink.Fg, Bg: ground.Fg, Attrs: ink.Attrs&fg | ground.Attrs&fg*next}
+	}
+	if ink.Attrs&terminal.AttrFgDefault != 0 { // the two are one color
+		r = ' '
+	}
+	return terminal.Cell{Rune: r, Fg: ground.Fg, Bg: ink.Fg, Attrs: ground.Attrs&fg | ink.Attrs&fg*next | terminal.AttrReverse}
 }
 
 // half is the rune of a line's cell of that kind: the half of it at the pane in q, or the quarter

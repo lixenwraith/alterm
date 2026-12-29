@@ -103,12 +103,14 @@ does for a client that goes its own way.
 
 ## The window's edge keeps its color as the settings are read again
 
-- Priority: P3, after terminal's window has the call
+- Priority: P2, with alterm's next terminal
 - Affected files: `client/`, `cmd/alterm/gui.go`
 
 A window takes the color of its pixels past the last whole cell as it opens (`Backdrop`), so a
-`background` read again is theirs at alterm's next start alone. Closes with a call of terminal's
-window that sets it, its owner's to add, and the client making that as it takes its settings.
+`background` read again is theirs at alterm's next start alone, and beside a pane with a `ground` that
+reaches the window's edge they stay in the `background`. Closes with alterm on terminal v0.45.0, whose
+window sets it (`SetBackdrop`): to the settings' as the client takes them, and to the pane's with the
+focus, its ground or its program's color, where that one is alone.
 
 ## FreeBSD is run in qemu alone
 

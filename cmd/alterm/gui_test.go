@@ -152,7 +152,7 @@ func press(term terminal.Terminal, ev terminal.Event) {
 // that, the same to either side of its middle; a block has it cut out and a half from behind
 func TestTheWindowsWedgeIsOnItsLineAndClearOfThePane(t *testing.T) {
 	hack := atlas.HackFamily()
-	lines, face := glyph.NewTextures(hack), &wedgeFace{lines: glyph.NewTextures(hack)}
+	lines, face := glyph.NewTextures(hack), &lineFace{lines: glyph.NewTextures(hack)}
 	if face.Cover(nil, []rune{'a'}, 8, 16, 13) {
 		t.Error("it draws a letter")
 	}
@@ -163,6 +163,12 @@ func TestTheWindowsWedgeIsOnItsLineAndClearOfThePane(t *testing.T) {
 			continue
 		}
 		drawn++
+		band := kind == view.Band // which is a half across, and else a block
+		if band && way < view.PointsLeft {
+			kind = view.Half
+		} else if band {
+			kind = view.Block
+		}
 		for h := 12; h <= 96; h++ {
 			w := h / 2
 			fails := func(why string, v ...any) {
@@ -170,6 +176,9 @@ func TestTheWindowsWedgeIsOnItsLineAndClearOfThePane(t *testing.T) {
 				t.Fatalf("on a line of kind %d, pointing %d, %d pixels a line: "+why, append([]any{kind, way, h}, v...)...)
 			}
 			mask, line := make([]byte, w*h), lines.Cover(ruled[kind][way], 0, w, h)
+			if band && kind == view.Half {
+				face.band(line, way, view.Kinds, w, h)
+			}
 			if !face.Cover(mask, []rune{r}, w, h, 0) {
 				fails("it is not drawn")
 			}
@@ -226,6 +235,51 @@ func TestTheWindowsWedgeIsOnItsLineAndClearOfThePane(t *testing.T) {
 	}
 	if drawn != int(view.Kinds)*4 {
 		t.Errorf("%d wedges are drawn", drawn)
+	}
+}
+
+// A band that the window draws is as thick across as upright, where it fills its cell, at any size of the text: that
+// lies at the side of the pane, a line that goes on from there does so as the font has it, and one beside its corner
+// touches it
+func TestTheWindowsBandIsOfOneThickness(t *testing.T) {
+	hack := atlas.HackFamily()
+	lines, face := glyph.NewTextures(hack), &lineFace{lines: glyph.NewTextures(hack)}
+	drawn := 0
+	for r := rune(0xf0100); r < 0xf0200; r++ {
+		way, on, ok := view.DrawnBand(r)
+		if !ok {
+			continue
+		}
+		drawn++
+		for h := 12; h <= 96; h++ {
+			w := h / 2
+			mask, want := make([]byte, w*h), make([]byte, w*h)
+			if on < view.Kinds {
+				copy(want, lines.Cover(ruled[on][view.PointsLeft], 0, w, h))
+			}
+			first := 0 // the band's first row
+			if way == view.PointsDown {
+				first = h - w
+			}
+			for i := range w * w {
+				want[first*w+i] = 255
+			}
+			if !face.Cover(mask, []rune{r}, w, h, 0) || !slices.Equal(mask, want) {
+				t.Fatalf("%x at %d pixels a line is no band of %d rows from %d on", r, h, w, first)
+			}
+			for _, beside := range [...]view.Kind{view.Light, view.Heavy, view.Double} {
+				line, touches := lines.Cover(ruled[beside][view.PointsUp], 0, w, h), false
+				for y := max(first-1, 0); y <= min(first+w, h-1); y++ {
+					touches = touches || line[y*w] > 0
+				}
+				if !touches {
+					t.Fatalf("at %d pixels a line one of kind %d is parted from a band's corner", h, beside)
+				}
+			}
+		}
+	}
+	if drawn != 2*4 {
+		t.Errorf("%d bands are drawn", drawn)
 	}
 }
 

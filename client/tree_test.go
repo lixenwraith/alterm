@@ -520,6 +520,44 @@ func TestTheBordersAreInTheSettingsStyles(t *testing.T) {
 	}
 }
 
+// Nested, a band is half a cell across where the terminal has 256 colors or more, and on one of fewer, as a console,
+// or with none asked for a whole one from end to end: a blank in reverse, which any terminal has. A kind for the
+// lines nested alone goes ahead of it, and the window has the band whatever that is.
+func TestABandNestedIsAsTheTerminalHasIt(t *testing.T) {
+	const band, nested = "[panes]\nfocused = { kind = \"band\" }\n", "[panes]\nfocused = { kind = \"band\", nested = \"half\" }\n"
+	for _, c := range []struct {
+		text    string
+		mode    terminal.ColorMode
+		window  bool
+		across  rune
+		reverse bool
+	}{
+		{band, terminal.ColorModeTrueColor, false, '▄', false}, {band, terminal.ColorMode256, false, '▄', false},
+		{band, terminal.ColorMode16, false, ' ', true}, {band, terminal.ColorModeNone, false, ' ', true},
+		{nested, terminal.ColorMode16, false, '▄', false}, {nested, terminal.ColorMode16, true, 0xf0107, false},
+	} {
+		d := newDesk(21, 10)
+		d.depth = c.mode
+		var on terminal.Terminal = d.fake
+		if c.window {
+			on = d
+		}
+		o := &over{t: t, hub: newHub(), term: d.fake}
+		o.client = newClient(on, io.Discard, set(t, "nested_chords = true\n"+c.text+paneKeys))
+		o.hub.serves(o.client, Ask{})
+		o.settles()
+		o.press("alt_d")
+		o.settles()
+		at := o.focus.pane.Place // the lower one's, below its line
+		frame, _ := o.term.last()
+		for x, got := range frame[(at.Y-1)*21:][:21] {
+			if got.Rune != c.across || got.Attrs&terminal.AttrReverse != 0 != c.reverse {
+				t.Fatalf("%q, of colors %d, in a window %v: cell %d of the line across is %q, %+v, want %q", c.text, c.mode, c.window, x, got.Rune, got, c.across)
+			}
+		}
+	}
+}
+
 // A client that starts shows the group shown last, or the one asked for, with a session of it its
 // pane given the focus, and has the panes take its sizes though it typed nothing; it starts a session
 // where there is no group or it is asked to; and it shows none that is not there

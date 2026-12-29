@@ -365,7 +365,7 @@ type View struct {
 	// Lines is how those are drawn beside their styles
 	Lines Lines
 	// Dim has the panes without the focus dimmed, and Ground is the colors the one with it has in
-	// Own's place beside others, nil for those
+	// Own's place, nil for those
 	Dim    bool
 	Ground *Palette
 	// Idle is the cursor of a pane without the focus, drawn in its cells: a block, or else a line
@@ -799,7 +799,7 @@ func (v *View) beside(dst [][]core.Extra, x, y int, extras []core.Extra, links m
 // frame is drawn whole for a change of
 func (p *Pane) anew(v *View, lead int, focused bool) {
 	s, own := p.Screen, v.Own
-	if focused && v.Ground != nil && len(v.panes) > 1 {
+	if focused && v.Ground != nil {
 		own = v.Ground
 	}
 	blank := own.blank()

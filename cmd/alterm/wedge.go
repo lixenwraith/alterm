@@ -10,10 +10,10 @@ import (
 	"github.com/lixenwraith/terminal/glyph"
 )
 
-// wedgeFace is a face of the window's font that draws view's wedges with the line each is on: the line as
-// the font has it, going on through its cell, and a wedge from that to a tip that is clear of the pane it
-// points into, as no character of a font is
-type wedgeFace struct {
+// lineFace is a face of the window's font that draws what no character of a font is of view's lines: its bands
+// that lie across, and its wedges with the line each is on: the line as the font has it, going on through its
+// cell, and a wedge from that to a tip that is clear of the pane it points into
+type lineFace struct {
 	mu    sync.Mutex
 	lines *glyph.Textures
 }
@@ -25,17 +25,49 @@ var ruled = [view.Kinds][4]rune{
 	view.Double: {'═', '═', '║', '║'},
 	view.Block:  {'█', '█', '█', '█'},
 	view.Half:   {'▀', '▄', '▌', '▐'},
+	view.Band:   {0, 0, '█', '█'},
 }
 
-// Cover draws a wedge, on a block as cut out of it, and on a half, which is at the pane, from its far side
-func (f *wedgeFace) Cover(mask []byte, runes []rune, width, height, _ int) bool {
+// line is the mask of a line's rune
+func (f *lineFace) line(r rune, width, height int) []byte {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.lines.Cover(r, 0, width, height)
+}
+
+// band draws a band that lies across at the side of the pane, as many pixels high as a cell is wide, on the line
+// that goes on from it, if any does
+func (f *lineFace) band(mask []byte, way view.Way, on view.Kind, width, height int) {
+	from := 0
+	if way == view.PointsDown {
+		from = height - width
+	}
+	if clear(mask); on < view.Kinds {
+		copy(mask, f.line(ruled[on][view.PointsLeft], width, height))
+	}
+	for i := range mask[from*width:][:width*width] {
+		mask[from*width+i] = 255
+	}
+}
+
+// Cover draws a band, or a wedge: on a block as cut out of it, and on a half, which is at the pane, from its far
+// side, as on a band that is either
+func (f *lineFace) Cover(mask []byte, runes []rune, width, height, _ int) bool {
+	if way, on, ok := view.DrawnBand(runes[0]); ok && len(runes) == 1 {
+		f.band(mask, way, on, width, height)
+		return true
+	}
 	kind, way, ok := view.DrawnWedge(runes[0])
 	if !ok || len(runes) != 1 {
 		return false
 	}
-	f.mu.Lock()
-	line := f.lines.Cover(ruled[kind][way], 0, width, height)
-	f.mu.Unlock()
+	var line []byte
+	if kind == view.Band && way < view.PointsLeft {
+		line, kind = make([]byte, len(mask)), view.Half
+		f.band(line, way, view.Kinds, width, height)
+	} else if line = f.line(ruled[kind][way], width, height); kind == view.Band {
+		kind = view.Block
+	}
 	upright, across, w := way >= view.PointsLeft, height, float64(width)
 	if upright {
 		across = width

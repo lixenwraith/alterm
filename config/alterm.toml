@@ -401,8 +401,8 @@ right = []           # the pieces at its right
 [panes]              # the panes of a tab
 # the lines between them: light, heavy, double or block; and with no style the window's or the terminal's own colors
 line = { kind = "light", style = "" }
-# over that, where one is at the pane with the focus: half too, of a cell, at its side; empty, as the others are; and
-# nested another kind, or empty that one
+# over that, where one is at the pane with the focus: half too, of a cell, at its side; or band, solid and as thick
+# across as upright; empty, as the others are; and nested another kind, or empty that one
 focused = { kind = "", nested = "", style = "#00cd00" }
 # what points into that pane from the middle of each of its lines: none; wedge, drawn on the line in the window, and
 # nested a tee with a light stem; tee, of the line's own kind; or arrow, by the characters below
@@ -410,7 +410,7 @@ mark = "none"
 # an arrow's characters by where it points, up to 5 along the line; empty, alterm's own
 arrows = { up = "", down = "", left = "", right = "" }
 dim = false          # whether the panes without the focus are dimmed
-ground = ""          # of several, the background of the one with the focus, "#rrggbb"; empty, as any other's
+ground = ""          # the background of the one with the focus, "#rrggbb"; empty, as any other's
 # the prompt of a command that failed, of a shell that marks its own: its lines' background, "#rrggbb"; empty, none
 prompt_failed = { ground = "" }
 label = []           # that one's program and dir, or either, on the line above it, or else on the one below

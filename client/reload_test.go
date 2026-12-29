@@ -300,12 +300,17 @@ func TestSettingsReadAgainAreAsTheLastFileHasThem(t *testing.T) {
 				want = first
 				want.File = path
 			}
-			drawn := want.Panes.DrawnWedge
+			drawn := want.Panes.Drawn
 			own, servers := want.Keep(&first)
 
 			window := r.IntN(2) == 0
-			if window && drawn && !want.Panes.DrawnWedge {
-				own = append(own, "panes.mark")
+			if window && drawn && !want.Panes.Drawn {
+				if want.Panes.Mark == config.MarkWedge {
+					own = append(own, "panes.mark")
+				}
+				if want.Panes.FocusedKind == config.LineBand {
+					own = append(own, "panes.focused.kind")
+				}
 			}
 			p, q := play(first, window), play(want, window)
 			tabs, shown, title, split := 1+r.IntN(3), r.IntN(3), r.IntN(2) == 0, r.IntN(2) == 0
