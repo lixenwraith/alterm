@@ -646,23 +646,22 @@ func bitset(dst []uint64, n int) []uint64 {
 func (v *VT) Rows(dst []core.Cell, y, n int) {
 	for i := range n {
 		row, out := y+i, dst[i*v.cols:(i+1)*v.cols]
+		var r int32
 		switch {
 		case uint(row) < uint(v.rows):
-			v.copyRow(out, v.scr[row])
+			r = v.scr[row]
 		case row < 0 && row >= -v.hist.n:
 			unpack(out, v.hist.row(v.hist.n+row))
+			continue
 		case v.isBehind(row):
-			v.copyRow(out, v.screens[0][row-core.Behind])
+			r = v.screens[0][row-core.Behind]
 		default:
 			clearCells(out)
+			continue
 		}
-	}
-}
-
-// copyRow copies the cells of pool row r, as many as out has
-func (v *VT) copyRow(out []core.Cell, r int32) {
-	if v.slots[r].text == 0 || !v.readText(out, r) {
-		copy(out, v.cells[int(r)*v.stride:])
+		if v.slots[r].text == 0 || !v.readText(out, r) {
+			copy(out, v.cells[int(r)*v.stride:])
+		}
 	}
 }
 
