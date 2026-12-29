@@ -33,7 +33,8 @@ type Badge struct {
 }
 
 // When is when a piece shows: always, or while the prefix waits for a key, and else as blank cells of
-// its width; or by the last command, as it failed, as it runs or as it ended well, and else in no cell
+// its width; or by the last command, as it failed, as it runs or as it ended well, or by a line that alterm edits, and
+// else in no cell
 type When uint8
 
 const (
@@ -42,10 +43,20 @@ const (
 	WhenFailed
 	WhenRuns
 	WhenPassed
+	WhenInsert // from here on by who edits the line of the shell with the focus: alterm, in a mode,
+	WhenCommand
+	WhenVisual
+	WhenReplace
+	WhenShell // or, lent it, the shell
 )
 
 // whens are those the settings file names
-var whens = [...]string{WhenPrefix: "prefix", WhenFailed: "failed", WhenRuns: "runs", WhenPassed: "passed"}
+var whens = [...]string{WhenPrefix: "prefix", WhenFailed: "failed", WhenRuns: "runs", WhenPassed: "passed",
+	WhenInsert: "insert", WhenCommand: "command", WhenVisual: "visual", WhenReplace: "replace", WhenShell: "shell"}
+
+// OfLast and OfLine report whether w is by the last command, and by a line that alterm edits
+func (w When) OfLast() bool { return w >= WhenFailed && w <= WhenPassed }
+func (w When) OfLine() bool { return w >= WhenInsert }
 
 // Row is when the strip has a row of its own: always, or while there are two tabs or more
 type Row uint8
@@ -122,7 +133,7 @@ type Part struct {
 	Before, After string
 }
 
-// Name is a name in a text: down to NameTook a side's, and from NameNumber on a tab's
+// Name is a name in a text: down to NameKeys a side's, and from NameNumber on a tab's
 type Name uint8
 
 const (
@@ -132,6 +143,8 @@ const (
 	NameGroup        // the tabs' group, by its name
 	NameStatus       // the last command's status
 	NameTook         // and how long it took
+	NameMode         // the mode of the line that alterm edits, as a when names it
+	NameKeys         // and what was pressed there of a command
 	NameNumber       // the tab's number
 	NameTitle        // the title its program set
 	NameProgram      // its program's name
@@ -140,7 +153,7 @@ const (
 )
 
 // names are the names as a text has them in its braces
-var names = [Names]string{NameHost: "host", NamePrefix: "prefix", NameGroup: "group", NameStatus: "status", NameTook: "took",
+var names = [Names]string{NameHost: "host", NamePrefix: "prefix", NameGroup: "group", NameStatus: "status", NameTook: "took", NameMode: "mode", NameKeys: "keys",
 	NameNumber: "number", NameTitle: "title", NameProgram: "name", NameMarks: "marks"}
 
 // Values are what each name of a text stands for, "" for nothing
@@ -297,9 +310,9 @@ func readStrip(t *strip, refuse func(key, format string, v ...any), pick func(ke
 	side := func(key string, pieces []piece) (side []Piece) {
 		for i, p := range pieces {
 			key := fmt.Sprintf("%s[%d]", key, i)
-			read, kinds := Piece{Style: style(key, p.Style), When: shows(key, p.When, WhenPassed)}, 0
+			read, kinds := Piece{Style: style(key, p.Style), When: shows(key, p.When, WhenShell)}, 0
 			if p.Text != nil {
-				read.Text = text(key, *p.Text, NameHost, NameTook)
+				read.Text = text(key, *p.Text, NameHost, NameKeys)
 				kinds++
 			}
 			if p.Run != nil {

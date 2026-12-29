@@ -60,11 +60,23 @@ func TestTheSettingsFileIsTheDefaultsAndTheListing(t *testing.T) {
 	}
 	for _, windows := range []bool{false, true} {
 		f, _ := defaults(windows)
-		want, faults := f.config([len(tables)]spelled{})
+		want, faults := f.config([allTables]spelled{})
 		if cfg, err := read([]byte(shipped(windows)), windows); err != nil || len(faults) > 0 || !reflect.DeepEqual(cfg, want) {
 			t.Errorf("on Windows %v: it is refused with %v, or read otherwise than no file is", windows, err)
 		}
 		for i, keys := range f.keys() {
+			if i >= len(tables) {
+				of := lineTables[i-len(tables)]
+				for _, a := range of.names {
+					if _, there := (*keys)[a.name]; !there {
+						t.Errorf("%v.%s is not there", tableOf(i), a.name)
+					}
+				}
+				if len(*keys) != len(of.names) {
+					t.Errorf("%v has %d keys, and alterm %d", tableOf(i), len(*keys), len(of.names))
+				}
+				continue
+			}
 			for _, c := range commands {
 				if _, there := (*keys)[c.name]; there != (c.at&tables[i].at != 0) {
 					t.Errorf("%s.%s is there: %v", tables[i].name, c.name, there)
@@ -115,6 +127,9 @@ var others = map[string][]string{
 	"strip.ended": {`{ mark = "*" }`, `{ mark = "", style = "#87d787" }`}, "panes.prompt_failed": {`{ ground = "#4a1212" }`}, "strip.failed": {`{ mark = "x", style = "bold" }`, `{ style = "" }`},
 	"strip.right": {`[{ run = ["a"], every = 5 }]`}, "panes.line": {`{ style = "#262626" }`, `{ kind = "heavy" }`}, "panes.focused": {"{}", `{ kind = "half" }`, `{ nested = "double" }`}, "panes.mark": {`"tee"`}, "panes.arrows": {`{ up = "^" }`}, "panes.step": {"9"}, "panes.dim": {"true"}, "panes.ground": {`"#14202c"`}, "panes.label": {`["dir", "program"]`, "[\n  \"program\", # which\n]"}, "cursor.color": {`"#2ee66b"`}, "cursor.block": {`{ color = "#ffb000" }`, "{}"}, "cursor.underline": {`{ as = "bar" }`}, "cursor.bar": {`{ color = "#2ee66b", as = "block" }`}, "cursor.shape": {`"bar"`},
 	"cursor.blink": {`"always"`}, "cursor.blink_time": {"250"}, "cursor.blink_rest": {"0"}, "cursor.pane_unfocused": {`{ shape = "underline" }`}, "cursor.find": {`{ time = 1000 }`, `{ lines = "#d0b060" }`}, "cursor.window_unfocused": {`{ shape = "none", color = "#555555" }`}, "links.modifier": {`"alt"`}, "links.schemes": {"[]", `["gemini"]`},
+	"line.edit": {`"vi"`}, "line.begins": {`"command"`}, "line.clipboard": {"true"}, "line.cursor": {"{}", `{ command = "underline" }`},
+	"line.insert": {`{ enter = "ctrl_j" }`, `{ search = ["up", "ctrl_r"] }`}, "line.command": {`{ search = "k", complete = "" }`, "{}"}, "vi.insert": {`{ command = ["escape", "ctrl_c"] }`},
+	"vi.command": {`{ undo = "d" }`, `{ count = "", delete_one = "1" }`, `{ replace_one = "3", redo = "g" }`}, "vi.visual": {`{ delete = "o" }`}, "vi.object": {`{ inner_word = "i" }`, `{ around_angles = "a t" }`},
 	"restore.every": {"0", "900"}, "restore.history": {"2_000"},
 	"restore.programs": {`{ htop = { run = ["htop"] } }`, `{ nvim = [{ file = "Session.vim", run = ["nvim", "-S"] }, { run = ["nvim"] }] }`},
 	"links.opener":     {`["a", "b"]`}, "colors.foreground": {`"#a9b1d6"`}, "colors.background": {`"#1a1b26"`}, "colors.palette": {strings.TrimPrefix(sixteen("#0a0b0c"), "palette = ")},

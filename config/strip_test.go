@@ -80,7 +80,7 @@ func sound(s *Strip) bool {
 		return true
 	}
 	for _, p := range append(append([]Piece{}, s.Left...), s.Right...) {
-		if !text(p, NameHost, NameTook) || parseClock(p.Time.Format) != nil || parseClock(p.Began.Format) != nil || p.Run != nil && (len(p.Run) == 0 || p.Run[0] == "" || p.Every < time.Second || p.Every > 24*time.Hour) {
+		if !text(p, NameHost, NameKeys) || parseClock(p.Time.Format) != nil || parseClock(p.Began.Format) != nil || p.Run != nil && (len(p.Run) == 0 || p.Run[0] == "" || p.Every < time.Second || p.Every > 24*time.Hour) {
 			return false
 		}
 	}
@@ -121,8 +121,8 @@ func TestAPieceIsRefusedByItsKey(t *testing.T) {
 		"[strip]\nright = [{ text = \"a\", utc = false }]":              "strip.right[0].utc: it is a clock's",
 		"[strip]\ntab = { time = \"%T\" }":                              `"strip.tab.time"`,
 		"[strip]\ntab = { run = [\"date\"], every = 1 }":                `line 2: unknown key "strip.tab.run"`,
-		"[strip]\nleft = [{ text = \"a\" }, { text = \"{hsot}\" }]":     `strip.left[1].text: "{hsot}" is not host, prefix, group, status or took`,
-		"[strip]\nleft = [{ text = \"{title}\" }]":                      `strip.left[0].text: "{title}" is not host, prefix, group, status or took`,
+		"[strip]\nleft = [{ text = \"a\" }, { text = \"{hsot}\" }]":     `strip.left[1].text: "{hsot}" is not host, prefix, group, status, took, mode or keys`,
+		"[strip]\nleft = [{ text = \"{title}\" }]":                      `strip.left[0].text: "{title}" is not host, prefix, group, status, took, mode or keys`,
 		"[strip]\ntab = { text = \"{number}{host}\" }":                  `strip.tab.text: "{host}" is not number, title, name or marks`,
 		"[strip]\nshown = { text = \"{}\" }":                            `strip.shown.text: "{}" is not number`,
 		"[strip]\nshown = { text = \"{number title}\" }":                `strip.shown.text: "{number title}" is not number`,
@@ -132,7 +132,7 @@ func TestAPieceIsRefusedByItsKey(t *testing.T) {
 		"[strip]\ntab = { text = \"{({number}\" }":                      "strip.tab.text: a brace stands alone",
 		"[strip]\ntab = { text = \"\\u001b[1m{number}\" }":              "strip.tab.text: it holds a control character",
 		"[strip]\ntab = { text = \"{\\t number}\" }":                    "strip.tab.text: it holds a control character",
-		"[strip]\nright = [{ text = \"a\", when = \"scrolled\" }]":      `strip.right[0].when: "scrolled" is not prefix, failed, runs or passed`,
+		"[strip]\nright = [{ text = \"a\", when = \"scrolled\" }]":      `strip.right[0].when: "scrolled" is not prefix, failed, runs, passed, insert, command, visual, replace or shell`,
 		"[strip]\ntab = { text = \"a\", when = \"failed\" }":            `strip.tab.when: "failed" is not prefix`,
 		"[strip]\ntab = { text = \"{status}\" }":                        `strip.tab.text: "{status}" is not number`,
 		"[strip]\nright = [{ began = \"%T\", time = \"%T\" }]":          "strip.right[0]: it has 2 of text",

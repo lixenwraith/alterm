@@ -930,6 +930,146 @@ output_copy = ""
 command_select = ""
 command_copy = ""
 
+[line]               # a shell's line at its prompt, edited here and sent whole, where the shell has the README's lines for it
+edit = "shell"       # by whose keys: the shell's own, or vi, those below
+begins = "insert"    # the mode a line begins in: insert or command
+clipboard = false    # whether what names no register goes by the clipboard
+# the cursor's shape in each mode, drawn as [cursor] has that shape: block, underline or bar
+cursor = { insert = "bar", command = "block", visual = "block", replace = "underline" }
+
+[line.insert]        # keys ahead of [vi.insert]'s; a chord that neither has is the shell's
+enter = "enter"
+row_new = "alt_enter" # one more row
+complete = "tab"     # the shell completes, and the line is back with the next key that types
+history_prev = "up"  # a row up, and from the first one the line before in the shell's history
+history_next = "down"
+search = "ctrl_r"    # the shell's search: every key is its own until escape
+redraw = "ctrl_l"    # the shell's, and the line is back at once
+interrupt = "ctrl_c"
+end = "ctrl_d"       # of an empty line alone
+
+[line.command]       # keys ahead of [vi.command]'s
+enter = "enter"
+row_new = ""
+complete = ""
+history_prev = ["k", "up"]
+history_next = ["j", "down"]
+search = ["/", "?"]
+redraw = "ctrl_l"
+interrupt = "ctrl_c"
+end = "ctrl_d"
+
+[vi.insert]          # vi's keys, each one or several with a blank between, pressed one behind another
+command = "escape"
+erase = ["backspace", "ctrl_h"]
+erase_word = "ctrl_w"
+erase_line = "ctrl_u"
+delete = "delete"
+left = "left"
+right = "right"
+row_up = "up"
+row_down = "down"
+word_forth = "ctrl_right"
+word_back = "ctrl_left"
+line_start = "home"
+line_end = "end"
+literal = "ctrl_v"   # the next key as it types, a tab too
+register = ""        # puts the one named behind it; vi's own, ctrl_r, is the search above
+
+[vi.command]         # motions count behind an operator and in visual mode too
+# a count's digits in their order, the first of them line_start where no count is begun
+count = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"]
+left = ["h", "left", "backspace"]
+right = ["l", "right", "space"]
+row_up = ["k", "up"]
+row_down = ["j", "down"]
+word_forth = ["w", "ctrl_right"]
+word_back = ["b", "ctrl_left"]
+word_end = "e"
+word_end_back = "g e"
+blank_word_forth = "W" # a word up to the next blank
+blank_word_back = "B"
+blank_word_end = "E"
+blank_word_end_back = "g E"
+line_start = "home"
+line_first = ["^", "_"]
+line_end = ["$", "end"]
+column = "|"
+top = "g g"
+bottom = "G"
+find_forth = "f"     # and a character, as the three below
+find_back = "F"
+till_forth = "t"
+till_back = "T"
+find_again = ";"
+find_other = ","
+pair = "%"
+delete = "d"         # an operator: a motion or an object behind it, or its last key again for whole rows
+change = "c"
+copy = "y"
+lower = "g u"
+upper = "g U"
+swap_case = "g ~"
+delete_one = ["x", "delete"]
+delete_one_back = "X"
+delete_to_end = "D"
+change_to_end = "C"
+copy_to_end = "Y"    # as Neovim has it; vi's own is the row
+change_one = "s"
+change_row = "S"
+swap_case_one = "~"
+replace_one = "r"
+replace = "R"
+put_behind = "p"
+put_ahead = "P"
+join = "J"
+undo = "u"
+redo = "ctrl_r"
+again = "."
+register = "\""      # and its name: a to z, A to Z, 0 to 9, -, _, + the clipboard, * the primary selection
+insert = "i"
+insert_first = "I"
+append = "a"
+append_end = "A"
+open_below = "o"
+open_above = "O"
+visual = "v"
+visual_rows = "V"
+visual_again = "g v"
+leave = "escape"     # what was begun of a command
+
+[vi.visual]          # keys ahead of [vi.command]'s
+other_end = "o"
+delete = ["d", "x", "delete"]
+delete_rows = ["D", "X"]
+change = ["c", "s"]
+change_rows = ["C", "S", "R"]
+copy_rows = "Y"
+lower = "u"
+upper = "U"
+swap_case = "~"
+leave = "escape"
+
+[vi.object]          # behind an operator and in visual mode
+inner_word = "i w"
+around_word = "a w"
+inner_blank_word = "i W"
+around_blank_word = "a W"
+inner_double_quotes = "i \""
+around_double_quotes = "a \""
+inner_single_quotes = "i '"
+around_single_quotes = "a '"
+inner_back_quotes = "i `"
+around_back_quotes = "a `"
+inner_parens = ["i (", "i )", "i b"] # those around the cursor, or else the next ones
+around_parens = ["a (", "a )", "a b"]
+inner_brackets = ["i [", "i ]"]
+around_brackets = ["a [", "a ]"]
+inner_braces = ["i {", "i }", "i B"]
+around_braces = ["a {", "a }", "a B"]
+inner_angles = ["i <", "i >"]
+around_angles = ["a <", "a >"]
+
 # programs of your own, each by a name that [bindings] and [chords] then bind as a command's:
 # name = { run = ["a program", "its argument"], place = "tab" }
 [programs]

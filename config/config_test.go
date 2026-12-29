@@ -15,6 +15,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/lixenwraith/alterm/edit"
 	"github.com/lixenwraith/color"
 	"github.com/lixenwraith/terminal"
 	"github.com/lixenwraith/toml"
@@ -285,6 +286,18 @@ func TestAValueAltermCannotUseIsRefusedByItsKey(t *testing.T) {
 		"[cursor]\nfind = { pane = \"\" }":                                   "cursor.find.pane: \"\" is no color",
 		"[cursor]\nfind = { time = 99 }":                                     "cursor.find.time: 99 is not from 100 to 10000",
 		"[cursor]\nwindow_unfocused = { shape = \"thin\" }":                  "cursor.window_unfocused.shape: \"thin\" is not none, block, underline, bar or hollow",
+		"[line]\nedit = \"emacs\"":                                           "line.edit: \"emacs\" is not shell or vi",
+		"[line]\nbegins = \"visual\"":                                        "line.begins: \"visual\" is not insert or command",
+		"[line]\ncursor = { visual = \"none\" }":                             "line.cursor.visual: \"none\" is not block, underline or bar",
+		"[line.insert]\nsearch = \"x\"":                                      "line.insert.search: x types, which in a mode that types is that text",
+		"[vi.insert]\ncommand = \"j k\"":                                     "vi.insert.command: j types",
+		"[vi.command]\nundo = \"g d\"\nredo = \"g d\"":                       "vi.command.redo: g d is undo's key",
+		"[vi.command]\nundo = \"g\"\ntop = \"g t\"":                          "vi.command.undo: g begins as top's key does, g t",
+		"[vi.command]\ncount = [\"1\", \"2\"]":                               "vi.command.count: it has 2 keys, not one for each digit from 0 to 9",
+		"[vi.object]\ninner_word = \"a b c d e\"":                            "vi.object.inner_word: \"a b c d e\" is 5 keys, more than 4",
+		"[vi.object]\ninner_word = \"i ctrl\"":                               "vi.object.inner_word: \"ctrl\" names no key",
+		"[vi.command]\nlist = \"l\"":                                         "unknown key \"vi.command.list\"",
+		"[vi]\ncommand = 3":                                                  "vi.command: ",
 	} {
 		_, err := Load(settings(t, text))
 		switch {
@@ -509,7 +522,7 @@ const alone = "new = \"alt_c\"\nnext = \"alt_n\"\nprev = \"alt_p\"\ndetach = \"a
 func TestAChordFillsTheScreenOnWindowsAlone(t *testing.T) {
 	for windows, want := range map[bool][]Chord{true: {{Key: terminal.KeyF11}, {Key: terminal.KeyEnter, Mods: alt}}, false: nil} {
 		f, _ := defaults(windows)
-		cfg, faults := f.config([len(tables)]spelled{})
+		cfg, faults := f.config([allTables]spelled{})
 		if got := cfg.Chords[CommandFullscreen]; len(faults) > 0 || !slices.Equal(got, want) {
 			t.Errorf("on Windows %v: %v, and full screen by %q, want %q", windows, faults, got, want)
 		}
@@ -562,7 +575,11 @@ func FuzzAnySettingsAreTakenOrRefused(f *testing.F) {
 		"[strip]\nright = [{ text = \" {status}{ took}\", when = \"failed\" }, { began = \" %H:%M\", utc = true, when = \"passed\" }, { text = \"{took}\", when = \"runs\" }]\nended = { mark = \"*\" }\nfailed = { mark = \"\\u2717\", style = \"bold\" }\n",
 		"[bindings]\nprompt_prev = \"[\"\nselect = \"space\"\noutput_copy = \"o\"\n[chords]\nprompt_prev = \"alt_[\"\nfailed_prev = \"f9\"\n[select]\nprompt_next = [\"]\", \"}\"]\noutput_select = \"o\"\n",
 		"[cursor]\ncolor = \"#ffb000\"\nbar = { color = \"#2ee66b\", as = \"block\" }\nunderline = {}\nshape = \"bar\"\nblink = \"always\"\nblink_time = 100\nblink_rest = 0\n" +
-			"pane_unfocused = { shape = \"underline\", color = \"#555555\" }\nwindow_unfocused = { shape = \"hollow\" }\nfind = { lines = \"#d0b060\", time = 900 }\n[chords]\ncursor_find = \"f9\"\n"} {
+			"pane_unfocused = { shape = \"underline\", color = \"#555555\" }\nwindow_unfocused = { shape = \"hollow\" }\nfind = { lines = \"#d0b060\", time = 900 }\n[chords]\ncursor_find = \"f9\"\n",
+		"[line]\nedit = \"vi\"\n", "[line]\nedit = \"vi\"\nbegins = \"command\"\nclipboard = true\ncursor = { insert = \"block\", replace = \"bar\" }\n[line.insert]\nenter = [\"enter\", \"ctrl_j\"]\nsearch = \"\"\n[line.command]\nsearch = \"space s\"\n",
+		"line.edit = \"vi\"\n[vi]\ninsert = { command = [\"escape\", \"ctrl_[\"] }\n[vi.command]\nundo = \"d\"\nredo = [\"g\", \"U\"]\ncount = \"\"\n[vi.visual]\ndelete = \"o\"\n[vi.object]\ninner_word = [\"i w\", \"i space\"]\n",
+		"[line]\nedit = \"vi\"\n[vi.command]\ndelete_one = \"1\"\nleave = \"ctrl_ctrl\"\ncount = [\"0\", \"!\", \"@\", \"#\", \"$\", \"%\", \"^\", \"&\", \"*\", \"\"]\n",
+		"[strip]\nright = [{ text = \" {mode}{ keys} \", when = \"command\" }, { text = \"{keys}\", when = \"shell\" }]\n"} {
 		f.Add([]byte(text))
 	}
 	f.Fuzz(func(t *testing.T, data []byte) {
@@ -648,12 +665,13 @@ func FuzzAnySettingsAreTakenOrRefused(f *testing.F) {
 			f.Panes.Label = append(f.Panes.Label, paneLabels[l])
 		}
 		spellCursor(&f, &cfg.Cursor)
+		spellLine(t, &f, &cfg.Line)
 		f.TapTime = int(cfg.TapTime / time.Millisecond)
 		text, err := toml.Marshal(f)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if back, err := read(text, false); err != nil || back.Prefix != cfg.Prefix || back.TapTime != cfg.TapTime || back.Colors != cfg.Colors || !reflect.DeepEqual(back.Strip, cfg.Strip) || !reflect.DeepEqual(back.Panes, cfg.Panes) || back.Cursor != cfg.Cursor ||
+		if back, err := read(text, false); err != nil || back.Prefix != cfg.Prefix || back.TapTime != cfg.TapTime || back.Colors != cfg.Colors || !reflect.DeepEqual(back.Strip, cfg.Strip) || !reflect.DeepEqual(back.Panes, cfg.Panes) || back.Cursor != cfg.Cursor || !reflect.DeepEqual(back.Line, cfg.Line) ||
 			!reflect.DeepEqual(back.Bindings, cfg.Bindings) || !reflect.DeepEqual(back.Chords, cfg.Chords) || !reflect.DeepEqual(back.Select, cfg.Select) || !reflect.DeepEqual(back.Programs, cfg.Programs) {
 			t.Fatalf("written as\n%s\nthe keys read back as %v, %v, %v, the strip as %+v, %v", text, back.Prefix, back.Bindings, back.Chords, back.Strip, err)
 		}
@@ -665,6 +683,42 @@ func spelledInk(i Ink) string {
 		return i.Hex()
 	}
 	return ""
+}
+
+// spellLine has f spell how a line is edited, in which no key begins as another of its table does
+func spellLine(t *testing.T, f *file, l *Line) {
+	f.Line.Edit, f.Line.Begins, f.Line.Clipboard = lineEdits[map[bool]int{true: 1}[l.Vi]], lineBegins[map[bool]int{true: 1}[l.Commanding]], l.Clipboard
+	shape := func(m edit.Mode) string { return cursorNames[slices.Index(cursorShapes[:], l.Shapes[m])] }
+	set := &f.Line.Cursor
+	set.Insert, set.Command, set.Visual, set.Replace = shape(edit.Inserting), shape(edit.Commanding), shape(edit.SelectingRows), shape(edit.Replacing)
+	if !l.Vi {
+		return
+	}
+	for i, of := range lineTables {
+		table := spelled{}
+		for _, a := range of.names {
+			if table[a.name] = []string{}; a.name == count {
+				table[count] = make([]string, 10)
+			}
+		}
+		for n, k := range l.Keys[i] {
+			for _, o := range l.Keys[i][:n] {
+				if least := min(len(k.Keys), len(o.Keys)); slices.Equal(k.Keys[:least], o.Keys[:least]) {
+					t.Fatalf("%v and %v are both taken in %v", k, o, tableOf(len(tables)+i))
+				}
+			}
+			if len(k.Keys) == 0 || of.typed && k.Keys[0].Types() {
+				t.Fatalf("%v is taken in %v", k, tableOf(len(tables)+i))
+			}
+			if d := k.Does.Digit; d > 0 {
+				table[count][d-1] = spelledKeys(k.Keys)
+				continue
+			}
+			name := of.names[slices.IndexFunc(of.names, func(a asked) bool { return a.does == k.Does })].name
+			table[name] = append(table[name], spelledKeys(k.Keys))
+		}
+		*f.keys()[len(tables)+i] = table
+	}
 }
 
 // spellCursor has f spell the cursor c
@@ -891,5 +945,53 @@ func TestAKeysOwnBindingComesBeforeItsTwins(t *testing.T) {
 		if got, ok := cfg.Bindings.Command(event(k, 0, 0, 0, "", 0), AfterPrefix); !ok || got != want {
 			t.Errorf("%s runs %v, %v; want %v", terminal.KeyName(k), got, ok, want)
 		}
+	}
+}
+
+// typedKeys are the events of keys as the settings spell them, one behind another, as a terminal in full reports them
+func typedKeys(t *testing.T, spelled string) (keys []Pressed) {
+	t.Helper()
+	parsed, err := parseKeys(spelled)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range parsed {
+		ev := terminal.Event{Type: terminal.EventKey, Key: k.Key, Rune: k.Rune, Modifiers: k.Mods, Report: terminal.KeyReportFull}
+		if k.Mods == shift {
+			ev.Shifted = unicode.ToUpper(k.Rune)
+			ev.Text = string(ev.Shifted)
+		}
+		keys = append(keys, Presses(ev))
+	}
+	return keys
+}
+
+// A key of a line's is looked for in the tables of where it is pressed, the line's own ahead of vi's, and one that
+// leads to others waits for them
+func TestALinesKeysAreLookedForWhereTheyArePressed(t *testing.T) {
+	cfg, err := Load(settings(t, "[line]\nedit = \"vi\"\n[line.command]\nsearch = \"g s\"\n[vi.command]\nundo = \"d\"\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		at     edit.Place
+		keys   string
+		does   Press
+		begins bool
+	}{
+		{edit.AtText, "enter", ofLine(LineEnter), false}, {edit.AtText, "up", ofLine(LineHistoryPrev), false}, {edit.AtText, "ctrl_w", ofVi(edit.EraseWord), false}, {edit.AtText, "k", Press{}, false},
+		{edit.AtCommand, "k", ofLine(LineHistoryPrev), false}, {edit.AtCommand, "w", ofVi(edit.WordForth), false}, {edit.AtCommand, "W", ofVi(edit.BlankWordForth), false},
+		{edit.AtMotion, "k", ofVi(edit.RowUp), false}, {edit.AtSelection, "k", ofVi(edit.RowUp), false}, {edit.AtSelection, "u", ofVi(edit.Lower), false},
+		{edit.AtCommand, "g", Press{}, true}, {edit.AtCommand, "g s", ofLine(LineSearch), false}, {edit.AtCommand, "g g", ofVi(edit.Top), false}, {edit.AtCommand, "g x", Press{}, false},
+		{edit.AtCommand, "/", Press{}, false}, {edit.AtCommand, "d", ofVi(edit.Undo), false}, {edit.AtCommand, "u", Press{}, false}, // the file gave its own to d
+		{edit.AtCommand, "i", ofVi(edit.Insert), false}, {edit.AtMotion, "i", Press{}, true}, {edit.AtMotion, "i w", ofVi(edit.InnerWord), false}, {edit.AtSelection, "a )", ofVi(edit.AroundParens), false},
+		{edit.AtCommand, "0", Press{Digit: 1}, false}, {edit.AtCommand, "9", Press{Digit: 10}, false}, {edit.AtMotion, "enter", ofLine(LineEnter), false}, {edit.AtCharacter, "enter", Press{}, false},
+	} {
+		if does, begins := cfg.Line.Keys.Asks(typedKeys(t, c.keys), c.at); does != c.does || begins != c.begins {
+			t.Errorf("%s at %d asks %+v, %v; want %+v, %v", c.keys, c.at, does, begins, c.does, c.begins)
+		}
+	}
+	if cfg := Default(); cfg.Line.Vi || !reflect.DeepEqual(cfg.Line.Keys, LineKeys{}) {
+		t.Error("with nothing set a line is alterm's")
 	}
 }
