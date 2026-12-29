@@ -1242,7 +1242,7 @@ mark = "none"
 # an arrow's characters by where it points, up to 5 along the line; empty, alterm's own
 arrows = { up = "", down = "", left = "", right = "" }
 dim = false          # whether the panes without the focus are dimmed
-ground = ""          # of several, the background of the one with the focus, "#rrggbb"; empty, as any other's
+ground = ""          # the background of the one with the focus, "#rrggbb"; empty, as any other's
 # the prompt of a command that failed, of a shell that marks its own: its lines' background, "#rrggbb"; empty, none
 prompt_failed = { ground = "" }
 label = []           # that one's program and dir, or either, on the line above it, or else on the one below
@@ -1534,11 +1534,12 @@ ground = "#14202c"         # a background for the one
 label = ["program", "dir"] # on its line, " vim ~/src "
 ```
 
-- `ground` is that of what a program gave no background of its own, and one a program sets for its screen
-  (OSC 11) is over it.
+- `ground` is that of every cell a program gave no background of its own, written or not, and of a pane that is
+  alone in its tab too. One a program sets for its screen (OSC 11) is over it, and what is past the window's last
+  whole cell stays in the window's `background`.
 - `label` stands on the line above the pane, or else on the one below. A pane that has others at its sides
   alone has neither, and so no label.
-- A pane alone in its tab, or filling it, has none of the three.
+- A pane alone in its tab, or filling it, has no label, and none beside it to dim.
 
 Of a shell that has [its lines](#a-shells-lines) the prompt of each command that failed can have a ground of its
 own, in every pane, live and scrolled back:

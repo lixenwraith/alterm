@@ -410,7 +410,7 @@ mark = "none"
 # an arrow's characters by where it points, up to 5 along the line; empty, alterm's own
 arrows = { up = "", down = "", left = "", right = "" }
 dim = false          # whether the panes without the focus are dimmed
-ground = ""          # of several, the background of the one with the focus, "#rrggbb"; empty, as any other's
+ground = ""          # the background of the one with the focus, "#rrggbb"; empty, as any other's
 # the prompt of a command that failed, of a shell that marks its own: its lines' background, "#rrggbb"; empty, none
 prompt_failed = { ground = "" }
 label = []           # that one's program and dir, or either, on the line above it, or else on the one below

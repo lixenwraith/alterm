@@ -1150,7 +1150,7 @@ func carved(rng *rand.Rand, r Rect, depth int) (places []Rect, borders []Border)
 // since: its cells, its extras, its links by the numbers they have here, and of the one with the focus the cursor,
 // but for a row that the strip is over. Between them are the borders, joined where they meet, those at the pane
 // with the focus in their own style, with its label on the one above it, or else below; that pane has a ground of
-// its own beside others, and those are dimmed, where a view has it so.
+// its own, and the others are dimmed, where a view has it so.
 func TestAFrameOfPanesIsEachOnesOwnInItsPlace(t *testing.T) {
 	rng := rand.New(rand.NewPCG(31, 32))
 	line, focused := terminal.Cell{Fg: color.RGB{R: 1}}, terminal.Cell{Fg: color.RGB{R: 2}, Attrs: terminal.AttrBold}
@@ -1186,7 +1186,7 @@ func TestAFrameOfPanesIsEachOnesOwnInItsPlace(t *testing.T) {
 		}
 		most = max(most, len(places))
 		grounded := func(i int) *Palette {
-			if i == f.Focus && len(places) > 1 && v.Ground != nil {
+			if i == f.Focus && v.Ground != nil {
 				return v.Ground
 			}
 			return v.Own
@@ -1366,6 +1366,82 @@ func TestAFrameOfPanesIsEachOnesOwnInItsPlace(t *testing.T) {
 	}
 	if most < 6 || covered < 20 || cut < 1000 || labeled < 1000 {
 		t.Errorf("frames of %d panes at most, %d with one scrolled back beneath the strip, %d whose screen is wider, %d cells of a label: too few to tell", most, covered, cut, labeled)
+	}
+}
+
+// The ground of the pane with the focus, alone in its tab or not, is that of each of its cells whose background
+// is the terminal's own, whatever its program wrote, scrolled, erased, turned or was resized to, on the screen, in the
+// lines above it and past it, and a background that its program gave stands; nothing else of a frame differs
+// from one with none
+func TestTheGroundIsUnderEveryCellWithNoBackgroundOfItsOwn(t *testing.T) {
+	programs := strings.Split("a|word word |\r\n|\r\n|\t|中|e\u0301|\x1b[K|\x1b[1K|\x1b[J|\x1b[2J|\x1b[3J|\x1b[H|\x1b[5;5H|\x1bM|\x1b[m|\x1b[m|\x1b[7m|\x1b[27m|\x1b[41m|\x1b[48;2;1;2;3m|\x1b[49m|\x1b[31m|"+
+		"\x1b[L|\x1b[M|\x1b[P|\x1b[@|\x1b[X|\x1b[S|\x1b[T|\x1b[2;4r|\x1b[r|\x1b7|\x1b8|\x1bc|\x1b#8|\x1b[!p|\x1b[?5h|\x1b[?5l|\x1b[?1049h|\x1b[?1049l|\x1b[42;1;1;3;3$x|"+
+		"\x1b]4;1;#040506\a|\x1b]104\a|\x1b]10;#010203\a|\x1b]110\a|\x1b]11;#0a0b0c\a|\x1b]111\a", "|")
+	ground := color.RGB{R: 0x24, G: 0x26, B: 0x3a}
+	grounded, stood, above := 0, 0, 0
+	for seed := range uint64(2000) {
+		rng := rand.New(rand.NewPCG(seed, 3))
+		most := 1 + rng.IntN(20)
+		if seed%50 == 0 { // of more rows than a word has bits
+			most = 150
+		}
+		k, s := vt.New(1+rng.IntN(20), most, 30), &Screen{}
+		place, panes := Rect{W: 1 + rng.IntN(24), H: 1 + rng.IntN(most+3)}, []*Pane(nil)
+		var borders []Border
+		if rng.IntN(2) == 0 {
+			panes, borders = []*Pane{{Screen: screen(2, "no"), Place: Rect{W: 2, H: place.H}}}, []Border{{Rect{X: 2, W: 1, H: place.H}, true}}
+			place.X = 3
+		}
+		views, frames := [2]View{1: {Ground: (*Palette)(nil).On(ground)}}, [2]Frame{}
+		for i := range views {
+			views[i].Resize(place.X+place.W, place.H)
+			frames[i] = Frame{Bare: true, Focus: len(panes), Borders: borders, Panes: append(slices.Clone(panes), &Pane{Screen: s, Place: place})}
+		}
+		for range 12 {
+			for range rng.IntN(12) {
+				k.Feed([]byte(programs[rng.IntN(len(programs))]))
+			}
+			if k.Feed([]byte{byte(rng.IntN(256))}); rng.IntN(10) == 0 {
+				k.Resize(1+rng.IntN(20), 1+rng.IntN(most))
+			}
+			dirty, scrolled := k.Damage(nil)
+			st, set := k.State(), Palette{}
+			cols, rows, held := int(st.Cols), int(st.Rows), int(st.History)
+			all := make([]core.Cell, cols*(held+rows))
+			k.Rows(all, -held, held+rows)
+			*s = Screen{State: st, Cells: all[cols*held:], History: History{First: int64(st.Lines) - int64(held)}, Palette: s.Palette}
+			for y := range held {
+				s.History.Lines = append(s.History.Lines, Line{Cells: all[y*cols:][:cols]})
+			}
+			if copy(set[:], k.Palette(nil)); set == (Palette{}) {
+				s.Palette = nil
+			} else if s.Palette == nil || *s.Palette != set {
+				s.Palette = &set
+			}
+			if rng.IntN(3) == 0 {
+				s.Back = rng.IntN(held + 1)
+			}
+			for i := range views {
+				frames[i].Panes[len(panes)].Damage(dirty, scrolled)
+				views[i].Draw(&frames[i])
+			}
+			for i, want := range views[0].Cells {
+				x, y := i%views[0].W, i/views[0].W
+				if x >= place.X && (views[0].room == views[0].H || y != views[0].barred()) {
+					if stood++; want.Attrs&terminal.AttrBgDefault != 0 {
+						want.Bg, want.Attrs = ground, want.Attrs&^terminal.AttrBgColor
+						stood, grounded = stood-1, grounded+1
+					}
+				}
+				if got := views[1].Cells[i]; got != want {
+					t.Fatalf("seed %d: a pane at %+v over %d others, its screen %dx%d and scrolled back %d: cell %d,%d is %+v, want %+v", seed, place, len(panes), cols, rows, s.Back, x, y, got, want)
+				}
+			}
+			above += s.Back
+		}
+	}
+	if grounded < 1e6 || stood < 1e5 || above < 1000 {
+		t.Errorf("%d cells had the ground, %d a background of their own, %d lines were scrolled back by: too few to tell", grounded, stood, above)
 	}
 }
 
