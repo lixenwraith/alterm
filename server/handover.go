@@ -924,8 +924,10 @@ func (s *server) save(l *list, k *chest) error {
 	slices.SortFunc(all, func(a, b *session) int { return int(a.id) - int(b.id) })
 	l.Rest = pty.Running()
 	for _, ss := range all {
+		group := ss.prog.Group()
+		ss.entitle(group) // so the title is that group's, as the next server takes it
 		ss.mu.Lock()
-		ss.tells("", nil, false, "", 0) // what it did since it was looked at last
+		ss.tells("", nil, false, "", group) // what it did since it was looked at last
 		ss.mu.Unlock()
 		st, began := ss.prog.State(), int64(0)
 		if ss.command.Began != 0 {
@@ -983,8 +985,11 @@ func (s *server) staying(asker *conn) (all []joined) {
 		}
 		for id, v := range c.views {
 			n := seen{Session: id, Cols: v.cols, Rows: v.rows, First: v.first, Dirty: v.dirty, Scrolled: v.scrolled, Seq: v.seq,
-				Waiting: v.waiting, State: v.state, Titles: v.titles, Asks: v.asks, Asked: v.asked}
+				Waiting: v.waiting, State: v.state, Asks: v.asks, Asked: v.asked}
 			if n.Over, n.Status = v.ss == nil, v.exited.Status; !n.Over {
+				if n.Titles = v.ss.state.Titles; v.titles != v.ss.retold { // by the core's count, which goes along
+					n.Titles--
+				}
 				n.Typist = v.ss.typist.Load() == v
 				if says := v.ss.unsaid(v); n.First != nil { // the next core has none of them
 					n.First = slices.Concat(n.First, says)
@@ -1164,6 +1169,10 @@ func rebuild(cfg config.Config, l *list, k *chest) (*server, error) {
 		is.ss.id, is.ss.in, is.ss.argv, is.ss.dir = is.ID, is.Input, is.Argv, is.Dir
 		is.ss.pane, is.ss.rev, is.ss.wrote, is.ss.rang = is.Pane, is.Rev, is.Pane.Wrote, is.Pane.Rang
 		is.ss.said, is.ss.group, is.ss.local = is.Said, is.Group, is.Local
+		if l.Version > 1 && is.Pane.Title != clean(is.ss.title, wire.MaxName) { // the last set was let go of
+			is.ss.title = is.Pane.Title
+		}
+		is.ss.front, is.ss.titles = is.Group, []titled{{is.ss.title, is.Group}} // whose it was goes in no list
 		is.ss.command, is.ss.began = is.Pane.Command, time.Now().Add(-time.Duration(clock()-is.Began))
 		is.ss.ran, is.ss.failed, is.ss.times = is.Pane.Ended, is.Pane.Failed, is.Times
 		is.ss.place()
@@ -1209,7 +1218,7 @@ func rebuild(cfg config.Config, l *list, k *chest) (*server, error) {
 		}
 		for _, n := range j.Views {
 			v := &view{c: c, cols: n.Cols, rows: n.Rows, first: n.First, dirty: n.Dirty, scrolled: n.Scrolled, seq: n.Seq,
-				waiting: n.Waiting, state: n.State, titles: n.Titles, asks: n.Asks, asked: n.Asked}
+				waiting: n.Waiting, state: n.State, asks: n.Asks, asked: n.Asked}
 			c.views[n.Session] = v
 			if n.Over {
 				v.exited = wire.Exited{Session: n.Session, Status: n.Status}
@@ -1218,6 +1227,9 @@ func rebuild(cfg config.Config, l *list, k *chest) (*server, error) {
 			ss := byID[n.Session]
 			if ss == nil || len(v.dirty) != len(all(nil, int(ss.state.Rows))) {
 				return nil, fmt.Errorf("a client is at no place of session %d", n.Session)
+			}
+			if v.titles = ss.retold; n.Titles != ss.state.Titles {
+				v.titles--
 			}
 			ss.mu.Lock() // the end of a synchronized update's hold may come already
 			v.ss, ss.views = ss, append(ss.views, v)

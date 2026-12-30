@@ -129,6 +129,15 @@ selections it did, and whether a row changed or its bell rang with no client att
   the kernel knows but where `ssh` runs, so there the shell's word is told, with the machine's name
   (`Host`). It holds while the process group is in front that was as it came, which the terminal is
   asked for then: so it ends with the `ssh`, and comes back with one suspended.
+- A title is told as that of the process group that had the terminal as it was set, which is asked for then. With another
+  in front it is that one's own, or else that of the nearest above it, by who began which (`pty.Above`), that set one,
+  and none where none did (`session.entitle`). So one that a far shell set goes with its `ssh`, and is told again with one
+  suspended that goes on. The core has the last one set alone, and a program that asks for the title kept meanwhile
+  (`CSI 22 t`) needs nothing of it. Of the titles that shells on other machines set, one `ssh` in another, the kernel
+  here knows nothing, and they are the first `ssh`'s.
+- What a front group's ancestors are is asked only as another comes to the front, and only while a title is held; those of
+  groups that ended are let go of then. FreeBSD's `tail` has a process of its own in its group that is init's child, so
+  the walk begins at the group's leader, or where that ended at each process that one of another group began.
 - A machine is this one by its host name, whole or up to a dot where one of the two has no more, by
   `localhost` and by none. A URI of no `file://`, or a path of more than 1,024 bytes, tells nothing.
 - No program is started in a directory of another machine: a split beside such a shell starts where
@@ -262,10 +271,12 @@ bound of history it was made with. In order:
 - A client stays where the new binary speaks its version of the messages, as the stand-in
   said when it started. Its connection is listed as the hold left it: the bytes read and not
   acted on; those still to go, a frame's rest first; a search, which begins again; and at
-  each session its size, the rows, the state, the title and the end it is owed, and the
+  each session its size, the rows, the state, whether it is owed the title, and the end, and the
   update it is to acknowledge; and what it was told of the tree. A session killed or ended
   crosses too while a client is to be told of its end, or may fetch a selection it set. The
   client is told nothing of all this, and is not drawn anew.
+- The list has the title that is told and the group in front, and no other's: the new server takes that for the group's
+  own. So the title goes with that program there too, and a shell's own from before is there again once it sets it.
 - Where the versions differ each client is told so and takes its leave, what it had typed
   until then its program's. One whose connection the new server cannot have is told why.
 - So `alterm replace` leaves no client of another version at a server. One that is started then, or
@@ -541,8 +552,9 @@ reads forth alone, and what `^`, `$` and `\b` match hangs on what is beside, so 
 - What it matches with is made with the session let go of, and of half as many rows a step as a text's, as the matching
   leaves nothing of the last step's at hand for the next copy: so it holds the session no longer than a text's does.
 - The work a character may take is bounded by the expression's size, told before it is compiled (`size`): 1 KiB of text may
-  ask for a million instructions. One of the 2,048 that are taken needs 0.8 s for a line of 65,536 cells at the worst, a
-  usual one 0.1 to 2 us for a row. A step is not broken off, so that is how long a later search, or `alterm replace`, waits.
+  ask for a million instructions. One of the 2,048 that are taken needs 0.8 s to go over a line of 65,536 cells once, a
+  usual one 0.1 to 2 us for a row. One that reads on to the line's end behind each match, as `a.*z|a`, goes by the square
+  of its length: 4 to 15 s for 32,768 cells. A step is not broken off, so a later search, or `alterm replace`, waits that long.
 - A hand-over has it as the message that the client sent, ahead of those it sent since: the list is as it was, and an
   alterm of before looks for the text as it stands.
 
@@ -733,7 +745,7 @@ new -d, of true           3.90      4.71    new-window
 ls                        3.44      3.40    list-panes -a
 ```
 
-- Most of it is the start of a binary of Go and its settings read. The README's tab of four panes, eleven commands and
+- Most of it is the start of a binary of Go and its settings read. The [usage page's](usage.md#panes-by-a-script) tab of four panes, eleven commands and
   three waits for a shell, is there in 0.17 s.
 - 100,000 lines of 80 columns are read, and printed, in 0.32 s.
 - Ten sessions at rest wake the server twice in a minute, as before.
@@ -757,7 +769,7 @@ an update of one row     3,427     3,410     3,389      3,002     3,002
   it 12 and 34 (`BenchmarkWhere`, `BenchmarkSearch`). The next cell of that width is told at once or from there on.
 - A session drawn over as fast as it takes it, 64 KiB at a time, is fed 1,269 MB/s with no one reading its lines, 1,173
   while cells are looked for so one after another, and 1,143 while a text is (`BenchmarkFedMeanwhile`).
-- Ten sessions at rest, their shells with the README's lines, wake the server twice in a minute, as before, a client on
+- Ten sessions at rest, their shells with doc/shell.md's lines, wake the server twice in a minute, as before, a client on
   a tab of theirs or none.
 
 What the kernel is asked at a look, `BenchmarkForeground` in `pty`, on a machine of 1,000 processes

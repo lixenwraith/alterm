@@ -146,10 +146,27 @@ type process struct {
 	state       int8
 }
 
+// one is process pid, nil where the kernel does not tell
+func one(pid int) *process {
+	b, _ := whole(procOne, pid)
+	if len(b) < int(unsafe.Sizeof(process{})) {
+		return nil
+	}
+	return (*process)(unsafe.Pointer(&b[0]))
+}
+
 // sleeps is whether process pid waits for something: SSLEEP
 func sleeps(pid int) bool {
-	b, _ := whole(procOne, pid)
-	return len(b) >= int(unsafe.Sizeof(process{})) && (*process)(unsafe.Pointer(&b[0])).state == 3
+	k := one(pid)
+	return k != nil && k.state == 3
+}
+
+// parent is the process that began pid, 0 where the kernel does not tell
+func parent(pid int) int {
+	if k := one(pid); k != nil {
+		return int(k.parent)
+	}
+	return 0
 }
 
 // grouped are the processes of group, the last begun last, the session's leader being none

@@ -115,6 +115,7 @@ type fake struct {
 	job   func() (name, dir string, again time.Duration) // where set, what the kernel says of its foreground
 	args  []string                                       // and that program's arguments
 	group atomic.Int32                                   // and the process group in it
+	gone  sync.Map                                       // those that ended
 	edits atomic.Bool                                    // its line editor reads
 	// where set, whether all the program wrote was read
 	settled func() bool
@@ -201,6 +202,21 @@ func (f *fake) Arguments() (string, []string) {
 }
 
 func (f *fake) Group() int { return int(f.group.Load()) }
+
+func (f *fake) Lives(group int) bool {
+	_, ended := f.gone.Load(group)
+	return !ended
+}
+
+// Above has each group begun by the one numbered next below it
+func (f *fake) Above(group int, of []int) (int, bool) {
+	for ; group > 0; group-- {
+		if slices.Contains(of, group) {
+			return group, true
+		}
+	}
+	return 0, true
+}
 
 func (f *fake) Reader() (string, []string) {
 	if !f.edits.Load() {
@@ -717,6 +733,48 @@ func TestASessionsTitleAndEndAreSent(t *testing.T) {
 	if l := a.list(); len(l) != 0 {
 		t.Errorf("an ended session is listed: %+v", l)
 	}
+}
+
+// A title is its program's: with another in front it is that one's own, or else that of the nearest above it that set
+// one, it goes with its program, and it is there again with one that was stopped meanwhile
+func TestATitleGoesWithTheProgramThatSetIt(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ss, f := alone(t)
+		front := func(group int) { f.group.Store(int32(group)); f.write("\r") }
+		sets := func(title string) { f.write("\x1b]2;" + title + "\a") }
+		// The fake's shell is group 10, and each group is begun by the one numbered below it
+		for _, s := range []struct {
+			what string
+			does func()
+			want string
+		}{
+			{"a shell that sets none", func() { front(10) }, ""},
+			{"an ssh, whose far shell sets one", func() { front(20); sets("me@far: ~") }, "me@far: ~"},
+			{"it is stopped", func() { front(10) }, ""},
+			{"it goes on", func() { front(20) }, "me@far: ~"},
+			{"it ended", func() { f.gone.Store(20, true); front(10) }, ""},
+			{"the shell sets one", func() { sets("here") }, "here"},
+			{"a program that sets none", func() { front(30) }, "here"},
+			{"a shell in that sets one", func() { front(31); sets("inner") }, "inner"},
+			{"a program under that sets none", func() { front(32) }, "inner"},
+			{"both ended", func() { f.gone.Store(31, true); f.gone.Store(32, true); front(10) }, "here"},
+			{"an editor that sets one", func() { front(40); sets("file") }, "file"},
+			{"it ended, and what it keeps for its shell is nothing here", func() { f.write("\x1b[23t"); f.gone.Store(40, true); front(10) }, "here"},
+			{"the shell takes its own back", func() { sets("") }, ""},
+			{"a program whose title came as it ended", func() { front(50); sets("late"); f.gone.Store(50, true); front(10) }, ""},
+		} {
+			s.does()
+			time.Sleep(2 * lookNext)
+			synctest.Wait()
+			if ss.title != s.want || ss.pane.Title != s.want {
+				t.Errorf("%s: the title is %q, and the tree tells of %q; want %q", s.what, ss.title, ss.pane.Title, s.want)
+			}
+		}
+		if len(ss.titles) != 1 {
+			t.Errorf("titles are kept of %+v, though all but the shell ended", ss.titles)
+		}
+		f.Close()
+	})
 }
 
 // A selection a program sets as it ends is fetched by each of its clients, which ask

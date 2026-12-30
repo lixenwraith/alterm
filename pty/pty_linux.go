@@ -154,6 +154,16 @@ func sleeps(pid int) bool {
 	return bytes.HasPrefix(b[bytes.LastIndexByte(b, ')')+1:], []byte(" S "))
 }
 
+// parent is the process that began pid, 0 where the kernel does not tell: behind its state
+func parent(pid int) int {
+	b, _ := os.ReadFile(proc(pid) + "/stat")
+	if f := bytes.Fields(b[bytes.LastIndexByte(b, ')')+1:]); len(f) > 1 {
+		n, _ := strconv.Atoi(string(f[1]))
+		return n
+	}
+	return 0
+}
+
 // holds is whether process pid may read the terminal tty: that is its standard input, or open beside
 // its three, or the kernel does not tell, as of another user's
 func holds(pid int, tty string) bool {

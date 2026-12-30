@@ -487,6 +487,26 @@ func TestAnExpressionFindsWhatRegexpDoes(t *testing.T) {
 	}
 }
 
+// Back from a line that goes on for ever, whose end is looked for first, a search ends with nothing found once history
+// let go of all that it went by
+func TestAnExpressionEndsAsHistoryLetsGoOfItsLine(t *testing.T) {
+	const cols, most = 10, 128
+	e, err := NewExpression("x", Spot{Line: 5, X: 3}, true, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wraps := []uint64{^uint64(0), ^uint64(0)}
+	for oldest := range int64(4) {
+		first, n := e.Next(oldest*400, 1000+oldest*400, most)
+		if m, ok := e.Read(make([]core.Cell, n*cols), cols, first, wraps, nil); ok {
+			t.Fatalf("it finds %+v", m)
+		} else if n == 0 {
+			return
+		}
+	}
+	t.Error("it goes on")
+}
+
 // An expression's letters match in either case unless one that it is to match is a capital: none of how it is
 // written. One that regexp does not take is refused by what it says, and one that asks for too much of each
 // rune by its size, which is no less than what regexp makes of any

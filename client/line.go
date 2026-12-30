@@ -1042,7 +1042,8 @@ func (c *client) lineKey(s *session, ev terminal.Event) {
 // typesIn has the text of a character typed, with what is on the clipboard for one that names that
 func (c *client) typesIn(s *session, char string) {
 	l := s.line
-	if r := []rune(char)[0]; l.puts() && (r == '+' || r == '*') && c.pullsFor(s, r, func() { c.vi.Type(l.text, char) }) {
+	if r := []rune(char)[0]; l.puts() && (r == '+' || r == '*') {
+		c.pullsFor(s, r, func() { c.vi.Type(l.text, char) })
 		return
 	}
 	c.vi.Type(l.text, char)

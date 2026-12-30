@@ -63,13 +63,15 @@ selection's two ends and the match a search is at asked for beside that cell, an
 ## No key searches by an expression
 
 - Priority: P2
-- Affected files: `client/search.go`, `config/`, `README.md`, `doc/client.md`
+- Affected files: `client/search.go`, `config/`, `doc/usage.md`, `doc/client.md`
 
 The server takes a regular expression ([wire.md](wire.md#by-an-expression)) and no client sends one. Closes with:
 
 - a key that types one, bound as `?` and `/` are, and `n` and `N` that go on by it
 - on the strip why one was refused (`Found.Why`), that a line was read in parts (`Found.Cut`), and, of an answer that does
   not say `Expr`, that the server is an older alterm and `alterm replace` what mends it
+- a line's worst bounded first: `a.*z|a` in a line of 32,768 cells took 4 to 15 s, by the square of its length, and a step is
+  not broken off, so what is searched next and `alterm replace` wait for it
 
 ## A selection turned to lines takes one row of its first line
 

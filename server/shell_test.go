@@ -23,8 +23,8 @@ import (
 	"github.com/lixenwraith/terminal"
 )
 
-// shells are those the README has lines for: where a test's settings go, how one is run on them,
-// what is ahead of the README's lines, a prompt of two lines, and what is behind them, by which the
+// shells are those doc/shell.md has lines for: where a test's settings go, how one is run on them,
+// what is ahead of doc/shell.md's lines, a prompt of two lines, and what is behind them, by which the
 // shell writes to $own the status and the microseconds of each command as it has them itself
 var shells = []struct {
 	name, file, ahead, behind string
@@ -213,24 +213,24 @@ func TestAPaneTellsThatACommandEndedUnseen(t *testing.T) {
 	})
 }
 
-// readmeLines are the lines that the README has for a shell
-func readmeLines(t *testing.T, shell string) string {
+// linesFor are the lines that doc/shell.md has for a shell
+func linesFor(t *testing.T, shell string) string {
 	t.Helper()
-	text, err := os.ReadFile("../README.md")
+	text, err := os.ReadFile("../doc/shell.md")
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, section, _ := strings.Cut(string(text), "### A shell's lines\n")
+	_, section, _ := strings.Cut(string(text), "## A shell's lines\n")
 	_, lines, ok := strings.Cut(section, "```"+shell+"\n")
 	if lines, _, _ = strings.Cut(lines, "```"); !ok {
-		t.Fatalf("the README has no lines for %s", shell)
+		t.Fatalf("doc/shell.md has no lines for %s", shell)
 	}
 	return lines
 }
 
-// Each shell with the README's lines has the pane tell of a command as the shell has it itself: its
+// Each shell with doc/shell.md's lines has the pane tell of a command as the shell has it itself: its
 // status, its time and its line, one that ends, fails or is interrupted, a pipeline and a line that
-// wraps, and nothing new of an empty line; and by the README's lines none that it was told to forget.
+// wraps, and nothing new of an empty line; and by doc/shell.md's lines none that it was told to forget.
 // Its marks stand at the prompt, at the line typed and about the command's output; and another
 // machine's word is told as long as what brought it is in front.
 func TestAShellsLinesTellOfItsCommands(t *testing.T) {
@@ -242,7 +242,7 @@ func TestAShellsLinesTellOfItsCommands(t *testing.T) {
 				t.Skip(err)
 			}
 			home := shortDir(t)
-			own, lines := filepath.Join(home, "own"), readmeLines(t, sh.name)
+			own, lines := filepath.Join(home, "own"), linesFor(t, sh.name)
 			if out, _ := exec.Command(exe, "--version").Output(); sh.name == "fish" && regexp.MustCompile(`version (4\.([3-9]|\d\d)|[5-9])`).Match(out) {
 				lines = "" // it needs none
 			}
@@ -364,7 +364,7 @@ func TestAShellsLinesTellOfItsCommands(t *testing.T) {
 					t.Errorf("between the marks of %q is %q, want %q, from %v to %v of\n%s", c.line, got, c.out, from, to, a.text(id))
 				}
 			}
-			// Any line is told as it was typed, but one behind a space where the README's lines are what tells
+			// Any line is told as it was typed, but one behind a space where doc/shell.md's lines are what tells
 			words := []string{"a", "é漢", "'q  \"q'", `"d 'd"`, `\;`, `\\`, "%41", "$HOME", "$'\\t'", "\t", "  ", ";:", "&& :", "| :", "~", "*", "# c", "'\n'", `"\\"`, "👍🏽", "e\u0301"}
 			rng := rand.New(rand.NewPCG(4, 133))
 			for i := range 30 {

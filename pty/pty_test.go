@@ -507,6 +507,44 @@ func TestTheForegroundIsToldAsItChanges(t *testing.T) {
 	}
 }
 
+// Which of some process groups a program is in, or is the nearest above it, is told of one that a shell runs, of a
+// pipeline whose first program ended and of a shell in that shell; and which of them go on
+func TestTheProgramsAboveOneAreTold(t *testing.T) {
+	p, _ := start(t, 80, 24, "sh", "-i")
+	in := func(typed, name string, not ...int) (group int) {
+		t.Helper()
+		p.Write([]byte(typed))
+		for range 1000 {
+			got := ""
+			if got, _, group, _ = p.Foreground(); got == name && !slices.Contains(not, group) {
+				return group
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatalf("%q brings no %s to the front", typed, name)
+		return 0
+	}
+	above := func(what string, group int, of []int, want int) {
+		t.Helper()
+		if got, known := p.Above(group, of); got != want || !known {
+			t.Errorf("%s: above %d among %v is %d, %v; want %d", what, group, of, got, known, want)
+		}
+	}
+	outer := in("", "sh")
+	job := in("sleep 60\n", "sleep")
+	above("a program", job, []int{outer}, outer)
+	above("a program among them itself", job, []int{outer, job}, job)
+	above("a program with none", job, nil, 0)
+	if in("\x03", "sh"); p.Lives(job) || !p.Lives(outer) {
+		t.Error("a program that ended lives, or the shell does not")
+	}
+	inner := in("sh -i\n", "sh", outer)
+	pipe := in("sleep 0.1 | tail -f /dev/null\n", "tail")
+	above("a pipeline whose first program ended", pipe, []int{outer, inner}, inner)
+	above("the same", pipe, []int{outer}, outer)
+	above("a shell in a shell", inner, []int{outer, pipe}, outer)
+}
+
 // A program's name is its path's last part, with nothing a login or the program put around it
 func TestAProgramsNameIsItsPathsLastPart(t *testing.T) {
 	for arg, want := range map[string]string{"vim": "vim", "/usr/bin/python3": "python3", "-bash": "bash",

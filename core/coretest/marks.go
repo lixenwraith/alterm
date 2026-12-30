@@ -109,7 +109,7 @@ func lines(want ...string) func(*testing.T, core.Core) {
 
 func init() { cases = append(cases, markCases...) }
 
-// A prompt, its command line and a command, as a shell with the lines of README.md prints them
+// A prompt, its command line and a command, as a shell with the lines of doc/shell.md prints them
 const markA, markB, markC, markD = "\x1b]133;A\a", "\x1b]133;B\a", "\x1b]133;C\a", "\x1b]133;D;0\a"
 
 // ofCommands is which commands the marks of a case below are of

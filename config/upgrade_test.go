@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -48,16 +49,9 @@ func TestTheDefaultsAreTheSettingsFile(t *testing.T) {
 }
 
 // alterm.toml is the one source: it has every key alterm reads and no other, reads as the defaults
-// with nothing for the strip to say, and is README.md's listing as it stands. A comment stands by
+// with nothing for the strip to say. A comment stands by
 // its key alone, above it or on its line, as an upgrade brings the two together.
-func TestTheSettingsFileIsTheDefaultsAndTheListing(t *testing.T) {
-	readme, err := os.ReadFile("../README.md")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(readme), "\n```toml\n"+own+"```\n") {
-		t.Error("README.md lists other settings than alterm.toml")
-	}
+func TestTheSettingsFileIsTheDefaults(t *testing.T) {
 	for _, windows := range []bool{false, true} {
 		f, _ := defaults(windows)
 		want, faults := f.config([allTables]spelled{})
@@ -115,6 +109,46 @@ func TestTheSettingsFileIsTheDefaultsAndTheListing(t *testing.T) {
 	}
 	if Default().Colors != drawn {
 		t.Error("[colors] are not those a window draws in by itself")
+	}
+}
+
+// doc/settings.md has every key alterm reads, by its name, and those of a line edited here by their tables, as the
+// settings file has each with what it is; and what the documents show of a settings file is taken as it stands
+func TestTheDocumentsHaveEverySetting(t *testing.T) {
+	page, err := os.ReadFile("../doc/settings.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	family := regexp.MustCompile(`^(tab|send)_([2-9])$`)
+	var has func(at string, tree map[string]any)
+	has = func(at string, tree map[string]any) {
+		for name, v := range tree {
+			if !regexp.MustCompile(`\b`+regexp.QuoteMeta(name)+`\b`).Match(page) && !family.MatchString(name) {
+				t.Errorf("settings.md has nothing of %s%s", at, name)
+			}
+			if in, ok := v.(map[string]any); ok && at != "vi." && !(at == "line." && name != "cursor") {
+				has(name+".", in)
+			}
+		}
+	}
+	tree, _ := toml.NewParser([]byte(own)).Parse()
+	has("", tree)
+	shown := 0
+	for _, file := range []string{"../README.md", "../doc/settings.md", "../doc/usage.md", "../doc/shell.md"} {
+		text, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, part := range strings.Split(string(text), "```toml\n")[1:] {
+			src, _, _ := strings.Cut(part, "```")
+			shown++
+			if _, err := read([]byte(src), false); err != nil {
+				t.Errorf("%s: %v:\n%s", file, err, src)
+			}
+		}
+	}
+	if shown < 20 {
+		t.Errorf("%d settings files are shown: too few to tell", shown)
 	}
 }
 

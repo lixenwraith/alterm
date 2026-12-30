@@ -420,9 +420,13 @@ func (c *client) copied(s *session) {
 	}
 }
 
-// clip hands the clipboard the copy its user asked for, and says so where it was not taken
+// clip hands the clipboard the copy its user asked for, and says so where it was not taken, and what it is where a shell
+// said that: any program may say another line than the cells selected show
 func (c *client) clip(sel *selection) bool {
 	if !sel.long && c.copy(terminal.SelectionClipboard, sel.text) {
+		if sel.said != "" && sel.text == sel.said {
+			c.message, c.owed = lineCopied(sel.said), true
+		}
 		return true
 	}
 	c.message, c.owed = notCopied, true

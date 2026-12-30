@@ -61,6 +61,7 @@ func anySettings(r *rand.Rand) string {
 	set("repeats", `["next", "line_up", "zoom_in"]`, `["reload"]`)
 	set("repeat_time", "100", "5000")
 	set("program_copy", "true", "false")
+	set("bell", "true", "false")
 	alone := r.IntN(4) == 0
 	if alone {
 		b.WriteString("prefix = \"\"\n")

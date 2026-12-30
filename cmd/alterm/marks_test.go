@@ -16,11 +16,11 @@ import (
 	"github.com/lixenwraith/alterm/core/vt"
 )
 
-// Of a shell with the README's lines what a command printed reaches the terminal's clipboard as the
+// Of a shell with doc/shell.md's lines what a command printed reaches the terminal's clipboard as the
 // bytes between its marks, less the last line's end, and with no sign of the shell's own; and so does
 // its command line. That of one that failed is gone to.
 func TestWhatAShellsCommandPrintedIsCopied(t *testing.T) {
-	readme, err := os.ReadFile("../../README.md")
+	page, err := os.ReadFile("../../doc/shell.md")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,16 +34,16 @@ func TestWhatAShellsCommandPrintedIsCopied(t *testing.T) {
 			if err != nil {
 				t.Skip(err)
 			}
-			_, lines, _ := strings.Cut(string(readme), "```"+sh.name+"\n__alterm")
+			_, lines, _ := strings.Cut(string(page), "```"+sh.name+"\n__alterm")
 			if sh.name == "fish" {
-				_, lines, _ = strings.Cut(string(readme), "```fish\nfunctions")
+				_, lines, _ = strings.Cut(string(page), "```fish\nfunctions")
 				lines = "functions" + lines
 			} else {
 				lines = "__alterm" + lines
 			}
 			lines, _, ok := strings.Cut(lines, "```")
 			if !ok {
-				t.Fatal("the README has no lines for it")
+				t.Fatal("doc/shell.md has no lines for it")
 			}
 			home := t.TempDir()
 			file := filepath.Join(home, sh.file)

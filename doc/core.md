@@ -196,7 +196,7 @@ the main screen and in history whichever screen shows, or that it knows of none.
 
 A shell says by OSC 133 where its prompt begins (`A`), where the command line does (`B`), where a
 command begins and what it prints (`C`) and where it ended, with its status (`D;status`). Behind the `C`
-it may say the command's line. By OSC 7 it says its directory. The lines that have one say them are in the README.
+it may say the command's line. By OSC 7 it says its directory. The lines that have one say them are in [shell.md](shell.md).
 
 - A mark stands before a cell, the one that the text behind it goes to, or past its row's last. It is
   on the row and the cell its text is on wherever that goes: into history, through a resize, by lines
@@ -224,11 +224,11 @@ it may say the command's line. By OSC 7 it says its directory. The lines that ha
   told. A `D` ends the command that a `C` right ahead of it began. Any other, as bash and zsh print
   on an empty line and on a Ctrl+C at the prompt, leaves its mark and changes no status. Where it is
   the `D` right ahead of it said again, of the same status at the same cell, as zsh says every end with
-  the README's lines, the mark is still that of the command which ended.
+  doc/shell.md's lines, the mark is still that of the command which ended.
 - What follows a letter behind a semicolon is read past, but for `D`'s status, a `C`'s line and `A;k=s` or
   `A;k=c`, the prompt of a line that goes on, which is no mark. Other letters but `E` are none.
 - A `C`'s line is the last behind it, `cmdline_url=` by `%XX`, as fish says it from 4 on, or `cmdline=` as
-  `printf %q` of bash or zsh quotes one, as the README's lines and kitty's do: a backslash ahead of a character,
+  `printf %q` of bash or zsh quotes one, as doc/shell.md's lines and kitty's do: a backslash ahead of a character,
   `'...'` and `$'...'`. One of no bytes, of more than `LineMost` (64 KiB), or whose quote is not closed is none.
 - `Line` gives it by the command's number, the bytes as the shell had them, whatever they are. It goes with the
   marks: a line is held as long as a mark is of its command or of one before it, and the last command's always.

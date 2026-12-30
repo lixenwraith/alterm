@@ -193,7 +193,7 @@ func (c *client) blink(cursor view.Cursor) view.Cursor {
 		if half := gone / findHalf; cursor.Visible {
 			cursor.Shape, cursor.Visible, next = cursor.Shape+cursor.Shape&1, half%2 == 0, min((half+1)*findHalf, next)
 		}
-		c.wait(next - gone)
+		c.wait(max(next-gone, 1)) // which this frame may have taken the rest of
 		return cursor
 	}
 	if !cursor.Visible || cursor.Shape&1 == 0 || c.desktop == nil { // which has its terminal blink it

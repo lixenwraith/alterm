@@ -374,7 +374,7 @@ func TestAProgramThatNeverEndsIsEnded(t *testing.T) {
 	runMost = 400 * time.Millisecond
 	pids := filepath.Join(t.TempDir(), "pids")
 	script := func(does string) string { return fmt.Sprintf("echo $$ >> %s; %s", pids, does) }
-	r := commanded(t, script("sleep 1000"), script("sleep 1000 & echo $! >> "+pids+"; echo first; while :; do echo more; done"), script("while :; do printf 'xy'; done"))
+	r := commanded(t, script("sleep 1000"), script("sleep 1000 & echo $! >> "+pids+"; echo first; while :; do echo more; done"), script("while :; do printf '"+strings.Repeat("xy", 200)+"'; done")) // by two bytes a slow machine has it ended first
 	r.until(t, "|first|xyxyxy")
 	r.until(t, "||| 1")
 	r.strip.rest()

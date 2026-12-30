@@ -102,8 +102,8 @@ lays out its frames and `config` reads its settings.
   inside its own update: its place, and its shape (`State.Cursor`) where it
   changed. The title and the bell go behind it: a frame waits while the terminal
   has output to write, 4.4 ms with a title ahead of it for 0.06 behind.
-- The terminal is rung for the bell of any pane shown, then not again for 200 ms: a
-  program can ring without end. One that sets titles without end has one a frame,
+- The terminal is rung for the bell of any pane shown, where `bell` in the settings has that heard, then not again for
+  200 ms: a program can ring without end. One that sets titles without end has one a frame,
   so a terminal that reads nothing is owed no more.
 - The terminal reports the pointer only while the modes of the focused pane's program ask,
   so its own selection and wheel work otherwise. Pastes arrive whole.
@@ -290,9 +290,9 @@ lays out its frames and `config` reads its settings.
 ## The settings
 
 - `config/alterm.toml` is every key at its default and what each is: the one source of the defaults, of
-  README.md's listing and of the file `alterm settings` makes. `config/defaults.go` is what it reads as,
-  written by `go test ./config -update`, so that a start does not read it first (0.13 ms). A test holds
-  the listing, the defaults and the keys alterm reads to it.
+  the file `alterm settings` makes. `config/defaults.go` is what it reads as,
+  written by `go test ./config -update`, so that a start does not read it first (0.13 ms). Tests hold the
+  defaults and the keys alterm reads to it, and [settings.md](settings.md) to have each of them and only settings that are taken.
 - lixenwraith/config holds the file as a source over the defaults: it reads it, names the keys it has no
   path for and refuses a value of another type. A key is a path of its own. A list or a table of names is
   one path of any value: toml reads that as its type and names the element it refuses, which config does
@@ -567,7 +567,7 @@ what it was asked.
   command here opens what it likes, up to Escape.
 - Nobody's (`nobodys`) behind Enter and as a command runs: each key goes as anywhere.
 - Nobody's while the tab is synced (`line.shared`), and nothing is asked: a line edited here would reach the other panes
-  with Enter alone, as a word that a shell without the README's lines runs. As the tree says that it is, the shell is
+  with Enter alone, as a word that a shell without doc/shell.md's lines runs. As the tree says that it is, the shell is
   handed what is here (`client.sharesLines`), and as it is no more the line begins as one does behind an attach.
 - fish 4 takes bracketed paste back for a moment as it runs what a key is bound to: a key that comes then waits for it,
   100 ms at most.
@@ -1244,7 +1244,7 @@ a file of every key                7.80    8.04    7.16     1940     870
 - So the reading is what it was before config, or less. The binary is 8.69 MB for 8.77, and nested alone 6.87 for 6.96.
 - A path of each list's own type, by config's marks for one key as a list of one and a table laid over its defaults,
   reads 14 keys in 420 us for 220: `config.loose` stays.
-- 46,000 files, those of the tests and of README.md, `some`'s and as many with a part changed, read, refuse by key and
+- 46,000 files, those of the tests and of the documents, `some`'s and as many with a part changed, read, refuse by key and
   line, and are brought up to date as before.
 
 The cursor's settings and the panes', on terminal v0.43.0, against the build before them and a copy of that:

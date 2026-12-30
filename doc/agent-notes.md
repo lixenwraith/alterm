@@ -378,7 +378,8 @@ techniques, a bullet each. Delete a note the code has since made impossible.
 - toml's parser says the line after for what ends with its line (a key set twice, a bracket left
   open) and none for a key it takes for no key: `config.unparsed` asks it of the file's first lines.
 - A key is added to `config/alterm.toml` with its comment above it or on its line, then to `document` or
-  `commands`; `go test ./config -update` writes `defaults.go`, and README.md's listing is that file.
+  `commands`; `go test ./config -update` writes `defaults.go`, and a key that
+  `doc/settings.md` does not name fails there.
 - An upgrade adds a comment with the key it is of, by toml's rule: one that goes on under its key is the
   next key's, or is lost where the file has the header it was behind.
 - A change to how settings are read is checked by the reader before it: its `config` as a package beside a
@@ -397,7 +398,7 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   passed), output that ends in no line's end, and a clear that takes a command's end and leaves its output's mark.
 - A key that waits behind a look or a change is done inside `draw`: of the fuzz target's keys a zoom so draws one
   frame of the grid it left.
-- Ubuntu has zsh and fish as packages, fish 3.7, which takes the README's lines: without them the shells' tests skip.
+- Ubuntu has zsh and fish as packages, fish 3.7, which takes doc/shell.md's lines: without them the shells' tests skip.
   zsh is the one that finds most: with those lines it says each command's end twice, at one cell where the output
   ended in a line's end (`entered.twice`), and what passes in bash alone is not done.
 - A struct of more than four fields is no value of registers to Go: one that a frame hands on by value is copied in
@@ -461,6 +462,11 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   scratch test over `openWindow`, built by `GOOS=windows go test -c -overlay`, prints
   what xdotool's keys bring under openbox. `Browsers`, a value of the registry's
   `HKCU\Software\Wine\WineBrowser`, names the program `rundll32` hands a link to.
+- What a Wayland window hands on is read from `WAYLAND_DEBUG=client`, frame by frame with its rows, and what GNOME then
+  shows from `org.gnome.Shell.Screenshot`, 30 pictures a second under `gnome-shell --headless --unsafe-mode`: a cursor's
+  blink is told so to the 30 ms. GL's cells are had with no GPU where `software` of `ximage.go` says false.
+- A title that sticks behind an `ssh` is tried with an `sshd` of one's own on a high port (`-f /dev/null -h key -o
+  AuthorizedKeysFile=...`) and `bash --rcfile` with a title in its `PS1`; `xdotool getwindowname` reads it.
 - What the window shows is read as text through a second client of the same
   server, in tmux with `capture-pane`; it takes the size only once it types.
 - The first key sent to a window just mapped is lost under Xvfb with no window
@@ -658,7 +664,7 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   alterm to a time fail under emulation.
 - The tests that build alterm need no Go in the guest: the binaries are built on the host by `compile` with
   `GOOS=freebsd` in its environment, and a script named `go` on the guest's path copies the one that `-o` names.
-  The server's tests take half a minute so, from a tree of `wire`, `core`, `server` and the README.
+  The server's tests take half a minute so, from a tree of `wire`, `core`, `server` and `doc`.
 - So does every package: `go test -c` for it here, run there in its directory of the whole tree. No variable of such a run
   begins with `ALTERM_`, which a test counts. FreeBSD's own make wants the go command as `go127`, and `client`'s tests
   take a quarter of an hour there, past the ten minutes that Go gives a package (`-timeout`).
@@ -694,6 +700,8 @@ techniques, a bullet each. Delete a note the code has since made impossible.
 - The guest's disk is one file laid over another (`qemu-img create -b`), set up once: a
   machine that runs out of memory ends qemu first, and leaves a file system that no `fsck`
   of the boot repairs.
+- FreeBSD's `tail` is two processes, the second one of init's in its group (`tail: system.fileargs`): the last begun of a
+  group is no way to its parents.
 - What FreeBSD tells of a process is asked by `sysctl` numbers under `KERN_PROC`, `sysctl
   kern.proc.args.<pid>` by hand: its arguments of whoever may see it, its directory of who may
   debug it alone, and a process group by a pass over all there are.

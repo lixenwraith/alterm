@@ -47,8 +47,8 @@ and a window or the terminal alterm was started from is its client.
 - Production is FreeBSD on bare metal, development is Linux, Windows comes
   second.
 - A client draws in a window or nested in the terminal alterm was started from,
-  and is one program in both. The README's Front ends section holds what a
-  front end forces to differ.
+  and is one program in both. [doc/usage.md](doc/usage.md#in-a-window-or-in-a-terminal)
+  holds what a front end forces to differ.
 - Three builds: `make release`, both front ends; `make gui`, the window by
   default (`alterm_gui`); `make nested`, the terminal alone (`alterm_nogui`),
   which links neither the window, purego nor font.
