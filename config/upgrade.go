@@ -24,6 +24,8 @@ var renamed = [...]struct{ from, to toml.Key }{
 	{toml.Key{"chords", "search_take"}, toml.Key{"chords", "text_take"}},
 	{toml.Key{"chords", "search_leave"}, toml.Key{"chords", "text_leave"}},
 	{toml.Key{"chords", "search_erase"}, toml.Key{"chords", "text_erase"}},
+	{toml.Key{"line", "insert", "end"}, toml.Key{"line", "insert", "eof"}},
+	{toml.Key{"line", "command", "end"}, toml.Key{"line", "command", "eof"}},
 }
 
 // now is what a refusal says beside of an unknown key, where it has another name since
@@ -101,10 +103,10 @@ func upgrade(was []byte, windows bool) (is []byte, did []Change, err error) {
 	is, did = rename(slices.Clone(was), tree)
 	before, err := take(is, windows)
 	if err == nil && len(before.faults) > 0 {
-		err = refusal(is, before.faults)
+		err = before.faults
 	}
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, inLines(is, err)
 	}
 	src, err := toml.ParseDocument([]byte(shipped(windows)))
 	if err != nil {

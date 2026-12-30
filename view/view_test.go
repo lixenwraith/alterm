@@ -1,6 +1,7 @@
 package view
 
 import (
+	"cmp"
 	"math/rand/v2"
 	"slices"
 	"strconv"
@@ -1163,9 +1164,8 @@ func TestAFrameOfPanesIsEachOnesOwnInItsPlace(t *testing.T) {
 		if rng.IntN(3) == 0 {
 			v.Own = Own(color.RGB{R: 200}, color.RGB{B: 60}, nil)
 		}
-		if v.Dim = rng.IntN(2) == 0; rng.IntN(2) == 0 {
-			v.Ground = v.Own.On(color.RGB{G: 77})
-		}
+		v.Dim = rng.IntN(2) == 0
+		grounds := []*Palette{nil, nil, v.Own.On(color.RGB{G: 77}), v.Own.On(color.RGB{R: 77})}
 		if rng.IntN(3) == 0 {
 			v.Lines = Lines{Kind: Kind(rng.IntN(int(Half))), Focused: Kind(rng.IntN(int(Kinds))), Mark: Mark(rng.IntN(int(Marks)))}
 		}
@@ -1181,16 +1181,13 @@ func TestAFrameOfPanesIsEachOnesOwnInItsPlace(t *testing.T) {
 		alone := make([]*single, len(places))
 		for i, place := range places {
 			s := screen(1+rng.IntN(2*place.W), make([]string, 1+rng.IntN(2*place.H))...)
-			f.Panes = append(f.Panes, &Pane{Screen: s, Place: place, Planes: []uint64{^uint64(0)}})
+			f.Panes = append(f.Panes, &Pane{Screen: s, Place: place, Planes: []uint64{^uint64(0)}, Ground: grounds[rng.IntN(len(grounds))]})
 			alone[i] = &single{View: View{Own: v.Own}}
 			alone[i].Resize(place.W, place.H)
 		}
 		most = max(most, len(places))
 		grounded := func(i int) *Palette {
-			if i == f.Focus && v.Ground != nil {
-				return v.Ground
-			}
-			return v.Own
+			return cmp.Or(f.Panes[i].Ground, v.Own)
 		}
 		for step := range 12 {
 			n := rng.IntN(len(places))
@@ -1201,7 +1198,7 @@ func TestAFrameOfPanesIsEachOnesOwnInItsPlace(t *testing.T) {
 				p.Damage(rows, 0)
 				alone[n].Damage(rows, 0)
 			}
-			switch y := rng.IntN(rows); rng.IntN(10) {
+			switch y := rng.IntN(rows); rng.IntN(11) {
 			case 0, 1, 2: // a row is written, at times with a wide rune, a cluster or a link
 				for x := range cols {
 					s.Cells[y*cols+x] = core.Cell{Rune: rune('a' + rng.IntN(26)), Bg: color.RGB{B: uint8(rng.IntN(256))}}
@@ -1240,18 +1237,20 @@ func TestAFrameOfPanesIsEachOnesOwnInItsPlace(t *testing.T) {
 				f.Label = pick("", " sh ", " vim ~/中 ")
 			case 9:
 				f.Synced = !f.Synced
+			case 10:
+				p.Ground = grounds[rng.IntN(len(grounds))]
 			}
 			of := f.Panes[f.Focus]
 			of.Screen.State.Modes |= core.ModeCursorVisible
 			of.Screen.State.CursorX, of.Screen.State.CursorY = int32(rng.IntN(cols)), int32(rng.IntN(rows))
 			cursor := v.Draw(f)
 			plane := v.Extras(nil)
-			whole := &View{Line: v.Line, Focused: v.Focused, Top: v.Top, Own: v.Own, Dim: v.Dim, Ground: v.Ground, Lines: v.Lines}
+			whole := &View{Line: v.Line, Focused: v.Focused, Top: v.Top, Own: v.Own, Dim: v.Dim, Lines: v.Lines}
 			whole.Resize(v.W, v.H)
 			g := *f
 			g.Panes = nil
 			for _, p := range f.Panes {
-				g.Panes = append(g.Panes, &Pane{Screen: p.Screen, Selected: p.Selected, Place: p.Place, Planes: p.Planes})
+				g.Panes = append(g.Panes, &Pane{Screen: p.Screen, Selected: p.Selected, Place: p.Place, Planes: p.Planes, Ground: p.Ground})
 			}
 			if at := whole.Draw(&g); at != cursor || !slices.Equal(whole.Cells, v.Cells) || !slices.EqualFunc(plane, whole.Extras(nil), slices.Equal) {
 				t.Fatalf("step %d: a frame of %d panes drawn from what changed is not the one drawn whole", step, len(places))
@@ -1395,10 +1394,10 @@ func TestTheGroundIsUnderEveryCellWithNoBackgroundOfItsOwn(t *testing.T) {
 			panes, borders = []*Pane{{Screen: screen(2, "no"), Place: Rect{W: 2, H: place.H}}}, []Border{{Rect{X: 2, W: 1, H: place.H}, true}}
 			place.X = 3
 		}
-		views, frames := [2]View{1: {Ground: (*Palette)(nil).On(ground)}}, [2]Frame{}
+		views, frames, grounds := [2]View{}, [2]Frame{}, [2]*Palette{1: (*Palette)(nil).On(ground)}
 		for i := range views {
 			views[i].Resize(place.X+place.W, place.H)
-			frames[i] = Frame{Bare: true, Focus: len(panes), Borders: borders, Panes: append(slices.Clone(panes), &Pane{Screen: s, Place: place})}
+			frames[i] = Frame{Bare: true, Focus: len(panes), Borders: borders, Panes: append(slices.Clone(panes), &Pane{Screen: s, Place: place, Ground: grounds[i]})}
 		}
 		for range 12 {
 			for range rng.IntN(12) {

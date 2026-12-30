@@ -1170,7 +1170,7 @@ history_next = "down"
 search = "ctrl_r"    # the shell's search: every key is its own until escape
 redraw = "ctrl_l"    # the shell's, and the line is back at once
 interrupt = "ctrl_c"
-end = "ctrl_d"       # of an empty line alone
+eof = "ctrl_d"       # of an empty line alone
 
 [line.command]       # keys ahead of [vi.command]'s
 enter = "enter"
@@ -1181,7 +1181,7 @@ history_next = ["j", "down"]
 search = ["/", "?"]
 redraw = "ctrl_l"
 interrupt = "ctrl_c"
-end = "ctrl_d"
+eof = "ctrl_d"
 
 [vi.insert]          # vi's keys, each one or several with a blank between, pressed one behind another
 command = "escape"
@@ -1298,6 +1298,12 @@ around_angles = ["a <", "a >"]
 # name = { run = ["a program", "its argument"], place = "tab" }
 [programs]
 
+[on]                 # a command of [bindings], or a program of yours, run as something happens; empty, none
+back = ""            # the first key, or press of the pointer, after so long with neither:
+back_after = 600     # the seconds of that, from 1 to 86400
+focus = ""           # another pane has the focus
+ended = ""           # a command ended in a pane that is shown, of a shell that marks its own
+
 [restore]            # the groups, tabs and panes, kept in a file and brought back by a server started where none runs
 every = 60           # the seconds from one save to the next, up to 86400; 0, nothing is saved nor brought back
 history = 0          # the last lines of each session kept with them, up to 1000000; 0, none
@@ -1349,6 +1355,7 @@ mark = "none"
 arrows = { up = "", down = "", left = "", right = "" }
 dim = false          # whether the panes without the focus are dimmed
 ground = ""          # the background of the one with the focus, "#rrggbb"; empty, as any other's
+ground_unfocused = "" # and of the others; empty, the window's or the terminal's own
 # the prompt of a command that failed, of a shell that marks its own: its lines' background, "#rrggbb"; empty, none
 prompt_failed = { ground = "" }
 label = []           # that one's program and dir, or either, on the line above it, or else on the one below
@@ -1584,6 +1591,141 @@ settings read; at alterm's next start: fallback_fonts; at the server's: history
 settings refused, line 41: bindings.kill: c is new's key
 ```
 
+### Settings in Lua
+
+The settings may be a script in Lua too, `alterm.lua` beside `alterm.toml`, or beside a file that `-config` names one
+of its name: `work.lua` for `work.toml`. It wins over that file where it sets a key, and neither needs the other. It
+is run by the Lua the machine has, 5.4 or later (`lua5.4` on Ubuntu, `lua` on Arch, `lua54` on FreeBSD), which alterm
+does not bring: where there is none the strip says that the script is there and not read, and the file stands.
+
+Its globals are the settings, by the same names and in the same shapes, a list in braces as a table is:
+
+```lua
+text_size = 28
+prefix = "ctrl_a"
+fallback_fonts = { "/usr/share/fonts/TTF/HackNerdFont-Regular.ttf" }
+
+bindings.split_right = "|"
+bindings.split_down = "_"
+bindings.focus_left = "h"
+bindings.focus_right = "l"
+bindings.cursor_find = "ctrl_ctrl"
+bindings.reload = "r"
+bindings.lock = "x"
+programs.lock = { run = { "cmatrix", "-s" } }
+
+panes.line = { kind = "light", style = "#5a5a5a" }
+panes.focused = { kind = "heavy", nested = "double", style = "#00ffff" }
+panes.mark = "wedge"
+panes.label = { "program", "dir" }
+
+cursor.bar = { color = "#2ee66b", as = "block" }
+cursor.block = { color = "#ffb000" }
+cursor.window_unfocused = { shape = "hollow" }
+
+strip.align = "center"
+strip.style = "on #262626"
+strip.left = {
+  { text = " {group} ", style = "bold #87d787" },
+  { text = " PREFIX ", style = "#000000 on #87d787", when = "prefix" },
+}
+strip.tab = { text = " {number}{:name}{ marks} ", style = "#87d7d7" }
+strip.shown = { text = "[{number}{:name}]", style = "#000000 on #87d787" }
+strip.right = { { time = "%F %T ", utc = true, style = "#afd7d7" } }
+```
+
+- A key read is as it stands so far: `text_size = text_size + 4`. A list is set whole, not by what is in it.
+- A name of your own is `local`. Any other that no setting has is refused by its line, as is a value.
+- A key it gives to a command is taken from one that has it in the file, as the file's is from a default.
+- `shell`, `history`, `program_copy`, `program_paste` and `[restore]` are refused in it: the server goes by them, and
+  reads the settings file alone.
+- A script that is refused sets nothing: the file stands as alterm starts, and all is as it was as the settings are
+  [read again](#settings-read-again), which runs it anew. The strip says why until a key:
+  `alterm.lua, line 12: unknown key "cursor.colour"`.
+
+#### A function in a setting's place
+
+Where one of these takes a value a script may give a function, which alterm calls for it. A cursor whose color changes
+as it stands, and rests after 15 s:
+
+```lua
+local colors = { "#ff5f5f", "#ffaf5f", "#ffff5f", "#5fff87", "#5fafff", "#af87ff" }
+cursor.color = function(p)
+  if p.still > 15000 then return colors[1] end
+  return colors[p.still // 120 % #colors + 1], 120   -- asked again in 120 ms
+end
+```
+
+A ground for each host:
+
+```lua
+local grounds = { db1 = "#2a1414", web1 = "#14202c", web2 = "#14202c" }
+panes.ground = function(p) return grounds[p.host] end
+```
+
+A piece of the strip, in red where the last command failed:
+
+```lua
+strip.right = {
+  { text = function(p) return " " .. p.program .. " " .. p.dir:match("[^/]*$") .. " " end,
+    style = function(p) return (p.status or 0) > 0 and "bold #ffffff on #af0000" or "#87d7d7" end },
+  { time = "%H:%M " },
+}
+```
+
+`cursor_find` by itself after a long idle, over programs that fill the screen alone:
+
+```lua
+local wide = { nvim = true, htop = true }
+on.back = function(p) if wide[p.program] then alterm.run("cursor_find") end end
+```
+
+A key that runs commands of alterm's:
+
+```lua
+programs.work = { run = function(p)
+  alterm.run("split_right")
+  if p.cols > 160 then alterm.run("split_right") end
+  alterm.run("rotate")
+end }
+bindings.work = "W"
+```
+
+- For a color: `panes.ground`, `panes.ground_unfocused`, `cursor.color` and `color` of `block`, `underline` and `bar`.
+  For a text and a style: `text` and `style` of a piece in `strip.left` and `strip.right`. For commands: `run` of a
+  program of yours, and what [happens](#what-happens). Anywhere else a function is refused.
+- It is given a table of what is known of the pane with the focus, for a ground of its own pane, by the names that
+  [`alterm facts`](#panes-by-a-script) has: `pane`, `group`, `tab`, `tab_name`, `cols`, `rows`, `program`, `title`,
+  `dir`, `host`, which a pane on this machine has empty, and of a shell that has [its lines](#a-shells-lines)
+  `command`, `status`, `began` and `took`. A cursor's has `still` too, the milliseconds since it moved, and that of
+  what happens `idle`, the seconds since the last key.
+- It is called again as any of that is another, and with a second value after as many milliseconds, 16 at least.
+  With no value the setting has the file's.
+- A color is refused if it is none, as in the file. A text is shown as it is, its braces and all, less what no cell
+  holds: a title is a program's own, and so may be anything. A host is what the shell there says it is.
+- `alterm.run` runs a command by its name in `[bindings]`, or a program of yours, once the function is done, each
+  behind what the one before did. What you type next waits for that.
+- No key and no frame waits for a function. One that takes half a second is ended, as is one that is wrong: the strip
+  says its line, and its setting has the file's value until the settings are read again. One that cannot be stopped so
+  is ended by force after a second, and its script with it.
+- A script has Lua's own functions for texts, tables and numbers, and none that reaches a file, a program, the network,
+  the clock or a pane's text. It and all it keeps have 64 MiB.
+
+#### What happens
+
+```toml
+[on]
+back = "cursor_find"
+back_after = 600
+```
+
+- `back` runs a command, or a program of yours, at the first key or press of the pointer after `back_after` seconds
+  with neither, `focus` as another pane has the focus, and `ended` as a command ended in a pane that is shown, once a
+  second at most.
+- A program in a pane can say that a command ended when none did. So no command that pastes, ends something or has what
+  is typed go to other panes is taken: `paste`, `paste_primary`, `copy_list`, `sync`, `kill`, `tab_close`, `group_end`.
+- What is run so has nothing else happen.
+
 ### A settings file brought up to date
 
 `alterm settings` makes the file where there is none, every key at its default and with its comment, and
@@ -1670,7 +1812,7 @@ label = ["program", "dir"] # on its line, " vim ~/src "
 ```
 
 - `ground` is that of every cell a program gave no background of its own, written or not, and of a pane that is
-  alone in its tab too. One a program sets for its screen (OSC 11) is over it. The window's pixels past its last
+  alone in its tab too; `ground_unfocused` is the others'. One a program sets for its screen (OSC 11) is over it. The window's pixels past its last
   whole cell are of the ground of a pane that is alone there, and beside others in the window's `background`.
 - `label` stands on the line above the pane, or else on the one below. A pane that has others at its sides
   alone has neither, and so no label.
@@ -1897,6 +2039,8 @@ make release
 sudo make install
 ```
 
+A script of [settings in Lua](#settings-in-lua) needs Lua 5.4 or later, which is installed apart from alterm.
+
 `make install` compiles nothing, and puts `bin/alterm` and what goes with it under `PREFIX`, which is
 `/usr/local`; `DESTDIR=<directory>` has it under that, for a package. Then, or after any update:
 
@@ -1933,6 +2077,7 @@ too.
 - `client`: a connection, the tree of groups, tabs and panes, and its copy of each screen shown
 - `view`: the screens of a tab's panes and the strip of tabs, laid out in cells
 - `edit`: texts, and vi's commands on them
+- `lua`: a script of settings, run by the machine's Lua
 - `config`: the settings, `alterm.toml` with every one at its default, and the paths
 - `cmd/alterm`: the command
 - `bench`: the whole path's measurements

@@ -350,6 +350,7 @@ type Program struct {
 	Name string
 	Run  []string // the program and its arguments
 	Tab  bool
+	By   *Func // what its key calls in its place, nil for none
 }
 
 // programPlaces are where one runs as the settings file names them
@@ -400,13 +401,42 @@ type Config struct {
 	Chords          Keys              // each command's keys pressed alone, in the window, and nested with NestedChords
 	Select          Keys              // each command's keys in the mode that selects, pressed alone
 	Programs        []Program         // those that keys run, by their names' order
+	On              On                // what is run as something happens
 	Restore         Restore           // how the sessions are kept for a server after this one
 	Copies          Copies            // the last texts put on the clipboard, kept by the client
 	Line            Line              // how a shell's line is edited
 	Links           Links
 	Colors          Colors
-	File            string // the settings file read, its whole path, "" for none
+	File            string  // the settings file read, its whole path, "" for none
+	Script          *Script // that beside it, nil for none,
+	Says            string  // and why it was not read as a client started, for the strip to say
 }
+
+// On is what is run as something happens: at the first key or press of the pointer that is After behind the last, as
+// another pane has the focus, and as a command ended in a pane that is shown
+type On struct {
+	Back, Focus, Ended Does
+	After              time.Duration
+}
+
+// Does is a command of alterm's or a program of the settings', None for neither, or in its place what a function runs
+type Does struct {
+	Command Command
+	By      *Func
+}
+
+// None is no command
+const None Command = -1
+
+// Set reports whether d is anything
+func (d Does) Set() bool { return d.Command != None || d.By != nil }
+
+// byHand are the commands that nothing but a key runs, as they put a text in a pane, have what is typed go to others
+// or end something, and what happens in a pane is its program's to say
+var byHand = [...]Command{CommandPaste, CommandPastePrimary, CommandCopyList, CommandSync, CommandKill, CommandTabClose, CommandGroupEnd}
+
+// backMost bounds the seconds of On's After
+const backMost = 86400
 
 // Copies is how many of the last texts put on the clipboard a client keeps, 0 for none, and of how many
 // bytes in all
@@ -520,7 +550,8 @@ type Panes struct {
 	Arrows                [4]string // an arrow's characters, up, down, left and right; "" for alterm's own
 	Drawn                 bool      // a wedge and a band are drawn by a window opened so, and else are characters
 	Dim                   bool
-	Ground                Ink
+	Ground, Unfocused     Ink // of the pane with the focus, and of the others
+	GroundBy, UnfocusedBy *Func
 	PromptFailed          Ink // the background of the prompt of a command that failed
 	Label                 []Label
 	Step                  int
@@ -575,6 +606,7 @@ type Ink struct {
 type Cursor struct {
 	Shape                 terminal.CursorShape // where a program names none, steady; CursorDefault, the terminal's own
 	Color                 Ink                  // every shape's that has none of its own
+	ColorBy               *Func                // and what gives it
 	Block, Underline, Bar Drawn                // each shape there is, with that color where it has no other
 	Blink                 Blink
 	BlinkTime, BlinkRest  time.Duration // in the window: how long it is shown, and hidden; and after what it rests shown, 0 never
@@ -586,6 +618,7 @@ type Cursor struct {
 type Drawn struct {
 	As    terminal.CursorShape
 	Color Ink
+	By    *Func // what gives that color
 }
 
 // NoCursor is the shape of a cursor that is not drawn
@@ -705,6 +738,13 @@ type document[list, keys, named, lines, pieces any] struct {
 		Object  keys `toml:"object"`
 	} `toml:"vi"`
 
+	On struct {
+		Back      string `toml:"back"`
+		BackAfter int    `toml:"back_after"`
+		Focus     string `toml:"focus"`
+		Ended     string `toml:"ended"`
+	} `toml:"on"`
+
 	Restore struct {
 		Every    int   `toml:"every"`
 		History  int   `toml:"history"`
@@ -734,6 +774,7 @@ type document[list, keys, named, lines, pieces any] struct {
 		} `toml:"arrows"`
 		Dim          bool   `toml:"dim"`
 		Ground       string `toml:"ground"`
+		Unfocused    string `toml:"ground_unfocused"`
 		PromptFailed struct {
 			Ground string `toml:"ground"`
 		} `toml:"prompt_failed"`
@@ -916,7 +957,7 @@ func Load(path string) (Config, error) {
 	return cfg, nil
 }
 
-// Again is the settings as a start would read them now: of the file cfg is of, or where that was
+// Again is the settings as a start would read them now, with their script: of the file cfg is of, or where that was
 // not named the one there is by now. What is no file any more, as a pipe, may never end: it is refused.
 func (cfg *Config) Again() (Config, error) {
 	path := cfg.File
@@ -926,7 +967,11 @@ func (cfg *Config) Again() (Config, error) {
 	if info, err := os.Stat(cmp.Or(path, Path())); err == nil && !info.Mode().IsRegular() {
 		return Config{}, fmt.Errorf("settings: %w", &fs.PathError{Op: "read", Path: cmp.Or(path, Path()), Err: errors.New("it is no file")})
 	}
-	return Load(path)
+	is, err := Load(path)
+	if err != nil {
+		return is, err
+	}
+	return is.Scripted()
 }
 
 // Keep has cfg, read as a client runs, hold what waits for a start as was, which that runs with,
@@ -980,6 +1025,19 @@ func (r Refusal) Error() string {
 
 // fault is a setting refused: its key, that of the one it is refused for, "" for none, and why
 type fault struct{ key, beside, why string }
+
+// faults are those of settings whose text is not at hand
+type faults []fault
+
+func (f faults) Error() string { return f[0].why }
+
+// inLines is why settings are refused, with each fault on its line of data
+func inLines(data []byte, why error) error {
+	if f, ok := why.(faults); ok {
+		return refusal(data, f)
+	}
+	return why
+}
 
 // refusal is faults of the settings in data, by the line of each one's key, or where that is not
 // set of the one beside it, or of what holds it
@@ -1098,28 +1156,36 @@ type reading struct {
 	cfg        Config
 	file       file
 	given, own [allTables]spelled // its keys as it has them, and those that stand by default
-	unknown    []fault            // each key alterm has no setting for, which cfg is read without
-	faults     []fault            // each value it cannot use
+	unknown    faults             // each key alterm has no setting for, which cfg is read without
+	faults     faults             // each value it cannot use
 }
 
 // read is the settings of data, refused where any of them is unknown or cannot be used
 func read(data []byte, windows bool) (Config, error) {
 	r, err := take(data, windows)
-	if err != nil {
-		return Config{}, err
-	}
-	switch {
-	case len(r.unknown) > 0:
-		return Config{}, refusal(data, r.unknown)
-	case len(r.faults) > 0:
-		return Config{}, refusal(data, r.faults)
+	if err = r.refused(err); err != nil {
+		return Config{}, inLines(data, err)
 	}
 	return r.cfg, nil
 }
 
+// refused is why r cannot be used: err, or what is wrong in it
+func (r *reading) refused(err error) error {
+	switch {
+	case err != nil:
+		return err
+	case len(r.unknown) > 0:
+		return r.unknown
+	case len(r.faults) > 0:
+		return r.faults
+	}
+	return nil
+}
+
 // take reads data over the defaults, on Windows or elsewhere, by lixenwraith/config, and refuses
-// what does not parse and a value of another type than its key's
-func take(data []byte, windows bool) (r reading, err error) {
+// what does not parse and a value of another type than its key's. The keys of ahead, a script's among those of data,
+// come ahead of the rest, as a file's do of the defaults.
+func take(data []byte, windows bool, ahead ...[allTables]spelled) (r reading, err error) {
 	f, l := defaults(windows)
 	kept, tree := conf.New(), map[string]any{}
 	if err := kept.RegisterStruct("", &l); err != nil {
@@ -1136,7 +1202,7 @@ func take(data []byte, windows bool) (r reading, err error) {
 	listed(tree, "restore", "programs")
 	if err := toml.Decode(tree, &f); err != nil {
 		key, _, _ := strings.Cut(err.Error(), ": ")
-		return r, refusal(data, []fault{{key: key, why: err.Error()}})
+		return r, faults{{key: key, why: err.Error()}}
 	}
 	unknown := kept.UnknownKeys(conf.SourceFile)
 	for _, key := range toml.Unmapped(tree, &f) {
@@ -1158,7 +1224,7 @@ func take(data []byte, windows bool) (r reading, err error) {
 	for _, key := range unknown {
 		r.unknown = append(r.unknown, fault{key: key, why: fmt.Sprintf("unknown key %q%s", key, now(key))})
 	}
-	r.cfg, r.faults = f.config(r.given)
+	r.cfg, r.faults = f.config(append(ahead, r.given)...)
 	r.file = f
 	r.cfg.Unsent = r.cfg.unsent(r.given[1], r.own[1])
 	return r, nil
@@ -1166,27 +1232,27 @@ func take(data []byte, windows bool) (r reading, err error) {
 
 // untaken is why config takes no settings of data: they do not parse, or the value of a key is of
 // another type
-func untaken(data []byte, err error) Refusal {
+func untaken(data []byte, err error) error {
 	tree, why := toml.NewParser(data).Parse()
 	if why != nil {
 		return unparsed(data, why)
 	}
 	if was, ok := tree["strip"].(string); ok {
-		return refusal(data, []fault{{key: "strip", why: fmt.Sprintf("strip: it is a table now, [strip], and in that row = %q%s", was, writes)}})
+		return faults{{key: "strip", why: fmt.Sprintf("strip: it is a table now, [strip], and in that row = %q%s", was, writes)}}
 	}
 	f := fault{why: err.Error()}
 	if at, ok := errors.AsType[*conf.KeyError](err); ok { // whose own words have its line
 		f = fault{key: at.Path, why: fmt.Sprintf("%s: %v", at.Path, at.Err)}
 	}
-	return refusal(data, []fault{f})
+	return faults{f}
 }
 
 // config is the Config f spells, and each value it cannot be. Of its keys those given are a
-// file's, which come ahead of any that a command has by default.
-func (f file) config(given [allTables]spelled) (Config, []fault) {
-	var faults []fault
+// file's, which come ahead of any that a command has by default, and of several given the first ahead of the next.
+func (f file) config(given ...[allTables]spelled) (Config, faults) {
+	var wrong faults
 	clash := func(key, beside, format string, v ...any) {
-		faults = append(faults, fault{key, beside, key + ": " + fmt.Sprintf(format, v...)})
+		wrong = append(wrong, fault{key, beside, key + ": " + fmt.Sprintf(format, v...)})
 	}
 	refuse := func(key, format string, v ...any) { clash(key, "", format, v...) }
 	pick := func(key, value string, names []string) int {
@@ -1248,7 +1314,7 @@ func (f file) config(given [allTables]spelled) (Config, []fault) {
 	within("panes.step", f.Panes.Step, 1, stepMost)
 	cfg.Panes = Panes{LineKind: LineKind(pick("panes.line.kind", f.Panes.Line.Kind, lineKinds[:LineHalf])),
 		Line: styleOf(refuse, "panes.line", styled{f.Panes.Line.Style}), Focused: styleOf(refuse, "panes.focused", styled{f.Panes.Focused.Style}),
-		Mark: Mark(pick("panes.mark", f.Panes.Mark, marks[:])), Dim: f.Panes.Dim, Ground: inked("panes.ground", f.Panes.Ground),
+		Mark: Mark(pick("panes.mark", f.Panes.Mark, marks[:])), Dim: f.Panes.Dim, Ground: inked("panes.ground", f.Panes.Ground), Unfocused: inked("panes.ground_unfocused", f.Panes.Unfocused),
 		PromptFailed: inked("panes.prompt_failed.ground", f.Panes.PromptFailed.Ground), Step: f.Panes.Step}
 	if cfg.Panes.FocusedKind = cfg.Panes.LineKind; f.Panes.Focused.Kind != "" {
 		cfg.Panes.FocusedKind = LineKind(pick("panes.focused.kind", f.Panes.Focused.Kind, lineKinds[:]))
@@ -1272,7 +1338,7 @@ func (f file) config(given [allTables]spelled) (Config, []fault) {
 		cfg.Panes.Label = append(cfg.Panes.Label, Label(pick("panes.label", name, paneLabels[:])))
 	}
 	cfg.Cursor = f.cursor(pick, within, colored, inked)
-	cfg.Line = f.line(given, pick, refuse)
+	cfg.Line = f.line(pick, refuse, given...)
 	within("tap_time", f.TapTime, 100, 2000)
 	cfg.TapTime = time.Duration(f.TapTime) * time.Millisecond
 	within("repeat_time", f.RepeatTime, 100, 5000)
@@ -1292,18 +1358,27 @@ programs:
 		if len(p.Run) == 0 || p.Run[0] == "" {
 			refuse(key+".run", "it names no program")
 		}
-		cfg.Programs = append(cfg.Programs, Program{name, p.Run, place == 0})
+		cfg.Programs = append(cfg.Programs, Program{Name: name, Run: p.Run, Tab: place == 0})
 	}
+	does := func(key, name string) Does {
+		c, ok := cfg.command(name)
+		switch {
+		case name == "":
+		case !ok:
+			refuse(key, "%q is no command of [bindings]", name)
+		case slices.Contains(byHand[:], c):
+			refuse(key, "%s is run by a key alone", name)
+		}
+		return Does{Command: c}
+	}
+	within("on.back_after", f.On.BackAfter, 1, backMost)
+	cfg.On = On{Back: does("on.back", f.On.Back), Focus: does("on.focus", f.On.Focus), Ended: does("on.ended", f.On.Ended), After: time.Duration(f.On.BackAfter) * time.Second}
 	for _, name := range f.Repeats {
-		c := Command(0)
-		for c < Commands+Command(len(cfg.Programs)) && (cfg.name(c) != name || c.at()&AfterPrefix == 0) {
-			c++
-		}
-		if int(c) == int(Commands)+len(cfg.Programs) {
+		if c, ok := cfg.command(name); ok {
+			cfg.Repeats = append(cfg.Repeats, c)
+		} else {
 			refuse("repeats", "%q is no command of [bindings]", name)
-			continue
 		}
-		cfg.Repeats = append(cfg.Repeats, c)
 	}
 	within("restore.every", f.Restore.Every, 0, keepMost)
 	within("restore.history", f.Restore.History, 0, MaxHistory)
@@ -1356,7 +1431,7 @@ programs:
 	for _, keys := range cfg.keys() {
 		*keys = make(Keys, int(Commands)+len(cfg.Programs))
 	}
-	bind := func(i int, c Command, given bool) {
+	bind := func(i int, c Command, first bool) {
 		name, at := toml.Key{tables[i].name, cfg.name(c)}.String(), c.at()&tables[i].at
 		if at&AfterPrefix != 0 && f.Prefix == "" { // pressed alone, as the window's chords are
 			at |= Alone
@@ -1374,7 +1449,7 @@ programs:
 			switch {
 			case err != nil:
 				refuse(name, "%v", err)
-			case !given && (leads || taken >= 0): // the file has it for something else
+			case !first && (leads || taken >= 0): // the file has it for something else
 			case leads:
 				clash(name, "prefix", "%s is the prefix, which pressed twice is sent to the program", k)
 			case at&Alone != 0 && k.Types():
@@ -1394,16 +1469,26 @@ programs:
 			}
 		}
 	}
-	for _, byFile := range [...]bool{true, false} {
+	for n := range len(given) + 1 {
 		for i := range tables {
 			for c := range Commands + Command(len(cfg.Programs)) {
-				if _, set := given[i][cfg.name(c)]; set == byFile {
-					bind(i, c, byFile)
+				if giver(given, i, cfg.name(c)) == n {
+					bind(i, c, n == 0)
 				}
 			}
 		}
 	}
-	return cfg, faults
+	return cfg, wrong
+}
+
+// command is the one of alterm's or of cfg's programs that a key after the prefix runs, by its name
+func (cfg *Config) command(name string) (Command, bool) {
+	for c := range Commands + Command(len(cfg.Programs)) {
+		if cfg.name(c) == name && c.at()&AfterPrefix != 0 {
+			return c, true
+		}
+	}
+	return None, false
 }
 
 // cursor is the Cursor f spells, each value it cannot be refused by its key
@@ -1421,7 +1506,7 @@ func (f *file) cursor(pick func(key, value string, names []string) int, within f
 	}
 	every := inked("cursor.color", set.Color)
 	draws := func(key string, d drawn) Drawn {
-		c := Drawn{orOwn(key+".as", d.As, 1, 4), inked(key+".color", d.Color)}
+		c := Drawn{As: orOwn(key+".as", d.As, 1, 4), Color: inked(key+".color", d.Color)}
 		if !c.Color.Set {
 			c.Color = every
 		}
@@ -1429,8 +1514,8 @@ func (f *file) cursor(pick func(key, value string, names []string) int, within f
 	}
 	c = Cursor{Shape: orOwn("cursor.shape", set.Shape, 1, 4), Color: every, Block: draws("cursor.block", set.Block), Underline: draws("cursor.underline", set.Underline), Bar: draws("cursor.bar", set.Bar),
 		Blink: Blink(pick("cursor.blink", set.Blink, blinks[:])), BlinkTime: time.Duration(set.BlinkTime) * time.Millisecond, BlinkRest: time.Duration(set.BlinkRest) * time.Second,
-		Pane:   Drawn{shape("cursor.pane_unfocused.shape", set.PaneUnfocused.Shape, 0, 3), inked("cursor.pane_unfocused.color", set.PaneUnfocused.Color)},
-		Window: Drawn{orOwn("cursor.window_unfocused.shape", set.WindowUnfocused.Shape, 0, len(cursorNames)), inked("cursor.window_unfocused.color", set.WindowUnfocused.Color)},
+		Pane:   Drawn{As: shape("cursor.pane_unfocused.shape", set.PaneUnfocused.Shape, 0, 3), Color: inked("cursor.pane_unfocused.color", set.PaneUnfocused.Color)},
+		Window: Drawn{As: orOwn("cursor.window_unfocused.shape", set.WindowUnfocused.Shape, 0, len(cursorNames)), Color: inked("cursor.window_unfocused.color", set.WindowUnfocused.Color)},
 		Find:   Find{colored("cursor.find.pane", set.Find.Pane), colored("cursor.find.lines", set.Find.Lines), time.Duration(set.Find.Time) * time.Millisecond}}
 	within("cursor.blink_time", set.BlinkTime, 100, 5000)
 	within("cursor.blink_rest", set.BlinkRest, 0, 3600)

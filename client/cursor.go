@@ -46,7 +46,7 @@ func idle(d config.Drawn) *view.Idle {
 // alterm blinks it
 func (c *client) styles() bool {
 	set := &c.cfg.Cursor
-	return c.desktop != nil || set.Shape|set.Block.As|set.Underline.As|set.Bar.As != terminal.CursorDefault || set.Blink != config.BlinkProgram ||
+	return c.desktop != nil || set.ColorBy != nil || set.Block.By != nil || set.Underline.By != nil || set.Bar.By != nil || set.Shape|set.Block.As|set.Underline.As|set.Bar.As != terminal.CursorDefault || set.Blink != config.BlinkProgram ||
 		set.Color.Set || set.Block.Color.Set || set.Underline.Color.Set || set.Bar.Color.Set
 }
 
@@ -58,6 +58,10 @@ func (c *client) styled(cursor view.Cursor) view.Cursor {
 	}
 	if cursor.Visible {
 		ink := config.Ink{}
+		if at := [2]int{cursor.X, cursor.Y}; at != c.script.at || c.script.stood.IsZero() {
+			c.script.at, c.script.stood = at, time.Now()
+		}
+		c.script.asked = cursor.Shape
 		if cursor.Shape, ink = c.drawn(cursor.Shape); ink != c.caret.color {
 			c.caret.color = ink
 			c.term.SetCursorColor(ink.RGB, ink.Set)
@@ -84,7 +88,7 @@ func (c *client) setting(asked terminal.CursorShape) (shape terminal.CursorShape
 	case terminal.CursorBar:
 		return shape, set.Bar
 	}
-	return shape, config.Drawn{Color: set.Color} // of a shape that is the terminal's to know
+	return shape, config.Drawn{Color: set.Color, By: set.ColorBy} // of a shape that is the terminal's to know
 }
 
 // inks is the color of the cursor of the program with the focus, whether it is shown now or the mode's is
@@ -147,7 +151,7 @@ func (c *client) drawn(asked terminal.CursorShape) (shape terminal.CursorShape, 
 	if as.As != terminal.CursorDefault && c.typing == nil && c.focus.mode == nil && c.focus.pane.Edited == nil {
 		shape = as.As
 	}
-	if ink = as.Color; c.typing == nil && c.focus.mode == nil && c.focus.ink != 0 {
+	if ink = c.script.ink(as); c.typing == nil && c.focus.mode == nil && c.focus.ink != 0 {
 		ink = config.Ink{RGB: color.RGB{R: uint8(c.focus.ink >> 16), G: uint8(c.focus.ink >> 8), B: uint8(c.focus.ink)}, Set: true}
 	}
 	if c.desktop != nil && !c.focused {

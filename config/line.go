@@ -76,7 +76,7 @@ func ofVi(c edit.Command) Press  { return Press{Vi: c} }
 // ownOfLine are what a line's keys ask of its own, in either mode
 var ownOfLine = []asked{{"enter", ofLine(LineEnter)}, {"row_new", ofLine(LineRowNew)}, {"complete", ofLine(LineComplete)},
 	{"history_prev", ofLine(LineHistoryPrev)}, {"history_next", ofLine(LineHistoryNext)}, {"search", ofLine(LineSearch)},
-	{"redraw", ofLine(LineRedraw)}, {"interrupt", ofLine(LineInterrupt)}, {"end", ofLine(LineEnd)}}
+	{"redraw", ofLine(LineRedraw)}, {"interrupt", ofLine(LineInterrupt)}, {"eof", ofLine(LineEnd)}}
 
 // count is the name whose keys are a count's digits, from 0 on
 const count = "count"
@@ -218,12 +218,13 @@ func spelledKeys(keys []Chord) string {
 }
 
 // lineKeys binds the keys of f's tables of them: those given, a file's, and then of the defaults each that does not
-// begin with one of the file's, nor one with it. As those one of the file's own is refused.
-func (f *file) lineKeys(given [allTables]spelled, refuse func(key, format string, v ...any)) (all LineKeys) {
+// begin with one of the file's, nor one with it. As those one of the file's own is refused. Of several given the first
+// is so over the next.
+func (f *file) lineKeys(refuse func(key, format string, v ...any), given ...[allTables]spelled) (all LineKeys) {
 	for i, t := range lineTables {
 		at := len(tables) + i
 		names := map[Press]string{}
-		bind := func(a asked, byFile bool) {
+		bind := func(a asked, first bool) {
 			key := toml.Key{t.in, t.of, a.name}.String()
 			spelled := (*f.keys()[at])[a.name]
 			if a.name == count && len(spelled) != 10 && !(len(spelled) == 1 && spelled[0] == "") && len(spelled) > 0 {
@@ -248,7 +249,7 @@ func (f *file) lineKeys(given [allTables]spelled, refuse func(key, format string
 					refuse(key, "%v", err)
 				case t.typed && keys[0].Types():
 					refuse(key, "%s types, which in a mode that types is that text", keys[0])
-				case taken >= 0 && !byFile: // the file has it for something else
+				case taken >= 0 && !first: // the file has it for something else
 				case taken >= 0 && len(all[i][taken].Keys) == len(keys):
 					refuse(key, "%s is %s's key", spelledKeys(keys), names[all[i][taken].Does])
 				case taken >= 0:
@@ -258,10 +259,10 @@ func (f *file) lineKeys(given [allTables]spelled, refuse func(key, format string
 				}
 			}
 		}
-		for _, byFile := range [...]bool{true, false} {
+		for n := range len(given) + 1 {
 			for _, a := range t.names {
-				if _, set := given[at][a.name]; set == byFile {
-					bind(a, byFile)
+				if giver(given, at, a.name) == n {
+					bind(a, n == 0)
 				}
 			}
 		}
@@ -275,8 +276,18 @@ func (f *file) lineKeys(given [allTables]spelled, refuse func(key, format string
 	return all
 }
 
+// giver is which of those given has a name of table i, their number where none does
+func giver(given [][allTables]spelled, i int, name string) int {
+	for n, of := range given {
+		if _, set := of[i][name]; set {
+			return n
+		}
+	}
+	return len(given)
+}
+
 // line is the Line f spells
-func (f *file) line(given [allTables]spelled, pick func(key, value string, names []string) int, refuse func(key, format string, v ...any)) (l Line) {
+func (f *file) line(pick func(key, value string, names []string) int, refuse func(key, format string, v ...any), given ...[allTables]spelled) (l Line) {
 	l.Vi, l.Commanding, l.Clipboard = pick("line.edit", f.Line.Edit, lineEdits[:]) == 1, pick("line.begins", f.Line.Begins, lineBegins[:]) == 1, f.Line.Clipboard
 	set := &f.Line.Cursor
 	for _, c := range [...]struct {
@@ -290,8 +301,10 @@ func (f *file) line(given [allTables]spelled, pick func(key, value string, names
 		}
 	}
 	// Of tables that the file has nothing in every key is a default, none of which is refused
-	if l.Vi || slices.ContainsFunc(given[len(tables):], func(s spelled) bool { return len(s) > 0 }) {
-		if keys := f.lineKeys(given, refuse); l.Vi {
+	if l.Vi || slices.ContainsFunc(given, func(of [allTables]spelled) bool {
+		return slices.ContainsFunc(of[len(tables):], func(s spelled) bool { return len(s) > 0 })
+	}) {
+		if keys := f.lineKeys(refuse, given...); l.Vi {
 			l.Keys = keys
 		}
 	}
@@ -312,7 +325,7 @@ func (r *reading) kept(i int) map[string][]string {
 		}
 		return all
 	}
-	keys := r.file.lineKeys(r.given, func(string, string, ...any) {})[i-len(tables)]
+	keys := r.file.lineKeys(func(string, string, ...any) {}, r.given)[i-len(tables)]
 	for _, a := range lineTables[i-len(tables)].names {
 		if all[a.name] = []string{}; a.name == count {
 			all[count] = make([]string, 10)

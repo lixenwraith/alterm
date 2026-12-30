@@ -116,7 +116,7 @@ func sound(t *wire.Tree) bool {
 func (c *client) keep(t *wire.Tree) error {
 	for i := range t.Panes { // one whose program ended with a selection set is told of here alone
 		of := &t.Panes[i]
-		if c.counted(of.ID, of.Copies); c.strip.told && c.isPast(of.ID, &of.Command) {
+		if c.counted(of.ID, of.Copies); c.wantsLast() && c.isPast(of.ID, &of.Command) {
 			of.Command = c.paneOf(of.ID).Command
 		}
 	}
@@ -380,6 +380,7 @@ func (c *client) arrange() {
 	}
 	c.follow()
 	c.label()
+	c.ground()
 }
 
 // label has the frame say on the line of the pane with the focus what the settings have there
@@ -755,6 +756,10 @@ func (c *client) endGroup(*session) {
 // pressed, which having no session of its own is told that one's number for both, or in a tab of the
 // group's, which has its name and is shown where it is there
 func (c *client) launch(p *config.Program, s *session) {
+	if p.By != nil {
+		c.calls(p.By, s, false)
+		return
+	}
 	if !p.Tab {
 		over := strconv.FormatUint(uint64(s.id), 10)
 		c.spawn(p.Run, ofProgram(p.Name), "ALTERM_SESSION="+over, "ALTERM_OVER="+over)

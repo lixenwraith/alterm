@@ -118,15 +118,15 @@ func TestTheSettingsFileIsTheDefaultsAndTheListing(t *testing.T) {
 	}
 }
 
-// lua are the words of Lua's that no name in a table of its may be, as a script spells each key by that
-var lua = strings.Fields("and break do else elseif end false for function global goto if in local nil not or repeat return then true until while")
+// luaWords are the words of Lua's that no name in a table of its may be, as a script spells each key by that
+var luaWords = strings.Fields("and break do else elseif end false for function global goto if in local nil not or repeat return then true until while")
 
-// No key or table has a name that is a word of Lua's, but the end of a line at a shell's prompt
+// No key or table has a name that is a word of Lua's
 func TestNoKeyIsAWordOfLuas(t *testing.T) {
 	var keys func(at toml.Key, tree map[string]any) (named []string)
 	keys = func(at toml.Key, tree map[string]any) (named []string) {
 		for k, v := range tree {
-			if slices.Contains(lua, k) {
+			if slices.Contains(luaWords, k) {
 				named = append(named, append(slices.Clip(at), k).String())
 			}
 			if in, ok := v.(map[string]any); ok {
@@ -136,7 +136,7 @@ func TestNoKeyIsAWordOfLuas(t *testing.T) {
 		return named
 	}
 	tree, _ := toml.NewParser([]byte(own)).Parse()
-	if named := slices.Sorted(slices.Values(keys(nil, tree))); !slices.Equal(named, []string{"line.command.end", "line.insert.end"}) {
+	if named := keys(nil, tree); len(named) > 0 {
 		t.Errorf("%q are words of Lua's", named)
 	}
 }
@@ -153,6 +153,7 @@ var others = map[string][]string{
 	"line.edit": {`"vi"`}, "line.begins": {`"command"`}, "line.clipboard": {"true"}, "line.cursor": {"{}", `{ command = "underline" }`},
 	"line.insert": {`{ enter = "ctrl_j" }`, `{ search = ["up", "ctrl_r"] }`}, "line.command": {`{ search = "k", complete = "" }`, "{}"}, "vi.insert": {`{ command = ["escape", "ctrl_c"] }`},
 	"vi.command": {`{ undo = "d" }`, `{ count = "", delete_one = "1" }`, `{ replace_one = "3", redo = "g" }`}, "vi.visual": {`{ delete = "o" }`}, "vi.object": {`{ inner_word = "i" }`, `{ around_angles = "a t" }`},
+	"on.back": {`"cursor_find"`}, "on.back_after": {"1_200"}, "on.ended": {`"next"`}, "panes.ground_unfocused": {`"#101010"`}, "line.insert.eof": {`"ctrl_z"`},
 	"copies.kept": {"20"}, "copies.bytes": {"4_096"}, "restore.every": {"0", "900"}, "restore.history": {"2_000"},
 	"restore.programs": {`{ htop = { run = ["htop"] } }`, `{ nvim = [{ file = "Session.vim", run = ["nvim", "-S"] }, { run = ["nvim"] }] }`},
 	"links.opener":     {`["a", "b"]`}, "colors.foreground": {`"#a9b1d6"`}, "colors.background": {`"#1a1b26"`}, "colors.palette": {strings.TrimPrefix(sixteen("#0a0b0c"), "palette = ")},
@@ -335,11 +336,11 @@ func FuzzAnUpgradeAddsWhatIsLackingAndKeepsTheRest(f *testing.F) {
 // the file gives another; and what alterm has no setting for is left, by its line
 func TestAnUpgradeSaysWhatItDid(t *testing.T) {
 	is, did, err := upgrade([]byte("strip = \"tabs\" # mine\n[bindings]\nsplit_down = \"-\"\nsearch_take = \"f5\" # over a text\n[chords]\nsearch_leave = \"f6\"\ntext_leave = \"f7\"\n"+
-		"zoom_reset = \"ctrl_=\"\n[links]\nold = 3 # gone\n"), false)
+		"zoom_reset = \"ctrl_=\"\n[links]\nold = 3 # gone\n[line.insert]\nend = \"ctrl_z\" # mine too\n"), false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, line := range []string{"strip.row = \"tabs\" # mine\n", "\ntext_take = \"f5\" # over a text\n", "\nzoom_out = \"\"\n", "\nzoom_in = \"ctrl_+\"\n", "\nsearch_leave = \"f6\"\n", "\nold = 3 # gone\n"} {
+	for _, line := range []string{"strip.row = \"tabs\" # mine\n", "\ntext_take = \"f5\" # over a text\n", "\nzoom_out = \"\"\n", "\nzoom_in = \"ctrl_+\"\n", "\nsearch_leave = \"f6\"\n", "\nold = 3 # gone\n", "\neof = \"ctrl_z\" # mine too\n"} {
 		if !strings.Contains("\n"+string(is), line) {
 			t.Errorf("the file has no %q:\n%s", line, is)
 		}
@@ -348,7 +349,7 @@ func TestAnUpgradeSaysWhatItDid(t *testing.T) {
 	for _, c := range did {
 		said.WriteString(c.String() + "\n")
 	}
-	for _, want := range []string{"line 1: strip renamed, strip.row now\n", ": bindings.search_take renamed, bindings.text_take now\n", ": bindings.zoom_out added, less what the file gives another\n",
+	for _, want := range []string{"line 1: strip renamed, strip.row now\n", ": bindings.search_take renamed, bindings.text_take now\n", ": line.insert.end renamed, line.insert.eof now\n", ": bindings.zoom_out added, less what the file gives another\n",
 		": chords.zoom_in added, less what the file gives another\n", ": chords.search_leave left, which alterm has no setting for and refuses\n", ": links.old left, ", ": programs added\n", ": restore.programs added\n", ": history added\n"} {
 		if strings.Count(said.String(), want) != 1 {
 			t.Errorf("it does not say %q once:\n%s", want, said.String())

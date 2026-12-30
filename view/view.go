@@ -342,6 +342,8 @@ type Pane struct {
 	// own Fails where their program gave a cell none: a change is another list, as failed was the last
 	Failed, failed []Selection
 	Fails          color.RGB
+	// Ground is the colors the pane has in the place of the view's Own, nil for those, as ground was at the last
+	Ground, ground *Palette
 }
 
 // View is a frame W by H cells and what drawing the next one needs
@@ -365,10 +367,8 @@ type View struct {
 	Line, Focused *terminal.Cell
 	// Lines is how those are drawn beside their styles
 	Lines Lines
-	// Dim has the panes without the focus dimmed, and Ground is the colors the one with it has in
-	// Own's place, nil for those
-	Dim    bool
-	Ground *Palette
+	// Dim has the panes without the focus dimmed
+	Dim bool
 	// Idle is the cursor of a pane without the focus, drawn in its cells: a block, or else a line
 	// under them; nil for none
 	Idle *Idle
@@ -689,9 +689,9 @@ func (p *Pane) draw(v *View, focused bool) {
 		lead = 1
 	}
 	remarked := (p.Selected != nil || p.selected) && p.reselect() || p.Link != p.link || s.Palette != p.set || turned != p.turned || (s.Numbers != nil) != p.numbered ||
-		len(p.Failed)+len(p.failed) > 0 && !same(p.Failed, p.failed)
+		len(p.Failed)+len(p.failed) > 0 && !same(p.Failed, p.failed) || p.Ground != p.ground
 	if p.whole || s != p.shown || cols != p.cols || rows != p.rows || lead != p.lead || moved || remarked {
-		p.anew(v, lead, focused)
+		p.anew(v, lead)
 	}
 	w, h := min(cols, p.w), min(rows-lead, p.h)
 	switch {
@@ -821,10 +821,10 @@ func (v *View) beside(dst [][]core.Extra, x, y int, extras []core.Extra, links m
 
 // anew blanks the pane, has every row drawn and takes how it shows its screen, which a later
 // frame is drawn whole for a change of
-func (p *Pane) anew(v *View, lead int, focused bool) {
+func (p *Pane) anew(v *View, lead int) {
 	s, own := p.Screen, v.Own
-	if focused && v.Ground != nil {
-		own = v.Ground
+	if p.ground = p.Ground; p.ground != nil {
+		own = p.ground
 	}
 	blank := own.blank()
 	if p.w == p.stride {
