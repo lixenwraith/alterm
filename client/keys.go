@@ -1,0 +1,144 @@
+package client
+
+import (
+	"fmt"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/lixenwraith/alterm/config"
+	"github.com/lixenwraith/alterm/view"
+	"github.com/lixenwraith/terminal"
+)
+
+// sheet is every command listed with its keys, for the user to look one up or run it
+type sheet struct {
+	tables []config.Table
+	typed  string           // what they are narrowed to
+	rows   []config.Binding // those shown
+}
+
+// What the strip says as a line is chosen that no command is run by from there
+const itsPlaceAlone = "only a key pressed at its own place does that: "
+
+// listKeys lists the keys, the first of them chosen
+func (c *client) listKeys(*session) {
+	s := &sheet{tables: c.cfg.Tables(c.chorded)}
+	c.list, c.owed = &listing{sheet: s}, true
+	to := &view.Sheet{Name: "KEYS"}
+	c.list.view.Sheet = to
+	for _, k := range [...]struct {
+		does config.Command
+		says string
+	}{{config.CommandListChoose, "runs it"}, {config.CommandListLeave, "leaves"}} {
+		if by := c.untypedKey(k.does); by != "" {
+			to.Hint += strings.Repeat(", ", min(len(to.Hint), 1)) + by + " " + k.says
+		}
+	}
+	if c.cfg.Prefix != (config.Chord{}) {
+		to.Notes = fmt.Sprintf("%s c: press %[1]s, let go, then c. The settings write %[1]s as prefix.", c.prefix)
+	}
+	s.narrows(&c.list.view, "")
+	to.Fit()
+	to.Of = c.list.view.Size()
+}
+
+// untypedKey is the first key that a command has over a list and that types nothing, as a sheet looks for what is typed
+func (c *client) untypedKey(cmd config.Command) string {
+	for _, k := range c.cfg.Keys[config.OverList][cmd] {
+		if !k.Types() {
+			return k.String()
+		}
+	}
+	return ""
+}
+
+// narrows has l show those that have each word typed, in what they do, their name, a key or their table, and the one
+// chosen stay so where it is among them
+func (s *sheet) narrows(l *view.List, typed string) {
+	was := ""
+	if l.Selected < len(s.rows) {
+		was = s.rows[l.Selected].Name
+	}
+	to := l.Sheet
+	s.typed, s.rows, l.Selected = typed, nil, 0
+	to.Typed, to.Words, to.Parts = typed, strings.Fields(strings.ToLower(typed)), nil
+	for _, t := range s.tables {
+		part := view.Part{Name: t.Name, Says: t.Says}
+		for _, b := range t.Rows {
+			row, has := view.SheetRow{Says: b.Says, Name: b.Name}, t.Name+" "+t.Says+" "+b.Says+" "+b.Name
+			for _, k := range b.Keys {
+				of := shownKey(k)
+				row.Keys, has = append(row.Keys, of), has+" "+of[0]+of[1]
+			}
+			has = strings.ToLower(has)
+			all := true
+			for _, word := range to.Words {
+				all = all && strings.Contains(has, word)
+			}
+			if !all {
+				continue
+			}
+			if b.Name == was {
+				l.Selected = len(s.rows)
+			}
+			part.Rows, s.rows = append(part.Rows, row), append(s.rows, b)
+		}
+		if len(part.Rows) > 0 {
+			to.Parts = append(to.Parts, part)
+		}
+	}
+	s.tells(l)
+}
+
+// tells has the last row say what the settings have for the one chosen
+func (s *sheet) tells(l *view.List) {
+	if l.Sheet.Foot = ""; l.Selected < len(s.rows) {
+		l.Sheet.Foot = "in the settings: " + s.rows[l.Selected].Set
+	}
+}
+
+// shownKey is a key as it is shown: what leads it, and the last of its chords
+func shownKey(k config.Stroke) (is [2]string) {
+	for _, chord := range k.Chords[:len(k.Chords)-1] {
+		is[0] += typedAs(chord) + " "
+	}
+	is[1] = typedAs(k.Chords[len(k.Chords)-1])
+	return is
+}
+
+// pressed takes a key over the sheet, where one that types is of the text looked for, and reports whether it was that:
+// any other is a list's. The one that leaves takes that text away first.
+func (s *sheet) pressed(c *client, l *listing, ev terminal.Event, cmd config.Command, bound bool) bool {
+	erase, erases := c.cfg.Keys[config.OverText].Command(ev)
+	typed := s.typed
+	switch text := typesOf(ev); {
+	case text != "":
+		if typed += text; strings.TrimSpace(typed) == "" {
+			typed = ""
+		}
+	case erases && erase == config.CommandTextErase:
+		_, n := utf8.DecodeLastRuneInString(typed)
+		typed = typed[:len(typed)-n]
+	case bound && cmd == config.CommandListLeave && typed != "":
+		typed = ""
+	default:
+		return false
+	}
+	s.narrows(&l.view, typed)
+	c.owed = true
+	return true
+}
+
+// runs does what is chosen of the sheet
+func (s *sheet) runs(c *client, l *listing) {
+	if l.view.Selected >= len(s.rows) {
+		return
+	}
+	b := s.rows[l.view.Selected]
+	if b.Does == config.None {
+		c.message = itsPlaceAlone + b.Name
+		return
+	}
+	c.list = nil
+	c.command(c.focus, b.Does)
+}

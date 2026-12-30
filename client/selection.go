@@ -108,7 +108,10 @@ func (c *client) paneAt(x, y int) *session {
 // alterm's. Off every pane the wheel is the focused one's, and what a button held does goes on where its
 // press was. Where the terminal keeps the pointer all of it but the focused pane's program's is no one's.
 func (c *client) pointed(ev terminal.Event) error {
-	if c.focus == nil || c.list != nil {
+	if c.list != nil {
+		c.pointsAt(c.list, ev)
+		return nil
+	} else if c.focus == nil {
 		return nil
 	}
 	s := c.paneAt(ev.MouseX, ev.MouseY)
@@ -233,6 +236,31 @@ func (c *client) wheel(s *session, ev terminal.Event, d int) {
 		c.zoom(d)
 	} else {
 		c.scroll(s, d*wheelLines)
+	}
+}
+
+// pointsAt does what the pointer asks over a list where alterm takes it: the wheel goes through it, and a press of the left
+// button chooses a line, or shows, pastes or runs the one that is
+func (c *client) pointsAt(l *listing, ev terminal.Event) {
+	if ev.MouseAction == terminal.MouseActionRelease {
+		c.grab, c.held = grabNone, nil
+	}
+	if ev.MouseAction != terminal.MouseActionPress || !c.pointing {
+		return
+	}
+	if c.message, c.owed = "", true; ev.MouseBtn == terminal.MouseBtnLeft {
+		c.grab = grabLost // its release is no program's, which the list left may show by then
+	}
+	switch at := l.view.At(ev.MouseY); {
+	case ev.MouseBtn == terminal.MouseBtnWheelUp:
+		c.moves(l, -wheelLines)
+	case ev.MouseBtn == terminal.MouseBtnWheelDown:
+		c.moves(l, wheelLines)
+	case ev.MouseBtn != terminal.MouseBtnLeft || at < 0:
+	case at == l.view.Selected:
+		c.enters(l)
+	default:
+		c.moves(l, at-l.view.Selected)
 	}
 }
 

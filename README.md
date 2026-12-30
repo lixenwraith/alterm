@@ -58,30 +58,21 @@ alterm
 shows a shell: in a window from a desktop, or in the terminal you typed it in. A command's key follows the prefix,
 Ctrl+B:
 
+- `?` every key there is and what it does. Type to look for one, Enter runs it
+- `%` and `"` a pane at the right and below, the arrows go to another, `x` ends it
 - `c` a new tab, `n` and `p` the next and the one before
+- `C` a new group of tabs, as a second session of tmux's, `(` and `)` go to another
 - `s` a list of all there is, to go to
-- `[` select by keys, `?` search, `y` copy, `]` paste
+- `[` select by keys, `/` search, `y` copy, `]` paste
 - `d` leave. `alterm` brings you back
 
-Splitting a pane, and a group of tabs beside the first, as a second session of tmux's, have no key until you give them
-one. This in `~/.config/alterm/alterm.toml` is a start:
+They are tmux's where tmux has one. Yours go in `~/.config/alterm/alterm.toml`, which `alterm settings` makes with every
+setting there is:
 
 ```toml
 [keys.pane]
 split_right = "prefix \\" # Ctrl+B, then a backslash
-split_down = "prefix -"
-focus_left = "alt_h"       # Alt+H alone
-focus_down = "alt_j"
-focus_up = "alt_k"
-focus_right = "alt_l"
-
-[keys.group]
-new = "prefix C"
-prev = "alt_up"
-next = "alt_down"
-
-[keys.alterm]
-reload = "prefix r"
+focus_left = "alt_h"      # Alt+H alone
 ```
 
 ## Documents

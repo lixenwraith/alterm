@@ -491,7 +491,7 @@ func (s *errand) facts(g *wire.Group, tab *wire.Tab, f *wire.Facts) [][2]string 
 		{"pane", fmt.Sprint(p.ID)}, {"group", g.Name}, {"tab", fmt.Sprint(slices.Index(g.Tabs, tab.ID) + 1)}, {"tab_name", tab.Name},
 		{"shown", yes(g.Shown == tab.ID)}, {"focus", yes(tab.Focus == p.ID)}, {"fill", yes(tab.Fill && tab.Focus == p.ID)}, {"sync", yes(p.Synced)},
 		{"cols", fmt.Sprint(is[0])}, {"rows", fmt.Sprint(is[1])}, {"clients", fmt.Sprint(clients)},
-		{"program", p.Program}, {"title", p.Title}, {"dir", p.Dir}, {"host", p.Host}, {"reads", yes(p.Reads)}, {"cursor_color", cursor},
+		{"program", p.Program}, {"title", p.Title}, {"dir", p.Dir}, {"host", p.Host}, {"reads", yes(p.Reads)}, {"hidden", yes(p.NoEcho)}, {"cursor_color", cursor},
 		{"command", map[uint8]string{core.MarkPrompt: "prompt", core.MarkLine: "prompt", core.MarkOutput: "runs", core.MarkEnd: "ended"}[p.Mark]},
 		{"status", status}, {"began", seconds(p.Began)}, {"took", seconds(p.Took)}, {"line", oneLine(f.Line)}, {"wrote", yes(p.Wrote)}, {"rang", yes(p.Rang)},
 	}

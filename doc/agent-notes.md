@@ -379,7 +379,8 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   open) and none for a key it takes for no key: `config.unparsed` asks it of the file's first lines.
 - A key is added to `config/alterm.toml` with its comment above it or on its line, then to `document`, or a command's to
   `commands` by its table and its name there; `go test ./config -update` writes `defaults.go`, and a key that
-  `doc/settings.md` does not name fails there.
+  `doc/settings.md` does not name fails there. A command's comment is on its line and says by itself what it does, with
+  no word of the line above: the list of the keys shows it so.
 - A test's settings are put together of texts: ahead of the first header a key is written whole (`keys.nested = true`), and
   a table that two of them have is refused as twice there. `[keys]` behind such a line is too, and `[keys.tab]` is not.
 - An alterm as it was released, in a test beside this one, refuses this one's settings: the two run with an empty file.

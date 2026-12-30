@@ -391,7 +391,7 @@ func TestTheSettingsAreReadAgainByTheirKey(t *testing.T) {
 		o.shows(t, says)
 	}
 	shell, _, _ := strings.Cut(string(first), "\n")
-	reads(shell+"\nkeys.nested = true\n[keys.alterm]\nreload = [\"prefix r\", \"f5\"]\n[strip]\nright = [{ text = \"as read\" }]\n", " settings read      ")
+	reads(shell+"\nkeys.nested = true\n[keys.alterm]\nreload = [\"prefix r\", \"f5\"]\n[keys.pane]\nclose = \"\"\n[strip]\nright = [{ text = \"as read\" }]\n", " settings read      ")
 	o.shows(t, "as read")
 	o.types("\x02x") // no command's now, which drops the prefix
 	o.types("\x1b[15;5~y")
@@ -425,6 +425,8 @@ floods = "prefix b"
 [keys.tab]
 next = "prefix o"
 close = "prefix Q"
+[keys.pane]
+close = "prefix &"
 `, pids))
 	return cfg, func(n int) int {
 		t.Helper()

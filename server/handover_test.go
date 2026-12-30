@@ -1913,7 +1913,7 @@ func TestAnAltermOfBeforeAndThisOneTellEachOther(t *testing.T) {
 			for a.states[id].Modes&wire.ModeNoEcho != 0 { // a frame behind what it showed since, at the latest
 				a.update()
 			}
-			o.p.Write([]byte("\x02?here one\r")) // the prefix, and the search back that goes behind it
+			o.p.Write([]byte("\x02[?here one\r")) // the mode, and the search back there
 			o.shows([]string{"here one", "[hidden]"}, "line 39")
 			for n, q := range []wire.Search{{Back: true, Text: "line 1"}, {Back: true, Expr: true, Text: "^line 1$"}, {Expr: true, Text: `\[hid+en\]$`}, {Back: true, Expr: true, Text: "a(b"}, {Text: "none"}} {
 				q.Session, q.N, q.Lines, q.From = id, uint32(n+1), a.states[id].Lines, wire.Spot{Row: -99, X: -1}

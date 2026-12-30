@@ -441,7 +441,7 @@ func TestTheStripSaysWhatWaitsAndWhatIsRefused(t *testing.T) {
 			t.Errorf("%q read again: the strip says %q, and the text is given the sizes %v; want %q and %v", what, c.message, d.sizes, says, sizes)
 		}
 	}
-	pressed(t, c, "ctrl_b =")
+	pressed(t, c, "ctrl_=")
 	for _, of := range []struct{ text, says string }{
 		{"window.text_size = 20\nwindow.zoom_modifier = \"\"\n", "settings read"},
 		{"window.text_size = 20\nfonts.fallback = [\"/a.ttf\"]\nsession.history = 5\n", "settings read; at alterm's next start: fonts.fallback; at the server's: session.history"},

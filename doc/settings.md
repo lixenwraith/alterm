@@ -31,14 +31,15 @@ bell = false
 
 A tab whose bell rang is still marked with `!`. The `bell` in `[strip]` is another setting: it is only that tab's style.
 
+**Find the key of something, or what a key does?** The prefix and `?` [shows them all](usage.md#the-keys-looked-up).
+
 **Have several sets of tabs, as sessions of tmux's?** Those are [groups](usage.md#groups-tabs-and-panes): each has a name
-and tabs of its own.
+and tabs of its own. The prefix and `C` makes one, `(` and `)` go to the others. With no prefix:
 
 ```toml
 [keys.group]
-new = "prefix C"
-prev = "alt_up"
-next = "alt_down"
+prev = ["prefix (", "alt_up"]
+next = ["prefix )", "alt_down"]
 ```
 
 **Have the cursor always blink, or never?**
@@ -68,14 +69,9 @@ foreground = "#a9b1d6"
 background = "#1a1b26"
 ```
 
-**Use tmux's keys?** See [tmux's keys, or near them](#tmuxs-keys-or-near-them).
+**Use tmux's keys?** The defaults are [tmux's, or near them](#tmuxs-keys-or-near-them).
 
-**Reload the file with a key?**
-
-```toml
-[keys.alterm]
-reload = "prefix r"
-```
+**Reload the file with a key?** The prefix and `r` does.
 
 **Give a command another key, or free one that alterm takes?** The line has all the keys of its command:
 
@@ -357,6 +353,8 @@ right = [{ time = "%F %T ", utc = true, style = "#afd7d7" }]
   - `ended`, `{ mark = "", style = "" }`: a command ended there, and `failed`, `{ mark = "", style = "" }`: one that
     failed. A mark is any text among the tab's marks.
   - `synced`, `{ mark = "=", style = "bold #ffffff on #cd0000" }`: what is typed in one of its panes goes to each.
+- `hidden`, `{ mark = "*", style = "bold #000000 on #d7af00" }`: over the shown tab's, while the terminal shows nothing of
+  what is typed in the pane with the focus, as where a password is read. One asked for behind an `ssh` it cannot tell.
 
 ### Pieces
 
@@ -438,15 +436,12 @@ right = [
 - `program_paste`, `false`: whether a program may read them, in the pane and the window with the focus. Any program
   could then, on whatever machine an ssh reached.
 - `kept`, `0`: how many of the last texts put on the clipboard alterm keeps, up to 100. The command `clipboard.list`
-  lists them, and there `enter` pastes one, `y` puts it on the clipboard again.
+  lists them, by the prefix and `=`, and there `enter` pastes one, `y` puts it on the clipboard again.
 - `kept_bytes`, `1048576`: how many bytes they may be together, up to 67108864. The oldest go first.
 
 ```toml
 [clipboard]
 kept = 20
-
-[keys.clipboard]
-list = "prefix #"
 ```
 
 **A copy may be a password**, one that a password manager made too. So none is kept until you say so. They are in this
@@ -524,7 +519,8 @@ next = ["prefix n", "alt_right"] # or Alt+Right alone
 ```
 
 - `"prefix c"` is `c` pressed behind the prefix, as in tmux. `prefix`, `"ctrl_b"`, is that key; pressed twice it is
-  sent to the program. With `prefix = ""` those keys are pressed alone.
+  sent to the program. With `prefix = ""` those of your file are pressed alone, and no default behind it counts.
+- The prefix and `?` [show them all](usage.md#the-keys-looked-up), with the keys they have by now and what each does.
 - A key with no `prefix` ahead is pressed alone. It counts in the window, and nested only with
   [`nested`](#keys-pressed-alone-in-a-terminal).
 - `[keys.list]`, `[keys.text]` and `[keys.select]` have the keys over a list, over a text typed on the strip and in
@@ -546,7 +542,7 @@ next = ["prefix n", "alt_right"] # or Alt+Right alone
 **When two commands want one key**:
 
 - What your file says goes before a default, and takes the key from the command that has it by default, without a word.
-  So `split_down = "prefix -"` leaves `zoom_out` its `ctrl_-` alone.
+  So `split_down = "prefix n"` leaves `tab.next` its `ctrl_tab` alone.
 - Your file giving one key to two commands is refused, with the line. In a file that has every key, that happens when
   you take a key another line still has: take it from that one.
 - A key may mean one thing behind the prefix, another in the mode that selects, and another over a list or a text.
@@ -562,19 +558,21 @@ border_left = "prefix H"
 border_right = "prefix L"
 ```
 
-- `repeats`, `[]`: commands whose keys behind the prefix go on counting with no new prefix, as tmux's `bind-key -r`:
-  `ctrl_b` and then `H H H`.
+- `repeats`, the four `layout.border_` commands: those whose keys behind the prefix go on counting with no new prefix, as
+  tmux's `bind-key -r`: `ctrl_b` and then `H H H`.
 - `repeat_time`, `700`: the milliseconds within which the next press has to come, from 100 to 5000. X11 repeats a key
   held after 660, so a smaller one types the key held into the program.
 
 ### Every command
 
-The keys are the defaults, ^ the prefix. Commands with none are yours to give one.
+The keys are the defaults, ^ the prefix, tmux's where that has one. Commands with none are yours to give one.
 
 ```
 [keys.group]                       a group holds tabs, as a session of tmux's does
-  new, name                        a new one of the name typed; another name for this one
-  next, prev, last                 the group after, before, or shown before
+  new          ^ C                 a new one of the name typed
+  name         ^ $                 another name for this one
+  next, prev   ^ ), ^ (            the group after, and before
+  last         ^ L                 the one shown before
   find                             the one whose name has the text typed
   close                            end every session in it; asks first
 
@@ -582,46 +580,53 @@ The keys are the defaults, ^ the prefix. Commands with none are yours to give on
   new          ^ c, ctrl_shift_t   a new one
   next         ^ n, ctrl_tab       the one after
   prev         ^ p, ctrl_shift_tab and before
-  last                             the one shown before
-  name                             name it; an empty name takes that back
-  close                            end every session in it; asks first
+  last         ^ l                 the one shown before
+  name         ^ ,                 name it; an empty name takes that back
+  close        ^ &                 end every session in it; asks first
   move_next, move_prev             move it along the strip
   move_group                       move it to the group typed
 
 [keys.show]
-  tab_1 to tab_10                  show the tab at that place
+  tab_1 to tab_10  ^ 1 to ^ 9, ^ 0 show the tab at that place
 
 [keys.pane]
-  split_right, split_down          a new one at that side
+  split_right, split_down  ^ %, ^ "
+                                   a new one at that side
   focus_left, focus_right, focus_up, focus_down
+               ^ left, ^ right, ^ up, ^ down
                                    the one at that side
-  fill                             alone over its tab, and back
+  fill         ^ z                 alone over its tab, and back
   sync                             type into every pane of the tab, and no more
-  close        ^ &                 end its session
+  close        ^ x                 end its session
 
 [keys.layout]                      how the panes of a tab lie
   border_left, border_right, border_up, border_down
+               ^ ctrl_left, ^ alt_left and so on
                                    move the pane's border
-  swap_left, swap_right, swap_up, swap_down
-                                   change places with the pane at that side
-  rotate                           each pane to the place of the one before
-  beside, below, tiled, main       side by side, one below another, in rows, or one beside the rest
+  swap_left, swap_right  ^ {, ^ }  change places with the pane at that side
+  swap_up, swap_down
+  rotate       ^ ctrl_o            each pane to the place of the one before
+  beside       ^ alt_1             side by side
+  below        ^ alt_2             one below another
+  main         ^ alt_4             one beside the rest
+  tiled        ^ alt_5             in rows and columns
 
 [keys.send]                        the pane to another tab
   tab_1 to tab_10                  to the one at that place
   next, prev                       to the one after, or before, and go along
-  new, group                       to a tab of its own, here or in the group typed
+  new          ^ !                 to a tab of its own
+  group                            and that in the group typed
 
 [keys.view]
   page_up      ^ page_up, shift_page_up
   page_down    ^ page_down, shift_page_down
-  line_up      ^ up, ctrl_shift_up
-  line_down    ^ down, ctrl_shift_down
+  line_up      ctrl_shift_up
+  line_down    ctrl_shift_down
   top          ^ home, shift_home  the oldest line
   live         ^ end, shift_end    back to the live screen
   select       ^ [, ^ space, ctrl_shift_space
                                    select by keys
-  search_back  ^ ?, ctrl_shift_f   search toward older lines
+  search_back  ctrl_shift_f        search toward older lines
   search_forth ^ /                 and toward newer
 
 [keys.shell]                       of a shell that has its lines
@@ -633,26 +638,29 @@ The keys are the defaults, ^ the prefix. Commands with none are yours to give on
 [keys.clipboard]
   copy         ^ y, ctrl_shift_c   copy the selection
   paste        ^ ], ctrl_shift_v   paste the clipboard
-  paste_primary ^ }, shift_insert  paste the primary selection
-  list                             the last copies
+  paste_primary  shift_insert      paste the primary selection
+  list         ^ =, ^ #            the last copies
 
 [keys.window]
-  zoom_in      ^ =, ctrl_=, ctrl_+ text larger
-  zoom_out     ^ -, ctrl_-         and smaller
-  zoom_reset   ^ 0, ctrl_0         as it opened
+  zoom_in      ctrl_=, ctrl_+      text larger
+  zoom_out     ctrl_-              and smaller
+  zoom_reset   ctrl_0              as it opened
   fullscreen   ^ f                 full screen and back; on Windows f11 and alt_enter too
 
 [keys.alterm]
-  list         ^ s                 groups, tabs and panes, to choose one
+  list         ^ s, ^ w            groups, tabs and panes, to choose one
+  keys         ^ ?, ^ :            these, to look one up or run it
   cursor_find                      light up where the cursor is
-  reload                           read the settings again
+  reload       ^ r                 read the settings again
   detach       ^ d                 leave; everything goes on
 
 [keys.program]                     your own, by their names
 
 [keys.list]                        over a list
   up, down     up or k, down or j
-  choose       enter               go to it, or paste it
+  page_up, page_down               a page, by those keys
+  top, bottom  home, end           the first and the last
+  choose       enter               go to it, paste it or run it
   copy         y                   a copy to the clipboard again
   leave        escape, q           and so does the key that opened the list
 
@@ -669,25 +677,30 @@ the above again. [usage.md](usage.md#a-selection-by-keys-and-a-search) says what
 
 ### tmux's keys, or near them
 
+The defaults behind the prefix are tmux's but for these:
+
+- tmux has no key for a new session: `C` is tmux-sessionist's. `r` reads the settings again, as many a `tmux.conf` has it.
+- `{` and `}` change places with the pane at the left and the right, where tmux goes by the panes' order.
+- `x` ends the pane's session and does not ask, and `&` asks for a word typed.
+- Ctrl and Alt with an arrow both move a border by `panes.step` cells, and an arrow alone behind the prefix does not repeat.
+- `space` selects by keys, `f` is full screen, and `page_down`, `home`, `end`, `/` and `y` are alterm's own.
+
+This is what else many have in `tmux.conf`, most of it without the prefix:
+
 ```toml
 [keys]
 nested = true
 
 [keys.group]              # tmux's sessions
-new = "prefix C"          # as tmux-sessionist has it, and close, last and find
-close = "prefix X"
+close = "prefix X"        # as tmux-sessionist has it
 last = "prefix S"
 find = "prefix g"
-name = "prefix $"
 prev = ["prefix (", "alt_up"]
 next = ["prefix )", "alt_down"]
 
 [keys.tab]                # its windows
 prev = ["prefix p", "alt_left"]
 next = ["prefix n", "alt_right"]
-last = "prefix l"
-name = "prefix ,"
-close = "prefix &"
 
 [keys.show]
 tab_1 = ["prefix 1", "alt_1"] # to tab_10 = ["prefix 0", "alt_0"]
@@ -695,21 +708,14 @@ tab_1 = ["prefix 1", "alt_1"] # to tab_10 = ["prefix 0", "alt_0"]
 [keys.pane]
 split_right = ["prefix %", "prefix \\"]
 split_down = ["prefix \"", "prefix -"]
-close = "prefix x"
-fill = "prefix z"
 focus_left = "alt_h"      # and alt_j, alt_k and alt_l
 
 [keys.layout]
 swap_left = "prefix H"    # and J, K and L
 rotate = ["prefix ctrl_o", "alt_r"]
-beside = "prefix alt_1"
-below = "prefix alt_2"
-main = "prefix alt_4"
-tiled = "prefix alt_5"
 border_left = "ctrl_alt_h" # and ctrl_alt_j, ctrl_alt_k and ctrl_alt_l
 
 [keys.send]
-new = "prefix !"          # break-pane
 group = "prefix @"        # tmux-sessionist's
 tab_1 = "alt_!"           # to tab_10 = "alt_)"
 prev = "alt_shift_left"

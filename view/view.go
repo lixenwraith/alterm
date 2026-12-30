@@ -250,11 +250,16 @@ func (s *Screen) Link(p Spot) uint32 {
 	return 0
 }
 
-// List is lines shown in the panes' place under a title, Selected marked
+// List is lines shown in the panes' place under a title, or a Sheet, Selected marked
 type List struct {
 	Title    string
 	Lines    []string
+	Sheet    *Sheet // nil for those
 	Selected int
+	top      int   // the frame's row that it began at as it was drawn last,
+	drawn    []int // which of it each row from there on showed, -1 for none,
+	from     int   // and of a sheet's lines, those, the first in view
+	lines    []int
 }
 
 // Rect is cells of a frame, W by H of them from column X and row Y on
@@ -1238,10 +1243,16 @@ func (v *View) list(l *List, rows int) {
 	if v.W == 0 {
 		return
 	}
+	if l.top, l.drawn = v.above, l.drawn[:0]; l.Sheet != nil {
+		v.sheet(l, rows)
+		return
+	}
 	first := max(l.Selected-(rows-1)+1, 0)
 	for y := range min(rows, len(l.Lines)-first+1) {
 		row, text, attrs := v.body[y*v.W:(y+1)*v.W], l.Title, terminal.Attr(lit)
-		if y > 0 {
+		if l.drawn = append(l.drawn, first+y-1); y == 0 {
+			l.drawn[0] = -1
+		} else {
 			text, attrs = l.Lines[first+y-1], plain
 		}
 		if y > 0 && first+y-1 == l.Selected {
@@ -1285,6 +1296,12 @@ func columns(s string) (n int) {
 		n, s = n+cols, s[len(runes):]
 	}
 	return n
+}
+
+// first is what s begins with that takes cells of its own, and the rest
+func first(s string) (of, rest string) {
+	runes, _ := edit.Cell(s)
+	return s[:len(runes)], s[len(runes):]
 }
 
 // runeOf is what a cell of runes holds: the one there is, or the number of a cluster of more,

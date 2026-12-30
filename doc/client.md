@@ -242,11 +242,16 @@ lays out its frames and `config` reads its settings.
 - Each place but the first two has a table of its own in the file, and those share the rest, a table for each kind of
   command: there a key says that it is behind the prefix, `"prefix c"`. So a command is on one line with all its keys,
   and what that has is all it has.
-- Over a list the key that opens one leaves it too, though it is in no table of a list's (`client.choose`). No key is written in code: one with no
-  binding at its place does nothing, or is the program's.
+- Over a list the key that opens one leaves it too, though it is in no table of a list's (`client.choose`). No key is
+  written in code: one with no binding at its place does nothing, or is the program's.
+- Over the list of the keys (`client/keys.go`) one that types is of the text looked for, whatever a list binds it to, so
+  that list has the keys of `[keys.list]` that type nothing alone. What each command does is said once, by the comment of
+  its line in `config/alterm.toml`, which `Config.Tables` reads as the list is opened: a command with none fails a test.
+  The list is a `view.Sheet`, in the palette's colors, laid out anew for each frame that has it.
 - The file's keys are bound first and then the defaults, a command at a time, each but where its key
-  is taken by then: so the file wins, and what a default lost is not told of. A command new to alterm
-  has no key by default, as every key it took would be one that a program had.
+  is taken by then: so the file wins, and what a default lost is not told of. A default
+  pressed alone would be one that a program had, so a command new to alterm has none such, and with `prefix = ""` those
+  behind the prefix are nobody's. Behind it they are tmux's.
 - Behind a command that repeats the prefix leads on (`client.repeats`) for the keys of such commands alone, till a timer
   of the client's goes off (`client.tired`). That counts from when the step was done: while the client waits for the
   server's word it begins again, so a slow server ends none, and the keys that wait are done as they would have been. A
@@ -631,8 +636,12 @@ Marks, a line that begins, answers: a client cannot tell who did.
   entered.
 - Enter goes only for a key pressed. So a program that prints all of a shell's marks has what its user typed, saw and
   entered.
-- It may have a line edited where another program reads a password with nothing marked between: a client does not know
-  what the terminal's own line says of an echo.
+- Where the terminal [shows nothing of what is typed](server.md#what-is-typed-and-not-shown) no line is edited: one begun
+  is put away, and every key goes on as it was pressed (`client.hides`). An update may be behind that, so the first
+  key of each line, with those behind it, waits for the pane's facts (`client.looksFirst`), a round trip to the server,
+  and nothing of a password is kept nor on a frame. With no answer in 2 s the keys are the program's.
+- It may have a line edited where a program that printed those marks reads by each key, as fish's `read -s` does: there
+  the terminal says nothing.
 
 ## The window's size, and its text's
 

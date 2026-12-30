@@ -444,6 +444,43 @@ func TestWhatAProgramPrintsEntersNoLine(t *testing.T) {
 	}
 }
 
+// A password read by a program that has printed a prompt's marks is no line that is edited: it goes to the program whole, is
+// on no frame, and the tab is marked for as long; and the next line is edited here again
+func TestAPasswordIsNoLine(t *testing.T) {
+	for _, sh := range prompted {
+		t.Run(sh.name, func(t *testing.T) {
+			e := editsIn(t, sh.name, "", "", "vi")
+			const marks = `printf '\033]133;D;0\a\033]133;E;;0;\a\033]133;A\a%% \033]133;B\a\033[?2004h'`
+			for file, reads := range map[string]string{"ahead": "stty -echo; " + marks + "; printf 'password: '", "behind": marks + "; printf 'password: '; sleep 0.2; stty -echo"} {
+				if err := os.WriteFile(filepath.Join(e.home, file), []byte(reads+"; read x; stty echo; echo; echo \"got [$x]\"\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				e.types("sh ./" + file + "\r")
+				e.has("password: ")
+				time.Sleep(300 * time.Millisecond) // as a hand takes to come to it
+				for i, k := range []string{"o", "p", "e", "n", " ", "0", "S"} {
+					e.types(k)
+					time.Sleep(20 * time.Millisecond)
+					rows, strip := e.rows()
+					if all := strings.Join(rows, "\n"); strings.Contains(all, "password: o") {
+						t.Fatalf("%s: a password is shown:\n%s\n%s", file, all, strip)
+					} else if i == 6 && !strings.Contains(strip, "* ") {
+						t.Errorf("%s: the strip does not tell of it: %q", file, strip)
+					}
+				}
+				e.types("\r")
+				e.has("\ngot [open 0S]\n")
+				e.is("insert", "two", "$ ")
+				if _, strip := e.rows(); strings.Contains(strip, "* ") {
+					t.Errorf("%s: and it tells of it still: %q", file, strip)
+				}
+				e.types("echo x", "\x7f", "y\r")
+				e.is("insert", "$ echo y", "y", "two", "$ ")
+			}
+		})
+	}
+}
+
 // A line longer than the pane, taken back by a redraw, and a paste with more rows than it has: Enter shows what was not
 // shown, row by row, and with all of it seen enters it
 func TestALineLargerThanThePaneIsShownWhole(t *testing.T) {

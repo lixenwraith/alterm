@@ -34,21 +34,41 @@ view scrolled back, selection and zoom. The panes take the size of the client th
 
 A command's key follows the prefix, `ctrl_b` unless you set another. So a new tab is Ctrl+B, then `c`.
 
-- `c` a new tab, `n` the next, `p` the one before, `&` end the pane's session
+- `?` [every key and what it does](#the-keys-looked-up), to look one up or run it
+- `%` a pane at the right, `"` one below, the arrows go to the one there, `z` fills the tab with it and back, `x` ends
+  its session; Ctrl or Alt with an arrow moves its border, once more within a moment with no new prefix
+- `c` a new tab, `n` the next, `p` the one before, `l` the last one, `1` to `9` and `0` by their places, `,` names it,
+  `&` ends it
+- `C` a new group, `)` the next, `(` the one before, `L` the last one, `$` names it
+- `s` or `w` list all groups, tabs and panes: `up` and `down` choose, `enter` shows one, `escape` leaves
+- `page_up` and `page_down` scroll, `home` goes to the oldest line, `end` back to the live screen; scrolled back these
+  need no prefix
+- `[` or `space` select by keys, `/` searches
+- `y` copy the selection, `]` paste the clipboard, `=` the last copies
+- `f` full screen, `r` read the settings again
 - `d` leave; all goes on. `alterm` brings you back
-- `s` list all groups, tabs and panes: `up` and `down` choose, `enter` shows one, `escape` leaves
-- `page_up` and `page_down` scroll, `home` goes to the oldest line, `end` back to the live screen
-- `[` or `space` select by keys, `?` and `/` search
-- `y` copy the selection, `]` paste the clipboard, `}` the primary selection
-- `=` and `-` text larger and smaller, `0` as it was, `f` full screen
 - the prefix twice sends it to the program
 
 In the window these work with no prefix: `ctrl_shift_t` a new tab, `ctrl_tab` and `ctrl_shift_tab` to the next and back,
 `ctrl_shift_c` and `ctrl_shift_v` copy and paste, `shift_page_up` and `shift_page_down` scroll, `ctrl_shift_f` search,
 `ctrl_+`, `ctrl_-` and `ctrl_0` the text's size.
 
-Splitting a pane, moving between panes and much else have no key until you give them one:
-[every command](settings.md#every-command), and [tmux's keys](settings.md#tmuxs-keys-or-near-them) to start from.
+They are tmux's where that has one, and each is [yours to change](settings.md#keys).
+
+### The keys looked up
+
+The prefix and `?`, or `:`, shows every command with the keys it has by now, those of your settings, what it does, and
+its name in them. One with no key has a dash.
+
+- Type, and what has each of your words stays: `split`, `tab new`, `alt_h`. `escape` takes that away, and pressed again
+  leaves.
+- `up`, `down`, `page_up`, `page_down`, `home` and `end` choose one, or the wheel and a press where alterm takes the
+  pointer.
+- `enter`, or a press on the one chosen, runs it, one with no key too.
+- The last rows say what the one chosen does, and the line of the settings that gives it its keys.
+
+The keys over a list, a text and in the mode that selects are there to be read: only a key pressed there does what they
+do. With `edit = "vi"` in [`[line]`](settings.md#the-shells-line) so are those of a shell's line.
 
 ## Commands of the shell
 
@@ -176,13 +196,13 @@ break-pane, join-pane -t :3             send.new, send.tab_3
 select-layout tiled                     layout.tiled
 setw synchronize-panes                  pane.sync
 copy-mode, choose-buffer                view.select, clipboard.list
+list-keys, command-prompt               alterm.keys
 detach-client, source-file              alterm.detach, alterm.reload
 ```
 
-[tmux's keys](settings.md#tmuxs-keys-or-near-them) are a block to paste. What `tmux-resurrect` and `tmux-continuum` do
+The keys behind the prefix are [tmux's](settings.md#tmuxs-keys-or-near-them), or near them. What `tmux-resurrect` and `tmux-continuum` do
 alterm does [by itself](#sessions-across-a-restart), and a script has [commands too](#panes-by-a-script). Not there: a
-list of the keys, a command for the pane that had the focus last, a prompt for commands, and a message that goes by
-itself ([todo.md](todo.md)).
+command for the pane that had the focus last, and a message that goes by itself ([todo.md](todo.md)).
 
 ## A selection by keys, and a search
 
@@ -300,7 +320,8 @@ alterm focus -pane "$a"
   there are, `-join` has a line that wraps as one, and `-styles` keeps its colors, attributes and links.
 - `facts` prints a name and its value in each line, or of the names given the values alone:
   - where the pane is: `pane`, `group`, `tab`, `tab_name`, `shown`, `focus`, `fill`, `sync`, `cols`, `rows`, `clients`
-  - what is there: `program`, `title`, `dir`, `host`, whether a shell `reads` a line, `cursor_color`
+  - what is there: `program`, `title`, `dir`, `host`, whether a shell `reads` a line, whether what is typed is
+    `hidden`, as a password's is, `cursor_color`
   - of the shell's last command, where that [says](shell.md#a-shells-lines): `command` (`prompt`, `runs` or `ended`),
     `status`, `began`, `took` in seconds, and its `line`
   - whether it `wrote` or `rang` with no client there

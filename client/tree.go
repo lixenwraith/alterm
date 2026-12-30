@@ -28,6 +28,7 @@ type record struct {
 	// of is new yet, as the client has just started
 	count, copies uint32
 	asks          int
+	looks         int // the Looks of it not answered yet
 	copied        [core.Selections]uint32
 	old           bool
 }
@@ -799,10 +800,11 @@ func (c *client) launch(p *config.Program, s *session) {
 // target is a line of the list: a group, or of that a tab, or of that a pane
 type target struct{ group, tab, pane uint32 }
 
-// listing is the groups, their tabs and their panes listed for the user to choose one, or the copies kept
+// listing is the groups, their tabs and their panes listed for the user to choose one, or the copies kept, or the keys
 type listing struct {
 	to    []target
 	texts []string // nil for the tree's
+	sheet *sheet   // nil for any but the keys'
 	view  view.List
 }
 
@@ -826,7 +828,7 @@ func (c *client) listKey(cmd config.Command) (k config.Chord) {
 // relist has a list of the tree be of that as it is by now, the same line of it chosen
 func (c *client) relist() {
 	l, was := c.list, target{}
-	if l.texts != nil {
+	if l.texts != nil || l.sheet != nil {
 		return
 	}
 	if len(l.to) > 0 {
@@ -846,6 +848,18 @@ func (c *client) relist() {
 		l.view.Selected = i
 	}
 	l.view.Selected, c.owed = max(min(l.view.Selected, len(l.to)-1), 0), true
+}
+
+// moves has the list's line d on from the one chosen be that, or the last there is that way
+func (c *client) moves(l *listing, d int) {
+	if l.view.Selected = max(min(l.view.Selected+d, l.view.Size()-1), 0); l.sheet != nil {
+		l.sheet.tells(&l.view)
+	}
+}
+
+// steps is a command that moves so by as many as by says
+func steps(by func(l *listing) int) func(*client, *listing) {
+	return func(c *client, l *listing) { c.moves(l, by(l)) }
 }
 
 // chosen shows what is chosen of the list, or pastes it

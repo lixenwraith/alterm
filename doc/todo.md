@@ -14,23 +14,6 @@ A client reads the file as it starts and by `alterm.reload`, so one that was ope
 that brings the open window to the front makes that look like a setting that does nothing. Closes with a look at the
 file's time as the window gets the focus, no timer, and the strip saying that it is newer, with the key that reads it.
 
-## Splitting, groups and more have no key by default
-
-- Priority: P2
-- Affected files: `config/alterm.toml`, `README.md`
-
-Of the commands of groups, tabs and panes few have a default key, so who starts with no file finds neither a second pane
-nor a second group. Closes with tmux's behind the prefix where none of alterm's is in the way (`%`, `"`, `z`, `x`, `,`, `$`,
-`(`, `)`, `!`), and a word on `&`, which ends a pane here and a window there.
-
-## No key shows the keys
-
-- Priority: P2
-- Affected files: `client/tree.go`, `config/`, `view/`
-
-tmux's `?` lists what is bound. Closes with a command that lists each command that has a key, with its keys as they are by
-now, in the list there is, and `enter` on a line running it, which would be a prompt for commands too.
-
 ## The list is long with many groups
 
 - Priority: P2
@@ -76,20 +59,6 @@ The pointer's press moves no cursor in it, `/` is the shell's search and none in
 macros, no `Ctrl+A` and no colors: zsh's highlighting and fish's suggestions are gone from the first key that changes a
 line. What was typed is lost with a client that is killed, where the shell had it. Each closes by itself, the press
 first (`view.Edited` knows the cell of each character).
-
-## A client edits a line where a password is read
-
-- Priority: P2
-- Affected files: `client/line.go`, `client/strip.go`, `config/`, `doc/client.md`
-
-A state says that the terminal shows nothing of what is typed (`wire.ModeNoEcho`), and a pane's facts say it as it is then
-(`Pane.NoEcho`), and a client passes over both: a program that prints a prompt's marks and then has another read a
-password has that shown as a line that is edited. Closes with:
-
-- no line edited with the mode on, one that is begun put away and its keys the program's, and the facts asked for as the
-  first key of a line comes, ahead of keeping it
-- a mark on the strip while the pane with the focus is so, that `[strip]` can style
-- a line of `alterm facts` that says it
 
 ## FreeBSD is run in qemu alone
 

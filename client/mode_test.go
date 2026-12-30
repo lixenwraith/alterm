@@ -591,10 +591,10 @@ func TestTheModesKeysComeInTheirOrder(t *testing.T) {
 		{"", lines, -1, false},
 		{"ctrl_b ctrl_b", lines - page, -1, false},
 		{"page_up", lines - page, -1, false}, {"ctrl_b page_up", lines - page, -1, false}, {"shift_page_up", lines - page, -1, false},
-		{"ctrl_b up", lines - 1, -1, false}, {"ctrl_shift_up ctrl_shift_up", lines - 2, -1, false},
+		{"ctrl_shift_up", lines - 1, -1, false}, {"ctrl_shift_up ctrl_shift_up", lines - 2, -1, false},
 		{"ctrl_b home", 1, -1, false}, {"shift_home shift_end", lines, -1, false},
 		{"ctrl_shift_t", lines, int(view.ByLine), false}, // a chord's too, and the mode's first
-		{"ctrl_b n", lines, -1, false}, {"ctrl_b x", lines, -1, false}, {"x z 5 ctrl_x f9 left_shift", lines, -1, false},
+		{"ctrl_b n", lines, -1, false}, {"ctrl_b o", lines, -1, false}, {"x z 5 ctrl_x f9 left_shift", lines, -1, false},
 		{"ctrl_b c", lines, -1, true},
 		{"ctrl_b [", 0, -1, false}, {"ctrl_b space", 0, -1, false}, {"ctrl_shift_space", 0, -1, false}, {"q", 0, -1, false},
 		{"v k ctrl_b y", 0, -1, false}, {"v ctrl_shift_c", 0, -1, false},
@@ -1017,7 +1017,7 @@ func TestTheModeBeginsWhereTheProgramsCursorIsShown(t *testing.T) {
 	}
 	c, _ := windowed(config.Default(), 0)
 	joins(c, 1, 2)
-	if pressed(t, c, "ctrl_b [ ctrl_b ?"); c.focus.mode != nil {
+	if pressed(t, c, "ctrl_b [ ctrl_shift_f"); c.focus.mode != nil {
 		t.Error("the mode begins over a session whose rows are still to come")
 	}
 }
@@ -1094,7 +1094,7 @@ func TestTheModesViewHasNoRowOfALineGone(t *testing.T) {
 // A search may be long, and what its user presses meanwhile waits for it, but only so much
 func TestTheKeysThatWaitAreBounded(t *testing.T) {
 	c, _ := windowed(config.Default(), 0)
-	pressed(t, c, "ctrl_b ? a enter")
+	pressed(t, c, "ctrl_shift_f a enter")
 	for range 3 * queueMost {
 		c.event(stroke(t, "k"))
 	}
@@ -1114,7 +1114,7 @@ func TestThePointersLeaveWaitsBehindItsMoves(t *testing.T) {
 		c, d := windowed(config.Default(), 0)
 		s := c.focus
 		s.linked, s.screen.Extras, s.uris = true, slices.Repeat([]core.Extra{{Link: 1}}, len(s.screen.Cells)), map[uint32]string{1: "x://1"}
-		pressed(t, c, "ctrl_b ? a enter")
+		pressed(t, c, "ctrl_shift_f a enter")
 		c.event(pointer(3, 3, terminal.MouseBtnNone, terminal.MouseActionMove, 0))
 		if leaves {
 			c.event(terminal.Event{Type: terminal.EventMouseLeave})

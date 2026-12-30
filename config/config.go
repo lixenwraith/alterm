@@ -136,6 +136,7 @@ const (
 	CommandDetach       // end the client: every session goes on
 	CommandKill         // end the session of the pane with the focus
 	CommandList         // list the groups, their tabs and panes, to show one
+	CommandKeys         // list every command with its keys and what it does, to run one
 	CommandListChoose   // show the one chosen, over the list alone
 	CommandListLeave    // leave the list, over it alone
 	CommandPageUp       // scroll history back a page
@@ -308,14 +309,15 @@ var commands = [Commands][]named{
 	CommandDetach:       {{inAlterm, "detach"}},
 	CommandKill:         {{inPane, "close"}},
 	CommandList:         {{inAlterm, "list"}},
+	CommandKeys:         {{inAlterm, "keys"}},
 	CommandListChoose:   {{inList, "choose"}},
 	CommandListLeave:    {{inList, "leave"}},
-	CommandPageUp:       {{inView, "page_up"}, {inSelect, "page_up"}},
-	CommandPageDown:     {{inView, "page_down"}, {inSelect, "page_down"}},
+	CommandPageUp:       {{inView, "page_up"}, {inList, "page_up"}, {inSelect, "page_up"}},
+	CommandPageDown:     {{inView, "page_down"}, {inList, "page_down"}, {inSelect, "page_down"}},
 	CommandLineUp:       {{inView, "line_up"}, {inList, "up"}, {inSelect, "line_up"}},
 	CommandLineDown:     {{inView, "line_down"}, {inList, "down"}, {inSelect, "line_down"}},
-	CommandTop:          {{inView, "top"}, {inSelect, "top"}},
-	CommandLive:         {{inView, "live"}, {inSelect, "live"}},
+	CommandTop:          {{inView, "top"}, {inList, "top"}, {inSelect, "top"}},
+	CommandLive:         {{inView, "live"}, {inList, "bottom"}, {inSelect, "live"}},
 	CommandCopy:         {{inClipboard, "copy"}, {inList, "copy"}, {inSelect, "copy"}},
 	CommandPaste:        {{inClipboard, "paste"}},
 	CommandPastePrimary: {{inClipboard, "paste_primary"}},
@@ -1595,15 +1597,18 @@ func (f file) config(given ...[allTables]spelled) (Config, faults) {
 	for at := range cfg.Keys {
 		cfg.Keys[at] = make(Keys, int(Commands)+len(cfg.Programs))
 	}
-	bind := func(c Command, as named, first bool) {
+	bind := func(c Command, as named, n int) {
 		name := func() string { return "keys." + as.String() }
 		for _, spelled := range (*all[as.in])[as.name] {
 			k, at, err := parsePressed(spelled, tables[as.in].at)
 			if err == nil && k == (Chord{}) {
 				continue
 			}
-			places := [...]Place{at, at}
+			first, places := n == 0, [...]Place{at, at}
 			if at == AfterPrefix && f.Keys.Prefix == "" { // pressed alone, as those that are
+				if n == len(given) && n > 0 { // a default is to take no key from a program but behind the prefix
+					continue
+				}
 				places[1] = Alone
 			}
 			taken := slices.IndexFunc(places[:], func(p Place) bool {
@@ -1637,7 +1642,7 @@ func (f file) config(given ...[allTables]spelled) (Config, faults) {
 		for c := range Commands + Command(len(cfg.Programs)) {
 			for _, as := range cfg.names(c) {
 				if giver(given, int(as.in), as.name) == n {
-					bind(c, as, n == 0)
+					bind(c, as, n)
 				}
 			}
 		}
