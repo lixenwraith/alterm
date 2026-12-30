@@ -1724,7 +1724,10 @@ func TestAListOfEachVersionIsReadOrRefused(t *testing.T) {
 	every(reflect.ValueOf(full).Elem(), new(int))
 	full.Version = listVersion
 	for i := range full.Sessions { // which end with the hand-over, or are never told but as asked
-		full.Sessions[i].Pane.Synced, full.Sessions[i].Pane.Reads = false, false
+		full.Sessions[i].Pane.Synced, full.Sessions[i].Pane.Reads, full.Sessions[i].Pane.NoEcho = false, false, false
+	}
+	for i := range full.Clients { // or goes as the message it was
+		full.Clients[i].Search.Expr = false
 	}
 	b := full.bytes()
 	if l, err := parseList(b); err != nil || !reflect.DeepEqual(l, full) {
@@ -1854,8 +1857,11 @@ func TestAnAltermOfBeforeAndThisOneTellEachOther(t *testing.T) {
 			o.p.Write([]byte("hidden\r"))
 			o.shows([]string{"line 39", "$"}, "here one")
 			a.shows(id, "$")
-			if a.states[id].Modes&wire.ModeNoEcho != 0 || facts().NoEcho {
+			if facts().NoEcho {
 				t.Error("it is told of with no echo still")
+			}
+			for a.states[id].Modes&wire.ModeNoEcho != 0 { // a frame behind what it showed since, at the latest
+				a.update()
 			}
 			o.p.Write([]byte("\x02?here one\r")) // the prefix, and the search back that goes behind it
 			o.shows([]string{"here one", "[hidden]"}, "line 39")

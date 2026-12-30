@@ -161,6 +161,10 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   builds in rotated rounds with a copy as the A/A control, or count
   instructions with callgrind, which needs `GODEBUG=asyncpreemptoff=1` and
   `GOMAXPROCS=1` to run a Go binary at all.
+- `--toggle-collect='*VT).Feed'` and `'*VT).Damage'` count those two alone, so that two passes tell a copy apart by 0.03 %;
+  `'*session).step'` does a search's steps, over 50,000 lines in place of a million, in seconds.
+- A call in a loop has every register of that spilled about it: a loop over cells that calls nothing, and hands what it stops
+  at to one that may, took a third of the instructions of the one that asked each cell by a call.
 - A workload of 1 MiB is counted over twenty passes, not five: its copy's count is then within
   1 or 2 % and not 5, as what the runtime does beside it is the same for any length.
 - A slice moved along (`p = p[8:]`) costs a mask that keeps an empty one's pointer inside, and
@@ -581,6 +585,13 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   (`io.ReadFull` of its first bytes) shows it, and any order of the reader's answer and the writer.
 - The tree's rules are written in the notation of its `String` in the tests: a rule's example is a
   line, and a run that fails prints both trees.
+- What an older alterm makes of this one's messages is asked of that one as it was released: `build(t, of0440)` makes it
+  of its commit in the repository's history, and a checkout without that, a guest's or a shallow one, skips unless
+  `ALTERM_TEST_V0440` names the binary. alterm's versions may have no tag yet: none is asked of the module proxy.
+- When a program changes its terminal's settings is seen by a probe that asks for them 20,000 times a second beside the
+  output it reads: what looks fine by a look 100 ms later is there by a millisecond's race with one at the read.
+- What a server does while a game plays is counted by `strace -f -c` and by its threads' voluntary switches: `bench`'s
+  frames written 60 times a second, as those that `bench` writes as fast as they go never have a reader wait.
 - An alterm of before a form of the list is a `variants` entry with the versions put back, and
   speaks the messages of today under the number of then; the binary of a release is built from a
   worktree and tried by hand.

@@ -824,8 +824,8 @@ an expression, forth, marked                      4,950                   12.8
 ```
 
 - Most letters differ from their other case in one bit, so a cell takes one test and not two, and a cluster's first rune is
-  looked up once. Only that pays for é: a letter is found with its marks among rows of other scripts at what it took, and
-  one of Latin's sought among rows of Cyrillic takes a tenth more.
+  looked up once. That pays for é. A text of Cyrillic or of ideographs takes less to match in rows of its own than it did,
+  and one of Latin letters in those rows 16 and 12 % more.
 - An update takes the instructions it did, 3,394 of one row for 3,395 and 57,673 of every row for 57,654, and
   `BenchmarkThroughput` reads 73.9 MB/s with no client and 69.5 with one, for 73.7 and 69.8.
 

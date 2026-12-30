@@ -1314,7 +1314,7 @@ func TestAProgramKnowsItsSession(t *testing.T) {
 	t.Setenv("ALTERM_OVER", "78")
 	a := dial(t, serve(t, config.Default(), nil), true)
 	for _, over := range []uint32{0, 1, 1 << 31} {
-		a.send(&wire.Attach{Cols: 60, Rows: 5, Over: over, Argv: []string{"sh", "-c", `echo "in $ALTERM_SESSION over ${ALTERM_OVER:-0}, $(env | grep -c ^ALTERM_)"; read x`}})
+		a.send(&wire.Attach{Cols: 60, Rows: 5, Over: over, Argv: []string{"sh", "-c", `echo "in $ALTERM_SESSION over ${ALTERM_OVER:-0}, $(env | grep -c '^ALTERM_[^T]')"; read x`}})
 		id := a.until("an Attached", func(m wire.Message) bool { _, ok := m.(*wire.Attached); return ok }).(*wire.Attached).Session
 		a.shows(id, fmt.Sprintf("in %d over %d, %d", id, over, 1+min(over, 1)))
 	}
@@ -1745,7 +1745,7 @@ func TestACopyOfAPaneNobodyShowsIsFetched(t *testing.T) {
 }
 
 // silent is a program that a test types to, what it has to be there for that, and how its terminal shows
-// what is typed: whether not, by turns
+// what is typed: whether not, by turns, from the first that it does not
 type silent struct {
 	name, needs string
 	argv        []string
@@ -1784,18 +1784,18 @@ func TestAReadWithNoEchoIsTold(t *testing.T) {
 	fishes := []string{"env", "HOME=" + keys, "XDG_CONFIG_HOME=" + keys, "fish", "--no-config", "-i", "-C", `function fish_prompt; echo -n "here> "; end`}
 	for _, c := range []silent{
 		{"bash's read -s", "bash", []string{"bash", "-c", `read -s -p 'word: ' x; echo "[$x]"; read -p 'line: ' y; echo "<$y>"; read x`},
-			[]pause{{"word:", true, "abc\n"}, {"[abc]", false, ""}, {"line:", false, "def\n"}, {"<def>", false, "\n"}}, []bool{false, true, false}},
+			[]pause{{"word:", true, "abc\n"}, {"[abc]", false, ""}, {"line:", false, "def\n"}, {"<def>", false, "\n"}}, []bool{true, false}},
 		{"a read that no prompt goes ahead of", "sh", []string{"sh", "-c", `echo here; sleep 0.5; stty -echo; touch "$0"; read x; stty echo; echo "[$x]"; read x`, filepath.Join(keys, "on")},
-			[]pause{{"here", false, ""}, {filepath.Join(keys, "on"), false, "a"}, {"", true, "bc\n"}, {"[abc]", false, "\n"}}, []bool{false, true, false}},
-		{"sudo", "sudo", asksAsAnother("sudo", "-k", "-p", "word: ", "true"), []pause{{"word:", true, ""}}, []bool{false, true}},
+			[]pause{{"here", false, ""}, {filepath.Join(keys, "on"), false, "a"}, {"", true, "bc\n"}, {"[abc]", false, "\n"}}, []bool{true, false}},
+		{"sudo", "sudo", asksAsAnother("sudo", "-k", "-p", "word: ", "true"), []pause{{"word:", true, ""}}, []bool{true}},
 		{"ssh", "ssh", []string{"ssh", "-F", "none", "-o", "ProxyCommand=" + sshd + " -i -f " + keys + "/sshd", "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null",
-			"-o", "PubkeyAuthentication=no", "nobody@here"}, []pause{{"password:", true, ""}}, []bool{false, true}},
+			"-o", "PubkeyAuthentication=no", "nobody@here"}, []pause{{"password:", true, ""}}, []bool{true}},
 		{"bash", "bash", []string{"env", "PS1=here> ", "bash", "--norc", "--noprofile", "-i"},
-			[]pause{{"here>", false, "read -s x\r"}, {"", true, "abc\r"}, {"", false, "echo [$x]\r"}, {"[abc]", false, "cat\r"}, {"cat", false, "\x04"}}, []bool{false, true, false}},
+			[]pause{{"here>", false, "read -s x\r"}, {"", true, "abc\r"}, {"", false, "echo [$x]\r"}, {"[abc]", false, "cat\r"}, {"cat", false, "\x04"}}, []bool{true, false}},
 		{"zsh", "zsh", []string{"env", "PS1=here> ", "zsh", "-f", "-i"},
-			[]pause{{"here>", false, "read -s x\r"}, {"", true, "abc\r"}, {"", false, "echo [$x]\r"}, {"[abc]", false, "cat\r"}, {"cat", false, "\x04"}}, []bool{false, true, false}},
+			[]pause{{"here>", false, "read -s x\r"}, {"", true, "abc\r"}, {"", false, "echo [$x]\r"}, {"[abc]", false, "cat\r"}, {"cat", false, "\x04"}}, []bool{true, false}},
 		{"fish", "fish", fishes, // whose read -s draws a dot for each key
-			[]pause{{"here>", false, "read -s x\r"}, {"read>", false, "abc\r"}, {"", false, "echo [$x]\r"}, {"[abc]", false, ""}}, []bool{false}},
+			[]pause{{"here>", false, "read -s x\r"}, {"read>", false, "abc\r"}, {"", false, "echo [$x]\r"}, {"[abc]", false, ""}}, nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -1805,7 +1805,7 @@ func TestAReadWithNoEchoIsTold(t *testing.T) {
 			a := dial(t, serve(t, config.Default(), nil), true)
 			var turns []bool
 			a.drawn = func(u *wire.Update) {
-				if is := u.State.Modes&wire.ModeNoEcho != 0; len(turns) == 0 || turns[len(turns)-1] != is {
+				if is := u.State.Modes&wire.ModeNoEcho != 0; is != (len(turns)%2 == 1) { // it may be so by the first
 					turns = append(turns, is)
 				}
 			}
