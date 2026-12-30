@@ -3,7 +3,7 @@
 package config
 
 func ownAs() (file, loose) {
-	return file{Frontend: "auto", Maximized: false, VSync: true, TextSize: 24, FallbackFonts: []string{}, Pointer: "terminal", PointerModifier: "shift", ZoomModifier: "ctrl", KeyForm: "full", NestedChords: false, Shell: "", History: 100000, ProgramCopy: true, ProgramPaste: false, Prefix: "ctrl_b", TapTime: 500,
+	return file{Frontend: "auto", Maximized: false, VSync: true, TextSize: 24, FallbackFonts: []string{}, Pointer: "terminal", PointerModifier: "shift", ZoomModifier: "ctrl", KeyForm: "full", NestedChords: false, Shell: "", History: 100000, ProgramCopy: true, ProgramPaste: false, Prefix: "ctrl_b", TapTime: 500, Repeats: []string{}, RepeatTime: 700,
 			Bindings: spelled{"border_down": []string{""},
 				"border_left":    []string{""},
 				"border_right":   []string{""},
@@ -11,6 +11,7 @@ func ownAs() (file, loose) {
 				"command_copy":   []string{""},
 				"command_select": []string{""},
 				"copy":           []string{"y"},
+				"copy_list":      []string{""},
 				"cursor_find":    []string{""},
 				"detach":         []string{"d"},
 				"failed_prev":    []string{""},
@@ -28,12 +29,17 @@ func ownAs() (file, loose) {
 				"group_next":     []string{""},
 				"group_prev":     []string{""},
 				"kill":           []string{"&"},
+				"layout_below":   []string{""},
+				"layout_beside":  []string{""},
+				"layout_main":    []string{""},
+				"layout_tiled":   []string{""},
 				"line_down":      []string{"down"},
 				"line_up":        []string{"up"},
 				"list":           []string{"s"},
 				"list_choose":    []string{"enter"},
 				"list_leave":     []string{"escape"},
 				"live":           []string{"end"},
+				"move_group":     []string{""},
 				"move_next":      []string{""},
 				"move_prev":      []string{""},
 				"new":            []string{"c"},
@@ -62,11 +68,17 @@ func ownAs() (file, loose) {
 				"send_7":         []string{""},
 				"send_8":         []string{""},
 				"send_9":         []string{""},
+				"send_group":     []string{""},
 				"send_new":       []string{""},
 				"send_next":      []string{""},
 				"send_prev":      []string{""},
 				"split_down":     []string{""},
 				"split_right":    []string{""},
+				"swap_down":      []string{""},
+				"swap_left":      []string{""},
+				"swap_right":     []string{""},
+				"swap_up":        []string{""},
+				"sync":           []string{""},
 				"tab_1":          []string{""},
 				"tab_10":         []string{""},
 				"tab_2":          []string{""},
@@ -93,6 +105,7 @@ func ownAs() (file, loose) {
 				"command_copy":   []string{""},
 				"command_select": []string{""},
 				"copy":           []string{"ctrl_shift_c"},
+				"copy_list":      []string{""},
 				"cursor_find":    []string{""},
 				"detach":         []string{""},
 				"failed_prev":    []string{""},
@@ -110,12 +123,17 @@ func ownAs() (file, loose) {
 				"group_next":     []string{""},
 				"group_prev":     []string{""},
 				"kill":           []string{""},
+				"layout_below":   []string{""},
+				"layout_beside":  []string{""},
+				"layout_main":    []string{""},
+				"layout_tiled":   []string{""},
 				"line_down":      []string{"ctrl_shift_down"},
 				"line_up":        []string{"ctrl_shift_up"},
 				"list":           []string{""},
 				"list_choose":    []string{""},
 				"list_leave":     []string{""},
 				"live":           []string{"shift_end"},
+				"move_group":     []string{""},
 				"move_next":      []string{""},
 				"move_prev":      []string{""},
 				"new":            []string{"ctrl_shift_t"},
@@ -144,11 +162,17 @@ func ownAs() (file, loose) {
 				"send_7":         []string{""},
 				"send_8":         []string{""},
 				"send_9":         []string{""},
+				"send_group":     []string{""},
 				"send_new":       []string{""},
 				"send_next":      []string{""},
 				"send_prev":      []string{""},
 				"split_down":     []string{""},
 				"split_right":    []string{""},
+				"swap_down":      []string{""},
+				"swap_left":      []string{""},
+				"swap_right":     []string{""},
+				"swap_up":        []string{""},
+				"sync":           []string{""},
 				"tab_1":          []string{""},
 				"tab_10":         []string{""},
 				"tab_2":          []string{""},
@@ -342,8 +366,11 @@ func ownAs() (file, loose) {
 				Every    int                "toml:\"every\""
 				History  int                "toml:\"history\""
 				Programs map[string][]Again "toml:\"programs\""
-			}{Every: 60, History: 0, Programs: map[string][]Again{}},
-			Strip: stripped[[]piece]{Row: "always", At: "foot", Align: "left", Style: "", Left: []piece{}, Tab: texted{Text: " {number}{ title}{marks} ", Style: "", When: ""}, Shown: texted{Text: "", Style: "", When: ""}, Bell: styled{Style: ""}, Unseen: styled{Style: ""}, Ended: marked{Mark: "", Style: ""}, Failed: marked{Mark: "", Style: ""}, Right: []piece{}}, Panes: struct {
+			}{Every: 60, History: 0, Programs: map[string][]Again{}}, Copies: struct {
+				Kept  int "toml:\"kept\""
+				Bytes int "toml:\"bytes\""
+			}{Kept: 0, Bytes: 1048576},
+			Strip: stripped[[]piece]{Row: "always", At: "foot", Align: "left", Style: "", Left: []piece{}, Tab: texted{Text: " {number}{ title}{marks} ", Style: "", When: ""}, Shown: texted{Text: "", Style: "", When: ""}, Bell: styled{Style: ""}, Unseen: styled{Style: ""}, Ended: marked{Mark: "", Style: ""}, Failed: marked{Mark: "", Style: ""}, Synced: marked{Mark: "=", Style: "bold #ffffff on #cd0000"}, Right: []piece{}}, Panes: struct {
 				Line    ruled "toml:\"line\""
 				Focused struct {
 					Kind   string "toml:\"kind\""
@@ -404,7 +431,7 @@ func ownAs() (file, loose) {
 				Background string   "toml:\"background\""
 				Palette    []string "toml:\"palette\""
 			}{Foreground: "#c0c0c0", Background: "#000000", Palette: []string{"#000000", "#cd0000", "#00cd00", "#cdcd00", "#0000ee", "#cd00cd", "#00cdcd", "#e5e5e5", "#7f7f7f", "#ff0000", "#00ff00", "#ffff00", "#5c5cff", "#ff00ff", "#00ffff", "#ffffff"}}},
-		loose{Frontend: "auto", Maximized: false, VSync: true, TextSize: 24, FallbackFonts: []any{}, Pointer: "terminal", PointerModifier: "shift", ZoomModifier: "ctrl", KeyForm: "full", NestedChords: false, Shell: "", History: 100000, ProgramCopy: true, ProgramPaste: false, Prefix: "ctrl_b", TapTime: 500,
+		loose{Frontend: "auto", Maximized: false, VSync: true, TextSize: 24, FallbackFonts: []any{}, Pointer: "terminal", PointerModifier: "shift", ZoomModifier: "ctrl", KeyForm: "full", NestedChords: false, Shell: "", History: 100000, ProgramCopy: true, ProgramPaste: false, Prefix: "ctrl_b", TapTime: 500, Repeats: []any{}, RepeatTime: 700,
 			Bindings: any(nil), Chords: any(nil), Select: any(nil), Programs: any(nil), Line: struct {
 				Edit      string "toml:\"edit\""
 				Begins    string "toml:\"begins\""
@@ -431,8 +458,11 @@ func ownAs() (file, loose) {
 				Every    int "toml:\"every\""
 				History  int "toml:\"history\""
 				Programs any "toml:\"programs\""
-			}{Every: 60, History: 0, Programs: any(nil)},
-			Strip: stripped[any]{Row: "always", At: "foot", Align: "left", Style: "", Left: []any{}, Tab: texted{Text: " {number}{ title}{marks} ", Style: "", When: ""}, Shown: texted{Text: "", Style: "", When: ""}, Bell: styled{Style: ""}, Unseen: styled{Style: ""}, Ended: marked{Mark: "", Style: ""}, Failed: marked{Mark: "", Style: ""}, Right: []any{}}, Panes: struct {
+			}{Every: 60, History: 0, Programs: any(nil)}, Copies: struct {
+				Kept  int "toml:\"kept\""
+				Bytes int "toml:\"bytes\""
+			}{Kept: 0, Bytes: 1048576},
+			Strip: stripped[any]{Row: "always", At: "foot", Align: "left", Style: "", Left: []any{}, Tab: texted{Text: " {number}{ title}{marks} ", Style: "", When: ""}, Shown: texted{Text: "", Style: "", When: ""}, Bell: styled{Style: ""}, Unseen: styled{Style: ""}, Ended: marked{Mark: "", Style: ""}, Failed: marked{Mark: "", Style: ""}, Synced: marked{Mark: "=", Style: "bold #ffffff on #cd0000"}, Right: []any{}}, Panes: struct {
 				Line    ruled "toml:\"line\""
 				Focused struct {
 					Kind   string "toml:\"kind\""

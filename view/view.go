@@ -273,6 +273,7 @@ type Frame struct {
 	Bare        bool
 	Finds       bool   // the pane with the focus is lit, and in it its cursor's row and column
 	Label       string // what stands on that one's line, "" for nothing
+	Synced      bool   // what is typed in one pane is typed in each, and every line is lit as that one's are
 }
 
 // focused is the pane with the focus, nil where there is none
@@ -379,6 +380,7 @@ type View struct {
 	room     int     // these rows but for the strip's,
 	above    int     // as many of the strip's above them,
 	focus    int     // the focus here,
+	synced   bool    // each pane typed in with that one or not,
 	panes    []*Pane // and these
 	label    string  // and this on the line
 	planes   [][]core.Extra
@@ -472,7 +474,7 @@ func (v *View) Draw(f *Frame) Cursor {
 	}
 	p, listed := f.focused(), f.List != nil
 	rows := f.room(v.H, p)
-	if v.whole || listed || v.listed || rows != v.room || f.Focus != v.focus || !same(f.Panes, v.panes) {
+	if v.whole || listed || v.listed || rows != v.room || f.Focus != v.focus || f.Synced != v.synced || !same(f.Panes, v.panes) {
 		v.arrange(f, rows)
 	}
 	if len(f.Label)+len(v.label) > 0 && f.Label != v.label {
@@ -597,7 +599,7 @@ func groundOf(c terminal.Cell) ground {
 // drawn whole at its place
 func (v *View) arrange(f *Frame, rows int) {
 	v.restrip = v.restrip || f.List != nil || v.listed || rows != v.room || f.Label != "" // with a list or a label, which hold numbers too
-	v.whole, v.listed, v.room, v.focus, v.panes, v.rims = false, f.List != nil, rows, f.Focus, f.Panes, true
+	v.whole, v.listed, v.room, v.focus, v.synced, v.panes, v.rims = false, f.List != nil, rows, f.Focus, f.Synced, f.Panes, true
 	if v.above = 0; v.Top && rows < v.H {
 		v.above = 1
 	}

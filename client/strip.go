@@ -152,15 +152,17 @@ func (c *client) retab() bool {
 }
 
 // tells is the tab t of g, the one at a place, as the settings have it: its name, or its program's,
-// the title of that and its marks. What its panes shown here did is seen.
+// the title of that and its marks. What its panes shown here did is seen. That it is synced shows
+// whatever its text is and whenever that does, as who types there is to know.
 func (c *client) tells(g *wire.Group, t *wire.Tab, at int) view.Tab {
 	p, name, title, style, marks := &c.strip.tab, t.Name, "", c.strip.tab.style, ""
-	rang, wrote, ended, failed, copied := false, false, false, false, false
+	rang, wrote, ended, failed, copied, synced := false, false, false, false, false, false
 	for _, part := range t.Parts {
 		if part.Of > 0 {
 			continue
 		}
 		of, s := c.paneOf(part.ID), c.find(part.ID)
+		synced = synced || of.Synced
 		if s == nil || !s.shown {
 			rang, wrote, ended, failed = rang || of.Rang, wrote || of.Wrote, ended || of.Ended, failed || of.Failed
 		}
@@ -173,7 +175,10 @@ func (c *client) tells(g *wire.Group, t *wire.Tab, at int) view.Tab {
 			}
 		}
 	}
-	set, ends := &c.cfg.Strip, ""
+	set, ends, syncs := &c.cfg.Strip, "", ""
+	if synced {
+		syncs = set.Synced.Mark
+	}
 	if ended {
 		ends = set.Ended.Mark
 	}
@@ -183,7 +188,7 @@ func (c *client) tells(g *wire.Group, t *wire.Tab, at int) view.Tab {
 	for _, m := range [...]struct {
 		is   bool
 		mark string
-	}{{rang, "!"}, {wrote, "#"}, {ended, ends}, {t.ID == g.Before, "-"}, {t.Fill || t.ID == g.Shown && c.alone, "Z"}, {copied, "+"}} {
+	}{{rang, "!"}, {wrote, "#"}, {ended, ends}, {t.ID == g.Before, "-"}, {t.Fill || t.ID == g.Shown && c.alone, "Z"}, {synced, syncs}, {copied, "+"}} {
 		if m.is {
 			marks += m.mark
 		}
@@ -200,10 +205,16 @@ func (c *client) tells(g *wire.Group, t *wire.Tab, at int) view.Tab {
 			}
 		}
 	}
+	if synced {
+		style = view.Over(set.Synced.Style, style)
+	}
 	values := config.Values{config.NameNumber: strconv.Itoa(at), config.NameMarks: marks}
-	short := p.Text.Fill(&values)
+	if p.Text.Has(config.NameMarks, config.NameMarks) { // else it stands behind the text
+		syncs = ""
+	}
+	short := p.Text.Fill(&values) + syncs
 	values[config.NameTitle], values[config.NameProgram] = view.Cut(title, titleCells), view.Cut(name, titleCells)
-	return view.Tab{Piece: view.Piece{Text: p.Text.Fill(&values), Style: style, Blank: p.When == config.WhenPrefix && !c.leading}, Short: short}
+	return view.Tab{Piece: view.Piece{Text: p.Text.Fill(&values) + syncs, Style: style, Blank: p.When == config.WhenPrefix && !c.leading && !synced}, Short: short}
 }
 
 // retell has the pieces that tell of the last command of the pane with the focus, or of the one its view

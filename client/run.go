@@ -173,7 +173,7 @@ func (st *strip) timed() iter.Seq[*part] {
 // tend has the strip's commands run and its clocks go while it has a row of its own, from as soon
 // as it has one, and neither while it has none
 func (c *client) tend() {
-	st, on := &c.strip, len(c.panes) > 0 && !c.bare(c.tabs)
+	st, on := &c.strip, len(c.panes) > 0 && !c.bared()
 	switch {
 	case on == st.on:
 	case on:

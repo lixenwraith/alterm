@@ -1115,6 +1115,11 @@ func FuzzAnyBytesFromAServer(f *testing.F) {
 	moved := update(1, 1, 20, 8, cells, core.ModeCursorVisible|core.ModeMouseClick)
 	moved.Scrolled, moved.Dirty, moved.State.CursorX, moved.State.CursorY, moved.State.Bells = 2, []uint64{0xce}, 19, 7, 1
 	moved.State.Lines, moved.State.History, moved.Wraps, moved.State.Mark = 30, 30, []uint64{0x5}, core.MarkLine
+	alike, one := ofFour(0, 2, false), ofTabs(0, 0, 1) // synced, and a shell's own at a line that is edited
+	for i := range alike.Panes {
+		alike.Panes[i].Synced = true
+	}
+	one.Panes[0].Synced = true
 	recut := update(1, 2, 10, 8, cells, 0) // half as wide, its lines numbered anew
 	recut.State.Lines, recut.State.History, recut.Wraps = 1<<32+60, 60, []uint64{0x55}
 	links := slices.Repeat([]core.Extra{{Link: 3}}, len(cells))
@@ -1131,7 +1136,7 @@ func FuzzAnyBytesFromAServer(f *testing.F) {
 		recut, &wire.Rows{Session: 1, Row: -60, Cols: 10, Lines: 1<<32 + 60, Wraps: []uint64{0x5555}, Cells: slices.Repeat(cells, 4)[:600]},
 		&wire.Title{Session: 1, Text: "a ti\u0301tle \U0001f469\u200d\U0001f680"}, ofFour(0, 1, false), &wire.Attached{Session: 2, Cols: 3, Rows: 2}, update(2, 0, 3, 2, cells, 0),
 		&wire.Facts{Pane: wire.Pane{ID: 1, Command: wire.Command{Mark: core.MarkOutput, Status: -1, Began: 1}}},
-		ofFour(1, 2, true), ofFour(2, 3, false), &wire.Attached{Session: 3}, &wire.Attached{Session: 4}, update(3, 0, 20, 8, cells, core.ModeReverseScreen), update(4, 0, 2, 9, cells, 0), ofTabs(3, 1, 1, 2, 3),
+		alike, ofFour(1, 2, true), ofFour(2, 3, false), &wire.Attached{Session: 3}, &wire.Attached{Session: 4}, update(3, 0, 20, 8, cells, core.ModeReverseScreen), update(4, 0, 2, 9, cells, 0), ofTabs(3, 1, 1, 2, 3),
 		&wire.Found{Session: 1, N: 1, Found: true, Lines: 30, First: wire.Spot{Row: -9, X: 3}, Last: wire.Spot{Row: -7, X: 40}},
 		&wire.Found{Session: 1, N: 2, Lines: 31}, &wire.Found{Session: 1, N: 3, Found: true, Lines: 30, First: wire.Spot{Row: -9, X: 3}, Status: 1},
 		&wire.Found{Session: 1, N: 4, Found: true, Lines: 30, First: wire.Spot{Row: 4}, Status: -1}, &wire.Found{Session: 1, N: 5, Found: true, Lines: 1<<32 + 60, First: wire.Spot{Row: 2, X: 90}},
@@ -1150,7 +1155,7 @@ func FuzzAnyBytesFromAServer(f *testing.F) {
 	runs.State.Mark, runs.State.Commands = core.MarkOutput, 1
 	var edited []byte // a shell's line, said to begin, answered and run
 	for i, m := range slices.Concat([]wire.Message{ofTabs(0, 0, 1), &wire.Attached{Session: 1, Cols: 20, Rows: 8}, prompt}, slices.Repeat([]wire.Message{&wire.Line{Session: 1, N: -1}, prompt, &wire.Found{Session: 1, Found: true, First: wire.Spot{Row: 7, X: 2}},
-		&wire.Line{Session: 1, X: 3, Text: "a \u202eb\n\x1b"}, &wire.Line{Session: 1, N: 1, X: 90, Text: strings.Repeat("\u6f22", 99)}, prompt, &wire.Line{Session: 1, N: 2}, runs}, 40)) {
+		&wire.Line{Session: 1, X: 3, Text: "a \u202eb\n\x1b"}, &wire.Line{Session: 1, N: 1, X: 90, Text: strings.Repeat("\u6f22", 99)}, prompt, &wire.Line{Session: 1, N: 2}, one, prompt, &wire.Line{Session: 1, N: -1}, ofTabs(0, 0, 1), runs}, 40)) {
 		if found, ok := m.(*wire.Found); ok {
 			m = &wire.Found{Session: 1, N: uint32(i / 3), Found: true, First: found.First}
 		}
@@ -1192,7 +1197,8 @@ func FuzzAnyBytesFromAServer(f *testing.F) {
 		f.Add(stream, uint8(from*32+1))
 		f.Add(edited, uint8(from*32+4))
 	}
-	cfg, drawn := set(f, paneKeys), set(f, "program_paste = true\n"+paneKeys+"[line]\nedit = \"vi\"\n[panes]\ndim = true\nground = \"#14202c\"\nlabel = [\"program\", \"dir\"]\nprompt_failed = { ground = \"#4a1212\" }\n[strip]\nright = [{ text = \"{status}{ took}\" }, { began = \"%S\", when = \"runs\" }, { text = \"{mode}{ keys}\" }]\nended = { mark = \"*\" }\n"+
+	acts = append(acts, prefix, stroke(f, "H"), stroke(f, "H"), prefix, stroke(f, "#"), stroke(f, "down"), stroke(f, "y"), prefix, stroke(f, "#"), stroke(f, "enter"))
+	cfg, drawn := set(f, paneKeys), set(f, "program_paste = true\nrepeats = [\"swap_left\", \"copy_list\"]\n"+paneKeys+"[bindings]\nswap_left = \"H\"\ncopy_list = \"#\"\n[copies]\nkept = 3\nbytes = 20\n[line]\nedit = \"vi\"\n[panes]\ndim = true\nground = \"#14202c\"\nlabel = [\"program\", \"dir\"]\nprompt_failed = { ground = \"#4a1212\" }\n[strip]\nright = [{ text = \"{status}{ took}\" }, { began = \"%S\", when = \"runs\" }, { text = \"{mode}{ keys}\" }]\nended = { mark = \"*\" }\n"+
 		"[cursor]\ncolor = \"#ffb000\"\nblink = \"always\"\npane_unfocused = { shape = \"block\", color = \"#555555\" }\nwindow_unfocused = { shape = \"hollow\", color = \"#555555\" }\n")
 	cfg.Links.Schemes, drawn.Links.Schemes = nil, nil // no opener runs
 	f.Fuzz(func(t *testing.T, data []byte, at uint8) {
@@ -1230,6 +1236,7 @@ func FuzzAnyBytesFromAServer(f *testing.F) {
 			}
 			if i%4 == 3 {
 				c.dues()
+				c.tired()
 			}
 			if i%5 == 4 {
 				c.command(c.focus, config.CommandCursorFind)
@@ -1687,6 +1694,125 @@ func TestASelectionAProgramSetsIsCopiedOnce(t *testing.T) {
 		})
 		runningOn(t, term, term.open, cfg, played)
 	})
+}
+
+// Of the texts that the clipboard was given, by a program as by its user, the last are kept, each once, as many of them
+// and of as many bytes as the settings have, none with nothing set; not what selecting alone took nor what no terminal
+// took. Listed, the newest first, one is pasted to the pane with the focus or put on the clipboard again.
+func TestTheLastCopiesAreKept(t *testing.T) {
+	const text = "nested_chords = true\n[bindings]\ncopy_list = \"#\"\n[chords]\nsplit_right = \"alt_r\"\n[copies]\n"
+	made, pasted, let := 0, 0, 0
+	for seed := range uint64(150) {
+		rng := rand.New(rand.NewPCG(seed, 71))
+		settings := func() config.Config {
+			return set(t, text+fmt.Sprintf("kept = %d\nbytes = %d\n", rng.IntN(6), 1+rng.IntN(60)))
+		}
+		var o *over
+		var want []string // the newest last
+		fits := func() {
+			n, bytes := 0, 0
+			want = slices.DeleteFunc(want, func(s string) bool { return len(s) > o.cfg.Copies.Bytes })
+			for i := len(want) - 1; i >= 0 && n < o.cfg.Copies.Kept && bytes+len(want[i]) <= o.cfg.Copies.Bytes; i-- {
+				n, bytes = n+1, bytes+len(want[i])
+			}
+			let += len(want) - n
+			want = want[len(want)-n:]
+		}
+		o = overHub(t, settings(), 81, 20)
+		o.press("alt_r")
+		o.settles()
+		copied := uint32(0)
+		for range 60 {
+			one := strings.Repeat(string(rune('a'+rng.IntN(5))), 1+rng.IntN(4)) + []string{"", "\nb\n", " \x1b\u202e", "  c", strings.Repeat("d", 60)}[rng.IntN(5)]
+			takes := rng.IntN(8) > 0
+			o.term.refuses = [2]bool{!takes, false}
+			switch n := rng.IntN(6); {
+			case n < 2: // the user's, by a selection that is taken
+				o.focus.sel = &selection{text: one, some: true}
+				o.event(prefix)
+				o.press("y")
+				o.focus.sel = nil
+			case n == 2: // and of the other selection, which is no copy
+				o.copy(terminal.SelectionPrimary, one)
+				takes = false
+			case n == 3: // a program's, whichever pane it is in
+				copied++
+				id := o.panes[rng.IntN(2)].id
+				o.records[id] = &record{asks: 1}
+				o.handle(&wire.Fetched{Session: id, Kind: wire.FetchSelection, Set: copied, Data: one})
+				o.draw()
+			case n == 4:
+				if rng.IntN(3) == 0 {
+					o.use(settings())
+				}
+				takes = false
+			default:
+				takes = false
+				o.event(prefix)
+				o.press("#")
+				if len(want) == 0 {
+					if says := map[bool]string{true: noneKept, false: noneCopied}[o.cfg.Copies.Kept == 0]; o.list != nil || o.message != says {
+						t.Fatalf("seed %d: with none kept a list shows, or the strip says %q", seed, o.message)
+					}
+					break
+				}
+				o.sent = append(o.sent, o.hub.tells(0)) // which is no word of a copy
+				o.settles()
+				frame, _ := o.term.last()
+				rows := texts(frame, 81)
+				if title := "copies: enter pastes one, y puts it on the clipboard, escape leaves"; strings.TrimSpace(rows[0]) != title || strings.TrimSpace(rows[len(want)]) == "" || strings.TrimSpace(rows[len(want)+1]) != "" {
+					t.Fatalf("seed %d: of %q the list is\n%s", seed, want, strings.Join(rows, "\n"))
+				}
+				i := rng.IntN(len(want))
+				for range i {
+					o.press("down")
+				}
+				is := want[len(want)-1-i]
+				if first, _, _ := strings.Cut(is, "\n"); !strings.Contains(rows[1+i], strings.NewReplacer("\x1b", "^[", "\u202e", "<202e>").Replace(first)) || strings.Contains(rows[1+i], "2 lines") != strings.Contains(is, "\nb") {
+					t.Fatalf("seed %d: %q is listed as %q", seed, is, rows[1+i])
+				}
+				o.hub.typed = nil
+				switch key := []string{"enter", "enter", "y", "escape", "#"}[rng.IntN(5)]; key {
+				case "enter":
+					o.press(key)
+					o.settles()
+					if got := []string{fmt.Sprintf("%d:%s", o.focus.id, is)}; !slices.Equal(o.hub.typed, got) {
+						t.Fatalf("seed %d: chosen, %q is pasted, want %q", seed, o.hub.typed, got)
+					}
+					pasted++
+				case "y":
+					if o.press(key); o.term.refuses[core.SelClipboard] {
+						if o.message != notCopied {
+							t.Fatalf("seed %d: not taken again, the strip says %q", seed, o.message)
+						}
+						break
+					}
+					one, takes = is, true
+				default:
+					o.press(key)
+				}
+				if o.list != nil {
+					t.Fatalf("seed %d: the list stays", seed)
+				}
+			}
+			if takes && o.cfg.Copies.Kept > 0 && len(one) <= o.cfg.Copies.Bytes {
+				made++
+				want = append(slices.DeleteFunc(want, func(s string) bool { return s == one }), one)
+			}
+			for len(o.term.copied) > 0 {
+				<-o.term.copied
+			}
+			if fits(); !slices.Equal(o.kept, want) {
+				t.Fatalf("seed %d: %q are kept, want %q, by %+v", seed, o.kept, want, o.cfg.Copies)
+			}
+		}
+	}
+	if made < 1000 || pasted < 150 || let < 300 {
+		t.Errorf("%d copies were made, %d pasted and %d let go of: too few to tell", made, pasted, let)
+	}
+	if o := overHub(t, config.Default(), 81, 20); o.copy(terminal.SelectionClipboard, "a password") && o.kept != nil {
+		t.Errorf("with nothing set %q is kept", o.kept)
+	}
 }
 
 // The link under the pointer is shown, its cells marked and its URI, asked for once, on
@@ -2561,6 +2687,8 @@ func (d *driven) settle(r *rand.Rand) {
 				if d.input != nil {
 					d.input(m.Event)
 				}
+			case *wire.Typed:
+				d.input(m.Event)
 			}
 			return true
 		},

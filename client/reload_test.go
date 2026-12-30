@@ -57,6 +57,8 @@ func anySettings(r *rand.Rand) string {
 	set("shell", `""`, `"/bin/sh"`)
 	set("history", "5", "10000")
 	set("tap_time", "100", "1500")
+	set("repeats", `["next", "line_up", "zoom_in"]`, `["reload"]`)
+	set("repeat_time", "100", "5000")
 	set("program_copy", "true", "false")
 	alone := r.IntN(4) == 0
 	if alone {
@@ -76,7 +78,7 @@ func anySettings(r *rand.Rand) string {
 	for _, name := range programs {
 		fmt.Fprintf(&b, "%s = %s\n", name, keys("alt_x", "alt_y", "f3"))
 	}
-	for _, name := range strings.Fields("new next prev detach kill list page_up page_down line_up top copy paste paste_primary zoom_in zoom_out zoom_reset fullscreen select search_back search_forth") {
+	for _, name := range strings.Fields("new next prev detach kill list page_up page_down line_up top copy copy_list paste paste_primary zoom_in zoom_out zoom_reset fullscreen select search_back search_forth") {
 		if alone {
 			fmt.Fprintf(&b, "%s = %s\n", name, keys(chordsBound...))
 		} else if r.IntN(4) == 0 {
@@ -119,6 +121,9 @@ func anySettings(r *rand.Rand) string {
 	set("blink_time", "100", "2000")
 	set("pane_unfocused", `{ shape = "block" }`, fmt.Sprintf(`{ shape = "underline", color = %q }`, color()))
 	set("window_unfocused", `{ shape = "none" }`, `{ shape = "hollow", color = "#555555" }`)
+	b.WriteString("[copies]\n")
+	set("kept", "0", "3")
+	set("bytes", "4", "1000")
 	b.WriteString("[strip]\n")
 	set("row", `"always"`, `"tabs"`)
 	set("at", `"foot"`, `"top"`)
@@ -137,6 +142,7 @@ func anySettings(r *rand.Rand) string {
 	set("shown", `{ text = "[{number}{ title}]" }`, fmt.Sprintf("{ style = %q }", style()))
 	set("bell", fmt.Sprintf("{ style = %q }", style()))
 	set("failed", fmt.Sprintf("{ mark = \"x\", style = %q }", style()))
+	set("synced", fmt.Sprintf("{ mark = \"S\", style = %q }", style()), `{ mark = "" }`)
 	return b.String()
 }
 
@@ -203,6 +209,11 @@ func (p *played) shows(id uint32, at size) *wire.Update {
 // tell, until there is nothing more
 func (p *played) serve() {
 	p.caret.at.Visible = false // a blink begins, as two clients compared are served one behind the other
+	select {
+	case <-p.tires.C:
+		p.tired()
+	default:
+	}
 	for more := true; more && !p.done; {
 		synctest.Wait() // what was run has printed
 		more = false
@@ -322,7 +333,7 @@ func TestSettingsReadAgainAreAsTheLastFileHasThem(t *testing.T) {
 				}
 				c.hub.marks[1] = func(p *wire.Pane) {
 					p.Command = wire.Command{Mark: core.MarkLine, Status: int(seed % 2), Began: int64(time.Second), Took: int64(time.Minute)}
-					if p.Rang = true; title {
+					if p.Rang, p.Synced = true, seed%4 == 1; title {
 						p.Title = "a title"
 					}
 				}

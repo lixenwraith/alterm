@@ -220,6 +220,7 @@ type client struct {
 	panes    []*session // those shown, in the order of the tab's parts
 	focus    *session   // of them the one with the focus, nil before any is shown
 	alone    bool       // it is shown alone, of several
+	synced   bool       // what is typed in one of the tab's panes is typed in each
 	view     view.View
 	frame    view.Frame
 	strip    strip
@@ -248,10 +249,11 @@ type client struct {
 	folded  bool      // the terminal alterm is nested in, asked for its keys in full, sends them as bytes
 	warned  bool      // and the strip said which of the chords do not arrive so
 	leading bool      // the prefix was pressed: a command's key is next
+	repeats bool      // one whose key repeats came behind it: it leads those alone, until tires goes off
 	prefix  string    // its name, shown while it leads
 	message string    // the server's refusal, shown until a key
 	came    time.Time // when the client was started
-	list    *listing  // the tree, listed for one of it to be chosen
+	list    *listing  // the tree, or the copies kept, listed for one to be chosen
 	mouse   terminal.MouseMode
 	asked   terminal.KeyReport // what the terminal was asked to report of each key
 	reports terminal.KeyReport // what it answered that it does
@@ -276,6 +278,7 @@ type client struct {
 	offers  bool
 	setBy   [core.Selections]uint32
 	sets    bool
+	kept    []string // and the last texts that the clipboard was given, as many as the settings have, the newest last
 
 	// What the terminal has named, by number: the clusters of the session whose numbers are as they
 	// are, and nested its links; those of the other panes shown, by the numbers they have here; and
@@ -318,6 +321,7 @@ type client struct {
 	vi    edit.Editor
 	lines *time.Timer
 
+	tires  *time.Timer
 	guards int // those asked for past the first
 	caret  caret
 	pulls  []*pull   // the selections asked for by themselves, in their order
@@ -348,8 +352,9 @@ type offered struct {
 func newClient(term terminal.Terminal, w io.Writer, cfg config.Config) *client {
 	c := &client{term: term, w: w, retry: time.NewTimer(time.Hour), focused: true, strip: newStrip(), records: make(map[uint32]*record),
 		edge: time.NewTimer(time.Hour), at: nowhere, failed: make(chan error, 1), caret: caret{due: time.NewTimer(time.Hour)}}
-	c.lines = time.NewTimer(time.Hour)
+	c.lines, c.tires = time.NewTimer(time.Hour), time.NewTimer(time.Hour)
 	c.lines.Stop()
+	c.tires.Stop()
 	c.vi.Registers.Tell = c.tellsSystem
 	c.caret.due.Stop()
 	c.retry.Stop()
@@ -416,6 +421,7 @@ func (c *client) use(cfg config.Config) {
 	for _, s := range c.sessions {
 		s.fails, s.pane.Failed, s.there, s.finds = nil, nil, nil, nil
 	}
+	c.forgets()
 	c.retell(time.Now())
 	c.lay()
 	c.untold = true
@@ -597,6 +603,8 @@ func (c *client) run(r *reader) error {
 			c.pulledIs(text)
 		case <-c.lines.C:
 			c.dues()
+		case <-c.tires.C:
+			c.tired()
 		case m := <-c.strip.prints:
 			c.takes(m)
 		case err := <-c.failed:
@@ -677,7 +685,7 @@ func (c *client) draw() {
 	if c.strip.lines {
 		c.relines()
 	}
-	f.Bare, f.Prefix, f.Message, f.List, f.Asks = c.bare(c.tabs), "", c.message, nil, ""
+	f.Bare, f.Prefix, f.Message, f.List, f.Asks = c.bared(), "", c.message, nil, ""
 	if t := c.typing; t != nil {
 		if f.Asks, f.Text, f.Fits = t.asks, t.text, ""; t.fits != nil {
 			f.Fits = t.fits(c, t.text)
@@ -816,9 +824,13 @@ func (c *client) find(id uint32) *session {
 // one for two or more alone
 func (c *client) bare(tabs int) bool { return c.cfg.Strip.Row == config.RowTabs && tabs < 2 }
 
+// bared is that of the tab shown, over which it has one while that is synced too: a pane that fills it
+// tells of it in no other way
+func (c *client) bared() bool { return !c.synced && c.bare(c.tabs) }
+
 // under reports whether the strip, with no row of its own, is over a row of s's while it is there
 func (c *client) under(s *session) bool {
-	if !c.bare(c.tabs) {
+	if !c.bared() {
 		return false
 	}
 	at := &s.pane.Place
@@ -850,7 +862,7 @@ func (c *client) onStrip(y int) bool {
 	if c.cfg.Strip.Top {
 		at = 0
 	}
-	return y == at && (!c.bare(c.tabs) || c.covers())
+	return y == at && (!c.bared() || c.covers())
 }
 
 // says reports whether the strip says anything over a live screen, for which alone it is there
@@ -1191,57 +1203,68 @@ var commands = [config.Commands]struct {
 	mode func(*client, *session)
 	text func(*client)
 }{
-	config.CommandNew:         {run: func(c *client, _ *session) { c.start(nil, wire.Place{To: c.group}, "", nil) }},
-	config.CommandNext:        {run: func(c *client, _ *session) { c.step(1) }},
-	config.CommandPrev:        {run: func(c *client, _ *session) { c.step(-1) }},
-	config.CommandTabLast:     {run: func(c *client, _ *session) { c.showTab(c.groupOf(c.group).Before) }},
-	config.CommandTab1:        {run: tab(1)},
-	config.CommandTab2:        {run: tab(2)},
-	config.CommandTab3:        {run: tab(3)},
-	config.CommandTab4:        {run: tab(4)},
-	config.CommandTab5:        {run: tab(5)},
-	config.CommandTab6:        {run: tab(6)},
-	config.CommandTab7:        {run: tab(7)},
-	config.CommandTab8:        {run: tab(8)},
-	config.CommandTab9:        {run: tab(9)},
-	config.CommandTab10:       {run: tab(10)},
-	config.CommandTabName:     {run: (*client).nameTab},
-	config.CommandTabClose:    {run: (*client).closeTab},
-	config.CommandMoveNext:    {run: func(c *client, _ *session) { c.moveTab(1) }},
-	config.CommandMovePrev:    {run: func(c *client, _ *session) { c.moveTab(-1) }},
-	config.CommandSplitRight:  {run: splits(wire.SideRight)},
-	config.CommandSplitDown:   {run: splits(wire.SideBelow)},
-	config.CommandFocusLeft:   {run: focuses(toLeft)},
-	config.CommandFocusRight:  {run: focuses(toRight)},
-	config.CommandFocusUp:     {run: focuses(toUp)},
-	config.CommandFocusDown:   {run: focuses(toDown)},
-	config.CommandBorderLeft:  {run: borders(toLeft)},
-	config.CommandBorderRight: {run: borders(toRight)},
-	config.CommandBorderUp:    {run: borders(toUp)},
-	config.CommandBorderDown:  {run: borders(toDown)},
-	config.CommandFill:        {run: (*client).fillTab},
-	config.CommandRotate:      {run: (*client).rotate},
-	config.CommandSend1:       {run: send(1)},
-	config.CommandSend2:       {run: send(2)},
-	config.CommandSend3:       {run: send(3)},
-	config.CommandSend4:       {run: send(4)},
-	config.CommandSend5:       {run: send(5)},
-	config.CommandSend6:       {run: send(6)},
-	config.CommandSend7:       {run: send(7)},
-	config.CommandSend8:       {run: send(8)},
-	config.CommandSend9:       {run: send(9)},
-	config.CommandSend10:      {run: send(10)},
-	config.CommandSendNext:    {run: func(c *client, s *session) { c.sendTo(s, c.around(1)) }},
-	config.CommandSendPrev:    {run: func(c *client, s *session) { c.sendTo(s, c.around(-1)) }},
-	config.CommandSendNew:     {run: (*client).sendNew},
-	config.CommandGroupNew:    {run: (*client).newGroup},
-	config.CommandGroupName:   {run: (*client).nameGroup},
-	config.CommandGroupEnd:    {run: (*client).endGroup},
-	config.CommandGroupNext:   {run: func(c *client, _ *session) { c.stepGroup(1) }},
-	config.CommandGroupPrev:   {run: func(c *client, _ *session) { c.stepGroup(-1) }},
-	config.CommandGroupLast:   {run: func(c *client, _ *session) { c.showGroup(c.before) }},
-	config.CommandGroupFind:   {run: (*client).findGroup},
-	config.CommandDetach:      {run: func(c *client, _ *session) { c.done = true }},
+	config.CommandNew:          {run: func(c *client, _ *session) { c.start(nil, wire.Place{To: c.group}, "", nil) }},
+	config.CommandNext:         {run: func(c *client, _ *session) { c.step(1) }},
+	config.CommandPrev:         {run: func(c *client, _ *session) { c.step(-1) }},
+	config.CommandTabLast:      {run: func(c *client, _ *session) { c.showTab(c.groupOf(c.group).Before) }},
+	config.CommandTab1:         {run: tab(1)},
+	config.CommandTab2:         {run: tab(2)},
+	config.CommandTab3:         {run: tab(3)},
+	config.CommandTab4:         {run: tab(4)},
+	config.CommandTab5:         {run: tab(5)},
+	config.CommandTab6:         {run: tab(6)},
+	config.CommandTab7:         {run: tab(7)},
+	config.CommandTab8:         {run: tab(8)},
+	config.CommandTab9:         {run: tab(9)},
+	config.CommandTab10:        {run: tab(10)},
+	config.CommandTabName:      {run: (*client).nameTab},
+	config.CommandTabClose:     {run: (*client).closeTab},
+	config.CommandMoveNext:     {run: func(c *client, _ *session) { c.moveTab(1) }},
+	config.CommandMovePrev:     {run: func(c *client, _ *session) { c.moveTab(-1) }},
+	config.CommandMoveGroup:    {run: (*client).moveToGroup},
+	config.CommandSplitRight:   {run: splits(wire.SideRight)},
+	config.CommandSplitDown:    {run: splits(wire.SideBelow)},
+	config.CommandFocusLeft:    {run: focuses(toLeft)},
+	config.CommandFocusRight:   {run: focuses(toRight)},
+	config.CommandFocusUp:      {run: focuses(toUp)},
+	config.CommandFocusDown:    {run: focuses(toDown)},
+	config.CommandSwapLeft:     {run: swaps(toLeft)},
+	config.CommandSwapRight:    {run: swaps(toRight)},
+	config.CommandSwapUp:       {run: swaps(toUp)},
+	config.CommandSwapDown:     {run: swaps(toDown)},
+	config.CommandBorderLeft:   {run: borders(toLeft)},
+	config.CommandBorderRight:  {run: borders(toRight)},
+	config.CommandBorderUp:     {run: borders(toUp)},
+	config.CommandBorderDown:   {run: borders(toDown)},
+	config.CommandFill:         {run: (*client).fillTab},
+	config.CommandRotate:       {run: (*client).rotate},
+	config.CommandLayoutBeside: {run: lays(wire.LayBeside)},
+	config.CommandLayoutBelow:  {run: lays(wire.LayBelow)},
+	config.CommandLayoutTiled:  {run: lays(wire.LayTiled)},
+	config.CommandLayoutMain:   {run: lays(wire.LayMain)},
+	config.CommandSync:         {run: (*client).syncTab},
+	config.CommandSend1:        {run: send(1)},
+	config.CommandSend2:        {run: send(2)},
+	config.CommandSend3:        {run: send(3)},
+	config.CommandSend4:        {run: send(4)},
+	config.CommandSend5:        {run: send(5)},
+	config.CommandSend6:        {run: send(6)},
+	config.CommandSend7:        {run: send(7)},
+	config.CommandSend8:        {run: send(8)},
+	config.CommandSend9:        {run: send(9)},
+	config.CommandSend10:       {run: send(10)},
+	config.CommandSendNext:     {run: func(c *client, s *session) { c.sendTo(s, c.around(1)) }},
+	config.CommandSendPrev:     {run: func(c *client, s *session) { c.sendTo(s, c.around(-1)) }},
+	config.CommandSendNew:      {run: (*client).sendNew},
+	config.CommandSendGroup:    {run: (*client).sendToGroup},
+	config.CommandGroupNew:     {run: (*client).newGroup},
+	config.CommandGroupName:    {run: (*client).nameGroup},
+	config.CommandGroupEnd:     {run: (*client).endGroup},
+	config.CommandGroupNext:    {run: func(c *client, _ *session) { c.stepGroup(1) }},
+	config.CommandGroupPrev:    {run: func(c *client, _ *session) { c.stepGroup(-1) }},
+	config.CommandGroupLast:    {run: func(c *client, _ *session) { c.showGroup(c.before) }},
+	config.CommandGroupFind:    {run: (*client).findGroup},
+	config.CommandDetach:       {run: func(c *client, _ *session) { c.done = true }},
 	config.CommandKill: {run: func(c *client, s *session) {
 		c.untyped()
 		c.numbers++
@@ -1251,6 +1274,7 @@ var commands = [config.Commands]struct {
 	config.CommandList:       {run: (*client).listed, list: (*client).unlist},
 	config.CommandListChoose: {list: (*client).chosen},
 	config.CommandListLeave:  {list: (*client).unlist},
+	config.CommandCopyList:   {run: (*client).listCopies, list: (*client).unlist},
 	config.CommandPageUp: {run: func(c *client, s *session) { c.scroll(s, c.page(s)) }, back: true,
 		mode: down(func(c *client, s *session) int { return -c.page(s) }, true)},
 	config.CommandPageDown: {run: func(c *client, s *session) { c.scroll(s, -c.page(s)) }, back: true,
@@ -1259,13 +1283,13 @@ var commands = [config.Commands]struct {
 		list: func(_ *client, l *listing) { l.view.Selected = max(l.view.Selected-1, 0) },
 		mode: down(func(*client, *session) int { return -1 }, false)},
 	config.CommandLineDown: {run: func(c *client, s *session) { c.scroll(s, -1) }, back: true,
-		list: func(_ *client, l *listing) { l.view.Selected = min(l.view.Selected+1, len(l.to)-1) },
+		list: func(_ *client, l *listing) { l.view.Selected = min(l.view.Selected+1, len(l.view.Lines)-1) },
 		mode: down(func(*client, *session) int { return 1 }, false)},
 	config.CommandTop: {run: func(c *client, s *session) { c.scroll(s, held(s)) }, back: true,
 		mode: (*client).oldest},
 	config.CommandLive: {run: func(c *client, s *session) { c.scroll(s, -s.screen.Back) }, back: true,
 		mode: (*client).newest},
-	config.CommandCopy:         {run: (*client).copied, mode: (*client).copies},
+	config.CommandCopy:         {run: (*client).copied, list: (*client).copiesAgain, mode: (*client).copies},
 	config.CommandPaste:        {run: func(c *client, _ *session) { c.pasted(terminal.SelectionClipboard) }},
 	config.CommandPastePrimary: {run: func(c *client, _ *session) { c.pasted(c.primary()) }},
 	config.CommandZoomIn:       {run: func(c *client, _ *session) { c.zoom(1) }},
@@ -1392,7 +1416,7 @@ func (c *client) key(ev terminal.Event) error {
 	case ev.Action != terminal.KeyPress && at >= 0:
 		if ev.Action == terminal.KeyRelease {
 			c.taken = slices.Delete(c.taken, at, at+1)
-		} else if c.modal() && c.list == nil {
+		} else if (c.modal() || c.leading && c.repeats) && c.list == nil {
 			c.claim(ev)
 		} else {
 			c.edits(ev)
@@ -1417,7 +1441,8 @@ func (c *client) modal() bool { return c.typing != nil || c.focus != nil && c.fo
 // alone, with no prefix, with the view scrolled back and the command a scroll, or by its
 // chord where those count. It reports whether the key was the client's: every key is over the
 // list, in the mode and to a text typed, and else none unbound, nor the prefix pressed twice, nor a chord
-// that scrolls the alternate screen, which has no history. A modifier goes with the next.
+// that scrolls the alternate screen, which has no history. A modifier goes with the next. Behind a command
+// that repeats the prefix leads those alone, and any other key is as with none pressed.
 func (c *client) claim(ev terminal.Event) bool {
 	if terminal.LoneKey(ev.Key) && !config.IsTwice(ev) {
 		return c.list != nil || c.modal()
@@ -1437,6 +1462,11 @@ func (c *client) claim(ev terminal.Event) bool {
 	if lead || alone || c.scrolled() { // for any other key it is no matter
 		cmd, bound = c.cfg.Bindings.Command(ev, config.AfterPrefix)
 	}
+	repeats := lead && bound && slices.Contains(c.cfg.Repeats, cmd)
+	if lead && c.repeats && !repeats {
+		lead, bound = false, bound && c.scrolled()
+	}
+	c.repeats = false
 	switch prefix := c.cfg.Prefix.Is(ev); {
 	case lead && !prefix:
 	case prefix && !lead:
@@ -1459,7 +1489,23 @@ func (c *client) claim(ev terminal.Event) bool {
 	if bound {
 		c.command(s, cmd)
 	}
+	if repeats && c.list == nil && c.typing == nil && cmd != config.CommandReload { // the two have every key, and that may have another prefix
+		c.leading, c.repeats, c.owed = true, true, true
+		c.tires.Reset(c.cfg.RepeatTime)
+	}
 	return true
+}
+
+// tired has the prefix lead no more once no key that repeats came for that long, counted from when what the
+// last one asked was done
+func (c *client) tired() {
+	switch {
+	case !c.leading || !c.repeats:
+	case c.waiting() || len(c.queue) > 0:
+		c.tires.Reset(c.cfg.RepeatTime)
+	default:
+		c.leading, c.repeats, c.owed = false, false, true
+	}
 }
 
 // choose moves through the list, shows the one chosen or leaves, by the

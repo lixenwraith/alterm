@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/lixenwraith/alterm/config"
 	"github.com/lixenwraith/alterm/core"
@@ -55,6 +57,17 @@ group_next = "f9"
 group_prev = "f10"
 group_last = "f11"
 group_find = "alt_g"
+swap_left = "alt_shift_h"
+swap_right = "alt_shift_l"
+swap_up = "alt_shift_k"
+swap_down = "alt_shift_j"
+layout_beside = "alt_v"
+layout_below = "alt_b"
+layout_tiled = "alt_u"
+layout_main = "alt_m"
+sync = "alt_a"
+send_group = "alt_e"
+move_group = "alt_y"
 list = "f12"
 detach = "alt_q"
 `
@@ -116,7 +129,7 @@ func (o *over) press(spelled string) {
 }
 
 // tree is the hub's as a line: each group, its tabs, the one shown marked, of each its name, its parts
-// and the focus, and whether that fills it
+// and the focus, and whether that fills it, and whether it is synced
 func (h *hub) String() string {
 	var b strings.Builder
 	for _, g := range h.groups {
@@ -136,11 +149,32 @@ func (h *hub) String() string {
 				}
 				return "(" + strings.Join(all, map[bool]string{true: "/", false: "|"}[p.down]) + ")"
 			}
-			b.WriteString(" " + t.name + map[bool]string{true: "="}[t.id == g.Shown] + part(t.top) + map[bool]string{true: "!"}[t.fill])
+			b.WriteString(" " + t.name + map[bool]string{true: "="}[t.id == g.Shown] + part(t.top) + map[bool]string{true: "!"}[t.fill] + map[bool]string{true: "~"}[t.sync])
 		}
 		b.WriteString("; ")
 	}
 	return strings.TrimSuffix(b.String(), "; ")
+}
+
+// lettered is that with a letter for each pane's number, which names keeps, the first for the least there is
+func (h *hub) lettered(names map[uint32]string) string {
+	s := h.String()
+	var ids []uint32
+	for _, g := range h.groups {
+		for _, tab := range g.tabs {
+			ids = append(ids, tab.top.panes()...)
+		}
+	}
+	slices.Sort(ids)
+	for _, id := range ids {
+		if names[id] == "" {
+			names[id] = string(rune('a' + len(names)))
+		}
+	}
+	for _, id := range slices.Backward(ids) { // longest first
+		s = strings.ReplaceAll(s, fmt.Sprint(id), names[id])
+	}
+	return s
 }
 
 // Each command does to the tree what its name says, whichever tab and pane it is over: those of the
@@ -148,29 +182,11 @@ func (h *hub) String() string {
 func TestEachCommandChangesTheTree(t *testing.T) {
 	o := overHub(t, set(t, "nested_chords = true\n"+paneKeys), 81, 25)
 	names := map[uint32]string{} // each number as a letter, by its session's first
-	tree := func() string {
-		s := o.hub.String()
-		var ids []uint32
-		for _, g := range o.hub.groups {
-			for _, tab := range g.tabs {
-				ids = append(ids, tab.top.panes()...)
-			}
-		}
-		slices.Sort(ids)
-		slices.Reverse(ids) // longest first
-		for _, id := range slices.Sorted(slices.Values(ids)) {
-			if names[id] == "" {
-				names[id] = string(rune('a' + len(names)))
-			}
-		}
-		for _, id := range ids {
-			s = strings.ReplaceAll(s, fmt.Sprint(id), names[id])
-		}
-		return s
-	}
+	tree := func() string { return o.hub.lettered(names) }
 	for _, c := range []struct{ keys, want string }{
 		{"", "main: =a*"},
 		{"alt_h alt_j alt_f alt_o alt_right alt_t alt_s f3 f5 alt_shift_right ctrl_alt_l f9 f11", "main: =a*"}, // nothing beside it
+		{"alt_shift_h alt_shift_j alt_v alt_m alt_a alt_y enter alt_e m a i n enter", "main: =a*"},
 		{"alt_r", "main: =(a|b*)"},
 		{"alt_d", "main: =(a|(b/c*))"},
 		{"alt_h", "main: =(a*|(b/c))"},
@@ -217,13 +233,97 @@ func TestEachCommandChangesTheTree(t *testing.T) {
 	}
 }
 
+// Each command that a script has too asks the server for that, by one message, of the pane with the focus or of its tab.
+// Refused, it leaves all as it was and the strip says why; and done, the client shows what the tree is then, its own group
+// for as long as there is one. One that has nothing to do says nothing.
+func TestEachCommandOfAScriptsAsksForIt(t *testing.T) {
+	cfg := set(t, "nested_chords = true\n"+paneKeys)
+	for _, c := range []struct{ ahead, keys, asks, then, shows string }{
+		{"", "alt_shift_h", "PaneSwap c, to a", "main: =(c*|(b/a)) d*; dev: =e*", "main"},
+		{"alt_h", "alt_shift_l", "PaneSwap a, to c", "main: =(c|(b/a*)) d*; dev: =e*", "main"}, // the one that had the focus last
+		{"", "alt_shift_k", "PaneSwap c, to b", "main: =(a|(c*/b)) d*; dev: =e*", "main"},
+		{"", "alt_shift_j", "PaneSwap c, to b", "main: =(a|(c*/b)) d*; dev: =e*", "main"}, // round the edge
+		{"alt_f", "alt_shift_j", "", "main: =(a|(b/c*))! d*; dev: =e*", "main"},           // where no other is seen
+		{"", "alt_v", "TabLay, at 1, to c", "main: =(a|b|c*) d*; dev: =e*", "main"},
+		{"alt_f", "alt_b", "TabLay, at 2, to c", "main: =(a/b/c*) d*; dev: =e*", "main"},
+		{"", "alt_u", "TabLay, at 3, to c", "main: =((a|b)/c*) d*; dev: =e*", "main"},
+		{"", "alt_m", "TabLay, at 4, to c", "main: =(c*|(a/b)) d*; dev: =e*", "main"},
+		{"", "alt_a", "TabSync, at 1", "main: =(a|(b/c*))~ d*; dev: =e*", "main"},
+		{"alt_a", "alt_a", "TabSync, at 0", "main: =(a|(b/c*)) d*; dev: =e*", "main"},
+		{"", "alt_e n e w enter", "PaneSend c, to group new", "main: =(a|b*) d*; dev: =e*; new: =c*", "main"},
+		{"", "alt_e d e v enter", "PaneSend c, to group dev", "main: =(a|b*) d*; dev: e* =c*", "main"},
+		{"", "alt_e m a i n enter", "PaneSend c, to group main", "main: (a|b*) d* =c*; dev: =e*", "main"},
+		{"alt_2", "alt_e n enter", "PaneSend d, to group n", "main: =(a|(b/c*)); dev: =e*; n: =d*", "main"},
+		{"", "alt_y n e w enter", "TabMove, to group new", "main: =d*; dev: =e*; new: =(a|(b/c*))", "main"},
+		{"", "alt_y d e v enter", "TabMove, to group dev", "main: =d*; dev: e* =(a|(b/c*))", "main"},
+		{"f9", "alt_y m a i n enter", "TabMove, to group main", "main: (a|(b/c*)) d* =e*", "main"}, // its own gone
+		{"", "alt_y m a i n enter", "", "main: =(a|(b/c*)) d*; dev: =e*", "main"},
+		{"", "alt_e enter", "", "main: =(a|(b/c*)) d*; dev: =e*", "main"},
+		{"", "alt_e x escape", "", "main: =(a|(b/c*)) d*; dev: =e*", "main"},
+	} {
+		names := map[uint32]string{}
+		o := overHub(t, cfg, 81, 25)
+		for _, k := range []string{"alt_r", "alt_d", "f1", "f6 d e v enter", "f11", "alt_1", c.ahead} {
+			o.press(k)
+			o.settles()
+			o.hub.lettered(names)
+		}
+		// asks is what the client asked for since, by what its keys do
+		asks := func() string {
+			var all []string
+			for _, m := range said(o.client) {
+				m, ok := m.(*wire.Change)
+				if !ok {
+					continue
+				}
+				says := map[uint8]string{wire.PaneSwap: "PaneSwap", wire.PaneSend: "PaneSend", wire.TabLay: "TabLay", wire.TabSync: "TabSync", wire.TabMove: "TabMove"}[m.Do]
+				if names[m.ID] != "" && m.Do != wire.TabLay && m.Do != wire.TabSync && m.Do != wire.TabMove {
+					says += " " + names[m.ID]
+				} else if m.ID != o.tab.ID {
+					says += " of another tab"
+				}
+				if m.At != 0 || m.Do == wire.TabSync {
+					says += fmt.Sprintf(", at %d", m.At)
+				}
+				if m.To != 0 {
+					says += ", to " + names[m.To]
+				}
+				if m.Name != "" {
+					says += ", to group " + m.Name
+				}
+				all = append(all, says)
+			}
+			return strings.Join(all, "; ")
+		}
+		was := o.hub.lettered(names)
+		o.press(c.keys)
+		if got := asks(); got != c.asks {
+			t.Errorf("%s asks for %q, want %q", c.keys, got, c.asks)
+			continue
+		}
+		if c.asks != "" {
+			o.handle(&wire.Error{Text: "why not", N: o.numbers})
+			o.settles()
+			if frame, _ := o.term.last(); !strings.Contains(texts(frame, 81)[24], " why not") || o.hub.lettered(names) != was {
+				t.Errorf("%s refused, the strip reads %q and the tree is %s", c.keys, texts(frame, 81)[24], o.hub.lettered(names))
+			}
+			o.press(c.keys)
+		}
+		o.settles()
+		if got := o.hub.lettered(names); got != c.then || o.groupOf(o.group).Name != c.shows || o.message != "" {
+			t.Errorf("behind %q, %s has the tree be\n%s\nwant\n%s\nthe client showing %s and saying %q", c.ahead, c.keys, got, c.then, o.groupOf(o.group).Name, o.message)
+		}
+	}
+}
+
 // What a client is attached to is the panes it shows and no more, each at the size of its place here,
-// told once; and each is in the frame there, with the borders between them, whatever is done to the
-// tree, by it or another client, and whatever its window's size
+// told once; and each is in the frame there, with the borders between them, and that they are synced on the
+// strip, whatever is done to the tree, by it or another client, and whatever its window's size
 func TestAClientIsAttachedToThePanesItShows(t *testing.T) {
 	cfg := set(t, "nested_chords = true\n"+paneKeys)
-	keys := strings.Fields("f1 f2 alt_right alt_t alt_r alt_r alt_d alt_d alt_h alt_l alt_k alt_j ctrl_alt_h ctrl_alt_l ctrl_alt_k ctrl_alt_j alt_f alt_o alt_s f3 f5 f9 f11 x")
-	most, alone, fills := 0, 0, 0
+	keys := strings.Fields("f1 f2 alt_right alt_t alt_r alt_r alt_d alt_d alt_h alt_l alt_k alt_j ctrl_alt_h ctrl_alt_l ctrl_alt_k ctrl_alt_j alt_f alt_o alt_s f3 f5 f9 f11 x " +
+		"alt_shift_h alt_shift_l alt_shift_k alt_shift_j alt_v alt_b alt_u alt_m alt_a")
+	most, alone, fills, synced := 0, 0, 0, 0
 	for seed := range uint64(150) {
 		rng := rand.New(rand.NewPCG(seed, 51))
 		cfg := cfg
@@ -239,18 +339,25 @@ func TestAClientIsAttachedToThePanesItShows(t *testing.T) {
 				told[id] = len(o.hub.told[id])
 			}
 			what := keys[rng.IntN(len(keys))]
-			switch n := rng.IntN(12); {
+			switch n := rng.IntN(13); {
 			case n == 0:
 				o.term.w, o.term.h, what = 1+rng.IntN(90), 1+rng.IntN(30), "a size"
 				o.event(terminal.Event{Type: terminal.EventResize, Width: o.term.w, Height: o.term.h})
 			case n == 1 && len(o.hub.groups) < 3:
 				o.press("f6 g enter")
 				o.hub.last += 7
+			case n == 3:
+				what = []string{"alt_e", "alt_y"}[rng.IntN(2)] + []string{" g", " m a i n", " h"}[rng.IntN(3)] + " enter"
+				o.press(what)
 			case n == 2: // another client's doing, some of it what this one shows
 				all := o.hub.tells(0)
 				p, tab := all.Panes[rng.IntN(len(all.Panes))].ID, all.Tabs[rng.IntN(len(all.Tabs))].ID
 				what = "another's"
-				switch rng.IntN(3) {
+				switch rng.IntN(5) {
+				case 3:
+					o.hub.changes(&wire.Change{Do: wire.TabSync, ID: tab, Place: wire.Place{At: rng.IntN(2)}})
+				case 4:
+					o.hub.changes(&wire.Change{Do: wire.TabLay, ID: tab, Place: wire.Place{At: 1 + rng.IntN(3)}})
 				case 0:
 					o.sent = append(o.sent, o.hub.ends(0, p)...)
 				case 1:
@@ -275,7 +382,8 @@ func TestAClientIsAttachedToThePanesItShows(t *testing.T) {
 				t.Fatalf("seed %d, step %d, %s: the client shows a group that is gone, of %v", seed, step, what, o.hub)
 			}
 			tab := g.tabs[slices.IndexFunc(g.tabs, func(t *hubTab) bool { return t.id == g.Shown })]
-			at := o.area(len(g.tabs))
+			bare := cfg.Strip.Row == config.RowTabs && len(g.tabs) < 2 && !tab.sync // a synced one's is never
+			at := o.area(bare)
 			l, fits := lay(tab.top.flat(0), at)
 			if tab.fill || !fits {
 				l = layout{panes: []placed{{tab.focus, at}}}
@@ -293,7 +401,7 @@ func TestAClientIsAttachedToThePanesItShows(t *testing.T) {
 			}
 			frame, _ := o.term.last()
 			for y := at.Y; y < at.Y+at.H && o.term.h > 1; y++ { // a frame of one row is the strip's
-				if o.bare(len(g.tabs)) && (y == 0 && cfg.Strip.Top || y == o.term.h-1 && !cfg.Strip.Top) {
+				if bare && (y == 0 && cfg.Strip.Top || y == o.term.h-1 && !cfg.Strip.Top) {
 					continue // which the strip may be over
 				}
 				for x := range at.W {
@@ -308,6 +416,13 @@ func TestAClientIsAttachedToThePanesItShows(t *testing.T) {
 					}
 				}
 			}
+			if strip := texts(frame, o.term.w)[map[bool]int{false: o.term.h - 1}[cfg.Strip.Top]]; tab.sync {
+				if synced++; !strings.Contains(strip, "=") && o.message == "" && o.term.w > 12 {
+					t.Fatalf("seed %d, step %d, %s: %v\nis synced, and the strip reads %q", seed, step, what, o.hub, strip)
+				}
+			} else if !bare && strings.Contains(strip, "=") && !slices.ContainsFunc(g.tabs, func(t *hubTab) bool { return t.sync }) {
+				t.Fatalf("seed %d, step %d, %s: %v\nhas no synced tab, and the strip reads %q", seed, step, what, o.hub, strip)
+			}
 			for _, s := range o.sessions {
 				if !s.shown && s.mode == nil && s.screen.Back == 0 && s.sel == nil {
 					t.Fatalf("seed %d, step %d: what is known of session %d is kept", seed, step, s.id)
@@ -318,8 +433,8 @@ func TestAClientIsAttachedToThePanesItShows(t *testing.T) {
 			}
 		}
 	}
-	if most < 5 || alone < 50 || fills < 100 {
-		t.Errorf("%d panes at most were shown, %d tabs had no room for theirs and %d were filled: too few to tell", most, alone, fills)
+	if most < 5 || alone < 50 || fills < 100 || synced < 500 {
+		t.Errorf("%d panes at most were shown, %d tabs had no room for theirs, %d were filled and %d synced: too few to tell", most, alone, fills, synced)
 	}
 }
 
@@ -328,8 +443,9 @@ func TestAClientIsAttachedToThePanesItShows(t *testing.T) {
 // answer, and leaves the tree as that does
 func TestKeysReachThePaneTheFocusComesTo(t *testing.T) {
 	cfg := set(t, "nested_chords = true\n"+paneKeys)
-	moves := strings.Fields("f1 alt_right alt_left alt_t alt_1 alt_2 alt_r alt_d alt_h alt_l alt_k alt_j alt_f alt_o alt_s alt_w f3 f4 f5 f9 f11 f2 alt_shift_left")
-	typed, moved := 0, 0
+	moves := strings.Fields("f1 alt_right alt_left alt_t alt_1 alt_2 alt_r alt_d alt_h alt_l alt_k alt_j alt_f alt_o alt_s alt_w f3 f4 f5 f9 f11 f2 alt_shift_left " +
+		"alt_shift_h alt_shift_l alt_shift_k alt_shift_j alt_v alt_b alt_u alt_m alt_a")
+	typed, moved, came := 0, 0, 0
 	for seed := range uint64(300) {
 		rng := rand.New(rand.NewPCG(seed, 52))
 		late, prompt := overHub(t, cfg, 90, 30), overHub(t, cfg, 90, 30)
@@ -368,12 +484,12 @@ func TestKeysReachThePaneTheFocusComesTo(t *testing.T) {
 				break
 			}
 		}
-		if !slices.Equal(late.hub.typed, prompt.hub.typed) || late.hub.String() != prompt.hub.String() {
+		if came += len(late.hub.typed); !slices.Equal(late.hub.typed, prompt.hub.typed) || late.hub.String() != prompt.hub.String() {
 			t.Fatalf("seed %d: answered late the keys reach\n%q\nof %v; waited for each\n%q\nof %v", seed, late.hub.typed, late.hub, prompt.hub.typed, prompt.hub)
 		}
 	}
-	if typed < 5000 || moved < 3000 {
-		t.Errorf("%d keys were typed behind %d moves: too few to tell", typed, moved)
+	if typed < 5000 || moved < 3000 || came < 3000 {
+		t.Errorf("%d keys were typed behind %d moves, and %d came: too few to tell", typed, moved, came)
 	}
 }
 
@@ -1039,4 +1155,148 @@ func TestAGroupIsFoundByAPartOfItsName(t *testing.T) {
 			t.Errorf("%q taken the group is %s and the strip says %q, want %s and %q", c.typed, g.Name, o.message, want, says)
 		}
 	}
+}
+
+// Behind one prefix the key of a command that repeats does it again each time it is pressed, or held, within its time of
+// the one before, whichever of those commands that is; and any other key, or that one later, is as with no prefix: the
+// program's, a chord, or the prefix again. The strip says that it leads for as long as it does.
+func TestAKeyRepeatsBehindOnePrefix(t *testing.T) {
+	cfg := set(t, "nested_chords = true\nrepeats = [\"border_left\", \"border_right\", \"lock\", \"group_new\"]\nrepeat_time = 300\n[programs]\nlock = { run = [\"a\"], place = \"background\" }\n"+
+		"[bindings]\nborder_left = \"H\"\nborder_right = \"L\"\nlock = \"x\"\ngroup_new = \"g\"\nrotate = \"r\"\n[chords]\nswap_left = \"alt_h\"\n")
+	const none, leads, repeats = 0, 1, 2
+	steps, ends, held := 0, 0, 0
+	for seed := range uint64(200) {
+		synctest.Test(t, func(t *testing.T) {
+			rng := rand.New(rand.NewPCG(seed, 61))
+			o := overHub(t, cfg, 81, 12, func(o *over) {
+				first := o.hub.first
+				o.hub.first = func(id uint32, at size) *wire.Update { // the program asks for its keys' releases, and a key held is told as such
+					u := first(id, at)
+					u.State.Keys = keyReleases * uint8(seed%2)
+					return u
+				}
+			})
+			o.start(nil, wire.Place{Side: wire.SideRight, To: o.focus.id}, "", nil)
+			o.settles()
+			if o.release {
+				o.reports = terminal.KeyReportFull | terminal.KeyReportReleases
+			}
+			var did []string
+			// does is what the client does of an event: what it has the server do, or the program read
+			does := func(ev terminal.Event) string {
+				o.event(ev)
+				o.draw()
+				says := ""
+				for _, m := range said(o.client) {
+					switch is := m.(type) {
+					case *wire.Input:
+						says += "typed " + is.Event.Text
+					case *wire.Change:
+						says += map[uint8]string{wire.SplitShare: "a step", wire.TabRotate: "rotated", wire.PaneSwap: "swapped"}[is.Do]
+					}
+					o.sent = append(o.sent, o.hub.takes(m)...)
+				}
+				o.settles()
+				return says
+			}
+			state, last := none, time.Now()
+			key, down := "H", terminal.Event{Action: terminal.KeyRepeat} // the one that is, none yet
+			for range 60 {
+				if state == repeats && time.Since(last) >= 300*time.Millisecond {
+					state = none
+					ends++
+				}
+				ev, want := terminal.Event{}, ""
+				if state == repeats && (key == "H" || key == "L") && rng.IntN(4) == 0 { // held on
+					if ev = stroke(t, key); o.release {
+						ev.Action = terminal.KeyRepeat
+					}
+					held++
+				} else {
+					if down.Action == terminal.KeyPress { // it comes up ahead of the next
+						down.Action = terminal.KeyRelease
+						if o.event(down); len(said(o.client)) > 1 {
+							t.Fatalf("seed %d: behind %q the release does something", seed, did)
+						}
+					}
+					key = []string{"ctrl_b", "ctrl_b", "H", "H", "H", "L", "r", "a", "alt_h"}[rng.IntN(9)]
+					ev = stroke(t, key)
+					down = ev
+				}
+				was := state
+				switch {
+				case key == "ctrl_b" && was == leads: // which is the program's
+					state, want = none, "typed "
+				case key == "ctrl_b":
+					state = leads
+				case was != none && (key == "H" || key == "L"):
+					state, last = repeats, time.Now()
+					if _, shares := moved(o.tab.Parts, o.area(false), o.focus.id, map[string]int{"H": toLeft, "L": toRight}[key], 5); shares != nil {
+						want = "a step"
+						steps++
+					}
+				case was == leads && key == "r":
+					state, want = none, "rotated"
+				case was == leads: // no command's: dropped
+					state = none
+				case key == "alt_h":
+					state, want = none, "swapped"
+				default:
+					state, want = none, "typed "+key
+				}
+				did = append(did, key)
+				if got := does(ev); got != want {
+					t.Fatalf("seed %d: behind %q the last does %q, want %q", seed, did, got, want)
+				}
+				for d := time.Duration(rng.IntN(8)) * 50 * time.Millisecond; d > 0; d -= 50 * time.Millisecond {
+					time.Sleep(50 * time.Millisecond)
+					select {
+					case <-o.tires.C:
+						o.tired()
+						o.draw()
+					default:
+					}
+				}
+				frame, _ := o.term.last()
+				if shows, is := strings.Contains(texts(frame, 81)[11], "ctrl_b"), state == leads || state == repeats && time.Since(last) < 300*time.Millisecond; shows != is {
+					t.Fatalf("seed %d: behind %q the strip says that the prefix leads %v", seed, did, shows)
+				}
+			}
+		})
+	}
+	if steps < 1500 || ends < 200 || held < 300 {
+		t.Errorf("%d steps, %d ends by the time and %d keys held: too few to tell", steps, ends, held)
+	}
+	synctest.Test(t, func(t *testing.T) { // the time is from when the last step was done
+		o := overHub(t, cfg, 81, 12)
+		o.start(nil, wire.Place{Side: wire.SideRight, To: o.focus.id}, "", nil)
+		o.settles()
+		o.press("ctrl_b H")
+		o.asked()
+		time.Sleep(2 * time.Second)
+		<-o.tires.C
+		o.tired()
+		o.press("H a") // over what is not done yet
+		if o.asked(); len(o.hub.typed) != 0 {
+			t.Errorf("%q is typed ahead of the server's word", o.hub.typed)
+		}
+		o.settles()
+		if len(o.hub.typed) != 1 || !strings.HasSuffix(o.hub.typed[0], ":a") {
+			t.Errorf("behind a step that took long H and a are %q", o.hub.typed)
+		}
+		p := play(cfg, false) // over a view scrolled back, whose keys need none
+		p.start(nil, wire.Place{Side: wire.SideRight, To: p.focus.id}, "", nil)
+		p.serve()
+		for _, k := range []string{"ctrl_b", "page_up", "ctrl_b", "H", "page_up"} {
+			p.event(stroke(t, k))
+			p.serve()
+		}
+		if at := &p.focus.screen; at.Back != 2*p.page(p.focus) || p.leading {
+			t.Errorf("behind a step the view is scrolled back by %d lines, the prefix leading %v", at.Back, p.leading)
+		}
+		o.press("ctrl_b g H")
+		if o.settles(); o.typing == nil || o.typing.text != "H" || o.leading {
+			t.Error("a text typed has not every key behind a command that repeats")
+		}
+	})
 }

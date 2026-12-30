@@ -204,6 +204,9 @@ func TestAValueAltermCannotUseIsRefusedByItsKey(t *testing.T) {
 		`frontend = "tab"`:                                                     "frontend: ",
 		"[restore]\nevery = 86401":                                             "restore.every: 86401 is not from 0 to 86400",
 		"[restore]\nhistory = 1000001":                                         "restore.history: 1000001 is not from 0 to 1000000",
+		"[copies]\nkept = 101":                                                 "copies.kept: 101 is not from 0 to 100",
+		"[copies]\nbytes = 0":                                                  "copies.bytes: 0 is not from 1 to 67108864",
+		"[bindings]\nlist_choose = \"y\"\ncopy = \"y\"":                        "bindings.copy: y is list_choose's key",
 		"[restore.programs]\nvi = \"vi\"":                                      "restore.programs.vi",
 		"[restore.programs]\nvi = {}":                                          "restore.programs.vi[0].run: it names no program",
 		"[restore.programs]\nvi = { run = [\"vi\", \"a\\nb\"] }":               "restore.programs.vi[0].run: it holds a control character",
@@ -230,6 +233,10 @@ func TestAValueAltermCannotUseIsRefusedByItsKey(t *testing.T) {
 		`prefix = "ctrl"`:                                                      "prefix: \"ctrl\" names no key",
 		`tap_time = 99`:                                                        "tap_time: 99 is not from 100 to 2000",
 		`prefix = "left_super"`:                                                "prefix: \"left_super\" is a modifier",
+		`repeat_time = 99`:                                                     "repeat_time: 99 is not from 100 to 5000",
+		`repeats = "next"`:                                                     "repeats: ",
+		`repeats = ["next", "border"]`:                                         "repeats: \"border\" is no command of [bindings]",
+		`repeats = ["list_choose"]`:                                            "repeats: \"list_choose\" is no command of [bindings]",
 		"[bindings]\nkill = \"c\"\nnew = \"c\"":                                "bindings.kill: c is new's key",
 		"[bindings]\nkill = [\"&\", \"p\"]\nprev = \"p\"":                      "bindings.kill: p is prev's key",
 		"[bindings]\nnew = [\"c\", 3]":                                         "bindings.new[1]: ",
@@ -566,13 +573,13 @@ func FuzzAnySettingsAreTakenOrRefused(f *testing.F) {
 		"[bindings]\nsplit_down = \"-\"\ntext_leave = \"s\"\n[panes]\nline = { style = \"#262626\" }\nfocused = {}\nstep = 9\n", "[panes]\nline = { kind = \"double\" }\nfocused = { kind = \"band\", nested = \"half\", style = \"bold\" }\nmark = \"arrow\"\narrows = { up = \"╾▴╼\", left = \"\ue0b2\", down = \"^\" }\n", "[panes]\ndim = true\nground = \"#14202c\"\nlabel = [\"program\", \"dir\"]\nprompt_failed = { ground = \"#4a1212\" }\n",
 		"[bindings]\nreload = \"r\"\nkill = \"c\"\n[chords]\nreload = [\"f5\", \"ctrl_shift_r\"]\n", "a.b = 1\n[[strip.left]]\n[a\n",
 		"[programs]\nlock = { run = [\"cmatrix\", \"-s\"] }\n\"a b\" = { run = [\"b\"], place = \"background\" }\n[bindings]\nlock = \"x\"\n[chords]\n\"a b\" = [\"alt_x\", \"f5\"]\nlock = \"\"\n",
-		"[programs]\nnew = { run = [] }\n[select]\nnew = \"x\"\n", "[select]\nleave = [\"q\", \"ctrl_b\"]\npage_up = []\nword_end = \"\"\n[bindings]\ntext_take = \"enter\"\nlist_choose = [\"enter\", \"x\"]\n", "tap_time = 300\nprefix = \"alt_alt\"\n[chords]\ncursor_find = [\"ctrl_ctrl\", \"super_super\"]\n[select]\nleave = \"shift_shift\"\n", "prefix = \"f12\"\n[links]\nopener = [\"a\", \"b\"]\nschemes = []\n",
+		"[programs]\nnew = { run = [] }\n[select]\nnew = \"x\"\n", "[select]\nleave = [\"q\", \"ctrl_b\"]\npage_up = []\nword_end = \"\"\n[bindings]\ntext_take = \"enter\"\nlist_choose = [\"enter\", \"x\"]\n", "repeats = [\"border_left\", \"lock\", \"next\"]\nrepeat_time = 5_000\n[programs]\nlock = { run = [\"a\"] }\n[bindings]\nborder_left = \"H\"\nswap_up = \"K\"\nlayout_main = \"m\"\nsync = \"a\"\nsend_group = \"g\"\nmove_group = [\"G\", \"alt_g\"]\n", "[copies]\nkept = 20\nbytes = 0x1000\n[bindings]\ncopy_list = [\"#\", \"=\"]\ncopy = \"enter\"\n", "tap_time = 300\nprefix = \"alt_alt\"\n[chords]\ncursor_find = [\"ctrl_ctrl\", \"super_super\"]\n[select]\nleave = \"shift_shift\"\n", "prefix = \"f12\"\n[links]\nopener = [\"a\", \"b\"]\nschemes = []\n",
 		"maximized = true\n[colors]\nforeground = \"#c0CAf5\"\nbackground = \"#1a1b26\"\n" + sixteen("#f7768e"), "[colors]\npalette = [\"#000000\", \"#fff\"]\n",
 		"[strip]\nrow = \"tabs\"\nat = \"top\"\nalign = \"center\"\nstyle = \"on #262626\"\nleft = [{ text = \" {group}\", style = \"bold #87d787\" }, { text = \"{{{ host}: }}\" }, { text = \" PREFIX \", style = \"#000000 on #87d787\", when = \"prefix\" }]\n" +
 			"tab = { text = \" {number}:{name}{ marks} \", style = \"#87d7d7\" }\nshown = { text = \"[{number}{(title)}]\" }\nbell = { style = \"bold\" }\nunseen = { style = \"bold #ff8787\" }\n",
 		"[[strip.right]]\ntext = \"{prefix}\"\n[[strip.right]]\ntext = \"{\"\n",
 		"[strip]\nright = [{ run = [\"/a/status.sh\", \"-sgr\", \"\"], every = 1, style = \"#afd7d7\" }, { run = [\"b\"], every = 86400, when = \"prefix\" }, { time = \"%F %T+00:00 \", utc = true }, { time = \"%% %s\" }]\n", "strip = \"tabs\"\n",
-		"[strip]\nright = [{ text = \" {status}{ took}\", when = \"failed\" }, { began = \" %H:%M\", utc = true, when = \"passed\" }, { text = \"{took}\", when = \"runs\" }]\nended = { mark = \"*\" }\nfailed = { mark = \"\\u2717\", style = \"bold\" }\n",
+		"[strip]\nright = [{ text = \" {status}{ took}\", when = \"failed\" }, { began = \" %H:%M\", utc = true, when = \"passed\" }, { text = \"{took}\", when = \"runs\" }]\nended = { mark = \"*\" }\nfailed = { mark = \"\\u2717\", style = \"bold\" }\nsynced = { mark = \"both\", style = \"\" }\n",
 		"[bindings]\nprompt_prev = \"[\"\nselect = \"space\"\noutput_copy = \"o\"\n[chords]\nprompt_prev = \"alt_[\"\nfailed_prev = \"f9\"\n[select]\nprompt_next = [\"]\", \"}\"]\noutput_select = \"o\"\n",
 		"[cursor]\ncolor = \"#ffb000\"\nbar = { color = \"#2ee66b\", as = \"block\" }\nunderline = {}\nshape = \"bar\"\nblink = \"always\"\nblink_time = 100\nblink_rest = 0\n" +
 			"pane_unfocused = { shape = \"underline\", color = \"#555555\" }\nwindow_unfocused = { shape = \"hollow\" }\nfind = { lines = \"#d0b060\", time = 900 }\n[chords]\ncursor_find = \"f9\"\n",
@@ -652,6 +659,9 @@ func FuzzAnySettingsAreTakenOrRefused(f *testing.F) {
 		for i, c := range cfg.Colors.Palette {
 			f.Colors.Palette[i] = c.Hex()
 		}
+		if f.Copies.Kept, f.Copies.Bytes = cfg.Copies.Kept, cfg.Copies.Bytes; cfg.Copies.Kept < 0 || cfg.Copies.Kept > 100 || cfg.Copies.Bytes < 1 || cfg.Copies.Bytes > 64<<20 {
+			t.Fatalf("taken with %+v", cfg.Copies)
+		}
 		if f.Strip = spelledStrip(&cfg.Strip); !sound(&cfg.Strip) {
 			t.Fatalf("taken with the strip %+v", cfg.Strip)
 		}
@@ -666,12 +676,18 @@ func FuzzAnySettingsAreTakenOrRefused(f *testing.F) {
 		}
 		spellCursor(&f, &cfg.Cursor)
 		spellLine(t, &f, &cfg.Line)
-		f.TapTime = int(cfg.TapTime / time.Millisecond)
+		f.TapTime, f.RepeatTime, f.Repeats = int(cfg.TapTime/time.Millisecond), int(cfg.RepeatTime/time.Millisecond), nil
+		for _, c := range cfg.Repeats {
+			if c.at()&AfterPrefix == 0 {
+				t.Fatalf("%s is taken as one that repeats", cfg.name(c))
+			}
+			f.Repeats = append(f.Repeats, cfg.name(c))
+		}
 		text, err := toml.Marshal(f)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if back, err := read(text, false); err != nil || back.Prefix != cfg.Prefix || back.TapTime != cfg.TapTime || back.Colors != cfg.Colors || !reflect.DeepEqual(back.Strip, cfg.Strip) || !reflect.DeepEqual(back.Panes, cfg.Panes) || back.Cursor != cfg.Cursor || !reflect.DeepEqual(back.Line, cfg.Line) ||
+		if back, err := read(text, false); err != nil || back.Prefix != cfg.Prefix || back.TapTime != cfg.TapTime || back.RepeatTime != cfg.RepeatTime || back.Copies != cfg.Copies || !slices.Equal(back.Repeats, cfg.Repeats) || back.Colors != cfg.Colors || !reflect.DeepEqual(back.Strip, cfg.Strip) || !reflect.DeepEqual(back.Panes, cfg.Panes) || back.Cursor != cfg.Cursor || !reflect.DeepEqual(back.Line, cfg.Line) ||
 			!reflect.DeepEqual(back.Bindings, cfg.Bindings) || !reflect.DeepEqual(back.Chords, cfg.Chords) || !reflect.DeepEqual(back.Select, cfg.Select) || !reflect.DeepEqual(back.Programs, cfg.Programs) {
 			t.Fatalf("written as\n%s\nthe keys read back as %v, %v, %v, the strip as %+v, %v", text, back.Prefix, back.Bindings, back.Chords, back.Strip, err)
 		}

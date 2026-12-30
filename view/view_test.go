@@ -62,6 +62,7 @@ type shot struct {
 	Tabs            []Tab
 	Current         int
 	Leads, Bare     bool
+	Synced          bool
 	Prefix, Message string
 	Asks, Text      string
 	List            *List
@@ -78,7 +79,7 @@ func (v *single) Damage(rows []uint64, scrolled int) { v.pane.Damage(rows, scrol
 
 func (v *single) Draw(s *shot) Cursor {
 	f := &Frame{Left: s.Left, Right: s.Right, Tabs: s.Tabs, Current: s.Current, Leads: s.Leads, Bare: s.Bare, Prefix: s.Prefix, Message: s.Message,
-		Asks: s.Asks, Text: s.Text, List: s.List}
+		Asks: s.Asks, Text: s.Text, List: s.List, Synced: s.Synced}
 	if p, place := &v.pane, (Rect{W: v.W, H: v.H}); s.Screen != nil {
 		if !s.Bare {
 			if place.H = max(v.H-1, 0); v.Top {
@@ -1149,8 +1150,8 @@ func carved(rng *rand.Rand, r Rect, depth int) (places []Rect, borders []Border)
 // Each pane of a frame is what a frame of its place's size and of it alone is, drawn whole and from what changed
 // since: its cells, its extras, its links by the numbers they have here, and of the one with the focus the cursor,
 // but for a row that the strip is over. Between them are the borders, joined where they meet, those at the pane
-// with the focus in their own style, with its label on the one above it, or else below; that pane has a ground of
-// its own, and the others are dimmed, where a view has it so.
+// with the focus in their own style, or synced all of them, with its label on the one above it, or else below; that
+// pane has a ground of its own, and the others are dimmed, where a view has it so.
 func TestAFrameOfPanesIsEachOnesOwnInItsPlace(t *testing.T) {
 	rng := rand.New(rand.NewPCG(31, 32))
 	line, focused := terminal.Cell{Fg: color.RGB{R: 1}}, terminal.Cell{Fg: color.RGB{R: 2}, Attrs: terminal.AttrBold}
@@ -1200,7 +1201,7 @@ func TestAFrameOfPanesIsEachOnesOwnInItsPlace(t *testing.T) {
 				p.Damage(rows, 0)
 				alone[n].Damage(rows, 0)
 			}
-			switch y := rng.IntN(rows); rng.IntN(9) {
+			switch y := rng.IntN(rows); rng.IntN(10) {
 			case 0, 1, 2: // a row is written, at times with a wide rune, a cluster or a link
 				for x := range cols {
 					s.Cells[y*cols+x] = core.Cell{Rune: rune('a' + rng.IntN(26)), Bg: color.RGB{B: uint8(rng.IntN(256))}}
@@ -1237,6 +1238,8 @@ func TestAFrameOfPanesIsEachOnesOwnInItsPlace(t *testing.T) {
 				f.Message = pick("", "no")
 			case 8:
 				f.Label = pick("", " sh ", " vim ~/中 ")
+			case 9:
+				f.Synced = !f.Synced
 			}
 			of := f.Panes[f.Focus]
 			of.Screen.State.Modes |= core.ModeCursorVisible
@@ -1356,9 +1359,9 @@ func TestAFrameOfPanesIsEachOnesOwnInItsPlace(t *testing.T) {
 					continue
 				}
 				q := places[f.Focus]
-				near = x >= q.X-1 && x <= q.X+q.W && y >= q.Y-1 && y <= q.Y+q.H
+				near = f.Synced || x >= q.X-1 && x <= q.X+q.W && y >= q.Y-1 && y <= q.Y+q.H
 				runes := map[int]string{0: "│─", 1: "│", 2: "│", 3: "│", 4: "─", 8: "─", 12: "─", 7: "┤", 11: "├", 13: "┴", 14: "┬", 15: "┼"}
-				if !strings.ContainsRune(runes[joins], c.Rune) || len(places) > 2 && near != (c.Fg == focused.Fg) || !near && c.Fg == focused.Fg {
+				if !strings.ContainsRune(runes[joins], c.Rune) || (len(places) > 2 || f.Synced) && near != (c.Fg == focused.Fg) || !near && c.Fg == focused.Fg {
 					t.Fatalf("step %d: the border's cell %d,%d of %v, the focus on %d, is %q in %+v, joined %#x", step, x, y, places, f.Focus, c.Rune, c, joins)
 				}
 			}

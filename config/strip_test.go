@@ -32,7 +32,7 @@ func spelledStrip(s *Strip) strip {
 	tab := func(p Piece) texted { return texted{spelledText(p.Text), spelledStyle(p.Style), whens[p.When]} }
 	t := strip{Row: stripRows[s.Row], At: stripAts[0], Align: aligns[0], Style: spelledStyle(s.Style), Left: side(s.Left), Right: side(s.Right),
 		Tab: tab(s.Tab), Shown: tab(s.Shown), Bell: styled{spelledStyle(s.Bell)}, Unseen: styled{spelledStyle(s.Unseen)},
-		Ended: marked{s.Ended.Mark, spelledStyle(s.Ended.Style)}, Failed: marked{s.Failed.Mark, spelledStyle(s.Failed.Style)}}
+		Ended: marked{s.Ended.Mark, spelledStyle(s.Ended.Style)}, Failed: marked{s.Failed.Mark, spelledStyle(s.Failed.Style)}, Synced: marked{s.Synced.Mark, spelledStyle(s.Synced.Style)}}
 	if s.Center {
 		t.Align = aligns[1]
 	}
@@ -84,7 +84,7 @@ func sound(s *Strip) bool {
 			return false
 		}
 	}
-	return !strings.ContainsFunc(s.Ended.Mark+s.Failed.Mark, unicode.IsControl) && s.Tab.When <= WhenPrefix && s.Shown.When <= WhenPrefix &&
+	return !strings.ContainsFunc(s.Ended.Mark+s.Failed.Mark+s.Synced.Mark, unicode.IsControl) && s.Tab.When <= WhenPrefix && s.Shown.When <= WhenPrefix &&
 		text(s.Tab, NameNumber, NameMarks) && text(s.Shown, NameNumber, NameMarks)
 }
 

@@ -347,10 +347,17 @@ func (p *prompt) shownAhead(line string) {
 // gone is the keys and pastes that the program was given since the last call, as what they are
 func (p *prompt) gone() (keys []string) {
 	for _, m := range p.asked {
-		if in, ok := m.(*wire.Input); ok && in.Event.Type == terminal.EventPaste {
-			keys = append(keys, "paste "+in.Event.Text)
-		} else if ok && in.Event.Type == terminal.EventKey {
-			keys = append(keys, config.Presses(in.Event).String())
+		ev := terminal.Event{}
+		switch m := m.(type) {
+		case *wire.Input:
+			ev = m.Event
+		case *wire.Typed: // alterm's own words
+			ev = m.Event
+		}
+		if ev.Type == terminal.EventPaste {
+			keys = append(keys, "paste "+ev.Text)
+		} else if m.Type() == wire.TypeInput || m.Type() == wire.TypeTyped {
+			keys = append(keys, config.Presses(ev).String())
 		}
 	}
 	return keys
@@ -680,5 +687,103 @@ func TestALineIsEditedAgainWhateverWentOn(t *testing.T) {
 				t.Fatalf("seed %d: not entered, but %q, and of those here %q, behind %q, the line %d of %q", seed, p.entered, p.ours, did, l.whose, l.text.Buffer.String())
 			}
 		})
+	}
+}
+
+// While what is typed at a prompt is typed in other panes too each key goes as it is pressed, as with the setting off, and
+// what stood there by then is the shell's; and from when it is not the line is edited here again. Whenever that turns, by
+// whoever, the lines entered are those typed, and no pane but this is sent a word that no user typed.
+func TestALineInASyncedTabIsTheShells(t *testing.T) {
+	cfg := set(t, byVi)
+	turned, went, handed := 0, 0, 0
+	for seed := range uint64(400) {
+		synctest.Test(t, func(t *testing.T) {
+			p := atPrompt(t, seed, cfg)
+			var did, want []string
+			synced, line, pressed := false, "", []terminal.Event(nil)
+			press := func(ev terminal.Event) {
+				pressed = append(pressed, ev)
+				knows := p.client.tree.Panes[0].Synced
+				if p.press(ev); !knows {
+					return
+				}
+				went++
+				if last := p.asked[len(p.asked)-1]; last.Type() != wire.TypeInput || last.(*wire.Input).Event.Text != ev.Text {
+					t.Fatalf("seed %d: behind %q a key in a synced tab has the client say %T %+v", seed, did, last, last)
+				}
+			}
+			turns := func() {
+				synced = !synced
+				tree := ofTabs(p.client.numbers, 0, 1)
+				tree.Panes[0].Synced = synced
+				if turned++; len(p.sent) == 0 && p.r.IntN(2) == 0 { // ahead of what the shell is still to say
+					p.draw(p.client.handle(tree))
+				} else if p.sent = append(p.sent, tree); p.r.IntN(2) == 0 {
+					p.goes()
+				}
+			}
+			p.driven.says = func(ms []wire.Message) {
+				for _, m := range ms {
+					if in, ok := m.(*wire.Input); ok && !slices.ContainsFunc(pressed, func(ev terminal.Event) bool {
+						return ev.Type == in.Event.Type && ev.Key == in.Event.Key && ev.Rune == in.Event.Rune
+					}) {
+						t.Fatalf("seed %d: behind %q each pane is sent %+v", seed, did, in.Event)
+					}
+				}
+			}
+			for range 40 {
+				switch n := p.r.IntN(12); {
+				case n < 6:
+					r := rune('a' + p.r.IntN(26))
+					line, did = line+string(r), append(did, string(r))
+					press(typedKey(r))
+				case n == 6 && !p.runs:
+					did = append(did, "enter")
+					p.goes()
+					press(keys("\r")[0])
+					p.goes()
+					if line != "" {
+						want = append(want, line)
+					}
+					line = ""
+				case n < 9:
+					did = append(did, "turns")
+					turns()
+				case p.runs:
+					did = append(did, "ends")
+					p.ends()
+				default:
+					did = append(did, "passes")
+					p.passes(time.Duration(p.r.IntN(300)) * time.Millisecond)
+				}
+				if p.r.IntN(2) == 0 {
+					p.goes()
+				}
+			}
+			entered := slices.DeleteFunc(slices.Clone(p.entered), func(l string) bool { return l == "" })
+			if handed += len(p.ours); !slices.Equal(entered, want) {
+				t.Fatalf("seed %d: behind %q\n%q are entered, and\n%q typed", seed, did, entered, want)
+			}
+			if synced {
+				turns()
+			}
+			if p.goes(); p.runs {
+				p.ends()
+			}
+			p.passes(time.Second)
+			p.press(keys("\x1b0ib")...) // and vi's keys are here again
+			p.is(fmt.Sprintf("seed %d, at last", seed), "b"+line, 1, "")
+			pressed = append(pressed, keys("\x03")...)
+			p.press(keys("\x03")...)
+			p.passes(time.Second)
+			p.line, p.at = []rune("another client's"), 16 // which hands that over as the tab is synced, where this has none
+			turns()
+			if p.goes(); string(p.line) != "another client's" {
+				t.Errorf("seed %d: with no line here the shell is left %q of another client's", seed, string(p.line))
+			}
+		})
+	}
+	if turned < 2000 || went < 3000 || handed < 200 {
+		t.Errorf("a tab was synced or no more %d times, %d keys went to each pane and %d lines were handed over: too few to tell", turned, went, handed)
 	}
 }

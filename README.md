@@ -166,6 +166,8 @@ strip by its place and the title that program set, the one shown lit, and behind
 - `!` a bell rang there, and `#` its output changed, since it was shown
 - `-` the group showed it before this one
 - `Z` one pane of several is shown alone: it fills the tab
+- `=` it is synced: what is typed in one of its panes is [typed in each](#panes-by-a-script). The tab is red for as
+  long, shown or not, and each line between its panes is lit as those at the pane with the focus are
 - `+` its program, and not you, made the last copy to the clipboard or the primary selection
 
 The settings add marks for a command that ended there and one that failed
@@ -198,6 +200,7 @@ The commands, after the prefix, `ctrl_b`:
 - `y` copies the selection to the clipboard, `]` pastes the clipboard and `}`
   the primary selection; the strip says so where a selection is too long to copy,
   over 512 KiB in a terminal or some 16 MB in the window on X11
+- `copy_list` the last copies, to paste one again ([below](#the-last-copies)), where the settings have any kept
 - `[` or `space` a selection by keys, and `?` and `/` a search of the session's lines,
   back and forth ([below](#a-selection-by-keys-and-a-search))
 - `=` and `-` the window's text a size larger and smaller, `0` the size it opened
@@ -209,6 +212,7 @@ The commands, after the prefix, `ctrl_b`:
 - a program of your own, over what is shown or with no terminal, by the key the settings give it
   ([below](#programs-that-keys-run))
 - the prefix again sends it to the program; any other key drops it
+- the key of a command that `repeats` names [does it again](#a-key-that-repeats) with no prefix ahead of it, for a moment
 
 `tab_1` to `tab_10`, `tab_last`, `cursor_find`, `reload` and those of tabs, panes and groups have the keys that the
 settings give them, and none else.
@@ -232,11 +236,11 @@ place as lines arrive and as the window or its text changes size, the keys that
 scroll need no prefix, and any key the program reads takes the view back to the
 live screen on its way to it.
 
-With `row = "tabs"` in `[strip]` the strip has its row only while the group has two tabs or more.
-Over one the screen has every row, and the strip comes over the last, or at the top the first,
+With `row = "tabs"` in `[strip]` the strip has its row only while the group has two tabs or more, or its one is
+synced. Over one the screen has every row, and the strip comes over the last, or at the top the first,
 for as long as it has something to say: the prefix pressed, a message, a text typed, where a
 view scrolled back or the mode's cursor stands, a link's URI. A program is told its new size as
-a second tab comes and as it goes, and of nothing that the strip says.
+a second tab comes and as it goes, or as the one is synced and no more, and of nothing that the strip says.
 
 In the window, and nested with `nested_chords = true`, these chords need no prefix:
 
@@ -298,6 +302,29 @@ where a window through XWayland is stretched and its letters with it.
 - Where a window opens is the compositor's to say, and one that tiles its windows, as sway, takes no word of
   `maximized`.
 
+### The last copies
+
+```toml
+[copies]
+kept = 20
+
+[bindings]
+copy_list = "#"
+```
+
+With `kept` set alterm keeps that many of the last texts that it put on the clipboard, and `copy_list` lists them, the
+newest first and of each its first characters. Over them `up` and `down` choose, `enter` pastes the one chosen to the pane
+with the focus, nested as in the window, `y` puts it on the clipboard again, and `escape` or the list's own key leaves.
+
+- **A copy may be a password.** With nothing set none is kept. With `kept` set each is, one that a program made (OSC 52)
+  as one of yours: what a password manager copies in a pane is among them and in the list, though the manager clears the
+  clipboard later. `kept = 0`, and the settings [read again](#settings-read-again), let go of all of them, and
+  `program_copy = false` keeps programs from the clipboard and so from the list.
+- They are in the client's memory alone and in no file. They go as it ends or is detached, and no other client has them.
+- One is there once, as the last it was made. The oldest go past `kept`, or past `bytes` in all, and one longer than that
+  by itself is not kept. What selecting alone puts on the primary selection is no copy, nor is what another program than
+  those in alterm put on the clipboard.
+
 ### Tabs, panes and groups
 
 - `split_right` and `split_down` a new session in a pane at the right of the one with the focus, or below
@@ -307,11 +334,20 @@ where a window through XWayland is stretched and its letters with it.
 - `border_left`, `border_right`, `border_up` and `border_down` the pane's border a step that way
   ([`[panes]`](#settings)): its right one or its lower, or of the last in a row or a column its left one
   or its upper
+- `swap_left`, `swap_right`, `swap_up` and `swap_down` the pane in the place of the one that `focus_left` and its
+  like go to, and that one in its place; the focus goes along. In a tab that a pane fills nothing
 - `fill` the pane alone, over all of its tab, and back
 - `rotate` each pane in the place of the one before
+- `layout_beside`, `layout_below`, `layout_tiled` and `layout_main` the tab's panes side by side, one below another, in
+  rows of as many, or the one with the focus in the left half and the rest below one another beside it
+  ([pictures](doc/wire.md#a-layout))
+- `sync` what is typed in one of the tab's panes typed in each, as by [`alterm sync`](#panes-by-a-script), until it is
+  given again or one pane is left
 - `send_1` to `send_10` the pane sent to the tab at that place, below the one with the focus there, and
   this tab shown still; `send_next` and `send_prev` to the tab after or before, which is shown then; and
   `send_new` to a tab of its own
+- `send_group` the pane to a tab of its own in the group whose name is typed, and `move_group` the tab to that group,
+  whole as typed and made where there is none; the group shown stays that, for as long as it has a tab
 - `tab_name` a name for the tab, or with none typed its program's again; `move_next` and `move_prev`
   the tab a place on or back along the strip; `tab_close` every session of the tab ended
 - `group_new` a new group, by the name typed, or the one there is of that name; `group_name` another name
@@ -344,6 +380,11 @@ group_new = "C"
 group_end = "X"
 group_last = "S"
 group_find = "g"
+swap_left = "H"             # and J, K and L
+layout_beside = "alt_1"
+layout_below = "alt_2"
+layout_main = "alt_4"
+layout_tiled = "alt_5"
 
 [chords]
 prev = "alt_left"
@@ -534,8 +575,8 @@ alterm layout [-pane id] <beside | below | tiled | main>
 alterm sync [-pane id] <on | off>
 ```
 
-Each acts on the pane that `-pane` names by its session's id, and with none on the one it is run in
-(`ALTERM_SESSION`). Four panes with a program in each, whoever looks on or none does:
+Keys do the same to the pane with the focus ([above](#tabs-panes-and-groups)). Each of these acts on the pane that
+`-pane` names by its session's id, and with none on the one it is run in (`ALTERM_SESSION`). Four panes with a program in each, whoever looks on or none does:
 
 ```bash
 #!/bin/sh -e
@@ -580,7 +621,8 @@ alterm focus -pane "$a"
 - `layout` has the panes of the pane's tab lie side by side, one below another, in rows of as many, or that pane in
   the left half and the rest below one another beside it ([pictures](doc/wire.md#a-layout)).
 - With `sync on` a key and a paste typed in one pane of the tab are typed in each, by whichever client, until
-  `sync off`, one pane is left or `alterm replace` is run. What `type` and `press` type goes to their pane alone.
+  `sync off`, one pane is left or `alterm replace` is run. Every client that shows the group tells of it, by the tab's
+  mark and by its lines. What `type` and `press` type goes to their pane alone.
 - A script shows nothing, and leaves to each client what is the client's: the group it shows, how far it is
   scrolled back, what is selected. The panes keep the size that who typed last gave them, and those of a tab where
   none did have the room they will be shown with, or 80 by 24 where no client is there.
@@ -729,6 +771,8 @@ it always did.
   edited where a program reads. What is typed there shows, and goes to it with Enter alone.
 - The shell has the line where the pane loses the focus or the client ends. Two clients on a pane have a line each: the
   one entered is what runs.
+- In a tab that is synced each key goes to the shells as it is pressed, as with the setting off, and the line is alterm's
+  again once it is not. What stood there as that began is with the shell of its own pane alone.
 
 Each goes behind [the lines above](#a-shells-lines), at the end of the file, and fish's from 4.3 on alone. bash, from
 5.1 on:
@@ -875,6 +919,8 @@ program_copy = true  # whether a program may set the clipboard and the primary s
 program_paste = false # whether it may read them, in the window that has the focus, in the pane that has it
 prefix = "ctrl_b"    # the key that leads a command; empty, the bindings alone
 tap_time = 500       # the milliseconds ctrl_ctrl, Ctrl tapped twice, and its like may take, from 100 to 2000
+repeats = []         # the commands of [bindings] whose keys repeat behind one prefix, by name: ["border_left", "border_right"]
+repeat_time = 700    # the milliseconds the next press may take, from 100 to 5000
 
 [bindings]           # each command's key after the prefix, or a list of keys; empty, none
 new = "c"
@@ -895,18 +941,28 @@ tab_name = ""
 tab_close = ""
 move_next = ""       # the tab a place on along the strip
 move_prev = ""
+move_group = ""      # the tab to the group typed, made where there is none; this one is shown still
 split_right = ""
 split_down = ""
 focus_left = ""
 focus_right = ""
 focus_up = ""
 focus_down = ""
+swap_left = ""       # the pane and the one that focus_left goes to change places
+swap_right = ""
+swap_up = ""
+swap_down = ""
 border_left = ""
 border_right = ""
 border_up = ""
 border_down = ""
 fill = ""
 rotate = ""
+layout_beside = ""   # the tab's panes side by side
+layout_below = ""    # one below another
+layout_tiled = ""    # in rows of as many
+layout_main = ""     # that with the focus in the left half, and the rest one below another beside it
+sync = ""            # what is typed in one of the tab's panes typed in each, or no more
 send_1 = ""          # the pane to the first tab on the strip, and so on
 send_2 = ""
 send_3 = ""
@@ -920,6 +976,7 @@ send_10 = ""
 send_next = ""
 send_prev = ""
 send_new = ""        # the pane to a tab of its own
+send_group = ""      # and to one in the group typed, as move_group has it
 group_new = ""
 group_name = ""
 group_end = ""
@@ -954,6 +1011,7 @@ text_erase = "backspace" # over that alone too
 copy = "y"
 paste = "]"
 paste_primary = "}"
+copy_list = ""       # lists the copies kept, for one to be pasted, or by copy's key put on the clipboard
 zoom_in = "="
 zoom_out = "-"
 zoom_reset = "0"
@@ -981,18 +1039,28 @@ tab_name = ""
 tab_close = ""
 move_next = ""
 move_prev = ""
+move_group = ""
 split_right = ""
 split_down = ""
 focus_left = ""
 focus_right = ""
 focus_up = ""
 focus_down = ""
+swap_left = ""
+swap_right = ""
+swap_up = ""
+swap_down = ""
 border_left = ""
 border_right = ""
 border_up = ""
 border_down = ""
 fill = ""
 rotate = ""
+layout_beside = ""
+layout_below = ""
+layout_tiled = ""
+layout_main = ""
+sync = ""
 send_1 = ""
 send_2 = ""
 send_3 = ""
@@ -1006,6 +1074,7 @@ send_10 = ""
 send_next = ""
 send_prev = ""
 send_new = ""
+send_group = ""
 group_new = ""
 group_name = ""
 group_end = ""
@@ -1040,6 +1109,7 @@ text_erase = ""
 copy = "ctrl_shift_c"
 paste = "ctrl_shift_v"
 paste_primary = "shift_insert"
+copy_list = ""
 zoom_in = ["ctrl_=", "ctrl_+"]
 zoom_out = "ctrl_-"
 zoom_reset = "ctrl_0"
@@ -1239,8 +1309,12 @@ history = 0          # the last lines of each session kept with them, up to 1000
 # ssh = { args = ["[A-Za-z0-9_][A-Za-z0-9_.@-]*"], run = ["ssh", "{1}"] }
 [restore.programs]
 
+[copies]             # the last texts put on the clipboard, by you or a program, kept in memory alone, as one may be a password
+kept = 0             # how many, up to 100; 0, none
+bytes = 1048576      # and of how many bytes in all, up to 67108864: the oldest go first, and a longer one is not kept
+
 [strip]              # the strip of tabs, and pieces of text beside them
-row = "always"       # its row: always, or tabs, while there are two or more
+row = "always"       # its row: always, or tabs, while there are two or more, or the one is synced
 at = "foot"          # where that is: foot, or top
 align = "left"       # the tabs: left, behind what is there, or center
 # its colors: "bold #rrggbb on #rrggbb" or any part of that; empty, the window's or the
@@ -1257,6 +1331,9 @@ bell = { style = "" } # over a tab's, where a bell rang
 unseen = { style = "" } # over a tab's with output unseen, under the bell's
 ended = { mark = "", style = "" } # over that, where a command ended unseen; the mark is among the tab's
 failed = { mark = "", style = "" } # over that, where one did that failed
+# over any tab's, the shown one's too, where what is typed in one of its panes is typed in each; the mark is among the
+# tab's, or behind its text where that has none
+synced = { mark = "=", style = "bold #ffffff on #cd0000" }
 right = []           # the pieces at its right
 
 [panes]              # the panes of a tab
@@ -1320,7 +1397,7 @@ two for the same:
 - after the prefix, or alone where none is set: `[bindings]`
 - alone, in the window and nested: `[chords]` where they count, and `[bindings]` where no
   prefix is set
-- over the list: `line_up`, `line_down`, `list`, `list_choose` and `list_leave`
+- over a list: `line_up`, `line_down`, `list`, `copy_list`, `list_choose`, `list_leave` and `copy`
   of either
 - over a text typed: `text_take`, `text_leave` and `text_erase` of either
 - in the mode that selects by keys: `[select]`
@@ -1403,6 +1480,28 @@ A key pressed alone, a chord or any binding with no prefix, must not be a
 character a program would read as text, and is the client's alone: `shift_page_up`
 scrolls and leaves `page_up` to the program. Over the list and in the mode that selects
 by keys any key may be bound, and over a text typed none that types.
+
+### A key that repeats
+
+```toml
+repeats = ["border_left", "border_down", "border_up", "border_right", "next"]
+
+[bindings]
+border_left = "H"
+border_down = "J"
+border_up = "K"
+border_right = "L"
+```
+
+Behind one prefix the keys of the commands that `repeats` names, or of [programs](#programs-that-keys-run), do them again
+and again, as those that tmux's `bind-key -r` binds: `ctrl_b` and then `H H J` are three steps of a border.
+
+- It ends `repeat_time` after the last step was done, or at any other key, which is as with no prefix: the program's, a
+  chord's, or the prefix again. Till then the prefix shows on the strip, as it does ahead of any command.
+- A key held repeats it too. So 700 ms are the default: X11 repeats a key held for 660, and past the time what it goes on
+  with is typed to the program.
+- A list and a text typed on the strip have every key as they come, whatever command asked for them.
+- A chord of `[chords]` has no prefix and repeats by itself.
 
 ### Chords in a terminal
 
@@ -1647,7 +1746,7 @@ have `text`:
   [the line edited](#the-mode-of-a-line-on-the-strip). In `tab` and
   `shown` they are `{number}`, the tab's place, by which `tab_1` shows it, `{title}`, the title set by the
   program of its pane with the focus, `{name}`, the name the tab was given or else that program's, each 24
-  cells of it at most, and `{marks}`, the `!`, `#`, `-`, `Z` and `+` above.
+  cells of it at most, and `{marks}`, the `!`, `#`, `-`, `Z`, `=` and `+` above.
 - `run`, a program and its arguments, and with it `every`, the seconds from one time it is run
   to the next, from 1 to 86400: the piece is the first line it prints, as a terminal shows it, in
   the colors and styles SGR gives it there ([below](#commands-on-the-strip)).
@@ -1666,6 +1765,10 @@ have `text`:
   prefix's name shows then, before what is at the right. `when = "failed"`, `"passed"` or `"runs"`: it
   shows as the last command did or does, and otherwise takes no cell; and so by a line that is edited
   `"insert"`, `"command"`, `"visual"`, `"replace"` or `"shell"`. A tab's has `prefix` alone.
+
+`synced` is a tab's in which what is typed in one pane is typed in each: its style lies over any other the tab has, the
+shown one's too, and its mark is among `{marks}`, or behind a text that has none. Such a tab shows whatever its `when`
+is. With `mark = ""` the style alone tells, and with neither the lines between its panes.
 
 A blank or a sign beside a name in its braces shows only as the name has something to show:
 `{ title}` leaves no blank where a tab has no title, and `{ marks}` parts them from the text
@@ -1690,7 +1793,8 @@ right = [{ time = "%F %T ", utc = true, style = "#afd7d7" }]
 - As it narrows, the tabs but the one shown lose their title and name, then what is at the right
   gives way from its first cell on, so that its last piece stays the longest, then tabs do, and
   what is at the left last.
-- A message or a text typed takes the tabs' place, and what it needs of the right's. Where the
+- A message or a text typed takes the tabs' place, behind the number and the marks of the one shown where that is
+  synced, and what it needs of the right's. Where the
   view stands, scrolled back or in the mode, is said before what is at the right, in the shown
   tab's style.
 

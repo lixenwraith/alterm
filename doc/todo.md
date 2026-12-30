@@ -5,28 +5,6 @@ an item when it lands; this file is not a changelog.
 
 Priorities: P1 is wanted next, P2 is convenient follow-up, P3 is an idea.
 
-## A pane is swapped with no other, and nothing goes to another group
-
-- Priority: P2
-- Affected files: `client/`, `config/`
-
-The server swaps two panes (`PaneSwap`) and moves a tab or sends a pane to any group (`TabMove`,
-`PaneSend`), and no key asks for it: `rotate` turns all of a tab, and `send_1` and `move_next` stay in
-the group. A script has `alterm swap` and `alterm send`. Closes with a command of the settings for each, the
-other pane chosen by its side and the group by its name as typed.
-
-## No key lays a tab, nor syncs one, and nothing shows that one is
-
-- Priority: P2
-- Affected files: `client/`, `config/`, `view/`
-
-A tab is laid (`TabLay`) and synced (`TabSync`) by `alterm layout` and `alterm sync` alone, and a client passes
-over what says that what is typed goes to each pane (`Pane.Synced`): who types there may not know. Closes with:
-
-- a mark on the strip of a tab that is, one that `[strip]` can style as it does `Z`, and each of its panes' borders
-  lit as the focus's is
-- a command of the settings that turns it on and off, and one for each layout, `main` for the pane with the focus
-
 ## The mode that selects has keys of its own beside vi's
 
 - Priority: P3
@@ -56,19 +34,6 @@ A program that prints a prompt's marks and then has another read a password has 
 though it goes nowhere but there. On the server's machine the terminal's own state tells: a password is read by lines
 with no echo, a shell's editor reads by characters. Closes with that told in an `Update`'s state, and no line edited
 with it so.
-
-## What tmux has and alterm has not
-
-- Priority: P3
-- Affected files: `client/`, `config/`
-
-- a key repeated behind one prefix, as for a border's steps
-- paste buffers: more than one copy kept, and one chosen
-- two clients on one group with a tab each
-
-Each closes with a command. For the last a client keeps the tab it shows, and the one before, as it does its group:
-the server and the wire need nothing. Open is which of the two the next client finds, and what `alterm focus` then
-does for a client that goes its own way.
 
 ## FreeBSD is run in qemu alone
 

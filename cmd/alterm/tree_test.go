@@ -16,9 +16,10 @@ import (
 	"time"
 
 	"github.com/lixenwraith/alterm/client"
-
 	"github.com/lixenwraith/alterm/core"
 	"github.com/lixenwraith/alterm/core/vt"
+	"github.com/lixenwraith/color"
+	"github.com/lixenwraith/terminal"
 	"golang.org/x/sys/unix"
 )
 
@@ -31,6 +32,12 @@ fill = "z"
 kill = "x"
 tab_name = ","
 group_new = "C"
+swap_left = "H"
+layout_beside = "v"
+layout_below = "b"
+layout_tiled = "t"
+layout_main = "m"
+sync = "a"
 [chords]
 prev = "alt_left"
 next = "alt_right"
@@ -148,7 +155,8 @@ func TestTwoClientsOnAGroupShowTheSame(t *testing.T) {
 		text string
 	}{
 		{a, "\x02\\", "│"}, {b, "\x02-", "├"}, {a, "typed\r", "typed typed"}, {b, "\x1bh", ""}, {b, "left\r", "left left"}, {a, "\x1bH", ""},
-		{a, "\x1br", ""}, {b, "\x02z", "1:shZ"}, {a, "\x02z", "├"}, {a, "\x02c", "2:sh"}, {b, "\x02,edit\r", "2:edit"}, {a, altLeft, "2:edit-"},
+		{a, "\x1br", ""}, {b, "\x02z", "1:shZ"}, {a, "\x02z", "├"},
+		{b, "\x02H", ""}, {a, "\x02b", ""}, {b, "\x02v", ""}, {a, "\x02t", "┴"}, {b, "\x02m", "├"}, {a, "\x02a", "1:sh="}, {b, "all\r", "all all"}, {b, "\x02a", "1:sh "}, {a, "\x02c", "2:sh"}, {b, "\x02,edit\r", "2:edit"}, {a, altLeft, "2:edit-"},
 		{b, altShiftRight, ""}, {a, "\x02x", ""}, {b, altLeft, ""},
 	} {
 		step.by.keys <- []byte(step.keys)
@@ -184,6 +192,57 @@ func TestTwoClientsOnAGroupShowTheSame(t *testing.T) {
 	if after := c.rests(); !reflect.DeepEqual(after, before) {
 		t.Errorf("the next client shows\n%v\nwant it as it was left\n%v", after, before)
 	}
+}
+
+// A tab synced by a script is told of by each client on its group, whatever colors its terminal has: by the mark, and by
+// the whole of each line lit where it has any; and a key typed at either goes to every pane, until it is not
+func TestASyncedTabIsToldByEveryClient(t *testing.T) {
+	cfg := own(t, "stty -echo; echo here; while read -r x; do echo $x $x; done\n", tabKeys)
+	var all []*outer
+	for i, colors := range []terminal.ColorMode{terminal.ColorModeTrueColor, terminal.ColorMode16, terminal.ColorModeNone} {
+		o, _ := nestIn(cfg, client.Ask{New: i == 0}, colors)
+		o.shows(t, "here")
+		all = append(all, o)
+	}
+	all[0].keys <- []byte("\x02\\")
+	// tells waits until each shows the tab as it is to, with so many cells of the line between its panes lit
+	tells := func(tab string, lit int) {
+		t.Helper()
+		for i, green := range []core.Cell{{Fg: color.RGB{G: 0xcd}, Attrs: terminal.AttrBgDefault}, {Fg: color.RGB{R: 2}, Attrs: terminal.AttrFg256 | terminal.AttrBgDefault}, {Attrs: terminal.AttrFgDefault | terminal.AttrBgDefault}} {
+			all[i].shows(t, tab)
+			all[i].await(t, fmt.Sprintf("client %d: %s, and %d cells lit", i, tab, lit), func(c *vt.VT) bool {
+				cells, n := make([]core.Cell, 80*23), 0
+				c.Rows(cells, 0, 23)
+				for _, c := range cells {
+					if green.Rune = '│'; c == green {
+						n++
+					}
+				}
+				return n == lit || i == 2 && n == 23
+			})
+		}
+	}
+	pane := held(t).Tabs[0].Focus
+	tells("1:sh ", 11)
+	if err := client.Sync(cfg, pane, true); err != nil {
+		t.Fatal(err)
+	}
+	tells("1:sh=", 23)
+	all[1].keys <- []byte("one\r")
+	for _, o := range all {
+		o.await(t, "what was typed in both", func(c *vt.VT) bool {
+			cells, row := make([]core.Cell, 80*2), strings.Builder{}
+			c.Rows(cells, 0, 2)
+			for _, c := range cells {
+				row.WriteRune(max(c.Rune, ' '))
+			}
+			return strings.Count(row.String(), "one one") == 2
+		})
+	}
+	if err := client.Sync(cfg, pane, false); err != nil {
+		t.Fatal(err)
+	}
+	tells("1:sh ", 11)
 }
 
 // A copy that a program makes in a pane no client shows reaches the terminal, and one that its program

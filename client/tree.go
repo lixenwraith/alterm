@@ -143,6 +143,7 @@ func (c *client) treed(m wire.Message) error {
 	if err := c.keep(t); err != nil {
 		return err
 	}
+	c.sharesLines()
 	for len(c.asks) > 0 && c.asks[0].n <= t.N {
 		a := c.asks[0]
 		if c.asks = c.asks[1:]; a.then != nil {
@@ -180,8 +181,8 @@ func (c *client) start(argv []string, p wire.Place, leads string, then func(c *c
 	if g := c.groupOf(p.To); p.Side == 0 && g != nil {
 		tabs += len(g.Tabs)
 	}
-	if at = c.area(tabs); p.Side != 0 {
-		dir, at = "", c.area(c.tabs)
+	if at = c.area(c.bare(tabs)); p.Side != 0 {
+		dir, at = "", c.area(c.bared())
 		if l, fits := lay(split(c.tab.Parts, p.To, p.Side == wire.SideBelow), at); fits && l.find(0) >= 0 {
 			at = l.panes[l.find(0)].at
 		}
@@ -270,6 +271,9 @@ func (c *client) heed() {
 	}
 	c.order = slices.Index(c.tree.Order, g.ID)
 	c.tab, c.tabs, c.untold = *c.tabOf(g.Shown), len(g.Tabs), true
+	if synced := c.paneOf(c.tab.Focus).Synced; synced != c.synced {
+		c.synced, c.frame.Synced, c.owed = synced, synced, true
+	}
 	c.arrange()
 	for _, r := range c.records {
 		r.old = r.old && r.joins > 0
@@ -304,10 +308,10 @@ func (c *client) goTo(group, tab, pane uint32) {
 	}
 }
 
-// area is the panes' cells in the frame with so many tabs in the group: all but a row of the strip's
-func (c *client) area(tabs int) view.Rect {
+// area is the panes' cells in the frame: all but a row of the strip's, where that is not bare
+func (c *client) area(bare bool) view.Rect {
 	at := view.Rect{W: max(c.view.W, 1), H: c.view.H}
-	if !c.bare(tabs) {
+	if !bare {
 		if at.H--; c.cfg.Strip.Top {
 			at.Y = 1
 		}
@@ -323,7 +327,7 @@ func (c *client) arrange() {
 	if len(c.tab.Parts) == 0 {
 		return
 	}
-	at := c.area(c.tabs)
+	at := c.area(c.bared())
 	l, fits := lay(c.tab.Parts, at)
 	if c.tab.Fill || !fits {
 		l = layout{panes: []placed{{c.tab.Focus, at}}}
@@ -541,20 +545,52 @@ func splits(side uint8) func(*client, *session) {
 	return func(c *client, s *session) { c.start(nil, wire.Place{Side: side, To: s.id}, "", nil) }
 }
 
-// focuses is the command that gives the focus to the pane on a side, of several the one that had it
-// last, or else the first
+// aside is the pane on a side of s's, 0 for none: of several the one that had the focus last, or else
+// the first
+func (c *client) aside(s *session, side int) (to uint32) {
+	l, used := whole(c.tab.Parts, c.area(c.bared())), uint64(0)
+	for _, id := range l.beside(s.id, side) {
+		if r := c.record(id); to == 0 || r.used > used {
+			to, used = id, r.used
+		}
+	}
+	return to
+}
+
+// focuses is the command that gives the focus to the pane on a side
 func focuses(side int) func(*client, *session) {
 	return func(c *client, s *session) {
-		l := whole(c.tab.Parts, c.area(c.tabs))
-		to, used := uint32(0), uint64(0)
-		for _, id := range l.beside(s.id, side) {
-			if r := c.record(id); to == 0 || r.used > used {
-				to, used = id, r.used
-			}
-		}
-		if to != 0 {
+		if to := c.aside(s, side); to != 0 {
 			c.change(&wire.Change{Do: wire.PaneFocus, ID: to})
 		}
+	}
+}
+
+// swaps is the command that has the pane change places with that one, where both are shown. The focus goes along.
+func swaps(side int) func(*client, *session) {
+	return func(c *client, s *session) {
+		if to := c.aside(s, side); to != 0 && len(c.panes) > 1 {
+			c.change(&wire.Change{Do: wire.PaneSwap, ID: s.id, Place: wire.Place{To: to}})
+		}
+	}
+}
+
+// lays is the command that has the tab's panes lie by a layout, that pane first where one is
+func lays(layout int) func(*client, *session) {
+	return func(c *client, s *session) {
+		if len(c.tab.Parts) > 1 {
+			c.change(&wire.Change{Do: wire.TabLay, ID: c.tab.ID, Place: wire.Place{At: layout, To: s.id}})
+		}
+	}
+}
+
+// syncTab has what is typed in one of the tab's panes typed in each, or no more
+func (c *client) syncTab(*session) {
+	if m := (&wire.Change{Do: wire.TabSync, ID: c.tab.ID}); len(c.tab.Parts) > 1 {
+		if !c.synced {
+			m.At = 1
+		}
+		c.change(m)
 	}
 }
 
@@ -562,7 +598,7 @@ func focuses(side int) func(*client, *session) {
 func borders(side int) func(*client, *session) {
 	return func(c *client, s *session) {
 		if len(c.panes) > 1 {
-			if of, shares := moved(c.tab.Parts, c.area(c.tabs), s.id, side, c.cfg.Panes.Step); shares != nil {
+			if of, shares := moved(c.tab.Parts, c.area(c.bared()), s.id, side, c.cfg.Panes.Step); shares != nil {
 				c.change(&wire.Change{Do: wire.SplitShare, ID: of, Shares: shares})
 			}
 		}
@@ -604,6 +640,27 @@ func (c *client) nameGroup(*session) {
 	c.asksFor("group's name", func(c *client, name string) {
 		if name != "" {
 			c.change(&wire.Change{Do: wire.GroupName, ID: id, Place: wire.Place{Name: name}})
+		}
+	})
+}
+
+// sendToGroup types the name of a group and sends the pane to a tab of its own there, and moveToGroup the tab: the
+// server makes the group where there is none, and this client shows the one it did. In the group it is in already the
+// pane goes to a tab of its own, and the tab nowhere.
+func (c *client) sendToGroup(s *session) {
+	id := s.id
+	c.asksFor("send pane to group", func(c *client, name string) {
+		if g, tab := placeOf(&c.tree, id); name != "" && (g == nil || g.Name != name || len(tab.Parts) > 1) {
+			c.change(&wire.Change{Do: wire.PaneSend, ID: id, Place: wire.Place{Name: name}})
+		}
+	})
+}
+
+func (c *client) moveToGroup(*session) {
+	id, from := c.tab.ID, c.group
+	c.asksFor("move tab to group", func(c *client, name string) {
+		if g := c.groupOf(from); name != "" && (g == nil || g.Name != name) {
+			c.change(&wire.Change{Do: wire.TabMove, ID: id, Place: wire.Place{Name: name}})
 		}
 	})
 }
@@ -719,10 +776,11 @@ func (c *client) launch(p *config.Program, s *session) {
 // target is a line of the list: a group, or of that a tab, or of that a pane
 type target struct{ group, tab, pane uint32 }
 
-// listing is the groups, their tabs and their panes listed for the user to choose one
+// listing is the groups, their tabs and their panes listed for the user to choose one, or the copies kept
 type listing struct {
-	to   []target
-	view view.List
+	to    []target
+	texts []string // nil for the tree's
+	view  view.List
 }
 
 // listed lists the tree, the pane with the focus chosen
@@ -734,23 +792,27 @@ func (c *client) listed(*session) {
 	}
 }
 
-// relist has the list be of the tree as it is by now, the same line of it chosen
-func (c *client) relist() {
-	keys, was := c.cfg.Bindings, target{}
-	first := func(of ...config.Command) (k config.Chord) {
-		for _, cmd := range of {
-			if len(keys[cmd]) > 0 && k == (config.Chord{}) {
-				k = keys[cmd][0]
-			}
+// firstKey is the first key of [bindings] that any of these commands has, none where none has one
+func (c *client) firstKey(of ...config.Command) (k config.Chord) {
+	for _, cmd := range of {
+		if keys := c.cfg.Bindings[cmd]; len(keys) > 0 && k == (config.Chord{}) {
+			k = keys[0]
 		}
-		return k
 	}
-	l := c.list
+	return k
+}
+
+// relist has a list of the tree be of that as it is by now, the same line of it chosen
+func (c *client) relist() {
+	l, was := c.list, target{}
+	if l.texts != nil {
+		return
+	}
 	if len(l.to) > 0 {
 		was = l.to[l.view.Selected]
 	}
 	l.to, l.view = nil, view.List{Selected: l.view.Selected, Title: fmt.Sprintf("groups, tabs and panes: %v shows one, %v leaves",
-		first(config.CommandListChoose), first(config.CommandListLeave, config.CommandList))}
+		c.firstKey(config.CommandListChoose), c.firstKey(config.CommandListLeave, config.CommandList))}
 	lines(&c.tree, func(to target, line string) {
 		l.to, l.view.Lines = append(l.to, to), append(l.view.Lines, line)
 	}, func(p *wire.Pane) []string { return nil })
@@ -760,9 +822,11 @@ func (c *client) relist() {
 	l.view.Selected, c.owed = max(min(l.view.Selected, len(l.to)-1), 0), true
 }
 
-// chosen shows what is chosen of the list
+// chosen shows what is chosen of the list, or pastes it
 func (c *client) chosen(l *listing) {
-	if c.list = nil; len(l.to) > 0 {
+	if c.list = nil; l.texts != nil {
+		c.paste(terminal.Event{Type: terminal.EventPaste, Text: l.texts[l.view.Selected]})
+	} else if len(l.to) > 0 {
 		to := l.to[l.view.Selected]
 		c.goTo(to.group, to.tab, to.pane)
 	}

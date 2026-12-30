@@ -28,8 +28,9 @@ const (
 // line is the line at a shell's prompt as it is edited here. The shell's own editor has none of it but where it is
 // handed over, as doc/client.md has it, and what that holds is asked for by a question that the shell answers.
 type line struct {
-	text  *edit.View
-	whose whose
+	text   *edit.View
+	whose  whose
+	shared bool // what is typed there is typed in other panes too: it is nobody's, and nothing is asked
 
 	begins   bool   // the shell said that one begins, and does not read it yet
 	fresh    bool   // it said so since the last update
@@ -151,8 +152,38 @@ func (c *client) sends(s *session, key terminal.Key, char rune, mods terminal.Mo
 	c.put(&wire.Input{Session: s.id, Event: terminal.Event{Type: terminal.EventKey, Key: key, Rune: char, Modifiers: mods, Report: terminal.KeyReportFull}})
 }
 
+// tellsShell has the shell have a word of alterm's own, which goes to its pane alone though what is typed there does not
+func (c *client) tellsShell(s *session, ev terminal.Event) {
+	c.put(&wire.Typed{Session: s.id, Event: ev})
+}
+
 func (c *client) chord(s *session, key terminal.Key) {
-	c.sends(s, key, 0, terminal.ModCtrl|terminal.ModAlt|terminal.ModShift)
+	c.tellsShell(s, terminal.Event{Type: terminal.EventKey, Key: key, Modifiers: terminal.ModCtrl | terminal.ModAlt | terminal.ModShift, Report: terminal.KeyReportFull})
+}
+
+// sharesLines has the line at the prompt of each pane be the shell's own for as long as what is typed there is typed in
+// others too, handed over as it stands, and be edited here again after. Those others would see nothing of one edited here
+// till it is entered, and then a word of alterm's that a shell without its lines runs.
+func (c *client) sharesLines() {
+	for _, s := range c.sessions {
+		l, p := s.line, c.paneOf(s.id)
+		if l == nil || p == nil || p.Synced == l.shared {
+			continue
+		}
+		if p.Synced {
+			if l.whose == ours && !l.returning && prompted(&s.screen.State) && l.text.Buffer.String() != "" { // else another client may have some
+				c.handsOver(s, true)
+			}
+			if s == c.focus {
+				c.releases(s)
+			}
+		}
+		s.line, s.pane.Edited, c.owed = &line{unknown: true, commands: s.screen.State.Commands, view: view.Edited{Shows: -1}, shared: p.Synced, odd: l.odd, deaf: l.deaf}, nil, true
+		if s.line.fresh = !p.Synced; s.line.fresh && s.applied {
+			c.keepsUp(s)
+		}
+	}
+	c.winds()
 }
 
 // wordOf is a line as it is handed to a shell: a command that does nothing, should it be entered as it is, with the
@@ -215,7 +246,8 @@ func (c *client) said(m wire.Message) error {
 	}
 	l, came := s.line, s.seq <= 1 // what was said last, behind the first update
 	if l == nil {
-		l = &line{unknown: true, commands: s.screen.State.Commands, view: view.Edited{Shows: -1}}
+		p := c.paneOf(s.id)
+		l = &line{unknown: true, commands: s.screen.State.Commands, view: view.Edited{Shows: -1}, shared: p != nil && p.Synced}
 		s.line = l
 	}
 	if is.N >= 0 {
@@ -345,7 +377,7 @@ func (c *client) handsOver(s *session, always bool) {
 	}
 	c.chord(s, emptyKey)
 	if text != "" {
-		c.put(&wire.Input{Session: s.id, Event: terminal.Event{Type: terminal.EventPaste, Text: wordOf(text, at)}})
+		c.tellsShell(s, terminal.Event{Type: terminal.EventPaste, Text: wordOf(text, at)})
 		c.chord(s, takesKey)
 		l.out = append(l.out, query{n: takenAs, why: handed, text: text, since: time.Now()})
 	}
@@ -438,6 +470,9 @@ func (c *client) replays(s *session) {
 // keepsUp has the line of s be as the last update has its shell
 func (c *client) keepsUp(s *session) {
 	l, st := s.line, &s.screen.State
+	if l.shared {
+		return
+	}
 	if l.fresh || st.Commands != l.commands {
 		c.lineOver(s)
 		l.begins, l.fresh, l.commands = l.fresh && st.Mark != core.MarkOutput, false, st.Commands
@@ -929,7 +964,9 @@ func (c *client) lineKey(s *session, ev terminal.Event) {
 	c.scroll(s, -s.screen.Back)
 	if l.view.Shows, c.owed = -1, true; !l.sized {
 		if l.sized = true; s.told != (size{int(s.screen.State.Cols), int(s.screen.State.Rows)}) {
-			c.asksShell(s, looksAt, l.shell) // which has the session be of this client's size, as a key does
+			if g := c.groupOf(c.group); g != nil {
+				c.lead(g) // as a key has the session be of this client's size, and none goes yet
+			}
 		}
 	}
 	at, was := l.text.Place(), l.text.Buffer.String()
@@ -1200,9 +1237,12 @@ func (c *client) tellsSystem(name rune, text string) {
 	}
 }
 
-// holdsText has the registers have what was put on the system's, which nested nothing else tells
+// holdsText has the registers have what was put on the system's, which nested nothing else tells, and the copies kept
+// what the clipboard was given, whoever made it
 func (c *client) holdsText(sel terminal.Selection, text string) {
-	c.vi.Registers.Hold(systems[sel], text)
+	if c.vi.Registers.Hold(systems[sel], text); sel == terminal.SelectionClipboard {
+		c.keeps(text)
+	}
 }
 
 // overlays gives a pane of the frame the line that is edited over it, and takes away one that is not
