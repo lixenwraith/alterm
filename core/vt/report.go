@@ -567,6 +567,9 @@ func sgrOf(b []byte, pen core.Cell, ink core.Extra) []byte {
 			b = append(b, s.sgr...)
 		}
 	}
+	if pen.Rune != 0 {
+		b = append(b, ";8"...)
+	}
 	b = sgrColor(b, pen.Fg, a&terminal.AttrFg256 != 0, a&terminal.AttrFgDefault != 0, 30)
 	b = sgrColor(b, pen.Bg, a&terminal.AttrBg256 != 0, a&terminal.AttrBgDefault != 0, 40)
 	return sgrColor(b, ink.Under, ink.Kind == core.UnderIndex, ink.Kind == core.UnderText, 50)

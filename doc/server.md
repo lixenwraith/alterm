@@ -156,6 +156,42 @@ selections it did, and whether a row changed or its bell rang with no client att
 - A session whose program set a selection and ended is kept 10 s where a client reads the tree,
   which may fetch that yet, and is told of once more where it had not told of the selection.
 
+### What is typed and not shown
+
+A client is told by a mode of its state that a program reads by the line with no echo (`ICANON` with no `ECHO`), as it does
+a password: so none shows what is typed there, nor keeps it for a shell's line. A master tells of its terminal's
+settings, and neither kernel says that they changed, so the server asks (`session.inputs`), one system call each time:
+
+- as the reader has read all there is and is about to wait (`pty.ErrInput`). `sudo`, `ssh`, `su`, and `read -s` with a
+  prompt, turn the echo off ahead of their prompt, so the client has that a frame behind the prompt at the latest;
+- with the look behind what was written, 100 ms on, which finds who turns it off behind the last byte: zsh's `read -s` does
+  1.3 ms behind, and 4 on FreeBSD in qemu. That look comes once a second at most, but where a shell's prompt was marked last and
+  the terminal shows what is typed by the line: a program that prints a prompt's marks may read a password next, so there
+  it comes 100 ms behind whatever is written, and once more with nothing written since;
+- as something is typed, and as a client attaches or asks for the facts, for a program that turned it off long after it wrote.
+
+At rest nothing asks. What no client is told:
+
+- of a password asked for behind an `ssh`: the terminal here hands on each key for as long as that runs, and only the far
+  one's settings say that nothing is shown;
+- of one that is read by each key: fish's `read -s`, `sudo` with `pwfeedback`, a pinentry;
+- that a program turned the echo off with nothing written, until something is typed, or asked.
+
+A game or an editor has its terminal hand on each key, and is told of as nothing new. At 240x66, `bench`'s `frames` played 60
+times a second, 493 KB each:
+
+```
+                              before      copy      this
+system calls a second         13,060               13,300
+  of them this one                                     63    once a frame, as the reader waits for the next
+wake-ups a second       4,130, 4,300  4,220, 4,050  4,120, 4,110
+CPU, ms a second            293, 288    292, 285    280, 288
+```
+
+- It takes 0.25 us beside the 0.3 of the read it follows that finds nothing: 15 us a second. The look behind what was
+  written is the one a second there was. At 80 by 24 it is 62 of 3,180 calls. A program that writes as fast as it is read,
+  as `bench` has it by itself, never has the reader wait, and is looked at 3 times a second.
+
 ### A command's time
 
 A `Found` tells of a command found in history when it began and how long it took. The core says which
@@ -341,7 +377,8 @@ groups, of 70 panes, that is 9 KB.
   100,000 lines at worst, is whole or nothing, and would bring back a dead program's modes.
 - With a program on the alternate screen they go on from history to the main screen behind it, as far as that is
   written: what the shell showed as the program was started.
-- Left out of them are where links lead and an underline's color.
+- Left out of them are where links lead and an underline's color; and what a program concealed (SGR 8), in whose place
+  are spaces, so that it lies in no file and no later server shows it.
 
 ### A program's arguments
 
@@ -485,8 +522,29 @@ names, are answered with no bytes.
   an e with any mark, and one typed with its mark an e with that mark. The automaton needs
   letters that match alike wherever they match at all, so it goes by the first runes, and a
   bit for each cell of the text beside it says whether a match as far as there lacks a mark.
+- Text and cells are read in one form, by Unicode's canonical decompositions: é is an e with its
+  mark whether it was written as one rune or as two, on either side, and й an и with its own. A
+  syllable of Hangul is one letter, however written. Those tables, `golang.org/x/text/unicode/norm`,
+  are 119 KB of the build that is the terminal alone, and font brings them into the other.
 - A session keeps each cluster's runes as it is made, and a step takes them under the lock
   and reads its rows by them outside it.
+
+### By an expression
+
+`view.Expression` is handed rows as `view.Search` is, by the same steps, and knows as little of a session. Go's `regexp`
+reads forth alone, and what `^`, `$` and `\b` match hangs on what is beside, so a line is had whole before it is matched:
+
+- The rows of a line that wraps are held from one step to the next until its first or its last has come; most steps hold
+  whole lines, and match each by itself. Forth it begins at the first row of the line it is in, back at the last.
+- A line may be every row of a history, and 65,536 cells are the most that are held. A longer one is parted at each row whose
+  number is a multiple of as many as make that, so that back and forth, from wherever, have the same parts.
+- What it matches with is made with the session let go of, and of half as many rows a step as a text's, as the matching
+  leaves nothing of the last step's at hand for the next copy: so it holds the session no longer than a text's does.
+- The work a character may take is bounded by the expression's size, told before it is compiled (`size`): 1 KiB of text may
+  ask for a million instructions. One of the 2,048 that are taken needs 0.8 s for a line of 65,536 cells at the worst, a
+  usual one 0.1 to 2 us for a row. A step is not broken off, so that is how long a later search, or `alterm replace`, waits.
+- A hand-over has it as the message that the client sent, ahead of those it sent since: the list is as it was, and an
+  alterm of before looks for the text as it stands.
 
 ## A cell on a new width
 
@@ -745,6 +803,32 @@ forth to the newest line, marked      375   405   349        23.7  27.6  22.6
 - What a program and a key lose to searches without end is in [bench.md](bench.md).
 - The dearest text there is, a kilobyte of marked letters over rows of the same one, costs
   34 ns a cell.
+
+With é read in one form, four cells looked at at once, and an expression beside a text, against v0.44.0 and a copy of
+it: medians of five rounds in turn on a machine at 2.1 GHz, and millions of instructions under callgrind for the same over
+50,000 lines, twice:
+
+```
+                                             ms                  held, us         instructions, millions
+                                   before  copy  this      before  copy  this      before   copy   this
+back to the oldest line               157   155   121        12.2  12.2  11.9
+back to none                          156   159   119        12.3  12.2  12.0       227.8  227.8  191.4
+forth to the newest line              142   143   116        11.7  11.7  11.6       212.1  212.0  191.2
+back to the oldest line, marked       387   394   316        21.7  21.9  21.4
+back to none, marked                  390   390   321        21.7  22.3  21.7       371.3  371.2  278.9
+forth to the newest line, marked      382   382   315        21.4  21.2  21.1       371.5  371.6  280.0
+an expression, back to none                       1,559                    6.9
+an expression, forth                              1,564                    6.6
+an expression, back to none, marked               2,353                   11.1
+an expression, forth, marked                      4,950                   12.8
+```
+
+- Most letters differ from their other case in one bit, so a cell takes one test and not two, and a cluster's first rune is
+  looked up once. That pays for é: with or without marks a text takes what it did or less in rows of French or of Czech,
+  as one that begins with é is looked for by the runes that have that mark, and passes each e. One of Cyrillic or of
+  ideographs takes less to match in rows of its own than it did, and one of Latin letters in those rows 16 and 12 % more.
+- An update takes the instructions it did, 3,394 of one row for 3,395 and 57,673 of every row for 57,654, and
+  `BenchmarkThroughput` reads 73.9 MB/s with no client and 69.5 with one, for 73.7 and 69.8.
 
 The collection that hands memory back, `BenchmarkHandBack`: with thirty sessions of 100,000 lines
 at 161 columns, and one that cleared as many, it takes 3.2 ms, and one of the thirty waits at the

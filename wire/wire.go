@@ -28,7 +28,7 @@ const Version = 10
 // MaxFrame bounds a frame's type and payload, so no peer can ask for more memory, and
 // MaxText the bytes of the text a Search looks for. A Tree is held to a frame by the rest: the
 // bytes of a name, a program's and a title, those of a directory, and the sessions of a server.
-// MaxReport bounds a Report's text.
+// MaxReport bounds a Report's text, and why an expression is refused.
 const (
 	MaxFrame    = 16 << 20
 	MaxText     = 1 << 10
@@ -245,6 +245,10 @@ type Attached struct {
 	Cols, Rows int
 }
 
+// ModeNoEcho is a bit of an Update's State.Modes that no core has and the server sets: the session's
+// terminal reads by the line and shows nothing of what is typed, as where a password is read
+const ModeNoEcho core.Mode = 1 << 31
+
 // Update is what changed on a session's screen: the lines it scrolled by, then
 // the rows Dirty marks, with its state and the rows that wrap, and the extras
 // of those of them Planes marks. Row and Extra give a sender each marked row's
@@ -345,10 +349,11 @@ type Spot struct{ Row, X int }
 // Search asks for the match of Text nearest From: the last that begins before it, Back,
 // else the first that begins after it. From's row is numbered as with Lines sent to
 // history, and N is the client's number for the search. A client has one at most: a later
-// one ends it, and one of no text does that alone, unanswered.
+// one ends it, and one of no text does that alone, unanswered. With Expr Text is an expression
+// of Go's regexp, matched in whole lines.
 type Search struct {
 	Session, N uint32
-	Back       bool
+	Back, Expr bool
 	Lines      uint64
 	From       Spot
 	Text       string
@@ -359,15 +364,19 @@ type Search struct {
 // with a mark's cell as both and the Status a core.MarkEnd gave, -1 for any other. Where that
 // numbers the lines anew since the Search, none was looked for to the end. Began and Took are of
 // the command that a mark began or ended, as Command has them, 0 where the server knows of none,
-// and Command is that one's number, as FetchLine takes it, 0 for none.
+// and Command is that one's number, as FetchLine takes it, 0 for none. Expr says that the text was read as an
+// expression, which a server that knows of none never says; Cut that a line too long to be read as one was read in
+// parts, a match over a cut in it not found; and Why, "" for none, why the expression was refused.
 type Found struct {
 	Session, N  uint32
 	Found       bool
+	Expr, Cut   bool
 	Lines       uint64
 	First, Last Spot
 	Status      int
 	Began, Took int64
 	Command     uint32
+	Why         string
 }
 
 // Mark asks for the mark of Kind, as core numbers them, that a shell printed nearest to From: the
@@ -533,12 +542,12 @@ type Part struct {
 // another than the server's; how many selections were set, and whether with no client attached
 // it changed a row, rang, or its shell's command ended, and one of those with a status but 0;
 // whether what is typed in its tab's other panes is typed there; and, in Facts alone, whether a
-// shell reads a line there
+// shell reads a line there, and whether the terminal shows nothing of what is typed, as ModeNoEcho says
 type Pane struct {
 	ID, Copies                uint32
 	Wrote, Rang               bool
 	Ended, Failed             bool
-	Synced, Reads             bool
+	Synced, Reads, NoEcho     bool
 	Program, Title, Dir, Host string
 	Command
 }
@@ -970,21 +979,35 @@ func (m *Fetched) get(d *dec) {
 }
 
 func (m *Search) put(b []byte) []byte {
-	return str(spot(u64(flag(u32(u32(b, m.Session), m.N), m.Back), m.Lines), m.From), m.Text)
+	b = append(u32(u32(b, m.Session), m.N), bitsOf(m.Back, m.Expr))
+	return str(spot(u64(b, m.Lines), m.From), m.Text)
 }
 
 func (m *Search) get(d *dec) {
-	m.Session, m.N, m.Back, m.Lines, m.From, m.Text = d.u32(), d.u32(), d.flag(), d.u64(), d.spot(), d.line(MaxText)
+	var is uint8
+	m.Session, m.N, is, m.Lines, m.From, m.Text = d.u32(), d.u32(), d.u8(), d.u64(), d.spot(), d.line(MaxText)
+	m.Back, m.Expr = is&1 != 0, is&2 != 0
 }
 
+// A Found has bytes behind the rest where it says why alone: so a client that asked for no expression meets none
 func (m *Found) put(b []byte) []byte {
-	b = i32(spot(spot(u64(flag(u32(u32(b, m.Session), m.N), m.Found), m.Lines), m.First), m.Last), m.Status)
-	return u32(u64(u64(b, uint64(m.Began)), uint64(m.Took)), m.Command)
+	b = append(u32(u32(b, m.Session), m.N), bitsOf(m.Found, m.Expr, m.Cut))
+	b = i32(spot(spot(u64(b, m.Lines), m.First), m.Last), m.Status)
+	if b = u32(u64(u64(b, uint64(m.Began)), uint64(m.Took)), m.Command); m.Why != "" {
+		b = str(b, m.Why)
+	}
+	return b
 }
 
 func (m *Found) get(d *dec) {
-	m.Session, m.N, m.Found, m.Lines, m.First, m.Last, m.Status = d.u32(), d.u32(), d.flag(), d.u64(), d.spot(), d.spot(), d.i32()
-	m.Began, m.Took, m.Command = int64(d.u64()), int64(d.u64()), d.u32()
+	var is uint8
+	m.Session, m.N, is, m.Lines, m.First, m.Last, m.Status = d.u32(), d.u32(), d.u8(), d.u64(), d.spot(), d.spot(), d.i32()
+	m.Found, m.Expr, m.Cut = is&1 != 0, is&2 != 0, is&4 != 0
+	if m.Began, m.Took, m.Command = int64(d.u64()), int64(d.u64()), d.u32(); len(d.p) > 0 {
+		if m.Why = d.line(MaxReport); m.Why == "" {
+			d.err = ErrPayload
+		}
+	}
 }
 
 func (m *Mark) put(b []byte) []byte {
@@ -1090,10 +1113,11 @@ const (
 	markFailed
 	markSynced
 	markReads
+	markNoEcho
 )
 
 func pane(b []byte, p *Pane) []byte {
-	marks := bitsOf(p.Wrote, p.Rang, p.Ended, p.Failed, p.Synced, p.Reads)
+	marks := bitsOf(p.Wrote, p.Rang, p.Ended, p.Failed, p.Synced, p.Reads, p.NoEcho)
 	b = str(str(str(append(u32(u32(b, p.ID), p.Copies), marks), p.Program), p.Title), p.Dir)
 	return u64(u64(i32(append(str(b, p.Host), p.Mark), p.Status), uint64(p.Began)), uint64(p.Took))
 }
@@ -1102,7 +1126,7 @@ func (d *dec) pane() Pane {
 	p := Pane{ID: d.u32(), Copies: d.u32()}
 	marks := d.u8()
 	p.Wrote, p.Rang, p.Ended, p.Failed = marks&markWrote != 0, marks&markRang != 0, marks&markEnded != 0, marks&markFailed != 0
-	p.Synced, p.Reads = marks&markSynced != 0, marks&markReads != 0
+	p.Synced, p.Reads, p.NoEcho = marks&markSynced != 0, marks&markReads != 0, marks&markNoEcho != 0
 	if p.Program, p.Title, p.Dir, p.Host = d.line(MaxName), d.line(MaxName), d.str(), d.line(MaxName); len(p.Dir) > MaxDir {
 		d.err = ErrPayload
 	}

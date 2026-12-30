@@ -95,6 +95,10 @@ marked.
   newest of them (`vt` 1,024) and `Link` names none for one it no longer holds.
 - The link open and the underline's color are the pen's: DECSC keeps them, SGR
   0 drops the color and not the link, DECSTR and RIS both.
+- What a program conceals (SGR 8) is there in its cell, for a copy and a search, and a bit of its extra's `Kind`,
+  `Concealed`, says that it is not to be drawn, nor any underline: the extra has no color then. The bit is the core's and
+  its callers': whoever hands an extra on to a terminal takes it out, as `terminal.Extra` has none. It is the pen's as the
+  underline's color is, but that SGR 28 and DECSTR end it too.
 
 ## Rows
 
@@ -280,6 +284,9 @@ it may say the command's line. By OSC 7 it says its directory. The lines that ha
   as `major × 10000 + minor × 100 + patch`; XTVERSION `DCS > | alterm X.Y.Z ST`,
   the name alone and 0 where the build names no version. DECSCL changes none of
   it, nor of the level.
+- X10's mouse mode (9) and DECBKM (67) are none of the core's, and never owed: alterm names itself
+  `xterm-256color`, whose entry has a pointer asked for by 1000 and 1006 and says that backspace is `^?`. Of fifteen
+  programs run here, editors, pagers and shells among them, none sets either.
 - DECRQM reports a mode on (1), off (2), always on or off (3, 4) or one the core
   does not take (0). XTSAVE keeps private modes and XTRESTORE puts them back,
   off where none was kept.
@@ -456,6 +463,9 @@ a row
     top bit of its Kind set where the cell is protected
 ```
 
+- A concealed cell's extra has the `Kind` `UnderText` and the color 0, 0, 1, where every other of that kind has none; and
+  a pen that conceals has a rune, 1. A core of before there was any, v0.44.0's among them, takes both, draws the text, and
+  hands them on.
 - The bytes half read are fed to the core last. They are those that came, or any others that
   leave a core in the same place, less the controls it acted on between them.
 - A run has one cell at least. A run of runes in four bytes may hold ones that fit a byte:
@@ -550,7 +560,7 @@ links and marks, the state, the damage and the answers.
 
 ## The core in Go
 
-`core/vt` passes tier 2, and 522 of esctest's 640 tests where the core before
+`core/vt` passes tier 2, and 523 of esctest's 640 tests where the core before
 side margins, rectangles and protection passed 260, both under one harness;
 [todo.md](todo.md) says what the rest ask for. It is made so:
 
@@ -585,6 +595,8 @@ side margins, rectangles and protection passed 260, both under one harness;
   extras packed behind its cells.
 - Protection is a bit of a cell's extra that `Extras` hands out cleared, so a
   protected cell takes a row of the plane and the cell stays twelve bytes.
+- A concealed cell takes one too, by a color that its underline has no use for (`veil`): `Feed` and `Damage` take no
+  instruction more for that on any workload of `BenchmarkFeed`, within the 0.03 % that a copy of the build before is off.
 - A shell's marks lie beside the rows, twelve bytes each, in one list for the main screen with history
   and one for the alternate: the low half of the line's number, the command's number, the column, the
   kind and the status.

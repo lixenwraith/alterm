@@ -56,6 +56,8 @@ type program interface {
 	Close() error
 	Hold()
 	Release()
+	Input() pty.Input
+	Turned() bool
 	State() pty.State
 	Settled() bool
 	Reader() (name string, args []string)
@@ -101,9 +103,10 @@ type session struct {
 	name    []byte     // and one's, as the core gives them
 	title   []byte
 	views   []*view
-	syncOn  bool   // the program holds a synchronized update open
-	held    bool   // and its bound has not passed: updates wait
-	syncGen uint32 // the one open, which the timer of an earlier one does not end
+	syncOn  bool      // the program holds a synchronized update open
+	held    bool      // and its bound has not passed: updates wait
+	tty     pty.Input // how its terminal takes what is typed, as that was looked at last
+	syncGen uint32    // the one open, which the timer of an earlier one does not end
 	ended   bool
 	status  int
 	wrote   bool         // it changed a row,
@@ -112,7 +115,8 @@ type session struct {
 	failed  bool         // with a status but 0, since a client was last attached
 	fresh   time.Time    // when it was brought back, till freshMost after: its prompt is no news
 	look    *time.Timer  // has the tree tell of it anew, once it wrote: none goes off while it rests
-	looks   bool         // that one is to come
+	looks   bool         // that one is to come,
+	lookAt  time.Time    // and when
 	looked  time.Time    // when the last did,
 	seen    uint64       // and fed as it was then
 	shed    int          // the lines its core let go of since their memory was last handed back
@@ -297,6 +301,9 @@ func (s *server) newSession(prog program, k core.Core, colors *wire.Colors) *ses
 	ss.asks, ss.state.Commands, ss.state.Mark = st.Asks, st.Commands, st.Mark
 	ss.collect()
 	ss.owns()
+	if prog != nil {
+		ss.inputs()
+	}
 	return ss
 }
 
@@ -316,6 +323,7 @@ func (ss *session) join(c *conn, a *wire.Attach, made bool) (*view, int, int) {
 		return nil, 0, 0
 	}
 	v := &view{c: c, ss: ss}
+	ss.inputs()
 	v.cols, v.rows = clamp(a.Cols, a.Rows)
 	if ss.shown(c, a.N) {
 		ss.typist.Store(v)
@@ -701,6 +709,10 @@ func (ss *session) read() {
 		}
 		if err == pty.ErrHeld {
 			gate.pass()
+		} else if err == pty.ErrInput {
+			ss.mu.Lock()
+			ss.inputs()
+			ss.mu.Unlock()
 		} else if err != nil {
 			break
 		}
@@ -727,7 +739,7 @@ func (ss *session) feed(p []byte) {
 		ss.wrote = ss.wrote || slices.ContainsFunc(ss.dmg, func(w uint64) bool { return w != 0 })
 		ss.rang = ss.rang || ss.state.Bells != bells
 	}
-	if !ss.looks {
+	if !ss.looks || ss.mayHide() && time.Until(ss.lookAt) > lookSoon {
 		ss.lookIn(lookSoon)
 	}
 	ss.mu.Unlock()
@@ -745,11 +757,37 @@ func (ss *session) isFresh() bool {
 	return !ss.fresh.IsZero()
 }
 
+// inputs asks the kernel how the terminal takes what is typed, and has the clients told where that is
+// with no echo, or is so no more. It tells of no change by itself: so it is asked as the reader has read all
+// there is and is about to wait, with each look behind what was written, and as something is typed. Under
+// the lock, which it holds for one system call.
+func (ss *session) inputs() {
+	was := ss.tty
+	if ss.ended { // and its terminal is closed
+		return
+	}
+	if ss.tty = ss.prog.Input(); (ss.tty == pty.InputHidden) != (was == pty.InputHidden) {
+		ss.collect()
+	}
+	if ss.tty != was && ss.mayHide() {
+		ss.lookIn(lookSoon)
+	}
+}
+
+// mayHide is whether a client may take what is typed for a shell's line though a program that is about to
+// read a password has it: a prompt was marked last, and no shell's editor has the terminal. Under the lock.
+func (ss *session) mayHide() bool {
+	return ss.tty == pty.InputLine && !ss.ended && (ss.state.Mark == core.MarkPrompt || ss.state.Mark == core.MarkLine)
+}
+
 // lookIn has the tree tell of the session anew in d, and lookNext after it last did at the
-// soonest; under the lock
+// soonest, but where a password may be read next; under the lock
 func (ss *session) lookIn(d time.Duration) {
 	ss.looks = true
-	if d = max(d, time.Until(ss.looked.Add(lookNext))); ss.look == nil {
+	if !ss.mayHide() {
+		d = max(d, time.Until(ss.looked.Add(lookNext)))
+	}
+	if ss.lookAt = time.Now().Add(d); ss.look == nil {
 		ss.look = time.AfterFunc(d, ss.tally)
 	} else {
 		ss.look.Reset(d)
@@ -763,6 +801,7 @@ func (ss *session) tally() {
 	defer ss.srv.gate.leave()
 	ss.mu.Lock()
 	ss.looks, ss.looked = false, time.Now()
+	ss.inputs()
 	ss.mu.Unlock()
 	name, dir, group, again := ss.prog.Foreground()
 	args, rest := ss.arguments(name)
@@ -770,6 +809,9 @@ func (ss *session) tally() {
 	defer ss.mu.Unlock()
 	if again > 0 && !ss.looks && !ss.ended {
 		ss.lookIn(again)
+	}
+	if ss.seen != ss.fed.Load() && !ss.looks && ss.mayHide() { // and once with nothing written for so long
+		ss.lookIn(lookSoon)
 	}
 	ss.tells(name, args, rest, dir, group)
 	ss.srv.mu.Lock()
@@ -918,10 +960,11 @@ func (ss *session) asked() *wire.Facts {
 	name, dir, group, _ := ss.prog.Foreground()
 	ss.mu.Lock()
 	defer ss.mu.Unlock()
+	ss.inputs()
 	ss.srv.mu.Lock()
 	defer ss.srv.mu.Unlock()
 	p := ss.facts(name, dir, group)
-	p.Reads = reads
+	p.Reads, p.NoEcho = reads, ss.tty == pty.InputHidden
 	return &wire.Facts{Pane: p, CursorColor: ss.state.CursorColor, Line: string(ss.core.Line(nil, ss.state.Commands))}
 }
 
@@ -970,6 +1013,9 @@ func (ss *session) collect() {
 		ss.asksFor(st)
 	}
 	st.Asks, st.Asked = 0, 0 // no client's to know, who would be owed an update
+	if ss.tty == pty.InputHidden {
+		st.Modes |= wire.ModeNoEcho
+	}
 	edited := st.Edits != ss.state.Edits
 	ss.state = st
 	ss.modes.Store(uint64(st.Modes) | uint64(st.Keys)<<32)
@@ -1130,6 +1176,11 @@ func (ss *session) write() {
 			ss.inMu.Unlock()
 			if len(p) == 0 {
 				break
+			}
+			if ss.prog.Turned() {
+				ss.mu.Lock()
+				ss.inputs()
+				ss.mu.Unlock()
 			}
 			n, err := ss.prog.Write(p)
 			ss.inMu.Lock()

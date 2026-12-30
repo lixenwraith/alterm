@@ -161,6 +161,10 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   builds in rotated rounds with a copy as the A/A control, or count
   instructions with callgrind, which needs `GODEBUG=asyncpreemptoff=1` and
   `GOMAXPROCS=1` to run a Go binary at all.
+- `--toggle-collect='*VT).Feed'` and `'*VT).Damage'` count those two alone, so that two passes tell a copy apart by 0.03 %;
+  `'*session).step'` does a search's steps, over 50,000 lines in place of a million, in seconds.
+- A call in a loop has every register of that spilled about it: a loop over cells that calls nothing, and hands what it stops
+  at to one that may, took a third of the instructions of the one that asked each cell by a call.
 - A workload of 1 MiB is counted over twenty passes, not five: its copy's count is then within
   1 or 2 % and not 5, as what the runtime does beside it is the same for any length.
 - A slice moved along (`p = p[8:]`) costs a mask that keeps an empty one's pointer inside, and
@@ -515,6 +519,10 @@ techniques, a bullet each. Delete a note the code has since made impossible.
 - An order of the server's goroutines is forced by a client that does not read: once
   a byte of an update larger than a socket holds has come, nothing else goes to that
   client until it reads on.
+- That nothing waits on a session is held by steps, not by time: a test holds each step in turn twice as long as
+  the one before (`longer`) and counts those that go by, which few are on any machine.
+- What a slow machine fails is found in minutes beside six busy loops on four CPUs, the suite in three processes, its
+  short tests a dozen times over. Of what comes there, a tree that a server had and would not take again was no race.
 - What keeps a session in memory is asked of a `weak.Pointer` to it and `runtime.GC`:
   a stopped `time.AfterFunc` holds what its function does for as long as the timer is
   held, and a slice cut to `[:0]` what it had.
@@ -577,6 +585,13 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   (`io.ReadFull` of its first bytes) shows it, and any order of the reader's answer and the writer.
 - The tree's rules are written in the notation of its `String` in the tests: a rule's example is a
   line, and a run that fails prints both trees.
+- What an older alterm makes of this one's messages is asked of that one as it was released: `build(t, of0440)` makes it
+  of its commit in the repository's history, and a checkout without that, a guest's or a shallow one, skips unless
+  `ALTERM_TEST_V0440` names the binary. alterm's versions may have no tag yet: none is asked of the module proxy.
+- When a program changes its terminal's settings is seen by a probe that asks for them 20,000 times a second beside the
+  output it reads: what looks fine by a look 100 ms later is there by a millisecond's race with one at the read.
+- What a server does while a game plays is counted by `strace -f -c` and by its threads' voluntary switches: `bench`'s
+  frames written 60 times a second, as those that `bench` writes as fast as they go never have a reader wait.
 - An alterm of before a form of the list is a `variants` entry with the versions put back, and
   speaks the messages of today under the number of then; the binary of a release is built from a
   worktree and tried by hand.
@@ -644,6 +659,11 @@ techniques, a bullet each. Delete a note the code has since made impossible.
 - The tests that build alterm need no Go in the guest: the binaries are built on the host by `compile` with
   `GOOS=freebsd` in its environment, and a script named `go` on the guest's path copies the one that `-o` names.
   The server's tests take half a minute so, from a tree of `wire`, `core`, `server` and the README.
+- So does every package: `go test -c` for it here, run there in its directory of the whole tree. No variable of such a run
+  begins with `ALTERM_`, which a test counts. FreeBSD's own make wants the go command as `go127`, and `client`'s tests
+  take a quarter of an hour there, past the ten minutes that Go gives a package (`-timeout`).
+- A run of tests cut off by `timeout` leaves the servers it started, and a program that writes without end in one of them:
+  each takes a CPU from all that is measured or tested after. `ps` is looked at first.
 - The guest rebooted (`shutdown -r now`) is back in a minute, and shows what no signal sent by a test does: in
   which order a machine ends a server and its shells.
 - FreeBSD's `head` and `tr` write a terminal a line at a time, a system call each:

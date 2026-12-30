@@ -68,14 +68,15 @@ func TestAMessageParsesBackAsItWasSent(t *testing.T) {
 		&Fetch{Session: 9, Kind: FetchLink, N: 1 << 31},
 		&Fetched{Session: 9, Kind: FetchSelection, N: 1, Set: 7, Data: "héllo\x00"},
 		&Search{Session: 9, N: 1 << 31, Back: true, Lines: 1<<32 + 5, From: Spot{-7, -1}, Text: strings.Repeat("ё ", MaxText/3) + "x"},
-		&Search{Session: 9},
+		&Search{Session: 9}, &Search{Session: 9, Expr: true, Text: "^a+$"}, &Search{Session: 9, Back: true, Expr: true, Text: "x"},
+		&Found{Session: 9, N: 3, Expr: true, Cut: true, Status: -1}, &Found{Session: 9, Found: true, Expr: true}, &Found{N: 1, Expr: true, Why: "missing closing ): `a(`"},
 		&Found{Session: 9, N: 3, Found: true, Lines: 1<<40 + 5, First: Spot{-1 << 31, 0}, Last: Spot{23, 1<<31 - 1}, Status: -1, Began: 1<<62 + 1, Took: 1<<40 + 3, Command: 1<<31 + 1},
 		&Where{Session: 9, N: 1 << 31, Lines: 1<<40 + 5, At: Spot{-1 << 31, 1<<31 - 1}},
 		&Fetch{Session: 9, Kind: FetchLine, N: 1 << 31}, &Fetched{Session: 9, Kind: FetchLine, N: 1, Data: "ls\x1b[m\xff"},
 		&Mark{Session: 9, N: 4, Kind: core.MarkLine, Back: true, Lines: 1<<40 + 5, From: Spot{-7, 1<<31 - 1}}, &Look{Session: 9},
 		&Facts{Pane: Pane{ID: 9, Copies: 2, Rang: true, Program: "sh", Title: "t", Dir: "/", Host: "h", Command: Command{Mark: 3, Status: -1, Began: 5}},
 			CursorColor: 1<<24 | 0x102030, Line: strings.Repeat("\x1b", core.LineMost)},
-		&Facts{Pane: Pane{ID: 9, Synced: true, Reads: true}}, &Facts{Pane: Pane{ID: 9, Reads: true}},
+		&Facts{Pane: Pane{ID: 9, Synced: true, Reads: true}}, &Facts{Pane: Pane{ID: 9, Reads: true}}, &Facts{Pane: Pane{ID: 9, NoEcho: true}},
 		&Watch{}, &Watch{Reports: true}, &Watch{Answers: true}, &Watch{Script: true}, &Watch{Hellos: true}, &Watch{Lines: true}, &Watch{Reports: true, Script: true, Hellos: true, Lines: true}, &Line{Session: 1 << 31, N: -1}, &Line{Session: 2, N: 9, X: 1 << 16, Text: "a\x1b字"},
 		&Start{Attach: Attach{Cols: 1, Rows: 1, Dir: "/", Argv: []string{"sh"}, N: 3, Place: Place{Side: SideLeft, To: 9}}, Stay: true}, &Start{},
 		&Typed{Session: 9, Text: "a\x00\xff\n", Event: terminal.Event{Type: terminal.EventKey, Key: terminal.KeyEnter}}, &Typed{Session: 9},
@@ -146,7 +147,7 @@ func TestTheWordsOfAHandOverHoldStill(t *testing.T) {
 func TestATextNoLineHoldsIsRefused(t *testing.T) {
 	for most, with := range map[int][]func(string) Message{
 		MaxText:   {func(s string) Message { return &Search{Text: s} }},
-		MaxReport: {func(s string) Message { return &Report{Text: s} }},
+		MaxReport: {func(s string) Message { return &Report{Text: s} }, func(s string) Message { return &Found{Why: s} }},
 		MaxAlterm: {func(s string) Message { return &Hello{Alterm: s} }},
 		MaxName: {
 			func(s string) Message { return &Attach{Place: Place{Name: s}} },
@@ -333,6 +334,24 @@ func TestColorsThereAreNoneOfAreRefused(t *testing.T) {
 	}
 }
 
+// What a peer of before the mode of no echo, and of before a search by an expression, does not know of is told in
+// bits that it passes over: no message that it may be sent is longer for them, and what an expression alone has
+// behind the rest is there only where one was asked for and refused
+func TestAPeerOfBeforeMeetsNoLongerMessage(t *testing.T) {
+	for _, m := range [][2]Message{{&Search{Back: true, Text: "a"}, &Search{Back: true, Expr: true, Text: "a"}}, {&Found{N: 1}, &Found{N: 1, Expr: true, Cut: true}},
+		{&Facts{}, &Facts{Pane: Pane{NoEcho: true}}}, {&Update{State: core.State{Cols: 1, Rows: 1}}, &Update{State: core.State{Cols: 1, Rows: 1, Modes: ModeNoEcho}}}} {
+		if was, is := Append(nil, m[0]), Append(nil, m[1]); len(was) != len(is) || slices.Equal(was, is) {
+			t.Errorf("%T is of %d bytes, and with the new told %d", m[0], len(was), len(is))
+		}
+	}
+	whole := Append(nil, &Found{N: 1, Expr: true})[5:]
+	for _, more := range []string{"\x00", "\x00\x00\x00\x00", "\x01\x00\x00\x00", "\x01\x00\x00\x00a\x00"} {
+		if _, err := Parse(TypeFound, append(slices.Clone(whole), more...)); err != ErrPayload {
+			t.Errorf("a Found with %q behind it: %v, want %v", more, err, ErrPayload)
+		}
+	}
+}
+
 // The longest Tree there can be is as long as treeMost says, which a frame holds
 func TestTheLongestTreeIsAFrame(t *testing.T) {
 	name, all := strings.Repeat("n", MaxName), &Tree{}
@@ -506,7 +525,7 @@ func FuzzAnyBytesAreMessagesOrRefused(f *testing.F) {
 		&Rows{Cols: 3, Planes: []uint64{2}, Cells: cells, Extras: extras}, &Input{Event: terminal.Event{Type: terminal.EventPaste, Text: "x"}},
 		&Input{Event: terminal.Event{Type: terminal.EventKey, Key: terminal.KeyRune, Rune: 'x', Text: "x", Report: terminal.KeyReportFull}},
 		&Fetch{Kind: FetchClusters, N: 3}, &Fetched{Kind: FetchLink, Data: "u"},
-		&Search{N: 1, Back: true, Lines: 1 << 33, From: Spot{-9, -1}, Text: "ё x"}, &Found{N: 1, Found: true, First: Spot{-9, 2}, Last: Spot{-8, 0}},
+		&Search{N: 1, Back: true, Lines: 1 << 33, From: Spot{-9, -1}, Text: "ё x"}, &Found{N: 1, Found: true, First: Spot{-9, 2}, Last: Spot{-8, 0}}, &Found{N: 1, Expr: true, Why: "é"},
 		&Mark{N: 2, Kind: 4, From: Spot{-9, -1}}, &Look{Session: 1}, &Facts{Pane: Pane{ID: 1, Host: "h", Command: Command{Status: -1}}, CursorColor: 1 << 24, Line: "l\x1b"},
 		&Where{Session: 1, N: 2, Lines: 1 << 33, At: Spot{-9, 2}}, &Hello{Alterm: "v0.41.0"}, &Update{State: core.State{Cols: 3, Rows: 2, CursorColor: 1<<24 | 5}, Recolored: true},
 		&Line{Session: 1, N: 3, X: 2, Text: "a é"}, &Update{State: core.State{Cols: 3, Rows: 2, Edits: 7}, Edited: true},
@@ -544,6 +563,10 @@ func FuzzAnyBytesAreMessagesOrRefused(f *testing.F) {
 			case *Search:
 				if len(m.Text) > MaxText || !utf8.ValidString(m.Text) || strings.ContainsAny(m.Text, "\x00\n\x1b\u0085") {
 					t.Fatalf("a search for %q is taken", m.Text)
+				}
+			case *Found:
+				if len(m.Why) > MaxReport || !utf8.ValidString(m.Why) || strings.ContainsAny(m.Why, "\x00\n\x1b\u0085") {
+					t.Fatalf("an expression refused by %q is taken", m.Why)
 				}
 			case *Facts:
 				if len(m.Line) > core.LineMost || m.CursorColor>>25 != 0 {

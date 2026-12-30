@@ -25,15 +25,19 @@ macros, no `Ctrl+A` and no colors: zsh's highlighting and fish's suggestions are
 line. What was typed is lost with a client that is killed, where the shell had it. Each closes by itself, the press
 first (`view.Edited` knows the cell of each character).
 
-## A client does not know that a program reads with no echo
+## A client edits a line where a password is read
 
-- Priority: P3
-- Affected files: `server/`, `wire/`, `client/line.go`
+- Priority: P2
+- Affected files: `client/line.go`, `client/strip.go`, `config/`, `doc/client.md`
 
-A program that prints a prompt's marks and then has another read a password has that shown as a line that is edited,
-though it goes nowhere but there. On the server's machine the terminal's own state tells: a password is read by lines
-with no echo, a shell's editor reads by characters. Closes with that told in an `Update`'s state, and no line edited
-with it so.
+A state says that the terminal shows nothing of what is typed (`wire.ModeNoEcho`), and a pane's facts say it as it is then
+(`Pane.NoEcho`), and a client passes over both: a program that prints a prompt's marks and then has another read a
+password has that shown as a line that is edited. Closes with:
+
+- no line edited with the mode on, one that is begun put away and its keys the program's, and the facts asked for as the
+  first key of a line comes, ahead of keeping it
+- a mark on the strip while the pane with the focus is so, that `[strip]` can style
+- a line of `alterm facts` that says it
 
 ## FreeBSD is run in qemu alone
 
@@ -56,31 +60,16 @@ A view is placed by where a new width put its first cell (`wire.Where`), and wha
 out is asked for again, and the mode's cursor stays as many rows from the view's first. Closes with the mode's cursor, a
 selection's two ends and the match a search is at asked for beside that cell, and kept.
 
-## A search takes no regular expression
+## No key searches by an expression
 
-- Priority: P3
-- Affected files: `view/`, `server/`, `wire/`, `client/`
+- Priority: P2
+- Affected files: `client/search.go`, `config/`, `README.md`, `doc/client.md`
 
-`view.Search` matches a text rune by rune, back as well as forth, in rows that need not
-hold the whole of a line. Go's `regexp` reads forth alone, a match may be as long as the
-line, and all but a plain literal costs it 2 us a row of 80 columns for the search's
-0.25. Closes with:
+The server takes a regular expression ([wire.md](wire.md#by-an-expression)) and no client sends one. Closes with:
 
-- a step that takes whole lines, bounded, and says so where one is longer: a line may be
-  every row of a history
-- back, the matches of a line found forth and the last before the cursor taken
-- a flag in `Search` that says the text is one, and one that does not compile refused by an
-  answer the strip shows, neither by the connection's end
-- a key that types one, bound as the others are
-
-## A search takes é for another letter than e with a mark
-
-- Priority: P3
-- Affected files: `view/`
-
-Most keyboards type é as one rune, and where its program wrote e and a mark, as macOS
-names files, a search finds none; nor the other way about. Closes with `view.Search`
-reading both in one form, by Unicode's decompositions, which the standard library has not.
+- a key that types one, bound as `?` and `/` are, and `n` and `N` that go on by it
+- on the strip why one was refused (`Found.Why`), that a line was read in parts (`Found.Cut`), and, of an answer that does
+  not say `Expr`, that the server is an older alterm and `alterm replace` what mends it
 
 ## A selection turned to lines takes one row of its first line
 
@@ -124,21 +113,27 @@ Closes with them answered as terminal's encoder sends each, or the item dropped 
 - Priority: P3
 - Affected files: `core/`, `server/`, `client/`
 
-The core in Go passes 522 of esctest's 640 tests, and each it fails asks for
+The core in Go passes 523 of esctest's 640 tests, and each it fails asks for
 what `esctestApart` in `core/coretest` names; vttest's walk differs from tmux
 where `vttestApart` says. Owed, past a window's operations and what a terminal
 with no keyboard, printer or status line of its own answers:
 
 - 132 columns, DECCOLM and modes 40 and 41: the core cannot ask for a size, so
   the boundary carries the question first; 5 tests, and vttest's clear
-- DECBKM and X10's mouse mode, a bit of `core.Mode` each
-- concealed text: `terminal.Cell` has no bit for it; 1 test
 - colors by CIE, TekHVC and rgbi, which Xlib's color management reads: 21 tests
 - VT52 mode, a second parser and its own keys: vttest's four screens, which no
   program met here sends
 
 Closes with each line's case at its tier and its row of `esctestApart` or
 `vttestApart` gone, or the line dropped as never owed.
+
+## A screen read by a script says nothing of concealed text
+
+- Priority: P3
+- Affected files: `client/script.go`
+
+`alterm read -styles` prints what a program concealed with no word that it is: an extra's `Kind` has `core.Concealed`.
+Closes with SGR 8 ahead of it and 28 behind, and a word whether `alterm read` with no styles leaves it out.
 
 ## A script is not run on Windows
 

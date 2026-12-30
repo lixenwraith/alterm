@@ -1,6 +1,8 @@
 package vt
 
 import (
+	"slices"
+
 	"github.com/lixenwraith/alterm/core"
 	"github.com/lixenwraith/color"
 	"github.com/lixenwraith/terminal"
@@ -176,8 +178,9 @@ func (v *VT) markArea(reverse bool) {
 				c.Attrs = marked(c.Attrs, int(v.params[i]), reverse)
 			}
 			if c.Attrs&terminal.AttrUnderline == 0 && v.planed(r) {
-				e := &v.extraRow(r)[x]
-				e.Under, e.Kind = color.RGB{}, e.Kind&guarded
+				if e := &v.extraRow(r)[x]; e.Kind&^guarded != core.UnderText { // else it may be concealed
+					e.Under, e.Kind = color.RGB{}, e.Kind&guarded
+				}
 			}
 		}
 		v.slots[r].changed = true
@@ -213,9 +216,13 @@ func (v *VT) reportStyle() {
 	a, all := v.area(0), empty
 	if a.holds() {
 		all = v.read(a.top)[a.lft]
+		all.Rune = 1
 	}
 	const fg, bg = terminal.AttrFgColor, terminal.AttrBgColor
-	for y := a.top; y <= a.bot; y++ {
+	for y := a.top; a.holds() && y <= a.bot; y++ {
+		if r := v.scr[y]; !v.planed(r) || slices.ContainsFunc(v.extraRow(r)[a.lft:a.rgt], func(e core.Extra) bool { return !veiled(&e) }) {
+			all.Rune = 0
+		}
 		for _, c := range v.read(y)[a.lft:a.rgt] {
 			attrs := all.Attrs & c.Attrs &^ (fg | bg | terminal.AttrUnderlineShape)
 			if all.Attrs&terminal.AttrUnderlineShape == c.Attrs&terminal.AttrUnderlineShape {

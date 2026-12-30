@@ -50,6 +50,10 @@ const (
 	UnderIndex = terminal.UnderIndex // Under.R is a palette index
 )
 
+// Concealed is a bit of an Extra's Kind that is the core's and not terminal's: the cell's rune is there and is
+// not to be drawn, nor any underline (SGR 8). Whoever hands an Extra on to a terminal takes it out.
+const Concealed uint8 = 1 << 2
+
 // A cell's Rune from ClusterFirst on is the number of a grapheme cluster, a rune
 // and those that joined it, whose runes Core.Cluster gives. A core numbers its
 // clusters in the order it makes them, ClusterMost at most: the numbers terminal
@@ -73,7 +77,7 @@ const (
 
 // ABI is the version of the boundary in C, which a library answers with: any change to
 // altcore.h makes the next
-const ABI = 4
+const ABI = 5
 
 // PaletteLen is how many colors Palette gives, and ColorsLen how many a terminal has, as Own
 // numbers them: Palette's, those of OSC 12 to 19 from 258 on, the cursor's the first, and those

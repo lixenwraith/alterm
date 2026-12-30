@@ -138,6 +138,7 @@ func TestAChangeDoesWhatIsSaidOfIt(t *testing.T) {
 			{put: 1}, {put: 2, at: by(right, 1)}, {put: 3, at: by(below, 2)}, {put: 4, at: by(right, 3)}, {put: 5, at: by(right, 4)},
 			{do: wire.Change{Do: wire.SplitShare, ID: 3, Shares: []uint16{65534, 1, 1}}},
 			{end: 2, want: "main: 1*=(1|(63.998046875:3|0.0009765625:4|0.0009765625:<5>))"},
+			{do: wire.Change{Do: wire.SplitShare, ID: 3, Shares: []uint16{1 << 14, 1 << 14, 1 << 15}}, want: "main: 1*=(1|(16:3|16:4|<5>))"}, // and keeps them once there is room
 		},
 		"the fill": {
 			{put: 1}, {put: 2, at: by(right, 1)}, {put: 3, at: by(right, 2)},
@@ -278,6 +279,9 @@ func TestAChangeDoesWhatIsSaidOfIt(t *testing.T) {
 					_, err = tr.change(&s.do)
 				}
 				got := tr.String()
+				if err := tr.sound(tr.all()); err != nil {
+					t.Errorf("step %d leaves %q: %v", i, got, err)
+				}
 				if err != nil {
 					if got != before {
 						t.Errorf("step %d, refused by %v, leaves %q of %q", i, err, got, before)
@@ -307,8 +311,19 @@ func TestATabHasNoMorePanesThanAMessage(t *testing.T) {
 	}
 }
 
+// all is every pane of t
+func (t *tree) all() (ids []uint32) {
+	for _, g := range t.Groups {
+		for _, tb := range g.Tabs {
+			ids = append(ids, tb.panes()...)
+		}
+	}
+	return ids
+}
+
 // sound checks what holds of every tree, whose sessions are those of open: each in one place,
-// a tab shown and one before it that are the group's, and of the tabs what wire refuses else
+// a tab shown and one before it that are the group's, of the tabs what wire refuses else, and that a
+// server after this one takes it
 func (t *tree) sound(open []uint32) error {
 	all := t.since(0)
 	if m, err := wire.Parse(wire.TypeTree, wire.Append(nil, all)[5:]); err != nil || !reflect.DeepEqual(m, all) {
@@ -325,11 +340,6 @@ func (t *tree) sound(open []uint32) error {
 			of, panes = append(of, tb.ID), append(panes, tb.panes()...)
 			if tb.Rev > t.Rev || (tb.Fill || tb.sync) && len(tb.Parts) == 1 {
 				return fmt.Errorf("tab %d is of change %d of %d, or filled by its one pane, or typed in all of it", tb.ID, tb.Rev, t.Rev)
-			}
-			for i, p := range tb.Parts {
-				if len(lifted(tb.Parts, i)) != len(tb.Parts) {
-					return fmt.Errorf("split %d is in one that goes its way, with room for its parts", p.ID)
-				}
 			}
 		}
 		if tabs, names = append(tabs, of...), append(names, g.Name); !slices.Contains(of, g.Shown) || g.Before != 0 && !slices.Contains(of, g.Before) || g.Shown == g.Before {
@@ -350,7 +360,7 @@ func (t *tree) sound(open []uint32) error {
 	if slices.Sort(panes); !slices.Equal(panes, slices.Sorted(slices.Values(open))) {
 		return fmt.Errorf("the panes are %v, and the sessions %v", panes, open)
 	}
-	return nil
+	return t.holds(open)
 }
 
 // anyLay is a layout of a tab that t has, or now and then of what it has not, or what is typed there

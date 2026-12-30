@@ -41,9 +41,9 @@ func (p *PTY) Group() int {
 // foreground's process group that holds the terminal: a script, and a shell as it reads its own
 // files, runs a program in its own group and leaves the terminal to that.
 func (p *PTY) Reader() (name string, args []string) {
-	var t *unix.Termios
-	err := p.control(func(fd uintptr) { t, _ = unix.IoctlGetTermios(int(fd), getTermios) })
-	if err != nil || t == nil || t.Lflag&unix.ICANON != 0 {
+	raw := false
+	p.control(func(fd uintptr) { raw = inputOf(fd) == InputRaw })
+	if !raw {
 		return "", nil
 	}
 	p.Foreground()

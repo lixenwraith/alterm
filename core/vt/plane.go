@@ -51,12 +51,21 @@ func (v *VT) Link(dst []byte, n uint32) []byte {
 	return append(dst, v.links[n%linkMax].uri...)
 }
 
+// veil marks a concealed cell in the plane, whose underline is not drawn: a color there where its underline has
+// none of its own. A core that knows of none has the cell drawn, so one takes it saved so.
+var veil = color.RGB{B: 1}
+
+func veiled(e *core.Extra) bool { return e.Under == veil && e.Kind&^guarded == core.UnderText }
+
 // mix sets what a cell written now takes past its twelve bytes: the ink's
 // link, its underline's color where the pen underlines, and its protection
 func (v *VT) mix() {
 	v.wet = v.ink
 	if v.pen.Attrs&terminal.AttrUnderline == 0 {
 		v.wet.Under, v.wet.Kind = color.RGB{}, core.UnderText
+	}
+	if v.pen.Rune != 0 {
+		v.wet.Under, v.wet.Kind = veil, core.UnderText
 	}
 	if v.guard {
 		v.wet.Kind |= guarded
@@ -107,7 +116,11 @@ func (v *VT) Extras(dst []core.Extra, y, n int) {
 			continue
 		}
 		for x := range out {
-			out[x].Kind &^= guarded
+			if e := &out[x]; !dry(e) {
+				if e.Kind &^= guarded; veiled(e) {
+					e.Under, e.Kind = color.RGB{}, core.Concealed
+				}
+			}
 		}
 	}
 }

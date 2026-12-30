@@ -976,7 +976,9 @@ func (s *server) staying(asker *conn) (all []joined) {
 			}
 			return false
 		})
-		if q := c.asked.Load(); q != nil {
+		if q := c.asked.Load(); q != nil && q.Expr { // a list has no such: it is asked for once more
+			j.Read = append(wire.Append(nil, q), j.Read...)
+		} else if q != nil {
 			j.Search = *q
 		}
 		for id, v := range c.views {
@@ -1243,7 +1245,10 @@ func (s *server) adopt(l *list) error {
 		if err != nil {
 			return fmt.Errorf("session %d: %w", is.ID, err)
 		}
+		is.ss.mu.Lock()
 		is.ss.prog = prog
+		is.ss.inputs() // which its clients were told as it was
+		is.ss.mu.Unlock()
 	}
 	for _, j := range l.Clients {
 		f := os.NewFile(uintptr(j.Socket), "client")

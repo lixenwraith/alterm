@@ -9,6 +9,7 @@ import (
 	"slices"
 	"sort"
 	"unicode/utf8"
+	"unsafe"
 
 	"github.com/lixenwraith/alterm/core"
 	"github.com/lixenwraith/alterm/edit"
@@ -171,17 +172,30 @@ func (h *History) line(line int64) *Line {
 // extras is the extras of a line's cells, as Row has the cells, none where none is
 // known to hold one
 func (s *Screen) extras(line int64) []core.Extra {
+	_, extras, _ := s.row(line)
+	return extras
+}
+
+// row is a line's cells and their extras, as Row and extras have them
+func (s *Screen) row(line int64) (cells []core.Cell, extras []core.Extra, ok bool) {
 	y := line - s.Top()
 	if y < 0 || s.Held {
 		if l := s.History.line(line); l != nil {
-			return l.Extras
+			return l.Cells, l.Extras, true
 		}
 	}
 	cols, rows := int(s.State.Cols), int(s.State.Rows)
-	if y >= 0 && y < int64(rows) && len(s.Extras) == cols*rows {
-		return s.Extras[int(y)*cols : int(y+1)*cols]
+	if y < 0 || y >= int64(rows) {
+		return nil, nil, false
 	}
-	return nil
+	i := int(y)
+	if len(s.Extras) == cols*rows {
+		extras = s.Extras[i*cols : (i+1)*cols]
+	}
+	if len(s.Cells) != cols*rows {
+		return nil, extras, false
+	}
+	return s.Cells[i*cols : (i+1)*cols], extras, true
 }
 
 // Hold has History keep the screen's own lines from lo up to hi as they are now, but those
@@ -344,6 +358,7 @@ type Pane struct {
 	Fails          color.RGB
 	// Ground is the colors the pane has in the place of the view's Own, nil for those, as ground was at the last
 	Ground, ground *Palette
+	veiled         []uint64 // the pane's rows drawn that have a concealed cell, a bit each, none where none has
 }
 
 // View is a frame W by H cells and what drawing the next one needs
@@ -708,6 +723,15 @@ func (p *Pane) draw(v *View, focused bool) {
 				}
 			}
 		}
+		if len(s.Extras) > 0 || len(p.veiled) > 0 {
+			for i, word := range p.damaged {
+				for ; word != 0; word &= word - 1 {
+					if y := i<<6 | bits.TrailingZeros64(word); y < h {
+						p.conceals(y, w, s.extras(s.Top()+int64(y)))
+					}
+				}
+			}
+		}
 		if p.dressed() {
 			p.dress(s.Top(), w, h)
 		}
@@ -715,6 +739,49 @@ func (p *Pane) draw(v *View, focused bool) {
 		p.scrolled(s.Top()-int64(back-lead), w, h)
 	}
 	clear(p.damaged)
+}
+
+// conceals draws the first w cells of the pane's row y blank that the program has concealed, by the row's extras:
+// they are there yet, for a copy and a search
+func (p *Pane) conceals(y, w int, extras []core.Extra) {
+	i, bit := y>>6, uint64(1)<<(y&63)
+	if i < len(p.veiled) {
+		p.veiled[i] &^= bit
+	}
+	if extras = extras[:min(len(extras), w)]; !concealed(extras) {
+		return
+	}
+	if i >= len(p.veiled) {
+		p.veiled = append(p.veiled, make([]uint64, i+1-len(p.veiled))...)
+	}
+	p.veiled[i] |= bit
+	for x := range extras {
+		if extras[x].Kind&core.Concealed != 0 {
+			conceal(&p.body[y*p.stride+x])
+		}
+	}
+}
+
+// veil is an extra that conceals alone, as the word it is
+var veil = [1]core.Extra{{Kind: core.Concealed}}
+
+// concealed is whether any extra conceals its cell: read as words, eight at once, as it is asked of each row that
+// changed and has any extra
+func concealed(extras []core.Extra) bool {
+	w := unsafe.Slice((*uint64)(unsafe.Pointer(unsafe.SliceData(extras))), len(extras))
+	all, x := uint64(0), 0
+	for ; x >= 0 && x < len(w)-7; x += 8 {
+		all |= w[x] | w[x+1] | w[x+2] | w[x+3] | w[x+4] | w[x+5] | w[x+6] | w[x+7]
+	}
+	for ; x >= 0 && x < len(w); x++ {
+		all |= w[x]
+	}
+	return all&*(*uint64)(unsafe.Pointer(&veil)) != 0
+}
+
+// conceal has a cell drawn as one with nothing in it, on its own ground
+func conceal(c *terminal.Cell) {
+	c.Rune, c.Attrs = ' ', c.Attrs&^(terminal.AttrWide|terminal.AttrSpacer|terminal.AttrUnderline|terminal.AttrUnderlineShape|terminal.AttrStrikethrough)
 }
 
 // goneBack is how many lines the view is scrolled back by, below 0 where it has gone down
@@ -784,13 +851,26 @@ func (p *Pane) extra(v *View, dst [][]core.Extra, y int, e []core.Extra) {
 		if w = 0; y == of.row {
 			w = min(of.At.X, p.cols, p.w, len(e))
 		}
-		v.beside(dst, p.x, p.y+y, e[:w], p.shown.Links)
+		p.lay(v, dst, y, e[:w])
 		return
 	}
-	if p.w == v.W && p.shown.Links == nil {
+	if p.w == v.W && p.shown.Links == nil && !p.isVeiled(y) {
 		dst[p.y+y] = e[:w]
 	} else {
-		v.beside(dst, p.x, p.y+y, e[:w], p.shown.Links)
+		p.lay(v, dst, y, e[:w])
+	}
+}
+
+func (p *Pane) isVeiled(y int) bool { return y>>6 < len(p.veiled) && p.veiled[y>>6]>>(y&63)&1 != 0 }
+
+// lay puts extras into the pane's row y of dst, beside the other panes', with no word of what is concealed:
+// that is no terminal's
+func (p *Pane) lay(v *View, dst [][]core.Extra, y int, extras []core.Extra) {
+	v.beside(dst, p.x, p.y+y, extras, p.shown.Links)
+	if p.isVeiled(y) {
+		for i := range extras {
+			dst[p.y+y][p.x+i].Kind &^= core.Concealed
+		}
 	}
 }
 
@@ -921,10 +1001,14 @@ func (p *Pane) scrolled(top int64, w, h int) {
 	s := p.Screen
 	for y := range h {
 		out := p.body[y*p.stride : y*p.stride+w]
-		if cells, _, ok := s.Row(top + int64(y)); ok && len(cells) >= w {
+		cells, extras, ok := s.row(top + int64(y))
+		if ok && len(cells) >= w {
 			copy(out, cells)
 		} else {
 			fill(out, terminal.Cell{Attrs: plain})
+		}
+		if len(extras) > 0 || len(p.veiled) > 0 {
+			p.conceals(y, w, extras)
 		}
 	}
 	if p.dressed() {

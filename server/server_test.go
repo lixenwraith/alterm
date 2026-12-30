@@ -118,6 +118,7 @@ type fake struct {
 	edits atomic.Bool                                    // its line editor reads
 	// where set, whether all the program wrote was read
 	settled func() bool
+	input   atomic.Uint32 // how its terminal takes what is typed, a pty.Input
 }
 
 // fakes is a start that hands each session's fake program out on the channel,
@@ -172,6 +173,8 @@ func (f *fake) Close() error {
 func (f *fake) Hold()            {}
 func (f *fake) Release()         {}
 func (f *fake) State() pty.State { return f.state }
+func (f *fake) Input() pty.Input { return pty.Input(f.input.Load()) }
+func (f *fake) Turned() bool     { return true }
 
 func (f *fake) Settled() bool {
 	f.mu.Lock()
@@ -977,6 +980,51 @@ func TestASessionIsLookedAtOnlyAsItWrites(t *testing.T) {
 	})
 }
 
+// Where a prompt was marked last and what is typed is shown by the line, a password may be read next: the
+// session is looked at 100 ms behind what is written, however lately it was, and once more with nothing
+// written since, so that who hides what is typed behind its last byte is told of. A program that reads each
+// key is looked at as any other
+func TestAPromptWithNoEditorIsLookedAtSoon(t *testing.T) {
+	for how, want := range map[pty.Input][]time.Duration{pty.InputLine: {100, 200, 350}, pty.InputRaw: {100, 1100}} {
+		synctest.Test(t, func(t *testing.T) {
+			ss, f := alone(t)
+			var asked []time.Duration
+			hides := func() bool {
+				ss.mu.Lock()
+				defer ss.mu.Unlock()
+				return ss.state.Modes&wire.ModeNoEcho != 0
+			}
+			f.input.Store(uint32(how))
+			f.write("\x1b]133;A\a$ \x1b]133;B\a")
+			time.Sleep(time.Hour)
+			began := time.Now()
+			f.mu.Lock()
+			f.job = func() (string, string, time.Duration) {
+				asked = append(asked, time.Since(began)/time.Millisecond)
+				return "", "", 0
+			}
+			f.mu.Unlock()
+			f.write("x")
+			time.Sleep(250 * time.Millisecond)
+			f.write("y")
+			time.Sleep(10 * time.Millisecond)
+			if how == pty.InputLine {
+				f.input.Store(uint32(pty.InputHidden))
+			}
+			time.Sleep(90 * time.Millisecond)
+			if synctest.Wait(); hides() != (how == pty.InputLine) {
+				t.Errorf("%d: 100 ms behind the last byte a session is told of with no echo: %v", how, hides())
+			}
+			f.input.Store(uint32(how))
+			time.Sleep(time.Hour)
+			if synctest.Wait(); !slices.Equal(asked, want) || how == pty.InputLine && !hides() {
+				t.Errorf("%d: a session is asked of after %v ms, want %v", how, asked, want)
+			}
+			f.Close()
+		})
+	}
+}
+
 // The memory of the lines that sessions let go of is handed back once, soon after one that let go of
 // shedMost comes to rest or ends with no client left to it, and never while all rest
 func TestMemoryIsHandedBackAsASessionComesToRest(t *testing.T) {
@@ -1266,7 +1314,7 @@ func TestAProgramKnowsItsSession(t *testing.T) {
 	t.Setenv("ALTERM_OVER", "78")
 	a := dial(t, serve(t, config.Default(), nil), true)
 	for _, over := range []uint32{0, 1, 1 << 31} {
-		a.send(&wire.Attach{Cols: 60, Rows: 5, Over: over, Argv: []string{"sh", "-c", `echo "in $ALTERM_SESSION over ${ALTERM_OVER:-0}, $(env | grep -c ^ALTERM_)"; read x`}})
+		a.send(&wire.Attach{Cols: 60, Rows: 5, Over: over, Argv: []string{"sh", "-c", `echo "in $ALTERM_SESSION over ${ALTERM_OVER:-0}, $(env | grep -c '^ALTERM_[^T]')"; read x`}})
 		id := a.until("an Attached", func(m wire.Message) bool { _, ok := m.(*wire.Attached); return ok }).(*wire.Attached).Session
 		a.shows(id, fmt.Sprintf("in %d over %d, %d", id, over, 1+min(over, 1)))
 	}
@@ -1484,16 +1532,18 @@ func TestALineAnEditorHoldsGoesOnceToWhoAsked(t *testing.T) {
 		}
 		of = u.Seq
 	}
-	hears := func(c *client, behind bool, count uint32, want ...wire.Line) { // up to an update that counts them, or a round trip
+	hears := func(c *client, behind bool, count uint32, want ...wire.Line) { // up to an update that counts them, or a round trip behind them
 		t.Helper()
 		var got []wire.Line
-		if !behind {
+		if !behind && len(want) == 0 {
 			c.send(&wire.List{})
 		}
 		c.until("the lines", func(m wire.Message) bool {
 			switch m := m.(type) {
 			case *wire.Line:
-				got = append(got, *m)
+				if got = append(got, *m); !behind && len(got) == len(want) {
+					c.send(&wire.List{})
+				}
 			case *wire.Update:
 				if !m.Edited || m.State.Edits > count {
 					t.Errorf("%d lines are counted, told: %v, want %d", m.State.Edits, m.Edited, count)
@@ -1694,6 +1744,98 @@ func TestACopyOfAPaneNobodyShowsIsFetched(t *testing.T) {
 	}
 }
 
+// silent is a program that a test types to, what it has to be there for that, and how its terminal shows
+// what is typed: whether not, by turns, from the first that it does not
+type silent struct {
+	name, needs string
+	argv        []string
+	steps       []pause
+	turns       []bool
+}
+
+// pause is what the program shows, and then whether its terminal shows nothing typed, and what is typed
+type pause struct {
+	shows string
+	hides bool
+	types string
+}
+
+// asksAsAnother has sudo ask, which asks root nothing
+func asksAsAnother(argv ...string) []string {
+	switch {
+	case os.Getuid() != 0:
+		return argv
+	case runtime.GOOS == "freebsd":
+		return []string{"su", "-m", "nobody", "-c", strings.Join(argv, " ")}
+	}
+	return append([]string{"setpriv", "--reuid=65534", "--regid=65534", "--clear-groups"}, argv...)
+}
+
+// A client is told in a state when a program reads with no echo, as it reads a password, and when that is
+// over, and by a pane's facts too: of a program that reads by the line alone, so neither at a shell's prompt,
+// whose editor reads each key and shows it, nor where a line is shown as it is typed
+func TestAReadWithNoEchoIsTold(t *testing.T) {
+	keys := shortDir(t)
+	if gen, err := exec.LookPath("ssh-keygen"); err == nil {
+		exec.Command(gen, "-q", "-t", "ed25519", "-N", "", "-f", filepath.Join(keys, "host")).Run()
+	}
+	sshd, _ := exec.LookPath("/usr/sbin/sshd")
+	os.WriteFile(filepath.Join(keys, "sshd"), []byte("HostKey "+keys+"/host\nPasswordAuthentication yes\nKbdInteractiveAuthentication no\n"), 0o600)
+	fishes := []string{"env", "HOME=" + keys, "XDG_CONFIG_HOME=" + keys, "fish", "--no-config", "-i", "-C", `function fish_prompt; echo -n "here> "; end`}
+	for _, c := range []silent{
+		{"bash's read -s", "bash", []string{"bash", "-c", `read -s -p 'word: ' x; echo "[$x]"; read -p 'line: ' y; echo "<$y>"; read x`},
+			[]pause{{"word:", true, "abc\n"}, {"[abc]", false, ""}, {"line:", false, "def\n"}, {"<def>", false, "\n"}}, []bool{true, false}},
+		{"a read that no prompt goes ahead of", "sh", []string{"sh", "-c", `echo here; sleep 0.5; stty -echo; touch "$0"; read x; stty echo; echo "[$x]"; read x`, filepath.Join(keys, "on")},
+			[]pause{{"here", false, ""}, {filepath.Join(keys, "on"), false, "a"}, {"", true, "bc\n"}, {"[abc]", false, "\n"}}, []bool{true, false}},
+		{"sudo", "sudo", asksAsAnother("sudo", "-k", "-p", "word: ", "true"), []pause{{"word:", true, ""}}, []bool{true}},
+		{"ssh", "ssh", []string{"ssh", "-F", "none", "-o", "ProxyCommand=" + sshd + " -i -f " + keys + "/sshd", "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null",
+			"-o", "PubkeyAuthentication=no", "nobody@here"}, []pause{{"password:", true, ""}}, []bool{true}},
+		{"bash", "bash", []string{"env", "PS1=here> ", "bash", "--norc", "--noprofile", "-i"},
+			[]pause{{"here>", false, "read -s x\r"}, {"", true, "abc\r"}, {"", false, "echo [$x]\r"}, {"[abc]", false, "cat\r"}, {"cat", false, "\x04"}}, []bool{true, false}},
+		{"zsh", "zsh", []string{"env", "PS1=here> ", "zsh", "-f", "-i"},
+			[]pause{{"here>", false, "read -s x\r"}, {"", true, "abc\r"}, {"", false, "echo [$x]\r"}, {"[abc]", false, "cat\r"}, {"cat", false, "\x04"}}, []bool{true, false}},
+		{"fish", "fish", fishes, // whose read -s draws a dot for each key
+			[]pause{{"here>", false, "read -s x\r"}, {"read>", false, "abc\r"}, {"", false, "echo [$x]\r"}, {"[abc]", false, ""}}, nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			if _, err := exec.LookPath(c.needs); err != nil || c.needs == "ssh" && sshd == "" {
+				t.Skip("no " + c.needs)
+			}
+			a := dial(t, serve(t, config.Default(), nil), true)
+			var turns []bool
+			a.drawn = func(u *wire.Update) {
+				if is := u.State.Modes&wire.ModeNoEcho != 0; is != (len(turns)%2 == 1) { // it may be so by the first
+					turns = append(turns, is)
+				}
+			}
+			id := a.attach(0, 80, 12, c.argv...)
+			for i, s := range c.steps {
+				if strings.HasPrefix(s.shows, keys) { // a file it makes, with no word in the terminal
+					within(t, "the program does not come to its read", func() bool { _, err := os.Stat(s.shows); return err == nil })
+				} else if s.shows != "" {
+					a.shows(id, s.shows)
+				}
+				for a.states[id].Modes&wire.ModeNoEcho != 0 != s.hides {
+					a.update()
+				}
+				if s.hides {
+					a.send(&wire.Look{Session: id})
+					if f := a.until("the facts", func(m wire.Message) bool { _, ok := m.(*wire.Facts); return ok }).(*wire.Facts); !f.NoEcho {
+						t.Errorf("step %d: the facts have what is typed shown", i)
+					}
+				}
+				if s.types != "" {
+					a.send(&wire.Typed{Session: id, Text: s.types})
+				}
+			}
+			if a.list(); !slices.Equal(turns, c.turns) {
+				t.Errorf("what is typed is not shown, by turns: %v, want %v; the screen is\n%s", turns, c.turns, a.text(id))
+			}
+		})
+	}
+}
+
 // A synchronized update holds a session's updates until it closes, or until
 // syncMax passes where it does not
 func TestASynchronizedUpdateHoldsTheUpdates(t *testing.T) {
@@ -1703,13 +1845,14 @@ func TestASynchronizedUpdateHoldsTheUpdates(t *testing.T) {
 	id := a.attach(0, 20, 5)
 	f := <-programs
 	a.update()
+	at := time.Now()
 	f.write("\x1b[?2026hone")
-	if m := a.next(syncMax / 3); m != nil {
+	if m := a.next(syncMax / 3); m != nil && time.Since(at) < syncMax {
 		t.Fatalf("sent %T while a synchronized update is open", m)
 	}
 	f.write("\x1b[?2026l")
 	a.shows(id, "one")
-	at := time.Now()
+	at = time.Now()
 	f.write("\x1b[?2026htwo")
 	if a.shows(id, "two"); time.Since(at) < syncMax*2/3 {
 		t.Errorf("an update left open held them %v", time.Since(at))

@@ -296,10 +296,12 @@ func drawnFromDamage(t *testing.T, own *Palette, top bool) {
 		return core.Cell{Rune: rune('a' + rng.IntN(26)), Bg: color.RGB{B: uint8(rng.IntN(256))}, Attrs: terminal.Attr(rng.IntN(1 << 10))}
 	}
 	screens := [2]*Screen{screen(7, "", "", "", ""), screen(7, "", "", "", "")}
-	extras := func(n int) []core.Extra { // each cell of a link of three, or of none, and some underlined by an index
-		e := make([]core.Extra, n)
+	extras := func(n int) []core.Extra { // each cell of a link of three, or of none, and some underlined by an index, or concealed
+		e, conceals := make([]core.Extra, n), rng.IntN(3) == 0
 		for i, kind := range slices.Repeat([]uint8{uint8(rng.IntN(3))}, n) {
-			e[i] = core.Extra{Link: uint32(rng.IntN(4)), Under: color.RGB{R: uint8(rng.IntN(256))}, Kind: kind}
+			if e[i] = (core.Extra{Link: uint32(rng.IntN(4)), Under: color.RGB{R: uint8(rng.IntN(256))}, Kind: kind}); conceals && rng.IntN(4) == 0 {
+				e[i].Under, e[i].Kind = color.RGB{}, core.Concealed
+			}
 		}
 		return e
 	}
@@ -428,7 +430,9 @@ func drawnFromDamage(t *testing.T, own *Palette, top bool) {
 			t.Fatalf("step %d, %dx%d: the frame drawn from damage is not the frame drawn whole", step, v.W, v.H)
 		}
 		every := []uint64{^uint64(0)}
-		past := func(row []core.Extra) bool { return len(row) > v.W }
+		past := func(row []core.Extra) bool { // the frame, or what terminal knows of
+			return len(row) > v.W || slices.ContainsFunc(row, func(e core.Extra) bool { return e.Kind > core.UnderIndex })
+		}
 		if got, want := v.Extras(nil, every), whole.Extras(nil, every); !slices.EqualFunc(got, want, slices.Equal) || slices.ContainsFunc(got, past) {
 			t.Fatalf("step %d, %dx%d: the plane of the frame drawn from damage is\n%v\nand of the frame drawn whole\n%v", step, v.W, v.H, got, want)
 		}
@@ -737,6 +741,53 @@ func TestAFramesPlaneIsItsRowsExtras(t *testing.T) {
 	}
 	if v.Draw(&shot{Screen: s, List: &List{}}); links() != [3]uint32{} {
 		t.Errorf("under a list the rows hold the links %v", links())
+	}
+}
+
+// What a program conceals is drawn as blanks on the ground it has, a pair and what is underlined too, on the live
+// screen, of the lines above it and beside another pane, and shown once it is no more: the screen's cells have it all
+// the while, and no extra that goes to the terminal says so
+func TestConcealedTextIsDrawnBlank(t *testing.T) {
+	k := vt.New(6, 2, 10)
+	k.Feed([]byte("a\x1b[8;4;9;44mb漢\x1b]8;;u\ac\x1b]8;;\a\x1b[md\r\n\r\nx\x1b[8my"))
+	s, h := &Screen{State: k.State()}, hold(k)
+	s.Cells, s.Extras, s.History = h.cells[6:], make([]core.Extra, 12), History{First: s.Top() - 1, Lines: []Line{{Cells: h.cells[:6], Extras: make([]core.Extra, 6)}}}
+	k.Extras(s.Extras, 0, 2)
+	k.Extras(s.History.Lines[0].Extras, -1, 1)
+	v := new(single)
+	v.Resize(6, 3)
+	drawn := func(back int, want ...string) {
+		t.Helper()
+		s.Back = back
+		v.Draw(&shot{Screen: s})
+		for y, text := range want {
+			cells, got := v.Cells[y*6:(y+1)*6], ""
+			for _, c := range cells {
+				got += string(max(c.Rune, ' '))
+			}
+			if got != text {
+				t.Errorf("scrolled back %d row %d is drawn as %q, want %q", back, y, got, text)
+			}
+			if c := cells[2]; text == "a    d" && (c.Bg.R != 4 || c.Attrs != terminal.AttrFgDefault|terminal.AttrBg256) {
+				t.Errorf("a concealed cell is drawn as %+v", c)
+			}
+			for x, e := range v.Extras(nil, []uint64{3})[y] {
+				if e.Kind != 0 || (e.Link != 0) != (text == "a    d" && x == 4) {
+					t.Errorf("the cell at %d, %d has %+v beside it", x, y, e)
+				}
+			}
+		}
+	}
+	drawn(0, "      ", "x     ")
+	drawn(1, "a    d", "      ")
+	if cells, _, _ := s.Row(s.Top() - 1); cells[1].Rune != 'b' || cells[2].Rune != '漢' {
+		t.Errorf("the line above the screen holds %+v", cells)
+	}
+	s.Extras[7] = core.Extra{}
+	v.Damage([]uint64{2}, 0)
+	drawn(0, "      ", "xy    ")
+	if pieces := Read([]byte("a\x1b[8;4mb漢\x1b[mc"), Bar); len(pieces) != 1 || pieces[0].Text != "a   c" || pieces[0].Under != (core.Extra{}) {
+		t.Errorf("on the strip it is %+v", pieces)
 	}
 }
 

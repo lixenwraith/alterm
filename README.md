@@ -456,7 +456,7 @@ on the alternate screen of its rows alone:
   case unless it holds a capital.
 - A letter is found whatever marks it has, and one typed with a mark only where it has that
   mark. An emoji joined of several is found by its first, or by as many as are typed. é
-  typed as one character finds that alone, and not the e and a mark some programs print.
+  is found as one character and as the e and a mark some programs print, typed either way.
 - In the mode it goes from the cursor. After the prefix `?` and `/` enter the mode and go
   over all the view shows first, back from its end or forth from its start.
 - A match is shown as a selection is, the cursor on its first cell: `y` copies it, `v`
