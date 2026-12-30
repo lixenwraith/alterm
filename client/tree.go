@@ -622,10 +622,28 @@ func (c *client) rotate(*session) {
 	}
 }
 
-// stepGroup shows the group d places on, round the last
+// stepGroup shows the group d places on, round the last; where there is one alone the strip says what makes another
 func (c *client) stepGroup(d int) {
 	n := len(c.tree.Order)
+	if n == 1 {
+		how := "alterm new -group name"
+		if behind, alone := c.cfg.Keys[config.AfterPrefix][config.CommandGroupNew], c.cfg.Keys[config.Alone][config.CommandGroupNew]; len(behind) > 0 {
+			how = strings.TrimSpace(c.prefix + " " + typedAs(behind[0]))
+		} else if len(alone) > 0 && c.chorded {
+			how = typedAs(alone[0])
+		}
+		c.message, c.owed = fmt.Sprintf("%s is the only group: %s makes another", c.groupOf(c.group).Name, how), true
+		return
+	}
 	c.showGroup(c.tree.Order[(slices.Index(c.tree.Order, c.group)+d+n)%n])
+}
+
+// typedAs is a key as the strip names it: a capital as that, and any other as the settings spell it
+func typedAs(k config.Chord) string {
+	if k.Key == terminal.KeyRune && k.Mods == terminal.ModShift {
+		return string(unicode.ToUpper(k.Rune))
+	}
+	return k.String()
 }
 
 // nameTab types a name for the tab, none for its program's again
@@ -797,12 +815,10 @@ func (c *client) listed(*session) {
 	}
 }
 
-// firstKey is the first key of [bindings] that any of these commands has, none where none has one
-func (c *client) firstKey(of ...config.Command) (k config.Chord) {
-	for _, cmd := range of {
-		if keys := c.cfg.Bindings[cmd]; len(keys) > 0 && k == (config.Chord{}) {
-			k = keys[0]
-		}
+// listKey is the first key that a command has over a list, none where it has none
+func (c *client) listKey(cmd config.Command) (k config.Chord) {
+	if keys := c.cfg.Keys[config.OverList][cmd]; len(keys) > 0 {
+		k = keys[0]
 	}
 	return k
 }
@@ -817,8 +833,13 @@ func (c *client) relist() {
 		was = l.to[l.view.Selected]
 	}
 	l.to, l.view = nil, view.List{Selected: l.view.Selected, Title: fmt.Sprintf("groups, tabs and panes: %v shows one, %v leaves",
-		c.firstKey(config.CommandListChoose), c.firstKey(config.CommandListLeave, config.CommandList))}
+		c.listKey(config.CommandListChoose), c.listKey(config.CommandListLeave))}
 	lines(&c.tree, func(to target, line string) {
+		if to.tab == 0 {
+			line = "group " + line
+		} else if to.pane == 0 {
+			line = "  tab" + line[1:]
+		}
 		l.to, l.view.Lines = append(l.to, to), append(l.view.Lines, line)
 	}, func(p *wire.Pane) []string { return nil })
 	if i := slices.Index(l.to, was); i >= 0 {

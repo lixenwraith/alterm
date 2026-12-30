@@ -377,9 +377,12 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   by what the client sends, or by `hangsUp`.
 - toml's parser says the line after for what ends with its line (a key set twice, a bracket left
   open) and none for a key it takes for no key: `config.unparsed` asks it of the file's first lines.
-- A key is added to `config/alterm.toml` with its comment above it or on its line, then to `document` or
-  `commands`; `go test ./config -update` writes `defaults.go`, and a key that
+- A key is added to `config/alterm.toml` with its comment above it or on its line, then to `document`, or a command's to
+  `commands` by its table and its name there; `go test ./config -update` writes `defaults.go`, and a key that
   `doc/settings.md` does not name fails there.
+- A test's settings are put together of texts: ahead of the first header a key is written whole (`keys.nested = true`), and
+  a table that two of them have is refused as twice there. `[keys]` behind such a line is too, and `[keys.tab]` is not.
+- An alterm as it was released, in a test beside this one, refuses this one's settings: the two run with an empty file.
 - An upgrade adds a comment with the key it is of, by toml's rule: one that goes on under its key is the
   next key's, or is lost where the file has the header it was behind.
 - A change to how settings are read is checked by the reader before it: its `config` as a package beside a

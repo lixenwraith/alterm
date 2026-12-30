@@ -171,7 +171,7 @@ end`)
 func TestEachPaneHasItsGround(t *testing.T) {
 	for _, window := range []string{"", `panes.ground = function(p) return ({ db1 = "#200000", web1 = "#002000" })[p.host] end
 panes.ground_unfocused = function(p) if p.host == "bad" then error("no") end return ({ db1 = "#400000" })[p.host] end`} {
-		p := acting(t, "panes.ground = \"#000020\"\npanes.ground_unfocused = \"#000040\"\n[bindings]\nsplit_right = \"|\"\nfocus_left = \"h\"\nfocus_right = \"l\"\n", window)
+		p := acting(t, "panes.ground = \"#000020\"\npanes.ground_unfocused = \"#000040\"\n[keys.pane]\nsplit_right = \"prefix |\"\nfocus_left = \"prefix h\"\nfocus_right = \"prefix l\"\n", window)
 		p.event(prefix)
 		p.event(keyOf(terminal.KeyRune, '|'))
 		p.settles()
@@ -267,13 +267,13 @@ func TestEveryFunctionIsCalled(t *testing.T) {
 // typed next goes where they leave the focus
 func TestAKeyRunsAFunctionsCommands(t *testing.T) {
 	p := acting(t, "", `programs.work = { run = function(p)
-	alterm.run("split_right")
-	if p.cols > 50 then alterm.run("split_down") end
-	alterm.run("shot")
-	alterm.run("tab_name")
+	alterm.run("pane.split_right")
+	if p.cols > 50 then alterm.run("pane.split_down") end
+	alterm.run("program.shot")
+	alterm.run("tab.name")
 end }
 programs.shot = { run = { "true" }, place = "background" }
-bindings.work = "W"`)
+keys.program.work = "prefix W"`)
 	p.event(prefix)
 	p.event(typedKey('W'))
 	p.event(typedKey('x')) // the tab's name
@@ -286,11 +286,11 @@ bindings.work = "W"`)
 // What happens runs what the settings have for it, a command or a function, but where that itself brought it about: the
 // first key after long, another pane with the focus, and a command that ended, once a second at most
 func TestWhatHappensRunsItsCommand(t *testing.T) {
-	for _, src := range []string{`on.back = "cursor_find" on.focus = "focus_right" on.ended = "cursor_find"`,
-		`on.back = function(p) if p.idle > 1000 then alterm.run("cursor_find") end end
-on.focus = function() alterm.run("focus_right") end
-on.ended = function(p) if p.status == 3 then alterm.run("cursor_find") end end`} {
-		p := acting(t, "[bindings]\nsplit_right = \"|\"\nfocus_left = \"h\"\n", src)
+	for _, src := range []string{`on.back = "alterm.cursor_find" on.focus = "pane.focus_right" on.ended = "alterm.cursor_find"`,
+		`on.back = function(p) if p.idle > 1000 then alterm.run("alterm.cursor_find") end end
+on.focus = function() alterm.run("pane.focus_right") end
+on.ended = function(p) if p.status == 3 then alterm.run("alterm.cursor_find") end end`} {
+		p := acting(t, "[keys.pane]\nsplit_right = \"prefix |\"\nfocus_left = \"prefix h\"\n", src)
 		found := func() bool {
 			p.settles()
 			is := !p.caret.found.IsZero()
@@ -342,7 +342,7 @@ on.ended = function(p) if p.status == 3 then alterm.run("cursor_find") end end`}
 // the key that is back
 func TestWhatHappensIsToldTheIdleTime(t *testing.T) {
 	const say = `error(p.idle >= 60 and p.idle < 70 and "a minute" or p.idle)`
-	for _, back := range []string{"", ` on.back = "cursor_find"`, ` on.back_after = 1 on.back = function(p) ` + say + ` end`} {
+	for _, back := range []string{"", ` on.back = "alterm.cursor_find"`, ` on.back_after = 1 on.back = function(p) ` + say + ` end`} {
 		p := acting(t, "", `on.ended = function(p) `+say+` end`+back)
 		p.event(typedKey('a'))
 		p.settles()
@@ -363,8 +363,8 @@ func TestWhatHappensIsToldTheIdleTime(t *testing.T) {
 
 // While a text is typed on the strip nothing that happens has anything run: it stays, and what is typed goes on in it
 func TestWhatHappensLeavesATextTyped(t *testing.T) {
-	for _, src := range []string{`on.ended = "cursor_find"`, `on.ended = function() alterm.run("cursor_find") end`} {
-		p := acting(t, "[bindings]\ntab_name = \",\"\n", src)
+	for _, src := range []string{`on.ended = "alterm.cursor_find"`, `on.ended = function() alterm.run("alterm.cursor_find") end`} {
+		p := acting(t, "[keys.tab]\nname = \"prefix ,\"\n", src)
 		ends := int64(1)
 		p.h.marks[p.panes[0].id] = func(of *wire.Pane) {
 			of.Command = wire.Command{Mark: core.MarkEnd, Began: ends, Took: 1}
@@ -388,14 +388,14 @@ func TestWhatHappensLeavesATextTyped(t *testing.T) {
 // A function that has the settings read again runs what it names behind that by its name in those: another program than
 // it was, or none; and the time since the last key is known to settings that ask for it only now
 func TestAFunctionGoesOnBehindSettingsReadAgain(t *testing.T) {
-	work := `programs.work = { run = function() alterm.run("reload") alterm.run("shot") end }
-bindings.work = "W"`
+	work := `programs.work = { run = function() alterm.run("alterm.reload") alterm.run("program.shot") end }
+keys.program.work = "prefix W"`
 	for after, want := range map[string]int{"": 0, "[programs]\nother = { run = [\"false\"], place = \"background\" }\n": 0,
 		"[programs]\na = { run = [\"false\"] }\nshot = { run = [\"true\"] }\n": 1} {
 		p := acting(t, "[programs]\nshot = { run = [\"true\"], place = \"background\" }\n", work)
 		p.came = time.Now().Add(-time.Hour)
 		p.event(typedKey('a'))
-		if err := os.WriteFile(p.cfg.File, []byte(after+"[on]\nback = \"cursor_find\"\n"), 0o600); err != nil {
+		if err := os.WriteFile(p.cfg.File, []byte(after+"[on]\nback = \"alterm.cursor_find\"\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		os.Remove(strings.TrimSuffix(p.cfg.File, ".toml") + ".lua")
@@ -454,9 +454,9 @@ cursor.color = function() return "#ff0000" end`)
 // Whatever a script is, a client goes on: with its settings, or as the file has them where it is refused, a key goes to
 // the program and a frame to the screen in no more than the time a script has
 func FuzzAnyScriptLeavesTheClientDrawing(f *testing.F) {
-	for _, src := range []string{"", "while true do end", "text_size = 9", "x = 1", "cursor.color = function() while true do end end", "strip.right = {{ text = function(p) return p.title end, style = function() return 5 end }}",
+	for _, src := range []string{"", "while true do end", "window.text_size = 9", "x = 1", "cursor.color = function() while true do end end", "strip.right = {{ text = function(p) return p.title end, style = function() return 5 end }}",
 		"panes.ground = function() return '#102030', 16 end", "panes.ground = function() return {}, {} end", "cursor.color = function(p) return p end", "strip.left = {{ text = function() return string.rep('中', 1e5), 16 end }}",
-		"programs.a = { run = function() for i = 1, 100 do pcall(alterm.run, 'split_down') end end } bindings.a = 'a' prefix = ''", "on.focus = function() alterm.run('new') end on.ended = 'detach' on.back = 'next' on.back_after = 1",
+		"programs.a = { run = function() for i = 1, 100 do pcall(alterm.run, 'pane.split_down') end end } keys.program.a = 'prefix a' keys.prefix = ''", "on.focus = function() alterm.run('tab.new') end on.ended = 'alterm.detach' on.back = 'tab.next' on.back_after = 1",
 		"strip.row = 'tabs' strip.right = {{ text = function() error({}) end, when = 'failed' }, { time = '%S', style = function() return 'bold' end }}"} {
 		f.Add(src, "a\x1b{")
 	}

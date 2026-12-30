@@ -449,7 +449,7 @@ func (c *client) copy(sel terminal.Selection, text string) bool {
 
 // What the strip says where there is no copy to list
 const (
-	noneKept   = "no copy is kept: copies.kept is 0"
+	noneKept   = "no copy is kept: clipboard.kept is 0"
 	noneCopied = "nothing was copied yet"
 )
 
@@ -484,11 +484,11 @@ func (c *client) listCopies(*session) {
 	}
 	l := &listing{texts: slices.Clone(c.kept)}
 	slices.Reverse(l.texts)
-	l.view.Title = fmt.Sprintf("copies: %v pastes one, ", c.firstKey(config.CommandListChoose))
-	if k := c.firstKey(config.CommandCopy); k != (config.Chord{}) {
+	l.view.Title = fmt.Sprintf("copies: %v pastes one, ", c.listKey(config.CommandListChoose))
+	if k := c.listKey(config.CommandCopy); k != (config.Chord{}) {
 		l.view.Title += fmt.Sprintf("%v puts it on the clipboard, ", k)
 	}
-	l.view.Title += fmt.Sprintf("%v leaves", c.firstKey(config.CommandListLeave, config.CommandCopyList))
+	l.view.Title += fmt.Sprintf("%v leaves", c.listKey(config.CommandListLeave))
 	for i, text := range l.texts {
 		says := lineOf(text)
 		if n := strings.Count(strings.TrimRight(text, "\n"), "\n"); n > 0 {

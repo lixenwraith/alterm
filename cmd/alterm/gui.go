@@ -65,7 +65,7 @@ func (f *fallback) open(cfg config.Config) (lacks error) {
 		if err == nil {
 			faces = append(faces, face)
 		} else if lacks == nil {
-			lacks = fmt.Errorf("fallback_fonts: %w: %s", err, filepath.Base(spelled))
+			lacks = fmt.Errorf("fonts.fallback: %w: %s", err, filepath.Base(spelled))
 		}
 	}
 	f.Later = named.Later(func() { f.window.AskAgain() }, faces...)

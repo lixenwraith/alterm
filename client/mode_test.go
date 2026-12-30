@@ -138,7 +138,7 @@ func TestTheCursorGoesWhereEachKeyTakesIt(t *testing.T) {
 		keys += len(strings.Fields(k))
 	}
 	slices.Sort(spelled)
-	for i, bound := range config.Default().Select {
+	for i, bound := range config.Default().Keys[config.InMode] {
 		if cmd := config.Command(i); cmd >= config.CommandLeft && cmd <= config.CommandViewBottom || commands[cmd].back && cmd < config.CommandPromptPrev {
 			keys -= len(bound)
 		}
@@ -580,7 +580,7 @@ func served(c *client) (rest []wire.Message) {
 // modifier alone, is any program's.
 func TestTheModesKeysComeInTheirOrder(t *testing.T) {
 	cfg := config.Default()
-	cfg.Select[config.CommandSelectLines] = append(cfg.Select[config.CommandSelectLines], config.Chord{Key: terminal.KeyRune, Rune: 't', Mods: terminal.ModCtrl | terminal.ModShift})
+	cfg.Keys[config.InMode][config.CommandSelectLines] = append(cfg.Keys[config.InMode][config.CommandSelectLines], config.Chord{Key: terminal.KeyRune, Rune: 't', Mods: terminal.ModCtrl | terminal.ModShift})
 	const lines, page = 100 + 24, 23
 	for _, c := range []struct {
 		keys  string
@@ -629,7 +629,8 @@ func TestWithNoPrefixTheBindingsComeAfterTheModes(t *testing.T) {
 	cfg := config.Default()
 	cfg.Prefix = config.Chord{}
 	f9, f3 := config.Chord{Key: terminal.KeyF9}, config.Chord{Key: terminal.KeyF3}
-	cfg.Bindings[config.CommandNew], cfg.Bindings[config.CommandKill], cfg.Bindings[config.CommandSelect] = []config.Chord{f9}, []config.Chord{f3}, []config.Chord{{Key: terminal.KeyF8}}
+	bound := cfg.Keys[config.AfterPrefix]
+	bound[config.CommandNew], bound[config.CommandKill], bound[config.CommandSelect] = []config.Chord{f9}, []config.Chord{f3}, []config.Chord{{Key: terminal.KeyF8}}
 	term := newFake(30, 5)
 	c := newClient(term, io.Discard, cfg)
 	joins(c, 1)

@@ -3,196 +3,136 @@
 package config
 
 func ownAs() (file, loose) {
-	return file{Frontend: "auto", Maximized: false, VSync: true, TextSize: 24, FallbackFonts: []string{}, SystemFonts: true, Pointer: "terminal", PointerModifier: "shift", ZoomModifier: "ctrl", KeyForm: "full", NestedChords: false, Shell: "", History: 100000, ProgramCopy: true, ProgramPaste: false, Bell: true, Prefix: "ctrl_b", TapTime: 500, Repeats: []string{}, RepeatTime: 700,
-			Bindings: spelled{"border_down": []string{""},
-				"border_left":    []string{""},
-				"border_right":   []string{""},
-				"border_up":      []string{""},
-				"command_copy":   []string{""},
+	return file{Window: struct {
+			Frontend     string "toml:\"frontend\""
+			Maximized    bool   "toml:\"maximized\""
+			TextSize     int    "toml:\"text_size\""
+			ZoomModifier string "toml:\"zoom_modifier\""
+			VSync        bool   "toml:\"vsync\""
+		}{Frontend: "auto", Maximized: false, TextSize: 24, ZoomModifier: "ctrl", VSync: true}, Fonts: struct {
+			Fallback []string "toml:\"fallback\""
+			System   bool     "toml:\"system\""
+		}{Fallback: []string{}, System: true}, Session: struct {
+			Shell   string "toml:\"shell\""
+			History int    "toml:\"history\""
+			Bell    bool   "toml:\"bell\""
+		}{Shell: "", History: 100000, Bell: true}, Clipboard: struct {
+			ProgramCopy  bool "toml:\"program_copy\""
+			ProgramPaste bool "toml:\"program_paste\""
+			Kept         int  "toml:\"kept\""
+			KeptBytes    int  "toml:\"kept_bytes\""
+		}{ProgramCopy: true, ProgramPaste: false, Kept: 0, KeptBytes: 1048576}, Pointer: struct {
+			Nested   string "toml:\"nested\""
+			Modifier string "toml:\"modifier\""
+		}{Nested: "terminal", Modifier: "shift"}, Programs: map[string]program{},
+			Keys: struct {
+				Prefix     string   "toml:\"prefix\""
+				Nested     bool     "toml:\"nested\""
+				NestedForm string   "toml:\"nested_form\""
+				Repeats    []string "toml:\"repeats\""
+				RepeatTime int      "toml:\"repeat_time\""
+				TapTime    int      "toml:\"tap_time\""
+				Group      spelled  "toml:\"group\""
+				Tab        spelled  "toml:\"tab\""
+				Show       spelled  "toml:\"show\""
+				Pane       spelled  "toml:\"pane\""
+				Layout     spelled  "toml:\"layout\""
+				Send       spelled  "toml:\"send\""
+				View       spelled  "toml:\"view\""
+				Shell      spelled  "toml:\"shell\""
+				Clipboard  spelled  "toml:\"clipboard\""
+				Window     spelled  "toml:\"window\""
+				Alterm     spelled  "toml:\"alterm\""
+				Program    spelled  "toml:\"program\""
+				List       spelled  "toml:\"list\""
+				Text       spelled  "toml:\"text\""
+				Select     spelled  "toml:\"select\""
+			}{Prefix: "ctrl_b", Nested: false, NestedForm: "full", Repeats: []string{}, RepeatTime: 700, TapTime: 500, Group: spelled{"close": []string{""},
+				"find": []string{""},
+				"last": []string{""},
+				"name": []string{""},
+				"new":  []string{""},
+				"next": []string{""},
+				"prev": []string{""}}, Tab: spelled{"close": []string{""},
+				"last":       []string{""},
+				"move_group": []string{""},
+				"move_next":  []string{""},
+				"move_prev":  []string{""},
+				"name":       []string{""},
+				"new":        []string{"prefix c", "ctrl_shift_t"},
+				"next":       []string{"prefix n", "ctrl_tab"},
+				"prev":       []string{"prefix p", "ctrl_shift_tab"}}, Show: spelled{"tab_1": []string{""},
+				"tab_10": []string{""},
+				"tab_2":  []string{""},
+				"tab_3":  []string{""},
+				"tab_4":  []string{""},
+				"tab_5":  []string{""},
+				"tab_6":  []string{""},
+				"tab_7":  []string{""},
+				"tab_8":  []string{""},
+				"tab_9":  []string{""}}, Pane: spelled{"close": []string{"prefix &"},
+				"fill":        []string{""},
+				"focus_down":  []string{""},
+				"focus_left":  []string{""},
+				"focus_right": []string{""},
+				"focus_up":    []string{""},
+				"split_down":  []string{""},
+				"split_right": []string{""},
+				"sync":        []string{""}}, Layout: spelled{"below": []string{""},
+				"beside":       []string{""},
+				"border_down":  []string{""},
+				"border_left":  []string{""},
+				"border_right": []string{""},
+				"border_up":    []string{""},
+				"main":         []string{""},
+				"rotate":       []string{""},
+				"swap_down":    []string{""},
+				"swap_left":    []string{""},
+				"swap_right":   []string{""},
+				"swap_up":      []string{""},
+				"tiled":        []string{""}}, Send: spelled{"group": []string{""},
+				"new":    []string{""},
+				"next":   []string{""},
+				"prev":   []string{""},
+				"tab_1":  []string{""},
+				"tab_10": []string{""},
+				"tab_2":  []string{""},
+				"tab_3":  []string{""},
+				"tab_4":  []string{""},
+				"tab_5":  []string{""},
+				"tab_6":  []string{""},
+				"tab_7":  []string{""},
+				"tab_8":  []string{""},
+				"tab_9":  []string{""}}, View: spelled{"line_down": []string{"prefix down", "ctrl_shift_down"},
+				"line_up":      []string{"prefix up", "ctrl_shift_up"},
+				"live":         []string{"prefix end", "shift_end"},
+				"page_down":    []string{"prefix page_down", "shift_page_down"},
+				"page_up":      []string{"prefix page_up", "shift_page_up"},
+				"search_back":  []string{"prefix ?", "ctrl_shift_f"},
+				"search_forth": []string{"prefix /"},
+				"select":       []string{"prefix [", "prefix space", "ctrl_shift_space"},
+				"top":          []string{"prefix home", "shift_home"}}, Shell: spelled{"command_copy": []string{""},
 				"command_select": []string{""},
-				"copy":           []string{"y"},
-				"copy_list":      []string{""},
-				"cursor_find":    []string{""},
-				"detach":         []string{"d"},
 				"failed_prev":    []string{""},
-				"fill":           []string{""},
-				"focus_down":     []string{""},
-				"focus_left":     []string{""},
-				"focus_right":    []string{""},
-				"focus_up":       []string{""},
-				"fullscreen":     []string{"f"},
-				"group_end":      []string{""},
-				"group_find":     []string{""},
-				"group_last":     []string{""},
-				"group_name":     []string{""},
-				"group_new":      []string{""},
-				"group_next":     []string{""},
-				"group_prev":     []string{""},
-				"kill":           []string{"&"},
-				"layout_below":   []string{""},
-				"layout_beside":  []string{""},
-				"layout_main":    []string{""},
-				"layout_tiled":   []string{""},
-				"line_down":      []string{"down"},
-				"line_up":        []string{"up"},
-				"list":           []string{"s"},
-				"list_choose":    []string{"enter"},
-				"list_leave":     []string{"escape"},
-				"live":           []string{"end"},
-				"move_group":     []string{""},
-				"move_next":      []string{""},
-				"move_prev":      []string{""},
-				"new":            []string{"c"},
-				"next":           []string{"n"},
 				"output_copy":    []string{""},
 				"output_select":  []string{""},
-				"page_down":      []string{"page_down"},
-				"page_up":        []string{"page_up"},
-				"paste":          []string{"]"},
-				"paste_primary":  []string{"}"},
-				"prev":           []string{"p"},
 				"prompt_next":    []string{""},
-				"prompt_prev":    []string{""},
-				"reload":         []string{""},
-				"rotate":         []string{""},
-				"search_back":    []string{"?"},
-				"search_forth":   []string{"/"},
-				"select":         []string{"[", "space"},
-				"send_1":         []string{""},
-				"send_10":        []string{""},
-				"send_2":         []string{""},
-				"send_3":         []string{""},
-				"send_4":         []string{""},
-				"send_5":         []string{""},
-				"send_6":         []string{""},
-				"send_7":         []string{""},
-				"send_8":         []string{""},
-				"send_9":         []string{""},
-				"send_group":     []string{""},
-				"send_new":       []string{""},
-				"send_next":      []string{""},
-				"send_prev":      []string{""},
-				"split_down":     []string{""},
-				"split_right":    []string{""},
-				"swap_down":      []string{""},
-				"swap_left":      []string{""},
-				"swap_right":     []string{""},
-				"swap_up":        []string{""},
-				"sync":           []string{""},
-				"tab_1":          []string{""},
-				"tab_10":         []string{""},
-				"tab_2":          []string{""},
-				"tab_3":          []string{""},
-				"tab_4":          []string{""},
-				"tab_5":          []string{""},
-				"tab_6":          []string{""},
-				"tab_7":          []string{""},
-				"tab_8":          []string{""},
-				"tab_9":          []string{""},
-				"tab_close":      []string{""},
-				"tab_last":       []string{""},
-				"tab_name":       []string{""},
-				"text_erase":     []string{"backspace"},
-				"text_leave":     []string{"escape"},
-				"text_take":      []string{"enter"},
-				"top":            []string{"home"},
-				"zoom_in":        []string{"="},
-				"zoom_out":       []string{"-"},
-				"zoom_reset":     []string{"0"}}, Chords: spelled{"border_down": []string{""},
-				"border_left":    []string{""},
-				"border_right":   []string{""},
-				"border_up":      []string{""},
-				"command_copy":   []string{""},
-				"command_select": []string{""},
-				"copy":           []string{"ctrl_shift_c"},
-				"copy_list":      []string{""},
-				"cursor_find":    []string{""},
-				"detach":         []string{""},
-				"failed_prev":    []string{""},
-				"fill":           []string{""},
-				"focus_down":     []string{""},
-				"focus_left":     []string{""},
-				"focus_right":    []string{""},
-				"focus_up":       []string{""},
-				"fullscreen":     []string{""},
-				"group_end":      []string{""},
-				"group_find":     []string{""},
-				"group_last":     []string{""},
-				"group_name":     []string{""},
-				"group_new":      []string{""},
-				"group_next":     []string{""},
-				"group_prev":     []string{""},
-				"kill":           []string{""},
-				"layout_below":   []string{""},
-				"layout_beside":  []string{""},
-				"layout_main":    []string{""},
-				"layout_tiled":   []string{""},
-				"line_down":      []string{"ctrl_shift_down"},
-				"line_up":        []string{"ctrl_shift_up"},
-				"list":           []string{""},
-				"list_choose":    []string{""},
-				"list_leave":     []string{""},
-				"live":           []string{"shift_end"},
-				"move_group":     []string{""},
-				"move_next":      []string{""},
-				"move_prev":      []string{""},
-				"new":            []string{"ctrl_shift_t"},
-				"next":           []string{"ctrl_tab"},
-				"output_copy":    []string{""},
-				"output_select":  []string{""},
-				"page_down":      []string{"shift_page_down"},
-				"page_up":        []string{"shift_page_up"},
-				"paste":          []string{"ctrl_shift_v"},
-				"paste_primary":  []string{"shift_insert"},
-				"prev":           []string{"ctrl_shift_tab"},
-				"prompt_next":    []string{""},
-				"prompt_prev":    []string{""},
-				"reload":         []string{""},
-				"rotate":         []string{""},
-				"search_back":    []string{"ctrl_shift_f"},
-				"search_forth":   []string{""},
-				"select":         []string{"ctrl_shift_space"},
-				"send_1":         []string{""},
-				"send_10":        []string{""},
-				"send_2":         []string{""},
-				"send_3":         []string{""},
-				"send_4":         []string{""},
-				"send_5":         []string{""},
-				"send_6":         []string{""},
-				"send_7":         []string{""},
-				"send_8":         []string{""},
-				"send_9":         []string{""},
-				"send_group":     []string{""},
-				"send_new":       []string{""},
-				"send_next":      []string{""},
-				"send_prev":      []string{""},
-				"split_down":     []string{""},
-				"split_right":    []string{""},
-				"swap_down":      []string{""},
-				"swap_left":      []string{""},
-				"swap_right":     []string{""},
-				"swap_up":        []string{""},
-				"sync":           []string{""},
-				"tab_1":          []string{""},
-				"tab_10":         []string{""},
-				"tab_2":          []string{""},
-				"tab_3":          []string{""},
-				"tab_4":          []string{""},
-				"tab_5":          []string{""},
-				"tab_6":          []string{""},
-				"tab_7":          []string{""},
-				"tab_8":          []string{""},
-				"tab_9":          []string{""},
-				"tab_close":      []string{""},
-				"tab_last":       []string{""},
-				"tab_name":       []string{""},
-				"text_erase":     []string{""},
-				"text_leave":     []string{""},
-				"text_take":      []string{""},
-				"top":            []string{"shift_home"},
-				"zoom_in":        []string{"ctrl_=", "ctrl_+"},
-				"zoom_out":       []string{"ctrl_-"},
-				"zoom_reset":     []string{"ctrl_0"}}, Select: spelled{"command_copy": []string{""},
+				"prompt_prev":    []string{""}}, Clipboard: spelled{"copy": []string{"prefix y", "ctrl_shift_c"},
+				"list":          []string{""},
+				"paste":         []string{"prefix ]", "ctrl_shift_v"},
+				"paste_primary": []string{"prefix }", "shift_insert"}}, Window: spelled{"fullscreen": []string{"prefix f"},
+				"zoom_in":    []string{"prefix =", "ctrl_=", "ctrl_+"},
+				"zoom_out":   []string{"prefix -", "ctrl_-"},
+				"zoom_reset": []string{"prefix 0", "ctrl_0"}}, Alterm: spelled{"cursor_find": []string{""},
+				"detach": []string{"prefix d"},
+				"list":   []string{"prefix s"},
+				"reload": []string{""}}, Program: spelled{}, List: spelled{"choose": []string{"enter"},
+				"copy":  []string{"y"},
+				"down":  []string{"down", "j"},
+				"leave": []string{"escape", "q"},
+				"up":    []string{"up", "k"}}, Text: spelled{"erase": []string{"backspace"},
+				"leave": []string{"escape"},
+				"take":  []string{"enter"}}, Select: spelled{"command_copy": []string{""},
 				"command_select": []string{""},
 				"copy":           []string{"y", "enter"},
 				"drop":           []string{"escape"},
@@ -226,7 +166,7 @@ func ownAs() (file, loose) {
 				"view_top":       []string{"H"},
 				"word_back":      []string{"b", "ctrl_left"},
 				"word_end":       []string{"e"},
-				"word_forth":     []string{"w", "ctrl_right"}}, Programs: map[string]program{}, Line: struct {
+				"word_forth":     []string{"w", "ctrl_right"}}}, Line: struct {
 				Edit      string "toml:\"edit\""
 				Begins    string "toml:\"begins\""
 				Clipboard bool   "toml:\"clipboard\""
@@ -371,10 +311,7 @@ func ownAs() (file, loose) {
 				Every    int                "toml:\"every\""
 				History  int                "toml:\"history\""
 				Programs map[string][]Again "toml:\"programs\""
-			}{Every: 60, History: 0, Programs: map[string][]Again{}}, Copies: struct {
-				Kept  int "toml:\"kept\""
-				Bytes int "toml:\"bytes\""
-			}{Kept: 0, Bytes: 1048576},
+			}{Every: 60, History: 0, Programs: map[string][]Again{}},
 			Strip: stripped[[]piece]{Row: "always", At: "foot", Align: "left", Style: "", Left: []piece{}, Tab: texted{Text: " {number}{ title}{marks} ", Style: "", When: ""}, Shown: texted{Text: "", Style: "", When: ""}, Bell: styled{Style: ""}, Unseen: styled{Style: ""}, Ended: marked{Mark: "", Style: ""}, Failed: marked{Mark: "", Style: ""}, Synced: marked{Mark: "=", Style: "bold #ffffff on #cd0000"}, Right: []piece{}}, Panes: struct {
 				Line    ruled "toml:\"line\""
 				Focused struct {
@@ -437,8 +374,51 @@ func ownAs() (file, loose) {
 				Background string   "toml:\"background\""
 				Palette    []string "toml:\"palette\""
 			}{Foreground: "#c0c0c0", Background: "#000000", Palette: []string{"#000000", "#cd0000", "#00cd00", "#cdcd00", "#0000ee", "#cd00cd", "#00cdcd", "#e5e5e5", "#7f7f7f", "#ff0000", "#00ff00", "#ffff00", "#5c5cff", "#ff00ff", "#00ffff", "#ffffff"}}},
-		loose{Frontend: "auto", Maximized: false, VSync: true, TextSize: 24, FallbackFonts: []any{}, SystemFonts: true, Pointer: "terminal", PointerModifier: "shift", ZoomModifier: "ctrl", KeyForm: "full", NestedChords: false, Shell: "", History: 100000, ProgramCopy: true, ProgramPaste: false, Bell: true, Prefix: "ctrl_b", TapTime: 500, Repeats: []any{}, RepeatTime: 700,
-			Bindings: any(nil), Chords: any(nil), Select: any(nil), Programs: any(nil), Line: struct {
+		loose{Window: struct {
+			Frontend     string "toml:\"frontend\""
+			Maximized    bool   "toml:\"maximized\""
+			TextSize     int    "toml:\"text_size\""
+			ZoomModifier string "toml:\"zoom_modifier\""
+			VSync        bool   "toml:\"vsync\""
+		}{Frontend: "auto", Maximized: false, TextSize: 24, ZoomModifier: "ctrl", VSync: true}, Fonts: struct {
+			Fallback any  "toml:\"fallback\""
+			System   bool "toml:\"system\""
+		}{Fallback: []any{}, System: true}, Session: struct {
+			Shell   string "toml:\"shell\""
+			History int    "toml:\"history\""
+			Bell    bool   "toml:\"bell\""
+		}{Shell: "", History: 100000, Bell: true}, Clipboard: struct {
+			ProgramCopy  bool "toml:\"program_copy\""
+			ProgramPaste bool "toml:\"program_paste\""
+			Kept         int  "toml:\"kept\""
+			KeptBytes    int  "toml:\"kept_bytes\""
+		}{ProgramCopy: true, ProgramPaste: false, Kept: 0, KeptBytes: 1048576}, Pointer: struct {
+			Nested   string "toml:\"nested\""
+			Modifier string "toml:\"modifier\""
+		}{Nested: "terminal", Modifier: "shift"}, Programs: any(nil),
+			Keys: struct {
+				Prefix     string "toml:\"prefix\""
+				Nested     bool   "toml:\"nested\""
+				NestedForm string "toml:\"nested_form\""
+				Repeats    any    "toml:\"repeats\""
+				RepeatTime int    "toml:\"repeat_time\""
+				TapTime    int    "toml:\"tap_time\""
+				Group      any    "toml:\"group\""
+				Tab        any    "toml:\"tab\""
+				Show       any    "toml:\"show\""
+				Pane       any    "toml:\"pane\""
+				Layout     any    "toml:\"layout\""
+				Send       any    "toml:\"send\""
+				View       any    "toml:\"view\""
+				Shell      any    "toml:\"shell\""
+				Clipboard  any    "toml:\"clipboard\""
+				Window     any    "toml:\"window\""
+				Alterm     any    "toml:\"alterm\""
+				Program    any    "toml:\"program\""
+				List       any    "toml:\"list\""
+				Text       any    "toml:\"text\""
+				Select     any    "toml:\"select\""
+			}{Prefix: "ctrl_b", Nested: false, NestedForm: "full", Repeats: []any{}, RepeatTime: 700, TapTime: 500, Group: any(nil), Tab: any(nil), Show: any(nil), Pane: any(nil), Layout: any(nil), Send: any(nil), View: any(nil), Shell: any(nil), Clipboard: any(nil), Window: any(nil), Alterm: any(nil), Program: any(nil), List: any(nil), Text: any(nil), Select: any(nil)}, Line: struct {
 				Edit      string "toml:\"edit\""
 				Begins    string "toml:\"begins\""
 				Clipboard bool   "toml:\"clipboard\""
@@ -469,10 +449,7 @@ func ownAs() (file, loose) {
 				Every    int "toml:\"every\""
 				History  int "toml:\"history\""
 				Programs any "toml:\"programs\""
-			}{Every: 60, History: 0, Programs: any(nil)}, Copies: struct {
-				Kept  int "toml:\"kept\""
-				Bytes int "toml:\"bytes\""
-			}{Kept: 0, Bytes: 1048576},
+			}{Every: 60, History: 0, Programs: any(nil)},
 			Strip: stripped[any]{Row: "always", At: "foot", Align: "left", Style: "", Left: []any{}, Tab: texted{Text: " {number}{ title}{marks} ", Style: "", When: ""}, Shown: texted{Text: "", Style: "", When: ""}, Bell: styled{Style: ""}, Unseen: styled{Style: ""}, Ended: marked{Mark: "", Style: ""}, Failed: marked{Mark: "", Style: ""}, Synced: marked{Mark: "=", Style: "bold #ffffff on #cd0000"}, Right: []any{}}, Panes: struct {
 				Line    ruled "toml:\"line\""
 				Focused struct {

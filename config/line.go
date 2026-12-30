@@ -316,11 +316,21 @@ func (f *file) line(pick func(key, value string, names []string) int, refuse fun
 func (r *reading) kept(i int) map[string][]string {
 	all := map[string][]string{}
 	if i < len(tables) {
-		for c, bound := range (*r.cfg.keys()[i])[:Commands] {
-			name := commands[c].name
-			all[name] = []string{}
-			for _, k := range bound {
-				all[name] = append(all[name], k.String())
+		for c, names := range commands {
+			for _, as := range names {
+				if int(as.in) != i {
+					continue
+				}
+				all[as.name] = []string{}
+				places := []Place{tables[i].at}
+				if places[0] == AfterPrefix {
+					places = append(places, Alone)
+				}
+				for _, at := range places {
+					for _, k := range r.cfg.Keys[at][c] {
+						all[as.name] = append(all[as.name], spelledPressed(k.String(), at))
+					}
+				}
 			}
 		}
 		return all
@@ -347,8 +357,18 @@ const allTables = len(tables) + len(lineTables)
 // tableOf is the key of table i
 func tableOf(i int) toml.Key {
 	if i < len(tables) {
-		return toml.Key{tables[i].name}
+		return toml.Key{"keys", tables[i].name}
 	}
 	t := lineTables[i-len(tables)]
 	return toml.Key{t.in, t.of}
+}
+
+// isTable reports whether one of them has that key
+func isTable(key toml.Key) bool {
+	for i := range allTables {
+		if slices.Equal(tableOf(i), key) {
+			return true
+		}
+	}
+	return false
 }

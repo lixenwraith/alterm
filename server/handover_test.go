@@ -236,7 +236,13 @@ type stage struct {
 // onStage starts the server named so, which keeps lines enough for a test to read whole
 func onStage(t testing.TB, name, fault string) *stage {
 	t.Helper()
-	s := setStage(t, name, "history = 1000000\nprogram_paste = true\n", "ALTERM_FAULT="+fault)
+	return onStageWith(t, name, "session.history = 1000000\nclipboard.program_paste = true\n", fault)
+}
+
+// onStageWith starts one with settings of a test's own
+func onStageWith(t testing.TB, name, settings, fault string) *stage {
+	t.Helper()
+	s := setStage(t, name, settings, "ALTERM_FAULT="+fault)
 	if out, err := s.run(name, "-server", "-config", s.settings); err != nil {
 		t.Fatalf("the server %s: %v: %s", name, err, out)
 	}
@@ -1879,7 +1885,7 @@ func TestAnAltermOfBeforeAndThisOneTellEachOther(t *testing.T) {
 	for _, c := range []struct{ server, client string }{{"alterm", of0440}, {of0440, "alterm"}, {"alterm", "alterm"}} {
 		t.Run(c.client+" at a server "+c.server, func(t *testing.T) {
 			t.Parallel()
-			s := onStage(t, c.server, "")
+			s := onStageWith(t, c.server, "", "") // the two spell their settings otherwise
 			is := c.server == "alterm"
 			a := dial(t, s.socket(), true)
 			a.send(&wire.Watch{Reports: true, Answers: true, Hellos: true, Lines: true})

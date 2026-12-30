@@ -464,7 +464,7 @@ func TestTheCursorIsFound(t *testing.T) {
 	for seed := range uint64(60) {
 		synctest.Test(t, func(t *testing.T) {
 			window, most := seed%2 == 0, []time.Duration{500 * ms, 250 * ms}[seed/2%2]
-			text := fmt.Sprintf("[cursor]\nblink = %q\nfind = { pane = \"#010203\", lines = \"#040506\", time = %d }\n[chords]\ncursor_find = \"f9\"\n[bindings]\ncursor_find = \"9\"\n",
+			text := fmt.Sprintf("[cursor]\nblink = %q\nfind = { pane = \"#010203\", lines = \"#040506\", time = %d }\n[keys.alterm]\ncursor_find = [\"f9\", \"prefix 9\"]\n",
 				[]string{"never", "always", "program"}[seed%3], most.Milliseconds())
 			if seed%5 == 0 {
 				text += "[colors]\nbackground = \"#101010\"\n"
@@ -552,7 +552,7 @@ func TestTheCursorIsFound(t *testing.T) {
 // Scrolled back past the cursor's line no row nor column is lit, and in the mode those of its cursor are
 func TestTheCursorIsFoundWhereItsViewIs(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		p := play(set(t, "[cursor]\nfind = { pane = \"#010203\", lines = \"#040506\" }\n[chords]\ncursor_find = \"f9\"\n"), true)
+		p := play(set(t, "[cursor]\nfind = { pane = \"#010203\", lines = \"#040506\" }\n[keys.alterm]\ncursor_find = \"f9\"\n"), true)
 		for _, c := range []struct {
 			keys string
 			x, y int // the cursor's cell, x -1 for none
@@ -681,7 +681,7 @@ func TestACursorBlinksAsTheSettingsHaveIt(t *testing.T) {
 // with no wake they would stay, and the cursor steady, until something else is drawn
 func TestTheMarksEndThoughAFrameTookTheRestOfTheirTime(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		p := newPointed(t, "[cursor]\nblink = \"always\"\n[chords]\ncursor_find = \"f9\"\n", true, 3)
+		p := newPointed(t, "[cursor]\nblink = \"always\"\n[keys.alterm]\ncursor_find = \"f9\"\n", true, 3)
 		p.asks(1, bar, true)
 		p.event(stroke(t, "f9"))
 		p.draw()
@@ -767,7 +767,7 @@ func TestAModifierTappedTwiceIsAKey(t *testing.T) {
 	} {
 		for seed, flags := range []uint32{0, 1, keyReleases | 1, keyReleases | 1<<3} {
 			synctest.Test(t, func(t *testing.T) {
-				p := newPointed(t, "tap_time = 400\nnested_chords = true\n[chords]\ncursor_find = \"ctrl_ctrl\"\n", seed%2 == 0, 1)
+				p := newPointed(t, "keys.tap_time = 400\nkeys.nested = true\n[keys.alterm]\ncursor_find = \"ctrl_ctrl\"\n", seed%2 == 0, 1)
 				p.at[1].State.Keys = uint8(flags)
 				p.handle(arrives(p.at[1]))
 				p.term.PollEvent() // the first answer
@@ -793,14 +793,14 @@ func TestAModifierTappedTwiceIsAKey(t *testing.T) {
 func TestTheReleasesOfTapsAreNobodyElses(t *testing.T) {
 	const full, releases = "Presses|Full Console|Protocol|Host", "Releases|Full Console|Protocol|Host"
 	last := func(p *pointed) string { return p.term.reports[len(p.term.reports)-1] }
-	bound := "[chords]\ncursor_find = \"ctrl_ctrl\"\n"
-	for text, want := range map[string]string{"": full, bound: full, "nested_chords = true\n" + bound: releases, "[bindings]\ncursor_find = \"alt_alt\"\n": releases,
-		"[select]\nleave = \"shift_shift\"\n": releases, "prefix = \"ctrl_ctrl\"\n": releases} {
+	bound := "[keys.alterm]\ncursor_find = \"ctrl_ctrl\"\n"
+	for text, want := range map[string]string{"": full, bound: full, "keys.nested = true\n" + bound: releases, "[keys.alterm]\ncursor_find = \"prefix alt_alt\"\n": releases,
+		"[keys.select]\nleave = \"shift_shift\"\n": releases, "keys.prefix = \"ctrl_ctrl\"\n": releases} {
 		if p := newPointed(t, text, false, 1); last(p) != want {
 			t.Errorf("nested, %q has the terminal asked for %s, want %s", text, last(p), want)
 		}
 	}
-	if p := newPointed(t, "key_form = \"legacy\"\n[bindings]\ncursor_find = \"alt_alt\"\n", false, 1); len(p.term.reports) > 0 {
+	if p := newPointed(t, "keys.nested_form = \"legacy\"\n[keys.alterm]\ncursor_find = \"prefix alt_alt\"\n", false, 1); len(p.term.reports) > 0 {
 		t.Errorf("in the legacy form the terminal is asked for %q", p.term.reports)
 	}
 	synctest.Test(t, func(t *testing.T) {
@@ -847,7 +847,7 @@ func TestAModifierTappedTwiceCountsWhereverItIsBound(t *testing.T) {
 	const once = "ctrl -ctrl @90 ctrl -ctrl"
 	none := func() {}
 	synctest.Test(t, func(t *testing.T) {
-		p := play(set(t, "[bindings]\nlist = [\"s\", \"alt_alt\"]\ncursor_find = \"ctrl_ctrl\"\ntext_leave = \"alt_alt\"\n[select]\nleave = \"ctrl_ctrl\"\n"), true)
+		p := play(set(t, "[keys.alterm]\nlist = [\"prefix s\", \"prefix alt_alt\"]\ncursor_find = \"prefix ctrl_ctrl\"\n[keys.text]\nleave = \"alt_alt\"\n[keys.select]\nleave = \"ctrl_ctrl\"\n"), true)
 		p.serve()
 		alone := func() { taken(t, p.client, once, none) }
 		if alone(); !p.caret.found.IsZero() {
@@ -874,7 +874,7 @@ func TestAModifierTappedTwiceCountsWhereverItIsBound(t *testing.T) {
 		}
 	})
 	synctest.Test(t, func(t *testing.T) {
-		p := play(set(t, "prefix = \"ctrl_ctrl\"\n[chords]\ncursor_find = \"alt_alt\"\n"), true)
+		p := play(set(t, "keys.prefix = \"ctrl_ctrl\"\n[keys.alterm]\ncursor_find = \"alt_alt\"\n"), true)
 		p.serve()
 		if taken(t, p.client, once, none); !p.leading {
 			t.Error("the prefix does not lead")

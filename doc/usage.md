@@ -6,7 +6,7 @@ What alterm does and the keys and commands for it. [settings.md](settings.md) sa
 - [The idea](#the-idea) and [the first keys](#the-first-keys)
 - [Commands of the shell](#commands-of-the-shell)
 - [The strip and the title](#the-strip-and-the-title), [the window](#the-window)
-- [Tabs, panes and groups](#tabs-panes-and-groups)
+- [Groups, tabs and panes](#groups-tabs-and-panes), [from tmux](#from-tmux)
 - [A selection by keys, and a search](#a-selection-by-keys-and-a-search)
 - [Sessions across a restart](#sessions-across-a-restart), [an update](#an-update)
 - [Panes by a script](#panes-by-a-script)
@@ -15,10 +15,17 @@ What alterm does and the keys and commands for it. [settings.md](settings.md) sa
 
 ## The idea
 
-A **session** is a program and its screen, most often your shell. It has a **pane**. Panes lie beside each other in a
-**tab**, and tabs in a **group**, which has a name. A server owns all of them. A window, or a terminal alterm runs in,
-is a **client** that shows one group. Close it, and everything goes on; start alterm again, from there or over ssh, and
-you find it as it was.
+A **group** has a name and holds **tabs**; a tab holds **panes**, beside each other; and a pane shows a **session**, a
+program and its screen, most often your shell. There may be many of each:
+
+```
+group work                    group mail
+  tab 1 nvim    two panes       tab 1 mutt    one pane
+  tab 2 logs    four panes
+```
+
+A server owns all of them. A window, or a terminal alterm runs in, is a **client** that shows one group. Close it, and
+everything goes on; start alterm again, from there or over ssh, and you find it as it was.
 
 Clients that show one group see the same tab, the same pane with the focus, and either types there. Each has its own
 view scrolled back, selection and zoom. The panes take the size of the client that typed last.
@@ -79,7 +86,7 @@ The window, or the terminal, has the **title** of the program in the pane with t
 - A program that sets none has that of the shell it was started from, and where there is none it is `alterm`.
 - A title goes with the program that set it. So one that a shell on another machine set goes as its `ssh` ends, and an
   editor's as you leave that. One that was stopped has its title back as it goes on.
-- One that a script sets goes with the script. To name a tab for good use the command `tab_name`.
+- One that a script sets goes with the script. To name a tab for good use the command `tab.name`.
 - For a shell to have one say so in its prompt: in bash `PS1='\[\e]0;\u@\h:\w\a\]'"$PS1"`, behind what sets `PS1`.
 - From one machine to a next over ssh, and back: alterm knows the first `ssh` alone. The title there is what the shells
   there set, as in any terminal.
@@ -98,30 +105,84 @@ The strip also says what went wrong or was read, until you press a key.
 - A press gives a pane the focus, a drag of the line between two moves it, and a press on a tab shows it.
 - Where a program takes the pointer, as an editor may, hold Shift to have it.
 
-## Tabs, panes and groups
+## Groups, tabs and panes
 
-Commands, to be bound in [`[bindings]` or `[chords]`](settings.md#keys):
+A command is called by the table of its key in the settings and its name there:
+[every command, and its keys](settings.md#every-command).
 
-- `split_right`, `split_down`: a new session beside the pane, in half its room and its directory
+**A group**, `group.`:
+
+- `new` asks for a name and shows a new group of it, with a shell in its first tab. A script, or a shell, has
+  `alterm new -group mail`
+- `next` and `prev` show the one after and before, round the last; with one group alone the strip says what makes another
+- `last` shows the one shown before, and `find` the one that has a text in its name, shown as you type: one named so,
+  else one that begins so, else any
+- `name` gives it another name, and `close` ends every session in it
+
+**A tab**, `tab.`:
+
+- `new`, `next`, `prev`, `last`, `name` and `close` are the same for tabs, and `show.tab_1` to `show.tab_10` show the one
+  at that place on the strip
+- `move_next` and `move_prev` move it along the strip, `move_group` to another group
+
+**A pane**, `pane.`:
+
+- `split_right`, `split_down`: a new session beside it, in half its room and its directory
 - `focus_left`, `focus_right`, `focus_up`, `focus_down`: the pane at that side, and past the tab's edge round to the
   other. Of several, the one that had the focus last
+- `fill`: it alone over its tab, and back
+- `sync`: what is typed in one of the tab's panes is typed in each, until it is given again or one pane is left
+- `close` ends its session. A tab goes with its last pane, and a group with its last tab
+
+**Where the panes lie**, `layout.`:
+
 - `border_left` and its like move the pane's border by [`step`](settings.md#the-panes) cells
 - `swap_left` and its like change places with the pane at that side; the focus goes along
-- `fill`: the pane alone over its tab, and back
 - `rotate`: each pane to the place of the one before
-- `layout_beside`, `layout_below`, `layout_tiled`, `layout_main`: side by side, one below another, in rows of as many,
-  or the pane in the left half and the rest beside it ([pictures](wire.md#a-layout))
-- `sync`: what is typed in one of the tab's panes is typed in each, until it is given again or one pane is left
-- `send_1` to `send_10`: the pane goes to the tab at that place, and you stay. With `send_next` and `send_prev` you go
-  along. `send_new` gives it a tab of its own, and `send_group` one in the group whose name you type
-- `tab_1` to `tab_10`, `tab_last`: show a tab; `tab_name` names it, `tab_close` ends it, `move_next` and `move_prev`
-  move it along the strip, `move_group` to another group
-- `group_new`, `group_name`, `group_end`, `group_next`, `group_prev`, `group_last` do for groups what those do for tabs
-- `group_find`: the group that has a text in its name, shown as you type: one named so, else one that begins so, else
-  any
+- `beside`, `below`, `tiled`, `main`: side by side, one below another, in rows of as many, or the pane in the left half
+  and the rest beside it ([pictures](wire.md#a-layout))
 
-A text is typed on the strip: `enter` takes it, `escape` leaves it. `tab_close` and `group_end` ask first, and `y` is
+**A pane to another tab**, `send.`:
+
+- `tab_1` to `tab_10`: to the tab at that place, and you stay. With `next` and `prev` you go along
+- `new` gives it a tab of its own, and `group` one in the group whose name you type
+
+**The list**, `alterm.list`, has all of them, a line each: `up`, `down` or `k`, `j` choose, `enter` goes there, whichever
+group that is in, `escape` leaves.
+
+A text is typed on the strip: `enter` takes it, `escape` leaves it. `tab.close` and `group.close` ask first, and `y` is
 yes.
+
+### From tmux
+
+What tmux calls a session is a **group** here, its window a **tab**, and its pane a pane. A session, here, is what runs
+in one pane.
+
+```
+tmux                                    alterm
+new-session -s mail                     alterm new -group mail, or the command group.new
+attach -t mail                          alterm attach mail
+switch-client -n, -p, -l                group.next, group.prev, group.last
+choose-tree                             alterm.list
+rename-session, kill-session            group.name, group.close
+new-window, next-window, last-window    tab.new, tab.next, tab.last
+select-window -t :3                     show.tab_3
+rename-window, kill-window              tab.name, tab.close
+split-window -h, -v                     pane.split_right, pane.split_down
+select-pane -L                          pane.focus_left
+resize-pane -L, -Z                      layout.border_left, pane.fill
+swap-pane, rotate-window                layout.swap_left, layout.rotate
+break-pane, join-pane -t :3             send.new, send.tab_3
+select-layout tiled                     layout.tiled
+setw synchronize-panes                  pane.sync
+copy-mode, choose-buffer                view.select, clipboard.list
+detach-client, source-file              alterm.detach, alterm.reload
+```
+
+[tmux's keys](settings.md#tmuxs-keys-or-near-them) are a block to paste. What `tmux-resurrect` and `tmux-continuum` do
+alterm does [by itself](#sessions-across-a-restart), and a script has [commands too](#panes-by-a-script). Not there: a
+list of the keys, a command for the pane that had the focus last, a prompt for commands, and a message that goes by
+itself ([todo.md](todo.md)).
 
 ## A selection by keys, and a search
 
@@ -253,8 +314,8 @@ key was pressed over:
 [programs]
 work = { run = ["sh", "-ec", "cd \"$(alterm facts dir)\"; a=$(alterm new -d nvim); b=$(alterm split -d -pane $a right htop); alterm split -d -pane $b down make watch; alterm focus -pane $a"], place = "background" }
 
-[bindings]
-work = "W"
+[keys.program]
+work = "prefix W"
 ```
 
 tmux's commands for the same: `new-window -d`, `split-window`, `send-keys`, `capture-pane -p`, `display-message -p`,
@@ -270,12 +331,12 @@ itself:
 - **Text, size, colors, fonts** are the terminal's. Zoom, full screen, `[colors]` and the font settings do nothing
   nested.
 - **The pointer** is the terminal's, so its own selection and wheel work. With
-  [`pointer = "alterm"`](settings.md#the-pointer) it is alterm's as in the window, and links open where alterm runs,
+  [`nested = "alterm"`](settings.md#the-pointer) in `[pointer]` it is alterm's as in the window, and links open where alterm runs,
   over ssh on the far machine.
 - **A paste** is the terminal's own. A copy is sent to it (OSC 52), which it may refuse without a word: tmux takes one
   with `set-clipboard on`, xterm with `allowWindowOps`.
-- **Chords** with no prefix count only with [`nested_chords`](settings.md#chords-in-a-terminal), as the terminal keeps
-  some.
+- **Keys pressed alone**, with no prefix, count only with
+  [`nested = true`](settings.md#keys-pressed-alone-in-a-terminal) in `[keys]`, as the terminal keeps some.
 - **The cursor** blinks at the terminal's speed.
 - **A `wedge` and a `band`** at the focused pane are drawn by characters.
 - **A crash**, or a `kill -9`, gives the terminal back as it was, by a second process, `terminal-guard`, and says what
@@ -303,7 +364,7 @@ window is Wayland's own, and else X11's. It is drawn pixel for pixel at any scal
 
 - **Colors** (OSC 4, 10 to 19) it did not set are those of the client that typed last in its pane: in a window
   `[colors]`, nested the terminal's own. Where that tells none they are xterm's, light on black.
-- **To set the clipboard** (OSC 52) it may with [`program_copy`](settings.md#programs-in-a-pane): Neovim, from 0.12 on,
+- **To set the clipboard** (OSC 52) it may with [`program_copy`](settings.md#the-clipboard): Neovim, from 0.12 on,
   copies so over ssh with no setting of its own.
 - **To read it** only with `program_paste`, in the pane and the window with the focus. Else it is told that there is
   nothing. A text past 1 MiB is not given, and nested none is.

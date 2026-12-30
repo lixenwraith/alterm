@@ -21,53 +21,59 @@ import (
 )
 
 // paneKeys are settings that bind each command of tabs, panes and groups, alone
-const paneKeys = `[chords]
+const paneKeys = `[keys.tab]
 new = "f1"
-kill = "f2"
 next = "alt_right"
 prev = "alt_left"
-tab_last = "alt_t"
-tab_1 = "alt_1"
-tab_2 = "alt_2"
-tab_name = "alt_n"
-tab_close = "alt_c"
+last = "alt_t"
+name = "alt_n"
+close = "alt_c"
 move_next = "alt_shift_right"
 move_prev = "alt_shift_left"
+move_group = "alt_y"
+[keys.pane]
+close = "f2"
 split_right = "alt_r"
 split_down = "alt_d"
 focus_left = "alt_h"
 focus_right = "alt_l"
 focus_up = "alt_k"
 focus_down = "alt_j"
+fill = "alt_f"
+sync = "alt_a"
+[keys.show]
+tab_1 = "alt_1"
+tab_2 = "alt_2"
+[keys.layout]
 border_left = "ctrl_alt_h"
 border_right = "ctrl_alt_l"
 border_up = "ctrl_alt_k"
 border_down = "ctrl_alt_j"
-fill = "alt_f"
 rotate = "alt_o"
-send_1 = "alt_s"
-send_2 = "alt_w"
-send_next = "f3"
-send_prev = "f4"
-send_new = "f5"
-group_new = "f6"
-group_name = "f7"
-group_end = "f8"
-group_next = "f9"
-group_prev = "f10"
-group_last = "f11"
-group_find = "alt_g"
 swap_left = "alt_shift_h"
 swap_right = "alt_shift_l"
 swap_up = "alt_shift_k"
 swap_down = "alt_shift_j"
-layout_beside = "alt_v"
-layout_below = "alt_b"
-layout_tiled = "alt_u"
-layout_main = "alt_m"
-sync = "alt_a"
-send_group = "alt_e"
-move_group = "alt_y"
+beside = "alt_v"
+below = "alt_b"
+tiled = "alt_u"
+main = "alt_m"
+[keys.send]
+tab_1 = "alt_s"
+tab_2 = "alt_w"
+next = "f3"
+prev = "f4"
+new = "f5"
+group = "alt_e"
+[keys.group]
+new = "f6"
+name = "f7"
+close = "f8"
+next = "f9"
+prev = "f10"
+last = "f11"
+find = "alt_g"
+[keys.alterm]
 list = "f12"
 detach = "alt_q"
 `
@@ -180,7 +186,7 @@ func (h *hub) lettered(names map[uint32]string) string {
 // Each command does to the tree what its name says, whichever tab and pane it is over: those of the
 // table one after another, on the tree that the one before left
 func TestEachCommandChangesTheTree(t *testing.T) {
-	o := overHub(t, set(t, "nested_chords = true\n"+paneKeys), 81, 25)
+	o := overHub(t, set(t, "keys.nested = true\n"+paneKeys), 81, 25)
 	names := map[uint32]string{} // each number as a letter, by its session's first
 	tree := func() string { return o.hub.lettered(names) }
 	for _, c := range []struct{ keys, want string }{
@@ -233,11 +239,41 @@ func TestEachCommandChangesTheTree(t *testing.T) {
 	}
 }
 
+// The keys to the next group and the one before say with one group alone what makes another, by its key there is, and
+// go there once there are two. The list has each line say what it is of, and the key that opened it leaves it.
+func TestAGroupAloneSaysWhatMakesAnother(t *testing.T) {
+	bound := "keys.nested = true\n" + paneKeys
+	for _, c := range []struct{ was, is, how string }{{"", "", "f6"}, {`new = "f6"`, `new = ["alt_z", "prefix C"]`, "ctrl_b C"}, {`new = "f6"`, `new = ""`, "alterm new -group name"}} {
+		o := overHub(t, set(t, strings.Replace(bound, c.was, c.is, 1)), 60, 9)
+		o.settles()
+		for _, k := range []string{"f9", "f10"} {
+			o.press(k)
+			if want := "main is the only group: " + c.how + " makes another"; o.message != want {
+				t.Errorf("%s says %q, want %q", k, o.message, want)
+			}
+		}
+	}
+	o := overHub(t, set(t, bound), 60, 9)
+	o.press("f6 d e v enter")
+	o.settles()
+	o.press("alt_r f9")
+	if o.settles(); o.message != "" || o.groupOf(o.group).Name != "main" {
+		t.Errorf("with two it says %q in %s", o.message, o.groupOf(o.group).Name)
+	}
+	o.press("f12")
+	if want := []string{"group main", "  tab 1, shown", "group dev", "  tab 1, shown"}; o.list == nil || !slices.Equal(slices.DeleteFunc(slices.Clone(o.list.view.Lines), func(l string) bool { return strings.HasPrefix(l, "    ") }), want) {
+		t.Errorf("the list is %+v", o.list)
+	}
+	if o.press("f12"); o.list != nil {
+		t.Error("the key that opened the list leaves it open")
+	}
+}
+
 // Each command that a script has too asks the server for that, by one message, of the pane with the focus or of its tab.
 // Refused, it leaves all as it was and the strip says why; and done, the client shows what the tree is then, its own group
 // for as long as there is one. One that has nothing to do says nothing.
 func TestEachCommandOfAScriptsAsksForIt(t *testing.T) {
-	cfg := set(t, "nested_chords = true\n"+paneKeys)
+	cfg := set(t, "keys.nested = true\n"+paneKeys)
 	for _, c := range []struct{ ahead, keys, asks, then, shows string }{
 		{"", "alt_shift_h", "PaneSwap c, to a", "main: =(c*|(b/a)) d*; dev: =e*", "main"},
 		{"alt_h", "alt_shift_l", "PaneSwap a, to c", "main: =(c|(b/a*)) d*; dev: =e*", "main"}, // the one that had the focus last
@@ -320,7 +356,7 @@ func TestEachCommandOfAScriptsAsksForIt(t *testing.T) {
 // told once; and each is in the frame there, with the borders between them, and that they are synced on the
 // strip, whatever is done to the tree, by it or another client, and whatever its window's size
 func TestAClientIsAttachedToThePanesItShows(t *testing.T) {
-	cfg := set(t, "nested_chords = true\n"+paneKeys)
+	cfg := set(t, "keys.nested = true\n"+paneKeys)
 	keys := strings.Fields("f1 f2 alt_right alt_t alt_r alt_r alt_d alt_d alt_h alt_l alt_k alt_j ctrl_alt_h ctrl_alt_l ctrl_alt_k ctrl_alt_j alt_f alt_o alt_s f3 f5 f9 f11 x " +
 		"alt_shift_h alt_shift_l alt_shift_k alt_shift_j alt_v alt_b alt_u alt_m alt_a")
 	most, alone, fills, synced := 0, 0, 0, 0
@@ -442,7 +478,7 @@ func TestAClientIsAttachedToThePanesItShows(t *testing.T) {
 // server answers: each client whose keys come all at once has them where one has that waits for each
 // answer, and leaves the tree as that does
 func TestKeysReachThePaneTheFocusComesTo(t *testing.T) {
-	cfg := set(t, "nested_chords = true\n"+paneKeys)
+	cfg := set(t, "keys.nested = true\n"+paneKeys)
 	moves := strings.Fields("f1 alt_right alt_left alt_t alt_1 alt_2 alt_r alt_d alt_h alt_l alt_k alt_j alt_f alt_o alt_s alt_w f3 f4 f5 f9 f11 f2 alt_shift_left " +
 		"alt_shift_h alt_shift_l alt_shift_k alt_shift_j alt_v alt_b alt_u alt_m alt_a")
 	typed, moved, came := 0, 0, 0
@@ -497,7 +533,7 @@ func TestKeysReachThePaneTheFocusComesTo(t *testing.T) {
 // each cluster's number names: text, a selection, history scrolled back, and the mode; and as one of
 // them writes no cell but its own is another
 func TestAFrameOfFourPanesIsEachOnesOwn(t *testing.T) {
-	cfg := set(t, "nested_chords = true\npointer = \"alterm\"\n"+paneKeys)
+	cfg := set(t, "keys.nested = true\npointer.nested = \"alterm\"\n"+paneKeys)
 	n := func(id uint32, at size) numbered {
 		return numbered{cols: at[0], rows: at[1], lines: 100 * int(id), held: 100}
 	}
@@ -626,7 +662,7 @@ func TestTheBordersAreInTheSettingsStyles(t *testing.T) {
 		"": {{Rune: '│', Attrs: own}, {Rune: '│', Fg: green, Attrs: terminal.AttrBgDefault}},
 		"[panes]\nline = { style = \"#f00000\" }\nfocused = { style = \"bold on #0000f0\" }\n": {{Rune: '│', Fg: red, Attrs: terminal.AttrBgDefault}, {Rune: '│', Fg: red, Bg: blue, Attrs: terminal.AttrBold}},
 	} {
-		o := overHub(t, set(t, "nested_chords = true\n"+text+paneKeys), 21, 9)
+		o := overHub(t, set(t, "keys.nested = true\n"+text+paneKeys), 21, 9)
 		o.press("alt_r")
 		o.settles()
 		frame, _ := o.term.last()
@@ -659,7 +695,7 @@ func TestABandNestedIsAsTheTerminalHasIt(t *testing.T) {
 			on = d
 		}
 		o := &over{t: t, hub: newHub(), term: d.fake}
-		o.client = newClient(on, io.Discard, set(t, "nested_chords = true\n"+c.text+paneKeys))
+		o.client = newClient(on, io.Discard, set(t, "keys.nested = true\n"+c.text+paneKeys))
 		o.hub.serves(o.client, Ask{})
 		o.settles()
 		o.press("alt_d")
@@ -678,7 +714,7 @@ func TestABandNestedIsAsTheTerminalHasIt(t *testing.T) {
 // pane given the focus, and has the panes take its sizes though it typed nothing; it starts a session
 // where there is no group or it is asked to; and it shows none that is not there
 func TestAClientStartsWhereItIsAsked(t *testing.T) {
-	cfg := set(t, "nested_chords = true\n"+paneKeys)
+	cfg := set(t, "keys.nested = true\n"+paneKeys)
 	there := func() *hub { // main with two tabs, the first of two panes; and dev
 		o := overHub(t, cfg, 80, 25)
 		for _, k := range []string{"alt_r", "f1", "f6 d e v enter"} {
@@ -756,7 +792,7 @@ func TestAClientStartsWhereItIsAsked(t *testing.T) {
 // A group gone, the client shows the one it showed before, or where that is gone the one that comes to
 // its place; and any tree that is not whole ends it
 func TestAGroupGoneGivesWayToTheOneBefore(t *testing.T) {
-	o := overHub(t, set(t, "nested_chords = true\n"+paneKeys), 80, 25)
+	o := overHub(t, set(t, "keys.nested = true\n"+paneKeys), 80, 25)
 	for _, name := range []string{"b", "c", "d", "e"} {
 		o.press("f6 " + name + " enter")
 		o.settles()
@@ -830,8 +866,8 @@ func (o *over) button(x, y int, act terminal.MouseAction) {
 // Where the terminal keeps the pointer no press is any's but the focused pane's program's.
 func TestAPressIsThePanesItIsOn(t *testing.T) {
 	const strip = "[strip]\ntab = { text = \"{number}{number}{number}\" }\n" // each cell of a tab says which it is
-	for _, set1 := range []string{"pointer = \"alterm\"\n" + strip, "pointer = \"alterm\"\n" + strip + "row = \"tabs\"\nat = \"top\"\nalign = \"center\"\n", "pointer = \"terminal\"\n" + strip} {
-		o := ofPanes(t, set(t, "nested_chords = true\n"+set1+paneKeys), 33, 11, "f1 f1 alt_1 alt_r alt_d alt_h alt_d")
+	for _, set1 := range []string{"pointer.nested = \"alterm\"\n" + strip, "pointer.nested = \"alterm\"\n" + strip + "row = \"tabs\"\nat = \"top\"\nalign = \"center\"\n", "pointer.nested = \"terminal\"\n" + strip} {
+		o := ofPanes(t, set(t, "keys.nested = true\n"+set1+paneKeys), 33, 11, "f1 f1 alt_1 alt_r alt_d alt_h alt_d")
 		alterms, focused, theirs, tabs := o.cfg.Pointer == config.PointerAlterm, 0, 0, 0
 		home, g := o.tab.ID, o.hub.groups[0]
 		for y := range o.term.h {
@@ -881,7 +917,7 @@ func TestAPressIsThePanesItIsOn(t *testing.T) {
 // of its split does, whether the server answers at once or late: then but for where the pointer is by the
 // time it does, it asks for nothing between
 func TestABorderGoesWithThePointer(t *testing.T) {
-	cfg, moves := set(t, "pointer = \"alterm\"\nnested_chords = true\n"+paneKeys), 0
+	cfg, moves := set(t, "pointer.nested = \"alterm\"\nkeys.nested = true\n"+paneKeys), 0
 	for seed := range uint64(200) {
 		rng := rand.New(rand.NewPCG(seed, 71))
 		o := ofPanes(t, cfg, 30+rng.IntN(40), 12+rng.IntN(20), "alt_r")
@@ -946,7 +982,7 @@ func TestABorderGoesWithThePointer(t *testing.T) {
 // where it asks, by its own cells, and else that one's history scrolls. On the strip or a line it is the
 // focused pane's.
 func TestTheWheelIsThePanesItIsOver(t *testing.T) {
-	o := ofPanes(t, set(t, "pointer = \"alterm\"\nnested_chords = true\n"+paneKeys), 41, 12, "alt_r alt_d f2 alt_d") // the first beside two, the last with the focus
+	o := ofPanes(t, set(t, "pointer.nested = \"alterm\"\nkeys.nested = true\n"+paneKeys), 41, 12, "alt_r alt_d f2 alt_d") // the first beside two, the last with the focus
 	for _, s := range o.panes[1:] {
 		s.screen.State.Lines, s.screen.State.History, s.screen.State.Modes = 50, 50, 0
 	}
@@ -987,7 +1023,7 @@ func TestTheWheelIsThePanesItIsOver(t *testing.T) {
 // without the focus begins a selection there as it brings that, whose drag ends at the pane's edge, and
 // the drags and the release of one that a program took are told that at its nearest cell
 func TestAButtonHeldIsThePanesItsPressWasOn(t *testing.T) {
-	o := ofPanes(t, set(t, "pointer = \"alterm\"\nnested_chords = true\n"+paneKeys), 41, 12, "alt_r alt_h") // 1* | 3
+	o := ofPanes(t, set(t, "pointer.nested = \"alterm\"\nkeys.nested = true\n"+paneKeys), 41, 12, "alt_r alt_h") // 1* | 3
 	first, second := o.panes[0], o.panes[1]
 	second.screen.State.Modes = core.ModeCursorVisible
 	o.button(25, 0, goesDown)
@@ -1076,7 +1112,7 @@ func TestAButtonHeldIsThePanesItsPressWasOn(t *testing.T) {
 
 // The link under the pointer is shown and opened in whichever pane it is
 func TestALinkIsShownInThePaneUnderThePointer(t *testing.T) {
-	o := ofPanes(t, set(t, "pointer = \"alterm\"\nnested_chords = true\n"+paneKeys), 41, 12, "alt_r alt_h") // 1* | 3
+	o := ofPanes(t, set(t, "pointer.nested = \"alterm\"\nkeys.nested = true\n"+paneKeys), 41, 12, "alt_r alt_h") // 1* | 3
 	for i, s := range o.panes {
 		s.linked, s.uris = true, map[uint32]string{1: fmt.Sprintf("x://%d", i)}
 		s.screen.Extras = slices.Repeat([]core.Extra{{Link: 1}}, len(s.screen.Cells))
@@ -1103,7 +1139,7 @@ func TestALinkIsShownInThePaneUnderThePointer(t *testing.T) {
 func TestThePointerIsReportedForAnyPane(t *testing.T) {
 	const click, drags, moves = terminal.MouseModeClick, terminal.MouseModeDrag, terminal.MouseModeMotion
 	for pointer, want := range map[string][3]terminal.MouseMode{"alterm": {click | drags, click | drags | moves, click | drags}, "terminal": {click | drags, 0, 0}} {
-		o := ofPanes(t, set(t, "nested_chords = true\npointer = \""+pointer+"\"\n"+paneKeys), 41, 12, "alt_r alt_h")
+		o := ofPanes(t, set(t, "keys.nested = true\npointer.nested = \""+pointer+"\"\n"+paneKeys), 41, 12, "alt_r alt_h")
 		got := [3]terminal.MouseMode{o.term.mode()}
 		for i, modes := range []core.Mode{core.ModeMouseMotion, 0} {
 			o.panes[0].screen.State.Modes = core.ModeCursorVisible
@@ -1122,7 +1158,7 @@ func TestThePointerIsReportedForAnyPane(t *testing.T) {
 // with it, that ahead of any other, and of those alike the next after the one shown; and that group as the
 // text is taken
 func TestAGroupIsFoundByAPartOfItsName(t *testing.T) {
-	cfg := set(t, "nested_chords = true\n"+paneKeys)
+	cfg := set(t, "keys.nested = true\n"+paneKeys)
 	for _, c := range []struct{ typed, want string }{
 		{"l", "logs"}, {"lo", "logs"}, {"loc", "local"}, {"local", "local"}, {"o", "remote"}, {"rem", "remote"}, {"REM", ""}, {"D", "Dev"}, {"d", "Dev"}, {"dev", "Dev"},
 		{"dev2", "a dev2"}, {"v2", "a dev2"}, {"none", ""}, {"", ""},
@@ -1161,8 +1197,8 @@ func TestAGroupIsFoundByAPartOfItsName(t *testing.T) {
 // the one before, whichever of those commands that is; and any other key, or that one later, is as with no prefix: the
 // program's, a chord, or the prefix again. The strip says that it leads for as long as it does.
 func TestAKeyRepeatsBehindOnePrefix(t *testing.T) {
-	cfg := set(t, "nested_chords = true\nrepeats = [\"border_left\", \"border_right\", \"lock\", \"group_new\"]\nrepeat_time = 300\n[programs]\nlock = { run = [\"a\"], place = \"background\" }\n"+
-		"[bindings]\nborder_left = \"H\"\nborder_right = \"L\"\nlock = \"x\"\ngroup_new = \"g\"\nrotate = \"r\"\n[chords]\nswap_left = \"alt_h\"\n")
+	cfg := set(t, "keys.nested = true\nkeys.repeats = [\"layout.border_left\", \"layout.border_right\", \"program.lock\", \"group.new\"]\nkeys.repeat_time = 300\n[programs]\nlock = { run = [\"a\"], place = \"background\" }\n"+
+		"[keys.layout]\nborder_left = \"prefix H\"\nborder_right = \"prefix L\"\nrotate = \"prefix r\"\nswap_left = \"alt_h\"\n[keys.program]\nlock = \"prefix x\"\n[keys.group]\nnew = \"prefix g\"\n")
 	const none, leads, repeats = 0, 1, 2
 	steps, ends, held := 0, 0, 0
 	for seed := range uint64(200) {

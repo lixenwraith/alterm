@@ -128,7 +128,7 @@ func (c *client) later(ev terminal.Event) bool {
 		return false
 	}
 	if s := c.focus; s != nil && s.mode != nil && s.mode.out != 0 && len(c.asks) == 0 && c.list == nil {
-		if cmd, bound := c.cfg.Select.Command(ev, config.InMode); bound && (cmd == config.CommandDrop || cmd == config.CommandLeave) {
+		if cmd, bound := c.cfg.Keys[config.InMode].Command(ev); bound && (cmd == config.CommandDrop || cmd == config.CommandLeave) {
 			c.queue = c.queue[:0]
 			return false
 		}
@@ -393,23 +393,20 @@ func (c *client) drops(s *session) {
 	}
 }
 
-// press does what a key asks in the mode or to a text typed, none of which is the program's: over a
-// text the keys bound there, in the mode its own, then with no prefix set the bindings, and the chords
-// where those count; and over a text any other is typed
+// press does what a key asks in the mode or to a text typed, none of which is the program's: by the keys of
+// either, then with no prefix set by those behind it, and by those pressed alone where these count; and over a
+// text any other is typed
 func (c *client) press(s *session, ev terminal.Event) {
-	keys := c.cfg.Bindings
-	var cmd config.Command
-	bound := false
-	if c.typing == nil {
-		cmd, bound = c.cfg.Select.Command(ev, config.InMode)
-	} else if cmd, bound = keys.Command(ev, config.OverText); !bound && c.chorded {
-		cmd, bound = c.cfg.Chords.Command(ev, config.OverText)
+	keys, at := &c.cfg.Keys, config.InMode
+	if c.typing != nil {
+		at = config.OverText
 	}
+	cmd, bound := keys[at].Command(ev)
 	if !bound && c.cfg.Prefix == (config.Chord{}) {
-		cmd, bound = keys.Command(ev, config.AfterPrefix)
+		cmd, bound = keys[config.AfterPrefix].Command(ev)
 	}
 	if !bound && c.chorded {
-		cmd, bound = c.cfg.Chords.Command(ev, config.Alone)
+		cmd, bound = keys[config.Alone].Command(ev)
 	}
 	switch {
 	case bound:

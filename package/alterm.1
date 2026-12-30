@@ -45,8 +45,9 @@ the one it is run in.
 Put this alterm in the running server's place, its sessions kept.
 .TP
 .BR "alterm settings " [ \-n ]
-Make the settings file where there is none, and else add to it the keys it
-lacks, with their comments, and say what was done, by its lines.
+Make the settings file where there is none, with every setting and what it is, and else add to it the
+keys it lacks, with their comments, and say what was done, by its lines.
+One from before v0.50.0 is written anew with its values, and kept beside as it was.
 With
 .B \-n
 say it alone, and write nothing.
@@ -144,7 +145,9 @@ the end of the session shown,
 a selection by keys, and
 .B d
 detaches: the client ends, and all it showed goes on.
-The settings file has every command and its keys.
+The settings file has every command and its keys, under
+.BR [keys] ,
+those that make a group of tabs and go to another among them.
 .SH ENVIRONMENT
 .TP
 .B TERMINAL_WINDOW

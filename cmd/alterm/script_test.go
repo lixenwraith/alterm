@@ -659,7 +659,7 @@ func TestWhatIsReadIsWhatIsShown(t *testing.T) {
 
 // Lines read while more come are each there once and in their order, or it is told that some are gone
 func TestRowsReadWhileAProgramWritesAreInTheirOrder(t *testing.T) {
-	cfg := own(t, "i=0; while :; do i=$((i+1)); echo $i; [ $((i % 500)) -gt 0 ] || sleep 0.002; done\n", "history = 40000\n")
+	cfg := own(t, "i=0; while :; do i=$((i+1)); echo $i; [ $((i % 500)) -gt 0 ] || sleep 0.002; done\n", "session.history = 40000\n")
 	id, err := client.New(cfg, "", 0, nil)
 	if err != nil {
 		t.Fatal(err)

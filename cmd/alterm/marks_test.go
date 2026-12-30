@@ -54,7 +54,7 @@ func TestWhatAShellsCommandPrintedIsCopied(t *testing.T) {
 				t.Fatal(err)
 			}
 			cfg := own(t, fmt.Sprintf("export HOME=%s LC_ALL=C.UTF-8 TERM=xterm-256color; unset ZDOTDIR XDG_CONFIG_HOME; exec %s %s\n", home, exe, sh.args),
-				"nested_chords = true\n[chords]\noutput_copy = \"alt_e\"\ncommand_copy = \"alt_g\"\nfailed_prev = \"alt_c\"\n")
+				"keys.nested = true\n[keys.shell]\noutput_copy = \"alt_e\"\ncommand_copy = \"alt_g\"\nfailed_prev = \"alt_c\"\n")
 			o, _ := nest(cfg, client.Ask{New: true})
 			o.shows(t, "$ ")
 			copied := func(key, what, want string) { // asked for again until the command is done

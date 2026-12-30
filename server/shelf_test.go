@@ -1225,7 +1225,7 @@ func TestAFileThatIsNotBroughtBackIsLeft(t *testing.T) {
 	})
 	t.Run("has no shell", func(t *testing.T) {
 		t.Parallel()
-		s := setStage(t, "alterm", "shell = \"/no/shell\"\n"+eachSecond)
+		s := setStage(t, "alterm", "session.shell = \"/no/shell\"\n"+eachSecond)
 		put(s, good, 0o600)
 		cmd := s.serves()
 		if got := s.says(); !strings.HasPrefix(got, "what was kept is not brought back, and is for the next start: it is not back: ") {
@@ -1258,7 +1258,7 @@ func TestAPaneComesBackWithItsProgramOrSaysWhatItLost(t *testing.T) {
 	os.WriteFile(filepath.Join(s.dir, ".inputrc"), []byte("set enable-bracketed-paste off\n"), 0o600)
 	sleep, _ := exec.LookPath("sleep")
 	os.Symlink(sleep, nap)
-	os.WriteFile(s.settings, []byte(fmt.Sprintf("shell = %q\n%shistory = 50\n[restore.programs]\nnap = [{ file = \"Session.vim\", run = [\"echo\", \"it's \\\\ $HOME\"] }, { run = [\"echo\", \"none\"] }]\n", shell, eachSecond)), 0o600)
+	os.WriteFile(s.settings, []byte(fmt.Sprintf("session.shell = %q\n%shistory = 50\n[restore.programs]\nnap = [{ file = \"Session.vim\", run = [\"echo\", \"it's \\\\ $HOME\"] }, { run = [\"echo\", \"none\"] }]\n", shell, eachSecond)), 0o600)
 	dirs := map[string]string{}
 	for _, name := range []string{"with", "without", "others", "gone"} {
 		dirs[name] = filepath.Join(s.dir, name)
@@ -1404,7 +1404,7 @@ func TestAnArgumentReachesTheProgramAsItWas(t *testing.T) {
 			for i := range words {
 				args, run = append(args, `".*"`), append(run, fmt.Sprintf(`"{%d}"`, i+4))
 			}
-			os.WriteFile(s.settings, []byte(fmt.Sprintf("shell = %q\n%s[restore.programs]\nnap = { args = [%s], run = [%s] }\n", path, eachSecond, strings.Join(args, ", "), strings.Join(run, ", "))), 0o600)
+			os.WriteFile(s.settings, []byte(fmt.Sprintf("session.shell = %q\n%s[restore.programs]\nnap = { args = [%s], run = [%s] }\n", path, eachSecond, strings.Join(args, ", "), strings.Join(run, ", "))), 0o600)
 			cmd := s.serves()
 			c := s.watcher()
 			c.opens(s.dir, wire.Place{}, append([]string{nap, "-c", pause, "nap"}, words...)...)
@@ -1452,7 +1452,7 @@ func TestAShellIsToldByWhatItIs(t *testing.T) {
 			sleep, _ := exec.LookPath("sleep")
 			os.Symlink(sleep, nap)
 			set := func(shell string) {
-				os.WriteFile(s.settings, []byte(fmt.Sprintf("shell = %q\n%s[restore.programs]\nnap = { run = [\"echo\", \"run again\"] }\n", shell, eachSecond)), 0o600)
+				os.WriteFile(s.settings, []byte(fmt.Sprintf("session.shell = %q\n%s[restore.programs]\nnap = { run = [\"echo\", \"run again\"] }\n", shell, eachSecond)), 0o600)
 			}
 			if set(script); of.reads != "" { // there is no shell there to run nap from
 				set(bash)

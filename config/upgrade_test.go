@@ -2,7 +2,6 @@ package config
 
 import (
 	"bytes"
-	"cmp"
 	"errors"
 	"flag"
 	"fmt"
@@ -31,7 +30,7 @@ func TestTheDefaultsAreTheSettingsFile(t *testing.T) {
 	f, l := spelledOut(false)
 	text := fmt.Sprintf("// Code generated from alterm.toml by TestTheDefaultsAreTheSettingsFile. DO NOT EDIT.\n\npackage config\n\n"+
 		"func ownAs() (file, loose) {\nreturn %#v,\n%#v\n}\n", f, l)
-	for _, short := range [][2]string{{"github.com/lixenwraith/alterm/config.", ""}, {"config.", ""}, {"interface {}", "any"}, {"}, \"", "},\n\""}, {", Bindings:", ",\nBindings:"}, {", Strip:", ",\nStrip:"}} {
+	for _, short := range [][2]string{{"github.com/lixenwraith/alterm/config.", ""}, {"config.", ""}, {"interface {}", "any"}, {"}, \"", "},\n\""}, {", Keys:", ",\nKeys:"}, {", Strip:", ",\nStrip:"}} {
 		text = strings.ReplaceAll(text, short[0], short[1])
 	}
 	want, err := format.Source([]byte(text))
@@ -71,10 +70,20 @@ func TestTheSettingsFileIsTheDefaults(t *testing.T) {
 				}
 				continue
 			}
-			for _, c := range commands {
-				if _, there := (*keys)[c.name]; there != (c.at&tables[i].at != 0) {
-					t.Errorf("%s.%s is there: %v", tables[i].name, c.name, there)
+			n := 0
+			for _, names := range commands {
+				for _, as := range names {
+					if int(as.in) != i {
+						continue
+					}
+					if _, there := (*keys)[as.name]; !there {
+						t.Errorf("keys.%s is not there", as)
+					}
+					n++
 				}
+			}
+			if len(*keys) != n {
+				t.Errorf("%v has %d keys, and alterm %d", tableOf(i), len(*keys), n)
 			}
 		}
 	}
@@ -87,7 +96,7 @@ func TestTheSettingsFileIsTheDefaults(t *testing.T) {
 		for f := range of.Fields() {
 			name := f.Tag.Get("toml")
 			v, there := tree[name]
-			if table, ok := v.(map[string]any); ok && f.Type.Kind() == reflect.Struct && at == "" {
+			if table, ok := v.(map[string]any); ok && f.Type.Kind() == reflect.Struct && (at == "" || isTable(toml.Key{strings.TrimSuffix(at, "."), name})) {
 				keys(name+".", f.Type, table)
 			} else if !there {
 				t.Errorf("%s%s is not there", at, name)
@@ -119,7 +128,7 @@ func TestTheDocumentsHaveEverySetting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	family := regexp.MustCompile(`^(tab|send)_([2-9])$`)
+	family := regexp.MustCompile(`^tab_[2-9]$`)
 	var has func(at string, tree map[string]any)
 	has = func(at string, tree map[string]any) {
 		for name, v := range tree {
@@ -177,9 +186,15 @@ func TestNoKeyIsAWordOfLuas(t *testing.T) {
 
 // others are values of each key but its default, spelled some of the ways TOML has for them
 var others = map[string][]string{
-	"frontend": {`"nested"`}, "maximized": {"true"}, "vsync": {"false"}, "text_size": {"32", "0x20"}, "system_fonts": {"false"}, "fallback_fonts": {`["/a.ttf", "/b.ttc#1"]`, `["Hack Nerd Font"]`, "[\n  \"/a.ttf\", # icons\n]"},
-	"pointer": {`"alterm"`}, "pointer_modifier": {`"alt"`}, "zoom_modifier": {`""`, `'alt'`}, "key_form": {`"legacy"`}, "nested_chords": {"true"}, "shell": {`"/bin/sh"`}, "history": {"5", "1_000"},
-	"program_copy": {"false"}, "prefix": {`"ctrl_a"`, `"f12"`, `"c"`}, "tap_time": {"300"}, "repeats": {`["next"]`, `[]`, "[\n  \"border_left\", # a step\n]"}, "repeat_time": {"1_000"}, "strip.row": {`"tabs"`}, "strip.at": {`"top"`}, "strip.align": {`"center"`}, "strip.style": {`"on #262626"`},
+	"window.frontend": {`"nested"`}, "window.maximized": {"true"}, "window.vsync": {"false"}, "window.text_size": {"32", "0x20"}, "window.zoom_modifier": {`""`, `'alt'`},
+	"fonts.system": {"false"}, "fonts.fallback": {`["/a.ttf", "/b.ttc#1"]`, `["Hack Nerd Font"]`, "[\n  \"/a.ttf\", # icons\n]"}, "pointer.nested": {`"alterm"`}, "pointer.modifier": {`"alt"`},
+	"session.shell": {`"/bin/sh"`}, "session.history": {"5", "1_000"}, "session.bell": {"false"}, "clipboard.program_copy": {"false"}, "clipboard.program_paste": {"true"},
+	"keys.prefix": {`"ctrl_a"`, `"f12"`, `"c"`}, "keys.nested": {"true"}, "keys.nested_form": {`"legacy"`}, "keys.tap_time": {"300"}, "keys.repeats": {`["tab.next"]`, `[]`, "[\n  \"layout.border_left\", # a step\n]"}, "keys.repeat_time": {"1_000"},
+	"keys.group": {`{ new = "prefix C", next = "alt_down" }`, "{}"}, "keys.tab": {`{ new = "prefix x" }`, `{ next = ["prefix n", "alt_right"], prev = "f5" }`, `{ close = "prefix &" }`}, "keys.show": {`{ tab_1 = "alt_1", tab_10 = ["alt_0", "prefix 0"] }`},
+	"keys.pane": {`{ split_down = "prefix -" }`, `{ close = ["prefix x", "ctrl_tab"] }`}, "keys.layout": {`{ border_left = "prefix H" }`}, "keys.send": {`{ next = "alt_shift_right", group = "prefix g" }`}, "keys.view": {`{ search_back = "", select = "prefix [" }`, `{ top = "f1" }`},
+	"keys.shell": {`{ output_copy = "prefix o" }`}, "keys.clipboard": {`{ list = "prefix =" }`, `{ copy = "ctrl_=" }`}, "keys.window": {`{ zoom_in = "ctrl_=" }`}, "keys.alterm": {`{ reload = "prefix r", cursor_find = "ctrl_ctrl" }`}, "keys.program": {"{}"},
+	"keys.list": {`{ choose = "k" }`, `{ leave = "q" }`}, "keys.text": {`{ take = ["enter", "f1"] }`}, "keys.select": {`{ drop = "y" }`, `{ left = "x", leave = ["q", "i"] }`},
+	"strip.row": {`"tabs"`}, "strip.at": {`"top"`}, "strip.align": {`"center"`}, "strip.style": {`"on #262626"`},
 	"strip.left": {`[{ text = "a" }, { time = "%T", utc = true }]`}, "strip.tab": {`{ style = "bold" }`, "{}"}, "strip.shown": {`{ text = "[{number}]" }`}, "strip.bell": {"{}"}, "strip.unseen": {`{ style = "bold" }`},
 	"strip.ended": {`{ mark = "*" }`, `{ mark = "", style = "#87d787" }`}, "strip.synced": {`{ mark = "S" }`, `{ style = "bold" }`}, "panes.prompt_failed": {`{ ground = "#4a1212" }`}, "strip.failed": {`{ mark = "x", style = "bold" }`, `{ style = "" }`},
 	"strip.right": {`[{ run = ["a"], every = 5 }]`}, "panes.line": {`{ style = "#262626" }`, `{ kind = "heavy" }`}, "panes.focused": {"{}", `{ kind = "half" }`, `{ nested = "double" }`}, "panes.mark": {`"tee"`}, "panes.arrows": {`{ up = "^" }`}, "panes.step": {"9"}, "panes.dim": {"true"}, "panes.ground": {`"#14202c"`}, "panes.label": {`["dir", "program"]`, "[\n  \"program\", # which\n]"}, "cursor.color": {`"#2ee66b"`}, "cursor.block": {`{ color = "#ffb000" }`, "{}"}, "cursor.underline": {`{ as = "bar" }`}, "cursor.bar": {`{ color = "#2ee66b", as = "block" }`}, "cursor.shape": {`"bar"`},
@@ -187,8 +202,8 @@ var others = map[string][]string{
 	"line.edit": {`"vi"`}, "line.begins": {`"command"`}, "line.clipboard": {"true"}, "line.cursor": {"{}", `{ command = "underline" }`},
 	"line.insert": {`{ enter = "ctrl_j" }`, `{ search = ["up", "ctrl_r"] }`}, "line.command": {`{ search = "k", complete = "" }`, "{}"}, "vi.insert": {`{ command = ["escape", "ctrl_c"] }`},
 	"vi.command": {`{ undo = "d" }`, `{ count = "", delete_one = "1" }`, `{ replace_one = "3", redo = "g" }`}, "vi.visual": {`{ delete = "o" }`}, "vi.object": {`{ inner_word = "i" }`, `{ around_angles = "a t" }`},
-	"on.back": {`"cursor_find"`}, "on.back_after": {"1_200"}, "on.ended": {`"next"`}, "panes.ground_unfocused": {`"#101010"`}, "line.insert.eof": {`"ctrl_z"`},
-	"copies.kept": {"20"}, "copies.bytes": {"4_096"}, "restore.every": {"0", "900"}, "restore.history": {"2_000"},
+	"on.back": {`"alterm.cursor_find"`}, "on.back_after": {"1_200"}, "on.ended": {`"tab.next"`}, "panes.ground_unfocused": {`"#101010"`}, "line.insert.eof": {`"ctrl_z"`},
+	"clipboard.kept": {"20"}, "clipboard.kept_bytes": {"4_096"}, "restore.every": {"0", "900"}, "restore.history": {"2_000"},
 	"restore.programs": {`{ htop = { run = ["htop"] } }`, `{ nvim = [{ file = "Session.vim", run = ["nvim", "-S"] }, { run = ["nvim"] }] }`},
 	"links.opener":     {`["a", "b"]`}, "colors.foreground": {`"#a9b1d6"`}, "colors.background": {`"#1a1b26"`}, "colors.palette": {strings.TrimPrefix(sixteen("#0a0b0c"), "palette = ")},
 }
@@ -237,8 +252,8 @@ func some(seed uint64) string {
 		switch {
 		case bound != "" && name == "programs":
 			lines = append(lines, bound+` = { run = ["a"] }`)
-		case bound != "" && (name == "bindings" || name == "chords"):
-			lines = append(lines, bound+` = "ctrl_x"`)
+		case bound != "" && name == "keys":
+			lines = append(slices.DeleteFunc(lines, func(l string) bool { return strings.HasPrefix(l, "program") }), `program = { `+bound+` = "ctrl_x" }`)
 		}
 		r.Shuffle(len(lines), func(i, j int) { lines[i], lines[j] = lines[j], lines[i] })
 		switch form := r.IntN(8); {
@@ -269,18 +284,27 @@ func some(seed uint64) string {
 	return b.String()
 }
 
+// upgraded is what upgrade makes of a settings file's text, which parses
+func upgraded(t *testing.T, was string) ([]byte, []Change, error) {
+	t.Helper()
+	tree, err := toml.NewParser([]byte(was)).Parse()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return upgrade([]byte(was), tree, false)
+}
+
 // upgradeHolds holds upgrade to its word on a settings file's text, and reports whether alterm
 // takes that: the file is after it one that reads the same, with every comment and value it had and
 // every key there is, each change at its line, and a second upgrade changes nothing
 func upgradeHolds(t *testing.T, was []byte) bool {
 	t.Helper()
-	before, err := take(was, false)
-	is, did, refused := upgrade(was, false)
-	if slices.ContainsFunc(did, func(c Change) bool { return c.To != "" }) {
-		tree, _ := toml.NewParser(was).Parse()
-		renamed, _ := rename(slices.Clone(was), tree)
-		before, err = take(renamed, false)
+	had, err := toml.NewParser(was).Parse()
+	if err != nil || ofOlder(had) != nil {
+		return false
 	}
+	before, err := take(was, false)
+	is, did, refused := upgrade(was, had, false)
 	if err != nil || len(before.faults) > 0 {
 		if _, ok := refused.(Refusal); !ok || is != nil {
 			t.Fatalf("%q is no settings, %v, and its upgrade is refused with %v", was, err, refused)
@@ -309,7 +333,6 @@ func upgradeHolds(t *testing.T, was []byte) bool {
 			t.Fatalf("%q upgraded is\n%s\nand its comment %q is gone", was, is, c)
 		}
 	}
-	had, _ := toml.NewParser(was).Parse()
 	has, _ := toml.NewParser(is).Parse()
 	ships, _ := toml.NewParser([]byte(own)).Parse()
 	var within func(at toml.Key, a, b map[string]any, same bool)
@@ -319,10 +342,10 @@ func upgradeHolds(t *testing.T, was []byte) bool {
 			table, is := v.(map[string]any)
 			under, there := b[k].(map[string]any)
 			switch {
-			case is && there && (same || len(key) == 1): // what [strip]'s tab holds is its value
+			case is && there && (same || len(key) == 1 || isTable(key)): // what [strip]'s tab holds is its value
 				within(key, table, under, same)
 			case is && len(table) == 0 && len(key) > 1 && !same: // no key, which a table spelled { } is not given
-			case b[k] == nil && !slices.ContainsFunc(did, func(c Change) bool { return c.To != "" && c.Key == key.String() }), same && b[k] != nil && !reflect.DeepEqual(v, b[k]) && key.String() != "strip":
+			case b[k] == nil, same && !reflect.DeepEqual(v, b[k]):
 				t.Fatalf("%q upgraded has %s at %v, for %v", was, key, b[k], v)
 			}
 		}
@@ -331,12 +354,12 @@ func upgradeHolds(t *testing.T, was []byte) bool {
 	within(nil, ships, has, false)
 	lines := strings.Split(string(is), "\n")
 	for _, c := range did {
-		name := cmp.Or(c.To, c.Key)
+		name := c.Key
 		if c.Line < 1 || c.Line > len(lines) || !strings.Contains(lines[c.Line-1], strings.Trim(name[strings.LastIndexByte(name, '.')+1:], "\"")) {
 			t.Fatalf("%q upgraded: %s, which is %q", was, c, lines[max(0, min(c.Line, len(lines))-1)])
 		}
 	}
-	again, more, err := upgrade(is, false)
+	again, more, err := upgrade(is, has, false)
 	if more = slices.DeleteFunc(more, func(c Change) bool { return c.Left }); err != nil || len(more) > 0 || !bytes.Equal(again, is) {
 		t.Fatalf("%q upgraded twice: %v, %v", was, more, err)
 	}
@@ -361,20 +384,27 @@ func FuzzAnUpgradeAddsWhatIsLackingAndKeepsTheRest(f *testing.F) {
 		f.Add([]byte(some(seed)))
 	}
 	f.Add([]byte("[strip]\nleft = [\n  { text = \"a\" }, # one\n]\n[[strip.right]]\ntext = \"b\"\n"))
-	f.Add([]byte("strip = \"tabs\" # mine\n[bindings]\nsearch_take = \"f5\"\nold = 1\n"))
-	f.Fuzz(func(t *testing.T, data []byte) { upgradeHolds(t, data) })
+	for _, text := range olderFiles {
+		f.Add([]byte(text))
+	}
+	f.Fuzz(func(t *testing.T, data []byte) {
+		if tree, err := toml.NewParser(data).Parse(); err == nil && ofOlder(tree) != nil {
+			anewHolds(t, data, tree)
+		} else {
+			upgradeHolds(t, data)
+		}
+	})
 }
 
-// A key with another name since has that in its place, its value and its comment kept, and one the
-// file has by both names stays and is said; what a command has by default is added less the keys
-// the file gives another; and what alterm has no setting for is left, by its line
+// What a command has by default is added less the keys the file gives another, and what alterm has no setting for is
+// left, by its line
 func TestAnUpgradeSaysWhatItDid(t *testing.T) {
-	is, did, err := upgrade([]byte("strip = \"tabs\" # mine\n[bindings]\nsplit_down = \"-\"\nsearch_take = \"f5\" # over a text\n[chords]\nsearch_leave = \"f6\"\ntext_leave = \"f7\"\n"+
-		"zoom_reset = \"ctrl_=\"\n[links]\nold = 3 # gone\n[line.insert]\nend = \"ctrl_z\" # mine too\n"), false)
+	is, did, err := upgraded(t, "[strip]\nrow = \"tabs\" # mine\n[keys.pane]\nsplit_down = \"prefix -\"\n[keys.window]\n"+
+		"zoom_reset = \"ctrl_=\"\n[links]\nold = 3 # gone\n")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, line := range []string{"strip.row = \"tabs\" # mine\n", "\ntext_take = \"f5\" # over a text\n", "\nzoom_out = \"\"\n", "\nzoom_in = \"ctrl_+\"\n", "\nsearch_leave = \"f6\"\n", "\nold = 3 # gone\n", "\neof = \"ctrl_z\" # mine too\n"} {
+	for _, line := range []string{"\nrow = \"tabs\" # mine\n", "\nzoom_out = \"ctrl_-\"", "\nzoom_in = [\"prefix =\", \"ctrl_+\"]", "\nold = 3 # gone\n"} {
 		if !strings.Contains("\n"+string(is), line) {
 			t.Errorf("the file has no %q:\n%s", line, is)
 		}
@@ -383,19 +413,161 @@ func TestAnUpgradeSaysWhatItDid(t *testing.T) {
 	for _, c := range did {
 		said.WriteString(c.String() + "\n")
 	}
-	for _, want := range []string{"line 1: strip renamed, strip.row now\n", ": bindings.search_take renamed, bindings.text_take now\n", ": line.insert.end renamed, line.insert.eof now\n", ": bindings.zoom_out added, less what the file gives another\n",
-		": chords.zoom_in added, less what the file gives another\n", ": chords.search_leave left, which alterm has no setting for and refuses\n", ": links.old left, ", ": programs added\n", ": restore.programs added\n", ": history added\n"} {
+	for _, want := range []string{": keys.window.zoom_out added, less what the file gives another\n", ": keys.window.zoom_in added, less what the file gives another\n",
+		": links.old left, which alterm has no setting for and refuses\n", ": programs added\n", ": restore.programs added\n", ": keys.program added\n", ": session.history added\n"} {
 		if strings.Count(said.String(), want) != 1 {
 			t.Errorf("it does not say %q once:\n%s", want, said.String())
 		}
 	}
-	for text, want := range map[string]string{
-		"strip = \"tabs\"\n":                    `line 1: strip: it is a table now, [strip], and in that row = "tabs", which alterm settings writes`,
-		"[bindings]\nsearch_take = \"enter\"\n": `line 2: unknown key "bindings.search_take": it is text_take now, which alterm settings writes`,
-	} {
-		if _, err := read([]byte(text), false); err == nil || err.Error() != want {
-			t.Errorf("%q is refused with %v, want %s", text, err, want)
+}
+
+// olderFiles are settings files from before v0.50.0
+var olderFiles = []string{
+	"text_size = 20\n", "strip = \"tabs\" # mine\n[bindings]\nsearch_take = \"f5\"\nold = 1\n", "[copies]\nkept = 0x14\n[line.insert]\nend = \"ctrl_z\"\n",
+	"prefix = \"`\"\nfallback_fonts = [\n  \"/a.ttf\", # icons\n]\nnested_chords = true\nrepeats = [\"border_left\", \"lock\"]\n[bindings]\nsplit_down = \"-\"\nkill = \"x\"\ntab_close = \"&\"\nlock = \"X\"\n[chords]\nnext = \"alt_right\"\n" +
+		"lock = \"ctrl_x\"\nline_up = \"alt_up\"\n[select]\nleave = [\"q\", \"i\"]\n[programs]\nlock = { run = [\"a\"] }\n[on]\nback = \"cursor_find\"\nended = \"lock\"\n[strip]\nright = [\n  # the time\n  { time = \"%T\" },\n]\n",
+	"[strip]\nrow = \"tabs\"\n[[strip.right]]\ntext = \"b\"\n[bindings]\nzoom_in = []\n[cursor.bar]\ncolor = \"#102030\"\n[links]\nold = 3\n[chords]\nnwe = \"f1\"\n",
+	"history = 5\r\nshell = \"/bin/sh\"\r\n\r\n[bindings]\r\nlist_leave = \"q\"\r\n[chords]\r\ntext_erase = \"ctrl_h\"\r\nzoom_out = \"\"\r\n",
+}
+
+// anewHolds holds anew to its word on an older file's text, and reports whether alterm takes that: it is today's file with
+// every setting there is once, reads as its tree in today's form does, and an upgrade has nothing to add to it
+func anewHolds(t *testing.T, was []byte, tree map[string]any) bool {
+	t.Helper()
+	is, did, err := anew(was, tree, false)
+	if err != nil {
+		if is != nil || did != nil {
+			t.Fatalf("%q is refused with %v and is\n%s", was, err, is)
 		}
+		return false
+	}
+	has, err := toml.NewParser(is).Parse()
+	if err != nil || ofOlder(has) != nil {
+		t.Fatalf("%q is\n%s\n%v", was, is, err)
+	}
+	again, more, err := upgrade(is, has, false)
+	if err != nil || len(more) > 0 || !bytes.Equal(again, is) {
+		t.Fatalf("%q is\n%s\nand once more %v, %v", was, is, more, err)
+	}
+	return true
+}
+
+// A file from before v0.50.0 is refused by the first thing in it that has another place, and written anew it has every
+// value it had, a list's as it was written, and says what had no setting
+func TestAnOlderFileIsWrittenAnew(t *testing.T) {
+	for _, text := range olderFiles {
+		tree, err := toml.NewParser([]byte(text)).Parse()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := read([]byte(text), false); err == nil || !strings.Contains(err.Error(), ", which alterm settings writes") || strings.Contains(err.Error(), "\n") {
+			t.Errorf("%q is refused with %v", text, err)
+		}
+		if !anewHolds(t, []byte(text), tree) {
+			_, _, err := anew([]byte(text), tree, false)
+			t.Errorf("%q is refused anew: %v", text, err)
+		}
+	}
+	tree, _ := toml.NewParser([]byte(olderFiles[3])).Parse()
+	is, _, err := anew([]byte(olderFiles[3]), tree, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range []string{"prefix = \"`\"  ", "fallback = [\n  \"/a.ttf\", # icons\n]", "nested = true  ", "repeats = [\"layout.border_left\", \"program.lock\"] ", "split_down = \"prefix -\"",
+		"zoom_out = \"ctrl_-\"", "close = \"prefix x\"", "close = \"prefix &\"", "next = [\"prefix n\", \"alt_right\"]", "lock = [\"prefix X\", \"ctrl_x\"]", "line_up = [\"prefix up\", \"alt_up\"]", "\nup = [\"up\", \"alt_up\"]\n",
+		"back = \"alterm.cursor_find\"", "ended = \"program.lock\"", "leave = [\"q\", \"i\"]", "right = [\n  # the time\n  { time = \"%T\" },\n]"} {
+		if !strings.Contains(string(is), line) {
+			t.Errorf("it has no %q:\n%s", line, is)
+		}
+	}
+	for _, c := range []struct {
+		text string
+		want []Change
+	}{{olderFiles[1], []Change{{Line: 4, Key: "bindings.old", Out: true}}}, {olderFiles[4], []Change{{Line: 10, Key: "links.old", Out: true}, {Line: 12, Key: "chords.nwe", Out: true}}}, {olderFiles[0], nil}} {
+		tree, _ := toml.NewParser([]byte(c.text)).Parse()
+		if _, did, err := anew([]byte(c.text), tree, false); err != nil || !slices.Equal(did, c.want) {
+			t.Errorf("%q: it says %v, %v; want %v", c.text, did, err, c.want)
+		}
+	}
+}
+
+// Each command of an older file has the keys it had there: the file's in each of its two tables, and what that leaves of
+// the defaults, whatever the file names in either
+func TestAnOlderFilesKeysAreThoseItHad(t *testing.T) {
+	names := called()
+	olds := slices.Sorted(maps.Keys(names))
+	olds = slices.DeleteFunc(olds, func(old string) bool { return tables[names[old].in].at != AfterPrefix })
+	commandOf := map[named]Command{}
+	for c, as := range commands {
+		commandOf[as[0]] = Command(c)
+	}
+	for _, old := range olds {
+		if _, there := commandOf[names[old]]; !there {
+			t.Errorf("%s is %s now, which is no command", old, names[old])
+		}
+	}
+	taken := 0
+	for seed := range uint64(300) {
+		r := rand.New(rand.NewPCG(seed, 9))
+		pool := strings.Fields("c n p x - = 0 f s d & [ up down end enter alt_a alt_b alt_c alt_h f1 f2 f3 f4 f5 ctrl_tab ctrl_= ctrl_+ ctrl_- ctrl_shift_t shift_end ctrl_shift_up")
+		var given [2]map[Command][]Chord
+		own, want := Default(), Default()
+		text := "prefix = \"f1\"\n"
+		want.Prefix, _ = ParseChord("f1")
+		clash := false
+		for at, table := range pressedTables {
+			given[at] = map[Command][]Chord{}
+			text += "[" + table + "]\n"
+			had := map[Chord]Command{want.Prefix: Commands}
+			for _, old := range olds {
+				if r.IntN(40) > 0 {
+					continue
+				}
+				c, keys := commandOf[names[old]], []string{}
+				given[at][c] = nil
+				for range r.IntN(3) {
+					s := pool[r.IntN(len(pool))]
+					k, _ := ParseChord(s)
+					if keys = append(keys, strconv.Quote(s)); Place(at) == Alone && k.Types() {
+						clash = true
+					} else if by, there := had[k]; there && by != c {
+						clash = true
+					}
+					had[k] = c
+					given[at][c] = append(given[at][c], k)
+				}
+				text += old + " = [" + strings.Join(keys, ", ") + "]\n"
+			}
+			for c := range want.Keys[at] {
+				if of, there := given[at][Command(c)]; there {
+					want.Keys[at][c] = of
+				} else if want.Keys[at][c] = slices.DeleteFunc(slices.Clone(own.Keys[at][c]), func(k Chord) bool { _, there := had[k]; return there }); len(want.Keys[at][c]) == 0 {
+					want.Keys[at][c] = nil
+				}
+			}
+		}
+		tree, _ := toml.NewParser([]byte(text)).Parse()
+		is, _, err := anew([]byte(text), tree, false)
+		if (err != nil) != clash {
+			t.Fatalf("%s\nclashes: %v, and it is refused with %v", text, clash, err)
+		} else if clash {
+			continue
+		}
+		taken++
+		got, err := read(is, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for at := range pressedTables {
+			for c := range want.Keys[at] {
+				if !slices.Equal(got.Keys[at][c], want.Keys[at][c]) {
+					t.Fatalf("%s\n%s has %v at %d, and had %v", text, Command(c), got.Keys[at][c], at, want.Keys[at][c])
+				}
+			}
+		}
+	}
+	if taken < 30 {
+		t.Errorf("of 300 files %d were taken", taken)
 	}
 }
 
@@ -405,23 +577,23 @@ func TestASettingsFileIsUpgradedWhereItLies(t *testing.T) {
 	for _, home := range []string{"XDG_CONFIG_HOME", "HOME", "AppData"} {
 		t.Setenv(home, t.TempDir())
 	}
-	if file, made, did, err := Upgrade("", true); err != nil || file != Path() || !made || did != nil {
-		t.Errorf("dry with no file: %s, %v, %v, %v", file, made, did, err)
+	if up, err := Upgrade("", true); err != nil || !reflect.DeepEqual(up, Upgraded{File: Path(), Made: true}) {
+		t.Errorf("dry with no file: %+v, %v", up, err)
 	}
 	if _, err := os.Stat(filepath.Dir(Path())); !errors.Is(err, fs.ErrNotExist) {
 		t.Error("dry it made a directory")
 	}
-	if _, made, _, err := Upgrade("", false); err != nil || !made {
-		t.Errorf("with no file: made %v, %v", made, err)
+	if up, err := Upgrade("", false); err != nil || !up.Made {
+		t.Errorf("with no file: %+v, %v", up, err)
 	}
 	if text, err := os.ReadFile(Path()); err != nil || string(text) != shipped(onWindows) {
 		t.Errorf("the file made is %q, %v", text, err)
 	}
-	if _, made, did, err := Upgrade("", false); err != nil || made || len(did) > 0 {
-		t.Errorf("at once again: %v, %v, %v", made, did, err)
+	if up, err := Upgrade("", false); err != nil || !reflect.DeepEqual(up, Upgraded{File: Path()}) {
+		t.Errorf("at once again: %+v, %v", up, err)
 	}
 
-	const text = "history = 5 # few\n"
+	const text = "session.history = 5 # few\n"
 	path := settings(t, text)
 	if err := os.Chmod(path, 0o640); err != nil {
 		t.Fatal(err)
@@ -430,26 +602,66 @@ func TestASettingsFileIsUpgradedWhereItLies(t *testing.T) {
 	if err := os.Symlink(path, link); err != nil {
 		link = path // no links here
 	}
-	_, _, would, err := Upgrade(link, true)
+	would, err := Upgrade(link, true)
 	if is, _ := os.ReadFile(path); err != nil || string(is) != text {
 		t.Errorf("dry, with %v, the file is %q", err, is)
 	}
-	_, _, did, err := Upgrade(link, false)
+	up, err := Upgrade(link, false)
 	is, _ := os.ReadFile(path)
 	info, _ := os.Stat(path)
-	if err != nil || len(did) == 0 || !slices.Equal(did, would) || !strings.HasPrefix(string(is), text) || !strings.Contains(string(is), "[colors]") || !onWindows && info.Mode().Perm() != 0o640 {
-		t.Errorf("%v: %d changes, dry %d, and the file is %v\n%s", err, len(did), len(would), info.Mode(), is)
+	if err != nil || len(up.Did) == 0 || !reflect.DeepEqual(up, would) || !strings.HasPrefix(string(is), text) || !strings.Contains(string(is), "[colors]") || !onWindows && info.Mode().Perm() != 0o640 {
+		t.Errorf("%v: %d changes, dry %d, and the file is %v\n%s", err, len(up.Did), len(would.Did), info.Mode(), is)
 	}
 	if to, err := os.Lstat(link); err != nil || link != path && to.Mode()&fs.ModeSymlink == 0 {
 		t.Error("the link is gone")
 	}
 
-	const refused = "[bindings]\nnew = \"c\"\nkill = \"c\"\n"
-	path = settings(t, refused)
-	if _, _, did, err := Upgrade(path, false); err == nil || !strings.Contains(err.Error(), path+": line 3: bindings.kill: c is new's key") || did != nil {
-		t.Errorf("a file refused is upgraded: %v, %v", did, err)
+	for text, why := range map[string]string{"[keys]\ntab.new = \"prefix c\"\npane.close = \"prefix c\"\n": ": line 3: keys.pane.close: prefix c is tab.new's key",
+		"[bindings]\nnew = \"c\"\nkill = \"c\"\n": ": keys.pane.close: prefix c is tab.new's key"} {
+		path = settings(t, text)
+		if up, err := Upgrade(path, false); err == nil || !strings.Contains(err.Error(), path+why) || !reflect.DeepEqual(up, Upgraded{File: path}) {
+			t.Errorf("a file refused is upgraded: %+v, %v", up, err)
+		}
+		if is, _ := os.ReadFile(path); string(is) != text {
+			t.Errorf("a file refused is now %q", is)
+		}
+		if _, err := os.Stat(path + ".old"); err == nil {
+			t.Error("and one is kept of it")
+		}
 	}
-	if is, _ := os.ReadFile(path); string(is) != refused {
-		t.Errorf("a file refused is now %q", is)
+}
+
+// An older file is kept beside as it was, its user's alone, and never over another that is there
+func TestAnOlderFileIsKept(t *testing.T) {
+	const text = "history = 5 # few\n"
+	path := settings(t, text)
+	want := Upgraded{File: path, Was: path + ".old"}
+	if up, err := Upgrade(path, true); err != nil || !reflect.DeepEqual(up, want) {
+		t.Errorf("dry it is %+v, %v", up, err)
+	}
+	if _, err := os.Stat(want.Was); !errors.Is(err, fs.ErrNotExist) {
+		t.Error("dry it is kept")
+	}
+	if err := os.WriteFile(want.Was, []byte("mine\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, dry := range []bool{true, false} {
+		if _, err := Upgrade(path, dry); err == nil || !strings.HasSuffix(err.Error(), "which has another: move that away") {
+			t.Errorf("over another file it is %v", err)
+		}
+	}
+	if is, _ := os.ReadFile(path); string(is) != text {
+		t.Errorf("and the file is now %q", is)
+	}
+	os.Remove(want.Was)
+	if up, err := Upgrade(path, false); err != nil || !reflect.DeepEqual(up, want) {
+		t.Errorf("it is %+v, %v", up, err)
+	}
+	info, err := os.Stat(want.Was)
+	if was, _ := os.ReadFile(want.Was); err != nil || string(was) != text || !onWindows && info.Mode().Perm() != 0o600 {
+		t.Errorf("%q is kept, %v", was, err)
+	}
+	if cfg, err := Load(path); err != nil || cfg.History != 5 {
+		t.Errorf("it reads as %d lines, %v", cfg.History, err)
 	}
 }

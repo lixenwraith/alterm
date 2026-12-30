@@ -505,7 +505,7 @@ func TestAFontThatDoesNotOpenIsToldOf(t *testing.T) {
 		{"A Family No Machine Has", "font: no font of that name", "A Family No Machine Has"},
 	} {
 		err := (&fallback{}).open(config.Config{FallbackFonts: []string{c.font, "/second"}})
-		if err == nil || !strings.HasPrefix(err.Error(), "fallback_fonts: "+c.why) || !strings.HasSuffix(err.Error(), ": "+c.name) {
+		if err == nil || !strings.HasPrefix(err.Error(), "fonts.fallback: "+c.why) || !strings.HasSuffix(err.Error(), ": "+c.name) {
 			t.Errorf("%s opens: %v", c.font, err)
 		}
 	}
@@ -835,7 +835,7 @@ func TestAProgramInTheWindowIsToldTheSelections(t *testing.T) {
 		is := func(paste bool, want string) {
 			t.Helper()
 			script, told := asks(t, `\033]11;?\007\033]12;?\007\033]52;c;?\007\033]52;p;?\007`)
-			term, ended := windowOf(t, own(t, script, fmt.Sprintf("program_paste = %v\n[cursor]\nblock = { color = \"#2ee66b\" }\n[colors]\nbackground = \"#fdf6e3\"\n", paste)))
+			term, ended := windowOf(t, own(t, script, fmt.Sprintf("clipboard.program_paste = %v\n[cursor]\nblock = { color = \"#2ee66b\" }\n[colors]\nbackground = \"#fdf6e3\"\n", paste)))
 			if got := told(colors + want); got != colors+want {
 				t.Errorf("program_paste %v: a program is told %q, want %q", paste, got, colors+want)
 			}
@@ -895,7 +895,7 @@ func TestTheWindowOpensMaximized(t *testing.T) {
 		manager(t)
 		told := filepath.Join(t.TempDir(), "told")
 		cfg := own(t, "trap 'stty size >>\""+told+"\"' WINCH\nstty size >>\""+told+"\"\nprintf '\\033]2;ready\\007'\nwhile :; do sleep 9 & wait; kill $!; done\n",
-			fmt.Sprintf("maximized = %v\n[colors]\nbackground = %q\n", maximized, bg.Hex()))
+			fmt.Sprintf("window.maximized = %v\n[colors]\nbackground = %q\n", maximized, bg.Hex()))
 		term, ended := windowOf(t, cfg)
 		id := managed(t)
 		says(t, `"ready"`, "xprop", "-id", id, "_NET_WM_NAME")
@@ -926,13 +926,13 @@ func TestTheWindowsEdgeIsOfTheGroundBesideIt(t *testing.T) {
 	const x, y = 1280 - 2, 400 // in either the cells leave more than that
 	paper, ground, sets := color.RGB{R: 0x1a, G: 0x1b, B: 0x26}, color.RGB{R: 0x20, G: 0x20, B: 0x30}, color.RGB{R: 1, G: 2, B: 3}
 	edges := func(t *testing.T) (terminal.Terminal, func()) {
-		text := "maximized = true\n[chords]\nreload = \"f5\"\nsplit_down = \"f6\"\n[colors]\nbackground = \"" + paper.Hex() + "\"\n"
+		text := "window.maximized = true\n[keys.alterm]\nreload = \"f5\"\n[keys.pane]\nsplit_down = \"f6\"\n[colors]\nbackground = \"" + paper.Hex() + "\"\n"
 		cfg := own(t, "while read -r _; do printf '\\033]11;#010203\\007'; done\n", text)
 		term, _ := windowOf(t, cfg)
 		return term, func() {
 			t.Helper()
 			seen(t, x, y, paper)
-			if err := os.WriteFile(cfg.File, fmt.Appendf(nil, "shell = %q\n%s[panes]\nground = %q\n", cfg.Shell, text, ground.Hex()), 0o600); err != nil {
+			if err := os.WriteFile(cfg.File, fmt.Appendf(nil, "session.shell = %q\n%s[panes]\nground = %q\n", cfg.Shell, text, ground.Hex()), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			press(term, terminal.Event{Key: terminal.KeyF5})
@@ -988,7 +988,7 @@ func TestTheWindowZoomsFillsTheScreenAndLeavesItsSessions(t *testing.T) {
 	onEach(t, func(t *testing.T, on *stage) {
 		told := filepath.Join(t.TempDir(), "told")
 		cfg := own(t, "echo the session goes on\ntrap 'stty size >>\""+told+"\"' WINCH\nstty size >>\""+told+"\"\nwhile :; do sleep 9 & wait; kill $!; done\n",
-			"[chords]\nfullscreen = \"f11\"\n")
+			"[keys.window]\nfullscreen = \"f11\"\n")
 		term, ended := windowOf(t, cfg)
 		if !on.wayland {
 			manager(t)

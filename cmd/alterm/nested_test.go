@@ -375,7 +375,7 @@ func TestALateHangUpTakesNoWords(t *testing.T) {
 // them by then: a key bound anew counts, and one no longer bound is the program's. The front end
 // a flag asked for is no setting's that waits, and a file refused leaves the last one's keys.
 func TestTheSettingsAreReadAgainByTheirKey(t *testing.T) {
-	cfg := own(t, "echo the shell of the settings\nstty -echo -icanon\nexec cat -v\n", "[bindings]\nreload = \"r\"\nnew = \"x\"\n")
+	cfg := own(t, "echo the shell of the settings\nstty -echo -icanon\nexec cat -v\n", "[keys.alterm]\nreload = \"prefix r\"\n[keys.tab]\nnew = \"prefix x\"\n")
 	o := onTTY(t, cfg, "alterm new")
 	o.shows(t, "the shell of the settings")
 	first, err := os.ReadFile(cfg.File)
@@ -391,12 +391,12 @@ func TestTheSettingsAreReadAgainByTheirKey(t *testing.T) {
 		o.shows(t, says)
 	}
 	shell, _, _ := strings.Cut(string(first), "\n")
-	reads(shell+"\nnested_chords = true\n[bindings]\nreload = \"r\"\n[chords]\nreload = \"f5\"\n[strip]\nright = [{ text = \"as read again\" }]\n", " settings read      ")
-	o.shows(t, "as read again")
+	reads(shell+"\nkeys.nested = true\n[keys.alterm]\nreload = [\"prefix r\", \"f5\"]\n[strip]\nright = [{ text = \"as read\" }]\n", " settings read      ")
+	o.shows(t, "as read")
 	o.types("\x02x") // no command's now, which drops the prefix
 	o.types("\x1b[15;5~y")
 	o.shows(t, "^[[15;5~y")
-	reads(shell+"\n[bindings]\nreload = \"c\"\nnew = \"c\"\n", " settings refused, line 3: bindings.reload: c is new's key ")
+	reads(shell+"\n[keys.tab]\nnext = \"prefix c\"\nnew = \"prefix c\"\n", " settings refused, line 3: keys.tab.next: prefix c is tab.new's key ")
 	o.types("z\x1b[15~") // by the chord of the file before, which stands
 	o.shows(t, "yz")
 	o.shows(t, " settings refused, line 3: ")
@@ -417,15 +417,14 @@ ends = { run = ["sh", "-c", "echo it ends at a key; read x"] }
 never = { run = ["sh", "-c", "echo $$ >> '%[1]s'; echo it never ends; exec sleep 1000"], place = "tab" }
 none = { run = ["/none/there"] }
 floods = { run = ["sh", "-c", "echo $$ >> '%[1]s'; while :; do echo a line; done"], place = "background" }
-[bindings]
-ends = "e"
-never = "n"
-none = "x"
-floods = "b"
-next = "o"
-tab_close = "Q"
-[chords]
-never = "f9"
+[keys.program]
+ends = "prefix e"
+never = ["prefix n", "f9"]
+none = "prefix x"
+floods = "prefix b"
+[keys.tab]
+next = "prefix o"
+close = "prefix Q"
 `, pids))
 	return cfg, func(n int) int {
 		t.Helper()
@@ -571,7 +570,7 @@ func TestAKeysProgramIsToldWhatItsKeyWasPressedOver(t *testing.T) {
 		return fmt.Sprintf(`["sh", "-c", "echo %s $ALTERM_SESSION over $ALTERM_OVER >> '%s'"]`, who, file)
 	}
 	cfg := own(t, "echo session $ALTERM_SESSION over ${ALTERM_OVER-none}\nexec cat\n", "[programs]\ntab = { run = "+says("tab")+" }\nback = { run = "+says("back")+", place = \"background\" }\n"+
-		"[bindings]\ntab = \"t\"\nback = \"b\"\nsplit_right = \"r\"\n")
+		"[keys.program]\ntab = \"prefix t\"\nback = \"prefix b\"\n[keys.pane]\nsplit_right = \"prefix r\"\n")
 	t.Setenv("ALTERM_SESSION", "77") // of an alterm that this one is nested in
 	o, _ := nest(cfg, client.Ask{New: true})
 	o.shows(t, "session 1 over none")

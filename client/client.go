@@ -394,7 +394,7 @@ func (c *client) use(cfg config.Config) {
 			s.line, s.pane.Edited = nil, nil
 		}
 	}
-	c.cfg, c.prefix, c.chorded, c.warned = cfg, cfg.Prefix.String(), c.desktop != nil || cfg.NestedChords, false
+	c.cfg, c.prefix, c.chorded, c.warned = cfg, cfg.Prefix.String(), c.desktop != nil || cfg.Nested, false
 	if c.pointing = c.desktop != nil || cfg.Pointer == config.PointerAlterm; !c.pointing { // it is the terminal's
 		c.at, c.grab, c.held = nowhere, grabNone, nil
 		for _, s := range c.panes {
@@ -1494,7 +1494,7 @@ func (c *client) claim(ev terminal.Event) bool {
 	c.leading, c.owed = false, c.owed || lead
 	cmd, bound := config.Command(0), false
 	if lead || alone || c.scrolled() { // for any other key it is no matter
-		cmd, bound = c.cfg.Bindings.Command(ev, config.AfterPrefix)
+		cmd, bound = c.cfg.Keys[config.AfterPrefix].Command(ev)
 	}
 	repeats := lead && bound && slices.Contains(c.cfg.Repeats, cmd)
 	if lead && c.repeats && !repeats {
@@ -1514,7 +1514,7 @@ func (c *client) claim(ev terminal.Event) bool {
 	case bound && scrolls(cmd) && c.scrolled():
 	default:
 		if bound = bound && alone; !bound && c.chorded {
-			cmd, bound = c.cfg.Chords.Command(ev, config.Alone)
+			cmd, bound = c.cfg.Keys[config.Alone].Command(ev)
 		}
 		if !bound || scrolls(cmd) && s != nil && s.screen.State.Modes&core.ModeAltScreen != 0 {
 			return false
@@ -1542,12 +1542,15 @@ func (c *client) tired() {
 	}
 }
 
-// choose moves through the list, shows the one chosen or leaves, by the
-// keys bound to do so, chords among them where those count
+// choose moves through the list, shows the one chosen or leaves, by the keys that are for that, or by one
+// that opens a list
 func (c *client) choose(ev terminal.Event) {
-	cmd, bound := c.cfg.Bindings.Command(ev, config.OverList)
-	if !bound && c.chorded {
-		cmd, bound = c.cfg.Chords.Command(ev, config.OverList)
+	cmd, bound := c.cfg.Keys[config.OverList].Command(ev)
+	for _, at := range [...]config.Place{config.AfterPrefix, config.Alone} {
+		if !bound && (at == config.AfterPrefix || c.chorded) {
+			cmd, bound = c.cfg.Keys[at].Command(ev)
+			bound = bound && (cmd == config.CommandList || cmd == config.CommandCopyList)
+		}
 	}
 	if bound && commands[cmd].list != nil {
 		commands[cmd].list(c, c.list)

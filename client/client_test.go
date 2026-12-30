@@ -889,8 +889,8 @@ func TestTheListIsWorkedByTheKeysBoundToIt(t *testing.T) {
 	down := keyOf(terminal.KeyDown, 0)
 	down.Modifiers = terminal.ModShift
 	cfg := config.Default()
-	cfg.Prefix, cfg.Bindings = config.Chord{}, config.Keys{config.CommandList: {{Key: terminal.KeyF2}},
-		config.CommandLineDown: {{Key: terminal.KeyDown, Mods: terminal.ModShift}}, config.CommandListChoose: {{Key: terminal.KeyEnter}},
+	cfg.Prefix, cfg.Keys[config.AfterPrefix] = config.Chord{}, config.Keys{config.CommandList: {{Key: terminal.KeyF2}}}
+	cfg.Keys[config.OverList] = config.Keys{config.CommandLineDown: {{Key: terminal.KeyDown, Mods: terminal.ModShift}}, config.CommandListChoose: {{Key: terminal.KeyEnter}},
 		config.CommandListLeave: {{Key: terminal.KeyRune, Rune: 'q'}, {Key: terminal.KeyF3}}}
 	cells := make([]core.Cell, cols*rows)
 	played := listen(t, func(s *script) {
@@ -1024,7 +1024,7 @@ func TestKeyReleasesAreTheProgramsWhereItAsks(t *testing.T) {
 func TestTheLegacyFormAsksNothingOfTheOuterTerminalsKeys(t *testing.T) {
 	cfg := config.Default()
 	cfg.KeyForm = config.KeysLegacy
-	cfg.Bindings[config.CommandNew] = []config.Chord{{Key: terminal.KeyRune, Rune: 'c'}, {Key: terminal.KeyRune, Rune: 'с'}} // then Cyrillic
+	cfg.Keys[config.AfterPrefix][config.CommandNew] = []config.Chord{{Key: terminal.KeyRune, Rune: 'c'}, {Key: terminal.KeyRune, Rune: 'с'}} // then Cyrillic
 	term := newFake(4, 3)
 	c := newClient(term, io.Discard, cfg)
 	joins(c, 1)
@@ -1198,7 +1198,7 @@ func FuzzAnyBytesFromAServer(f *testing.F) {
 		f.Add(edited, uint8(from*32+4))
 	}
 	acts = append(acts, prefix, stroke(f, "H"), stroke(f, "H"), prefix, stroke(f, "#"), stroke(f, "down"), stroke(f, "y"), prefix, stroke(f, "#"), stroke(f, "enter"))
-	cfg, drawn := set(f, paneKeys), set(f, "program_paste = true\nrepeats = [\"swap_left\", \"copy_list\"]\n"+paneKeys+"[bindings]\nswap_left = \"H\"\ncopy_list = \"#\"\n[copies]\nkept = 3\nbytes = 20\n[line]\nedit = \"vi\"\n[panes]\ndim = true\nground = \"#14202c\"\nlabel = [\"program\", \"dir\"]\nprompt_failed = { ground = \"#4a1212\" }\n[strip]\nright = [{ text = \"{status}{ took}\" }, { began = \"%S\", when = \"runs\" }, { text = \"{mode}{ keys}\" }]\nended = { mark = \"*\" }\n"+
+	cfg, drawn := set(f, paneKeys), set(f, "clipboard.program_paste = true\nkeys.repeats = [\"layout.swap_left\", \"clipboard.list\"]\n"+strings.Replace(paneKeys, "\"alt_shift_h\"", "[\"prefix H\", \"alt_shift_h\"]", 1)+"[keys.clipboard]\nlist = \"prefix #\"\n[clipboard]\nkept = 3\nkept_bytes = 20\n[line]\nedit = \"vi\"\n[panes]\ndim = true\nground = \"#14202c\"\nlabel = [\"program\", \"dir\"]\nprompt_failed = { ground = \"#4a1212\" }\n[strip]\nright = [{ text = \"{status}{ took}\" }, { began = \"%S\", when = \"runs\" }, { text = \"{mode}{ keys}\" }]\nended = { mark = \"*\" }\n"+
 		"[cursor]\ncolor = \"#ffb000\"\nblink = \"always\"\npane_unfocused = { shape = \"block\", color = \"#555555\" }\nwindow_unfocused = { shape = \"hollow\", color = \"#555555\" }\n")
 	cfg.Links.Schemes, drawn.Links.Schemes = nil, nil // no opener runs
 	f.Fuzz(func(t *testing.T, data []byte, at uint8) {
@@ -1700,12 +1700,12 @@ func TestASelectionAProgramSetsIsCopiedOnce(t *testing.T) {
 // and of as many bytes as the settings have, none with nothing set; not what selecting alone took nor what no terminal
 // took. Listed, the newest first, one is pasted to the pane with the focus or put on the clipboard again.
 func TestTheLastCopiesAreKept(t *testing.T) {
-	const text = "nested_chords = true\n[bindings]\ncopy_list = \"#\"\n[chords]\nsplit_right = \"alt_r\"\n[copies]\n"
+	const text = "keys.nested = true\n[keys.clipboard]\nlist = \"prefix #\"\n[keys.pane]\nsplit_right = \"alt_r\"\n[clipboard]\n"
 	made, pasted, let := 0, 0, 0
 	for seed := range uint64(150) {
 		rng := rand.New(rand.NewPCG(seed, 71))
 		settings := func() config.Config {
-			return set(t, text+fmt.Sprintf("kept = %d\nbytes = %d\n", rng.IntN(6), 1+rng.IntN(60)))
+			return set(t, text+fmt.Sprintf("kept = %d\nkept_bytes = %d\n", rng.IntN(6), 1+rng.IntN(60)))
 		}
 		var o *over
 		var want []string // the newest last
@@ -3642,7 +3642,7 @@ func TestTheWindowsChordsRunTheirCommands(t *testing.T) {
 			n := numbered{cols: 12, rows: 3, lines: 6, held: 6}
 			d, cfg := newDesk(n.cols, n.rows+1), config.Default()
 			open := d.open
-			if cfg.NestedChords = where != "in the window"; cfg.NestedChords {
+			if cfg.Nested = where != "in the window"; cfg.Nested {
 				open = d.fake.open
 			}
 			played := listen(t, func(s *script) {
@@ -3707,13 +3707,13 @@ func windowed(cfg config.Config, modes core.Mode) (*client, *desk) {
 	return c, d
 }
 
-// tab_1 to tab_10 show the tab at that place on the strip, whichever session it is by then, and do
+// [keys.show] shows the tab at that place on the strip, whichever session it is by then, and do
 // nothing past the last tab, nor over the one shown, whose mode goes on
 func TestATabIsShownByItsPlace(t *testing.T) {
 	var text strings.Builder
-	text.WriteString("[bindings]\ntab_2 = \"2\"\ntab_last = \"l\"\n[chords]\n")
+	text.WriteString("[keys.tab]\nlast = \"prefix l\"\n[keys.show]\n")
 	for n := 1; n <= 10; n++ {
-		fmt.Fprintf(&text, "tab_%d = \"alt_%d\"\n", n, n%10)
+		fmt.Fprintf(&text, "tab_%d = [\"alt_%d\", \"prefix %[2]d\"]\n", n, n%10)
 	}
 	cfg := set(t, text.String())
 	for tabs := 1; tabs <= 12; tabs++ {
@@ -3840,7 +3840,7 @@ func TestTheWheelZoomsWithItsModifierHeld(t *testing.T) {
 // does not say it is in however often it is asked before that answers
 func TestFullScreenIsAskedForAgainstWhatTheManagerSays(t *testing.T) {
 	cfg := config.Default()
-	cfg.Chords[config.CommandFullscreen] = []config.Chord{{Key: terminal.KeyF11}}
+	cfg.Keys[config.Alone][config.CommandFullscreen] = []config.Chord{{Key: terminal.KeyF11}}
 	c, d := windowed(cfg, core.ModeAltScreen)
 	for _, full := range []bool{false, true} {
 		d.full = full
@@ -4136,7 +4136,7 @@ func TestATitlesClustersAreNamedWhileTheyAreShown(t *testing.T) {
 	c.listed(c.focus)
 	c.list.view.Lines = c.list.view.Lines[1:] // the frame has room for a line but its title's
 	c.list.view.Selected = 0
-	shows("a list", 1, "   1 a\u0301 e\u0301, shown", "a\u0301", "e\u0301", astronaut)
+	shows("a list", 1, "   tab 1 a\u0301 e\u0301, shown", "a\u0301", "e\u0301", astronaut)
 	c.event(keyOf(terminal.KeyEscape, 0))
 	shows("the list left", 3, " 1 cafe\u0301 "+astronaut+"\x00", "e\u0301", astronaut)
 	c.handle(&wire.Title{Session: 1, Text: "u\u0308 plain"})
