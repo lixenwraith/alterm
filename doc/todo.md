@@ -5,15 +5,76 @@ an item when it lands; this file is not a changelog.
 
 Priorities: P1 is wanted next, P2 is convenient follow-up, P3 is an idea.
 
+## A window whose settings are refused does not open, and says so nowhere
+
+- Priority: P1
+- Affected files: `cmd/alterm/main.go`, `client/server.go`, `config/`
+
+A settings file that is refused ends alterm with a line on its standard error, which a desktop shows to nobody: after an
+update that changed a setting's name a click opens nothing. Closes with a client that has a window opening on the
+defaults, the strip saying the line at fault and `alterm settings`, and a word what a server started so runs with.
+
+## An open window does not know that its settings file changed
+
+- Priority: P2
+- Affected files: `client/client.go`
+
+A client reads the file as it starts and by `alterm.reload`, so one that was open goes on with what it had, and a desktop
+that brings the open window to the front makes that look like a setting that does nothing. Closes with a look at the
+file's time as the window gets the focus, no timer, and the strip saying that it is newer, with the key that reads it.
+
+## Splitting, groups and more have no key by default
+
+- Priority: P2
+- Affected files: `config/alterm.toml`, `README.md`
+
+Of the commands of groups, tabs and panes few have a default key, so who starts with no file finds neither a second pane
+nor a second group. Closes with tmux's behind the prefix where none of alterm's is in the way (`%`, `"`, `z`, `x`, `,`, `$`,
+`(`, `)`, `!`), and a word on `&`, which ends a pane here and a window there.
+
+## No key shows the keys
+
+- Priority: P2
+- Affected files: `client/tree.go`, `config/`, `view/`
+
+tmux's `?` lists what is bound. Closes with a command that lists each command that has a key, with its keys as they are by
+now, in the list there is, and `enter` on a line running it, which would be a prompt for commands too.
+
+## The list is long with many groups
+
+- Priority: P2
+- Affected files: `client/tree.go`, `config/`
+
+It has a line for each group, tab and pane: with four groups of seven tabs over a hundred, past any screen. Closes with
+the groups alone at first and a key that opens one, or a text typed that leaves the lines that have it, or both; and the
+group and the tab shown told from the others.
+
+## What else tmux's keys do
+
+- Priority: P3
+- Affected files: `client/`, `config/`
+
+Each closes by itself: the pane that had the focus last (`;`), and the next one in order (`o`); the next layout (`space`)
+and even shares (`E`); a tab to a place by its number (`.`); a message that goes by itself after a time (`display-time`); the
+directory of a pane to the clipboard, as tmux-yank's `Y`.
+
+## Files from before v0.50.0 are still written anew
+
+- Priority: P3
+- Affected files: `config/older.go`, `config/upgrade.go`
+
+`alterm settings` knows the tables that a file had until v0.50.0. Closes with `config/older.go` gone, and what calls it,
+once no machine has such a file.
+
 ## The mode that selects has keys of its own beside vi's
 
 - Priority: P3
 - Affected files: `config/`, `client/mode.go`
 
-`[select]` has `h`, `w`, `0` and the like for itself, and `[vi.command]` has them again for a line that is edited: a
+`[keys.select]` has `h`, `w`, `0` and the like for itself, and `[vi.command]` has them again for a line that is edited: a
 user who binds one binds two. The mode's motions are of a screen's rows and not a text's lines, and it has `y`, `v` and
-`space` for what vi has others for. Closes with a word whether `[select]` takes the motions it has no key for from
-`[vi.command]`, its own ahead of them, and what a file that has `[select]` whole means then.
+`space` for what vi has others for. Closes with a word whether `[keys.select]` takes the motions it has no key for from
+`[vi.command]`, its own ahead of them, and what a file that has `[keys.select]` whole means then.
 
 ## A shell's line has not all that an editor has
 

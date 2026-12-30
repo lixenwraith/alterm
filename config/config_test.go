@@ -42,9 +42,9 @@ func TestAKeyNotSetKeepsItsDefault(t *testing.T) {
 	}
 	root := filepath.VolumeName(t.TempDir()) + "/" // which a whole path starts with on Windows
 	empty := settings(t, "")
-	some := settings(t, "history = 5\nprogram_copy = false\nmaximized = true\nvsync = false\ntext_size = 20\nzoom_modifier = \"\"\nkey_form = \"legacy\"\nnested_chords = true\n"+
-		"fallback_fonts = [\""+root+"a.otf\", \"Noto Sans CJK SC\", \""+root+"b.ttc#2\"]\nsystem_fonts = false\n\n"+
-		"[bindings]\nnext = \"alt_n\"\nprev = [\"alt_p\", \"b\"]\n\n[chords]\ncopy = \"\"\npaste = []\n\n[select]\nleave = [\"q\", \"i\"]\n\n"+
+	some := settings(t, "session.history = 5\nclipboard.program_copy = false\nwindow.maximized = true\nwindow.vsync = false\nwindow.text_size = 20\nwindow.zoom_modifier = \"\"\n"+
+		"fonts.fallback = [\""+root+"a.otf\", \"Noto Sans CJK SC\", \""+root+"b.ttc#2\"]\nfonts.system = false\n\n"+
+		"[keys]\nnested_form = \"legacy\"\nnested = true\n[keys.tab]\nnext = \"prefix alt_n\"\nprev = [\"prefix alt_p\", \"prefix b\", \"f3\"]\n\n[keys.clipboard]\ncopy = \"\"\npaste = []\n\n[keys.select]\nleave = [\"q\", \"i\"]\n\n"+
 		"[links]\nschemes = [\"gemini\"]\n\n[colors]\nforeground = \"#a9B1d6\"\n"+sixteen("#0a0B0c")+
 		"\n[cursor]\ncolor = \"#ffb000\"\nbar = { color = \"#2ee66b\", as = \"block\" }\nblink_rest = 0\nwindow_unfocused = { shape = \"none\" }\n"+
 		"\n[strip]\nrow = \"tabs\"\nat = \"top\"\nstyle = \"on #262626\"\nleft = [{ text = \"{host}: \" }, { text = \" PREFIX \", when = \"prefix\" }]\ntab = { style = \"bold\" }\n")
@@ -54,11 +54,13 @@ func TestAKeyNotSetKeepsItsDefault(t *testing.T) {
 	}{
 		{empty, func(*Config) {}},
 		{some, func(cfg *Config) {
-			cfg.History, cfg.Bindings[CommandNext] = 5, []Chord{{char, 'n', alt}}
-			cfg.Bindings[CommandPrev] = []Chord{{char, 'p', alt}, {char, 'b', 0}}
-			cfg.Select[CommandLeave] = []Chord{{char, 'q', 0}, {char, 'i', 0}}
-			cfg.ProgramCopy, cfg.Chords[CommandCopy], cfg.Chords[CommandPaste], cfg.Links.Schemes = false, nil, nil, []string{"gemini"}
-			cfg.Maximized, cfg.VSync, cfg.TextSize, cfg.ZoomModifier, cfg.KeyForm, cfg.NestedChords = true, false, 20, 0, KeysLegacy, true
+			behind, alone := cfg.Keys[AfterPrefix], cfg.Keys[Alone]
+			behind[CommandNext], alone[CommandNext] = []Chord{{char, 'n', alt}}, nil // which is all it has then
+			behind[CommandPrev], alone[CommandPrev] = []Chord{{char, 'p', alt}, {char, 'b', 0}}, []Chord{{terminal.KeyF3, 0, 0}}
+			behind[CommandCopy], behind[CommandPaste], alone[CommandCopy], alone[CommandPaste] = nil, nil, nil, nil
+			cfg.Keys[InMode][CommandLeave] = []Chord{{char, 'q', 0}, {char, 'i', 0}}
+			cfg.History, cfg.ProgramCopy, cfg.Links.Schemes = 5, false, []string{"gemini"}
+			cfg.Maximized, cfg.VSync, cfg.TextSize, cfg.ZoomModifier, cfg.KeyForm, cfg.Nested = true, false, 20, 0, KeysLegacy, true
 			cfg.Strip.Row, cfg.Strip.Top, cfg.Strip.Style = RowTabs, true, Style{Bg: color.RGB{R: 0x26, G: 0x26, B: 0x26}, Attrs: terminal.AttrFgDefault}
 			cfg.Strip.Left = []Piece{{Text: Text{{Name: NameHost}, {Before: ": "}}, Style: Plain}, {Text: Text{{Before: " PREFIX "}}, Style: Plain, When: WhenPrefix}}
 			cfg.Strip.Tab.Style.Attrs |= terminal.AttrBold // its text as it was
@@ -89,10 +91,10 @@ func sixteen(c string) string {
 // A key alterm has no setting for is refused by its name, under a table too, where a
 // command of another table's is one
 func TestAKeyWithNoSettingIsNamed(t *testing.T) {
-	_, err := Load(settings(t, "histroy = 5\n\n[bindings]\nnew = \"c\"\nnwe = \"x\"\nword_end = \"e\"\n\n[chords]\nzoom = \"f2\"\n\n"+
-		"[select]\nleave = \"q\"\nnew = \"c\"\n\n[links]\nscheme = \"http\"\n\n[window]\ncols = 80\n\n[colors]\ncursor = \"#ffffff\"\n\n"+
+	_, err := Load(settings(t, "histroy = 5\n\n[keys.tab]\nnew = \"prefix c\"\nnwe = \"prefix x\"\nword_end = \"prefix e\"\n\n[keys.show]\nzoom = \"f2\"\n\n"+
+		"[keys.select]\nleave = \"q\"\nnew = \"c\"\n\n[links]\nscheme = \"http\"\n\n[window]\ncols = 80\n\n[colors]\ncursor = \"#ffffff\"\n\n"+
 		"[strip]\ncolors = \"\"\nleft = [{ text = \"\", txt = \"\" }]\nbell = { text = \"!\" }\n"))
-	for _, key := range []string{`"bindings.nwe"`, `"bindings.word_end"`, `"chords.zoom"`, `"select.new"`, `"histroy"`, `"links.scheme"`, `"window"`, `"colors.cursor"`,
+	for _, key := range []string{`"keys.tab.nwe"`, `"keys.tab.word_end"`, `"keys.show.zoom"`, `"keys.select.new"`, `"histroy"`, `"links.scheme"`, `"window.cols"`, `"colors.cursor"`,
 		`"strip.colors"`, `"strip.left.txt"`, `"strip.bell.text"`} {
 		if err == nil || !strings.Contains(err.Error(), key) {
 			t.Errorf("unknown key %s: refused with %v", key, err)
@@ -143,16 +145,16 @@ func TestSettingsAreReadAgainWhereTheyWereRead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	write(Path(), "history = 5\n")
+	write(Path(), "session.history = 5\n")
 	cfg = again("a file come since", cfg, Path(), 5)
 	os.Remove(Path())
 	again("that gone", cfg, "", Default().History)
 
-	named := settings(t, "history = 6\n")
+	named := settings(t, "session.history = 6\n")
 	if cfg, err = Load(named); err != nil {
 		t.Fatal(err)
 	}
-	write(named, "history = 7\n")
+	write(named, "session.history = 7\n")
 	again("a file named", cfg, named, 7)
 	for what, how := range map[string]func() error{
 		"gone":        func() error { return nil },
@@ -175,20 +177,22 @@ func TestSettingsAreReadAgainWhereTheyWereRead(t *testing.T) {
 // line at fault, though the parser names another or none
 func TestARefusalNamesItsLines(t *testing.T) {
 	for text, want := range map[string]Refusal{
-		"[colors]\nforeground = \"red\"\n[bindings]\nlist = \"p\"\nkill = \"c\"\nprev = \"p\"\nnew = \"c\"\n": {{2, `colors.foreground: "red" is no color as "#rrggbb" is`},
-			{4, "bindings.list: p is prev's key"}, {5, "bindings.kill: c is new's key"}},
-		"history = 5 # so few\n\n[strip]\nleft = [\n  { text = \"[,]\" }, # {one\n\n  { time = \"%Q\" },\n]\n": {{7, `strip.left[1].time: "%Q" is no letter of a clock's`}},
-		"[[strip.right]]\ntext = \"a\"\n[[strip.right]]\nstyle = \"\"\ntxt = 1\n":                              {{5, `unknown key "strip.right.txt"`}},
-		"[strip]\nright = [{ text = \"\" },\n{ run = [\"a\"] }]\n":                                             {{3, "strip.right[1].every: a command has the seconds from one run to the next, from 1 to 86400"}},
-		"history = 5\n\nstrip.tab.txt = 1\nnwe = 1\n":                                                          {{3, `unknown key "strip.tab.txt"`}, {4, `unknown key "nwe"`}},
-		"[chords]\ncopy = \"\"\n[select]\ncopy = \"y\"\ndrop = \"y\"\n":                                        {{5, "select.drop: y is copy's key"}},
-		"[bindings]\nnew = [\"c\",\n  3]\n":                                                                    {{3, "bindings.new[1]: cannot convert int64 to string"}},
-		"strip = \"tabs\"\n":                                                                                   {{1, `strip: it is a table now, [strip], and in that row = "tabs", which alterm settings writes`}},
-		"shell = \"\"\n[bindings\nnew = \"c\"\n":                                                               {{2, "expected closing bracket for table"}},
-		"[bindings]\nnew = \"c\"\nnew = \"c\"\nnext = 1\n":                                                     {{3, `duplicate key "new"`}},
-		"\nprefix = ctrl_b\n":                                                                                  {{2, "unquoted value: strings need quotes"}},
-		"history = 1\r\n[history]\r\nx = 1\r\n":                                                                {{2, `key conflict: "history" is not a table`}},
-		"shell = \"\"\n# \xff\n\n":                                                                             {{2, "invalid UTF-8"}},
+		"[colors]\nforeground = \"red\"\n[keys]\nalterm.list = \"prefix p\"\npane.close = \"prefix c\"\ntab.prev = \"prefix p\"\ntab.new = \"prefix c\"\n": {{2, `colors.foreground: "red" is no color as "#rrggbb" is`},
+			{4, "keys.alterm.list: prefix p is tab.prev's key"}, {5, "keys.pane.close: prefix c is tab.new's key"}},
+		"session.history = 5 # so few\n\n[strip]\nleft = [\n  { text = \"[,]\" }, # {one\n\n  { time = \"%Q\" },\n]\n": {{7, `strip.left[1].time: "%Q" is no letter of a clock's`}},
+		"[[strip.right]]\ntext = \"a\"\n[[strip.right]]\nstyle = \"\"\ntxt = 1\n":                                      {{5, `unknown key "strip.right.txt"`}},
+		"[strip]\nright = [{ text = \"\" },\n{ run = [\"a\"] }]\n":                                                     {{3, "strip.right[1].every: a command has the seconds from one run to the next, from 1 to 86400"}},
+		"session.history = 5\n\nstrip.tab.txt = 1\nnwe = 1\n":                                                          {{3, `unknown key "strip.tab.txt"`}, {4, `unknown key "nwe"`}},
+		"[keys.clipboard]\ncopy = \"\"\n[keys.select]\ncopy = \"y\"\ndrop = \"y\"\n":                                   {{5, "keys.select.drop: y is clipboard.copy's key"}},
+		"[keys.tab]\nnew = [\"prefix c\",\n  3]\n":                                                                     {{3, "keys.tab.new[1]: cannot convert int64 to string"}},
+		"\nstrip = \"tabs\"\n":                                           {{2, `unknown key "strip": it is strip.row now, which alterm settings writes`}},
+		"\ntext_size = 20\n[bindings]\nnew = \"c\"\n":                    {{2, `unknown key "text_size": it is window.text_size now, which alterm settings writes`}}, // of them all the first is said
+		"[keys]\nprefix = \"f1\"\n[bindings]\nnew = \"c\"\n":             {{3, `unknown key "bindings": it is [keys] and its tables now, which alterm settings writes`}},
+		"session.shell = \"\"\n[bindings\nnew = \"c\"\n":                 {{2, "expected closing bracket for table"}},
+		"[keys.tab]\nnew = \"prefix c\"\nnew = \"prefix c\"\nnext = 1\n": {{3, `duplicate key "new"`}},
+		"\nkeys.prefix = ctrl_b\n":                                       {{2, "unquoted value: strings need quotes"}},
+		"history = 1\r\n[history]\r\nx = 1\r\n":                          {{2, `key conflict: "history" is not a table`}},
+		"session.shell = \"\"\n# \xff\n\n":                               {{2, "invalid UTF-8"}},
 	} {
 		_, err := read([]byte(text), false)
 		if got, ok := err.(Refusal); !ok || !slices.Equal(got, want) {
@@ -201,118 +205,121 @@ func TestARefusalNamesItsLines(t *testing.T) {
 // window's or with no prefix any, is a chord
 func TestAValueAltermCannotUseIsRefusedByItsKey(t *testing.T) {
 	for text, key := range map[string]string{
-		`frontend = "tab"`:                                                     "frontend: ",
-		"[restore]\nevery = 86401":                                             "restore.every: 86401 is not from 0 to 86400",
-		"[restore]\nhistory = 1000001":                                         "restore.history: 1000001 is not from 0 to 1000000",
-		"[copies]\nkept = 101":                                                 "copies.kept: 101 is not from 0 to 100",
-		"[copies]\nbytes = 0":                                                  "copies.bytes: 0 is not from 1 to 67108864",
-		"[bindings]\nlist_choose = \"y\"\ncopy = \"y\"":                        "bindings.copy: y is list_choose's key",
-		"[restore.programs]\nvi = \"vi\"":                                      "restore.programs.vi",
-		"[restore.programs]\nvi = {}":                                          "restore.programs.vi[0].run: it names no program",
-		"[restore.programs]\nvi = { run = [\"vi\", \"a\\nb\"] }":               "restore.programs.vi[0].run: it holds a control character",
-		"[restore.programs]\nvi = { run = [\"vi\"], file = \"../a\" }":         "restore.programs.vi[0].file: \"../a\" is no file of the pane's own directory",
-		"[restore.programs]\nvi = { run = [\"vi\"], fle = \"a\" }":             "unknown key \"restore.programs.vi.fle\"",
-		"[restore.programs]\nvi = { run = [\"vi\"], args = [\"(\"] }":          "restore.programs.vi[0].args: error parsing regexp: missing closing ): `(`",
-		"[restore.programs]\nvi = { run = [\"vi\"], args = [\"a)|(b\"] }":      "restore.programs.vi[0].args: error parsing regexp",
-		"[restore.programs]\nvi = { run = [\"vi\", \"{2}\"], args = [\"a\"] }": "restore.programs.vi[0].run: \"{2}\" is none of its 1 args",
-		"[restore.programs]\nvi = { run = [\"vi\", \"{1\"], args = [\"a\"] }":  "restore.programs.vi[0].run: a brace stands alone in it",
-		"[restore.programs]\nvi = { run = [\"{1}\"], args = [\"a\"] }":         "restore.programs.vi[0].run: \"{1}\" names no program by itself",
-		`key_form = "kitty"`:                                                   "key_form: \"kitty\" is not full or legacy",
-		`pointer = "window"`:                                                   "pointer: \"window\" is not terminal or alterm",
-		`history = -1`:                                                         "history: ",
-		`history = "many"`:                                                     "history: ",
-		`maximized = "yes"`:                                                    "maximized: ",
-		`text_size = 6`:                                                        "text_size: 6 is not from 7 to 96",
-		`text_size = 97`:                                                       "text_size: 97 is not from 7 to 96",
-		`zoom_modifier = "super"`:                                              "zoom_modifier: \"super\" is not ctrl, alt or shift",
-		`fallback_fonts = "/a.ttf"`:                                            "fallback_fonts: ",
-		`fallback_fonts = ["Hack Nerd Font", "b.ttf"]`:                         "fallback_fonts: \"b.ttf\" is no family's name, nor a file's whole path",
-		`fallback_fonts = ["b.TTC#2"]`:                                         "fallback_fonts: \"b.TTC#2\" is no family's name",
-		`fallback_fonts = ["fonts/b"]`:                                         "fallback_fonts: \"fonts/b\" is no family's name",
-		`fallback_fonts = [" "]`:                                               "fallback_fonts: \" \" is no family's name",
-		`system_fonts = "no"`:                                                  "system_fonts: ",
-		`prefix = "alt_alt_b"`:                                                 "prefix: ",
-		`prefix = "fn_b"`:                                                      "prefix: ",
-		`prefix = "alt_ctrl_ctrl"`:                                             "prefix: \"alt_ctrl_ctrl\" names no key",
-		`prefix = "ctrl"`:                                                      "prefix: \"ctrl\" names no key",
-		`tap_time = 99`:                                                        "tap_time: 99 is not from 100 to 2000",
-		`prefix = "left_super"`:                                                "prefix: \"left_super\" is a modifier",
-		"[on]\nback = \"nothing\"":                                             "on.back: \"nothing\" is no command of [bindings]",
-		"[on]\nended = \"paste\"":                                              "on.ended: paste is run by a key alone",
-		"[on]\nback_after = 0":                                                 "on.back_after: 0 is not from 1 to 86400",
-		"[panes]\nground_unfocused = \"red\"":                                  "panes.ground_unfocused: \"red\" is no color",
-		`repeat_time = 99`:                                                     "repeat_time: 99 is not from 100 to 5000",
-		`repeats = "next"`:                                                     "repeats: ",
-		`repeats = ["next", "border"]`:                                         "repeats: \"border\" is no command of [bindings]",
-		`repeats = ["list_choose"]`:                                            "repeats: \"list_choose\" is no command of [bindings]",
-		"[bindings]\nkill = \"c\"\nnew = \"c\"":                                "bindings.kill: c is new's key",
-		"[bindings]\nkill = [\"&\", \"p\"]\nprev = \"p\"":                      "bindings.kill: p is prev's key",
-		"[bindings]\nnew = [\"c\", 3]":                                         "bindings.new[1]: ",
-		"[bindings]\nnew = \"ctrl_b\"":                                         "bindings.new: ctrl_b is the prefix",
-		`prefix = ""`:                                                          "bindings.new: c types",
-		"[bindings]\nlist = 3":                                                 "bindings.list: ",
-		"[links]\nmodifier = \"super\"":                                        "links.modifier: \"super\" is not ctrl, alt or shift",
-		"[links]\nschemes = [\"http://\"]":                                     "links.schemes: \"http://\" is no scheme",
-		"[links]\nschemes = [\"-x\"]":                                          "links.schemes: \"-x\" is no scheme",
-		"[links]\nopener = []":                                                 "links.opener: it names no program",
-		"[colors]\nforeground = \"red\"":                                       "colors.foreground: \"red\" is no color",
-		"[colors]\nforeground = \"#fff\"":                                      "colors.foreground: \"#fff\" is no color",
-		"[colors]\nbackground = \"\"":                                          "colors.background: \"\" is no color",
-		"[colors]\nbackground = \"00ff00\"":                                    "colors.background: \"00ff00\" is no color",
-		"[colors]\nbackground = 0":                                             "colors.background: ",
-		"[colors]\npalette = []":                                               "colors.palette: it has 0 colors, not 16",
-		"[colors]\npalette = \"#000000\"":                                      "colors.palette: ",
-		"[colors]\n" + sixteen("#00000g"):                                      "colors.palette: \"#00000g\" is no color",
+		`window.frontend = "tab"`:                                                    "window.frontend: ",
+		"[restore]\nevery = 86401":                                                   "restore.every: 86401 is not from 0 to 86400",
+		"[restore]\nhistory = 1000001":                                               "restore.history: 1000001 is not from 0 to 1000000",
+		"[clipboard]\nkept = 101":                                                    "clipboard.kept: 101 is not from 0 to 100",
+		"[clipboard]\nkept_bytes = 0":                                                "clipboard.kept_bytes: 0 is not from 1 to 67108864",
+		"[keys.list]\nchoose = \"y\"\ncopy = \"y\"":                                  "keys.list.copy: y is list.choose's key",
+		"[restore.programs]\nvi = \"vi\"":                                            "restore.programs.vi",
+		"[restore.programs]\nvi = {}":                                                "restore.programs.vi[0].run: it names no program",
+		"[restore.programs]\nvi = { run = [\"vi\", \"a\\nb\"] }":                     "restore.programs.vi[0].run: it holds a control character",
+		"[restore.programs]\nvi = { run = [\"vi\"], file = \"../a\" }":               "restore.programs.vi[0].file: \"../a\" is no file of the pane's own directory",
+		"[restore.programs]\nvi = { run = [\"vi\"], fle = \"a\" }":                   "unknown key \"restore.programs.vi.fle\"",
+		"[restore.programs]\nvi = { run = [\"vi\"], args = [\"(\"] }":                "restore.programs.vi[0].args: error parsing regexp: missing closing ): `(`",
+		"[restore.programs]\nvi = { run = [\"vi\"], args = [\"a)|(b\"] }":            "restore.programs.vi[0].args: error parsing regexp",
+		"[restore.programs]\nvi = { run = [\"vi\", \"{2}\"], args = [\"a\"] }":       "restore.programs.vi[0].run: \"{2}\" is none of its 1 args",
+		"[restore.programs]\nvi = { run = [\"vi\", \"{1\"], args = [\"a\"] }":        "restore.programs.vi[0].run: a brace stands alone in it",
+		"[restore.programs]\nvi = { run = [\"{1}\"], args = [\"a\"] }":               "restore.programs.vi[0].run: \"{1}\" names no program by itself",
+		`keys.nested_form = "kitty"`:                                                 "keys.nested_form: \"kitty\" is not full or legacy",
+		`pointer.nested = "window"`:                                                  "pointer.nested: \"window\" is not terminal or alterm",
+		`session.history = -1`:                                                       "session.history: ",
+		`session.history = "many"`:                                                   "session.history: ",
+		`window.maximized = "yes"`:                                                   "window.maximized: ",
+		`window.text_size = 6`:                                                       "window.text_size: 6 is not from 7 to 96",
+		`window.text_size = 97`:                                                      "window.text_size: 97 is not from 7 to 96",
+		`window.zoom_modifier = "super"`:                                             "window.zoom_modifier: \"super\" is not ctrl, alt or shift",
+		`fonts.fallback = "/a.ttf"`:                                                  "fonts.fallback: ",
+		`fonts.fallback = ["Hack Nerd Font", "b.ttf"]`:                               "fonts.fallback: \"b.ttf\" is no family's name, nor a file's whole path",
+		`fonts.fallback = ["b.TTC#2"]`:                                               "fonts.fallback: \"b.TTC#2\" is no family's name",
+		`fonts.fallback = ["fonts/b"]`:                                               "fonts.fallback: \"fonts/b\" is no family's name",
+		`fonts.fallback = [" "]`:                                                     "fonts.fallback: \" \" is no family's name",
+		`fonts.system = "no"`:                                                        "fonts.system: ",
+		`keys.prefix = "alt_alt_b"`:                                                  "keys.prefix: ",
+		`keys.prefix = "fn_b"`:                                                       "keys.prefix: ",
+		`keys.prefix = "alt_ctrl_ctrl"`:                                              "keys.prefix: \"alt_ctrl_ctrl\" names no key",
+		`keys.prefix = "ctrl"`:                                                       "keys.prefix: \"ctrl\" names no key",
+		`keys.tap_time = 99`:                                                         "keys.tap_time: 99 is not from 100 to 2000",
+		`keys.prefix = "left_super"`:                                                 "keys.prefix: \"left_super\" is a modifier",
+		"[on]\nback = \"program.nothing\"":                                           "on.back: \"program.nothing\" is no command, as \"tab.next\" is, nor a program, as \"program.lock\"",
+		"[on]\nended = \"clipboard.paste\"":                                          "on.ended: clipboard.paste is run by a key alone",
+		"[on]\nback_after = 0":                                                       "on.back_after: 0 is not from 1 to 86400",
+		"[panes]\nground_unfocused = \"red\"":                                        "panes.ground_unfocused: \"red\" is no color",
+		`keys.repeat_time = 99`:                                                      "keys.repeat_time: 99 is not from 100 to 5000",
+		`keys.repeats = "tab.next"`:                                                  "keys.repeats: ",
+		`keys.repeats = ["tab.next", "program.border"]`:                              "keys.repeats: \"program.border\" is no command",
+		`keys.repeats = ["list.choose"]`:                                             "keys.repeats: \"list.choose\" is no command",
+		"[keys]\npane.close = \"prefix c\"\ntab.new = \"prefix c\"":                  "keys.pane.close: prefix c is tab.new's key",
+		"[keys]\npane.close = [\"prefix &\", \"prefix p\"]\ntab.prev = \"prefix p\"": "keys.pane.close: prefix p is tab.prev's key",
+		"[keys]\ntab.new = [\"prefix c\", 3]":                                        "keys.tab.new[1]: ",
+		"[keys]\ntab.new = \"prefix ctrl_b\"":                                        "keys.tab.new: ctrl_b is the prefix",
+		`keys.prefix = ""`:                                                           "keys.tab.new: c types",
+		"[keys]\nalterm.list = 3":                                                    "keys.alterm.list: ",
+		"[links]\nmodifier = \"super\"":                                              "links.modifier: \"super\" is not ctrl, alt or shift",
+		"[links]\nschemes = [\"http://\"]":                                           "links.schemes: \"http://\" is no scheme",
+		"[links]\nschemes = [\"-x\"]":                                                "links.schemes: \"-x\" is no scheme",
+		"[links]\nopener = []":                                                       "links.opener: it names no program",
+		"[colors]\nforeground = \"red\"":                                             "colors.foreground: \"red\" is no color",
+		"[colors]\nforeground = \"#fff\"":                                            "colors.foreground: \"#fff\" is no color",
+		"[colors]\nbackground = \"\"":                                                "colors.background: \"\" is no color",
+		"[colors]\nbackground = \"00ff00\"":                                          "colors.background: \"00ff00\" is no color",
+		"[colors]\nbackground = 0":                                                   "colors.background: ",
+		"[colors]\npalette = []":                                                     "colors.palette: it has 0 colors, not 16",
+		"[colors]\npalette = \"#000000\"":                                            "colors.palette: ",
+		"[colors]\n" + sixteen("#00000g"):                                            "colors.palette: \"#00000g\" is no color",
 		"[colors]\n" + strings.Replace(sixteen("#000000"), "]", ", \"#000000\"]", 1): "colors.palette: it has 17 colors, not 16",
-		"[chords]\nlist = \"L\"":                                             "chords.list: shift_l types",
-		"[chords]\nlist = \"ctrl_tab\"\nnext = \"ctrl_tab\"":                 "chords.list: ctrl_tab is next's key",
-		"prefix = \"ctrl_tab\"\n[chords]\nnext = \"ctrl_tab\"":               "chords.next: ctrl_tab is the prefix",
-		"[bindings]\ntext_take = \"ctrl_b\"":                                 "bindings.text_take: ctrl_b is the prefix",
-		"[bindings]\ntext_erase = \"x\"":                                     "bindings.text_erase: x types, which over a text typed is that text",
-		"[chords]\ntext_leave = \"space\"":                                   "chords.text_leave: space types",
-		"prefix = ":                                                          "",
-		"prefix = \"\"\n[bindings]\n" + alone:                                "-",
-		"prefix = \"\"\n[bindings]\n" + alone + "[chords]\nlist = \"alt_c\"": "chords.list: alt_c is new's key",
-		"prefix = \"\"\n[bindings]\n" + alone + "[panes]\nstep = 0":          "panes.step: 0 is not from 1 to 100",
-		"[panes]\nfocused = { style = \"green\" }":                           "panes.focused.style: \"green\" is no style",
-		"[panes]\nline = \"#000000\"":                                        "panes.line: ",
-		"[panes]\nline = { kind = \"half\" }":                                "panes.line.kind: \"half\" is not light, heavy, double or block",
-		"[panes]\nfocused = { kind = \"thick\" }":                            "panes.focused.kind: \"thick\" is not light, heavy, double, block, half or band",
-		"[panes]\nfocused = { nested = \"thin\" }":                           "panes.focused.nested: \"thin\" is not light, heavy, double, block, half or band",
-		"[panes]\nmark = \"star\"":                                           "panes.mark: \"star\" is not none, tee, arrow or wedge",
-		"[panes]\narrows = { up = \"abcdef\" }":                              "panes.arrows.up: it has 6 characters, and an arrow 5 at most",
-		"[panes]\narrows = { down = \"中\" }":                                 "panes.arrows.down: \"中\" holds what takes no column, or two",
-		"[panes]\narrows = { left = \"e\u0301\" }":                           "panes.arrows.left: ",
-		"[panes]\narrows = { right = \"\\u0007\" }":                          "panes.arrows.right: ",
-		"[panes]\nprompt_failed = { ground = \"red\" }":                      "panes.prompt_failed.ground: \"red\" is no color",
-		"[panes]\nground = \"blue\"":                                         "panes.ground: \"blue\" is no color",
-		"[panes]\nlabel = [\"title\"]":                                       "panes.label: \"title\" is not program or dir",
-		"[panes]\ndim = 1":                                                   "panes.dim: ",
-		"[cursor]\ncolor = \"amber\"":                                        "cursor.color: \"amber\" is no color",
-		"[cursor]\nbar = { as = \"none\" }":                                  "cursor.bar.as: \"none\" is not block, underline or bar",
-		"[cursor]\nblock = { color = \"#fff\" }":                             "cursor.block.color: \"#fff\" is no color",
-		"[cursor]\nblock = \"#ffffff\"":                                      "cursor.block: ",
-		"[cursor]\nshape = \"hollow\"":                                       "cursor.shape: \"hollow\" is not block, underline or bar",
-		"[cursor]\nblink = true":                                             "cursor.blink: ",
-		"[cursor]\nblink = \"yes\"":                                          "cursor.blink: \"yes\" is not program, always or never",
-		"[cursor]\nblink_time = 99":                                          "cursor.blink_time: 99 is not from 100 to 5000",
-		"[cursor]\nblink_rest = -1":                                          "cursor.blink_rest: -1 is not from 0 to 3600",
-		"[cursor]\npane_unfocused = { shape = \"bar\" }":                     "cursor.pane_unfocused.shape: \"bar\" is not none, block or underline",
-		"[cursor]\nfind = { pane = \"\" }":                                   "cursor.find.pane: \"\" is no color",
-		"[cursor]\nfind = { time = 99 }":                                     "cursor.find.time: 99 is not from 100 to 10000",
-		"[cursor]\nwindow_unfocused = { shape = \"thin\" }":                  "cursor.window_unfocused.shape: \"thin\" is not none, block, underline, bar or hollow",
-		"[line]\nedit = \"emacs\"":                                           "line.edit: \"emacs\" is not shell or vi",
-		"[line]\nbegins = \"visual\"":                                        "line.begins: \"visual\" is not insert or command",
-		"[line]\ncursor = { visual = \"none\" }":                             "line.cursor.visual: \"none\" is not block, underline or bar",
-		"[line.insert]\nsearch = \"x\"":                                      "line.insert.search: x types, which in a mode that types is that text",
-		"[vi.insert]\ncommand = \"j k\"":                                     "vi.insert.command: j types",
-		"[vi.command]\nundo = \"g d\"\nredo = \"g d\"":                       "vi.command.redo: g d is undo's key",
-		"[vi.command]\nundo = \"g\"\ntop = \"g t\"":                          "vi.command.undo: g begins as top's key does, g t",
-		"[vi.command]\ncount = [\"1\", \"2\"]":                               "vi.command.count: it has 2 keys, not one for each digit from 0 to 9",
-		"[vi.object]\ninner_word = \"a b c d e\"":                            "vi.object.inner_word: \"a b c d e\" is 5 keys, more than 4",
-		"[vi.object]\ninner_word = \"i ctrl\"":                               "vi.object.inner_word: \"ctrl\" names no key",
-		"[vi.command]\nlist = \"l\"":                                         "unknown key \"vi.command.list\"",
-		"[vi]\ncommand = 3":                                                  "vi.command: ",
+		"[keys]\nalterm.list = \"L\"":                                                "keys.alterm.list: shift_l types, which a key pressed alone must not: \"prefix shift_l\" is behind the prefix",
+		"[keys]\nalterm.list = \"prefix\"":                                           "keys.alterm.list: \"prefix\" names no key",
+		"[keys]\nalterm.list = \"prefix \"":                                          "keys.alterm.list: \"prefix \" names no key",
+		"[keys]\ntext.take = \"prefix f1\"":                                          "keys.text.take: \"prefix f1\": no prefix leads a key here",
+		"[keys]\nalterm.list = \"ctrl_tab\"\ntab.next = \"ctrl_tab\"":                "keys.alterm.list: ctrl_tab is tab.next's key",
+		"keys.prefix = \"ctrl_tab\"\n[keys.tab]\nnext = \"ctrl_tab\"":                "keys.tab.next: ctrl_tab is the prefix",
+		"[keys]\ntext.take = \"ctrl_b\"":                                             "keys.text.take: ctrl_b is the prefix",
+		"[keys]\ntext.erase = \"x\"":                                                 "keys.text.erase: x types, which over a text typed is that text",
+		"[keys]\ntext.leave = \"space\"":                                             "keys.text.leave: space types",
+		"keys.prefix = ":                                                             "",
+		"[keys]\nprefix = \"\"\n" + alone:                                            "-",
+		"[keys]\nprefix = \"\"\n" + alone + "send.new = \"alt_c\"":                   "keys.send.new: alt_c is tab.new's key",
+		"[keys]\nprefix = \"\"\n" + alone + "[panes]\nstep = 0":                      "panes.step: 0 is not from 1 to 100",
+		"[panes]\nfocused = { style = \"green\" }":                                   "panes.focused.style: \"green\" is no style",
+		"[panes]\nline = \"#000000\"":                                                "panes.line: ",
+		"[panes]\nline = { kind = \"half\" }":                                        "panes.line.kind: \"half\" is not light, heavy, double or block",
+		"[panes]\nfocused = { kind = \"thick\" }":                                    "panes.focused.kind: \"thick\" is not light, heavy, double, block, half or band",
+		"[panes]\nfocused = { nested = \"thin\" }":                                   "panes.focused.nested: \"thin\" is not light, heavy, double, block, half or band",
+		"[panes]\nmark = \"star\"":                                                   "panes.mark: \"star\" is not none, tee, arrow or wedge",
+		"[panes]\narrows = { up = \"abcdef\" }":                                      "panes.arrows.up: it has 6 characters, and an arrow 5 at most",
+		"[panes]\narrows = { down = \"中\" }":                                         "panes.arrows.down: \"中\" holds what takes no column, or two",
+		"[panes]\narrows = { left = \"e\u0301\" }":                                   "panes.arrows.left: ",
+		"[panes]\narrows = { right = \"\\u0007\" }":                                  "panes.arrows.right: ",
+		"[panes]\nprompt_failed = { ground = \"red\" }":                              "panes.prompt_failed.ground: \"red\" is no color",
+		"[panes]\nground = \"blue\"":                                                 "panes.ground: \"blue\" is no color",
+		"[panes]\nlabel = [\"title\"]":                                               "panes.label: \"title\" is not program or dir",
+		"[panes]\ndim = 1":                                                           "panes.dim: ",
+		"[cursor]\ncolor = \"amber\"":                                                "cursor.color: \"amber\" is no color",
+		"[cursor]\nbar = { as = \"none\" }":                                          "cursor.bar.as: \"none\" is not block, underline or bar",
+		"[cursor]\nblock = { color = \"#fff\" }":                                     "cursor.block.color: \"#fff\" is no color",
+		"[cursor]\nblock = \"#ffffff\"":                                              "cursor.block: ",
+		"[cursor]\nshape = \"hollow\"":                                               "cursor.shape: \"hollow\" is not block, underline or bar",
+		"[cursor]\nblink = true":                                                     "cursor.blink: ",
+		"[cursor]\nblink = \"yes\"":                                                  "cursor.blink: \"yes\" is not program, always or never",
+		"[cursor]\nblink_time = 99":                                                  "cursor.blink_time: 99 is not from 100 to 5000",
+		"[cursor]\nblink_rest = -1":                                                  "cursor.blink_rest: -1 is not from 0 to 3600",
+		"[cursor]\npane_unfocused = { shape = \"bar\" }":                             "cursor.pane_unfocused.shape: \"bar\" is not none, block or underline",
+		"[cursor]\nfind = { pane = \"\" }":                                           "cursor.find.pane: \"\" is no color",
+		"[cursor]\nfind = { time = 99 }":                                             "cursor.find.time: 99 is not from 100 to 10000",
+		"[cursor]\nwindow_unfocused = { shape = \"thin\" }":                          "cursor.window_unfocused.shape: \"thin\" is not none, block, underline, bar or hollow",
+		"[line]\nedit = \"emacs\"":                                                   "line.edit: \"emacs\" is not shell or vi",
+		"[line]\nbegins = \"visual\"":                                                "line.begins: \"visual\" is not insert or command",
+		"[line]\ncursor = { visual = \"none\" }":                                     "line.cursor.visual: \"none\" is not block, underline or bar",
+		"[line.insert]\nsearch = \"x\"":                                              "line.insert.search: x types, which in a mode that types is that text",
+		"[vi.insert]\ncommand = \"j k\"":                                             "vi.insert.command: j types",
+		"[vi.command]\nundo = \"g d\"\nredo = \"g d\"":                               "vi.command.redo: g d is undo's key",
+		"[vi.command]\nundo = \"g\"\ntop = \"g t\"":                                  "vi.command.undo: g begins as top's key does, g t",
+		"[vi.command]\ncount = [\"1\", \"2\"]":                                       "vi.command.count: it has 2 keys, not one for each digit from 0 to 9",
+		"[vi.object]\ninner_word = \"a b c d e\"":                                    "vi.object.inner_word: \"a b c d e\" is 5 keys, more than 4",
+		"[vi.object]\ninner_word = \"i ctrl\"":                                       "vi.object.inner_word: \"ctrl\" names no key",
+		"[vi.command]\nlist = \"l\"":                                                 "unknown key \"vi.command.list\"",
+		"[vi]\ncommand = 3":                                                          "vi.command: ",
 	} {
 		_, err := Load(settings(t, text))
 		switch {
@@ -328,37 +335,34 @@ func TestAValueAltermCannotUseIsRefusedByItsKey(t *testing.T) {
 // after the prefix, over the list, over a search's text, in the mode, alone in the window
 func TestAKeyIsOneCommandsInEachPlace(t *testing.T) {
 	for text, refused := range map[string]string{
-		"":                                "", // enter and escape are the list's and a search's text's both
-		"[bindings]\nkill = \"enter\"":    "",
-		"[bindings]\ntext_erase = \"up\"": "",
-		"[select]\nselect_lines = [\"V\", \"ctrl_shift_t\", \"c\"]":      "",
-		"[select]\nleave = \"ctrl_b\"\npage_up = \"page_up\"":            "", // the prefix, pressed twice
-		"[chords]\nlist_choose = \"ctrl_tab\"":                           "",
-		"[bindings]\nlist_choose = \"up\"\nline_up = \"up\"":             "bindings.line_up: up is list_choose's key",
-		"[bindings]\nlist_leave = \"s\"\nlist = \"s\"":                   "bindings.list_leave: s is list's key",
-		"[bindings]\ntext_erase = \"f2\"\ntext_take = \"f2\"":            "bindings.text_erase: f2 is text_take's key",
-		"[bindings]\nsearch_back = \"c\"\nnew = [\"a\", \"c\"]":          "bindings.search_back: c is new's key",
-		"[select]\ndrop = \"q\"\nleave = \"q\"":                          "select.leave: q is drop's key",
-		"[chords]\nlist_choose = \"f3\"\n[bindings]\nline_down = \"f3\"": "chords.list_choose: f3 is line_down's key", // over the list both tables are read
-		"prefix = \"\"\n[bindings]\n" + alone + "kill = \"escape\"\n":    "",
+		"":                                      "", // enter and escape are the list's and a search's text's both
+		"[keys]\npane.close = \"prefix enter\"": "",
+		"[keys]\ntext.erase = \"up\"":           "",
+		"[keys.select]\nselect_lines = [\"V\", \"ctrl_shift_t\", \"c\"]":                  "",
+		"[keys.select]\nleave = \"ctrl_b\"\npage_up = \"page_up\"":                        "", // the prefix, pressed twice
+		"[keys]\nlist.choose = \"ctrl_tab\"":                                              "",
+		"[keys.list]\nchoose = \"up\"\nup = \"up\"":                                       "keys.list.up: up is list.choose's key",
+		"[keys]\nlist.choose = \"s\"\nview.line_up = \"prefix enter\"":                    "", // a list's keys are its own
+		"[keys]\nlist.leave = \"s\"\nalterm.list = \"prefix s\"":                          "", // both leave it
+		"[keys.text]\nerase = \"f2\"\ntake = \"f2\"":                                      "keys.text.erase: f2 is text.take's key",
+		"[keys]\nview.search_back = \"prefix c\"\ntab.new = [\"prefix a\", \"prefix c\"]": "keys.view.search_back: prefix c is tab.new's key",
+		"[keys.select]\ndrop = \"q\"\nleave = \"q\"":                                      "keys.select.leave: q is select.drop's key",
+		"[keys]\nprefix = \"\"\n" + alone + "pane.close = \"prefix escape\"\n":            "",
 	} {
-		cfg, err := Load(settings(t, strings.Replace(text, "kill = \"\"\n", "", 1)))
+		cfg, err := Load(settings(t, strings.Replace(text, "pane.close = \"\"\n", "", 1)))
 		switch {
 		case refused == "" && err != nil, refused != "" && (err == nil || !strings.Contains(err.Error(), refused)):
 			t.Errorf("%q: %v, want %q", text, err, refused)
-		case refused == "" && len(cfg.Bindings[CommandTextTake]) == 0:
+		case refused == "" && len(cfg.Keys[OverText][CommandTextTake]) == 0:
 			t.Errorf("%q: taken with no key", text)
 		}
 	}
 	cfg := Default()
 	enter := event(terminal.KeyEnter, 0, 0, 0, "", 0)
-	for at, want := range map[Place]Command{AfterPrefix: Commands, Alone: Commands, OverList: CommandListChoose, OverText: CommandTextTake} {
-		if got, bound := cfg.Bindings.Command(enter, at); bound != (want < Commands) || bound && got != want {
+	for at, want := range [Places]Command{AfterPrefix: Commands, Alone: Commands, OverList: CommandListChoose, OverText: CommandTextTake, InMode: CommandCopy} {
+		if got, bound := cfg.Keys[at].Command(enter); bound != (want < Commands) || bound && got != want {
 			t.Errorf("at %v enter runs %v, %v", at, got, bound)
 		}
-	}
-	if got, bound := cfg.Select.Command(enter, InMode); !bound || got != CommandCopy {
-		t.Errorf("in the mode enter runs %v, %v", got, bound)
 	}
 }
 
@@ -372,75 +376,82 @@ func TestTheFileWinsOverADefault(t *testing.T) {
 		}
 		return keys
 	}
-	for text, set := range map[string]func(cfg *Config){
-		"[bindings]\nsplit_down = \"-\"": func(cfg *Config) { cfg.Bindings[CommandSplitDown], cfg.Bindings[CommandZoomOut] = is("-"), nil },
-		"[bindings]\nkill = [\"shift_n\", \"c\"]\n[chords]\nlist = [\"f2\", \"ctrl_+\"]": func(cfg *Config) {
-			cfg.Bindings[CommandKill], cfg.Bindings[CommandNew] = is("N", "c"), nil
-			cfg.Chords[CommandList], cfg.Chords[CommandZoomIn] = is("f2", "ctrl_+"), is("ctrl_=")
+	for text, set := range map[string]func(behind, alone Keys, cfg *Config){
+		"[keys.pane]\nsplit_down = \"prefix -\"": func(behind, alone Keys, cfg *Config) {
+			behind[CommandSplitDown], behind[CommandZoomOut] = is("-"), nil // which keeps the one pressed alone
 		},
-		"[bindings]\nlist_choose = \"up\"": func(cfg *Config) { cfg.Bindings[CommandListChoose], cfg.Bindings[CommandLineUp] = is("up"), nil },
-		"[chords]\nlist_choose = \"down\"": func(cfg *Config) { cfg.Chords[CommandListChoose], cfg.Bindings[CommandLineDown] = is("down"), nil },
-		"[select]\ndrop = \"y\"":           func(cfg *Config) { cfg.Select[CommandDrop], cfg.Select[CommandCopy] = is("y"), is("enter") },
-		"prefix = \"c\"":                   func(cfg *Config) { cfg.Prefix, cfg.Bindings[CommandNew] = is("c")[0], nil },
-		"[programs]\nlock = { run = [\"a\"] }\n[bindings]\nlock = \"c\"\n[chords]\nlock = \"ctrl_tab\"": func(cfg *Config) {
+		"[keys]\npane.close = [\"prefix shift_n\", \"prefix c\"]\nalterm.list = [\"f2\", \"ctrl_+\"]": func(behind, alone Keys, cfg *Config) {
+			behind[CommandKill], behind[CommandNew], behind[CommandList] = is("N", "c"), nil, nil
+			alone[CommandList], alone[CommandZoomIn] = is("f2", "ctrl_+"), is("ctrl_=")
+		},
+		"[keys.list]\nchoose = \"up\"": func(_, _ Keys, cfg *Config) {
+			cfg.Keys[OverList][CommandListChoose], cfg.Keys[OverList][CommandLineUp] = is("up"), is("k")
+		},
+		"[keys.select]\ndrop = \"y\"": func(_, _ Keys, cfg *Config) {
+			cfg.Keys[InMode][CommandDrop], cfg.Keys[InMode][CommandCopy] = is("y"), is("enter")
+		},
+		"keys.prefix = \"c\"": func(behind, _ Keys, cfg *Config) { cfg.Prefix, behind[CommandNew] = is("c")[0], nil },
+		"keys.prefix = \"k\"": func(_, _ Keys, cfg *Config) { cfg.Prefix, cfg.Keys[OverList][CommandLineUp] = is("k")[0], is("up") },
+		"[programs]\nlock = { run = [\"a\"] }\n[keys.program]\nlock = [\"prefix c\", \"ctrl_tab\"]": func(_, _ Keys, cfg *Config) {
 			cfg.Programs = []Program{{Name: "lock", Run: []string{"a"}, Tab: true}}
-			for _, keys := range cfg.keys() {
-				*keys = append(*keys, nil)
+			for at := range cfg.Keys {
+				cfg.Keys[at] = append(cfg.Keys[at], nil)
 			}
-			cfg.Bindings[Commands], cfg.Bindings[CommandNew] = is("c"), nil
-			cfg.Chords[Commands], cfg.Chords[CommandNext] = is("ctrl_tab"), nil
+			cfg.Keys[AfterPrefix][Commands], cfg.Keys[AfterPrefix][CommandNew] = is("c"), nil
+			cfg.Keys[Alone][Commands], cfg.Keys[Alone][CommandNext] = is("ctrl_tab"), nil
 		},
 	} {
 		want := Default()
-		set(&want)
+		set(want.Keys[AfterPrefix], want.Keys[Alone], &want)
 		cfg, err := Load(settings(t, text))
-		for i, keys := range cfg.keys() {
-			if got, want := *keys, *want.keys()[i]; err != nil || !reflect.DeepEqual(got, want) {
-				t.Errorf("%q: %v, and the keys of %s are\n%v\nwant\n%v", text, err, tables[i].name, got, want)
+		for at := range cfg.Keys {
+			if got, want := cfg.Keys[at], want.Keys[at]; err != nil || !reflect.DeepEqual(got, want) {
+				t.Errorf("%q: %v, and the keys at %d are\n%v\nwant\n%v", text, err, at, got, want)
 			}
 		}
 	}
 }
 
-// A program of the settings' is bound by its name as a command is, behind the prefix and alone but
-// not in the mode, runs in a tab where nothing is said of that, and has no command's name
+// A program of the settings' is bound by its name in [keys.program], behind the prefix and alone but not in the mode,
+// runs in a tab where nothing is said of that, and may have a command's name
 func TestAProgramIsBoundByItsName(t *testing.T) {
 	cfg, err := Load(settings(t, "[programs]\nshot = { run = [\"import\", \"/tmp/a b.png\"], place = \"background\" }\nlock = { run = [\"cmatrix\", \"-s\"] }\n"+
-		"\"a b\" = { run = [\"top\"], place = \"tab\" }\n[bindings]\nlock = \"x\"\n[chords]\nlock = [\"alt_x\", \"f5\"]\nshot = \"alt_s\"\n"))
+		"\"a b\" = { run = [\"top\"], place = \"tab\" }\nnew = { run = [\"b\"] }\n[keys.program]\nlock = [\"prefix x\", \"alt_x\", \"f5\"]\nshot = \"alt_s\"\nnew = \"f7\"\n[on]\nback = \"program.new\"\nfocus = \"tab.new\"\nended = \"program.\\\"a b\\\"\"\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []Program{{Name: "a b", Run: []string{"top"}, Tab: true}, {Name: "lock", Run: []string{"cmatrix", "-s"}, Tab: true}, {Name: "shot", Run: []string{"import", "/tmp/a b.png"}}}; !reflect.DeepEqual(cfg.Programs, want) {
+	if want := []Program{{Name: "a b", Run: []string{"top"}, Tab: true}, {Name: "lock", Run: []string{"cmatrix", "-s"}, Tab: true}, {Name: "new", Run: []string{"b"}, Tab: true}, {Name: "shot", Run: []string{"import", "/tmp/a b.png"}}}; !reflect.DeepEqual(cfg.Programs, want) {
 		t.Errorf("the programs are %+v, want %+v", cfg.Programs, want)
 	}
-	for spelled, want := range map[string][2]string{"x": {"lock", ""}, "alt_x": {"", "lock"}, "f5": {"", "lock"}, "alt_s": {"", "shot"}, "f6": {}} {
+	if on := cfg.On; on.Back.Command != Commands+2 || on.Focus.Command != CommandNew || on.Ended.Command != Commands {
+		t.Errorf("what happens runs %+v", on)
+	}
+	for spelled, want := range map[string][2]string{"x": {"lock", ""}, "alt_x": {"", "lock"}, "f5": {"", "lock"}, "f7": {"", "new"}, "alt_s": {"", "shot"}, "f6": {}} {
 		k, _ := ParseChord(spelled)
 		ev := event(k.Key, k.Rune, 0, 0, "", k.Mods)
-		for i, keys := range []Keys{cfg.Bindings, cfg.Chords} {
+		for i, at := range [...]Place{AfterPrefix, Alone} {
 			got := ""
-			if c, bound := keys.Command(ev, [...]Place{AfterPrefix, Alone}[i]); bound {
+			if c, bound := cfg.Keys[at].Command(ev); bound {
 				got = cfg.Programs[c-Commands].Name
 			}
 			if got != want[i] {
-				t.Errorf("%s in %s runs %q, want %q", spelled, tables[i].name, got, want[i])
+				t.Errorf("%s at %d runs %q, want %q", spelled, at, got, want[i])
 			}
 		}
 	}
 	const lock = "[programs]\nlock = { run = [\"cmatrix\"] }\n"
 	for text, want := range map[string]string{
-		"[programs]\nnew = { run = [\"a\"] }\n[bindings]\nnew = \"x\"\n":                      "line 2: programs.new: it is a command's name",
-		"[programs]\nleave = { run = [\"a\"] }\n":                                             "line 2: programs.leave: it is a command's name",
-		"[programs]\nlock = {}\n":                                                             "line 2: programs.lock.run: it names no program",
-		"[programs]\n\"a b\" = { run = [\"\"] }\n":                                            "line 2: programs.\"a b\".run: it names no program",
-		"[programs]\nlock = { run = [\"a\"], place = \"window\" }\n":                          "line 2: programs.lock.place: \"window\" is not tab or background",
-		"[programs]\nlock = { run = [\"a\"], place = \"\" }\n":                                "line 2: programs.lock.place: \"\" is not tab or background",
-		"[programs]\nlock = { run = [\"a\"], key = \"x\" }\n":                                 "line 2: unknown key \"programs.lock.key\"",
-		"[programs.lock]\nrun = \"cmatrix\"\n":                                                "line 2: programs.lock.run: ",
-		"[bindings]\nlock = \"x\"\n":                                                          "line 2: unknown key \"bindings.lock\"",
-		lock + "[select]\nlock = \"x\"\n":                                                     "line 4: unknown key \"select.lock\"",
-		lock + "[bindings]\nlock = \"c\"\nnew = \"c\"\n":                                      "line 4: bindings.lock: c is new's key",
-		lock + "[chords]\nlock = \"x\"\n":                                                     "line 4: chords.lock: x types",
-		lock + "top_ = { run = [\"a\"] }\n[bindings]\ntop_ = \"x\"\nlock = [\"f1\", \"x\"]\n": "line 5: bindings.top_: x is lock's key",
+		"[programs]\nlock = {}\n":                                                                                      "line 2: programs.lock.run: it names no program",
+		"[programs]\n\"a b\" = { run = [\"\"] }\n":                                                                     "line 2: programs.\"a b\".run: it names no program",
+		"[programs]\nlock = { run = [\"a\"], place = \"window\" }\n":                                                   "line 2: programs.lock.place: \"window\" is not tab or background",
+		"[programs]\nlock = { run = [\"a\"], place = \"\" }\n":                                                         "line 2: programs.lock.place: \"\" is not tab or background",
+		"[programs]\nlock = { run = [\"a\"], key = \"x\" }\n":                                                          "line 2: unknown key \"programs.lock.key\"",
+		"[programs.lock]\nrun = \"cmatrix\"\n":                                                                         "line 2: programs.lock.run: ",
+		"[keys.program]\nlock = \"prefix x\"\n":                                                                        "line 2: unknown key \"keys.program.lock\"",
+		lock + "[keys.select]\nlock = \"x\"\n":                                                                         "line 4: unknown key \"keys.select.lock\"",
+		lock + "[keys.program]\nlock = \"prefix c\"\n[keys.tab]\nnew = \"prefix c\"\n":                                 "line 4: keys.program.lock: prefix c is tab.new's key",
+		lock + "[keys.program]\nlock = \"x\"\n":                                                                        "line 4: keys.program.lock: x types",
+		lock + "top_ = { run = [\"a\"] }\n[keys.program]\ntop_ = \"prefix x\"\nlock = [\"prefix f1\", \"prefix x\"]\n": "line 5: keys.program.top_: prefix x is program.lock's key",
 	} {
 		if _, err := Load(settings(t, text)); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q: %v, want it refused as %q", text, err, want)
@@ -526,11 +537,11 @@ func TestALineTakesTheArgumentsItsExpressionsMatch(t *testing.T) {
 
 // alone binds every command to a chord, as a window may with no prefix, but one
 // of the list's, which no program reads, to a character
-const alone = "new = \"alt_c\"\nnext = \"alt_n\"\nprev = \"alt_p\"\ndetach = \"alt_d\"\nkill = \"\"\nlist = \"f2\"\nlist_leave = \"q\"\n" +
-	"page_up = \"shift_page_up\"\npage_down = \"shift_page_down\"\nline_up = \"shift_up\"\nline_down = \"shift_down\"\n" +
-	"top = \"shift_home\"\nlive = \"shift_end\"\ncopy = \"ctrl_insert\"\npaste = \"\"\npaste_primary = \"alt_insert\"\n" +
-	"zoom_in = \"ctrl_=\"\nzoom_out = \"ctrl_-\"\nzoom_reset = \"ctrl_0\"\nfullscreen = \"f11\"\n" +
-	"select = \"ctrl_space\"\nsearch_back = \"alt_f\"\nsearch_forth = \"\"\n"
+const alone = "tab.new = \"alt_c\"\ntab.next = \"alt_n\"\ntab.prev = \"alt_p\"\nalterm.detach = \"alt_d\"\npane.close = \"\"\nalterm.list = \"f2\"\nlist.leave = \"q\"\n" +
+	"view.page_up = \"shift_page_up\"\nview.page_down = \"shift_page_down\"\nview.line_up = \"shift_up\"\nview.line_down = \"shift_down\"\n" +
+	"view.top = \"shift_home\"\nview.live = \"shift_end\"\nclipboard.copy = \"ctrl_insert\"\nclipboard.paste = \"\"\nclipboard.paste_primary = \"alt_insert\"\n" +
+	"window.zoom_in = \"ctrl_=\"\nwindow.zoom_out = \"ctrl_-\"\nwindow.zoom_reset = \"ctrl_0\"\nwindow.fullscreen = \"f11\"\n" +
+	"view.select = \"ctrl_space\"\nview.search_back = \"alt_f\"\nview.search_forth = \"\"\n"
 
 // Windows' defaults, which no test runs there to read, are taken, and a chord fills
 // the screen there alone
@@ -538,7 +549,7 @@ func TestAChordFillsTheScreenOnWindowsAlone(t *testing.T) {
 	for windows, want := range map[bool][]Chord{true: {{Key: terminal.KeyF11}, {Key: terminal.KeyEnter, Mods: alt}}, false: nil} {
 		f, _ := defaults(windows)
 		cfg, faults := f.config([allTables]spelled{})
-		if got := cfg.Chords[CommandFullscreen]; len(faults) > 0 || !slices.Equal(got, want) {
+		if got := cfg.Keys[Alone][CommandFullscreen]; len(faults) > 0 || !slices.Equal(got, want) {
 			t.Errorf("on Windows %v: %v, and full screen by %q, want %q", windows, faults, got, want)
 		}
 	}
@@ -547,25 +558,21 @@ func TestAChordFillsTheScreenOnWindowsAlone(t *testing.T) {
 // Each key of a command's list runs it, whichever form the terminal reports it in, and
 // a list of none unbinds it
 func TestEachKeyOfAListRunsItsCommand(t *testing.T) {
-	cfg, err := Load(settings(t, "[bindings]\nnew = [\"c\", \"ctrl_c\", \"с\"]\nkill = []\n")) // the last Cyrillic
+	cfg, err := Load(settings(t, "[keys.tab]\nnew = [\"prefix c\", \"prefix ctrl_c\", \"prefix с\"]\n[keys.pane]\nclose = []\n")) // the last Cyrillic
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, c := range []struct {
-		keys *Keys
+		at   Place
 		ev   terminal.Event
 		want Command // Commands for none
 	}{
-		{&cfg.Bindings, event(char, 'c', 0, 0, "c", 0), CommandNew}, {&cfg.Bindings, folded(terminal.KeyCtrlC, 0, 0), CommandNew},
-		{&cfg.Bindings, folded(char, 'с', 0), CommandNew}, {&cfg.Bindings, folded(char, '&', 0), Commands},
-		{&cfg.Chords, event(char, '=', 0, 0, "", ctrl), CommandZoomIn}, {&cfg.Chords, event(char, '=', '+', 0, "", ctrl|shift), CommandZoomIn},
-		{&cfg.Chords, event(char, '+', 0, 0, "", ctrl), CommandZoomIn}, {&cfg.Chords, event(char, '=', '+', 0, "+", shift), Commands},
+		{AfterPrefix, event(char, 'c', 0, 0, "c", 0), CommandNew}, {AfterPrefix, folded(terminal.KeyCtrlC, 0, 0), CommandNew},
+		{AfterPrefix, folded(char, 'с', 0), CommandNew}, {AfterPrefix, folded(char, '&', 0), Commands},
+		{Alone, event(char, '=', 0, 0, "", ctrl), CommandZoomIn}, {Alone, event(char, '=', '+', 0, "", ctrl|shift), CommandZoomIn},
+		{Alone, event(char, '+', 0, 0, "", ctrl), CommandZoomIn}, {Alone, event(char, '=', '+', 0, "+", shift), Commands},
 	} {
-		at := AfterPrefix
-		if c.keys == &cfg.Chords {
-			at = Alone
-		}
-		if got, bound := c.keys.Command(c.ev, at); bound != (c.want < Commands) || bound && got != c.want {
+		if got, bound := cfg.Keys[c.at].Command(c.ev); bound != (c.want < Commands) || bound && got != c.want {
 			t.Errorf("%+v runs %v, %v; want command %d of %d", c.ev, got, bound, c.want, Commands)
 		}
 	}
@@ -576,21 +583,21 @@ func TestEachKeyOfAListRunsItsCommand(t *testing.T) {
 // alone or over a search's text types, the lists, the colors and the strip written as they are
 // spelled read back the same, and the numbers are within their bounds
 func FuzzAnySettingsAreTakenOrRefused(f *testing.F) {
-	for _, text := range []string{"", "prefix = \"\"\n[bindings]\n" + alone, "text_size = 12\nhistory = 0\nzoom_modifier = \"\"\nnested_chords = true\n",
-		"[bindings]\nnew = [\"c\", \"ctrl_c\", \"\"]\nkill = []\n[chords]\nzoom_in = \"ctrl_+\"\nfullscreen = [\"f11\", \"alt_enter\"]\n", "fallback_fonts = [\"/a.ttc#2\", \"/b\"]\n",
-		"[bindings]\nsplit_down = \"-\"\ntext_leave = \"s\"\n[panes]\nline = { style = \"#262626\" }\nfocused = {}\nstep = 9\n", "[panes]\nline = { kind = \"double\" }\nfocused = { kind = \"band\", nested = \"half\", style = \"bold\" }\nmark = \"arrow\"\narrows = { up = \"╾▴╼\", left = \"\ue0b2\", down = \"^\" }\n", "[panes]\ndim = true\nground = \"#14202c\"\nlabel = [\"program\", \"dir\"]\nprompt_failed = { ground = \"#4a1212\" }\n",
-		"[bindings]\nreload = \"r\"\nkill = \"c\"\n[chords]\nreload = [\"f5\", \"ctrl_shift_r\"]\n", "a.b = 1\n[[strip.left]]\n[a\n",
-		"[programs]\nlock = { run = [\"cmatrix\", \"-s\"] }\n\"a b\" = { run = [\"b\"], place = \"background\" }\n[bindings]\nlock = \"x\"\n[chords]\n\"a b\" = [\"alt_x\", \"f5\"]\nlock = \"\"\n",
-		"[programs]\nnew = { run = [] }\n[select]\nnew = \"x\"\n", "[select]\nleave = [\"q\", \"ctrl_b\"]\npage_up = []\nword_end = \"\"\n[bindings]\ntext_take = \"enter\"\nlist_choose = [\"enter\", \"x\"]\n", "repeats = [\"border_left\", \"lock\", \"next\"]\nrepeat_time = 5_000\n[programs]\nlock = { run = [\"a\"] }\n[bindings]\nborder_left = \"H\"\nswap_up = \"K\"\nlayout_main = \"m\"\nsync = \"a\"\nsend_group = \"g\"\nmove_group = [\"G\", \"alt_g\"]\n", "[on]\nback = \"cursor_find\"\nback_after = 0x10\nended = \"lock\"\n[programs]\nlock = { run = [\"a\"] }\n[panes]\nground_unfocused = \"#102030\"\n", "[copies]\nkept = 20\nbytes = 0x1000\n[bindings]\ncopy_list = [\"#\", \"=\"]\ncopy = \"enter\"\n", "tap_time = 300\nprefix = \"alt_alt\"\n[chords]\ncursor_find = [\"ctrl_ctrl\", \"super_super\"]\n[select]\nleave = \"shift_shift\"\n", "prefix = \"f12\"\n[links]\nopener = [\"a\", \"b\"]\nschemes = []\n",
-		"maximized = true\n[colors]\nforeground = \"#c0CAf5\"\nbackground = \"#1a1b26\"\n" + sixteen("#f7768e"), "[colors]\npalette = [\"#000000\", \"#fff\"]\n",
+	for _, text := range []string{"", "[keys]\nprefix = \"\"\n" + alone, "window.text_size = 12\nsession.history = 0\nwindow.zoom_modifier = \"\"\nkeys.nested = true\n",
+		"[keys.tab]\nnew = [\"prefix c\", \"prefix ctrl_c\", \"\"]\n[keys.pane]\nclose = []\n[keys.window]\nzoom_in = \"ctrl_+\"\nfullscreen = [\"f11\", \"alt_enter\"]\n", "fonts.fallback = [\"/a.ttc#2\", \"/b\"]\n",
+		"[keys.pane]\nsplit_down = \"prefix -\"\n[keys.text]\nleave = \"s\"\n[panes]\nline = { style = \"#262626\" }\nfocused = {}\nstep = 9\n", "[panes]\nline = { kind = \"double\" }\nfocused = { kind = \"band\", nested = \"half\", style = \"bold\" }\nmark = \"arrow\"\narrows = { up = \"╾▴╼\", left = \"\ue0b2\", down = \"^\" }\n", "[panes]\ndim = true\nground = \"#14202c\"\nlabel = [\"program\", \"dir\"]\nprompt_failed = { ground = \"#4a1212\" }\n",
+		"[keys.alterm]\nreload = \"prefix r\"\nreload = [\"f5\", \"ctrl_shift_r\"]\n[keys.pane]\nclose = \"prefix c\"\n", "a.b = 1\n[[strip.left]]\n[a\n",
+		"[programs]\nlock = { run = [\"cmatrix\", \"-s\"] }\n\"a b\" = { run = [\"b\"], place = \"background\" }\n[keys.program]\nlock = \"prefix x\"\n\"a b\" = [\"alt_x\", \"f5\"]\nlock = \"\"\n",
+		"[programs]\nnew = { run = [] }\n[keys.select]\nnew = \"x\"\n", "[keys.select]\nleave = [\"q\", \"ctrl_b\"]\npage_up = []\nword_end = \"\"\n[keys.text]\ntake = \"enter\"\n[keys.list]\nchoose = [\"enter\", \"x\"]\n", "keys.repeats = [\"layout.border_left\", \"program.lock\", \"tab.next\"]\nkeys.repeat_time = 5_000\n[programs]\nlock = { run = [\"a\"] }\n[keys.layout]\nborder_left = \"prefix H\"\nswap_up = \"prefix K\"\nmain = \"prefix m\"\n[keys.pane]\nsync = \"prefix a\"\n[keys.send]\ngroup = \"prefix g\"\n[keys.tab]\nmove_group = [\"prefix G\", \"prefix alt_g\"]\n", "[on]\nback = \"alterm.cursor_find\"\nback_after = 0x10\nended = \"program.lock\"\n[programs]\nlock = { run = [\"a\"] }\n[panes]\nground_unfocused = \"#102030\"\n", "[clipboard]\nkept = 20\nkept_bytes = 0x1000\n[keys.clipboard]\nlist = [\"prefix #\", \"prefix =\"]\ncopy = \"prefix enter\"\n", "keys.tap_time = 300\nkeys.prefix = \"alt_alt\"\n[keys.alterm]\ncursor_find = [\"ctrl_ctrl\", \"super_super\"]\n[keys.select]\nleave = \"shift_shift\"\n", "keys.prefix = \"f12\"\n[links]\nopener = [\"a\", \"b\"]\nschemes = []\n",
+		"window.maximized = true\n[colors]\nforeground = \"#c0CAf5\"\nbackground = \"#1a1b26\"\n" + sixteen("#f7768e"), "[colors]\npalette = [\"#000000\", \"#fff\"]\n",
 		"[strip]\nrow = \"tabs\"\nat = \"top\"\nalign = \"center\"\nstyle = \"on #262626\"\nleft = [{ text = \" {group}\", style = \"bold #87d787\" }, { text = \"{{{ host}: }}\" }, { text = \" PREFIX \", style = \"#000000 on #87d787\", when = \"prefix\" }]\n" +
 			"tab = { text = \" {number}:{name}{ marks} \", style = \"#87d7d7\" }\nshown = { text = \"[{number}{(title)}]\" }\nbell = { style = \"bold\" }\nunseen = { style = \"bold #ff8787\" }\n",
 		"[[strip.right]]\ntext = \"{prefix}\"\n[[strip.right]]\ntext = \"{\"\n",
-		"[strip]\nright = [{ run = [\"/a/status.sh\", \"-sgr\", \"\"], every = 1, style = \"#afd7d7\" }, { run = [\"b\"], every = 86400, when = \"prefix\" }, { time = \"%F %T+00:00 \", utc = true }, { time = \"%% %s\" }]\n", "strip = \"tabs\"\n",
+		"[strip]\nright = [{ run = [\"/a/status.sh\", \"-sgr\", \"\"], every = 1, style = \"#afd7d7\" }, { run = [\"b\"], every = 86400, when = \"prefix\" }, { time = \"%F %T+00:00 \", utc = true }, { time = \"%% %s\" }]\n", "strip.row = \"tabs\"\n",
 		"[strip]\nright = [{ text = \" {status}{ took}\", when = \"failed\" }, { began = \" %H:%M\", utc = true, when = \"passed\" }, { text = \"{took}\", when = \"runs\" }]\nended = { mark = \"*\" }\nfailed = { mark = \"\\u2717\", style = \"bold\" }\nsynced = { mark = \"both\", style = \"\" }\n",
-		"[bindings]\nprompt_prev = \"[\"\nselect = \"space\"\noutput_copy = \"o\"\n[chords]\nprompt_prev = \"alt_[\"\nfailed_prev = \"f9\"\n[select]\nprompt_next = [\"]\", \"}\"]\noutput_select = \"o\"\n",
+		"[keys.shell]\nprompt_prev = \"prefix [\"\noutput_copy = \"prefix o\"\nprompt_prev = \"alt_[\"\nfailed_prev = \"f9\"\n[keys.view]\nselect = \"prefix space\"\n[keys.select]\nprompt_next = [\"]\", \"}\"]\noutput_select = \"o\"\n",
 		"[cursor]\ncolor = \"#ffb000\"\nbar = { color = \"#2ee66b\", as = \"block\" }\nunderline = {}\nshape = \"bar\"\nblink = \"always\"\nblink_time = 100\nblink_rest = 0\n" +
-			"pane_unfocused = { shape = \"underline\", color = \"#555555\" }\nwindow_unfocused = { shape = \"hollow\" }\nfind = { lines = \"#d0b060\", time = 900 }\n[chords]\ncursor_find = \"f9\"\n",
+			"pane_unfocused = { shape = \"underline\", color = \"#555555\" }\nwindow_unfocused = { shape = \"hollow\" }\nfind = { lines = \"#d0b060\", time = 900 }\n[keys.alterm]\ncursor_find = \"f9\"\n",
 		"[line]\nedit = \"vi\"\n", "[line]\nedit = \"vi\"\nbegins = \"command\"\nclipboard = true\ncursor = { insert = \"block\", replace = \"bar\" }\n[line.insert]\nenter = [\"enter\", \"ctrl_j\"]\nsearch = \"\"\n[line.command]\nsearch = \"space s\"\n",
 		"line.edit = \"vi\"\n[vi]\ninsert = { command = [\"escape\", \"ctrl_[\"] }\n[vi.command]\nundo = \"d\"\nredo = [\"g\", \"U\"]\ncount = \"\"\n[vi.visual]\ndelete = \"o\"\n[vi.object]\ninner_word = [\"i w\", \"i space\"]\n",
 		"[line]\nedit = \"vi\"\n[vi.command]\ndelete_one = \"1\"\nleave = \"ctrl_ctrl\"\ncount = [\"0\", \"!\", \"@\", \"#\", \"$\", \"%\", \"^\", \"&\", \"*\", \"\"]\n",
@@ -613,61 +620,60 @@ func FuzzAnySettingsAreTakenOrRefused(f *testing.F) {
 			t.Fatalf("%q is taken as a font", cfg.FallbackFonts[i])
 		}
 		f, _ := defaults(false)
-		f.Prefix = cfg.Prefix.String()
+		f.Keys.Prefix = cfg.Prefix.String()
 		if !slices.IsSortedFunc(cfg.Programs, func(a, b Program) int { return strings.Compare(a.Name, b.Name) }) {
 			t.Fatalf("the programs are %+v", cfg.Programs)
 		}
 		for _, p := range cfg.Programs {
-			for c := range Commands {
-				if len(p.Run) == 0 || p.Run[0] == "" || p.Name == c.String() {
-					t.Fatalf("%+v is taken as a program", p)
-				}
+			if len(p.Run) == 0 || p.Run[0] == "" {
+				t.Fatalf("%+v is taken as a program", p)
 			}
 			spelled := f.Programs[p.Name]
 			spelled.Run, spelled.Place = p.Run, &programPlaces[map[bool]int{true: 0, false: 1}[p.Tab]]
 			f.Programs = maps.Collect(maps.All(f.Programs))
 			f.Programs[p.Name] = spelled
 		}
-		var owner [InMode + 1]map[Chord]Command
-		for i, keys := range cfg.keys() {
-			if len(*keys) != int(Commands)+len(cfg.Programs) {
-				t.Fatalf("%s has the keys of %d commands, of %d and %d programs", tables[i].name, len(*keys), Commands, len(cfg.Programs))
+		owner, tabled := map[Place]map[Chord]Command{}, f.keys()
+		for c := range Commands + Command(len(cfg.Programs)) {
+			for _, as := range cfg.names(c) {
+				(*tabled[as.in])[as.name] = []string{}
 			}
-			for n, bound := range *keys {
+		}
+		for i, keys := range cfg.Keys {
+			at := Place(i)
+			if len(keys) != int(Commands)+len(cfg.Programs) {
+				t.Fatalf("at %d there are the keys of %d commands, of %d and %d programs", at, len(keys), Commands, len(cfg.Programs))
+			}
+			for n, bound := range keys {
 				c := Command(n)
-				if c.at()&tables[i].at == 0 {
-					if len(bound) > 0 {
-						t.Fatalf("%s has the keys %v in %s", cfg.name(c), bound, tables[i].name)
-					}
-					continue
+				in := slices.IndexFunc(cfg.names(c), func(as named) bool {
+					return tables[as.in].at == at || at == Alone && tables[as.in].at == AfterPrefix
+				})
+				if in < 0 && len(bound) > 0 {
+					t.Fatalf("%s has the keys %v at %d", cfg.name(c), bound, at)
 				}
-				spelled := []string{}
 				for _, k := range bound {
-					spelled = append(spelled, k.String())
-					for _, p := range places {
-						if c.at()&tables[i].at&p == 0 {
-							continue
-						}
-						if p == AfterPrefix && cfg.Prefix == (Chord{}) {
-							p = Alone // both are pressed alone
-						}
-						if owner[p] == nil {
-							owner[p] = make(map[Chord]Command)
-						}
-						if was, taken := owner[p][k]; k == (Chord{}) || k == cfg.Prefix && p != InMode || taken && was != c || p&(Alone|OverText) != 0 && k.Types() {
-							t.Fatalf("%v is taken as %s's key at %v, the prefix %v", k, cfg.name(c), p, cfg.Prefix)
-						}
-						owner[p][k] = c
+					as, alone := cfg.names(c)[in], at == Alone || at == AfterPrefix && cfg.Prefix == (Chord{})
+					(*tabled[as.in])[as.name] = append((*tabled[as.in])[as.name], spelledPressed(k.String(), at))
+					p := at
+					if alone { // whichever table's way it is spelled
+						p = Alone
 					}
+					if owner[p] == nil {
+						owner[p] = map[Chord]Command{}
+					}
+					if was, taken := owner[p][k]; k == (Chord{}) || k == cfg.Prefix && p != InMode || taken && was != c || (alone || p == OverText) && k.Types() {
+						t.Fatalf("%v is taken as %s's key at %v, the prefix %v", k, cfg.name(c), p, cfg.Prefix)
+					}
+					owner[p][k] = c
 				}
-				(*f.keys()[i])[cfg.name(c)] = spelled
 			}
 		}
 		f.Colors.Foreground, f.Colors.Background = cfg.Colors.Foreground.Hex(), cfg.Colors.Background.Hex()
 		for i, c := range cfg.Colors.Palette {
 			f.Colors.Palette[i] = c.Hex()
 		}
-		if f.Copies.Kept, f.Copies.Bytes = cfg.Copies.Kept, cfg.Copies.Bytes; cfg.Copies.Kept < 0 || cfg.Copies.Kept > 100 || cfg.Copies.Bytes < 1 || cfg.Copies.Bytes > 64<<20 {
+		if f.Clipboard.Kept, f.Clipboard.KeptBytes = cfg.Copies.Kept, cfg.Copies.Bytes; cfg.Copies.Kept < 0 || cfg.Copies.Kept > 100 || cfg.Copies.Bytes < 1 || cfg.Copies.Bytes > 64<<20 {
 			t.Fatalf("taken with %+v", cfg.Copies)
 		}
 		if f.Strip = spelledStrip(&cfg.Strip); !sound(&cfg.Strip) {
@@ -684,19 +690,19 @@ func FuzzAnySettingsAreTakenOrRefused(f *testing.F) {
 		}
 		spellCursor(&f, &cfg.Cursor)
 		spellLine(t, &f, &cfg.Line)
-		f.TapTime, f.RepeatTime, f.Repeats = int(cfg.TapTime/time.Millisecond), int(cfg.RepeatTime/time.Millisecond), nil
+		f.Keys.TapTime, f.Keys.RepeatTime, f.Keys.Repeats = int(cfg.TapTime/time.Millisecond), int(cfg.RepeatTime/time.Millisecond), nil
 		for _, c := range cfg.Repeats {
-			if c.at()&AfterPrefix == 0 {
+			if !c.everywhere() {
 				t.Fatalf("%s is taken as one that repeats", cfg.name(c))
 			}
-			f.Repeats = append(f.Repeats, cfg.name(c))
+			f.Keys.Repeats = append(f.Keys.Repeats, cfg.name(c))
 		}
 		f.On.BackAfter = int(cfg.On.After / time.Second)
 		for _, d := range [...]struct {
 			does Does
 			name *string
 		}{{cfg.On.Back, &f.On.Back}, {cfg.On.Focus, &f.On.Focus}, {cfg.On.Ended, &f.On.Ended}} {
-			if d.does.By != nil || d.does.Set() && (d.does.Command.at()&AfterPrefix == 0 || slices.Contains(byHand[:], d.does.Command)) {
+			if d.does.By != nil || d.does.Set() && (!d.does.Command.everywhere() || slices.Contains(byHand[:], d.does.Command)) {
 				t.Fatalf("%+v is taken as what an event runs", d.does)
 			} else if d.does.Set() {
 				*d.name = cfg.name(d.does.Command)
@@ -707,8 +713,8 @@ func FuzzAnySettingsAreTakenOrRefused(f *testing.F) {
 			t.Fatal(err)
 		}
 		if back, err := read(text, false); err != nil || back.Prefix != cfg.Prefix || back.TapTime != cfg.TapTime || back.RepeatTime != cfg.RepeatTime || back.Copies != cfg.Copies || back.On != cfg.On || !slices.Equal(back.Repeats, cfg.Repeats) || back.Colors != cfg.Colors || !reflect.DeepEqual(back.Strip, cfg.Strip) || !reflect.DeepEqual(back.Panes, cfg.Panes) || back.Cursor != cfg.Cursor || !reflect.DeepEqual(back.Line, cfg.Line) ||
-			!reflect.DeepEqual(back.Bindings, cfg.Bindings) || !reflect.DeepEqual(back.Chords, cfg.Chords) || !reflect.DeepEqual(back.Select, cfg.Select) || !reflect.DeepEqual(back.Programs, cfg.Programs) {
-			t.Fatalf("written as\n%s\nthe keys read back as %v, %v, %v, the strip as %+v, %v", text, back.Prefix, back.Bindings, back.Chords, back.Strip, err)
+			!reflect.DeepEqual(back.Keys, cfg.Keys) || !reflect.DeepEqual(back.Programs, cfg.Programs) {
+			t.Fatalf("written as\n%s\nthe keys read back as %v, %v, the strip as %+v, %v", text, back.Prefix, back.Keys, back.Strip, err)
 		}
 	})
 }
@@ -942,13 +948,13 @@ func TestAChordArrivesInBytesAsItIsSaidTo(t *testing.T) {
 func TestACommandWhoseChordsDoNotArriveIsNamed(t *testing.T) {
 	for text, want := range map[string]string{
 		"": "",
-		"[chords]\nnext = \"ctrl_tab\"\nzoom_in = \"ctrl_+\"\n":                                                                 "", // as they have by default
-		"[chords]\nnext = [\"ctrl_tab\", \"ctrl_1\"]\n":                                                                         "chords.next: ctrl_tab comes as tab in this terminal",
-		"[chords]\nnext = [\"ctrl_tab\", \"alt_right\"]\nnew = \"\"\nkill = \"alt_!\"\n":                                        "",
-		"[chords]\nprev = \"ctrl_shift_n\"\nnext = [\"ctrl_1\", \"ctrl_shift_n\"]\nprev = \"f1\"\n":                             "refused",
-		"[chords]\nprev = \"ctrl_shift_n\"\nnext = [\"ctrl_shift_x\", \"ctrl_1\"]\n":                                            "chords.next: ctrl_shift_x comes as ctrl_x in this terminal",
-		"[programs]\n\"a b\" = { run = [\"a\"] }\n[chords]\n\"a b\" = \"alt_shift_1\"\n":                                        "chords.\"a b\": alt_shift_1 comes as what Shift types, as alt_!, in this terminal",
-		"[bindings]\nnew = \"ctrl_shift_c\"\n[programs]\nlock = { run = [\"a\"] }\n[chords]\nlock = \"super_l\"\ncopy = \"\"\n": "chords.lock: super_l does not come in this terminal",
+		"[keys.tab]\nnext = \"ctrl_tab\"\n[keys.window]\nzoom_in = \"ctrl_+\"\n":                                                                               "", // as they have by default
+		"[keys.tab]\nnext = [\"ctrl_tab\", \"ctrl_1\"]\n":                                                                                                      "keys.tab.next: ctrl_tab comes as tab in this terminal",
+		"[keys.tab]\nnext = [\"ctrl_tab\", \"alt_right\"]\nnew = \"\"\n[keys.pane]\nclose = \"alt_!\"\n":                                                       "",
+		"[keys.tab]\nprev = \"ctrl_shift_n\"\nnext = [\"ctrl_1\", \"ctrl_shift_n\"]\nprev = \"f1\"\n":                                                          "refused",
+		"[keys.tab]\nprev = \"ctrl_shift_n\"\nnext = [\"ctrl_shift_x\", \"ctrl_1\"]\n":                                                                         "keys.tab.next: ctrl_shift_x comes as ctrl_x in this terminal",
+		"[programs]\n\"a b\" = { run = [\"a\"] }\n[keys.program]\n\"a b\" = \"alt_shift_1\"\n":                                                                 "keys.program.\"a b\": alt_shift_1 comes as what Shift types, as alt_!, in this terminal",
+		"[keys.tab]\nnew = \"prefix ctrl_shift_c\"\n[programs]\nlock = { run = [\"a\"] }\n[keys.program]\nlock = \"super_l\"\n[keys.clipboard]\ncopy = \"\"\n": "keys.program.lock: super_l does not come in this terminal",
 	} {
 		cfg, err := Load(settings(t, text))
 		if (err != nil) != (want == "refused") || err == nil && cfg.Unsent != want {
@@ -972,12 +978,12 @@ func TestALinkOpensByItsScheme(t *testing.T) {
 // A key bound by its own name runs its command, not its twin's nor the one of
 // the character it types
 func TestAKeysOwnBindingComesBeforeItsTwins(t *testing.T) {
-	cfg, err := Load(settings(t, "[bindings]\npage_up = \"page_up\"\nlive = \"kp_page_up\"\n"))
+	cfg, err := Load(settings(t, "[keys.view]\npage_up = \"prefix page_up\"\nlive = \"prefix kp_page_up\"\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	for k, want := range map[terminal.Key]Command{terminal.KeyPageUp: CommandPageUp, terminal.KeyKPPageUp: CommandLive} {
-		if got, ok := cfg.Bindings.Command(event(k, 0, 0, 0, "", 0), AfterPrefix); !ok || got != want {
+		if got, ok := cfg.Keys[AfterPrefix].Command(event(k, 0, 0, 0, "", 0)); !ok || got != want {
 			t.Errorf("%s runs %v, %v; want %v", terminal.KeyName(k), got, ok, want)
 		}
 	}

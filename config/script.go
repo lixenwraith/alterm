@@ -58,7 +58,24 @@ func (e *ScriptError) Error() string {
 }
 
 // servers are the settings that the server goes by, which reads no script
-var servers = []string{"shell", "history", "program_copy", "program_paste", "restore"}
+var servers = [...]toml.Key{{"session", "shell"}, {"session", "history"}, {"clipboard", "program_copy"}, {"clipboard", "program_paste"}, {"restore"}}
+
+// serversIn is the first of those that is in what a script gives a key, "" for none
+func serversIn(key toml.Key, is any) string {
+	for _, k := range servers {
+		n := min(len(k), len(key))
+		if !slices.Equal(k[:n], key[:n]) {
+			continue
+		}
+		in, table := is.(map[string]any)
+		if n == len(k) {
+			return key.String()
+		} else if table && held(in, k[n:]) != nil {
+			return k.String()
+		}
+	}
+	return ""
+}
 
 // runsMost bounds the commands that one call of a function runs
 const runsMost = 64
@@ -151,7 +168,7 @@ func scripted(data []byte, src, name string, windows bool) (cfg Config, err erro
 	set, by := map[string]any{}, []standing(nil)
 	for _, v := range s.ran.Values() {
 		key := toml.Key(v.Path).String()
-		if slices.Contains(servers, v.Path[0]) {
+		if key := serversIn(v.Path, v.Is); key != "" {
 			return cfg, &ScriptError{name, "", v.Line, fmt.Errorf("%s: it is the server's, which reads the settings file alone", key)}
 		}
 		at := standing{key: key, in: key}
@@ -317,7 +334,7 @@ func (s *Script) run(args []any) error {
 	c, ok := s.cfg.command(name)
 	switch {
 	case !ok:
-		return fmt.Errorf("%q is no command of [bindings]", name)
+		return fmt.Errorf("%q %s", name, noCommand)
 	case c >= Commands && s.cfg.Programs[c-Commands].By != nil:
 		return fmt.Errorf("%s is a function itself", name)
 	case len(s.runs) == runsMost:

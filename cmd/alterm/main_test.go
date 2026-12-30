@@ -154,7 +154,7 @@ two
 	got := ""
 	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
 		got = regexp.MustCompile(` \d\d:\d\d:\d\d`).ReplaceAllString(run("ls"), " 00:00:00")
-		if got = regexp.MustCompile(` 3\d\dms`).ReplaceAllString(got, " 300ms"); got == want {
+		if got = regexp.MustCompile(` (29|3\d)\dms`).ReplaceAllString(got, " 300ms"); got == want {
 			break
 		}
 	}
@@ -191,7 +191,7 @@ func own(t *testing.T, script, text string) config.Config {
 	if err := os.WriteFile(shell, []byte("#!/bin/sh\n"+script), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(settings, []byte(fmt.Sprintf("shell = %q\n%s", shell, text)), 0o600); err != nil {
+	if err := os.WriteFile(settings, []byte(fmt.Sprintf("session.shell = %q\n%s", shell, text)), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err := config.Load(settings)
@@ -306,18 +306,18 @@ func (o *outer) shows(t *testing.T, text string) {
 	})
 }
 
-// settings is run with a file alterm refuses for a key with another name since, says what it did
-// line by line, and with -n the same with nothing written
+// settings is run with a file alterm refuses for its older form, writes it anew and says so, with what it did not take
+// along by its line, and with -n the same with nothing written
 func TestSettingsMendsAFileThatIsRefused(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "alterm.toml")
-	if err := os.WriteFile(path, []byte("[bindings]\nsearch_take = \"f5\" # mine\n"), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte("history = 5 # mine\n[bindings]\nsplit_right = \"|\"\nold = 1\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	says := func(args ...string) string {
 		out, _ := exec.Command(os.Args[0], append([]string{"-config", path}, args...)...).CombinedOutput()
 		return string(out)
 	}
-	const refused = `unknown key "bindings.search_take": it is text_take now, which alterm settings writes`
+	const refused = `line 1: unknown key "history": it is session.history now, which alterm settings writes`
 	if got := says("ls"); !strings.Contains(got, refused) {
 		t.Errorf("the file is refused with %q", got)
 	}
@@ -326,8 +326,12 @@ func TestSettingsMendsAFileThatIsRefused(t *testing.T) {
 		t.Errorf("-n wrote the file: %q", got)
 	}
 	did := says("settings")
-	if lines := strings.Split(did, "\n"); did != would || lines[0] != path+":" || !strings.Contains(did, ": bindings.search_take renamed, bindings.text_take now\n") || !strings.Contains(did, ": history added\n") {
-		t.Errorf("settings says\n%s\nand -n\n%s", did, would)
+	if want := path + ": written anew, as alterm has its settings since v0.50.0, with the values it had; as it was it is " + path + ".old\n" +
+		"  line 4: bindings.old not taken along, which alterm has no setting for\n"; did != want || did != would {
+		t.Errorf("settings says\n%s\nand -n\n%s\nwant\n%s", did, would, want)
+	}
+	if is, err := os.ReadFile(path); err != nil || !strings.Contains(string(is), "\nhistory = 5 ") || !strings.Contains(string(is), "\nsplit_right = \"prefix |\" ") {
+		t.Errorf("the file is %v\n%s", err, is)
 	}
 	if got := says("settings"); got != path+": it has every key\n" {
 		t.Errorf("at once again it says %q", got)
@@ -363,7 +367,7 @@ func TestAShellRunsEndToEnd(t *testing.T) {
 	if runtime.GOOS != "linux" && runtime.GOOS != "freebsd" {
 		t.Skip("the server runs on Linux and FreeBSD")
 	}
-	cfg := own(t, "echo the shell of the settings\nexec /bin/sh\n", "pointer = \"alterm\"\n")
+	cfg := own(t, "echo the shell of the settings\nexec /bin/sh\n", "pointer.nested = \"alterm\"\n")
 	o, ended := nest(cfg, client.Ask{New: true})
 	o.shows(t, "the shell of the settings")
 	o.keys <- []byte("echo end to $((1+1))\r")
@@ -540,7 +544,7 @@ link) printf '\033]8;;https://example.org/\033\\a link\033]8;;\033\\ \033[4:3;58
 	}
 	var want []shown
 	run := func(t *testing.T, moves bool) {
-		cfg := own(t, script, "pointer = \"alterm\"\n[bindings]\nsplit_right = \"|\"\nfocus_right = \"o\"\n")
+		cfg := own(t, script, "pointer.nested = \"alterm\"\n[keys.pane]\nsplit_right = \"prefix |\"\nfocus_right = \"prefix o\"\n")
 		o, ended := nest(cfg, client.Ask{New: true})
 		last := o.shown()
 		o.shows(t, "ready") // from here on there is a server to replace

@@ -244,19 +244,21 @@ func begin(cfg config.Config, ask client.Ask) error {
 // settle brings the settings file named, or with "" the user's own, up to this alterm's, and says
 // what that did, line by line
 func settle(file string) error {
-	file, made, did, err := config.Upgrade(file, dry)
+	up, err := config.Upgrade(file, dry)
 	switch {
 	case err != nil:
 		return err
-	case made:
-		fmt.Println(file + ": made, every key at its default")
-	case len(did) == 0:
-		fmt.Println(file + ": it has every key")
+	case up.Made:
+		fmt.Println(up.File + ": made, every key at its default")
+	case up.Was != "":
+		fmt.Printf("%s: written anew, as alterm has its settings since v0.50.0, with the values it had; as it was it is %s\n", up.File, up.Was)
+	case len(up.Did) == 0:
+		fmt.Println(up.File + ": it has every key")
 	default:
-		fmt.Println(file + ":")
-		for _, c := range did {
-			fmt.Println("  " + c.String())
-		}
+		fmt.Println(up.File + ":")
+	}
+	for _, c := range up.Did {
+		fmt.Println("  " + c.String())
 	}
 	return nil
 }

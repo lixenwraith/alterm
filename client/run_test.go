@@ -409,7 +409,7 @@ func TestAProgramThatNeverEndsIsEnded(t *testing.T) {
 // ends the tab shown before comes back; one that does not start is said why; and it stays as the client
 // ends. So it is behind the prefix nested and by a chord in the window.
 func TestAProgramHasOneTabOfItsNameInTheGroup(t *testing.T) {
-	cfg := set(t, "[programs]\nlock = { run = [\"cmatrix\", \"-s\"] }\nnotes = { run = [\"vi\"], place = \"tab\" }\n[bindings]\nlock = \"x\"\nnotes = \"e\"\n[chords]\nlock = \"alt_x\"\nnotes = \"alt_e\"\n")
+	cfg := set(t, "[programs]\nlock = { run = [\"cmatrix\", \"-s\"] }\nnotes = { run = [\"vi\"], place = \"tab\" }\n[keys.program]\nlock = [\"prefix x\", \"alt_x\"]\nnotes = [\"prefix e\", \"alt_e\"]\n")
 	for window, keys := range map[bool]map[string]string{false: {"lock": "ctrl_b x", "notes": "ctrl_b e"}, true: {"lock": "alt_x", "notes": "alt_e"}} {
 		synctest.Test(t, func(t *testing.T) {
 			p := play(cfg, window)
@@ -489,7 +489,7 @@ func TestAProgramInTheBackgroundIsRunByEachPress(t *testing.T) {
 	}
 	c, _ := windowed(set(t, fmt.Sprintf("[programs]\nshot = { run = [%[1]q, \"-opens\", \"$HOME\", \"a b\"], place = \"background\" }\n"+
 		"fails = { run = [%[1]q, \"-opens\", \"it fails\"], place = \"background\" }\n\"a b\" = { run = [\"/none/there\"], place = \"background\" }\n"+
-		"[chords]\nshot = \"alt_s\"\nfails = \"alt_f\"\n\"a b\" = \"alt_n\"\n", self)), 0)
+		"[keys.program]\nshot = \"alt_s\"\nfails = \"alt_f\"\n\"a b\" = \"alt_n\"\n", self)), 0)
 	if ms := pressed(t, c, "alt_s alt_s alt_s"); slices.ContainsFunc(ms, func(m wire.Message) bool { return m.Type() == wire.TypeAttach }) {
 		t.Error("the server is asked for a session")
 	}

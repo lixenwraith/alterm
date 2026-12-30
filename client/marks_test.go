@@ -56,7 +56,7 @@ func (d *driven) last() (of wire.Command) {
 }
 
 // markKeys bind the commands of a shell's marks, alone
-const markKeys = "nested_chords = true\n[chords]\nprompt_prev = \"alt_a\"\nprompt_next = \"alt_b\"\nfailed_prev = \"alt_c\"\noutput_select = \"alt_d\"\noutput_copy = \"alt_e\"\ncommand_select = \"alt_f\"\ncommand_copy = \"alt_g\"\n"
+const markKeys = "keys.nested = true\n[keys.shell]\nprompt_prev = \"alt_a\"\nprompt_next = \"alt_b\"\nfailed_prev = \"alt_c\"\noutput_select = \"alt_d\"\noutput_copy = \"alt_e\"\ncommand_select = \"alt_f\"\ncommand_copy = \"alt_g\"\n"
 
 // marking is the settings of those, with a strip of either kind
 func marking(t testing.TB, seed uint64) config.Config {
@@ -388,7 +388,7 @@ func TestEachCommandAsksForItsMarks(t *testing.T) {
 		{"its command line", "alt_g", 0, 0, []step{{output, true, at(23, 81), true, at(10, 0), -1, 0}, {line, true, at(10, 0), true, at(9, 5), -1, 0}}, 0, "", "command copied: 109", "109"},
 		{"that is not marked", "alt_f", 0, 0, []step{{output, true, at(23, 81), true, at(10, 0), -1, 0}, {line, true, at(10, 0), false, at(0, 0), -1, 0}}, 0, "", "its command line is not marked", ""},
 	} {
-		cfg := set(t, markKeys+"[bindings]\nprompt_prev = \"a\"\n")
+		cfg := set(t, strings.Replace(markKeys, "\"alt_a\"", "[\"prefix a\", \"alt_a\"]", 1))
 		cl, d := windowed(cfg, c.mode|core.ModeCursorVisible)
 		s := cl.focus
 		s.screen.State.Mark, s.screen.State.Commands, s.screen.State.CursorY = line, 2, 23

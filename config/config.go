@@ -190,158 +190,196 @@ const (
 	Commands            // how many alterm has
 )
 
-// Place is where a key is pressed, a bit each: in each a key is one command's
+// Place is where a key is pressed: in each a key is one command's
 type Place uint8
 
 const (
-	AfterPrefix Place = 1 << iota // after the prefix, or with none set alone
-	Alone                         // alone, in the window, and nested where the settings have it so
-	OverList                      // over the list of groups, tabs and panes, or of copies
-	OverText                      // over a text as it is typed on the strip
-	InMode                        // in the mode that selects by keys
-
-	pressed = AfterPrefix | Alone
+	AfterPrefix Place = iota // after the prefix, or with none set alone
+	Alone                    // alone, in the window, and nested where the settings have it so
+	OverList                 // over the list of groups, tabs and panes, or of copies
+	OverText                 // over a text as it is typed on the strip
+	InMode                   // in the mode that selects by keys
+	Places                   // how many there are
 )
 
-var places = [...]Place{AfterPrefix, Alone, OverList, OverText, InMode}
+// table is one of the settings file's tables of keys under [keys], by its place in tables
+type table uint8
 
-// tables are the settings file's tables of keys and where those of each are pressed
-var tables = [...]struct {
+const (
+	inGroup table = iota
+	inTab
+	inShow
+	inPane
+	inLayout
+	inSend
+	inView
+	inShell
+	inClipboard
+	inWindow
+	inAlterm
+	inProgram // the settings' own
+	inList
+	inText
+	inSelect
+)
+
+// tabled is a table's name, and where its keys are pressed: at AfterPrefix behind the prefix where a key's spelling says
+// so, and else alone
+type tabled struct {
 	name string
 	at   Place
-}{{"bindings", AfterPrefix | OverList | OverText}, {"chords", Alone | OverList | OverText}, {"select", InMode}}
-
-// commands are each command's name in the settings file, and where its keys are pressed: its
-// default ones are in alterm.toml, in the window those other terminals bind, in the mode vi's,
-// beside any that does the same and is no letter
-var commands = [Commands]struct {
-	name string
-	at   Place
-}{
-	CommandNew:          {"new", pressed},
-	CommandNext:         {"next", pressed},
-	CommandPrev:         {"prev", pressed},
-	CommandTabLast:      {"tab_last", pressed},
-	CommandTab1:         {"tab_1", pressed},
-	CommandTab2:         {"tab_2", pressed},
-	CommandTab3:         {"tab_3", pressed},
-	CommandTab4:         {"tab_4", pressed},
-	CommandTab5:         {"tab_5", pressed},
-	CommandTab6:         {"tab_6", pressed},
-	CommandTab7:         {"tab_7", pressed},
-	CommandTab8:         {"tab_8", pressed},
-	CommandTab9:         {"tab_9", pressed},
-	CommandTab10:        {"tab_10", pressed},
-	CommandTabName:      {"tab_name", pressed},
-	CommandTabClose:     {"tab_close", pressed},
-	CommandMoveNext:     {"move_next", pressed},
-	CommandMovePrev:     {"move_prev", pressed},
-	CommandMoveGroup:    {"move_group", pressed},
-	CommandSplitRight:   {"split_right", pressed},
-	CommandSplitDown:    {"split_down", pressed},
-	CommandFocusLeft:    {"focus_left", pressed},
-	CommandFocusRight:   {"focus_right", pressed},
-	CommandFocusUp:      {"focus_up", pressed},
-	CommandFocusDown:    {"focus_down", pressed},
-	CommandSwapLeft:     {"swap_left", pressed},
-	CommandSwapRight:    {"swap_right", pressed},
-	CommandSwapUp:       {"swap_up", pressed},
-	CommandSwapDown:     {"swap_down", pressed},
-	CommandBorderLeft:   {"border_left", pressed},
-	CommandBorderRight:  {"border_right", pressed},
-	CommandBorderUp:     {"border_up", pressed},
-	CommandBorderDown:   {"border_down", pressed},
-	CommandFill:         {"fill", pressed},
-	CommandRotate:       {"rotate", pressed},
-	CommandLayoutBeside: {"layout_beside", pressed},
-	CommandLayoutBelow:  {"layout_below", pressed},
-	CommandLayoutTiled:  {"layout_tiled", pressed},
-	CommandLayoutMain:   {"layout_main", pressed},
-	CommandSync:         {"sync", pressed},
-	CommandSend1:        {"send_1", pressed},
-	CommandSend2:        {"send_2", pressed},
-	CommandSend3:        {"send_3", pressed},
-	CommandSend4:        {"send_4", pressed},
-	CommandSend5:        {"send_5", pressed},
-	CommandSend6:        {"send_6", pressed},
-	CommandSend7:        {"send_7", pressed},
-	CommandSend8:        {"send_8", pressed},
-	CommandSend9:        {"send_9", pressed},
-	CommandSend10:       {"send_10", pressed},
-	CommandSendNext:     {"send_next", pressed},
-	CommandSendPrev:     {"send_prev", pressed},
-	CommandSendNew:      {"send_new", pressed},
-	CommandSendGroup:    {"send_group", pressed},
-	CommandGroupNew:     {"group_new", pressed},
-	CommandGroupName:    {"group_name", pressed},
-	CommandGroupEnd:     {"group_end", pressed},
-	CommandGroupNext:    {"group_next", pressed},
-	CommandGroupPrev:    {"group_prev", pressed},
-	CommandGroupLast:    {"group_last", pressed},
-	CommandGroupFind:    {"group_find", pressed},
-	CommandDetach:       {"detach", pressed},
-	CommandKill:         {"kill", pressed},
-	CommandList:         {"list", pressed | OverList},
-	CommandListChoose:   {"list_choose", OverList},
-	CommandListLeave:    {"list_leave", OverList},
-	CommandPageUp:       {"page_up", pressed | InMode},
-	CommandPageDown:     {"page_down", pressed | InMode},
-	CommandLineUp:       {"line_up", pressed | OverList | InMode},
-	CommandLineDown:     {"line_down", pressed | OverList | InMode},
-	CommandTop:          {"top", pressed | InMode},
-	CommandLive:         {"live", pressed | InMode},
-	CommandCopy:         {"copy", pressed | OverList | InMode},
-	CommandPaste:        {"paste", pressed},
-	CommandPastePrimary: {"paste_primary", pressed},
-	CommandCopyList:     {"copy_list", pressed | OverList},
-	CommandZoomIn:       {"zoom_in", pressed},
-	CommandZoomOut:      {"zoom_out", pressed},
-	CommandZoomReset:    {"zoom_reset", pressed},
-	CommandFullscreen:   {"fullscreen", pressed},
-	CommandSelect:       {"select", pressed},
-	CommandSearchBack:   {"search_back", pressed | InMode},
-	CommandSearchForth:  {"search_forth", pressed | InMode},
-	CommandPromptPrev:   {"prompt_prev", pressed | InMode},
-	CommandPromptNext:   {"prompt_next", pressed | InMode},
-	CommandFailedPrev:   {"failed_prev", pressed | InMode},
-	CommandOutputSelect: {"output_select", pressed | InMode},
-	CommandOutputCopy:   {"output_copy", pressed | InMode},
-	CommandLineSelect:   {"command_select", pressed | InMode},
-	CommandLineCopy:     {"command_copy", pressed | InMode},
-	CommandTextTake:     {"text_take", OverText},
-	CommandTextLeave:    {"text_leave", OverText},
-	CommandTextErase:    {"text_erase", OverText},
-	CommandCursorFind:   {"cursor_find", pressed},
-	CommandReload:       {"reload", pressed},
-	CommandLeft:         {"left", InMode},
-	CommandRight:        {"right", InMode},
-	CommandWordForth:    {"word_forth", InMode},
-	CommandWordBack:     {"word_back", InMode},
-	CommandWordEnd:      {"word_end", InMode},
-	CommandLineStart:    {"line_start", InMode},
-	CommandLineFirst:    {"line_first", InMode},
-	CommandLineEnd:      {"line_end", InMode},
-	CommandHalfPageUp:   {"half_page_up", InMode},
-	CommandHalfPageDown: {"half_page_down", InMode},
-	CommandViewTop:      {"view_top", InMode},
-	CommandViewMiddle:   {"view_middle", InMode},
-	CommandViewBottom:   {"view_bottom", InMode},
-	CommandSelectCells:  {"select_cells", InMode},
-	CommandSelectLines:  {"select_lines", InMode},
-	CommandSearchNext:   {"search_next", InMode},
-	CommandSearchPrev:   {"search_prev", InMode},
-	CommandDrop:         {"drop", InMode},
-	CommandLeave:        {"leave", InMode},
 }
 
-func (c Command) String() string { return commands[c].name }
+var tables = [...]tabled{inGroup: {"group", AfterPrefix}, inTab: {"tab", AfterPrefix}, inShow: {"show", AfterPrefix}, inPane: {"pane", AfterPrefix}, inLayout: {"layout", AfterPrefix},
+	inSend: {"send", AfterPrefix}, inView: {"view", AfterPrefix}, inShell: {"shell", AfterPrefix}, inClipboard: {"clipboard", AfterPrefix}, inWindow: {"window", AfterPrefix},
+	inAlterm: {"alterm", AfterPrefix}, inProgram: {"program", AfterPrefix}, inList: {"list", OverList}, inText: {"text", OverText}, inSelect: {"select", InMode}}
 
-// at is where c's keys are pressed: a program's as most commands' are
-func (c Command) at() Place {
+// named is a command's name in a table of keys
+type named struct {
+	in   table
+	name string
+}
+
+// commands are each command's names in the settings file, the first of them the one it is called by. Its default keys
+// are in alterm.toml: in the window those other terminals bind, in the mode vi's, beside any that does the same and is
+// no letter.
+var commands = [Commands][]named{
+	CommandNew:          {{inTab, "new"}},
+	CommandNext:         {{inTab, "next"}},
+	CommandPrev:         {{inTab, "prev"}},
+	CommandTabLast:      {{inTab, "last"}},
+	CommandTab1:         {{inShow, "tab_1"}},
+	CommandTab2:         {{inShow, "tab_2"}},
+	CommandTab3:         {{inShow, "tab_3"}},
+	CommandTab4:         {{inShow, "tab_4"}},
+	CommandTab5:         {{inShow, "tab_5"}},
+	CommandTab6:         {{inShow, "tab_6"}},
+	CommandTab7:         {{inShow, "tab_7"}},
+	CommandTab8:         {{inShow, "tab_8"}},
+	CommandTab9:         {{inShow, "tab_9"}},
+	CommandTab10:        {{inShow, "tab_10"}},
+	CommandTabName:      {{inTab, "name"}},
+	CommandTabClose:     {{inTab, "close"}},
+	CommandMoveNext:     {{inTab, "move_next"}},
+	CommandMovePrev:     {{inTab, "move_prev"}},
+	CommandMoveGroup:    {{inTab, "move_group"}},
+	CommandSplitRight:   {{inPane, "split_right"}},
+	CommandSplitDown:    {{inPane, "split_down"}},
+	CommandFocusLeft:    {{inPane, "focus_left"}},
+	CommandFocusRight:   {{inPane, "focus_right"}},
+	CommandFocusUp:      {{inPane, "focus_up"}},
+	CommandFocusDown:    {{inPane, "focus_down"}},
+	CommandSwapLeft:     {{inLayout, "swap_left"}},
+	CommandSwapRight:    {{inLayout, "swap_right"}},
+	CommandSwapUp:       {{inLayout, "swap_up"}},
+	CommandSwapDown:     {{inLayout, "swap_down"}},
+	CommandBorderLeft:   {{inLayout, "border_left"}},
+	CommandBorderRight:  {{inLayout, "border_right"}},
+	CommandBorderUp:     {{inLayout, "border_up"}},
+	CommandBorderDown:   {{inLayout, "border_down"}},
+	CommandFill:         {{inPane, "fill"}},
+	CommandRotate:       {{inLayout, "rotate"}},
+	CommandLayoutBeside: {{inLayout, "beside"}},
+	CommandLayoutBelow:  {{inLayout, "below"}},
+	CommandLayoutTiled:  {{inLayout, "tiled"}},
+	CommandLayoutMain:   {{inLayout, "main"}},
+	CommandSync:         {{inPane, "sync"}},
+	CommandSend1:        {{inSend, "tab_1"}},
+	CommandSend2:        {{inSend, "tab_2"}},
+	CommandSend3:        {{inSend, "tab_3"}},
+	CommandSend4:        {{inSend, "tab_4"}},
+	CommandSend5:        {{inSend, "tab_5"}},
+	CommandSend6:        {{inSend, "tab_6"}},
+	CommandSend7:        {{inSend, "tab_7"}},
+	CommandSend8:        {{inSend, "tab_8"}},
+	CommandSend9:        {{inSend, "tab_9"}},
+	CommandSend10:       {{inSend, "tab_10"}},
+	CommandSendNext:     {{inSend, "next"}},
+	CommandSendPrev:     {{inSend, "prev"}},
+	CommandSendNew:      {{inSend, "new"}},
+	CommandSendGroup:    {{inSend, "group"}},
+	CommandGroupNew:     {{inGroup, "new"}},
+	CommandGroupName:    {{inGroup, "name"}},
+	CommandGroupEnd:     {{inGroup, "close"}},
+	CommandGroupNext:    {{inGroup, "next"}},
+	CommandGroupPrev:    {{inGroup, "prev"}},
+	CommandGroupLast:    {{inGroup, "last"}},
+	CommandGroupFind:    {{inGroup, "find"}},
+	CommandDetach:       {{inAlterm, "detach"}},
+	CommandKill:         {{inPane, "close"}},
+	CommandList:         {{inAlterm, "list"}},
+	CommandListChoose:   {{inList, "choose"}},
+	CommandListLeave:    {{inList, "leave"}},
+	CommandPageUp:       {{inView, "page_up"}, {inSelect, "page_up"}},
+	CommandPageDown:     {{inView, "page_down"}, {inSelect, "page_down"}},
+	CommandLineUp:       {{inView, "line_up"}, {inList, "up"}, {inSelect, "line_up"}},
+	CommandLineDown:     {{inView, "line_down"}, {inList, "down"}, {inSelect, "line_down"}},
+	CommandTop:          {{inView, "top"}, {inSelect, "top"}},
+	CommandLive:         {{inView, "live"}, {inSelect, "live"}},
+	CommandCopy:         {{inClipboard, "copy"}, {inList, "copy"}, {inSelect, "copy"}},
+	CommandPaste:        {{inClipboard, "paste"}},
+	CommandPastePrimary: {{inClipboard, "paste_primary"}},
+	CommandCopyList:     {{inClipboard, "list"}},
+	CommandZoomIn:       {{inWindow, "zoom_in"}},
+	CommandZoomOut:      {{inWindow, "zoom_out"}},
+	CommandZoomReset:    {{inWindow, "zoom_reset"}},
+	CommandFullscreen:   {{inWindow, "fullscreen"}},
+	CommandSelect:       {{inView, "select"}},
+	CommandSearchBack:   {{inView, "search_back"}, {inSelect, "search_back"}},
+	CommandSearchForth:  {{inView, "search_forth"}, {inSelect, "search_forth"}},
+	CommandPromptPrev:   {{inShell, "prompt_prev"}, {inSelect, "prompt_prev"}},
+	CommandPromptNext:   {{inShell, "prompt_next"}, {inSelect, "prompt_next"}},
+	CommandFailedPrev:   {{inShell, "failed_prev"}, {inSelect, "failed_prev"}},
+	CommandOutputSelect: {{inShell, "output_select"}, {inSelect, "output_select"}},
+	CommandOutputCopy:   {{inShell, "output_copy"}, {inSelect, "output_copy"}},
+	CommandLineSelect:   {{inShell, "command_select"}, {inSelect, "command_select"}},
+	CommandLineCopy:     {{inShell, "command_copy"}, {inSelect, "command_copy"}},
+	CommandTextTake:     {{inText, "take"}},
+	CommandTextLeave:    {{inText, "leave"}},
+	CommandTextErase:    {{inText, "erase"}},
+	CommandCursorFind:   {{inAlterm, "cursor_find"}},
+	CommandReload:       {{inAlterm, "reload"}},
+	CommandLeft:         {{inSelect, "left"}},
+	CommandRight:        {{inSelect, "right"}},
+	CommandWordForth:    {{inSelect, "word_forth"}},
+	CommandWordBack:     {{inSelect, "word_back"}},
+	CommandWordEnd:      {{inSelect, "word_end"}},
+	CommandLineStart:    {{inSelect, "line_start"}},
+	CommandLineFirst:    {{inSelect, "line_first"}},
+	CommandLineEnd:      {{inSelect, "line_end"}},
+	CommandHalfPageUp:   {{inSelect, "half_page_up"}},
+	CommandHalfPageDown: {{inSelect, "half_page_down"}},
+	CommandViewTop:      {{inSelect, "view_top"}},
+	CommandViewMiddle:   {{inSelect, "view_middle"}},
+	CommandViewBottom:   {{inSelect, "view_bottom"}},
+	CommandSelectCells:  {{inSelect, "select_cells"}},
+	CommandSelectLines:  {{inSelect, "select_lines"}},
+	CommandSearchNext:   {{inSelect, "search_next"}},
+	CommandSearchPrev:   {{inSelect, "search_prev"}},
+	CommandDrop:         {{inSelect, "drop"}},
+	CommandLeave:        {{inSelect, "leave"}},
+}
+
+// String is what the settings call n's command: its table and its name there, tab.new
+func (n named) String() string { return toml.Key{tables[n.in].name, n.name}.String() }
+
+func (c Command) String() string { return commands[c][0].String() }
+
+// names are c's in cfg's tables of keys, a program's its own
+func (cfg *Config) names(c Command) []named {
 	if c < Commands {
-		return commands[c].at
+		return commands[c]
 	}
-	return pressed
+	return []named{{inProgram, cfg.Programs[c-Commands].Name}}
+}
+
+// name is what the settings call c
+func (cfg *Config) name(c Command) string { return cfg.names(c)[0].String() }
+
+// everywhere reports whether c is run whatever is shown, and so by its name too: a program is, and each command but those
+// of a list's, a text's and the mode's alone
+func (c Command) everywhere() bool {
+	return c >= Commands || tables[commands[c][0].in].at == AfterPrefix
 }
 
 // Program is one of the settings' that keys run, by its name there: in a tab of its own, or with
@@ -388,20 +426,18 @@ type Config struct {
 	PointerModifier terminal.Modifier // held, gives alterm the pointer a program takes
 	ZoomModifier    terminal.Modifier // held, has the wheel zoom the window; 0, it never does
 	KeyForm         KeyForm           // how keys are asked for nested
-	NestedChords    bool              // Chords count nested too
+	Nested          bool              // the keys pressed alone count nested too
 	Unsent          string            // what the strip says of those of the file's that do not arrive as bytes, "" for nothing
 	Shell           string            // the program a new session runs; empty for the user's shell
 	History         int               // the lines of history a session keeps
 	ProgramCopy     bool              // a program may set the clipboard and the primary selection
 	ProgramPaste    bool              // and may ask for them
 	Bell            bool              // its bell rings the window, or the terminal nested
-	Prefix          Chord             // the key that leads a command; none, the bindings are pressed alone
+	Prefix          Chord             // the key that leads a command; none, the keys behind it are pressed alone
 	TapTime         time.Duration     // what a modifier tapped twice may take, from its first press on
 	Repeats         []Command         // those whose keys repeat behind one prefix,
 	RepeatTime      time.Duration     // each within this of the one before
-	Bindings        Keys              // each command's keys after the prefix
-	Chords          Keys              // each command's keys pressed alone, in the window, and nested with NestedChords
-	Select          Keys              // each command's keys in the mode that selects, pressed alone
+	Keys            [Places]Keys      // each command's keys, by where they are pressed
 	Programs        []Program         // those that keys run, by their names' order
 	On              On                // what is run as something happens
 	Restore         Restore           // how the sessions are kept for a server after this one
@@ -704,31 +740,58 @@ type Keys [][]Chord
 
 // document is the settings file's keys as it spells them, its lists and its tables of names as
 // file has them, for which toml names the element it refuses, or as loose does
-type document[list, keys, named, lines, pieces any] struct {
-	Frontend        string `toml:"frontend"`
-	Maximized       bool   `toml:"maximized"`
-	VSync           bool   `toml:"vsync"`
-	TextSize        int    `toml:"text_size"`
-	FallbackFonts   list   `toml:"fallback_fonts"`
-	SystemFonts     bool   `toml:"system_fonts"`
-	Pointer         string `toml:"pointer"`
-	PointerModifier string `toml:"pointer_modifier"`
-	ZoomModifier    string `toml:"zoom_modifier"`
-	KeyForm         string `toml:"key_form"`
-	NestedChords    bool   `toml:"nested_chords"`
-	Shell           string `toml:"shell"`
-	History         int    `toml:"history"`
-	ProgramCopy     bool   `toml:"program_copy"`
-	ProgramPaste    bool   `toml:"program_paste"`
-	Bell            bool   `toml:"bell"`
-	Prefix          string `toml:"prefix"`
-	TapTime         int    `toml:"tap_time"`
-	Repeats         list   `toml:"repeats"`
-	RepeatTime      int    `toml:"repeat_time"`
-	Bindings        keys   `toml:"bindings"`
-	Chords          keys   `toml:"chords"`
-	Select          keys   `toml:"select"`
-	Programs        named  `toml:"programs"`
+type document[list, keys, programs, lines, pieces any] struct {
+	Window struct {
+		Frontend     string `toml:"frontend"`
+		Maximized    bool   `toml:"maximized"`
+		TextSize     int    `toml:"text_size"`
+		ZoomModifier string `toml:"zoom_modifier"`
+		VSync        bool   `toml:"vsync"`
+	} `toml:"window"`
+	Fonts struct {
+		Fallback list `toml:"fallback"`
+		System   bool `toml:"system"`
+	} `toml:"fonts"`
+	Session struct {
+		Shell   string `toml:"shell"`
+		History int    `toml:"history"`
+		Bell    bool   `toml:"bell"`
+	} `toml:"session"`
+	Clipboard struct {
+		ProgramCopy  bool `toml:"program_copy"`
+		ProgramPaste bool `toml:"program_paste"`
+		Kept         int  `toml:"kept"`
+		KeptBytes    int  `toml:"kept_bytes"`
+	} `toml:"clipboard"`
+	Pointer struct {
+		Nested   string `toml:"nested"`
+		Modifier string `toml:"modifier"`
+	} `toml:"pointer"`
+	Programs programs `toml:"programs"`
+
+	Keys struct {
+		Prefix     string `toml:"prefix"`
+		Nested     bool   `toml:"nested"`
+		NestedForm string `toml:"nested_form"`
+		Repeats    list   `toml:"repeats"`
+		RepeatTime int    `toml:"repeat_time"`
+		TapTime    int    `toml:"tap_time"`
+		Group      keys   `toml:"group"`
+		Tab        keys   `toml:"tab"`
+		Show       keys   `toml:"show"`
+		Pane       keys   `toml:"pane"`
+		Layout     keys   `toml:"layout"`
+		Send       keys   `toml:"send"`
+		View       keys   `toml:"view"`
+		Shell      keys   `toml:"shell"`
+		Clipboard  keys   `toml:"clipboard"`
+		Window     keys   `toml:"window"`
+		Alterm     keys   `toml:"alterm"`
+		Program    keys   `toml:"program"`
+		List       keys   `toml:"list"`
+		Text       keys   `toml:"text"`
+		Select     keys   `toml:"select"`
+	} `toml:"keys"`
 
 	Line struct {
 		Edit      string `toml:"edit"`
@@ -762,11 +825,6 @@ type document[list, keys, named, lines, pieces any] struct {
 		History  int   `toml:"history"`
 		Programs lines `toml:"programs"`
 	} `toml:"restore"`
-
-	Copies struct {
-		Kept  int `toml:"kept"`
-		Bytes int `toml:"bytes"`
-	} `toml:"copies"`
 
 	Strip stripped[pieces] `toml:"strip"`
 
@@ -857,7 +915,9 @@ type spelled map[string][]string
 
 // keys are f's tables of keys, as tables names them and behind those lineTables
 func (f *file) keys() [allTables]*spelled {
-	return [...]*spelled{&f.Bindings, &f.Chords, &f.Select, &f.Line.Insert, &f.Line.Command, &f.Vi.Insert, &f.Vi.Command, &f.Vi.Visual, &f.Vi.Object}
+	k := &f.Keys
+	return [...]*spelled{&k.Group, &k.Tab, &k.Show, &k.Pane, &k.Layout, &k.Send, &k.View, &k.Shell, &k.Clipboard, &k.Window, &k.Alterm, &k.Program, &k.List, &k.Text, &k.Select,
+		&f.Line.Insert, &f.Line.Command, &f.Vi.Insert, &f.Vi.Command, &f.Vi.Visual, &f.Vi.Object}
 }
 
 // onWindows is whether this build's defaults are Windows' own
@@ -872,7 +932,7 @@ var own string
 // onWindowsAlone are the lines of own that Windows has otherwise. Only there has full screen
 // chords: an X window's manager has its own, and programs read F11.
 var onWindowsAlone = strings.NewReplacer("\nopener = [\"xdg-open\"]", "\nopener = [\"rundll32\", \"url.dll,FileProtocolHandler\"]",
-	"\nfullscreen = \"\"\n", "\nfullscreen = [\"f11\", \"alt_enter\"]\n")
+	"\nfullscreen = \"prefix f\"", "\nfullscreen = [\"prefix f\", \"f11\", \"alt_enter\"]")
 
 // shipped is own as this build's platform has it, on Windows or elsewhere
 func shipped(windows bool) string {
@@ -901,7 +961,9 @@ func spelledOut(windows bool) (f file, l loose) {
 	if err = cmp.Or(err, toml.Decode(tree, &f), toml.Decode(tree, &l)); err != nil {
 		panic("config: alterm.toml is refused: " + err.Error())
 	}
-	l.Bindings, l.Chords, l.Select, l.Programs, l.Restore.Programs = nil, nil, nil, nil, nil
+	k := &l.Keys
+	k.Group, k.Tab, k.Show, k.Pane, k.Layout, k.Send, k.View, k.Shell, k.Clipboard, k.Window, k.Alterm, k.Program, k.List, k.Text, k.Select = nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil
+	l.Programs, l.Restore.Programs = nil, nil
 	l.Line.Insert, l.Line.Command, l.Vi.Insert, l.Vi.Command, l.Vi.Visual, l.Vi.Object = nil, nil, nil, nil, nil, nil
 	return f, l
 }
@@ -995,11 +1057,11 @@ func (cfg *Config) Keep(was *Config) (own, servers []string) {
 		same bool
 		of   *[]string
 	}{
-		{"frontend", cfg.Frontend == was.Frontend, &own}, {"maximized", cfg.Maximized == was.Maximized, &own},
-		{"vsync", cfg.VSync == was.VSync, &own},
-		{"fallback_fonts", slices.Equal(cfg.FallbackFonts, was.FallbackFonts), &own}, {"system_fonts", cfg.SystemFonts == was.SystemFonts, &own},
-		{"shell", cfg.Shell == was.Shell, &servers}, {"history", cfg.History == was.History, &servers},
-		{"program_paste", cfg.ProgramPaste == was.ProgramPaste, &servers},
+		{"window.frontend", cfg.Frontend == was.Frontend, &own}, {"window.maximized", cfg.Maximized == was.Maximized, &own},
+		{"window.vsync", cfg.VSync == was.VSync, &own},
+		{"fonts.fallback", slices.Equal(cfg.FallbackFonts, was.FallbackFonts), &own}, {"fonts.system", cfg.SystemFonts == was.SystemFonts, &own},
+		{"session.shell", cfg.Shell == was.Shell, &servers}, {"session.history", cfg.History == was.History, &servers},
+		{"clipboard.program_paste", cfg.ProgramPaste == was.ProgramPaste, &servers},
 		{"restore", reflect.DeepEqual(cfg.Restore, was.Restore), &servers},
 	} {
 		if !s.same {
@@ -1074,16 +1136,23 @@ func refusal(data []byte, faults []fault) (r Refusal) {
 // It is compiled as a file is refused, and not at every start.
 var numbers = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`\[\d+\]`) })
 
+// spot is where a key stands in a file, and of one that a statement sets where its value does, from one byte up to another
+type spot struct {
+	toml.Token
+	from, to int
+}
+
 // lines is where each key stands first of settings that parse, by its path, as strip.left[0].text
-func lines(data []byte) map[string]toml.Token {
-	at, tables, lex, t := map[string]toml.Token{}, map[string]int{}, toml.NewLexer(data), toml.Token{}
+func lines(data []byte) map[string]spot {
+	at, tables, lex, t, end := map[string]spot{}, map[string]int{}, toml.NewLexer(data), toml.Token{}, 0
 	next := func() {
+		end = t.End
 		for t = lex.NextToken(); t.Type == toml.TokenComment; t = lex.NextToken() {
 		}
 	}
 	note := func(path string) string {
 		for _, p := range [...]string{path, numbers().ReplaceAllString(path, "")} {
-			at[p] = cmp.Or(at[p], t)
+			at[p] = cmp.Or(at[p], spot{Token: t})
 		}
 		return path
 	}
@@ -1137,7 +1206,9 @@ func lines(data []byte) map[string]toml.Token {
 		default:
 			k := key(under)
 			next()
+			from := t.Pos
 			value(k)
+			at[k] = spot{at[k].Token, from, end}
 		}
 	}
 	return at
@@ -1168,7 +1239,8 @@ type reading struct {
 	cfg        Config
 	file       file
 	given, own [allTables]spelled // its keys as it has them, and those that stand by default
-	unknown    faults             // each key alterm has no setting for, which cfg is read without
+	unknown    faults             // each key alterm has no setting for, which cfg is read without,
+	older      faults             // and the first of those that a file from before v0.50.0 had
 	faults     faults             // each value it cannot use
 }
 
@@ -1186,6 +1258,8 @@ func (r *reading) refused(err error) error {
 	switch {
 	case err != nil:
 		return err
+	case r.older != nil:
+		return r.older
 	case len(r.unknown) > 0:
 		return r.unknown
 	case len(r.faults) > 0:
@@ -1225,7 +1299,7 @@ func take(data []byte, windows bool, ahead ...[allTables]spelled) (r reading, er
 		r.given[i], r.own[i] = *set, *keys
 		for name := range *set {
 			_, ok := (*keys)[name]
-			if _, program := f.Programs[name]; !ok && (!program || i >= len(tables) || tables[i].at&pressed == 0) {
+			if _, program := f.Programs[name]; !ok && (!program || i != int(inProgram)) {
 				unknown = append(unknown, append(tableOf(i), name).String())
 			}
 		}
@@ -1234,11 +1308,16 @@ func take(data []byte, windows bool, ahead ...[allTables]spelled) (r reading, er
 	}
 	slices.Sort(unknown)
 	for _, key := range unknown {
-		r.unknown = append(r.unknown, fault{key: key, why: fmt.Sprintf("unknown key %q%s", key, now(key))})
+		r.unknown = append(r.unknown, fault{key: key, why: fmt.Sprintf("unknown key %q", key)})
+	}
+	if len(unknown) > 0 {
+		if was, err := toml.NewParser(data).Parse(); err == nil {
+			r.older = ofOlder(was)
+		}
 	}
 	r.cfg, r.faults = f.config(append(ahead, r.given)...)
 	r.file = f
-	r.cfg.Unsent = r.cfg.unsent(r.given[1], r.own[1])
+	r.cfg.Unsent = r.cfg.unsent(&r.given, &r.own)
 	return r, nil
 }
 
@@ -1249,8 +1328,8 @@ func untaken(data []byte, err error) error {
 	if why != nil {
 		return unparsed(data, why)
 	}
-	if was, ok := tree["strip"].(string); ok {
-		return faults{{key: "strip", why: fmt.Sprintf("strip: it is a table now, [strip], and in that row = %q%s", was, writes)}}
+	if older := ofOlder(tree); older != nil {
+		return older
 	}
 	f := fault{why: err.Error()}
 	if at, ok := errors.AsType[*conf.KeyError](err); ok { // whose own words have its line
@@ -1279,15 +1358,16 @@ func (f file) config(given ...[allTables]spelled) (Config, faults) {
 			refuse(key, "%d is not from %d to %d", v, least, most)
 		}
 	}
-	cfg := Config{Shell: f.Shell, History: f.History, ProgramCopy: f.ProgramCopy, ProgramPaste: f.ProgramPaste, Bell: f.Bell, Maximized: f.Maximized, VSync: f.VSync, TextSize: f.TextSize, FallbackFonts: f.FallbackFonts, SystemFonts: f.SystemFonts, NestedChords: f.NestedChords,
-		Frontend: Frontend(pick("frontend", f.Frontend, frontends[:])), Pointer: Pointer(pick("pointer", f.Pointer, pointers[:])),
-		KeyForm: KeyForm(pick("key_form", f.KeyForm, keyForms[:])), Strip: readStrip(&f.Strip, refuse, pick, within)}
-	within("history", f.History, 0, MaxHistory)
-	within("text_size", f.TextSize, textLeast, textMost)
+	cfg := Config{Shell: f.Session.Shell, History: f.Session.History, Bell: f.Session.Bell, ProgramCopy: f.Clipboard.ProgramCopy, ProgramPaste: f.Clipboard.ProgramPaste,
+		Maximized: f.Window.Maximized, VSync: f.Window.VSync, TextSize: f.Window.TextSize, FallbackFonts: f.Fonts.Fallback, SystemFonts: f.Fonts.System, Nested: f.Keys.Nested,
+		Frontend: Frontend(pick("window.frontend", f.Window.Frontend, frontends[:])), Pointer: Pointer(pick("pointer.nested", f.Pointer.Nested, pointers[:])),
+		KeyForm: KeyForm(pick("keys.nested_form", f.Keys.NestedForm, keyForms[:])), Strip: readStrip(&f.Strip, refuse, pick, within)}
+	within("session.history", f.Session.History, 0, MaxHistory)
+	within("window.text_size", f.Window.TextSize, textLeast, textMost)
 	held := func(key, name string) terminal.Modifier { return mods[pick(key, name, modifiers[:])].mod }
-	cfg.PointerModifier = held("pointer_modifier", f.PointerModifier)
-	if f.ZoomModifier != "" {
-		cfg.ZoomModifier = held("zoom_modifier", f.ZoomModifier)
+	cfg.PointerModifier = held("pointer.modifier", f.Pointer.Modifier)
+	if f.Window.ZoomModifier != "" {
+		cfg.ZoomModifier = held("window.zoom_modifier", f.Window.ZoomModifier)
 	}
 	cfg.Links = Links{held("links.modifier", f.Links.Modifier), f.Links.Schemes, f.Links.Opener}
 	for _, s := range f.Links.Schemes {
@@ -1298,9 +1378,9 @@ func (f file) config(given ...[allTables]spelled) (Config, faults) {
 	if len(f.Links.Opener) == 0 || f.Links.Opener[0] == "" {
 		refuse("links.opener", "it names no program")
 	}
-	for _, font := range f.FallbackFonts {
+	for _, font := range f.Fonts.Fallback {
 		if !filepath.IsAbs(font) && !family(font) {
-			refuse("fallback_fonts", "%q is no family's name, nor a file's whole path", font)
+			refuse("fonts.fallback", "%q is no family's name, nor a file's whole path", font)
 		}
 	}
 	colored := func(key, spelled string) color.RGB {
@@ -1351,19 +1431,12 @@ func (f file) config(given ...[allTables]spelled) (Config, faults) {
 	}
 	cfg.Cursor = f.cursor(pick, within, colored, inked)
 	cfg.Line = f.line(pick, refuse, given...)
-	within("tap_time", f.TapTime, 100, 2000)
-	cfg.TapTime = time.Duration(f.TapTime) * time.Millisecond
-	within("repeat_time", f.RepeatTime, 100, 5000)
-	cfg.RepeatTime = time.Duration(f.RepeatTime) * time.Millisecond
-programs:
+	within("keys.tap_time", f.Keys.TapTime, 100, 2000)
+	cfg.TapTime = time.Duration(f.Keys.TapTime) * time.Millisecond
+	within("keys.repeat_time", f.Keys.RepeatTime, 100, 5000)
+	cfg.RepeatTime = time.Duration(f.Keys.RepeatTime) * time.Millisecond
 	for _, name := range slices.Sorted(maps.Keys(f.Programs)) {
 		p, key, place := f.Programs[name], toml.Key{"programs", name}.String(), 0
-		for c := range Commands {
-			if commands[c].name == name {
-				refuse(key, "it is a command's name")
-				continue programs
-			}
-		}
 		if p.Place != nil {
 			place = pick(key+".place", *p.Place, programPlaces[:])
 		}
@@ -1377,7 +1450,7 @@ programs:
 		switch {
 		case name == "":
 		case !ok:
-			refuse(key, "%q is no command of [bindings]", name)
+			refuse(key, "%q %s", name, noCommand)
 		case slices.Contains(byHand[:], c):
 			refuse(key, "%s is run by a key alone", name)
 		}
@@ -1385,11 +1458,11 @@ programs:
 	}
 	within("on.back_after", f.On.BackAfter, 1, backMost)
 	cfg.On = On{Back: does("on.back", f.On.Back), Focus: does("on.focus", f.On.Focus), Ended: does("on.ended", f.On.Ended), After: time.Duration(f.On.BackAfter) * time.Second}
-	for _, name := range f.Repeats {
+	for _, name := range f.Keys.Repeats {
 		if c, ok := cfg.command(name); ok {
 			cfg.Repeats = append(cfg.Repeats, c)
 		} else {
-			refuse("repeats", "%q is no command of [bindings]", name)
+			refuse("keys.repeats", "%q %s", name, noCommand)
 		}
 	}
 	within("restore.every", f.Restore.Every, 0, keepMost)
@@ -1427,65 +1500,65 @@ programs:
 			}
 		}
 	}
-	within("copies.kept", f.Copies.Kept, 0, copiesMost)
-	within("copies.bytes", f.Copies.Bytes, 1, copyBytesMost)
-	cfg.Copies = Copies{f.Copies.Kept, f.Copies.Bytes}
+	within("clipboard.kept", f.Clipboard.Kept, 0, copiesMost)
+	within("clipboard.kept_bytes", f.Clipboard.KeptBytes, 1, copyBytesMost)
+	cfg.Copies = Copies{f.Clipboard.Kept, f.Clipboard.KeptBytes}
 	cfg.Restore = Restore{time.Duration(f.Restore.Every) * time.Second, f.Restore.History, f.Restore.Programs}
 	var err error
-	if cfg.Prefix, err = ParseChord(f.Prefix); err != nil {
-		refuse("prefix", "%v", err)
+	if cfg.Prefix, err = ParseChord(f.Keys.Prefix); err != nil {
+		refuse("keys.prefix", "%v", err)
 	}
 	type key struct {
 		Chord
 		at Place
 	}
-	owner := make(map[key]Command)
-	for _, keys := range cfg.keys() {
-		*keys = make(Keys, int(Commands)+len(cfg.Programs))
+	owner, all := make(map[key]Command), f.keys()
+	for at := range cfg.Keys {
+		cfg.Keys[at] = make(Keys, int(Commands)+len(cfg.Programs))
 	}
-	bind := func(i int, c Command, first bool) {
-		name, at := toml.Key{tables[i].name, cfg.name(c)}.String(), c.at()&tables[i].at
-		if at&AfterPrefix != 0 && f.Prefix == "" { // pressed alone, as the window's chords are
-			at |= Alone
-		}
-		for _, spelled := range (*f.keys()[i])[cfg.name(c)] {
-			k, err := ParseChord(spelled)
+	bind := func(c Command, as named, first bool) {
+		name := func() string { return "keys." + as.String() }
+		for _, spelled := range (*all[as.in])[as.name] {
+			k, at, err := parsePressed(spelled, tables[as.in].at)
 			if err == nil && k == (Chord{}) {
 				continue
 			}
+			places := [...]Place{at, at}
+			if at == AfterPrefix && f.Keys.Prefix == "" { // pressed alone, as those that are
+				places[1] = Alone
+			}
 			taken := slices.IndexFunc(places[:], func(p Place) bool {
 				o, ok := owner[key{k, p}]
-				return at&p != 0 && ok && o != c
+				return ok && o != c
 			})
 			leads := k == cfg.Prefix && at != InMode // there, pressed twice it is the mode's
 			switch {
 			case err != nil:
-				refuse(name, "%v", err)
+				refuse(name(), "%v", err)
 			case !first && (leads || taken >= 0): // the file has it for something else
 			case leads:
-				clash(name, "prefix", "%s is the prefix, which pressed twice is sent to the program", k)
-			case at&Alone != 0 && k.Types():
-				clash(name, "prefix", "%s types, which a key pressed alone must not", k)
-			case at&OverText != 0 && k.Types():
-				refuse(name, "%s types, which over a text typed is that text", k)
+				clash(name(), "keys.prefix", "%s is the prefix, which pressed twice is sent to the program", k)
+			case at == Alone && k.Types():
+				refuse(name(), "%s types, which a key pressed alone must not: %q is behind the prefix", k, prefixed+k.String())
+			case places[1] == Alone && k.Types():
+				clash(name(), "keys.prefix", "%s types, which a key pressed alone must not, and there is no prefix", k)
+			case at == OverText && k.Types():
+				refuse(name(), "%s types, which over a text typed is that text", k)
 			case taken >= 0:
-				refuse(name, "%s is %s's key", k, cfg.name(owner[key{k, places[taken]}]))
+				refuse(name(), "%s is %s's key", spelledPressed(k.String(), at), cfg.name(owner[key{k, places[taken]}]))
 			default:
-				keys := *cfg.keys()[i]
-				keys[c] = append(keys[c], k)
+				cfg.Keys[at][c] = append(cfg.Keys[at][c], k)
 				for _, p := range places {
-					if at&p != 0 {
-						owner[key{k, p}] = c
-					}
+					owner[key{k, p}] = c
 				}
 			}
 		}
 	}
 	for n := range len(given) + 1 {
-		for i := range tables {
-			for c := range Commands + Command(len(cfg.Programs)) {
-				if giver(given, i, cfg.name(c)) == n {
-					bind(i, c, n == 0)
+		for c := range Commands + Command(len(cfg.Programs)) {
+			for _, as := range cfg.names(c) {
+				if giver(given, int(as.in), as.name) == n {
+					bind(c, as, n == 0)
 				}
 			}
 		}
@@ -1493,10 +1566,40 @@ programs:
 	return cfg, wrong
 }
 
-// command is the one of alterm's or of cfg's programs that a key after the prefix runs, by its name
+// prefixed leads the spelling of a key that is pressed behind the prefix
+const prefixed = "prefix "
+
+// parsePressed reads a key as a table has it whose keys are pressed at a place, and where it is: one behind the prefix
+// says so, and any other that such a table has is pressed alone
+func parsePressed(spelled string, at Place) (Chord, Place, error) {
+	rest, led := strings.CutPrefix(spelled, prefixed)
+	switch {
+	case led && at != AfterPrefix:
+		return Chord{}, at, fmt.Errorf("%q: no prefix leads a key here", spelled)
+	case led && rest == "":
+		return Chord{}, at, fmt.Errorf("%q names no key", spelled)
+	case !led && at == AfterPrefix:
+		at = Alone
+	}
+	k, err := ParseChord(rest)
+	return k, at, err
+}
+
+// spelledPressed is a key pressed at a place as a table has it, which parsePressed reads
+func spelledPressed(key string, at Place) string {
+	if at == AfterPrefix {
+		return prefixed + key
+	}
+	return key
+}
+
+// noCommand is what a refusal says of a name that is no command's
+const noCommand = `is no command, as "tab.next" is, nor a program, as "program.lock"`
+
+// command is the one of alterm's or of cfg's programs that a key runs whatever is shown, by its name
 func (cfg *Config) command(name string) (Command, bool) {
 	for c := range Commands + Command(len(cfg.Programs)) {
-		if cfg.name(c) == name && c.at()&AfterPrefix != 0 {
+		if c.everywhere() && cfg.name(c) == name {
 			return c, true
 		}
 	}
@@ -1535,19 +1638,14 @@ func (f *file) cursor(pick func(key, value string, names []string) int, within f
 	return c
 }
 
-// keys are cfg's keys, as tables names those the settings file has
-func (cfg *Config) keys() [len(tables)]*Keys {
-	return [...]*Keys{&cfg.Bindings, &cfg.Chords, &cfg.Select}
-}
-
-// Command is the command of those whose keys are pressed at the place at that ev is a key of
-func (k Keys) Command(ev terminal.Event, at Place) (Command, bool) {
+// Command is the command that ev is a key of
+func (k Keys) Command(ev terminal.Event) (Command, bool) {
 	for _, p := range presses(ev) {
 		if p == (Chord{}) {
 			continue
 		}
 		for c, keys := range k {
-			if slices.Contains(keys, p) && Command(c).at()&at != 0 {
+			if slices.Contains(keys, p) {
 				return Command(c), true
 			}
 		}
@@ -1601,7 +1699,7 @@ func IsTwice(ev terminal.Event) bool {
 	return ev.Type == terminal.EventKey && terminal.LoneKey(ev.Key) && ev.Report&terminal.KeyReportFull == 0
 }
 
-// Taps are the modifiers that cfg has a key of tapped twice, [chords] among them where they count
+// Taps are the modifiers that cfg has a key of tapped twice, those pressed alone among them where they count
 func (cfg *Config) Taps(chorded bool) (taps terminal.Modifier) {
 	of := func(k Chord) {
 		if terminal.LoneKey(k.Key) {
@@ -1616,11 +1714,11 @@ func (cfg *Config) Taps(chorded bool) (taps terminal.Modifier) {
 			}
 		}
 	}
-	for _, keys := range cfg.keys() {
-		if keys == &cfg.Chords && !chorded {
+	for at, keys := range cfg.Keys {
+		if Place(at) == Alone && !chorded {
 			continue
 		}
-		for _, bound := range *keys {
+		for _, bound := range keys {
 			for _, k := range bound {
 				of(k)
 			}
@@ -1754,30 +1852,22 @@ func (c Chord) InBytes(form KeyForm) string {
 	return "comes as " + as.String()
 }
 
-// unsent is what the strip says of the first command, or program, that the settings file binds in
-// [chords], as bound has it, and none of whose keys there arrives from a terminal that sends them
-// as bytes. Those that are all among its default ones, as was has these, are a window's, and not told of.
-func (cfg *Config) unsent(bound, was spelled) string {
-	for c, keys := range cfg.Chords {
-		name := cfg.name(Command(c))
-		if _, set := bound[name]; !set || len(keys) == 0 || slices.ContainsFunc(keys, func(k Chord) bool { return k.InBytes(cfg.KeyForm) == "" }) {
+// unsent is what the strip says of the first command, or program, that the settings file gives keys pressed alone, as
+// given has them, none of which arrives from a terminal that sends keys as bytes. Those that are all among its default
+// ones, as own has these, are a window's, and not told of.
+func (cfg *Config) unsent(given, own *[allTables]spelled) string {
+	for c, keys := range cfg.Keys[Alone] {
+		as := cfg.names(Command(c))[0]
+		if _, set := given[as.in][as.name]; !set || len(keys) == 0 || slices.ContainsFunc(keys, func(k Chord) bool { return k.InBytes(cfg.KeyForm) == "" }) {
 			continue
 		}
 		if slices.ContainsFunc(keys, func(k Chord) bool {
-			return !slices.ContainsFunc(was[name], func(s string) bool { d, _ := ParseChord(s); return d == k })
+			return !slices.ContainsFunc(own[as.in][as.name], func(s string) bool { d, _ := ParseChord(s); return d == k })
 		}) {
-			return fmt.Sprintf("%s: %s %s in this terminal", toml.Key{"chords", name}, keys[0], keys[0].InBytes(cfg.KeyForm))
+			return fmt.Sprintf("keys.%s: %s %s in this terminal", as, keys[0], keys[0].InBytes(cfg.KeyForm))
 		}
 	}
 	return ""
-}
-
-// name is c's in the settings file, a program's as that has it
-func (cfg *Config) name(c Command) string {
-	if c < Commands {
-		return commands[c].name
-	}
-	return cfg.Programs[c-Commands].Name
 }
 
 // Is reports whether ev presses c

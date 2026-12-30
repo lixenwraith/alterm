@@ -413,7 +413,7 @@ func TestASyncedTabIsTold(t *testing.T) {
 				on = d
 			}
 			o := &over{t: t, hub: newHub(), term: d.fake}
-			o.client = newClient(on, io.Discard, set(t, "nested_chords = true\n"+paneKeys+c.text))
+			o.client = newClient(on, io.Discard, set(t, "keys.nested = true\n"+paneKeys+c.text))
 			o.hub.serves(o.client, Ask{})
 			o.press("alt_d")
 			o.settles()

@@ -223,7 +223,7 @@ lays out its frames and `config` reads its settings.
   long as the client runs, and for releases too while the shown program's key
   flags ask. `EventKeyReport` answers what it does report: the client tests
   its bits and never what it asked for.
-- Nested with `key_form = "legacy"` it is asked for neither. A terminal that reports a
+- Nested with `nested_form = "legacy"` in `[keys]` it is asked for neither. A terminal that reports a
   key in full and no base layout's leaves Ctrl+и a `и` with Ctrl, which no byte and no
   binding is made of; asked for nothing it sends the byte `ctrl_b` is, on any layout.
   Alacritty is one, through 0.17.0, as winit does not tell it that key; kitty is not.
@@ -237,9 +237,12 @@ lays out its frames and `config` reads its settings.
 - A key typed before the answer arrives in legacy form, so a chord matches
   both: `KeyCtrlC` is `c` with Ctrl.
 - Where a key is pressed is a place (`config.Place`): after the prefix, alone,
-  over the list, over a text typed, in the mode that selects. Each command
-  says at which its keys count, and a key the file gives two is refused for one place
-  alone, so vi's letters stand beside a prefix's. No key is written in code: one with no
+  over the list, over a text typed, in the mode that selects. `Config.Keys` has each command's at each, and a
+  key the file gives two is refused for one place alone, so vi's letters stand beside a prefix's.
+- Each place but the first two has a table of its own in the file, and those share the rest, a table for each kind of
+  command: there a key says that it is behind the prefix, `"prefix c"`. So a command is on one line with all its keys,
+  and what that has is all it has.
+- Over a list the key that opens one leaves it too, though it is in no table of a list's (`client.choose`). No key is written in code: one with no
   binding at its place does nothing, or is the program's.
 - The file's keys are bound first and then the defaults, a command at a time, each but where its key
   is taken by then: so the file wins, and what a default lost is not told of. A command new to alterm
@@ -248,7 +251,7 @@ lays out its frames and `config` reads its settings.
   of the client's goes off (`client.tired`). That counts from when the step was done: while the client waits for the
   server's word it begins again, so a slow server ends none, and the keys that wait are done as they would have been. A
   key held, whose repeats a program that asks for releases would be told as such, is one pressed there.
-- `[chords]` count in a window, and nested with `nested_chords` (`client.chorded`): the same
+- The keys pressed alone count in a window, and nested with `nested` in `[keys]` (`client.chorded`): the same
   keys at the same places, so that one is another command's in neither.
 - Which chords a terminal that sends bytes tells apart `config.Chord.InBytes` says. A test holds it
   to terminal's encoder and parser, over each key of a US keyboard with whatever is held. Of 568
@@ -257,7 +260,7 @@ lays out its frames and `config` reads its settings.
   with a modifier in a form (`CSI 13 ; 2 ~`) that terminal's parser has no key for.
 - A terminal is known to send bytes as it is asked for them, or once it answers an ask for its keys
   in full from no source. The strip then says once, and again as the settings are read, to which
-  command the file binds chords none of which comes. One with a key that does, and one the file
+  command the file gives keys pressed alone none of which comes. One with a key that does, and one the file
   leaves as it is, are not told of.
 - Each key the client takes, however many are down, keeps its repeats and its
   release from the program; a press the program saw is always released to it.
@@ -296,7 +299,9 @@ lays out its frames and `config` reads its settings.
 - lixenwraith/config holds the file as a source over the defaults: it reads it, names the keys it has no
   path for and refuses a value of another type. A key is a path of its own. A list or a table of names is
   one path of any value: toml reads that as its type and names the element it refuses, which config does
-  not, and `[bindings]`, `[chords]`, `[select]` and `[programs]` are laid over the defaults key by key.
+  not, and the tables of `[keys]` and `[programs]` are laid over the defaults key by key.
+- No setting is in no table: one at the top of a file would belong to the table above it as soon as it is written
+  further down.
 - It is read as alterm starts and by `reload`, and nothing watches it. The environment is no source of it:
   what alterm starts with every session's programs have too. The flags are none either: `-window` and
   `-nested` ask for a front end ahead of `frontend`, and leave that as it is for `reload` to compare.
@@ -306,7 +311,11 @@ lays out its frames and `config` reads its settings.
 - What it adds has the value that the file has it at already: of a command's default keys those that no
   other command took. The text is read before it is written, and one that is not the settings the file
   was, `Config` for `Config`, is not written.
-- A key with another name since is a row of `config.renamed`, by which a refusal says so too.
+- A file from before v0.50.0 had its keys in two tables and some settings in none (`config/older.go`). It is read as it
+  meant, and each value of it laid over `alterm.toml`'s own text, a list's as it was written, so that the file made is in
+  order and has today's comments; it was no use to move 200 keys one by one, each behind the last of a table that was not
+  there. The two are compared as above, `Config` for `Config`, but for what no longer reads the old: a test holds each
+  command to the keys that the older rules gave it. Nothing else reads that form: a start refuses it by its first line.
 
 ## The settings' script
 
@@ -435,7 +444,7 @@ lays out its frames and `config` reads its settings.
 ## The pointer and a selection
 
 - A window reports the pointer always, as a terminal does nested where
-  `pointer = "alterm"`, by whatever modes the programs of the panes shown ask for. It is that of the pane
+  `nested = "alterm"` in `[pointer]`, by whatever modes the programs of the panes shown ask for. It is that of the pane
   under it (`client.paneAt`), whose program takes it on the live screen where its modes ask and
   `pointer_modifier` is not held, and in the mode that selects by keys never. Off every pane, on a line
   or the strip, the wheel is that of the pane with the focus.
@@ -643,7 +652,7 @@ Marks, a line that begins, answers: a client cannot tell who did.
   at 150 % one that opens at 24 is 36 pixels a line, and the steps go on from 96 to 144. On X11 it is 1.
 - The font holds no wide rune. Signs and letters of one column that Hack lacks are in
   it from DejaVu Sans Mono, and a rune in neither is drawn by the first face of
-  `fallback_fonts` that has it, then by one of the system's (font's `system.Later`), asked at the
+  `fallback` in `[fonts]` that has it, then by one of the system's (font's `system.Later`), asked at the
   cell's size, or is ▯. A frame reads no file: the first rune whose face is not at hand is ▯ in it, and a
   goroutine finds the face, reads its file through and has the window ask again (`AskAgain`).
 - Each file is mapped, and those the settings name are opened beside the window: the one a path

@@ -38,7 +38,7 @@ Then, or after an update:
 alterm settings
 ```
 
-makes your settings file, or adds what the new alterm brings, and
+makes your settings file, with every setting and what it is, or adds what the new alterm brings, and
 
 ```bash
 alterm replace
@@ -63,27 +63,31 @@ Ctrl+B:
 - `[` select by keys, `?` search, `y` copy, `]` paste
 - `d` leave. `alterm` brings you back
 
-Splitting a pane has no key until you give it one. This in `~/.config/alterm/alterm.toml` is a start:
+Splitting a pane, and a group of tabs beside the first, as a second session of tmux's, have no key until you give them
+one. This in `~/.config/alterm/alterm.toml` is a start:
 
 ```toml
-bell = true # false silences it
-
-[bindings]
-split_right = "\\"
-split_down = "-"
-reload = "r"
-
-[chords]
-focus_left = "alt_h"
+[keys.pane]
+split_right = "prefix \\" # Ctrl+B, then a backslash
+split_down = "prefix -"
+focus_left = "alt_h"       # Alt+H alone
 focus_down = "alt_j"
 focus_up = "alt_k"
 focus_right = "alt_l"
+
+[keys.group]
+new = "prefix C"
+prev = "alt_up"
+next = "alt_down"
+
+[keys.alterm]
+reload = "prefix r"
 ```
 
 ## Documents
 
-- [doc/usage.md](doc/usage.md): the keys and commands, tabs, panes and groups, selecting and searching, restarts,
-  scripts
+- [doc/usage.md](doc/usage.md): the keys and commands, groups, tabs and panes, for who comes from tmux, selecting and
+  searching, restarts, scripts
 - [doc/settings.md](doc/settings.md): every setting, with short answers first
 - [doc/shell.md](doc/shell.md): the lines for bash, zsh and fish, and the line edited by vi's keys
 - [doc/todo.md](doc/todo.md): what is owed

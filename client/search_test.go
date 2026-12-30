@@ -30,7 +30,7 @@ func stripOf(f *fake) (text string, cursor int) {
 // takes. The keys bound to erase, leave and take it do that, and no other key does anything.
 func TestASearchsTextIsTypedOnTheStrip(t *testing.T) {
 	cfg := config.Default()
-	cfg.Chords[config.CommandTextErase] = []config.Chord{{Key: terminal.KeyRune, Rune: 'h', Mods: terminal.ModCtrl}}
+	cfg.Keys[config.OverText][config.CommandTextErase] = []config.Chord{{Key: terminal.KeyBackspace}, {Key: terminal.KeyRune, Rune: 'h', Mods: terminal.ModCtrl}}
 	c, d := windowed(cfg, 0)
 	typed := func(what, want string) {
 		t.Helper()

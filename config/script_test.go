@@ -119,7 +119,7 @@ func TestAScriptsKeyIsTOMLs(t *testing.T) {
 					want, werr := read(data, false)
 					got, gerr := scripted(nil, "\n"+o.key.String()+" = "+inLua(o.v), "a.lua", false)
 					switch why := (*ScriptError)(nil); {
-					case slices.Contains(servers, o.key[0]):
+					case serversIn(o.key, o.v) != "":
 						if gerr == nil || !strings.HasSuffix(gerr.Error(), "it is the server's, which reads the settings file alone") {
 							t.Errorf("%s = %v is taken: %v", o.key, o.v, gerr)
 						}
@@ -148,12 +148,12 @@ func TestAScriptsKeyIsTOMLs(t *testing.T) {
 // what it leaves is as the file has it. It reads what stands without it.
 func TestAScriptWinsOverTheFile(t *testing.T) {
 	needsLua(t)
-	cfg, err := scripted([]byte("text_size = 20\nprefix = \"f1\"\n[bindings]\nnew = \"x\"\nkill = \"k\"\nnext = [\"n\", \"f2\"]\n[cursor]\nbar = { color = \"#102030\", as = \"block\" }\n[programs]\na = { run = [\"b\"], place = \"background\" }\n[line]\nedit = \"vi\"\n[vi.command]\nundo = \"U\"\n"),
-		"text_size = text_size + 4 bindings.kill = 'x' prefix = 'f2' cursor.bar.color = '#405060' programs.a.run = { 'c' } bindings.a = 'z' vi.command.redo = 'U'", "a.lua", false)
+	cfg, err := scripted([]byte("window.text_size = 20\nkeys.prefix = \"f1\"\n[keys.tab]\nnew = \"prefix x\"\nnext = [\"prefix n\", \"prefix f2\"]\n[keys.pane]\nclose = \"prefix k\"\n[cursor]\nbar = { color = \"#102030\", as = \"block\" }\n[programs]\na = { run = [\"b\"], place = \"background\" }\n[line]\nedit = \"vi\"\n[vi.command]\nundo = \"U\"\n"),
+		"window.text_size = window.text_size + 4 keys.pane.close = 'prefix x' keys.prefix = 'f2' cursor.bar.color = '#405060' programs.a.run = { 'c' } keys.program.a = 'prefix z' vi.command.redo = 'U'", "a.lua", false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want, err := read([]byte("text_size = 24\nprefix = \"f2\"\n[bindings]\nnew = \"\"\nkill = \"x\"\nnext = \"n\"\na = \"z\"\n[cursor]\nbar = { color = \"#405060\", as = \"block\" }\n[programs]\na = { run = [\"c\"], place = \"background\" }\n[line]\nedit = \"vi\"\n[vi.command]\nundo = \"\"\nredo = \"U\"\n"), false)
+	want, err := read([]byte("window.text_size = 24\nkeys.prefix = \"f2\"\n[keys.tab]\nnew = \"\"\nnext = \"prefix n\"\n[keys.pane]\nclose = \"prefix x\"\n[keys.program]\na = \"prefix z\"\n[cursor]\nbar = { color = \"#405060\", as = \"block\" }\n[programs]\na = { run = [\"c\"], place = \"background\" }\n[line]\nedit = \"vi\"\n[vi.command]\nundo = \"\"\nredo = \"U\"\n"), false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -175,11 +175,11 @@ panes.ground_unfocused = function() return "red" end
 cursor.color = function(p) return "", 16 end
 cursor.block = { color = function() return "#ffffff", 1 end }
 strip.right = { { text = "a" }, { text = function(p) return p.title end, style = function(p) return "bold" end, when = "failed" } }
-programs.work = { run = function(p) alterm.run("split_right") alterm.run("lock") alterm.run("paste") end }
+programs.work = { run = function(p) alterm.run("pane.split_right") alterm.run("program.lock") alterm.run("clipboard.paste") end }
 programs.lock = { run = { "a" } }
-bindings.work = "W"
-on.ended = function() alterm.run("next") alterm.run("kill") end
-on.focus = function() alterm.run("work") end
+keys.program.work = "prefix W"
+on.ended = function() alterm.run("tab.next") alterm.run("pane.close") end
+on.focus = function() alterm.run("program.work") end
 on.back = function() alterm.run("no such") end`, "a.lua", false)
 	if err != nil {
 		t.Fatal(err)
@@ -214,33 +214,34 @@ on.back = function() alterm.run("no such") end`, "a.lua", false)
 			return s == Style{Attrs: Plain.Attrs | 1<<0} || s != Plain, err
 		}, "true"},
 		{"key", func() (any, error) { c, err := work.By.Runs(facts, false); return c, err }, fmt.Sprint([]Command{CommandSplitRight, Commands, CommandPaste})},
-		{"ended", func() (any, error) { c, err := cfg.On.Ended.By.Runs(facts, true); return c, err }, "a.lua, line 10: on.ended: kill is run by a key alone"},
-		{"itself", func() (any, error) { c, err := cfg.On.Focus.By.Runs(facts, true); return c, err }, "a.lua, line 11: on.focus: work is a function itself"},
-		{"unknown", func() (any, error) { c, err := cfg.On.Back.By.Runs(facts, true); return c, err }, `a.lua, line 12: on.back: "no such" is no command of [bindings]`},
+		{"ended", func() (any, error) { c, err := cfg.On.Ended.By.Runs(facts, true); return c, err }, "a.lua, line 10: on.ended: pane.close is run by a key alone"},
+		{"itself", func() (any, error) { c, err := cfg.On.Focus.By.Runs(facts, true); return c, err }, "a.lua, line 11: on.focus: program.work is a function itself"},
+		{"unknown", func() (any, error) { c, err := cfg.On.Back.By.Runs(facts, true); return c, err }, `a.lua, line 12: on.back: "no such" is no command, as "tab.next" is, nor a program, as "program.lock"`},
 	} {
 		if gave, err := c.f(); err != nil && err.Error() != c.gave || err == nil && fmt.Sprintf("%v", gave) != c.gave && !strings.Contains(c.gave, fmt.Sprintf("%d", gave)) {
 			t.Errorf("%s gives %v, %v, not %s", c.of, gave, err, c.gave)
 		}
 	}
-	named, err := scripted(nil, "programs.work = { run = function() alterm.run('paste') end } on.ended = 'work'", "a.lua", false)
+	named, err := scripted(nil, "programs.work = { run = function() alterm.run('clipboard.paste') end } on.ended = 'program.work'", "a.lua", false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer named.Script.Close()
-	if _, err := named.On.Ended.By.Runs(facts, true); err == nil || err.Error() != "a.lua, line 1: programs.work.run: paste is run by a key alone" {
+	if _, err := named.On.Ended.By.Runs(facts, true); err == nil || err.Error() != "a.lua, line 1: programs.work.run: clipboard.paste is run by a key alone" {
 		t.Errorf("a program that happens runs what its key does: %v", err)
 	}
 	for src, want := range map[string]string{
-		"\ntext_size = function() end":                     "a.lua, line 2: text_size: it takes no function",
+		"\nwindow.text_size = function() end":              "a.lua, line 2: window.text_size: it takes no function",
 		"strip.right = { { run = function() end } }":       "a.lua, line 1: strip.right[0].run: it takes no function",
 		"strip.left = { { text = 'a', when = print } }":    "a.lua, line 1: print is not there for a script",
 		"programs.a = { run = { function() end } }":        "a.lua, line 1: programs.a.run[0]: it takes no function",
 		"\n\nstrip.left = { { text = 'a', style = 'x' } }": "a.lua, line 3: strip.left[0].style: \"x\" is no style as \"bold #rrggbb on #rrggbb\" is, or a part of that",
-		"\nprefix = ''\nlocal x = 1":                       "a.lua, line 2: bindings.new: c types, which a key pressed alone must not",
-		"history = 5":                                      "a.lua, line 1: history: it is the server's, which reads the settings file alone",
+		"\nkeys.prefix = ''\nlocal x = 1":                  "a.lua, line 2: keys.tab.new: c types, which a key pressed alone must not, and there is no prefix",
+		"session.history = 5":                              "a.lua, line 1: session.history: it is the server's, which reads the settings file alone",
+		"\nsession = { shell = 'sh' }":                     "a.lua, line 2: session.shell: it is the server's, which reads the settings file alone",
 		"cursor.colour = 1":                                "a.lua, line 1: unknown key \"cursor.colour\"",
-		"alterm.run('next')":                               "a.lua, line 1: alterm.run is for the function of a key or of what happens",
-		"line.insert['end'] = 'a'":                         "a.lua, line 1: unknown key \"line.insert.end\": it is eof now, which alterm settings writes",
+		"alterm.run('tab.next')":                           "a.lua, line 1: alterm.run is for the function of a key or of what happens",
+		"line.insert['end'] = 'a'":                         "a.lua, line 1: unknown key \"line.insert.end\": it is line.insert.eof now, which alterm settings writes",
 	} {
 		if _, err := scripted(nil, src, "a.lua", false); err == nil || err.Error() != want {
 			t.Errorf("%q: %v, not %s", src, err, want)
@@ -276,11 +277,11 @@ func TestTheScriptIsBesideTheSettings(t *testing.T) {
 		}
 		return cfg.TextSize, err
 	}
-	other := put("other.toml", "text_size = 30\n")
+	other := put("other.toml", "window.text_size = 30\n")
 	if n, err := size(other); n != 30 || err != nil {
 		t.Error(n, err)
 	}
-	put("other.lua", "text_size = text_size + 1")
+	put("other.lua", "window.text_size = window.text_size + 1")
 	if n, err := size(other); n != 31 || err != nil {
 		t.Error(n, err)
 	}
@@ -288,7 +289,7 @@ func TestTheScriptIsBesideTheSettings(t *testing.T) {
 	if rel, err := filepath.Rel(dir, beside); err != nil {
 		t.Fatal(err)
 	} else {
-		put(rel, "text_size = 40")
+		put(rel, "window.text_size = 40")
 	}
 	if n, err := size(""); n != 40 || err != nil {
 		t.Error(n, err)

@@ -24,32 +24,35 @@ import (
 )
 
 // tabKeys are settings with a key alone, or behind the prefix, for each command these tests give
-const tabKeys = `nested_chords = true
-[bindings]
-split_right = "\\"
-split_down = "-"
-fill = "z"
-kill = "x"
-tab_name = ","
-group_new = "C"
-swap_left = "H"
-layout_beside = "v"
-layout_below = "b"
-layout_tiled = "t"
-layout_main = "m"
-sync = "a"
-[chords]
-prev = "alt_left"
-next = "alt_right"
-group_prev = "alt_up"
+const tabKeys = `keys.nested = true
+[keys.pane]
+split_right = "prefix \\"
+split_down = "prefix -"
+fill = "prefix z"
+close = "prefix x"
+sync = "prefix a"
 focus_left = "alt_h"
 focus_down = "alt_j"
 focus_up = "alt_k"
 focus_right = "alt_l"
+[keys.tab]
+name = "prefix ,"
+prev = "alt_left"
+next = "alt_right"
+[keys.group]
+new = "prefix C"
+prev = "alt_up"
+[keys.layout]
+swap_left = "prefix H"
+beside = "prefix v"
+below = "prefix b"
+tiled = "prefix t"
+main = "prefix m"
 rotate = "alt_r"
 border_left = "alt_H"
 border_right = "alt_L"
-send_next = "alt_shift_right"
+[keys.send]
+next = "alt_shift_right"
 [strip]
 left = [{ text = "{group}" }]
 tab = { text = " {number}{:name}{marks} " }

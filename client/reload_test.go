@@ -44,29 +44,31 @@ func anySettings(r *rand.Rand) string {
 	color := func() string { return fmt.Sprintf("#%06x", r.IntN(1<<24)) }
 	style := func() string { return one("", "bold", color(), "on "+color(), "bold "+color()+" on "+color()) }
 
-	set("frontend", `"auto"`, `"nested"`)
-	set("maximized", "true", "false")
-	set("vsync", "true", "false")
-	set("text_size", "12", "20", "24", "36", "48")
-	set("fallback_fonts", `[]`, `["/a.ttf"]`, `["/a.ttf", "/b.ttc#2"]`)
-	set("system_fonts", "true", "false")
-	set("pointer", `"terminal"`, `"alterm"`)
-	set("pointer_modifier", `"shift"`, `"alt"`)
-	set("zoom_modifier", `"ctrl"`, `""`, `"alt"`)
-	set("key_form", `"full"`, `"legacy"`)
-	set("nested_chords", "true", "false")
-	set("shell", `""`, `"/bin/sh"`)
-	set("history", "5", "10000")
-	set("tap_time", "100", "1500")
-	set("repeats", `["next", "line_up", "zoom_in"]`, `["reload"]`)
-	set("repeat_time", "100", "5000")
-	set("program_copy", "true", "false")
-	set("bell", "true", "false")
+	set("window.frontend", `"auto"`, `"nested"`)
+	set("window.maximized", "true", "false")
+	set("window.vsync", "true", "false")
+	set("window.text_size", "12", "20", "24", "36", "48")
+	set("window.zoom_modifier", `"ctrl"`, `""`, `"alt"`)
+	set("fonts.fallback", `[]`, `["/a.ttf"]`, `["/a.ttf", "/b.ttc#2"]`)
+	set("fonts.system", "true", "false")
+	set("pointer.nested", `"terminal"`, `"alterm"`)
+	set("pointer.modifier", `"shift"`, `"alt"`)
+	set("session.shell", `""`, `"/bin/sh"`)
+	set("session.history", "5", "10000")
+	set("session.bell", "true", "false")
+	set("clipboard.program_copy", "true", "false")
+	set("clipboard.kept", "0", "3")
+	set("clipboard.kept_bytes", "4", "1000")
+	set("keys.nested_form", `"full"`, `"legacy"`)
+	set("keys.nested", "true", "false")
+	set("keys.tap_time", "100", "1500")
+	set("keys.repeats", `["tab.next", "view.line_up", "window.zoom_in"]`, `["alterm.reload"]`)
+	set("keys.repeat_time", "100", "5000")
 	alone := r.IntN(4) == 0
 	if alone {
-		b.WriteString("prefix = \"\"\n")
+		b.WriteString("keys.prefix = \"\"\n")
 	} else {
-		set("prefix", `"ctrl_b"`, `"ctrl_a"`, `"f9"`, `"alt_z"`)
+		set("keys.prefix", `"ctrl_b"`, `"ctrl_a"`, `"f9"`, `"alt_z"`)
 	}
 	b.WriteString("[programs]\n")
 	programs := []string{}
@@ -76,27 +78,36 @@ func anySettings(r *rand.Rand) string {
 			fmt.Fprintf(&b, "%q = { run = [%q, \"-s\"]%s }\n", name, "/none/"+one("a", "b"), one("", ", place = \"tab\"", ", place = \"background\""))
 		}
 	}
-	b.WriteString("[bindings]\nreload = \"f12\"\n")
+	b.WriteString("[keys.program]\n")
 	for _, name := range programs {
-		fmt.Fprintf(&b, "%s = %s\n", name, keys("alt_x", "alt_y", "f3"))
+		fmt.Fprintf(&b, "%s = %s\n", name, keys("prefix alt_x", "prefix alt_y", "prefix f3", "alt_x", "alt_y", "f4"))
 	}
-	for _, name := range strings.Fields("new next prev detach kill list page_up page_down line_up top copy copy_list paste paste_primary zoom_in zoom_out zoom_reset fullscreen select search_back search_forth") {
-		if alone {
-			fmt.Fprintf(&b, "%s = %s\n", name, keys(chordsBound...))
-		} else if r.IntN(4) == 0 {
-			fmt.Fprintf(&b, "%s = %s\n", name, keys(append(chordsBound, "c", "n", "x", "j", "&")...))
+	behind := []string{"prefix c", "prefix n", "prefix x", "prefix j", "prefix &"}
+	if alone {
+		behind = nil // each would type
+	}
+	for _, k := range chordsBound {
+		behind = append(behind, "prefix "+k)
+	}
+	for _, table := range []string{"tab: new next prev", "show: tab_1 tab_3", "pane: close", "view: page_up page_down line_up line_down top live select search_back search_forth",
+		"clipboard: copy list paste paste_primary", "window: zoom_in zoom_out zoom_reset fullscreen", "alterm: list detach reload"} {
+		in, names, _ := strings.Cut(table, ": ")
+		fmt.Fprintf(&b, "[keys.%s]\n", in)
+		for _, name := range strings.Fields(names) {
+			switch {
+			case name == "reload":
+				b.WriteString("reload = \"prefix f12\"\n")
+			case alone || r.IntN(4) == 0: // whose default ones would type
+				fmt.Fprintf(&b, "%s = %s\n", name, keys(slices.Concat(behind, chordsBound)...))
+			}
 		}
 	}
-	b.WriteString("[chords]\n")
-	for _, name := range programs {
-		fmt.Fprintf(&b, "%s = %s\n", name, keys("alt_x", "alt_y", "f4"))
-	}
-	for _, name := range strings.Fields("new next prev tab_1 tab_3 list page_up line_up copy paste zoom_in select search_back") {
-		if r.IntN(3) == 0 {
-			fmt.Fprintf(&b, "%s = %s\n", name, keys(chordsBound...))
-		}
-	}
-	b.WriteString("[select]\n")
+	b.WriteString("[keys.list]\n")
+	set("up", `["up", "alt_a"]`, `"k"`)
+	set("leave", `"alt_b"`, `["escape", "f2"]`)
+	b.WriteString("[keys.text]\n")
+	set("take", `["enter", "alt_a"]`, `"f1"`)
+	b.WriteString("[keys.select]\n")
 	set("left", `"h"`, `"x"`)
 	set("leave", `["q", "f2"]`, `"alt_a"`)
 	b.WriteString("[links]\n")
@@ -123,9 +134,6 @@ func anySettings(r *rand.Rand) string {
 	set("blink_time", "100", "2000")
 	set("pane_unfocused", `{ shape = "block" }`, fmt.Sprintf(`{ shape = "underline", color = %q }`, color()))
 	set("window_unfocused", `{ shape = "none" }`, `{ shape = "hollow", color = "#555555" }`)
-	b.WriteString("[copies]\n")
-	set("kept", "0", "3")
-	set("bytes", "4", "1000")
 	b.WriteString("[strip]\n")
 	set("row", `"always"`, `"tabs"`)
 	set("at", `"foot"`, `"top"`)
@@ -416,11 +424,11 @@ func TestSettingsReadAgainAreAsTheLastFileHasThem(t *testing.T) {
 func TestTheStripSaysWhatWaitsAndWhatIsRefused(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "alterm.toml")
 	write := func(text string) {
-		if err := os.WriteFile(path, []byte(text+"[bindings]\nreload = \"r\"\n"), 0o600); err != nil {
+		if err := os.WriteFile(path, []byte(text+"[keys.alterm]\nreload = \"prefix r\"\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	write("text_size = 20\n")
+	write("window.text_size = 20\n")
 	cfg, err := config.Load(path)
 	if err != nil {
 		t.Fatal(err)
@@ -435,18 +443,18 @@ func TestTheStripSaysWhatWaitsAndWhatIsRefused(t *testing.T) {
 	}
 	pressed(t, c, "ctrl_b =")
 	for _, of := range []struct{ text, says string }{
-		{"text_size = 20\nzoom_modifier = \"\"\n", "settings read"},
-		{"text_size = 20\nfallback_fonts = [\"/a.ttf\"]\nhistory = 5\n", "settings read; at alterm's next start: fallback_fonts; at the server's: history"},
-		{"text_size = 20\nfrontend = \"window\"\nmaximized = true\nvsync = false\n", "settings read; at alterm's next start: frontend, maximized, vsync"},
-		{"text_size = 20\nhistory = 5\nshell = \"/bin/sh\"\n", "settings read; at the server's next start: shell, history"},
-		{"text_size = 20\n\n[chords]\nnew = \"ctrl_tab\"\nnwe = \"x\"\n", "settings refused, line 5: unknown key \"chords.nwe\""},
-		{"text_size = 20\n\n[chords]\nlist = \"ctrl_tab\"\ncopy = \"x\"\nnext = \"ctrl_tab\"\n", "settings refused, line 4: chords.list: ctrl_tab is next's key"},
-		{"text_size = 20\ntext_size = 20\n", "settings refused, line 2: duplicate key \"text_size\""},
+		{"window.text_size = 20\nwindow.zoom_modifier = \"\"\n", "settings read"},
+		{"window.text_size = 20\nfonts.fallback = [\"/a.ttf\"]\nsession.history = 5\n", "settings read; at alterm's next start: fonts.fallback; at the server's: session.history"},
+		{"window.text_size = 20\nwindow.frontend = \"window\"\nwindow.maximized = true\nwindow.vsync = false\n", "settings read; at alterm's next start: window.frontend, window.maximized, window.vsync"},
+		{"window.text_size = 20\nsession.history = 5\nsession.shell = \"/bin/sh\"\n", "settings read; at the server's next start: session.shell, session.history"},
+		{"window.text_size = 20\n\n[keys.tab]\nnew = \"ctrl_tab\"\nnwe = \"x\"\n", "settings refused, line 5: unknown key \"keys.tab.nwe\""},
+		{"window.text_size = 20\n\n[keys.alterm]\nlist = \"ctrl_tab\"\n[keys.clipboard]\ncopy = \"prefix x\"\n[keys.tab]\nnext = \"ctrl_tab\"\n", "settings refused, line 4: keys.alterm.list: ctrl_tab is tab.next's key"},
+		{"window.text_size = 20\nwindow.text_size = 20\n", "settings refused, line 2: duplicate key \"text_size\""},
 	} {
 		write(of.text)
 		reads(of.text, of.says)
 	}
-	write("text_size = 48\n")
+	write("window.text_size = 48\n")
 	reads("another size", "settings read", 48)
 	reads("the same", "settings read")
 	write("")
@@ -460,8 +468,8 @@ func TestTheStripSaysWhatWaitsAndWhatIsRefused(t *testing.T) {
 // Nested with nested_chords, each chord does what it does in a window, wherever that is: over a
 // session, live and scrolled back, in the mode, over a search's text and over the list
 func TestChordsNestedDoAsInAWindow(t *testing.T) {
-	const text = "[chords]\nlist = \"alt_s\"\nline_down = \"alt_down\"\nlist_choose = \"alt_c\"\nlist_leave = \"alt_q\"\ntext_take = \"alt_c\"\ntext_leave = \"alt_q\"\ntext_erase = \"alt_h\"\n"
-	cfg, nested := set(t, text), set(t, "nested_chords = true\n"+text)
+	const text = "[keys.alterm]\nlist = \"alt_s\"\n[keys.view]\nline_down = \"alt_down\"\n[keys.list]\nchoose = \"alt_c\"\nleave = \"alt_q\"\n[keys.text]\ntake = \"alt_c\"\nleave = \"alt_q\"\nerase = \"alt_h\"\n"
+	cfg, nested := set(t, text), set(t, "keys.nested = true\n"+text)
 	over := map[string]int{}
 	for seed := range uint64(60) {
 		synctest.Test(t, func(t *testing.T) {
@@ -509,7 +517,7 @@ func TestChordsNestedDoAsInAWindow(t *testing.T) {
 // full by them as it does, and as the settings are read again beside what is said of those; and
 // nothing in a terminal with the key protocol, nor in a window
 func TestAChordThatDoesNotArriveIsSaidOnce(t *testing.T) {
-	const why, bound = "chords.next: ctrl_shift_n comes as ctrl_n in this terminal", "nested_chords = true\n[bindings]\nreload = \"r\"\n[chords]\nnext = \"ctrl_shift_n\"\n"
+	const why, bound = "keys.tab.next: ctrl_shift_n comes as ctrl_n in this terminal", "keys.nested = true\n[keys.alterm]\nreload = \"prefix r\"\n[keys.tab]\nnext = \"ctrl_shift_n\"\n"
 	answer := func(from terminal.KeySource) terminal.Event {
 		return terminal.Event{Type: terminal.EventKeyReport, Report: terminal.KeyReportFull, Source: from}
 	}
@@ -519,11 +527,11 @@ func TestAChordThatDoesNotArriveIsSaidOnce(t *testing.T) {
 		from       terminal.KeySource // that its keys come from, asked in full
 		says       string
 	}{
-		{"asked for bytes", "key_form = \"legacy\"\n" + bound, false, 0, why},
+		{"asked for bytes", "keys.nested_form = \"legacy\"\n" + bound, false, 0, why},
 		{"without the protocol", bound, false, 0, why},
 		{"with it", bound, false, terminal.KeySourceProtocol, ""},
 		{"in a window", bound, true, terminal.KeySourceHost, ""},
-		{"in a window, with the form of a terminal", "key_form = \"legacy\"\n" + bound, true, terminal.KeySourceHost, ""},
+		{"in a window, with the form of a terminal", "keys.nested_form = \"legacy\"\n" + bound, true, terminal.KeySourceHost, ""},
 		{"with its chords the window's alone", strings.Replace(bound, "true", "false", 1), false, 0, ""},
 	} {
 		cfg := set(t, of.text)
@@ -569,7 +577,7 @@ func TestAChordThatDoesNotArriveIsSaidOnce(t *testing.T) {
 	// full nothing, though it answered of bytes before
 	path := filepath.Join(t.TempDir(), "alterm.toml")
 	write := func(form string) {
-		if err := os.WriteFile(path, []byte("key_form = \""+form+"\"\n"+bound), 0o600); err != nil {
+		if err := os.WriteFile(path, []byte("keys.nested_form = \""+form+"\"\n"+bound), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
