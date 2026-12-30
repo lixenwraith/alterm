@@ -26,6 +26,7 @@ import (
 // automaton over the first rune of each, and beside it the marks the text has.
 type Search struct {
 	want  []letter // the first rune of each cell the text is laid in, in the order the lines are read
+	head  letter   // the first of those, or where it has marks the runes that have them alone
 	marks []marks  // and what joins those it does, none where the text has no marks
 	fail  []int    // how many of want still match where one past so many does not
 	back  bool
@@ -40,7 +41,8 @@ type Search struct {
 	n      int
 	past   int      // ahead: the runes from the cell on, so far
 	names  []string // the runes of the clusters in the lines being read, by number,
-	firsts []rune   // and the first of each in the one form
+	firsts []rune   // and the first of each in the one form,
+	heads  []rune   // or for head whether it is one, unmet where it is not
 
 	// Where the text has marks, a bit for each place in want: those the cell read last may have
 	// in a match some cell of which so far lacks a mark; and those whose marks a cell with none
@@ -110,20 +112,46 @@ func letterOf(r rune, fold bool) letter {
 		}
 		all = append(all, begun()[r]...)
 	}
+	l.of(all)
+	for _, r := range cases {
+		more.bits[r>>6&15] |= 1 << (r & 63)
+	}
+	return l
+}
+
+// of has l match all too
+func (l *letter) of(all []rune) {
 	slices.Sort(all)
 	for i, r := range all {
 		if i == 0 {
 			l.least = r
 		}
-		if n := len(more.all); n == 0 || more.all[n-1].of != r>>6 {
-			more.all = append(more.all, among{of: r >> 6})
+		if n := len(l.more.all); n == 0 || l.more.all[n-1].of != r>>6 {
+			l.more.all = append(l.more.all, among{of: r >> 6})
 		}
-		more.all[len(more.all)-1].bits |= 1 << (r & 63)
+		l.more.all[len(l.more.all)-1].bits |= 1 << (r & 63)
+		l.more.bits[r>>6&15] |= 1 << (r & 63)
 	}
-	for _, r := range slices.Concat(cases, all) {
-		more.bits[r>>6&15] |= 1 << (r & 63)
+}
+
+// met is a cluster that may be a match's first cell, where unmet is one that may not, as is a rune with no marks
+// where the text's first has some
+const met, unmet = -1, 0
+
+// headed is l with none but those of its runes that has takes, and what is met
+func (l *letter) headed(has func(r rune) bool) letter {
+	h := letter{is: met, least: math.MaxInt32, more: new(others)}
+	var all []rune
+	for _, a := range l.more.all {
+		for b := a.bits; b != 0; b &= b - 1 {
+			if r := a.of<<6 | rune(bits.TrailingZeros64(b)); has(r) {
+				all = append(all, r)
+			}
+		}
 	}
-	return l
+	h.of(all)
+	h.more.bits[15] |= 1 << 63
+	return h
 }
 
 // Hangul's syllables, which are one letter each though they decompose, and its first consonants,
@@ -270,7 +298,7 @@ func NewSearch(text string, from Spot, back bool) *Search {
 		}
 	}
 	s.ahead = back && len(s.want) > 1
-	s.fail = make([]int, len(s.want)+1)
+	s.fail, s.head = make([]int, len(s.want)+1), s.want[0]
 	for i, k := 1, 0; i < len(s.want); i++ {
 		for k > 0 && !s.want[i].same(&s.want[k]) {
 			k = s.fail[k]
@@ -283,8 +311,17 @@ func NewSearch(text string, from Spot, back bool) *Search {
 	s.trail = make([]Spot, 1<<bits.Len(uint(len(s.want))))
 	if len(s.marks) > 0 {
 		s.lacks, s.bare, s.lack = make([]uint64, (len(s.want)+63)>>6), s.short(""), make(map[rune][]uint64)
+		if s.bare[0]&1 != 0 {
+			s.head = s.want[0].headed(func(r rune) bool { return s.begins(string(r)) })
+		}
 	}
 	return s
+}
+
+// begins is whether a cell may be a match's first
+func (s *Search) begins(cell string) bool {
+	first, joined := form(cell)
+	return s.want[0].has(first) && (len(s.marks) == 0 || s.short(joined)[0]&1 == 0)
 }
 
 // short is the places in want whose marks are not all among joined, what joins a cell's
@@ -349,7 +386,12 @@ func (s *Search) Read(cells []core.Cell, cols int, first int64, wraps []uint64, 
 	s.names = names
 	for _, cell := range names[min(len(s.firsts), len(names)):] {
 		first, _ := form(cell)
-		s.firsts = append(s.firsts, first)
+		if s.firsts = append(s.firsts, first); s.head.is == met {
+			if first = unmet; s.begins(cell) {
+				first = met
+			}
+		}
+		s.heads = append(s.heads, first)
 	}
 	n := len(cells) / max(cols, 1)
 	row := func(y int) []core.Cell { return cells[y*cols : (y+1)*cols] }
@@ -414,7 +456,7 @@ func (s *Search) match(row []core.Cell, line int64) (Selection, bool) {
 	want := s.want
 	for ; x != stop; x += step {
 		if s.at == 0 {
-			if x = want[0].next(row[:end], x, s.back, s.firsts); x == stop {
+			if x = s.head.next(row[:end], x, s.back, s.heads); x == stop {
 				break
 			}
 		}
