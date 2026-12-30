@@ -229,8 +229,8 @@ var tier2Cases = []kase{
 		screen: []string{"mainY", "Z", "", "        X"}, cursor: [2]int{1, 1}, apart: "tmux takes no XTSAVE"},
 	{name: "the style a rectangle's cells share is reported as SGR sets it", tier: Tier2,
 		in: "\x1b[1;2;4:3;31;48;5;200ma\x1b[22;1;3;32mb\x1b[0;21;38;2;1;2;3;104mc\x1b[1;1;1;1#|\x1b[1;1;1;2#|\x1b[1;1;1;3#|\x1b[1;3;1;3#|" +
-			"\x1b[#|\x1b[2;1;1;1#|",
-		replies: "\x1b[0;1;2;4:3;31;48:5:200m\x1b[0;1;4:3;48:5:200m\x1b[0;4m\x1b[0;21;38:2::1:2:3;104m\x1b[0m\x1b[0m",
+			"\x1b[#|\x1b[2;1;1;1#|\x1b[1;3;1;1#|",
+		replies: "\x1b[0;1;2;4:3;31;48:5:200m\x1b[0;1;4:3;48:5:200m\x1b[0;4m\x1b[0;21;38:2::1:2:3;104m\x1b[0m\x1b[0m\x1b[0m",
 		screen:  []string{"abc"}, cursor: [2]int{3, 0}},
 	{name: "a DCS longer than a core keeps is read to its end and not answered", tier: Tier2,
 		in: "\x1bP$qm" + strings.Repeat("x", 80) + "\x1b\\a", screen: []string{"a"}, cursor: [2]int{1, 0},

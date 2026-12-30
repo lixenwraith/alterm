@@ -219,7 +219,7 @@ func (v *VT) reportStyle() {
 		all.Rune = 1
 	}
 	const fg, bg = terminal.AttrFgColor, terminal.AttrBgColor
-	for y := a.top; y <= a.bot; y++ {
+	for y := a.top; a.holds() && y <= a.bot; y++ {
 		if r := v.scr[y]; !v.planed(r) || slices.ContainsFunc(v.extraRow(r)[a.lft:a.rgt], func(e core.Extra) bool { return !veiled(&e) }) {
 			all.Rune = 0
 		}
