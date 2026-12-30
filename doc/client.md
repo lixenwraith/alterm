@@ -114,8 +114,6 @@ lays out its frames and `config` reads its settings.
   the settings' (`config.Piece`) into them, their names filled in, and `view` lays them with no
   word of what they were: those at the left, a tab each, or what alterm says in the tabs' place,
   and those at the right.
-- The keys of `[strip]` and the shapes of their values are those a script will set: each is a
-  value a table can hold, and a side a list of pieces.
 - The tabs are put together again as the tree changes, or a title does, and the strip drawn again as a
   piece does: a frame compares them and no more. A title is cut to its cells first, with no rune
   at its ends that would join what the settings have beside it.
@@ -309,6 +307,32 @@ lays out its frames and `config` reads its settings.
   other command took. The text is read before it is written, and one that is not the settings the file
   was, `Config` for `Config`, is not written.
 - A key with another name since is a row of `config.renamed`, by which a refusal says so too.
+
+## The settings' script
+
+- `Config.Scripted` runs the script beside the file and lays what it sets over that. `alterm.toml`'s own text is read
+  first and is refused as with none. The two are then written as one file and read as any is (`config.scripted`), so
+  that a key means the same from either, which a test holds every key to; of the keys of commands the script's are
+  bound first, then the file's, then the defaults (`file.config`). A client alone runs one: not the server, nor
+  `alterm split` and its like.
+- The Lua is the machine's own (`lua.Find`), a process that a shell starts with a bound on its memory (`ulimit -v`) and
+  that has two pipes, an empty environment and a session of its own. In it `lua/host.lua` reads messages and answers
+  them, and gives the script the settings as tables that tell of each key set, by its line, and the functions of Lua's
+  that reach nothing. A test walks all that a script can come by from those. No text is run as code but the script's,
+  and no fact ever is one: each is a value of a message, by its length.
+- It is ended twice: past half of its time by a count of instructions (`debug.sethook`), which is an error of its line
+  and leaves the rest of the script as it is, and past all of it by SIGKILL, whatever it does. With its client killed
+  its input ends and so does it, and one that never reads that by its own clock.
+- A goroutine of the client's calls its functions, one behind another (`client.call`), and what one gave comes to the
+  client's loop as a program's line for the strip does. The loop looks before each frame whose facts are others than
+  they were called with, or whose time has come (`client.consult`), at least 16 ms behind the last call of it. A
+  frame draws what was given last and never waits.
+- A pane's two grounds are both asked for as it is shown, so that the focus comes to one that is known.
+- The commands of a key's function are events of the client's own at the head of those that wait (`eventCommand`), so
+  each is done once the one before is, as typed keys are, and what is typed since behind them. What they bring about
+  has nothing happen (`scripted.quiet`), or two could answer each other without end.
+- A color of the cursor's goes to the terminal by itself, as a blink does. The server is told the file's, for a
+  program that asks: a color that changes ten times a second would be as many messages.
 
 ## The settings read again
 
@@ -1342,3 +1366,23 @@ a start in the window         158.7   159.4   159.6
 - The terminal's colors are asked for ahead of the first frame, 177 bytes: that start is within 0.1 ms of one without.
 - A width's change with the view scrolled back, from the terminal's new size to the last frame for it, takes 7.0 ms a page
   back for 7.4, and 10,000 lines back 9.1 for 7.2: the server goes through those lines for the cell.
+
+A script of settings, against the build before it and a copy of that. `BenchmarkFrame`, ns, the least of fourteen
+rounds in turn on one core of a shared VM, and a start nested from its exec to its first whole frame, ms, the median of
+150 on a server that runs, with no settings and with 30 keys of them, as TOML and as a script:
+
+```
+                                 before     after      copy
+one row                           332.4     344.3     337.9
+every row                          8698      8759      8775
+one row, colors set               954.9     975.8     973.0
+one row, of one of four panes     351.3     362.5     353.2
+a start, no settings               7.38      7.42      7.40
+a start, 30 keys, TOML             8.03      8.14         -
+a start, 30 keys, a script            -     14.35         -
+```
+
+- With no script nothing is started, and neither a goroutine nor a timer is there. The binary is 148 KB larger.
+- Of a script's 6 ms its Lua's start is 1.7, and the shell's ahead of it 1.2.
+- A function's call takes 70 to 85 us, there and back, and none is in a frame.
+- The Lua holds 0.4 MB of its own at rest and wakes for nothing.
