@@ -515,6 +515,10 @@ techniques, a bullet each. Delete a note the code has since made impossible.
 - An order of the server's goroutines is forced by a client that does not read: once
   a byte of an update larger than a socket holds has come, nothing else goes to that
   client until it reads on.
+- That nothing waits on a session is held by steps, not by time: a test holds each step in turn twice as long as
+  the one before (`longer`) and counts those that go by, which few are on any machine.
+- What a slow machine fails is found in minutes beside six busy loops on four CPUs, the suite in three processes, its
+  short tests a dozen times over. Of what comes there, a tree that a server had and would not take again was no race.
 - What keeps a session in memory is asked of a `weak.Pointer` to it and `runtime.GC`:
   a stopped `time.AfterFunc` holds what its function does for as long as the timer is
   held, and a slice cut to `[:0]` what it had.

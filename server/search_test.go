@@ -4,12 +4,14 @@ package server
 
 import (
 	"fmt"
+	"math"
 	"math/rand/v2"
 	"net"
 	"runtime"
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -164,38 +166,68 @@ func TestAMarkIsFoundAsASearchFinds(t *testing.T) {
 	}
 }
 
-// stepped is a core a search reads as a test lets it: each step says it reads, its session
-// held, and waits to go on
+// stepped is a core a search, or a look for a cell, reads as a test lets it: each step says it reads,
+// its session held, and waits to go on
 type stepped struct {
 	core.Core
 	reads, goes chan struct{}
+	most        int // the most rows that one was to read
 }
 
-func (s *stepped) Rows(dst []core.Cell, y, n int) {
-	if n > 1 { // an update reads a row at a time
+// step has a step of so many rows wait: an update reads a row at a time
+func (s *stepped) step(rows int) {
+	if s.most = max(s.most, rows); rows > 1 {
 		s.reads <- struct{}{}
 		<-s.goes
 	}
+}
+
+func (s *stepped) Rows(dst []core.Cell, y, n int) {
+	s.step(n)
 	s.Core.Rows(dst, y, n)
 }
 
-// goOn lets the step held go, and those after it a millisecond apart until none comes for
-// 50, and counts them
-func (s *stepped) goOn() (steps int) {
-	for s.goes <- struct{}{}; ; s.goes <- struct{}{} {
+func (s *stepped) Where(lines uint64, y, x, rows int) (core.Place, uint8) {
+	s.step(rows)
+	return s.Core.Where(lines, y, x, rows)
+}
+
+// steps has session ss read as a test lets it
+func steps(ss *session) *stepped {
+	k := &stepped{reads: make(chan struct{}), goes: make(chan struct{})}
+	ss.mu.Lock()
+	defer ss.mu.Unlock()
+	k.Core, ss.core = ss.core, k
+	return k
+}
+
+// longer is how long the n-th step in turn holds its session where another waits for that: twice as long
+// as the one before, so that few go by before that has it, however slow the machine
+func longer(n int) time.Duration { return time.Millisecond << min(n, 10) }
+
+// goOn lets the step held go, and those after it, each held as long as holds has it, until c looks for
+// nothing any more, and counts them
+func (s *stepped) goOn(c *conn, holds func(n int) time.Duration) (n int) {
+	for s.goes <- struct{}{}; ; {
 		select {
 		case <-s.reads:
-			steps++
-			time.Sleep(time.Millisecond)
-		case <-time.After(50 * time.Millisecond):
-			return steps
+			time.Sleep(holds(n))
+			n++
+			s.goes <- struct{}{}
+		case <-time.After(time.Millisecond):
+			c.mu.Lock()
+			over := !c.searching
+			c.mu.Unlock()
+			if over {
+				return n
+			}
 		}
 	}
 }
 
 // held is a server whose session 1, attached by a, holds lines for 40 steps, which a search
-// reads as k lets it: the first of those a asked for is read, and a is owed nothing
-func held(t *testing.T) (a *client, s *server, f *fake, k *stepped) {
+// reads as k lets it: the first of those that a, whose connection is c, asked for is read, and a is owed nothing
+func held(t *testing.T) (a *client, c *conn, s *server, f *fake, k *stepped) {
 	t.Helper()
 	start, programs := fakes(1)
 	path := serve(t, config.Config{History: 10_000}, start, func(made *server) { s = made })
@@ -206,14 +238,14 @@ func held(t *testing.T) (a *client, s *server, f *fake, k *stepped) {
 	f.write(strings.Repeat("a line\r\n", 5500) + "the last")
 	a.shows(1, "the last")
 	a.list() // and has its acks taken
-	k = &stepped{reads: make(chan struct{}), goes: make(chan struct{})}
-	ss := s.session(1)
-	ss.mu.Lock()
-	k.Core, ss.core = ss.core, k
-	ss.mu.Unlock()
+	s.mu.Lock()
+	for c = range s.conns {
+	}
+	s.mu.Unlock()
+	k = steps(s.session(1))
 	a.ask(1, "none")
 	<-k.reads
-	return a, s, f, k
+	return a, c, s, f, k
 }
 
 // ask has the server take the search n, which finds nothing where it has a text
@@ -255,20 +287,24 @@ func TestASearchHasTheRunesOfTheClusters(t *testing.T) {
 // or leaves the session; the other goes on alone
 func TestANewerSearchEndsTheOlder(t *testing.T) {
 	const whole = 40
+	none := func(int) time.Duration { return 0 }
 	for _, c := range []struct {
 		name  string
-		ends  func(a *client)
+		ends  func(a *client, c *conn)
 		steps int
 		want  []uint32 // the searches answered
 	}{
-		{"another", func(a *client) { a.ask(2, "none"); a.ask(3, "none") }, whole, []uint32{3}},
-		{"of no text", func(a *client) { a.ask(2, "") }, 0, nil},
-		{"a detach", func(a *client) { a.send(&wire.Detach{Session: 1}); time.Sleep(50 * time.Millisecond) }, 0, nil},
+		{"another", func(a *client, _ *conn) { a.ask(2, "none"); a.ask(3, "none") }, whole, []uint32{3}},
+		{"of no text", func(a *client, _ *conn) { a.ask(2, "") }, 0, nil},
+		{"a detach", func(a *client, c *conn) { // which waits for the session once the search has ended
+			a.send(&wire.Detach{Session: 1})
+			within(t, "the search goes on", func() bool { return c.asked.Load() == nil })
+		}, 0, nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			a, _, _, k := held(t)
-			c.ends(a)
-			steps, answered := k.goOn(), []uint32(nil)
+			a, of, _, _, k := held(t)
+			c.ends(a, of)
+			steps, answered := k.goOn(of, none), []uint32(nil)
 			for m := a.next(50 * time.Millisecond); m != nil; m = a.next(50 * time.Millisecond) {
 				if f, ok := m.(*wire.Found); ok {
 					answered = append(answered, f.N)
@@ -289,10 +325,10 @@ func TestASearchOutlivesNeitherItsSessionNorItsClient(t *testing.T) {
 		"the client":  func(a *client, f *fake) { a.nc.Close() },
 	} {
 		t.Run(name, func(t *testing.T) {
-			a, s, f, k := held(t)
+			a, c, s, f, k := held(t)
 			kept, before := weak.Make(s.session(1)), runtime.NumGoroutine()-1 // with no search
 			ends(a, f)
-			if steps := k.goOn(); steps > 20 {
+			if steps := k.goOn(c, longer); steps > 20 {
 				t.Errorf("%d steps are read after the end", steps)
 			}
 			for end := time.Now().Add(5 * time.Second); runtime.NumGoroutine() > before-2; time.Sleep(time.Millisecond) { // the session's two or the client's go
@@ -429,16 +465,16 @@ func TestAClientIsToldWhereANewWidthTookACell(t *testing.T) {
 	}
 }
 
-// A search of a million lines holds no session, nor does a cell looked for among as many: each line its
-// program writes meanwhile is shown before what an update may be held for has passed, all are there after
-// it, and it ends
+// A search of a million lines holds no session, nor does a cell looked for among as many: no step reads
+// more than it may, each line that the program writes while one holds the session is shown before a few more
+// have gone by, all are there after it, and it ends
 func TestASearchOfAMillionLinesHoldsNoSession(t *testing.T) {
-	t.Run("a text", func(t *testing.T) { holdsNone(t, 500, false) })
-	t.Run("a cell of another width", func(t *testing.T) { holdsNone(t, 50, true) })
+	t.Run("a text", func(t *testing.T) { holdsNone(t, stepRows, false) })
+	t.Run("a cell of another width", func(t *testing.T) { holdsNone(t, 2*stepRows, true) })
 }
 
-func holdsNone(t *testing.T, least int, cell bool) {
-	const lines = 1_000_000
+func holdsNone(t *testing.T, most int, cell bool) {
+	const lines, writes, waits = 1_000_000, 50, 12
 	start, programs := fakes(1)
 	cfg := config.Default()
 	cfg.History = lines
@@ -454,35 +490,62 @@ func holdsNone(t *testing.T, least int, cell bool) {
 	ss.collect()
 	ss.mu.Unlock()
 	a.shows(id, "a line")
+	was := a.states[id]
 	if cell {
-		was := a.states[id]
 		a.send(&wire.Resize{Session: id, Cols: 9, Rows: 5})
 		a.until("the new width", func(wire.Message) bool { return a.states[id].Cols == 9 })
+	}
+	k := steps(ss)
+	if cell {
 		b.send(&wire.Where{Session: id, N: 1, Lines: was.Lines, At: wire.Spot{Row: -900_000, X: 3}})
 	} else {
-		b.send(&wire.Search{Session: id, N: 1, Back: true, Lines: a.states[id].Lines, From: wire.Spot{Row: 4}, Text: "none"})
+		b.send(&wire.Search{Session: id, N: 1, Back: true, Lines: was.Lines, From: wire.Spot{Row: 4}, Text: "none"})
 	}
-	ended, wrote, longest := make(chan *wire.Found, 1), 0, time.Duration(0)
-	go func() { ended <- b.next(time.Minute).(*wire.Found) }()
-	for answer := (*wire.Found)(nil); answer == nil; {
-		wrote++
-		began := time.Now()
-		f.write(strconv.Itoa(wrote) + ".\r\n")
-		a.shows(id, strconv.Itoa(wrote)+".")
-		longest = max(longest, time.Since(began))
-		select {
-		case answer = <-ended:
-			if answer.Found != cell || cell && (answer.First.X != 3 || answer.First.Row < -900_000-wrote || answer.First.Row > -900_000) {
-				t.Errorf("%d lines later it is told %+v", wrote, answer)
+	ended := make(chan wire.Message, 1)
+	go func() { ended <- b.next(time.Minute) }()
+	var went atomic.Int32 // the steps since a line was written
+	written, over := make(chan struct{}), make(chan wire.Message)
+	go func() {
+		for {
+			select {
+			case <-k.reads:
+				if n := went.Add(1); n > 0 {
+					time.Sleep(longer(int(n)))
+				}
+				k.goes <- struct{}{}
+			case <-written:
+				went.Store(math.MinInt32) // none waits any more
+				written = nil
+			case m := <-ended:
+				over <- m
+				return
 			}
-		default:
+		}
+	}()
+	for n := 1; n <= writes; n++ {
+		went.Store(0)
+		f.write(strconv.Itoa(n) + ".\r\n")
+		a.shows(id, strconv.Itoa(n)+".")
+		if by := went.Load(); by > waits {
+			t.Errorf("line %d is shown once %d steps have gone by, want %d at most", n, by, waits)
 		}
 	}
-	t.Logf("%d lines written meanwhile, each shown within %v", wrote, longest)
-	if wrote < least || longest > syncMax {
-		t.Errorf("%d lines written while it ran, one shown only after %v: want some %d at least, each within %v", wrote, longest, least, syncMax)
+	select {
+	case m := <-over:
+		t.Fatalf("it ends by %+v as %d lines are written", m, writes)
+	case written <- struct{}{}:
 	}
-	a.send(&wire.History{Session: id, Row: 4 - wrote, N: wrote})
+	answer, ok := (<-over).(*wire.Found)
+	if !ok || answer.Found != cell || cell && (answer.First.X != 3 || answer.First.Row != -900_000-writes) {
+		t.Errorf("%d lines later it is told %+v", writes, answer)
+	}
+	ss.mu.Lock()
+	ss.core = k.Core
+	ss.mu.Unlock()
+	if k.most > most {
+		t.Errorf("a step reads %d rows, want %d at most", k.most, most)
+	}
+	a.send(&wire.History{Session: id, Row: 4 - writes, N: writes})
 	r := a.until("the lines written", func(m wire.Message) bool { _, ok := m.(*wire.Rows); return ok }).(*wire.Rows)
 	for y := range r.N() {
 		if got, want := row(r.Cells[y*r.Cols:(y+1)*r.Cols]), strconv.Itoa(y+1)+"."; got != want {

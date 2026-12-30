@@ -1484,16 +1484,18 @@ func TestALineAnEditorHoldsGoesOnceToWhoAsked(t *testing.T) {
 		}
 		of = u.Seq
 	}
-	hears := func(c *client, behind bool, count uint32, want ...wire.Line) { // up to an update that counts them, or a round trip
+	hears := func(c *client, behind bool, count uint32, want ...wire.Line) { // up to an update that counts them, or a round trip behind them
 		t.Helper()
 		var got []wire.Line
-		if !behind {
+		if !behind && len(want) == 0 {
 			c.send(&wire.List{})
 		}
 		c.until("the lines", func(m wire.Message) bool {
 			switch m := m.(type) {
 			case *wire.Line:
-				got = append(got, *m)
+				if got = append(got, *m); !behind && len(got) == len(want) {
+					c.send(&wire.List{})
+				}
 			case *wire.Update:
 				if !m.Edited || m.State.Edits > count {
 					t.Errorf("%d lines are counted, told: %v, want %d", m.State.Edits, m.Edited, count)
@@ -1703,13 +1705,14 @@ func TestASynchronizedUpdateHoldsTheUpdates(t *testing.T) {
 	id := a.attach(0, 20, 5)
 	f := <-programs
 	a.update()
+	at := time.Now()
 	f.write("\x1b[?2026hone")
-	if m := a.next(syncMax / 3); m != nil {
+	if m := a.next(syncMax / 3); m != nil && time.Since(at) < syncMax {
 		t.Fatalf("sent %T while a synchronized update is open", m)
 	}
 	f.write("\x1b[?2026l")
 	a.shows(id, "one")
-	at := time.Now()
+	at = time.Now()
 	f.write("\x1b[?2026htwo")
 	if a.shows(id, "two"); time.Since(at) < syncMax*2/3 {
 		t.Errorf("an update left open held them %v", time.Since(at))
