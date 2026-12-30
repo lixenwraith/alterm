@@ -306,7 +306,7 @@ func (h *hub) takes(m wire.Message) []wire.Message {
 			return []wire.Message{h.first(m.Session, at)}
 		}
 	case *wire.Input:
-		if m.Event.Type != 0 && h.attached[m.Session] != (size{}) && m.Event.Text != "" {
+		if h.attached[m.Session] != (size{}) && m.Event.Text != "" { // a key's or a paste's
 			h.typed = append(h.typed, fmt.Sprintf("%d:%s", m.Session, m.Event.Text))
 		} else if m.Event.Type == terminal.EventMouse {
 			h.pointed = append(h.pointed, fmt.Sprintf("%d %v %v at %d,%d", m.Session, m.Event.MouseBtn, acts[m.Event.MouseAction], m.Event.MouseX, m.Event.MouseY))

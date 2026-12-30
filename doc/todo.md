@@ -40,7 +40,6 @@ with it so.
 - Priority: P3
 - Affected files: `client/`, `config/`
 
-- a key repeated behind one prefix, as for a border's steps
 - paste buffers: more than one copy kept, and one chosen
 - two clients on one group with a tab each
 

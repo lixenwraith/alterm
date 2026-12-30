@@ -245,6 +245,10 @@ lays out its frames and `config` reads its settings.
 - The file's keys are bound first and then the defaults, a command at a time, each but where its key
   is taken by then: so the file wins, and what a default lost is not told of. A command new to alterm
   has no key by default, as every key it took would be one that a program had.
+- Behind a command that repeats the prefix leads on (`client.repeats`) for the keys of such commands alone, till a timer
+  of the client's goes off (`client.tired`). That counts from when the step was done: while the client waits for the
+  server's word it begins again, so a slow server ends none, and the keys that wait are done as they would have been. A
+  key held, whose repeats a program that asks for releases would be told as such, is one pressed there.
 - `[chords]` count in a window, and nested with `nested_chords` (`client.chorded`): the same
   keys at the same places, so that one is another command's in neither.
 - Which chords a terminal that sends bytes tells apart `config.Chord.InBytes` says. A test holds it

@@ -211,6 +211,7 @@ The commands, after the prefix, `ctrl_b`:
 - a program of your own, over what is shown or with no terminal, by the key the settings give it
   ([below](#programs-that-keys-run))
 - the prefix again sends it to the program; any other key drops it
+- the key of a command that `repeats` names [does it again](#a-key-that-repeats) with no prefix ahead of it, for a moment
 
 `tab_1` to `tab_10`, `tab_last`, `cursor_find`, `reload` and those of tabs, panes and groups have the keys that the
 settings give them, and none else.
@@ -894,6 +895,8 @@ program_copy = true  # whether a program may set the clipboard and the primary s
 program_paste = false # whether it may read them, in the window that has the focus, in the pane that has it
 prefix = "ctrl_b"    # the key that leads a command; empty, the bindings alone
 tap_time = 500       # the milliseconds ctrl_ctrl, Ctrl tapped twice, and its like may take, from 100 to 2000
+repeats = []         # the commands of [bindings] whose keys repeat behind one prefix, by name: ["border_left", "border_right"]
+repeat_time = 700    # the milliseconds the next press may take, from 100 to 5000
 
 [bindings]           # each command's key after the prefix, or a list of keys; empty, none
 new = "c"
@@ -1447,6 +1450,28 @@ A key pressed alone, a chord or any binding with no prefix, must not be a
 character a program would read as text, and is the client's alone: `shift_page_up`
 scrolls and leaves `page_up` to the program. Over the list and in the mode that selects
 by keys any key may be bound, and over a text typed none that types.
+
+### A key that repeats
+
+```toml
+repeats = ["border_left", "border_down", "border_up", "border_right", "next"]
+
+[bindings]
+border_left = "H"
+border_down = "J"
+border_up = "K"
+border_right = "L"
+```
+
+Behind one prefix the keys of the commands that `repeats` names, or of [programs](#programs-that-keys-run), do them again
+and again, as those that tmux's `bind-key -r` binds: `ctrl_b` and then `H H J` are three steps of a border.
+
+- It ends `repeat_time` after the last step was done, or at any other key, which is as with no prefix: the program's, a
+  chord's, or the prefix again. Till then the prefix shows on the strip, as it does ahead of any command.
+- A key held repeats it too. So 700 ms are the default: X11 repeats a key held for 660, and past the time what it goes on
+  with is typed to the program.
+- A list and a text typed on the strip have every key as they come, whatever command asked for them.
+- A chord of `[chords]` has no prefix and repeats by itself.
 
 ### Chords in a terminal
 

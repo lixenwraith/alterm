@@ -392,6 +392,8 @@ type Config struct {
 	ProgramPaste    bool              // and may ask for them
 	Prefix          Chord             // the key that leads a command; none, the bindings are pressed alone
 	TapTime         time.Duration     // what a modifier tapped twice may take, from its first press on
+	Repeats         []Command         // those whose keys repeat behind one prefix,
+	RepeatTime      time.Duration     // each within this of the one before
 	Bindings        Keys              // each command's keys after the prefix
 	Chords          Keys              // each command's keys pressed alone, in the window, and nested with NestedChords
 	Select          Keys              // each command's keys in the mode that selects, pressed alone
@@ -666,6 +668,8 @@ type document[list, keys, named, lines, pieces any] struct {
 	ProgramPaste    bool   `toml:"program_paste"`
 	Prefix          string `toml:"prefix"`
 	TapTime         int    `toml:"tap_time"`
+	Repeats         list   `toml:"repeats"`
+	RepeatTime      int    `toml:"repeat_time"`
 	Bindings        keys   `toml:"bindings"`
 	Chords          keys   `toml:"chords"`
 	Select          keys   `toml:"select"`
@@ -1256,6 +1260,8 @@ func (f file) config(given [allTables]spelled) (Config, []fault) {
 	cfg.Line = f.line(given, pick, refuse)
 	within("tap_time", f.TapTime, 100, 2000)
 	cfg.TapTime = time.Duration(f.TapTime) * time.Millisecond
+	within("repeat_time", f.RepeatTime, 100, 5000)
+	cfg.RepeatTime = time.Duration(f.RepeatTime) * time.Millisecond
 programs:
 	for _, name := range slices.Sorted(maps.Keys(f.Programs)) {
 		p, key, place := f.Programs[name], toml.Key{"programs", name}.String(), 0
@@ -1272,6 +1278,17 @@ programs:
 			refuse(key+".run", "it names no program")
 		}
 		cfg.Programs = append(cfg.Programs, Program{name, p.Run, place == 0})
+	}
+	for _, name := range f.Repeats {
+		c := Command(0)
+		for c < Commands+Command(len(cfg.Programs)) && (cfg.name(c) != name || c.at()&AfterPrefix == 0) {
+			c++
+		}
+		if int(c) == int(Commands)+len(cfg.Programs) {
+			refuse("repeats", "%q is no command of [bindings]", name)
+			continue
+		}
+		cfg.Repeats = append(cfg.Repeats, c)
 	}
 	within("restore.every", f.Restore.Every, 0, keepMost)
 	within("restore.history", f.Restore.History, 0, MaxHistory)

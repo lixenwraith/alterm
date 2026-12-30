@@ -57,6 +57,8 @@ func anySettings(r *rand.Rand) string {
 	set("shell", `""`, `"/bin/sh"`)
 	set("history", "5", "10000")
 	set("tap_time", "100", "1500")
+	set("repeats", `["next", "line_up", "zoom_in"]`, `["reload"]`)
+	set("repeat_time", "100", "5000")
 	set("program_copy", "true", "false")
 	alone := r.IntN(4) == 0
 	if alone {
@@ -204,6 +206,11 @@ func (p *played) shows(id uint32, at size) *wire.Update {
 // tell, until there is nothing more
 func (p *played) serve() {
 	p.caret.at.Visible = false // a blink begins, as two clients compared are served one behind the other
+	select {
+	case <-p.tires.C:
+		p.tired()
+	default:
+	}
 	for more := true; more && !p.done; {
 		synctest.Wait() // what was run has printed
 		more = false

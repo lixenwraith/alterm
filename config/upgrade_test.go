@@ -118,11 +118,34 @@ func TestTheSettingsFileIsTheDefaultsAndTheListing(t *testing.T) {
 	}
 }
 
+// lua are the words of Lua's that no name in a table of its may be, as a script spells each key by that
+var lua = strings.Fields("and break do else elseif end false for function global goto if in local nil not or repeat return then true until while")
+
+// No key or table has a name that is a word of Lua's, but the end of a line at a shell's prompt
+func TestNoKeyIsAWordOfLuas(t *testing.T) {
+	var keys func(at toml.Key, tree map[string]any) (named []string)
+	keys = func(at toml.Key, tree map[string]any) (named []string) {
+		for k, v := range tree {
+			if slices.Contains(lua, k) {
+				named = append(named, append(slices.Clip(at), k).String())
+			}
+			if in, ok := v.(map[string]any); ok {
+				named = append(named, keys(append(slices.Clip(at), k), in)...)
+			}
+		}
+		return named
+	}
+	tree, _ := toml.NewParser([]byte(own)).Parse()
+	if named := slices.Sorted(slices.Values(keys(nil, tree))); !slices.Equal(named, []string{"line.command.end", "line.insert.end"}) {
+		t.Errorf("%q are words of Lua's", named)
+	}
+}
+
 // others are values of each key but its default, spelled some of the ways TOML has for them
 var others = map[string][]string{
 	"frontend": {`"nested"`}, "maximized": {"true"}, "vsync": {"false"}, "text_size": {"32", "0x20"}, "fallback_fonts": {`["/a.ttf", "/b.ttc#1"]`, "[\n  \"/a.ttf\", # icons\n]"},
 	"pointer": {`"alterm"`}, "pointer_modifier": {`"alt"`}, "zoom_modifier": {`""`, `'alt'`}, "key_form": {`"legacy"`}, "nested_chords": {"true"}, "shell": {`"/bin/sh"`}, "history": {"5", "1_000"},
-	"program_copy": {"false"}, "prefix": {`"ctrl_a"`, `"f12"`, `"c"`}, "tap_time": {"300"}, "strip.row": {`"tabs"`}, "strip.at": {`"top"`}, "strip.align": {`"center"`}, "strip.style": {`"on #262626"`},
+	"program_copy": {"false"}, "prefix": {`"ctrl_a"`, `"f12"`, `"c"`}, "tap_time": {"300"}, "repeats": {`["next"]`, `[]`, "[\n  \"border_left\", # a step\n]"}, "repeat_time": {"1_000"}, "strip.row": {`"tabs"`}, "strip.at": {`"top"`}, "strip.align": {`"center"`}, "strip.style": {`"on #262626"`},
 	"strip.left": {`[{ text = "a" }, { time = "%T", utc = true }]`}, "strip.tab": {`{ style = "bold" }`, "{}"}, "strip.shown": {`{ text = "[{number}]" }`}, "strip.bell": {"{}"}, "strip.unseen": {`{ style = "bold" }`},
 	"strip.ended": {`{ mark = "*" }`, `{ mark = "", style = "#87d787" }`}, "strip.synced": {`{ mark = "S" }`, `{ style = "bold" }`}, "panes.prompt_failed": {`{ ground = "#4a1212" }`}, "strip.failed": {`{ mark = "x", style = "bold" }`, `{ style = "" }`},
 	"strip.right": {`[{ run = ["a"], every = 5 }]`}, "panes.line": {`{ style = "#262626" }`, `{ kind = "heavy" }`}, "panes.focused": {"{}", `{ kind = "half" }`, `{ nested = "double" }`}, "panes.mark": {`"tee"`}, "panes.arrows": {`{ up = "^" }`}, "panes.step": {"9"}, "panes.dim": {"true"}, "panes.ground": {`"#14202c"`}, "panes.label": {`["dir", "program"]`, "[\n  \"program\", # which\n]"}, "cursor.color": {`"#2ee66b"`}, "cursor.block": {`{ color = "#ffb000" }`, "{}"}, "cursor.underline": {`{ as = "bar" }`}, "cursor.bar": {`{ color = "#2ee66b", as = "block" }`}, "cursor.shape": {`"bar"`},

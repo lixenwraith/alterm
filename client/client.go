@@ -249,6 +249,7 @@ type client struct {
 	folded  bool      // the terminal alterm is nested in, asked for its keys in full, sends them as bytes
 	warned  bool      // and the strip said which of the chords do not arrive so
 	leading bool      // the prefix was pressed: a command's key is next
+	repeats bool      // one whose key repeats came behind it: it leads those alone, until tires goes off
 	prefix  string    // its name, shown while it leads
 	message string    // the server's refusal, shown until a key
 	came    time.Time // when the client was started
@@ -319,6 +320,7 @@ type client struct {
 	vi    edit.Editor
 	lines *time.Timer
 
+	tires  *time.Timer
 	guards int // those asked for past the first
 	caret  caret
 	pulls  []*pull   // the selections asked for by themselves, in their order
@@ -349,8 +351,9 @@ type offered struct {
 func newClient(term terminal.Terminal, w io.Writer, cfg config.Config) *client {
 	c := &client{term: term, w: w, retry: time.NewTimer(time.Hour), focused: true, strip: newStrip(), records: make(map[uint32]*record),
 		edge: time.NewTimer(time.Hour), at: nowhere, failed: make(chan error, 1), caret: caret{due: time.NewTimer(time.Hour)}}
-	c.lines = time.NewTimer(time.Hour)
+	c.lines, c.tires = time.NewTimer(time.Hour), time.NewTimer(time.Hour)
 	c.lines.Stop()
+	c.tires.Stop()
 	c.vi.Registers.Tell = c.tellsSystem
 	c.caret.due.Stop()
 	c.retry.Stop()
@@ -598,6 +601,8 @@ func (c *client) run(r *reader) error {
 			c.pulledIs(text)
 		case <-c.lines.C:
 			c.dues()
+		case <-c.tires.C:
+			c.tired()
 		case m := <-c.strip.prints:
 			c.takes(m)
 		case err := <-c.failed:
@@ -1408,7 +1413,7 @@ func (c *client) key(ev terminal.Event) error {
 	case ev.Action != terminal.KeyPress && at >= 0:
 		if ev.Action == terminal.KeyRelease {
 			c.taken = slices.Delete(c.taken, at, at+1)
-		} else if c.modal() && c.list == nil {
+		} else if (c.modal() || c.leading && c.repeats) && c.list == nil {
 			c.claim(ev)
 		} else {
 			c.edits(ev)
@@ -1433,7 +1438,8 @@ func (c *client) modal() bool { return c.typing != nil || c.focus != nil && c.fo
 // alone, with no prefix, with the view scrolled back and the command a scroll, or by its
 // chord where those count. It reports whether the key was the client's: every key is over the
 // list, in the mode and to a text typed, and else none unbound, nor the prefix pressed twice, nor a chord
-// that scrolls the alternate screen, which has no history. A modifier goes with the next.
+// that scrolls the alternate screen, which has no history. A modifier goes with the next. Behind a command
+// that repeats the prefix leads those alone, and any other key is as with none pressed.
 func (c *client) claim(ev terminal.Event) bool {
 	if terminal.LoneKey(ev.Key) && !config.IsTwice(ev) {
 		return c.list != nil || c.modal()
@@ -1453,6 +1459,11 @@ func (c *client) claim(ev terminal.Event) bool {
 	if lead || alone || c.scrolled() { // for any other key it is no matter
 		cmd, bound = c.cfg.Bindings.Command(ev, config.AfterPrefix)
 	}
+	repeats := lead && bound && slices.Contains(c.cfg.Repeats, cmd)
+	if lead && c.repeats && !repeats {
+		lead, bound = false, bound && c.scrolled()
+	}
+	c.repeats = false
 	switch prefix := c.cfg.Prefix.Is(ev); {
 	case lead && !prefix:
 	case prefix && !lead:
@@ -1475,7 +1486,23 @@ func (c *client) claim(ev terminal.Event) bool {
 	if bound {
 		c.command(s, cmd)
 	}
+	if repeats && c.list == nil && c.typing == nil && cmd != config.CommandReload { // the two have every key, and that may have another prefix
+		c.leading, c.repeats, c.owed = true, true, true
+		c.tires.Reset(c.cfg.RepeatTime)
+	}
 	return true
+}
+
+// tired has the prefix lead no more once no key that repeats came for that long, counted from when what the
+// last one asked was done
+func (c *client) tired() {
+	switch {
+	case !c.leading || !c.repeats:
+	case c.waiting() || len(c.queue) > 0:
+		c.tires.Reset(c.cfg.RepeatTime)
+	default:
+		c.leading, c.repeats, c.owed = false, false, true
+	}
 }
 
 // choose moves through the list, shows the one chosen or leaves, by the

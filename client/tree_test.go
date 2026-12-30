@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/lixenwraith/alterm/config"
 	"github.com/lixenwraith/alterm/core"
@@ -443,7 +445,7 @@ func TestKeysReachThePaneTheFocusComesTo(t *testing.T) {
 	cfg := set(t, "nested_chords = true\n"+paneKeys)
 	moves := strings.Fields("f1 alt_right alt_left alt_t alt_1 alt_2 alt_r alt_d alt_h alt_l alt_k alt_j alt_f alt_o alt_s alt_w f3 f4 f5 f9 f11 f2 alt_shift_left " +
 		"alt_shift_h alt_shift_l alt_shift_k alt_shift_j alt_v alt_b alt_u alt_m alt_a")
-	typed, moved := 0, 0
+	typed, moved, came := 0, 0, 0
 	for seed := range uint64(300) {
 		rng := rand.New(rand.NewPCG(seed, 52))
 		late, prompt := overHub(t, cfg, 90, 30), overHub(t, cfg, 90, 30)
@@ -482,12 +484,12 @@ func TestKeysReachThePaneTheFocusComesTo(t *testing.T) {
 				break
 			}
 		}
-		if !slices.Equal(late.hub.typed, prompt.hub.typed) || late.hub.String() != prompt.hub.String() {
+		if came += len(late.hub.typed); !slices.Equal(late.hub.typed, prompt.hub.typed) || late.hub.String() != prompt.hub.String() {
 			t.Fatalf("seed %d: answered late the keys reach\n%q\nof %v; waited for each\n%q\nof %v", seed, late.hub.typed, late.hub, prompt.hub.typed, prompt.hub)
 		}
 	}
-	if typed < 5000 || moved < 3000 {
-		t.Errorf("%d keys were typed behind %d moves: too few to tell", typed, moved)
+	if typed < 5000 || moved < 3000 || came < 3000 {
+		t.Errorf("%d keys were typed behind %d moves, and %d came: too few to tell", typed, moved, came)
 	}
 }
 
@@ -1153,4 +1155,148 @@ func TestAGroupIsFoundByAPartOfItsName(t *testing.T) {
 			t.Errorf("%q taken the group is %s and the strip says %q, want %s and %q", c.typed, g.Name, o.message, want, says)
 		}
 	}
+}
+
+// Behind one prefix the key of a command that repeats does it again each time it is pressed, or held, within its time of
+// the one before, whichever of those commands that is; and any other key, or that one later, is as with no prefix: the
+// program's, a chord, or the prefix again. The strip says that it leads for as long as it does.
+func TestAKeyRepeatsBehindOnePrefix(t *testing.T) {
+	cfg := set(t, "nested_chords = true\nrepeats = [\"border_left\", \"border_right\", \"lock\", \"group_new\"]\nrepeat_time = 300\n[programs]\nlock = { run = [\"a\"], place = \"background\" }\n"+
+		"[bindings]\nborder_left = \"H\"\nborder_right = \"L\"\nlock = \"x\"\ngroup_new = \"g\"\nrotate = \"r\"\n[chords]\nswap_left = \"alt_h\"\n")
+	const none, leads, repeats = 0, 1, 2
+	steps, ends, held := 0, 0, 0
+	for seed := range uint64(200) {
+		synctest.Test(t, func(t *testing.T) {
+			rng := rand.New(rand.NewPCG(seed, 61))
+			o := overHub(t, cfg, 81, 12, func(o *over) {
+				first := o.hub.first
+				o.hub.first = func(id uint32, at size) *wire.Update { // the program asks for its keys' releases, and a key held is told as such
+					u := first(id, at)
+					u.State.Keys = keyReleases * uint8(seed%2)
+					return u
+				}
+			})
+			o.start(nil, wire.Place{Side: wire.SideRight, To: o.focus.id}, "", nil)
+			o.settles()
+			if o.release {
+				o.reports = terminal.KeyReportFull | terminal.KeyReportReleases
+			}
+			var did []string
+			// does is what the client does of an event: what it has the server do, or the program read
+			does := func(ev terminal.Event) string {
+				o.event(ev)
+				o.draw()
+				says := ""
+				for _, m := range said(o.client) {
+					switch is := m.(type) {
+					case *wire.Input:
+						says += "typed " + is.Event.Text
+					case *wire.Change:
+						says += map[uint8]string{wire.SplitShare: "a step", wire.TabRotate: "rotated", wire.PaneSwap: "swapped"}[is.Do]
+					}
+					o.sent = append(o.sent, o.hub.takes(m)...)
+				}
+				o.settles()
+				return says
+			}
+			state, last := none, time.Now()
+			key, down := "H", terminal.Event{Action: terminal.KeyRepeat} // the one that is, none yet
+			for range 60 {
+				if state == repeats && time.Since(last) >= 300*time.Millisecond {
+					state = none
+					ends++
+				}
+				ev, want := terminal.Event{}, ""
+				if state == repeats && (key == "H" || key == "L") && rng.IntN(4) == 0 { // held on
+					if ev = stroke(t, key); o.release {
+						ev.Action = terminal.KeyRepeat
+					}
+					held++
+				} else {
+					if down.Action == terminal.KeyPress { // it comes up ahead of the next
+						down.Action = terminal.KeyRelease
+						if o.event(down); len(said(o.client)) > 1 {
+							t.Fatalf("seed %d: behind %q the release does something", seed, did)
+						}
+					}
+					key = []string{"ctrl_b", "ctrl_b", "H", "H", "H", "L", "r", "a", "alt_h"}[rng.IntN(9)]
+					ev = stroke(t, key)
+					down = ev
+				}
+				was := state
+				switch {
+				case key == "ctrl_b" && was == leads: // which is the program's
+					state, want = none, "typed "
+				case key == "ctrl_b":
+					state = leads
+				case was != none && (key == "H" || key == "L"):
+					state, last = repeats, time.Now()
+					if _, shares := moved(o.tab.Parts, o.area(false), o.focus.id, map[string]int{"H": toLeft, "L": toRight}[key], 5); shares != nil {
+						want = "a step"
+						steps++
+					}
+				case was == leads && key == "r":
+					state, want = none, "rotated"
+				case was == leads: // no command's: dropped
+					state = none
+				case key == "alt_h":
+					state, want = none, "swapped"
+				default:
+					state, want = none, "typed "+key
+				}
+				did = append(did, key)
+				if got := does(ev); got != want {
+					t.Fatalf("seed %d: behind %q the last does %q, want %q", seed, did, got, want)
+				}
+				for d := time.Duration(rng.IntN(8)) * 50 * time.Millisecond; d > 0; d -= 50 * time.Millisecond {
+					time.Sleep(50 * time.Millisecond)
+					select {
+					case <-o.tires.C:
+						o.tired()
+						o.draw()
+					default:
+					}
+				}
+				frame, _ := o.term.last()
+				if shows, is := strings.Contains(texts(frame, 81)[11], "ctrl_b"), state == leads || state == repeats && time.Since(last) < 300*time.Millisecond; shows != is {
+					t.Fatalf("seed %d: behind %q the strip says that the prefix leads %v", seed, did, shows)
+				}
+			}
+		})
+	}
+	if steps < 1500 || ends < 200 || held < 300 {
+		t.Errorf("%d steps, %d ends by the time and %d keys held: too few to tell", steps, ends, held)
+	}
+	synctest.Test(t, func(t *testing.T) { // the time is from when the last step was done
+		o := overHub(t, cfg, 81, 12)
+		o.start(nil, wire.Place{Side: wire.SideRight, To: o.focus.id}, "", nil)
+		o.settles()
+		o.press("ctrl_b H")
+		o.asked()
+		time.Sleep(2 * time.Second)
+		<-o.tires.C
+		o.tired()
+		o.press("H a") // over what is not done yet
+		if o.asked(); len(o.hub.typed) != 0 {
+			t.Errorf("%q is typed ahead of the server's word", o.hub.typed)
+		}
+		o.settles()
+		if len(o.hub.typed) != 1 || !strings.HasSuffix(o.hub.typed[0], ":a") {
+			t.Errorf("behind a step that took long H and a are %q", o.hub.typed)
+		}
+		p := play(cfg, false) // over a view scrolled back, whose keys need none
+		p.start(nil, wire.Place{Side: wire.SideRight, To: p.focus.id}, "", nil)
+		p.serve()
+		for _, k := range []string{"ctrl_b", "page_up", "ctrl_b", "H", "page_up"} {
+			p.event(stroke(t, k))
+			p.serve()
+		}
+		if at := &p.focus.screen; at.Back != 2*p.page(p.focus) || p.leading {
+			t.Errorf("behind a step the view is scrolled back by %d lines, the prefix leading %v", at.Back, p.leading)
+		}
+		o.press("ctrl_b g H")
+		if o.settles(); o.typing == nil || o.typing.text != "H" || o.leading {
+			t.Error("a text typed has not every key behind a command that repeats")
+		}
+	})
 }
