@@ -17,7 +17,8 @@ const (
 )
 
 // sought is what a view scrolled back, or the mode's, showed as its lines were numbered
-// anew, until it is scrolled. It is looked for as far as reach lines either way of where the
+// anew, until it is scrolled: the cell it began with, which the server says where it went, and
+// where it knows of none the text. That is looked for as far as reach lines either way of where the
 // view stands, 0 once found: as far into the rows held as it did, from its first on, of
 // total in all. The mode's view may begin above it, where fewer lines are left under it than
 // it shows.
@@ -25,6 +26,10 @@ type sought struct {
 	text               *view.Shown
 	from, total, reach int64
 	above              int
+
+	cell  wire.Where  // it, as its row was numbered then, by the number of the question that is out, 0 for none
+	since time.Time   // when the lines were cut anew last, zero once no answer is waited for
+	went  *wire.Found // the answer
 }
 
 // span is lines a session is asked for past those kept, from lo up to hi: what a motion of
@@ -63,6 +68,11 @@ func (c *client) wants(s *session, r *span, from, lacks int64) bool {
 // or was of an update still to come. In the mode that is any with more lines, for history may
 // have let go of those lacking, and that says so.
 func (s *session) coming() bool { return s.asking || s.past || s.screen.Held && s.ahead > 0 }
+
+// seeking reports whether what s's view showed is looked for yet and may be found
+func (s *session) seeking() bool {
+	return s.sought.reach > 0 && (!s.sought.since.IsZero() || s.coming())
+}
 
 // scrolled reports whether the pane with the focus is scrolled back from its live screen
 func (c *client) scrolled() bool { return c.focus != nil && c.focus.screen.Back > 0 }
@@ -110,7 +120,7 @@ func (c *client) leave(s *session, lines uint64) {
 	m, top, back, rows := &s.sought, s.screen.Top(), int64(s.screen.Back), int64(s.screen.State.Rows)
 	if m.reach == 0 { // else it is looked for still
 		if m.text == nil {
-			m.text = s.screen.Shown(top-back, rows)
+			m.text, m.cell = s.screen.Shown(top-back, rows), wire.Where{Session: s.id, Lines: s.screen.State.Lines, At: wire.Spot{Row: int(-back)}}
 		}
 		m.from, m.total = back+rows, int64(held(s))+rows
 	}
@@ -149,6 +159,11 @@ func (c *client) arrived(s *session, cols int32, modes core.Mode, lines uint64, 
 	}
 	if s.screen.Back == 0 && !holds {
 		s.sought = sought{}
+	}
+	if m := &s.sought; anew != 0 && m.reach > 0 && m.text != nil {
+		if m.since = time.Now(); m.cell.N == 0 && m.went == nil {
+			c.asksWhere(s)
+		}
 	}
 	if holds {
 		c.renewed(s, flipped || anew != 0)
@@ -218,6 +233,9 @@ func (c *client) wanted(s *session) (lo, hi int64) {
 // a selection's text taken, once those lines are kept, or once no answer can bring more.
 func (c *client) waits(s *session) bool {
 	for again := true; again; {
+		if s.sought.reach > 0 && c.goes(s) {
+			return true
+		}
 		if s.mode != nil {
 			c.goOn(s)
 		}
@@ -236,7 +254,7 @@ func (c *client) waits(s *session) bool {
 	}
 	if s.screen.Held {
 		c.hold(s)
-		if s.mode.anew && (s.sought.reach == 0 || !s.coming()) { // its view is found, or is not to be
+		if s.mode.anew && !s.seeking() { // its view is found, or is not to be
 			s.mode.anew = false
 			c.search(s, c.cursor(s), s.mode.back)
 		}
@@ -247,6 +265,68 @@ func (c *client) waits(s *session) bool {
 	lo, hi := c.shows(s)
 	return (s.screen.History.Lacks(lo, hi) > 0 || s.sought.reach > 0) && s.coming() && time.Since(s.since) < rowsWait ||
 		s.mode != nil && s.mode.goes != nil
+}
+
+// asksWhere asks where the cell went that s's view began with
+func (c *client) asksWhere(s *session) {
+	c.searches++
+	s.sought.cell.N = c.searches
+	c.put(&s.sought.cell)
+}
+
+// went takes f where it says so of a view's, and reports whether it does. One that numbers the lines as an
+// update still to come does has the last one acknowledged, behind whose Ack that comes, with no frame drawn.
+func (c *client) went(f *wire.Found) bool {
+	s := c.find(f.Session)
+	if s == nil || f.N == 0 || s.sought.cell.N != f.N {
+		return false
+	}
+	m := &s.sought
+	if m.cell.N, m.went, c.owed = 0, f, true; !f.Found {
+		m.went, m.since = nil, time.Time{}
+	} else if _, anew := view.Since(s.screen.State.Lines, f.Lines); anew > 0 && s.owes {
+		c.ack(s)
+	}
+	return true
+}
+
+// goes puts s's view where its first cell went, once the server said so of the lines as they are numbered now, and
+// reports whether that is waited for yet: a moment, behind which the text is looked for
+func (c *client) goes(s *session) bool {
+	m := &s.sought
+	if m.since.IsZero() {
+		return false
+	}
+	if m.went != nil {
+		up, anew := view.Since(s.screen.State.Lines, m.went.Lines)
+		switch {
+		case anew == 0:
+			c.begins(s, s.screen.Top()+up+int64(m.went.First.Row))
+			return false
+		case anew < 0: // and cut anew since
+			m.went = nil
+			c.asksWhere(s)
+		}
+	}
+	if time.Since(m.since) < rowsWait {
+		return true
+	}
+	m.cell.N, m.went, m.since = 0, nil, time.Time{}
+	return false
+}
+
+// begins has s's view begin with the line that what it showed is on now
+func (c *client) begins(s *session, line int64) {
+	m := &s.sought
+	back := int(min(s.screen.Top()-line, int64(held(s))))
+	if m.reach, m.went, m.since = 0, nil, (time.Time{}); s.screen.Held {
+		s.screen.Back = back + m.above
+		c.raise(s)
+	} else if s.screen.Back = max(back, 0); s.screen.Back == 0 {
+		*m = sought{}
+	}
+	s.asked = false
+	c.trim(s)
 }
 
 // seek puts s's view where the lines kept show what it did before they were numbered anew,
@@ -264,11 +344,9 @@ func (c *client) seek(s *session, short bool) bool {
 	}
 	line, ok := s.screen.Find(m.text, from, at)
 	switch lo, hi := c.wanted(s); {
-	case ok && s.screen.Held:
-		s.screen.Back, m.reach = int(min(top-line, int64(held(s))))+m.above, 0
-		c.raise(s)
 	case ok:
-		s.screen.Back, m.reach = int(min(max(top-line, 0), int64(held(s)))), 0
+		c.begins(s, line)
+		return true
 	case short:
 		return false
 	case m.reach < seekRows && m.text != nil && (lo > top-int64(held(s)) || hi < top):

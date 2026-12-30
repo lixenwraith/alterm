@@ -16,7 +16,7 @@ type caret struct {
 	shape terminal.CursorShape
 	color config.Ink
 	told  config.Ink // what the server was told is the color of the program's with the focus
-	set   bool       // the settings have a word in how it is drawn here
+	set   bool       // the settings have a word in how it is drawn here, or a program had
 
 	// Where alterm has it blink: the cursor as the last frame had it, since when that is so, and when
 	// it is shown or hidden next, where the client waits for that
@@ -138,16 +138,19 @@ func (c *client) tellColors() {
 	}
 }
 
-// drawn is the shape a cursor asked for as asked is drawn in, blinking or not, and its color. That of
-// the mode, of a line edited and of a text typed is alterm's own, whose shape says something: it
-// stays. Nested the terminal draws its own cursor as its window loses the focus.
+// drawn is the shape a cursor asked for as asked is drawn in, blinking or not, and its color, which its program
+// may have set. That of the mode, of a line edited and of a text typed is alterm's own, whose shape says
+// something: it stays. Nested the terminal draws its own cursor as its window loses the focus.
 func (c *client) drawn(asked terminal.CursorShape) (shape terminal.CursorShape, ink config.Ink) {
 	set, blinks := &c.cfg.Cursor, asked&1 != 0
 	shape, as := c.setting(asked)
 	if as.As != terminal.CursorDefault && c.typing == nil && c.focus.mode == nil && c.focus.pane.Edited == nil {
 		shape = as.As
 	}
-	if ink = as.Color; c.desktop != nil && !c.focused {
+	if ink = as.Color; c.typing == nil && c.focus.mode == nil && c.focus.ink != 0 {
+		ink = config.Ink{RGB: color.RGB{R: uint8(c.focus.ink >> 16), G: uint8(c.focus.ink >> 8), B: uint8(c.focus.ink)}, Set: true}
+	}
+	if c.desktop != nil && !c.focused {
 		if set.Window.As != terminal.CursorDefault {
 			shape = set.Window.As
 		}

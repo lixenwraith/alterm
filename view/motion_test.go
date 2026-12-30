@@ -150,3 +150,41 @@ func TestAMotionGoesWhereEveryCellSays(t *testing.T) {
 		t.Errorf("%d motions moved: the lines hold too little", moved)
 	}
 }
+
+// The cells that a line's text is in are gone over to the last, over rows that wrap and wide runes and as far as the
+// lines held tell, and where another text is there to the cell named for that
+func TestALinesTextIsGoneOver(t *testing.T) {
+	over, other := 0, Spot{Line: -9}
+	const seeds = 20000
+	for seed := range uint64(seeds) {
+		r := rand.New(rand.NewPCG(seed, 5))
+		h := randomLines(r)
+		all := flatten(h)
+		i := r.IntN(len(all))
+		end := i + 1
+		for end < len(all) && all[end].joins {
+			end++
+		}
+		j := i + r.IntN(end-i)
+		if all[j].class == ' ' {
+			continue
+		}
+		s := screenOf(h, 0, int64(h.history))
+		text := Text(s, Selection{Start: all[i].at, End: all[j].at})
+		got, _, short := Along(text, other)(s, all[i].at)
+		if got == all[j].at {
+			over++
+		} else if got != other || short {
+			t.Fatalf("seed %d: %q from %+v ends at %+v, short %v, want %+v", seed, text, all[i].at, got, short, all[j].at)
+		}
+		if to, _, _ := Along(text+"~", other)(s, all[i].at); to != other {
+			t.Fatalf("seed %d: %q is found from %+v to %+v", seed, text+"~", all[i].at, to)
+		}
+		if _, lacks, short := Along(text, other)(screenOf(h, all[i].at.Line, all[i].at.Line+1), all[i].at); short && lacks != all[i].at.Line+1 {
+			t.Fatalf("seed %d: %q from %+v lacks line %d", seed, text, all[i].at, lacks)
+		}
+	}
+	if over < seeds/3 {
+		t.Errorf("%d texts alone were gone over", over)
+	}
+}

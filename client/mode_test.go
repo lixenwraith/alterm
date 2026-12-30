@@ -552,7 +552,8 @@ func pressed(t testing.TB, c *client, spelled string) []wire.Message {
 	return served(c)
 }
 
-// served is c given the history it asks for until it asks for none, and what else it says
+// served is c given the history it asks for until it asks for none, told that nobody knows where a cell went, and
+// what else it says
 func served(c *client) (rest []wire.Message) {
 	for asks := true; asks; {
 		asks = false
@@ -561,6 +562,9 @@ func served(c *client) (rest []wire.Message) {
 			if h, ok := m.(*wire.History); ok {
 				n := numbered{cols: 80, rows: 24, lines: 100, held: 100}
 				c.handle(arrives(n.answer(h, 100)))
+				asks = true
+			} else if w, ok := m.(*wire.Where); ok {
+				c.handle(arrives(&wire.Found{Session: w.Session, N: w.N, Lines: c.focus.screen.State.Lines, Status: -1}))
 				asks = true
 			} else {
 				rest = append(rest, m)

@@ -11,15 +11,18 @@ import (
 	"github.com/lixenwraith/alterm/core"
 	"github.com/lixenwraith/alterm/view"
 	"github.com/lixenwraith/alterm/wire"
+	"github.com/lixenwraith/terminal"
 )
 
 // mark is a shell's mark as the server found it: before a cell of its session's lines, with the
 // status that a command's end gave, -1 for none, and when the command that it began or ended did and
-// how long that took, as wire.Command has them; ok is false where there is no such mark
+// how long that took, as wire.Command has them, and its number, 0 for none known; ok is false where
+// there is no such mark
 type mark struct {
 	at          view.Spot
 	status      int
 	began, took int64
+	command     uint32
 	ok          bool
 }
 
@@ -61,7 +64,7 @@ func (c *client) answered(f *wire.Found) bool {
 	if c.questions = slices.Delete(c.questions, 0, i+1); c.find(s.id) != s || !s.attached || !s.applied {
 		return true
 	}
-	m := mark{status: f.Status, began: f.Began, took: f.Took}
+	m := mark{status: f.Status, began: f.Began, took: f.Took, command: f.Command}
 	up, anew := view.Since(s.screen.State.Lines, f.Lines)
 	m.at = view.Spot{Line: s.screen.Top() + up + int64(f.First.Row), X: f.First.X}
 	if oldest, end := s.screen.Lines(); anew != 0 || f.Found && m.at.Line >= end {
@@ -78,7 +81,9 @@ func (c *client) answered(f *wire.Found) bool {
 type look struct {
 	of    *session
 	does  func(l *look) // begins, and again where the lines were numbered anew
-	n     uint32        // the question it has out, 0 for none
+	n     uint32        // the question it has out, 0 for none; or else the command whose line it asked for,
+	line  uint32        // and what has that
+	said  func(line string)
 	since time.Time
 	stale bool   // it is to begin again, behind an update that is not
 	seq   uint32 // this one
@@ -145,8 +150,8 @@ func (c *client) outrun(s *session, lines uint64, flipped bool) {
 // looksAgain begins a look, and again one that lines it was not sent ended, once an update brought
 // those and a view scrolled back is where a new width put it
 func (c *client) looksAgain() {
-	if l, s := c.look, c.look.of; l.stale && l.seq != s.seq && (s.sought.reach == 0 || !s.coming()) {
-		l.stale, c.owed = false, true
+	if l, s := c.look, c.look.of; l.stale && l.seq != s.seq && !s.seeking() {
+		l.stale, l.said, c.owed = false, nil, true
 		l.does(l)
 	}
 }
@@ -426,9 +431,29 @@ func (c *client) partOf(l *look, output mark, line bool, then func(from, to view
 	})
 }
 
-// takes is the command that takes a command's output, or its line: the last one's live, that of the
-// view's first line scrolled back, and in the mode the cursor's. It selects it in the mode, or hands it
-// to the clipboard and leaves all else as it is.
+// asksLine asks for the line of the command that output began, as its shell said it, "" where it said none or
+// that is kept no more
+func (c *client) asksLine(l *look, output mark, then func(line string)) {
+	if output.command == 0 {
+		then("")
+		return
+	}
+	l.n, l.line, l.said = 0, output.command, then
+	c.put(&wire.Fetch{Session: l.of.id, Kind: wire.FetchLine, N: output.command})
+}
+
+// lined takes the line of a command of s's that a look asked for
+func (c *client) lined(s *session, f *wire.Fetched) {
+	if l := c.look; l != nil && l.of == s && !l.stale && l.said != nil && l.line == f.N {
+		then := l.said
+		l.said = nil
+		then(f.Data)
+	}
+}
+
+// takes is the command that takes a command's output, or its line, as its shell said that and else as the
+// screen has it: the last one's live, that of the view's first line scrolled back, and in the mode the
+// cursor's. It selects it in the mode, or hands it to the clipboard and leaves all else as it is.
 func takes(line, copied bool) func(*client, *session) {
 	return func(c *client, s *session) {
 		c.looks(s, func(l *look) {
@@ -444,38 +469,73 @@ func takes(line, copied bool) func(*client, *session) {
 					c.ends(noCommand)
 					return
 				}
-				c.partOf(l, output, line, func(from, to view.Spot) {
-					end, whole := upTo(s, to)
-					switch {
-					case behind(from, end):
-						c.ends(noOutput)
-					case copied:
-						c.lifts(l, view.Selection{Start: from, End: end}, line)
-					default:
-						c.selects(s, from, end, whole)
-						c.ends("")
+				cells := func(said string) {
+					if said != "" && copied {
+						c.ends(c.copiesLine(said))
+						return
 					}
-				})
+					c.partOf(l, output, line, func(from, to view.Spot) {
+						end, whole := upTo(s, to)
+						switch {
+						case behind(from, end):
+							c.ends(noOutput)
+						case copied:
+							c.lifts(l, view.Selection{Start: from, End: end}, line)
+						default:
+							c.selects(s, from, end, whole, said)
+							c.ends("")
+						}
+					})
+				}
+				if line {
+					c.asksLine(l, output, cells)
+				} else {
+					cells("")
+				}
 			})
 		})
 	}
 }
 
+// copiesLine hands both selections a command's line as its shell said it, and is what the strip says of that
+func (c *client) copiesLine(line string) string {
+	if c.copy(terminal.SelectionPrimary, line); !c.copy(terminal.SelectionClipboard, line) {
+		return notCopied
+	}
+	return lineCopied(line)
+}
+
+// lineCopied says that a command's line was copied, and what line
+func lineCopied(line string) string { return "command copied: " + oneLine(line) }
+
 // selects selects in the mode the cells from one to end, on whose last rune its cursor then is where
-// they are the whole of that row
-func (c *client) selects(s *session, from, end view.Spot, whole bool) {
+// they are the whole of that row, and which stand for a text said, "" for their own: of one line those that hold it,
+// with no prompt at their right
+func (c *client) selects(s *session, from, end view.Spot, whole bool, said string) {
 	if s.mode == nil {
 		c.enter(s)
 	}
 	c.afresh(s, c.first(s))
 	s.sel = &selection{anchor: from, extent: from, by: view.ByCell, from: view.Selection{Start: from, End: from}, some: true}
-	s.mode.since = time.Now()
-	c.place(s, end)
-	last := view.On
-	if whole {
-		last = view.RowLast
+	ends := func(c *client, s *session) {
+		last := view.On
+		if whole && c.cursor(s) == end {
+			last = view.RowLast
+		}
+		c.move(s, last, func(c *client, s *session) {
+			if c.keepColumn(s); s.sel != nil {
+				s.sel.said, s.sel.stand = said, s.sel.cells
+			}
+		})
 	}
-	c.move(s, last, (*client).keepColumn)
+	s.mode.since = time.Now()
+	if said == "" || strings.Contains(said, "\n") {
+		c.place(s, end)
+		ends(c, s)
+	} else {
+		c.place(s, from)
+		c.move(s, view.Along(said, end), ends)
+	}
 }
 
 // lifts hands the clipboard the text of cells, taken as a selection's is and shown by none. The one
@@ -514,8 +574,7 @@ func (c *client) handed(s *session, sel *selection, took bool) {
 	switch text := sel.text; {
 	case !took:
 	case sel.under.line:
-		says, _, _ = strings.Cut(text, "\n")
-		says = "command copied: " + says
+		says = lineCopied(text)
 	case strings.Trim(text, "\n") == "":
 		says = noOutput
 	case !strings.Contains(text, "\n"):

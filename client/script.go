@@ -487,8 +487,19 @@ func (s *errand) facts(g *wire.Group, tab *wire.Tab, f *wire.Facts) [][2]string 
 	if f.CursorColor != 0 {
 		cursor = fmt.Sprintf("#%06x", f.CursorColor&0xffffff)
 	}
-	// A program's bytes, of which the terminal this is printed on is to act on none
-	line := strings.Map(func(r rune) rune {
+	return [][2]string{
+		{"pane", fmt.Sprint(p.ID)}, {"group", g.Name}, {"tab", fmt.Sprint(slices.Index(g.Tabs, tab.ID) + 1)}, {"tab_name", tab.Name},
+		{"shown", yes(g.Shown == tab.ID)}, {"focus", yes(tab.Focus == p.ID)}, {"fill", yes(tab.Fill && tab.Focus == p.ID)}, {"sync", yes(p.Synced)},
+		{"cols", fmt.Sprint(is[0])}, {"rows", fmt.Sprint(is[1])}, {"clients", fmt.Sprint(clients)},
+		{"program", p.Program}, {"title", p.Title}, {"dir", p.Dir}, {"host", p.Host}, {"reads", yes(p.Reads)}, {"cursor_color", cursor},
+		{"command", map[uint8]string{core.MarkPrompt: "prompt", core.MarkLine: "prompt", core.MarkOutput: "runs", core.MarkEnd: "ended"}[p.Mark]},
+		{"status", status}, {"began", seconds(p.Began)}, {"took", seconds(p.Took)}, {"line", oneLine(f.Line)}, {"wrote", yes(p.Wrote)}, {"rang", yes(p.Rang)},
+	}
+}
+
+// oneLine is a program's bytes as a line shows them, a terminal's or the strip's, which is to act on none
+func oneLine(text string) string {
+	return strings.Map(func(r rune) rune {
 		switch {
 		case r == '\n', r == '\t':
 			return ' '
@@ -496,15 +507,7 @@ func (s *errand) facts(g *wire.Group, tab *wire.Tab, f *wire.Facts) [][2]string 
 			return -1
 		}
 		return r
-	}, f.Line)
-	return [][2]string{
-		{"pane", fmt.Sprint(p.ID)}, {"group", g.Name}, {"tab", fmt.Sprint(slices.Index(g.Tabs, tab.ID) + 1)}, {"tab_name", tab.Name},
-		{"shown", yes(g.Shown == tab.ID)}, {"focus", yes(tab.Focus == p.ID)}, {"fill", yes(tab.Fill && tab.Focus == p.ID)}, {"sync", yes(p.Synced)},
-		{"cols", fmt.Sprint(is[0])}, {"rows", fmt.Sprint(is[1])}, {"clients", fmt.Sprint(clients)},
-		{"program", p.Program}, {"title", p.Title}, {"dir", p.Dir}, {"host", p.Host}, {"reads", yes(p.Reads)}, {"cursor_color", cursor},
-		{"command", map[uint8]string{core.MarkPrompt: "prompt", core.MarkLine: "prompt", core.MarkOutput: "runs", core.MarkEnd: "ended"}[p.Mark]},
-		{"status", status}, {"began", seconds(p.Began)}, {"took", seconds(p.Took)}, {"line", line}, {"wrote", yes(p.Wrote)}, {"rang", yes(p.Rang)},
-	}
+	}, text)
 }
 
 // FactNames are the names of what Facts tells of a pane, in its order

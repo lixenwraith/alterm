@@ -1,6 +1,8 @@
 package view
 
 import (
+	"strings"
+
 	"github.com/lixenwraith/alterm/core"
 	"github.com/lixenwraith/terminal"
 )
@@ -106,6 +108,27 @@ func (w *walk) on(d int) bool {
 }
 
 func (w *walk) class() rune { return classAt(w.row, w.at.X) }
+
+// Along is the motion from the first of the cells that a text of one line is in to the last, its rows joined where
+// they wrap; or to another cell, where another text is there
+func Along(text string, other Spot) Motion {
+	return func(s *Screen, p Spot) (to Spot, lacks int64, short bool) {
+		w, rest := s.walk(p), text
+		for is := rest != "" && len(w.row) > 0; is; is = w.on(1) {
+			runes := string(Selection{Start: w.at, End: w.at}.Append(nil, w.at.Line, w.row, w.wraps, s.Names))
+			if runes == "" && (!w.wraps || w.at.X < len(w.row)-1 || rest[0] == ' ') { // else a wide rune left it erased
+				runes = " "
+			}
+			if rest, is = strings.CutPrefix(rest, runes); !is {
+				return other, 0, false
+			}
+			if rest == "" {
+				return w.at, 0, false
+			}
+		}
+		return other, w.lacks, w.short
+	}
+}
 
 // run goes to the end, the way d goes, of the run of cells of one class it is in, through
 // the rows that wrap

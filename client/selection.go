@@ -72,6 +72,8 @@ type selection struct {
 	clip           bool           // it is copied to the clipboard as well as the primary selection
 	leaves         bool           // and the mode left then
 	text           string         // the whole of what was taken
+	said           string         // what is taken in the place of what these cells hold, "" for that
+	stand          view.Selection // as long as they are these
 	long           bool           // or it was longer than any terminal or window takes, and is not kept
 	under          *unshown       // it is no selection of the user's, but how a command takes a text
 }
@@ -364,6 +366,9 @@ func (c *client) take(s *session, first int64, came []view.Line) {
 	}
 	if sel.taken == nil {
 		sel.taken, sel.next = []byte{}, sel.cells.Start.Line
+		if sel.said != "" && sel.cells == sel.stand {
+			sel.taken, sel.next = []byte(sel.said), sel.cells.End.Line+1
+		}
 	}
 	oldest := s.screen.Top() - int64(max(s.screen.State.History, 0))
 	for ; sel.next <= sel.cells.End.Line && len(sel.taken) <= textMost; sel.next++ {

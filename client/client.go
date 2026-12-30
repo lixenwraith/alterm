@@ -96,6 +96,7 @@ func Run(open func() (terminal.Terminal, error), cfg config.Config, ask Ask) err
 		c.message = lacks.Error()
 	}
 	c.warn()
+	c.serves(r.alterm)
 	if err := c.enlist(tree, ask); err != nil {
 		return err
 	}
@@ -105,7 +106,7 @@ func Run(open func() (terminal.Terminal, error), cfg config.Config, ask Ask) err
 
 // watch is what a client asks to be told of
 func watch(cfg config.Config) *wire.Watch {
-	return &wire.Watch{Reports: true, Answers: cfg.ProgramPaste, Lines: cfg.Line.Vi}
+	return &wire.Watch{Reports: true, Answers: cfg.ProgramPaste, Hellos: true, Lines: cfg.Line.Vi}
 }
 
 // within is why a tree has not what is asked for, nil where it has
@@ -168,6 +169,7 @@ type session struct {
 	title    string    // as its program set it since
 	titled   bool
 	seq      uint32 // the last update applied
+	ink      uint32 // the color its program set for its cursor, as State.CursorColor has one, 0 for none
 	owes     bool   // which is not acknowledged yet
 	applied  bool   // one was, since it was attached
 	asking   bool   // a History is out
@@ -405,7 +407,7 @@ func (c *client) use(cfg config.Config) {
 	if cfg.Panes.Ground.Set {
 		c.view.Ground = c.view.Own.On(cfg.Panes.Ground.RGB)
 	}
-	c.caret.set = c.styles() || c.caret.color.Set // which the next frame gives back
+	c.caret.set = c.styles() || c.caret.color.Set || slices.ContainsFunc(c.sessions, func(s *session) bool { return s.ink != 0 }) // which the next frame gives back
 	if c.desktop == nil {
 		c.term.AskColors(nesting[:]...)
 	}
@@ -466,6 +468,27 @@ func (c *client) adds(text string) {
 		c.message += "; "
 	}
 	c.message, c.owed = c.message+text, c.owed || c.focus != nil
+}
+
+// olderServes is what the strip says while the server is an older alterm than this
+const olderServes = "an older alterm serves: `alterm replace` puts this one in its place"
+
+// serves takes which alterm the server is: of an older one the strip says what puts this in its place, until a key
+// or until it is not that any more
+func (c *client) serves(alterm string) {
+	if said := strings.Split(c.message, "; "); slices.Contains(said, olderServes) {
+		c.message = strings.Join(slices.DeleteFunc(said, func(s string) bool { return s == olderServes }), "; ")
+		c.owed = c.owed || c.focus != nil
+	}
+	if wire.Older(alterm, core.Build) {
+		c.adds(olderServes)
+	}
+}
+
+// greeted takes the Hello of an alterm that took the server's place
+func (c *client) greeted(m wire.Message) error {
+	c.serves(m.(*wire.Hello).Alterm)
+	return nil
 }
 
 // news has the strip say what the server tells of no one session, as what a start brought back, but where
@@ -698,7 +721,7 @@ func (c *client) draw() {
 		cursor = c.styled(cursor)
 	}
 	if c.desktop != nil {
-		if is := c.view.Rim(); is != c.rim {
+		if is, told := c.view.Rim(); told && is != c.rim {
 			c.rim = is
 			c.desktop.SetBackdrop(is)
 		}
@@ -949,6 +972,7 @@ func (c *client) reported(ev terminal.Event) error {
 // handlers are what a client does with each message a server sends it; a type
 // with none is a message no server sends
 var handlers = [...]func(*client, wire.Message) error{
+	wire.TypeHello:    (*client).greeted,
 	wire.TypeAttached: (*client).attached, wire.TypeUpdate: (*client).update,
 	wire.TypeRows:  (*client).rows,
 	wire.TypeTitle: (*client).titled, wire.TypeTree: (*client).treed,
@@ -1009,6 +1033,9 @@ func (c *client) update(m wire.Message) error {
 				}
 			}
 		}
+	}
+	if u.Recolored {
+		s.ink, c.caret.set = u.State.CursorColor, true
 	}
 	rang := s.applied && u.State.Bells != s.screen.State.Bells
 	if r.old {

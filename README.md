@@ -219,7 +219,8 @@ program in a session sees a pause and nothing else, and so does a client. Only w
 two speak other versions of the messages do the clients end, and `alterm` shows the
 sessions again. A server of before v0.21.0 hands nothing on. A client that finds the
 server speaks an older version than its own says so and does no more, as the clients of
-that one would end with it.
+that one would end with it. Where the two speak one version and the server is the older
+alterm all the same, the strip names `alterm replace` until a key.
 
 After a reboot, a logout or a crash the next server brings the groups, tabs and panes back, each pane a
 new shell in the directory it had ([below](#sessions-across-a-restart)).
@@ -689,8 +690,10 @@ first two; elsewhere each has the keys that the settings give it, and none else:
 - Scrolled back the command is not the last but that of the view's first line, and in the mode the one its cursor
   is at. So `output_copy` behind `prompt_prev` takes the output that is shown.
 - What is taken has no last line's end, as a copy never has.
-- A command line is taken as the screen has it, with the `>` ahead of each line that goes on and a prompt that
-  the shell puts at the right.
+- A command line is what the shell said that it ran, as [those lines](#a-shells-lines) have it: no `>` ahead of a line
+  that goes on is in it, and no prompt that the shell puts at the right. `command_select` selects the cells there
+  are, and copied as they stand they are that line. Of a shell that says none, and of a line that it leaves out, as
+  one begun with a blank, it is what the screen has. The strip says what was copied, as any program may print a line.
 - `alterm ls` says of each pane how its last command ended, how long it took and when it began, `exit 2 after 3.4s
   at 14:05:10`, or `runs since 14:02:41`.
 - Where there is nothing to go to or to take the strip says so until a key, and nothing moves: `this shell marks
@@ -1607,6 +1610,7 @@ pane_unfocused = { shape = "block", color = "#555555" }
 window_unfocused = { shape = "hollow" }
 ```
 
+- A program may set the color itself (OSC 12), which is then its cursor's ahead of these, till it gives it back.
 - `color` is every shape's that has none of its own. The text beside a bar, or over a line, stays as it is, and
   a block's is in its background's color, or white or black where that would hide it. With none set the cursor
   is of the text's color, or in the window white or black where that is too near its background.

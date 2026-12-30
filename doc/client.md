@@ -13,6 +13,8 @@ lays out its frames and `config` reads its settings.
 - Clients that start at once start a server each: the first to lock the socket's directory
   serves them all. One whose own left the socket to another asks again, twice at most, as
   that has its lock a moment before it listens.
+- The server's `Hello` says which alterm it is. Of an older one than this (`wire.Older`) the strip names what puts this
+  one in its place, until a key, or until another that takes the place says a `Hello` of its own (`client.serves`).
 - `Hello` each way, then a `Watch`, whose first `Tree` has every group. `alterm` shows the
   `Last`, or starts a session in `main` where there is none, and `attach` the group asked for,
   its tab and its pane where that is a session's; `new` starts one, whose group it shows once
@@ -190,6 +192,9 @@ lays out its frames and `config` reads its settings.
 
 - `view` gives the cursor of the pane with the focus as its program has it, or the mode's, and the client
   makes of that the settings' (`client.styled`): its shape, its color and whether it is shown now.
+- The color its program set goes ahead of the settings' for its shape, but for the mode's cursor, a text's as it is typed
+  and a window's without the focus. An update says it as it changes alone, so it is kept with the session (`session.ink`),
+  and is none behind an attach till one says it.
 - Its color is terminal's to draw (`SetCursorColor`), told ahead of the frame that shows it as it comes to be
   another, so nested it goes in that frame's update, once a change. The cursors of panes without the focus are
   laid in cells (`view.View.idle`) for one frame, a block as they are reversed and a line as they are
@@ -370,17 +375,20 @@ lays out its frames and `config` reads its settings.
   acknowledged with no frame drawn, as that would show rows gone since.
 - Scrolled back, a view keeps the text it begins with on its first line, never past
   the oldest held: by `State.Lines` as output arrives, and as a height sends lines to
-  history and takes them back. A new width cuts the lines into other rows, and no
-  message says where one went, so the client looks for what the view showed
-  (`view.Shown`): the runes drawn and where each line ends, which no width changes.
-  It starts as far into the rows held as the view was and goes outward, 16,384 rows
+  history and takes them back. A new width cuts the lines into other rows, so the client asks
+  where the cell went that the view began with (`Where`, `client.goes`), and the view begins with
+  the row that has it. It is asked for by the numbers it had first, though many widths come behind
+  one another, until the view is scrolled: so a zoom, or a drag of the window's corner, leaves the text
+  where it was, and once undone the lines that were there.
+- The frame waits for that answer as for history's rows, 50 ms at most, and asks for those behind it, once. One of
+  lines numbered as an update still to come has them has the last one acknowledged with no frame drawn, and of lines
+  numbered anew since it is asked again.
+- Where the server knows of none, as of a line whose beginning history let go of, or does not say in time, the
+  client looks for what the view showed (`view.Shown`): the runes drawn and where each line ends, which no width
+  changes. It starts as far into the rows held as the view was and goes outward, 16,384 rows
   either way at most, the nearest place first; the screen's rows under a view a few
-  lines back tell two such places apart, but where a prompt was drawn again since.
-- So a zoom, or a drag of the window's corner, leaves the text where it was, and once
-  undone the lines that were there, until the view is scrolled. By the rows alone, as
-  far from the screen's top as before, one zoom step in 80 columns of `ls -la`, three
-  pages back, left none of the lines it showed. Text found nowhere, written over or
-  off the end of a full history, leaves the view as far into the rows as it was.
+  lines back tell two such places apart, but where a prompt was drawn again since. Text found nowhere,
+  written over or off the end of a full history, leaves the view as far into the rows as it was.
 - Lines numbered anew let the rows kept and a selection go. The alternate screen,
   whose program draws every row, takes the view live, as a taller screen does that
   holds all the view showed.
@@ -445,8 +453,8 @@ lays out its frames and `config` reads its settings.
 - A text is taken a line after another as they come, 4,096 rows an answer, and no more of
   them kept as cells than the view wants. One past 16 MiB, more than any terminal or window
   takes, is left there, and the strip says it was not copied.
-- On a new size the view begins with the text it did, found as a view scrolled back finds
-  it, or above it where there are not as many lines under it, and its cursor stays as many
+- On a new size the view begins with the text it did, placed as a view scrolled back is,
+  or above it where there are not as many lines under it, and its cursor stays as many
   rows from it: the size undone, both are where they were.
 - A search's answer (`Found`) is by its number, and one ended since is dropped. On a line of
   an update still to come it waits for that; on a line history let go of since it is none
@@ -486,6 +494,10 @@ lays out its frames and `config` reads its settings.
   another's.
 - Where the lines are numbered anew under a look, or a mark is on a line of an update still to come, it begins
   again behind that update, from the view as a new width has it.
+- A command's line is asked for by the number its output's mark has (`client.asksLine`), a `Fetch` behind the marks, and
+  handed on as it is; the strip shows it with nothing in it that a terminal acts on. In the mode the cells are selected
+  that hold it, where it is of one line (`view.Along`), else all there are up to the output, and as long as they are the
+  ones selected their text is that line (`selection.said`). With none said it is what the cells hold.
 - A text is handed to the clipboard by a selection that no frame shows (`unshown`), so it is taken as any is: its
   lines as they come, 4,096 an answer, and none kept. The one there was is back behind it, or as another command
   comes first, some 50 ms on: nothing is copied then, and the strip says so.
@@ -1279,3 +1291,29 @@ edit = "vi"                  0.34      0.45          0.28 to 0.40
   both are within the rounds' spread. At rest neither client nor server wakes, off or on.
 - A line handed over is there in 2 ms in bash, 2.5 in zsh and 3 to 4 in fish, and a question answered in 0.4, 0.4 and
   0.8.
+
+On terminal v0.49.0, config v0.10.1 and toml v0.17.0 and with the wire's 10 used, against the build before (v0.43.0) and
+a copy of that: `BenchmarkFrame`, ns, medians over eight layouts of the linker's, six rounds each, and callgrind's
+instructions a frame. A start is from the client's exec to its first whole frame, ms, 550 rounds nested, on a server that
+none of the three is, and 60 in the window on Xvfb:
+
+```
+                                       ns/op                   instructions
+                             before    copy    this      before    copy    this
+one row                         386     392     383       3,291   3,334   3,304
+every row                     14894   14855   14879      53,095  53,005  53,039
+one row, a selection            565     564     568       6,156   6,142   6,151
+one row, scrolled back         5289    5293    5272      30,498  30,548  30,609
+one row, the settings' colors   941     940     947      14,432  14,440  14,489
+one row, of one of four panes   288     292     291       3,760   3,815   3,810
+
+a start nested, no settings    5.98    6.13    6.25
+a start nested, 14 keys        6.71    6.75    6.60
+a start in the window         158.7   159.4   159.6
+```
+
+- Of the 22 rows none is slower past the copy's spread. The window's edge is looked at as a pane's ground may be another,
+  and at no other frame; a cursor's color costs a frame nothing until a program set one.
+- The terminal's colors are asked for ahead of the first frame, 177 bytes: that start is within 0.1 ms of one without.
+- A width's change with the view scrolled back, from the terminal's new size to the last frame for it, takes 7.0 ms a page
+  back for 7.4, and 10,000 lines back 9.1 for 7.2: the server goes through those lines for the cell.

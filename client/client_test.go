@@ -534,6 +534,48 @@ func TestAProgramIsToldTheSelectionItAsksFor(t *testing.T) {
 	}
 }
 
+// Where the server is an older alterm than the client the strip says what puts this one in its place, until a key; and
+// no more once one that is not has taken that place, while what else it says stays. Which is older the builds' names
+// tell: of none, or of a newer one, nothing is said.
+func TestAnOlderServerIsNamedOnTheStrip(t *testing.T) {
+	defer func(is string) { core.Build = is }(core.Build)
+	core.Build = "v0.44.0"
+	hello := func(alterm string) *wire.Hello { return &wire.Hello{Alterm: alterm} }
+	key := terminal.Event{Type: terminal.EventKey, Key: terminal.KeyRune, Rune: 'x'}
+	for alterm, older := range map[string]bool{"v0.41.0": true, "v0.44.0-0.20270102030405-abcdefabcdef": true, "v0.44.0": false, "v0.45.0": false, "?": false} {
+		t.Run(alterm, func(t *testing.T) {
+			term := newFake(100, 3)
+			played := listen(t, func(s *script) {
+				s.greetsAs(alterm)
+				s.opens(100, 2, update(1, 0, 100, 2, make([]core.Cell, 200), 0))
+				s.gains(1)
+				s.expect(&wire.Ack{Session: 1})
+				said := " " + olderServes
+				if !older {
+					term.shows(t, "", "", " 1")
+					return
+				}
+				term.shows(t, "", "", said)
+				s.send(&wire.Report{Session: 0, At: time.Now().UnixNano(), Text: "2 sessions are back"})
+				term.shows(t, "", "", said+"; 2 sessions are back")
+				s.send(hello("v0.42.0")) // another older one
+				term.shows(t, "", "", " 2 sessions are back; "+olderServes)
+				s.send(hello("v0.44.0"))
+				term.shows(t, "", "", " 2 sessions are back")
+				s.send(hello("v0.43.0"))
+				term.shows(t, "", "", " 2 sessions are back; "+olderServes)
+				term.events <- key
+				s.expect(&wire.Input{Session: 1, Event: key})
+				term.shows(t, "", "", " 1")
+				s.send(hello("v0.45.0"))
+				s.send(&wire.Report{Session: 0, At: time.Now().UnixNano(), Text: "a word"})
+				term.shows(t, "", "", " a word")
+			})
+			running(t, term, played)
+		})
+	}
+}
+
 // What the server tells of no one session is said on the strip, behind what it says already, until a key:
 // what a start brought back as the client came, and what comes to be while it runs; but nothing of one
 // session, whose pane says that, nor what is from before the client's time
@@ -570,13 +612,15 @@ func TestWhatAStartBroughtBackIsSaidOnce(t *testing.T) {
 	}
 }
 
-// greets answers a client's Hello, tells it of the tabs there are, the last shown, and is told the colors
-// that it draws in
-func (s *script) greets() {
+// greets answers a client's Hello as the alterm that it is itself, or greetsAs another, tells it of the tabs
+// there are, the last shown, and is told the colors that it draws in
+func (s *script) greets() { s.greetsAs("") }
+
+func (s *script) greetsAs(alterm string) {
 	s.t.Helper()
 	s.expect(&wire.Hello{})
-	s.send(&wire.Hello{})
-	s.expect(&wire.Watch{Reports: true})
+	s.send(&wire.Hello{Alterm: alterm})
+	s.expect(&wire.Watch{Reports: true, Hellos: true})
 	s.send(ofTabs(0, len(s.tabs)-1, s.tabs...))
 	s.conn.SetReadDeadline(time.Now().Add(5 * time.Second))
 	if m, err := s.r.next(); err != nil || m.Type() != wire.TypeColors {
@@ -1092,6 +1136,7 @@ func FuzzAnyBytesFromAServer(f *testing.F) {
 		&wire.Found{Session: 1, N: 2, Lines: 31}, &wire.Found{Session: 1, N: 3, Found: true, Lines: 30, First: wire.Spot{Row: -9, X: 3}, Status: 1},
 		&wire.Found{Session: 1, N: 4, Found: true, Lines: 30, First: wire.Spot{Row: 4}, Status: -1}, &wire.Found{Session: 1, N: 5, Found: true, Lines: 1<<32 + 60, First: wire.Spot{Row: 2, X: 90}},
 		&wire.Report{Text: "1 session is back"}, &wire.Report{Session: 1, At: 1 << 62, Text: "sh ran in it"}, &wire.Asked{Session: 1, N: 1}, &wire.Asked{Session: 1, N: 2, Sel: core.SelPrimary}, &wire.Asked{Session: 9, Sel: 9},
+		&wire.Hello{Alterm: "v0.1.0"}, &wire.Fetched{Session: 1, Kind: wire.FetchLine, N: 1, Data: "a\x1b\nb"}, &wire.Found{Session: 1, N: 1, Lines: 1 << 32},
 		&wire.Exited{Session: 1}, &wire.Error{Text: "no"}, &wire.Error{Text: "no", N: 1}, ofTabs(4, 0),
 	} {
 		frame := wire.Append(nil, m)
@@ -2323,6 +2368,9 @@ type driven struct {
 	input  func(terminal.Event) // is given each key and paste that it is
 	says   func([]wire.Message) // is given what the client asks, by one event or message at a time
 	edits  uint32               // the lines an editor said that the client was sent
+	wheres int                  // how often it was asked where a cell went,
+	lost   bool                 // which it does not answer
+	none   bool                 // or knows of none
 	owed   bool                 // an update is
 	waits  bool                 // for the last one's Ack
 	seq    uint32               // the last one's
@@ -2417,6 +2465,24 @@ func (d *driven) answer(h *wire.History) *wire.Rows {
 	return &wire.Rows{Session: 1, Row: first, Cols: int(st.Cols), Lines: st.Lines, Wraps: d.core.Wraps(nil, first, n), Cells: d.rows(first, n)}
 }
 
+// where says where the cell went that m asks for, or with none that nobody knows
+func (d *driven) where(m *wire.Where) {
+	f := wentTo(d.core, m)
+	f.Found = f.Found && !d.none
+	d.send(f)
+}
+
+// wentTo is a server's answer to m of a session of k's
+func wentTo(k *vt.VT, m *wire.Where) *wire.Found {
+	f, more := &wire.Found{Session: m.Session, N: m.N, Lines: k.State().Lines, Status: -1}, true
+	for more {
+		at, is := k.Where(m.Lines, m.At.Row, m.At.X, 1000)
+		more, f.Found, f.First = is == core.WhereMore, is == core.WhereFound, wire.Spot{Row: int(at.Y), X: int(at.X)}
+	}
+	f.Last = f.First
+	return f
+}
+
 // update has the server send every row
 func (d *driven) update() {
 	d.owed, d.waits, d.seq = false, true, d.seq+1
@@ -2480,6 +2546,14 @@ func (d *driven) settle(r *rand.Rand) {
 				d.mark(m)
 			case *wire.Look:
 				d.send(&wire.Facts{Pane: wire.Pane{ID: 1, Command: d.last()}})
+			case *wire.Where:
+				if d.wheres++; !d.lost {
+					d.where(m)
+				}
+			case *wire.Fetch:
+				if m.Kind == wire.FetchLine {
+					d.send(&wire.Fetched{Session: 1, Kind: m.Kind, N: m.N, Data: string(d.core.Line(nil, m.N))})
+				}
 			case *wire.Input:
 				if m.Event.Type == terminal.EventKey {
 					d.typed = append(d.typed, m.Event)
@@ -2579,6 +2653,8 @@ func (b *tabbed) does(what string, thing func()) {
 				cells := make([]core.Cell, n*int(k.State().Cols))
 				k.Rows(cells, first, n)
 				b.c.handle(arrives(&wire.Rows{Session: m.Session, Row: first, Cols: int(k.State().Cols), Lines: k.State().Lines, Wraps: k.Wraps(nil, first, n), Cells: cells}))
+			case *wire.Where:
+				b.c.handle(arrives(wentTo(b.cores[m.Session], m)))
 			case *wire.Fetch:
 				b.c.handle(&wire.Fetched{Session: m.Session, Kind: m.Kind, N: m.N, Data: "http://a.link"})
 			}
@@ -2983,6 +3059,7 @@ func TestAViewKeepsItsTextOnANewWidth(t *testing.T) {
 			held := func() int { return int(k.State().History) }
 			near := func() int { return 1 + r.IntN(min([]int{high, 5000}[r.IntN(2)], held())) } // as often few lines back as many
 			d := drive(t, cfg, k, near())
+			d.none = seed%3 == 0 // and it is found by its text alone
 			above := d.client.above(d.client.focus)
 			d.draw(d.client.event(pointer(0, above, terminal.MouseBtnLeft, terminal.MouseActionPress, 0)))
 			d.draw(d.client.event(pointer(3, above+1, terminal.MouseBtnLeft, terminal.MouseActionDrag, 0)))
@@ -3052,6 +3129,93 @@ func TestAViewKeepsItsTextOnANewWidth(t *testing.T) {
 	})
 }
 
+// On a new width a view scrolled back begins with the cell it did, which the server says where it went, though its text
+// is that of every line, in each frame on the way and with the size undone; for one question and one answer of history.
+// One that is not answered is waited for a moment, and the text looked for then.
+func TestAViewIsWhereItsFirstCellWent(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		moved := 0
+		for seed := range uint64(1500) {
+			r := rand.New(rand.NewPCG(seed, 7))
+			cols, high := 6+r.IntN(9), 4+r.IntN(7)
+			k, n := vt.New(cols, high, 2000), 0 // each cell in a color of its own, and all of one rune
+			for range high + 20 + r.IntN(200) {
+				for range r.IntN(3) * r.IntN(3*cols) {
+					n++
+					k.Feed(fmt.Appendf(nil, "\x1b[38;2;%d;%d;%dma", n>>16, n>>8&255, n&255))
+				}
+				k.Feed([]byte("\r\n"))
+			}
+			begins := func(cells []core.Cell, cols int) (at, row int) { // the first color, and the row that is in
+				for i, c := range cells {
+					if c.Rune == 'a' {
+						return int(c.Fg.R)<<16 | int(c.Fg.G)<<8 | int(c.Fg.B), i / cols
+					}
+				}
+				return 0, 0
+			}
+			d := drive(t, eitherStrip(seed), k, 1+r.IntN(int(k.State().History)))
+			s := d.client.focus
+			first, lead := begins(d.rows(-s.screen.Back, high), cols)
+			if first == 0 || lead > 2 || s.screen.Back <= lead+high {
+				continue // blank lines alone, or too near to the live screen to stay off that
+			}
+			is := func(what string) {
+				t.Helper()
+				st := k.State()
+				line := -s.screen.Back + lead
+				got := d.rows(line, 1)
+				for _, c := range got {
+					if int(c.Fg.R)<<16|int(c.Fg.G)<<8|int(c.Fg.B) == first && c.Rune == 'a' {
+						return
+					}
+				}
+				at, _ := begins(got, int(st.Cols))
+				t.Fatalf("seed %d, %s: %d lines back at %d columns the view's row %d begins with cell %d, want %d in it", seed, what, s.screen.Back, st.Cols, lead, at, first)
+			}
+			if d.lost = seed%10 == 9; d.lost { // which leaves what it shows about where it was, or where that text is as well
+				d.sizes = [][2]int{{cols + 1, high}}
+				d.settle(r)
+				if s.sought.reach == 0 {
+					t.Fatalf("seed %d: the view is found with no answer", seed)
+				}
+				time.Sleep(rowsWait)
+				d.draw(nil)
+				if d.settle(r); s.sought.reach != 0 || s.seeking() || !slices.Equal(d.shown(), texts(d.rows(-s.screen.Back, high-1+d.strip), cols+1)) {
+					t.Fatalf("seed %d: a question not answered leaves the view %d lines back, showing %q", seed, s.screen.Back, d.shown())
+				}
+				continue
+			}
+			for range 1 + r.IntN(4) {
+				d.sizes = append(d.sizes, [2]int{3 + r.IntN(20), high})
+			}
+			d.settle(r)
+			is("on new widths")
+			d.sizes = [][2]int{{cols, high}}
+			d.settle(r)
+			is("the first width again")
+			if moved++; s.sought.reach != 0 {
+				t.Fatalf("seed %d: the view is looked for yet", seed)
+			}
+		}
+		if moved < 500 {
+			t.Errorf("%d views alone were moved", moved)
+		}
+
+		k := vt.New(8, 6, 5000)
+		for range 2000 {
+			k.Feed([]byte("the same\r\n"))
+		}
+		d := drive(t, config.Default(), k, 1500)
+		rows := 0
+		d.took = func() { rows++ }
+		d.sizes = [][2]int{{4, 6}}
+		if d.settle(rand.New(rand.NewPCG(0, 0))); d.wheres != 1 || rows > 2 || d.client.focus.screen.Back != 3005 { // the size, and history's rows once; five lines of the screen take five rows more
+			t.Errorf("every line cut in two, the view is %d lines back of 1500 after %d questions and %d answers of history", d.client.focus.screen.Back, d.wheres, rows-1)
+		}
+	})
+}
+
 // A view put back on its text asks for the rows a taller screen shows below it, though the
 // answers before ended with that text and then brought nothing
 func TestAViewFoundAgainAsksForTheRowsItShows(t *testing.T) {
@@ -3068,6 +3232,9 @@ func TestAViewFoundAgainAsksForTheRowsItShows(t *testing.T) {
 		k.Resize(cols, high)
 		d.update()
 		next := func() wire.Message { m := d.sent[0]; d.sent = d.sent[1:]; return m }
+		d.draw(d.client.handle(next()))
+		d.none = true // so that it is found by its text
+		d.where(d.asked[len(d.asked)-1].(*wire.Where))
 		d.draw(d.client.handle(next()))
 		short := d.answer(d.asked[len(d.asked)-1].(*wire.History))
 		short.Cells = short.Cells[:cols*(slices.Index(texts(short.Cells, cols), first)+6)]
@@ -3098,14 +3265,17 @@ func TestAViewsTextIsLookedForAsFarIntoTheRows(t *testing.T) {
 		k.Resize(4, 6)
 		d.update()
 		asks := 0
-		for len(d.sent) > 0 {
+		for d.none = true; len(d.sent) > 0; {
 			m := d.sent[0]
 			d.sent, d.asked = d.sent[1:], nil
 			d.draw(d.client.handle(m))
 			for _, m := range d.asked {
-				if h, ok := m.(*wire.History); ok {
+				switch m := m.(type) {
+				case *wire.Where:
+					d.where(m)
+				case *wire.History:
 					asks++
-					d.send(d.answer(h))
+					d.send(d.answer(m))
 				}
 			}
 		}

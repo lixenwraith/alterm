@@ -389,6 +389,7 @@ type View struct {
 	tabbed   []int                // the strip's cells its tabs begin at, from the first drawn on, and the last ends at
 	first    int                  // which that is
 	covered  []covered            // cells drawn over since the panes were, as they were
+	rims     bool                 // the panes' grounds may be others since Rim was asked
 	own      map[string]*owned    // the clusters in the strip and a list, by their runes
 	taken    [ownMost / 64]uint64 // a bit for each number they have
 }
@@ -596,7 +597,7 @@ func groundOf(c terminal.Cell) ground {
 // drawn whole at its place
 func (v *View) arrange(f *Frame, rows int) {
 	v.restrip = v.restrip || f.List != nil || v.listed || rows != v.room || f.Label != "" // with a list or a label, which hold numbers too
-	v.whole, v.listed, v.room, v.focus, v.panes = false, f.List != nil, rows, f.Focus, f.Panes
+	v.whole, v.listed, v.room, v.focus, v.panes, v.rims = false, f.List != nil, rows, f.Focus, f.Panes, true
 	if v.above = 0; v.Top && rows < v.H {
 		v.above = 1
 	}
@@ -634,14 +635,18 @@ func (p *Pane) blank() terminal.Cell {
 }
 
 // Rim is the ground beside the last frame, for the pixels of a window that no cell of it has: of a pane that is alone
-// there its own, and else what lies past a pane
-func (v *View) Rim() color.RGB {
+// there its own, and else what lies past a pane. It may be another than at the last call where told.
+func (v *View) Rim() (of color.RGB, told bool) {
+	if !v.rims {
+		return of, false
+	}
+	v.rims = false
 	cell := v.Own.blank()
 	if len(v.panes) == 1 && !v.listed {
 		cell = v.panes[0].blank()
 	}
-	_, ground := terminal.CellColors(cell)
-	return ground
+	_, of = terminal.CellColors(cell)
+	return of, true
 }
 
 // put has the pane be drawn whole at its place in v's frame, but for a row the strip is over
@@ -832,7 +837,7 @@ func (p *Pane) anew(v *View, lead int, focused bool) {
 	}
 	p.whole, p.lead, p.shown, p.link, p.numbered = false, lead, s, p.Link, s.Numbers != nil
 	p.cols, p.rows, p.back, p.set, p.first = int(s.State.Cols), int(s.State.Rows), p.goneBack(), s.Palette, 0
-	p.palette, p.failed = p.set.over(own, &p.mixed), p.Failed
+	p.palette, p.failed, v.rims = p.set.over(own, &p.mixed), p.Failed, true
 	p.turned = s.State.Modes&core.ModeReverseScreen != 0
 	if p.held = s.Held; p.held {
 		p.first = s.first()

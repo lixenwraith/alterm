@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"math/rand/v2"
+	"net/url"
 	"slices"
 	"strings"
 	"testing"
@@ -30,7 +31,7 @@ func (d *driven) mark(m *wire.Mark) {
 	}
 	if at, ok := d.core.Mark(m.Kind, int(y), x, m.Back); ok && anew == 0 && !(alone && at.Y < 0) {
 		f.Found, f.First, f.Status = true, wire.Spot{Row: int(at.Y), X: int(at.X)}, int(at.Status)
-		if f.Last = f.First; at.Command != 0 {
+		if f.Last, f.Command = f.First, at.Command; at.Command != 0 {
 			f.Began, f.Took = timeOf(at.Command)
 		}
 	}
@@ -70,6 +71,8 @@ type entered struct {
 	line, out string
 	status    int
 	twice     bool // the shell says its end twice, as zsh does with the README's lines
+	says      bool // and says what line it is, which goes on behind a >
+	right     bool // a prompt is at its right
 }
 
 // shell is a core that a shell with bash's marks wrote these to, each prompt with its number, and
@@ -90,7 +93,9 @@ func shell(cols, rows int, all []entered, runs bool) *vt.VT {
 // written is what the terminal is sent of e behind its prompt
 func (e entered) written() string {
 	text := e.line + "\r\n"
-	if e.line != "" {
+	if e.says {
+		text = map[bool]string{true: "\x1b7\x1b[999C\x1b[3D<at>\x1b8"}[e.right] + strings.ReplaceAll(e.line, "\n", "\r\n> ") + "\r\n\x1b]133;C;cmdline_url=" + url.PathEscape(e.line) + "\a" + strings.ReplaceAll(e.out, "\n", "\r\n")
+	} else if e.line != "" {
 		text += "\x1b]133;C\a" + strings.ReplaceAll(e.out, "\n", "\r\n")
 	}
 	return text + strings.Repeat(fmt.Sprintf("\x1b]133;D;%d\a", e.status), map[bool]int{false: 1, true: 2}[e.twice])
@@ -101,17 +106,21 @@ func asPrompt(i int) string { return "\x1b]133;A\a" + promptOf(i) + "\x1b]133;B\
 
 // lines entered of r's own: some that fail, some empty, which say the last status again, or 130 where one
 // was left by Ctrl+C, some that print nothing, and some whose output ends in no line's end; and by turns in
-// a shell that says each end twice
-func enteredBy(r *rand.Rand) (all []entered) {
+// a shell that says each end twice; and where it says each line some of more than one
+func enteredBy(r *rand.Rand, says bool) (all []entered) {
 	status, twice := 0, r.IntN(3) == 0
 	for i := range 3 + r.IntN(12) {
-		e := entered{line: fmt.Sprintf("run %d", i), twice: twice}
+		e := entered{line: fmt.Sprintf("run %d", i), twice: twice, says: says}
+		e.right = says && (len(all) == 0 || all[len(all)-1].out == "" || strings.HasSuffix(all[len(all)-1].out, "\n")) // where there is room
 		if r.IntN(5) == 0 {
 			if r.IntN(3) == 0 {
 				status = 130
 			}
 			all = append(all, entered{status: status, twice: twice})
 			continue
+		}
+		if says && r.IntN(3) == 0 {
+			e.line += "\n é|漢\ndone"
 		}
 		for j := range r.IntN(5) {
 			e.out += fmt.Sprintf("out %d.%d%s\n", i, j, strings.Repeat(" more", r.IntN(4)))
@@ -144,7 +153,7 @@ func TestAShellsMarksAreGoneTo(t *testing.T) {
 	for seed := range uint64(400) {
 		synctest.Test(t, func(t *testing.T) {
 			r := rand.New(rand.NewPCG(seed, 44))
-			all := enteredBy(r)
+			all := enteredBy(r, seed%2 == 1)
 			d := drive(t, marking(t, seed), shell(24+r.IntN(30), 3+r.IntN(6), all, false), 0)
 			c := d.client
 			prompt := func(i int) view.Spot {
@@ -278,11 +287,29 @@ func TestAShellsMarksAreGoneTo(t *testing.T) {
 						}
 					case selects && sized && s.sel == nil: // which goes as the lines are cut anew behind it
 					case selects:
-						if s.mode == nil || s.sel == nil || view.Text(d.whole(s.screen.State), s.sel.cells) != text {
+						cells := text // but where a line that goes on is with its > and the prompt at the right
+						if goes := s.sel != nil && strings.Contains(text, "\n") && key == 5; goes {
+							cells = view.Text(d.whole(s.screen.State), s.sel.cells)
+							goes = strings.HasPrefix(cells, "run ") && strings.HasSuffix(cells, "\n> done")
+							cells = map[bool]string{true: cells, false: text}[goes]
+						}
+						if s.mode == nil || s.sel == nil || view.Text(d.whole(s.screen.State), s.sel.cells) != cells {
 							fails("other cells are selected than those of %q", text)
 						}
 						if at := c.cursor(s); at != s.sel.cells.End || view.Text(d.whole(s.screen.State), view.Selection{Start: at, End: at}) != text[len(text)-1:] {
 							fails("the cursor is at %v", at)
+						}
+						if keys := []string{"", "y", "h y"}[r.IntN(3)]; keys != "" && cells == text { // and what is copied of it is that text, or as much as the cursor leaves
+							if keys != "y" {
+								text = text[:len(text)-1]
+							}
+							if d.keys(r, keys); !slices.Equal(d.term.copies(), []string{"1 " + text, "0 " + text}) {
+								fails("%s copies other than %q", keys, text)
+							}
+						} else if keys == "y" {
+							if d.keys(r, keys); !slices.Equal(d.term.copies(), []string{"1 " + text, "0 " + text}) {
+								fails("y copies other than the line said, %q", text)
+							}
 						}
 					case !slices.Equal(copies, []string{"1 " + text, "0 " + text}):
 						fails("%q is copied, and not %q", copies, text)
@@ -418,6 +445,53 @@ func TestEachCommandAsksForItsMarks(t *testing.T) {
 	}
 }
 
+// A command's line is asked for by the number that its output's mark has, and goes to both selections as its shell said
+// it, byte for byte, while the strip says it in one line, with nothing that a terminal acts on. One of another
+// command, or that comes behind another key, is none; and where the shell said none the cells are taken.
+func TestACommandsLineIsCopiedAsItsShellSaidIt(t *testing.T) {
+	const said = "echo \x1b[31m\ta \xff\u009b\necho b"
+	asks := func(c *client) (*wire.Mark, *wire.Fetch) {
+		m := pressed(t, c, "alt_g")[0].(*wire.Mark)
+		c.handle(arrives(&wire.Found{Session: 1, N: m.N, Found: true, Lines: 100, First: wire.Spot{Row: 10}, Last: wire.Spot{Row: 10}, Status: -1, Command: 7}))
+		ms := served(c)
+		f, ok := ms[0].(*wire.Fetch)
+		if !ok || len(ms) > 1 || *f != (wire.Fetch{Session: 1, Kind: wire.FetchLine, N: 7}) {
+			t.Fatalf("behind the output's mark the server is asked %+v", ms)
+		}
+		return m, f
+	}
+	c, d := windowed(set(t, markKeys), core.ModeCursorVisible)
+	c.focus.screen.State.Mark, c.focus.screen.State.Commands = core.MarkLine, 9
+	served(c)
+	answers := func(n uint32, line string) []wire.Message {
+		c.handle(arrives(&wire.Fetched{Session: 1, Kind: wire.FetchLine, N: n, Data: line}))
+		return served(c)
+	}
+	asks(c)
+	if answers(6, "another"); c.look == nil || len(d.copies()) > 0 {
+		t.Error("the line of another command is taken")
+	}
+	answers(7, said)
+	if got := d.copies(); !slices.Equal(got, []string{"1 " + said, "0 " + said}) || c.message != "command copied: echo [31m a  echo b" || c.look != nil {
+		t.Errorf("copied %q, and the strip says %q", got, c.message)
+	}
+	asks(c)
+	time.Sleep(rowsWait)
+	pressed(t, c, "x") // which waited for it as long as one does
+	if answers(7, said); len(d.copies()) > 0 || c.message != "" {
+		t.Error("a line that comes behind another key is copied")
+	}
+	asks(c)
+	d.refuses = [core.Selections]bool{true, true}
+	if answers(7, said); c.message != notCopied {
+		t.Errorf("one that is not taken is said to be %q", c.message)
+	}
+	asks(c)
+	if ms := answers(7, ""); len(ms) != 1 || ms[0].(*wire.Mark).Kind != core.MarkLine {
+		t.Errorf("with none said the server is asked %+v, want the line's mark", ms)
+	}
+}
+
 // What is typed behind a command that looks for marks waits until that is done, a moment at most, and a
 // command more takes the place of one that looks yet
 func TestALookHoldsNoKeyForLong(t *testing.T) {
@@ -515,7 +589,7 @@ func TestTheCommandsThatFailedHaveAGround(t *testing.T) {
 	for seed := range uint64(400) {
 		synctest.Test(t, func(t *testing.T) {
 			r := rand.New(rand.NewPCG(seed, 45))
-			all := enteredBy(r)
+			all := enteredBy(r, false)
 			cfg := marking(t, seed)
 			unset := seed%8 == 7
 			cfg.Panes.PromptFailed = config.Ink{RGB: of, Set: !unset}
@@ -641,7 +715,7 @@ func TestTheStripTellsOfTheCommandTheViewStandsAt(t *testing.T) {
 	for seed := range uint64(400) {
 		synctest.Test(t, func(t *testing.T) {
 			r := rand.New(rand.NewPCG(seed, 46))
-			all, runs := enteredBy(r), r.IntN(4) == 0
+			all, runs := enteredBy(r, false), r.IntN(4) == 0
 			if n := len(all) - 1; all[n].line == "" {
 				runs = false
 			}

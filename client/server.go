@@ -158,8 +158,9 @@ func connect(start bool, cfg config.Config) (net.Conn, *reader, error) {
 			return nil, nil, err
 		}
 		r := &reader{src: conn, buf: make([]byte, 0, 64<<10)}
-		_, err = request(conn, r, wire.TypeHello, &wire.Hello{})
+		hello, err := request(conn, r, wire.TypeHello, &wire.Hello{})
 		if err == nil {
+			r.alterm = hello.(*wire.Hello).Alterm
 			return conn, r, nil
 		}
 		conn.Close()
@@ -207,6 +208,7 @@ type reader struct {
 	at     int
 	update wire.Update // each update is parsed into, its marks' storage kept
 	last   string      // the last message's text, where that was an Error
+	alterm string      // the version of the alterm that serves, as it said first
 }
 
 // told is why the server let go of its client, as it said last
