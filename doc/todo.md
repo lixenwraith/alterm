@@ -5,15 +5,6 @@ an item when it lands; this file is not a changelog.
 
 Priorities: P1 is wanted next, P2 is convenient follow-up, P3 is an idea.
 
-## A window whose settings are refused does not open, and says so nowhere
-
-- Priority: P1
-- Affected files: `cmd/alterm/main.go`, `client/server.go`, `config/`
-
-A settings file that is refused ends alterm with a line on its standard error, which a desktop shows to nobody: after an
-update that changed a setting's name a click opens nothing. Closes with a client that has a window opening on the
-defaults, the strip saying the line at fault and `alterm settings`, and a word what a server started so runs with.
-
 ## An open window does not know that its settings file changed
 
 - Priority: P2

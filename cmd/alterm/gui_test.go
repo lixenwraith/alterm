@@ -1098,6 +1098,34 @@ func TestAWindowAskedToEndLeavesItsTabs(t *testing.T) {
 	}, "xdotool")
 }
 
+// A window opens though its settings are refused, as a desktop's entry starts it, by what else the file has
+func TestAWindowOpensThoughItsSettingsAreRefused(t *testing.T) {
+	onEach(t, func(t *testing.T, on *stage) {
+		cfg := own(t, "exec cat\n", "")
+		first, _ := os.ReadFile(cfg.File)
+		if err := os.WriteFile(cfg.File, append(first, "[keys.tab]\nnwe = \"x\"\n"...), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		alterm := exec.Command(os.Args[0], "-window", "-config", cfg.File)
+		if err := alterm.Start(); err != nil {
+			t.Fatal(err)
+		}
+		ended := make(chan error, 1)
+		go func() { ended <- alterm.Wait() }()
+		for len(sessions(cfg)) == 0 {
+			select {
+			case err := <-ended:
+				t.Fatalf("no window opens: %v", err)
+			case <-time.After(20 * time.Millisecond):
+			}
+		}
+		alterm.Process.Signal(syscall.SIGTERM)
+		if err := <-ended; err != nil {
+			t.Error(err)
+		}
+	})
+}
+
 // An X server or a compositor that ends as a client closes its window has the client end as at any close, its
 // session going on, and the process it is in go on: a hundred windows, ten to a display that is told to end in the
 // moment they are closed in

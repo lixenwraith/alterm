@@ -110,15 +110,22 @@ every = 0
 title goes with the program that set it, so one that a shell on another machine set is gone once its `ssh` ends. Name a
 tab yourself with the command `tab.name`.
 
-**Find out what is wrong with my file?** alterm names the line. `alterm settings -n` checks it without changing it.
+**Find out what is wrong with my file?** The strip names the first line at fault as alterm starts. `alterm settings -n`
+names them all, and changes nothing.
 
 ## The file
 
 - **Where**: `~/.config/alterm/alterm.toml` on Linux and FreeBSD (`$XDG_CONFIG_HOME` counts),
   `%AppData%\alterm\alterm.toml` on Windows. `alterm -config FILE` reads another.
 - **To make one**: `alterm settings` writes it with every key at its default and a comment on each.
-- **A mistake**: a key alterm does not know, or a value it cannot use, is refused by its name and line, and nothing of
-  the file counts: alterm does not start, or a reload changes nothing.
+- **A mistake**: a key alterm does not know, or a value it cannot use, is refused by its name and line. alterm starts all
+  the same, without that and with all else the file has, and the strip says the first line at fault, until a key:
+  `settings refused, line 41: keys.pane.close: prefix c is tab.new's key; the rest counts`. `alterm settings -n` tells
+  each. A reload changes nothing then, and a command for a script, `alterm ls`, ends with the lines.
+- Of a file that does not parse, as with a bracket left open, **none** counts, and alterm has its defaults. What a wrong
+  guess could not take back is not done: where the settings of `[restore]` are among those refused, the sessions from
+  before are [left for the next start](usage.md#sessions-across-a-restart), and with `program_copy` refused no program
+  sets the clipboard.
 - **Order**: any. Each setting is in a table, and TOML gives every line below a `[table]` to that table. The same may be
   written in one line, `window.text_size = 17`, ahead of the first `[table]`.
 - **Which one wins**: [alterm.lua](#settings-in-lua), then `alterm.toml`, then the defaults.
@@ -162,9 +169,10 @@ It says what it did by line; `-n` says it and writes nothing:
 - You never have to run it. But a file that has every key also keeps the old default of one that a later alterm changes;
   take the line out to follow alterm's.
 
-**A file from before v0.50.0** had other tables, `[bindings]` and `[chords]` among them, and alterm refuses it.
-`alterm settings` writes it anew: alterm's own file, in its order and with its comments, with every value yours had. The
-file as it was is kept beside, as `alterm.toml.old`, with your comments. A script in Lua it leaves to you.
+**A file from before v0.50.0** had other tables, `[bindings]` and `[chords]` among them. alterm starts by what it meant,
+and the strip says so until you run `alterm settings`, which writes it anew: alterm's own file, in its order and with its
+comments, with every value yours had. The file as it was is kept beside, as `alterm.toml.old`, with your comments. A
+script in Lua it leaves to you.
 
 ## Window and text
 
@@ -858,6 +866,7 @@ strip.right = { { time = "%F %T ", utc = true, style = "#afd7d7" } }
 - A script that is refused sets nothing: the file stands as alterm starts, and all is as it was as the settings are
   [read again](#settings-read-again), which runs it anew. The strip says why until a key:
   `alterm.lua, line 12: unknown key "cursor.colour"`.
+- Beside a settings file that is refused no script is run until that is mended.
 
 ### A function in a setting's place
 

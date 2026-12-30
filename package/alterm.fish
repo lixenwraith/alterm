@@ -29,6 +29,7 @@ complete -c alterm -n __alterm_verb -o config -r -F -d 'read the settings from a
 complete -c alterm -n __alterm_verb -o nested -d 'draw in the terminal alterm was started from'
 complete -c alterm -n __alterm_verb -o window -d 'open a window'
 complete -c alterm -n __alterm_verb -o server -d 'be the server'
+complete -c alterm -n __alterm_verb -o anyway -d 'be the server though the settings are refused'
 complete -c alterm -n __alterm_verb -a attach -d 'show a group, by its name, or session id'
 complete -c alterm -n __alterm_verb -a new -d 'show a new tab running a command, or the shell'
 complete -c alterm -n __alterm_verb -a ls -d 'list the groups, their tabs and the sessions in those'

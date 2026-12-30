@@ -446,6 +446,8 @@ type Config struct {
 	Links           Links
 	Colors          Colors
 	File            string  // the settings file read, its whole path, "" for none
+	Refused         error   // why that is refused, where a start has gone on without what is, nil else,
+	Rest            bool    // and whether what else it has counts
 	Script          *Script // that beside it, nil for none,
 	Says            string  // and why it was not read as a client started, for the strip to say
 }
@@ -489,6 +491,7 @@ type Restore struct {
 	Every    time.Duration      // from one save to the next at least; 0, nothing is kept nor brought back
 	History  int                // the last lines of each session kept with them
 	Programs map[string][]Again // those run again, by the name of the program that was in a pane's foreground
+	Unread   bool               // the file's own are refused: what is kept is left as it is, for a server that has them
 }
 
 // Again is a line that runs a program again, typed to its pane's new shell: the first of its
@@ -1031,6 +1034,82 @@ func Load(path string) (Config, error) {
 	return cfg, nil
 }
 
+// restMost bounds how often LoadRest reads a file, less what was refused the time before
+const restMost = 100
+
+// LoadRest is the settings that Load refuses, for why, with each at fault left out: a client starts by them. Where the
+// file does not parse none counts. What a wrong setting could not take back is not done: with none known for them the
+// sessions kept are left alone, and a program sets no clipboard.
+func LoadRest(path string, why error) Config {
+	path, _ = filepath.Abs(cmp.Or(path, Path()))
+	data, err := regular(path) // which Load has read once, and a pipe gives no more
+	cfg, left, read := Default(), []string(nil), false
+	if err == nil {
+		cfg, left, read = rest(data, onWindows)
+	}
+	cfg.File, cfg.Refused, cfg.Rest = path, why, read
+	at := func(key string) bool {
+		return !read || slices.ContainsFunc(left, func(l string) bool { return within(key, l) || within(l, key) })
+	}
+	cfg.Restore.Unread = at("restore")
+	cfg.ProgramCopy = cfg.ProgramCopy && !at("clipboard.program_copy")
+	return cfg
+}
+
+// within reports whether a key's path is another's, or one of what that holds
+func within(key, of string) bool {
+	in, ok := strings.CutPrefix(key, of)
+	return ok && (in == "" || in[0] == '.' || in[0] == '[')
+}
+
+// rest is the settings of data less those at fault, which left names, or not read where none can be
+func rest(data []byte, windows bool) (cfg Config, left []string, read bool) {
+	tree, err := toml.NewParser(data).Parse()
+	if err != nil {
+		return Default(), nil, false
+	}
+	if ofOlder(tree) != nil {
+		tree = newer(tree, windows)
+	}
+	leave := func(fault string) bool {
+		var gone []toml.Key
+		eachSetting(tree, func(key toml.Key, _ any) {
+			if is := key.String(); within(fault, is) || within(is, fault) {
+				gone = append(gone, key)
+			}
+		})
+		for _, key := range gone {
+			drop(tree, key)
+			left = append(left, key.String())
+		}
+		return len(gone) > 0
+	}
+	for range restMost {
+		text, err := toml.Marshal(tree)
+		if err != nil {
+			break
+		}
+		r, err := take(text, windows)
+		wrong, ok := err.(faults)
+		if err == nil {
+			wrong = slices.Concat(r.unknown, r.faults)
+		} else if !ok {
+			break
+		}
+		if len(wrong) == 0 {
+			return r.cfg, left, true
+		}
+		fewer := false
+		for _, f := range wrong {
+			fewer = leave(f.key) || f.beside != "" && leave(f.beside) || fewer
+		}
+		if !fewer {
+			break
+		}
+	}
+	return Default(), nil, false
+}
+
 // Again is the settings as a start would read them now, with their script: of the file cfg is of, or where that was
 // not named the one there is by now. What is no file any more, as a pipe, may never end: it is refused.
 func (cfg *Config) Again() (Config, error) {
@@ -1503,7 +1582,7 @@ func (f file) config(given ...[allTables]spelled) (Config, faults) {
 	within("clipboard.kept", f.Clipboard.Kept, 0, copiesMost)
 	within("clipboard.kept_bytes", f.Clipboard.KeptBytes, 1, copyBytesMost)
 	cfg.Copies = Copies{f.Clipboard.Kept, f.Clipboard.KeptBytes}
-	cfg.Restore = Restore{time.Duration(f.Restore.Every) * time.Second, f.Restore.History, f.Restore.Programs}
+	cfg.Restore = Restore{Every: time.Duration(f.Restore.Every) * time.Second, History: f.Restore.History, Programs: f.Restore.Programs}
 	var err error
 	if cfg.Prefix, err = ParseChord(f.Keys.Prefix); err != nil {
 		refuse("keys.prefix", "%v", err)

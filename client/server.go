@@ -290,6 +290,9 @@ func serve(cfg config.Config, path string) (net.Conn, error) {
 	defer said.Close()
 	defer os.Remove(said.Name()) // the server writes on to it, unnamed
 	args := []string{"-server"}
+	if cfg.Refused != nil {
+		args = append(args, "-anyway")
+	}
 	if cfg.File != "" {
 		args = append(args, "-config", cfg.File)
 	}

@@ -620,3 +620,33 @@ func TestAProgramInATabOutlivesItsClient(t *testing.T) {
 		}
 	}
 }
+
+// A client starts though its settings are refused, and a server for it: without what is at fault, by all else the file
+// has, or by none of it where that does not parse. The strip says why until a key, and a command for a script ends so
+func TestAStartGoesOnWithoutWhatIsRefused(t *testing.T) {
+	cfg := own(t, "echo the shell of the settings\nexec cat\n", "")
+	t.Setenv("SHELL", cfg.Shell)
+	first, err := os.ReadFile(cfg.File)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ text, says, title string }{
+		{string(first) + "[keys.tab]\nnwe = \"x\"\n[strip]\nleft = [{ text = \"mine \" }]\n", ` settings refused, line 3: unknown key "keys.tab.nwe"; the rest counts `, "mine "},
+		{string(first) + "[strip\n", " settings refused, line 2: expected closing bracket for table; none of them co", " 1 "},
+	} {
+		if err := os.WriteFile(cfg.File, []byte(c.text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		o := onTTY(t, cfg, "alterm; echo ended $?")
+		o.shows(t, c.says)
+		o.shows(t, "the shell of the settings")
+		o.types("\x7f") // which cat's line has nothing to take for
+		o.shows(t, c.title)
+		out, err := exec.Command(os.Args[0], "-config", cfg.File, "ls").CombinedOutput()
+		if err == nil || !strings.HasPrefix(string(out), "alterm: settings "+cfg.File+": line ") {
+			t.Errorf("a command goes on too: %q, %v", out, err)
+		}
+		o.types("\x03")
+		o.shows(t, "ended 0")
+	}
+}

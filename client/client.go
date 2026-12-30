@@ -95,6 +95,9 @@ func Run(open func() (terminal.Terminal, error), cfg config.Config, ask Ask) err
 	if c.came = came; lacks != nil {
 		c.message = lacks.Error()
 	}
+	if cfg.Refused != nil {
+		c.adds(refusedAs(cfg.Refused) + map[bool]string{true: "; the rest counts", false: "; none of them counts"}[cfg.Rest])
+	}
 	if cfg.Says != "" {
 		c.adds(cfg.Says)
 	}

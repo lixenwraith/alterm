@@ -451,6 +451,10 @@ not by a client's `Kill` or `Change`, counts as there for five seconds:
 - Each shell is the settings', or the user's, in its pane's directory, or at home where no program can
   start there. One that does not start has its pane taken out. Where none does, as with a `shell` that is
   no program, the file is put back for the next start.
+- With `-anyway`, as a client starts it whose settings are refused, a server goes by what is left of them
+  (`config.LoadRest`). Where those of `[restore]` are refused it does not open the shelf at all: with `every` 0 for want
+  of a better it would empty it, and with `history` 0 take the lines away. It says that the file waits, and refuses to be
+  replaced while that is there (`server.waiting`).
 - Ahead of the shell its core is fed the lines that were kept, and one of the server's own: from when
   they are, whether the server was ended, and what the pane lost. What a shell writes in its first five
   seconds is no output unseen.

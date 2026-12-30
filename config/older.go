@@ -15,7 +15,7 @@ import (
 )
 
 // move is a setting that lay elsewhere in a file from before v0.50.0, or had another name; table says that it is one of
-// keys, and not a value. Upgrade writes such a file anew, and nothing else reads it.
+// keys, and not a value. Upgrade writes such a file anew, and LoadRest alone reads it beside.
 type move struct {
 	from, to toml.Key
 	table    bool
@@ -99,7 +99,7 @@ func called() map[string]named {
 // ofOlder is the fault of a file whose tree has any of that form, nil for one that has not
 func ofOlder(tree map[string]any) faults {
 	says := func(key toml.Key, now string) faults {
-		return faults{{key: key.String(), why: fmt.Sprintf("unknown key %q: it is %s now, which alterm settings writes", key, now)}}
+		return faults{{key: key.String(), why: fmt.Sprintf("unknown key %q: alterm settings writes it as %s", key, now)}}
 	}
 	for i := range moves {
 		if m := &moves[i]; m.of(tree) != nil {

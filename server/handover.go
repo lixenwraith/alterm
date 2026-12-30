@@ -800,7 +800,9 @@ func (c *conn) replace(payload []byte) {
 		err = errors.New("the server does not know what it is asked")
 	}
 	if err == nil {
-		if !c.s.replacing.CompareAndSwap(false, true) {
+		if file := c.s.waiting(config.Socket()); file != "" { // which the next one's first save would be written over
+			err = fmt.Errorf("the sessions from before wait in %s for a server that starts: end this one's for that, or move the file away", file)
+		} else if !c.s.replacing.CompareAndSwap(false, true) {
 			err = errors.New("another alterm is taking the server's place")
 		} else {
 			err = fmt.Errorf("%s: %w", path, c.s.become(c, path))
