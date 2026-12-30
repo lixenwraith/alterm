@@ -185,9 +185,9 @@ func TestARefusalNamesItsLines(t *testing.T) {
 		"session.history = 5\n\nstrip.tab.txt = 1\nnwe = 1\n":                                                          {{3, `unknown key "strip.tab.txt"`}, {4, `unknown key "nwe"`}},
 		"[keys.clipboard]\ncopy = \"\"\n[keys.select]\ncopy = \"y\"\ndrop = \"y\"\n":                                   {{5, "keys.select.drop: y is clipboard.copy's key"}},
 		"[keys.tab]\nnew = [\"prefix c\",\n  3]\n":                                                                     {{3, "keys.tab.new[1]: cannot convert int64 to string"}},
-		"\nstrip = \"tabs\"\n":                                           {{2, `unknown key "strip": it is strip.row now, which alterm settings writes`}},
-		"\ntext_size = 20\n[bindings]\nnew = \"c\"\n":                    {{2, `unknown key "text_size": it is window.text_size now, which alterm settings writes`}}, // of them all the first is said
-		"[keys]\nprefix = \"f1\"\n[bindings]\nnew = \"c\"\n":             {{3, `unknown key "bindings": it is [keys] and its tables now, which alterm settings writes`}},
+		"\nstrip = \"tabs\"\n":                                           {{2, `unknown key "strip": alterm settings writes it as strip.row`}},
+		"\ntext_size = 20\n[bindings]\nnew = \"c\"\n":                    {{2, `unknown key "text_size": alterm settings writes it as window.text_size`}}, // of them all the first is said
+		"[keys]\nprefix = \"f1\"\n[bindings]\nnew = \"c\"\n":             {{3, `unknown key "bindings": alterm settings writes it as [keys] and its tables`}},
 		"session.shell = \"\"\n[bindings\nnew = \"c\"\n":                 {{2, "expected closing bracket for table"}},
 		"[keys.tab]\nnew = \"prefix c\"\nnew = \"prefix c\"\nnext = 1\n": {{3, `duplicate key "new"`}},
 		"\nkeys.prefix = ctrl_b\n":                                       {{2, "unquoted value: strings need quotes"}},
@@ -198,6 +198,54 @@ func TestARefusalNamesItsLines(t *testing.T) {
 		if got, ok := err.(Refusal); !ok || !slices.Equal(got, want) {
 			t.Errorf("%q is refused as\n%v\nwant\n%v", text, err, want)
 		}
+	}
+}
+
+// A start goes on without what is refused in a file and with all else it has, as a file without it reads; one from before
+// v0.50.0 has all it had, and one that does not parse, or is not there, nothing. Where the settings for the sessions kept
+// are refused those are left alone, and where that for a copy is a program makes none
+func TestAStartLeavesOutWhatIsRefused(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	const good = "[window]\ntext_size = 17\n[restore]\nevery = 5\nhistory = 7\n"
+	for _, c := range []struct {
+		text, as             string // what it is without what is refused
+		rest, unread, copies bool
+	}{
+		{good + "[keys.tab]\nnwe = \"x\"\n", good, true, false, true},
+		{good + "[strip]\nat = \"left\"\nalign = \"center\"\nright = [{ text = \"a\" }, { time = \"%Q\" }]\n", good + "[strip]\nalign = \"center\"\n", true, false, true},
+		{good + "[colors]\npalette = \"red\"\nforeground = \"#102030\"\nbackground = \"red\"\n", good + "[colors]\nforeground = \"#102030\"\n", true, false, true}, // of another type
+		{good + "[keys.tab]\nnew = \"prefix c\"\n[keys.pane]\nclose = \"prefix c\"\nfill = \"prefix z\"\n", good + "[keys.tab]\nnew = \"prefix c\"\n[keys.pane]\nfill = \"prefix z\"\n", true, false, true},
+		{good + "[keys]\nprefix = \"\"\nrepeats = [\"tab.next\"]\n", good + "[keys]\nrepeats = [\"tab.next\"]\n", true, false, true}, // for which the defaults type
+		{good + "[programs]\n\"a b\" = { run = [] }\nc = { run = [\"d\"] }\n[keys.program]\n\"a b\" = \"f1\"\nc = \"f2\"\n", good + "[programs]\nc = { run = [\"d\"] }\n[keys.program]\nc = \"f2\"\n", true, false, true},
+		{good + "[foo]\nbar = { a = 1 }\n[[foo.b]]\nc = 1\n", good, true, false, true}, {good + "[clipboard]\nprogram_copy = \"no\"\nkept = 3\n", good + "[clipboard]\nkept = 3\n", true, false, false},
+		{"clipboard = 3\n" + good, good, true, false, false},
+		{"[restore]\nhistory = 7\n[restore.programs]\nvi = { run = [\"vi\"], args = [\"(\"] }\n", "[restore]\nhistory = 7\n", true, true, true},
+		{"[restore]\nevery = -1\n[window]\ntext_size = 17\n", "[window]\ntext_size = 17\n", true, true, true},
+		{"text_size = 17\nbell = false\n[bindings]\nsplit_down = \"-\"\n[restore]\nhistory = 7\n", "[window]\ntext_size = 17\n[session]\nbell = false\n[keys.pane]\nsplit_down = \"prefix -\"\n[restore]\nhistory = 7\n", true, false, true},
+		{good + "[keys\n", "", false, true, false}, {good + "\xff", "", false, true, false},
+	} {
+		path := settings(t, c.text)
+		_, why := Load(path)
+		want, err := read([]byte(c.as), false)
+		if why == nil || err != nil {
+			t.Fatalf("%q is refused with %v, and without that %v", c.text, why, err)
+		}
+		want.File, want.Refused, want.Rest, want.Restore.Unread, want.ProgramCopy = path, why, c.rest, c.unread, c.copies
+		if got := LoadRest(path, why); !reflect.DeepEqual(got, want) {
+			t.Errorf("%q reads as\n%+v\nwant\n%+v", c.text, got, want)
+		}
+	}
+	gone := filepath.Join(t.TempDir(), "gone.toml")
+	_, why := Load(gone)
+	if cfg := LoadRest(gone, why); cfg.File != gone || cfg.Rest || !cfg.Restore.Unread || cfg.TextSize != Default().TextSize {
+		t.Errorf("of a file that is not there it is %+v", cfg)
+	}
+	if pipe := filepath.Join(t.TempDir(), "pipe"); exec.Command("mkfifo", pipe).Run() == nil && LoadRest(pipe, why).Rest { // nor is it waited for
+		t.Error("a pipe is read again")
+	}
+	os.MkdirAll(Path(), 0o700)
+	if _, why = Load(""); LoadRest("", why).File != Path() {
+		t.Errorf("the user's own is not named, %v", why)
 	}
 }
 
@@ -464,7 +512,7 @@ func TestAProgramIsBoundByItsName(t *testing.T) {
 func TestASessionIsKeptByItsSettings(t *testing.T) {
 	cfg, err := Load(settings(t, "[restore]\nevery = 5\nhistory = 2000\n[restore.programs]\nhtop = { run = [\"htop\", \"-d\"] }\n"+
 		"nvim = [{ file = \"Session.vim\", run = [\"nvim\", \"-S\"] }, { run = [\"nvim\"] }]\n"))
-	want := Restore{5 * time.Second, 2000, map[string][]Again{"htop": {{Run: []string{"htop", "-d"}}}, "nvim": {{File: "Session.vim", Run: []string{"nvim", "-S"}}, {Run: []string{"nvim"}}}}}
+	want := Restore{Every: 5 * time.Second, History: 2000, Programs: map[string][]Again{"htop": {{Run: []string{"htop", "-d"}}}, "nvim": {{File: "Session.vim", Run: []string{"nvim", "-S"}}, {Run: []string{"nvim"}}}}}
 	if err != nil || !reflect.DeepEqual(cfg.Restore, want) {
 		t.Errorf("the settings are %+v, %v; want %+v", cfg.Restore, err, want)
 	}
@@ -610,6 +658,11 @@ func FuzzAnySettingsAreTakenOrRefused(f *testing.F) {
 			why, ok := err.(Refusal)
 			if last := 1 + bytes.Count(data, []byte("\n")); !ok || len(why) == 0 || slices.ContainsFunc(why, func(f Fault) bool { return f.Line < 0 || f.Line > last || f.Why == "" }) {
 				t.Fatalf("refused, of %d lines, as %#v", last, err)
+			}
+			if rest, left, some := rest(data, false); !some && !reflect.DeepEqual(rest, Default()) {
+				t.Fatalf("with nothing of it read it is %+v", rest)
+			} else if tree, err := toml.NewParser(data).Parse(); some && (err != nil || len(left) == 0 && ofOlder(tree) == nil) {
+				t.Fatalf("refused, and read without a thing left out, %v", err)
 			}
 			return
 		}

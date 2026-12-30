@@ -317,7 +317,7 @@ func TestSettingsMendsAFileThatIsRefused(t *testing.T) {
 		out, _ := exec.Command(os.Args[0], append([]string{"-config", path}, args...)...).CombinedOutput()
 		return string(out)
 	}
-	const refused = `line 1: unknown key "history": it is session.history now, which alterm settings writes`
+	const refused = `line 1: unknown key "history": alterm settings writes it as session.history`
 	if got := says("ls"); !strings.Contains(got, refused) {
 		t.Errorf("the file is refused with %q", got)
 	}

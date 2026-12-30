@@ -95,6 +95,7 @@ func main() {
 	window := flag.Bool("window", false, "open a window")
 	nested := flag.Bool("nested", false, "draw in the terminal alterm was started from")
 	serve := flag.Bool("server", false, "be the server: a client starts one where none runs")
+	anyway := flag.Bool("anyway", false, "with -server, go on without what the settings are refused for, as the client that started it does")
 	file := flag.String("config", "", "read the settings from `file`, not "+config.Path())
 	flag.Usage = usage
 	flag.Parse()
@@ -121,7 +122,11 @@ func main() {
 		return
 	}
 	cfg, err := config.Load(*file)
-	if err != nil {
+	switch shows := act == nil && slices.Contains([]string{"", "attach", "new"}, v.name); {
+	case err == nil:
+	case *serve && *anyway, !*serve && shows: // the strip says why: a desktop shows nobody the words of what does not start
+		cfg = config.LoadRest(*file, err)
+	default:
 		fail(err)
 	}
 	run := v.run
@@ -266,7 +271,8 @@ func settle(file string) error {
 // show is a client in the front end the settings, the flags, this build and
 // this start choose, a terminal it is nested in under a guard
 func show(cfg config.Config, ask client.Ask) error {
-	if over, err := cfg.Scripted(); err == nil {
+	if cfg.Refused != nil { // a script goes over a file that is taken whole
+	} else if over, err := cfg.Scripted(); err == nil {
 		cfg = over
 	} else {
 		cfg.Says = err.Error()

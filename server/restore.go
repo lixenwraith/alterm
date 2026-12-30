@@ -133,6 +133,12 @@ func (s *server) isBack() bool {
 func (s *server) bringBack(path string) {
 	defer time.AfterFunc(startGrace, s.idle)
 	defer close(s.back)
+	if s.cfg.Restore.Unread {
+		if file := s.waiting(path); file != "" {
+			s.say(0, "the sessions from before wait in %s, as the settings for them are refused", file)
+		}
+		return
+	}
 	k := s.shelve(path)
 	if k == nil {
 		return
@@ -149,6 +155,20 @@ func (s *server) bringBack(path string) {
 	for _, f := range run {
 		f()
 	}
+}
+
+// waiting is the file with the sessions of a server before, which this one has left for one that can read the settings
+// for them, "" for none
+func (s *server) waiting(path string) string {
+	dir := config.State(path)
+	if !s.cfg.Restore.Unread || dir == "" {
+		return ""
+	}
+	file := filepath.Join(dir, keptNow)
+	if _, err := os.Lstat(file); err != nil {
+		return ""
+	}
+	return file
 }
 
 // bring makes what lies on the shelf, and returns what has each session run. The file is read by

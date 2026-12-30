@@ -478,9 +478,12 @@ func TestTheForegroundIsToldAsItChanges(t *testing.T) {
 		{stop, "sh", dir},
 		{"(cd /usr; exec tail -f /dev/null)\n", "tail", "/usr"},
 		{stop, "sh", dir},
-		{"sleep 0.3 | sleep 60 | tail -f /dev/null\n", "sleep", dir},
+		{"sleep 61 | sleep 60 | tail -f /dev/null\n", "sleep", dir},
 		{"", "tail", dir},
 	} {
+		if s.typed == "" { // the pipeline's first ends once it was told of
+			unix.Kill(p.job.pid, unix.SIGKILL)
+		}
 		p.Write([]byte(s.typed))
 		p.tells(t, s.typed, s.name, s.dir)
 	}

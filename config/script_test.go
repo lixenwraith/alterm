@@ -241,7 +241,7 @@ on.back = function() alterm.run("no such") end`, "a.lua", false)
 		"\nsession = { shell = 'sh' }":                     "a.lua, line 2: session.shell: it is the server's, which reads the settings file alone",
 		"cursor.colour = 1":                                "a.lua, line 1: unknown key \"cursor.colour\"",
 		"alterm.run('tab.next')":                           "a.lua, line 1: alterm.run is for the function of a key or of what happens",
-		"line.insert['end'] = 'a'":                         "a.lua, line 1: unknown key \"line.insert.end\": it is line.insert.eof now, which alterm settings writes",
+		"line.insert['end'] = 'a'":                         "a.lua, line 1: unknown key \"line.insert.end\": alterm settings writes it as line.insert.eof",
 	} {
 		if _, err := scripted(nil, src, "a.lua", false); err == nil || err.Error() != want {
 			t.Errorf("%q: %v, not %s", src, err, want)

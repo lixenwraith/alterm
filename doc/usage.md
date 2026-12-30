@@ -244,6 +244,10 @@ rm -r "${XDG_STATE_HOME:-$HOME/.local/state}/alterm"
 
 A file that alterm cannot use is left there as `sessions.last` and not tried again.
 
+Where your settings for this, `[restore]`, are [refused](settings.md#the-file) as the server starts, it leaves what was
+kept as it is, brings nothing back and keeps nothing. Mend them, end the shells you have, and start alterm again: all is
+back then. `alterm replace` is refused meanwhile, as the next server would write over it.
+
 ## An update
 
 The server is the alterm it was started as, whatever is installed since. `alterm replace` puts the one you run in its

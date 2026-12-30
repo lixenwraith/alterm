@@ -1177,6 +1177,80 @@ func TestWithNoSavingNothingLies(t *testing.T) {
 	}
 }
 
+// A server that goes on without what its settings are refused for leaves what was kept, its lines too, where those for that
+// are among them: it says so, keeps nothing of its own over it and lets no alterm take its place, and the next with
+// settings that are read brings all of it back. With any other setting refused it is brought back at once
+func TestWhatWasKeptWaitsForSettingsThatAreRead(t *testing.T) {
+	t.Parallel()
+	const good = "[restore]\nevery = 1\nhistory = 50\n"
+	s := setStage(t, "alterm", good)
+	cmd := s.serves()
+	c := s.watcher()
+	c.opens("/usr", wire.Place{Name: "work"}, "sh", "-c", "echo a line kept; exec cat")
+	s.keeps("the session", func(l *layout) bool { return len(l.Sessions) == 1 && l.Tree.Groups[0].Name == "work" })
+	for end := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if b, err := os.ReadFile(s.shelf("1" + keptLines)); err == nil && bytes.Contains(b, []byte("a line kept")) {
+			break
+		} else if time.Now().After(end) {
+			t.Fatal("no line is kept", err)
+		}
+	}
+	cmd.Process.Kill()
+	s.ends(cmd)
+	files := func() string {
+		var all []string
+		for _, name := range []string{keptNow, "1" + keptLines} {
+			b, err := os.ReadFile(s.shelf(name))
+			all = append(all, fmt.Sprintf("%x %v", b, err))
+		}
+		return strings.Join(all, "\n")
+	}
+	was := files()
+	for _, bad := range []string{good + "[restore.programs]\nvi = 3\n", good + "[window\n"} {
+		os.WriteFile(s.settings, []byte(bad), 0o600)
+		if out, err := s.run("alterm", "-server", "-config", s.settings); err == nil {
+			t.Fatalf("with nobody to go on for the server starts by %q, %s", bad, out)
+		}
+		if out, err := s.run("alterm", "-server", "-anyway", "-config", s.settings); err != nil {
+			t.Fatalf("by %q no server starts, %v: %s", bad, err, out)
+		}
+		c := s.watcher()
+		if says, want := s.says(), "the sessions from before wait in "+s.shelf(keptNow)+", as the settings for them are refused"; len(c.tree.Groups) > 0 || says != want {
+			t.Errorf("by %q the server tells %q, and has\n%s", bad, says, c.holding())
+		}
+		c.opens("/", wire.Place{Name: "new"})
+		os.WriteFile(s.settings, []byte(good), 0o600)
+		if out, err := s.run("alterm", "replace"); err == nil || !strings.Contains(out, "the sessions from before wait in "+s.shelf(keptNow)) {
+			t.Errorf("another takes its place, %v: %s", err, out)
+		}
+		time.Sleep(1200 * time.Millisecond) // past a save, were there any
+		if out, err := s.run("alterm", "kill", "new"); err != nil {
+			t.Fatal(err, out)
+		}
+		c.nc.Close()
+		if is := files(); is != was {
+			t.Fatalf("by %q what was kept is\n%s\nand was\n%s", bad, is, was)
+		}
+	}
+	os.WriteFile(s.settings, []byte("[window]\ntext_size = 1\n"+good), 0o600)
+	for end := time.Now().Add(10 * time.Second); s.says() != "" || len(s.sessions("alterm")) > 0; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("the server does not end")
+		}
+	}
+	if out, err := s.run("alterm", "-server", "-anyway", "-config", s.settings); err != nil {
+		t.Fatal(err, out)
+	}
+	t.Cleanup(func() { s.run("alterm", "kill", "work") })
+	c = s.watcher()
+	if len(c.tree.Groups) != 1 || c.tree.Groups[0].Name != "work" || !strings.HasPrefix(s.says(), "1 session is back of 1, ") {
+		t.Fatalf("with another setting refused there is\n%s", c.holding())
+	}
+	if out, err := s.run("alterm", "read", "-pane", "1", "-all"); err != nil || !strings.Contains(out, "a line kept") {
+		t.Errorf("its lines are %q, %v", out, err)
+	}
+}
+
 // A file that ends the server as it is brought back, or is refused, is not tried again: the next
 // start has no session, says where the file is, and leaves it there. A file that another may read
 // is refused, and one whose shell does not start is for the next start.

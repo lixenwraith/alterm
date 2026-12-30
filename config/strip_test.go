@@ -92,8 +92,8 @@ func sound(s *Strip) bool {
 // number too, and so is the strip as it was spelled before, saying where that went
 func TestAPieceIsRefusedByItsKey(t *testing.T) {
 	for text, want := range map[string]string{
-		`strip = "tabs"`:                                                `unknown key "strip": it is strip.row now`,
-		`strip = true`:                                                  `unknown key "strip": it is strip.row now`,
+		`strip = "tabs"`:                                                `unknown key "strip": alterm settings writes it as strip.row`,
+		`strip = true`:                                                  `unknown key "strip": alterm settings writes it as strip.row`,
 		"[strip]\nrow = \"never\"":                                      `strip.row: "never" is not always or tabs`,
 		"[strip]\nat = \"bottom\"":                                      `strip.at: "bottom" is not foot or top`,
 		"[strip]\nalign = \"right\"":                                    `strip.align: "right" is not left or center`,

@@ -460,7 +460,7 @@ func TestAnOlderFileIsWrittenAnew(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := read([]byte(text), false); err == nil || !strings.Contains(err.Error(), ", which alterm settings writes") || strings.Contains(err.Error(), "\n") {
+		if _, err := read([]byte(text), false); err == nil || !strings.Contains(err.Error(), ": alterm settings writes it as ") || strings.Contains(err.Error(), "\n") {
 			t.Errorf("%q is refused with %v", text, err)
 		}
 		if !anewHolds(t, []byte(text), tree) {

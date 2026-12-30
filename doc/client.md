@@ -314,8 +314,9 @@ lays out its frames and `config` reads its settings.
 - A file from before v0.50.0 had its keys in two tables and some settings in none (`config/older.go`). It is read as it
   meant, and each value of it laid over `alterm.toml`'s own text, a list's as it was written, so that the file made is in
   order and has today's comments; it was no use to move 200 keys one by one, each behind the last of a table that was not
-  there. The two are compared as above, `Config` for `Config`, but for what no longer reads the old: a test holds each
-  command to the keys that the older rules gave it. Nothing else reads that form: a start refuses it by its first line.
+  there. The two are compared as above, `Config` for `Config`, and a test holds each command to the keys that the older
+  rules gave it. A start reads that form too, and says by its first line what writes it anew; a reload and a script's
+  commands refuse it.
 
 ## The settings' script
 
@@ -360,6 +361,10 @@ lays out its frames and `config` reads its settings.
 - What is wrong is told by its line: of a value its key's, found among the file's tokens, or where a
   default is refused for it that of what it is refused for; of a file that does not parse the first
   line with which what comes before fails alike, as the parser names the line after for some.
+- A start goes on where a reload does not (`config.LoadRest`): a client that ends with its words on standard error says
+  them to nobody on a desktop, and to who logs in by it nothing more at all. What is at fault is taken out of the file's
+  tree and that read anew, until nothing is: of a clash the key refused, and of what only a default is refused for that
+  which it is refused for, as `prefix` where that is empty. A test holds what is left to a file without those lines.
 - The view stays where it is, scrolled back or in the mode, and so do what is selected and a zoom.
   A session is told its new size where the strip's row comes or goes. The strip's commands are ended
   and run again, their places empty until each has printed; and a drag held as the pointer is the
