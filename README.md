@@ -1793,7 +1793,8 @@ right = [{ time = "%F %T ", utc = true, style = "#afd7d7" }]
 - As it narrows, the tabs but the one shown lose their title and name, then what is at the right
   gives way from its first cell on, so that its last piece stays the longest, then tabs do, and
   what is at the left last.
-- A message or a text typed takes the tabs' place, and what it needs of the right's. Where the
+- A message or a text typed takes the tabs' place, behind the number and the marks of the one shown where that is
+  synced, and what it needs of the right's. Where the
   view stands, scrolled back or in the mode, is said before what is at the right, in the shown
   tab's style.
 

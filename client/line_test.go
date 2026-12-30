@@ -773,6 +773,14 @@ func TestALineInASyncedTabIsTheShells(t *testing.T) {
 			p.passes(time.Second)
 			p.press(keys("\x1b0ib")...) // and vi's keys are here again
 			p.is(fmt.Sprintf("seed %d, at last", seed), "b"+line, 1, "")
+			pressed = append(pressed, keys("\x03")...)
+			p.press(keys("\x03")...)
+			p.passes(time.Second)
+			p.line, p.at = []rune("another client's"), 16 // which hands that over as the tab is synced, where this has none
+			turns()
+			if p.goes(); string(p.line) != "another client's" {
+				t.Errorf("seed %d: with no line here the shell is left %q of another client's", seed, string(p.line))
+			}
 		})
 	}
 	if turned < 2000 || went < 3000 || handed < 200 {

@@ -465,6 +465,7 @@ func TestASyncedTabIsTold(t *testing.T) {
 				t.Errorf("%q: synced, %d cells of the line are lit, and the panes have %d rows of %d", c.text, lit(), now, rows)
 			}
 			o.press("alt_f")
+			o.message, o.owed = "what alterm says", true // which has the tabs' place
 			o.settles()
 			if frame, _ := o.term.last(); !strings.Contains(texts(frame, 60)[row], strings.TrimSpace(o.cfg.Strip.Synced.Mark)) {
 				t.Errorf("%q: with a pane filling it the strip reads %q", c.text, texts(frame, 60)[row])

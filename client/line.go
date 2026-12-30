@@ -171,7 +171,7 @@ func (c *client) shares() {
 			continue
 		}
 		if p.Synced {
-			if l.whose == ours && !l.returning && prompted(&s.screen.State) {
+			if l.whose == ours && !l.returning && prompted(&s.screen.State) && l.text.Buffer.String() != "" { // else another client may have some
 				c.handsOver(s, true)
 			}
 			if s == c.focus {

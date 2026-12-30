@@ -62,6 +62,7 @@ type shot struct {
 	Tabs            []Tab
 	Current         int
 	Leads, Bare     bool
+	Synced          bool
 	Prefix, Message string
 	Asks, Text      string
 	List            *List
@@ -78,7 +79,7 @@ func (v *single) Damage(rows []uint64, scrolled int) { v.pane.Damage(rows, scrol
 
 func (v *single) Draw(s *shot) Cursor {
 	f := &Frame{Left: s.Left, Right: s.Right, Tabs: s.Tabs, Current: s.Current, Leads: s.Leads, Bare: s.Bare, Prefix: s.Prefix, Message: s.Message,
-		Asks: s.Asks, Text: s.Text, List: s.List}
+		Asks: s.Asks, Text: s.Text, List: s.List, Synced: s.Synced}
 	if p, place := &v.pane, (Rect{W: v.W, H: v.H}); s.Screen != nil {
 		if !s.Bare {
 			if place.H = max(v.H-1, 0); v.Top {

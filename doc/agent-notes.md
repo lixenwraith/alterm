@@ -353,6 +353,10 @@ techniques, a bullet each. Delete a note the code has since made impossible.
 - A client is driven against a tree by `hub` (client/hub_test.go), a stand-in server that does each
   `Change` and answers when it is told to. Where a test sends its own trees they are those a server
   sends, or `sound` ends the client.
+- `terminal.EventKey` is 0. `hub` took a key for an event whose type is not that and so noted none, and a property that
+  compared what two of them had been typed held on two empty lists: count what was noted, and not what was pressed.
+- What a client hands a shell, or asks of it, is tried with a second client on the same pane, whose own line is empty: it
+  undid what the first had handed over.
 - That keys typed behind a focus wait is found with the server stopped as they come (SIGSTOP), a hundred
   times: one that answers at once hides it.
 - A program's name follows its shell's by a moment, `shell` and then `sh`: two clients are compared once

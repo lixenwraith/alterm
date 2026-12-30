@@ -42,8 +42,8 @@ func read(cells []terminal.Cell) string {
 }
 
 // Whatever stands on the strip, at any width, nothing lies over anything else: the left, the tabs,
-// in the middle where they are to be and have the room, or what alterm says, where the view stands
-// and the prefix's name, and the right. As it narrows the tabs but the one shown lose their names,
+// in the middle where they are to be and have the room, or what alterm says, behind the one shown where that is
+// synced, where the view stands and the prefix's name, and the right. As it narrows the tabs but the one shown lose their names,
 // then the right its first cells, then the tabs go but the one shown, and then the left its last.
 func TestWhatStandsOnTheStripHasItsPlace(t *testing.T) {
 	rng := rand.New(rand.NewPCG(21, 22))
@@ -93,6 +93,7 @@ func TestWhatStandsOnTheStripHasItsPlace(t *testing.T) {
 		if rng.IntN(6) == 0 {
 			f.Mode, f.Asks, f.Text = &Mode{Line: 7, Lines: 9}, "find", text(60)
 		}
+		f.Synced = rng.IntN(3) == 0
 		v := single{View: View{Bar: new(owner(own)), Lit: new(owner(lits)), Center: rng.IntN(2) == 0}}
 		v.Resize(w, 1)
 		cursor := v.Draw(f)
@@ -152,6 +153,10 @@ func TestWhatStandsOnTheStripHasItsPlace(t *testing.T) {
 			}
 			blank := terminal.Cell{Rune: ' ', Fg: owner(own).Fg, Bg: owner(own).Bg}
 			said = append([]terminal.Cell{blank}, said...)
+			if tab := f.Tabs[f.Current]; f.Synced {
+				said = append(alone(tab.Short, tab.Style), said...)
+				counts["said behind a synced tab"]++
+			}
 			whole, goesOn := len(said)+len(text), -1 // the cell a text typed goes on at
 			if l != min(len(left), max(room-min(whole, room/2), 0)) || r != min(len(right), max(room-l-whole, 0)) {
 				t.Fatalf("step %d, %d wide: %d cells of %d for what is said, beside %d of %d and %d of %d", step, w, len(middle), whole, l, len(left), r, len(right))
@@ -238,7 +243,7 @@ func TestWhatStandsOnTheStripHasItsPlace(t *testing.T) {
 			}
 		}
 	}
-	for _, what := range []string{"every name", "the shown one's name", "the right cut", "tabs left out", "the left cut", "said with room", "said with less"} {
+	for _, what := range []string{"every name", "the shown one's name", "the right cut", "tabs left out", "the left cut", "said with room", "said with less", "said behind a synced tab"} {
 		if counts[what] < 500 {
 			t.Errorf("%s: %d strips, too few to tell", what, counts[what])
 		}

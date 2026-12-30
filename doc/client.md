@@ -121,7 +121,8 @@ lays out its frames and `config` reads its settings.
   at its ends that would join what the settings have beside it.
 - A tab's title and program are those of its pane with the focus, and its marks tell of any of its panes.
 - That a tab is synced shows as the tree says it, ahead of any key typed since, in the shown tab and in another: its style
-  goes over the bell's, its mark stands behind a text with no `{marks}`, and its pieces do not wait for the prefix.
+  goes over the bell's, its mark stands behind a text with no `{marks}`, its pieces do not wait for the prefix, and the
+  shown one's stand ahead of what alterm says, as a client that comes may have a message until its first key.
 - A style lies over the strip's own as it is drawn (`view.Over`). The strip's own with none set is
   the terminal's two colors swapped, which is a cell reversed with neither named: a color set
   over that is the other one of the cell's.
