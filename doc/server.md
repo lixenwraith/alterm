@@ -377,7 +377,8 @@ groups, of 70 panes, that is 9 KB.
   100,000 lines at worst, is whole or nothing, and would bring back a dead program's modes.
 - With a program on the alternate screen they go on from history to the main screen behind it, as far as that is
   written: what the shell showed as the program was started.
-- Left out of them are where links lead and an underline's color.
+- Left out of them are where links lead and an underline's color; and what a program concealed (SGR 8), in whose place
+  are spaces, so that it lies in no file and no later server shows it.
 
 ### A program's arguments
 

@@ -1825,9 +1825,10 @@ func (o *shown) shows(texts []string, not ...string) {
 // An alterm v0.44.0 as it was released never meets a message that it would refuse for bytes left over, nor
 // does this one of it, though the two speak one version of the messages: it shows a session of this server's
 // that reads with no echo, searches it and goes on, as this one does at a server of its; what a client asks by an
-// expression that server looks for as it stands, and says so by what it does not say. Neither closes on the other
+// expression that server looks for as it stands, and says so by what it does not say. Neither closes on the other,
+// and a session with concealed text goes to that server and comes back
 func TestAnAltermOfBeforeAndThisOneTellEachOther(t *testing.T) {
-	const program = `echo here one; stty -echo; read x; stty echo; echo "[$x]"; i=0; while [ $i -lt 40 ]; do echo "line $i"; i=$((i + 1)); done; printf '\033]133;A\a$ '; read y; echo "<$y>"; read z`
+	const program = `echo here one; stty -echo; read x; stty echo; echo "[$x]"; i=0; while [ $i -lt 40 ]; do echo "line $i"; i=$((i + 1)); done; printf '\033]133;A\a$ '; read y; printf '<%s> \033[8mveiled\033[m.\n' "$y"; read z; echo "($z)"; read z`
 	for _, c := range []struct{ server, client string }{{"alterm", of0440}, {of0440, "alterm"}, {"alterm", "alterm"}} {
 		t.Run(c.client+" at a server "+c.server, func(t *testing.T) {
 			t.Parallel()
@@ -1877,11 +1878,22 @@ func TestAnAltermOfBeforeAndThisOneTellEachOther(t *testing.T) {
 			o.p.Write([]byte("q")) // out of the mode, and it types on
 			o.shows([]string{"line 39", "$"}, "here one")
 			o.p.Write([]byte("typed\r"))
-			o.shows([]string{"<typed>"})
+			veiled := map[bool]string{true: "<typed>       .", false: "<typed> veiled."}
+			o.shows([]string{veiled[is && c.client == "alterm"]})
 			if out, err := s.run(c.client, "ls"); err != nil || !strings.Contains(out, "main") {
 				t.Errorf("it lists %q, %v", out, err)
 			}
 			a.shows(id, "<typed>")
+			if is && c.client == "alterm" { // that one takes what is concealed, shows it, and hands it back as it was
+				s.replaced(of0440)
+				o.p.Write([]byte("on\r"))
+				o.shows([]string{"(on)"})
+				n := s.showsIn(t, of0440, id)
+				n.shows([]string{"(on)", veiled[false]})
+				n.p.Close()
+				s.replaced("alterm")
+				s.showsIn(t, "alterm", id).shows([]string{"(on)", veiled[true]})
+			}
 			if a.list(); a.eof {
 				t.Error("the server let the client go")
 			}

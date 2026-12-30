@@ -112,21 +112,27 @@ Closes with them answered as terminal's encoder sends each, or the item dropped 
 - Priority: P3
 - Affected files: `core/`, `server/`, `client/`
 
-The core in Go passes 522 of esctest's 640 tests, and each it fails asks for
+The core in Go passes 523 of esctest's 640 tests, and each it fails asks for
 what `esctestApart` in `core/coretest` names; vttest's walk differs from tmux
 where `vttestApart` says. Owed, past a window's operations and what a terminal
 with no keyboard, printer or status line of its own answers:
 
 - 132 columns, DECCOLM and modes 40 and 41: the core cannot ask for a size, so
   the boundary carries the question first; 5 tests, and vttest's clear
-- DECBKM and X10's mouse mode, a bit of `core.Mode` each
-- concealed text: `terminal.Cell` has no bit for it; 1 test
 - colors by CIE, TekHVC and rgbi, which Xlib's color management reads: 21 tests
 - VT52 mode, a second parser and its own keys: vttest's four screens, which no
   program met here sends
 
 Closes with each line's case at its tier and its row of `esctestApart` or
 `vttestApart` gone, or the line dropped as never owed.
+
+## A screen read by a script says nothing of concealed text
+
+- Priority: P3
+- Affected files: `client/script.go`
+
+`alterm read -styles` prints what a program concealed with no word that it is: an extra's `Kind` has `core.Concealed`.
+Closes with SGR 8 ahead of it and 28 behind, and a word whether `alterm read` with no styles leaves it out.
 
 ## A script is not run on Windows
 

@@ -931,6 +931,12 @@ func (v *VT) sgr() {
 				v.ink.Under, v.ink.Kind = c, core.UnderRGB
 			}
 			continue
+		case p == 8: // concealed: the pen has a rune
+			v.pen.Rune = 1
+			v.mix()
+		case p == 28:
+			v.pen.Rune = 0
+			v.mix()
 		}
 		i += parts
 	}

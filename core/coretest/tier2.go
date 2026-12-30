@@ -82,7 +82,10 @@ func linked(y int, want string, uris ...string) func(*testing.T, core.Core) {
 	}
 }
 
-// unders checks the underline's colors along the top row, their links aside
+// concealed is what a concealed cell has beside it, but for a link
+var concealed = core.Extra{Kind: core.Concealed}
+
+// unders checks the underline's colors along the top row, and what is concealed, their links aside
 func unders(want ...core.Extra) func(*testing.T, core.Core) {
 	return func(t *testing.T, k core.Core) {
 		for x, w := range want {
@@ -443,6 +446,14 @@ var tier2Cases = []kase{
 		check: unders(core.Extra{}, core.Extra{Under: color.RGB{R: 1, G: 2, B: 3}, Kind: core.UnderRGB}, core.Extra{},
 			core.Extra{Under: color.RGB{R: 9}, Kind: core.UnderIndex}, core.Extra{},
 			core.Extra{Under: color.RGB{R: 4, G: 5, B: 6}, Kind: core.UnderRGB}, core.Extra{})},
+	{name: "a cell written concealed says so beside its rune and its link, and no underline's color, wherever it goes", tier: Tier2,
+		in:     "\x1b[58;5;3m\x1b[8ma\x1b[4mb漢\x1b7\x1b[28mc\x1b[8;24md\x1b[0me\x1b8f\x1b[mg\x1b]8;;u\a\x1b[8mh\x1b]8;;\a\x1b[1;1;1;2;24$r\x1b[1;1H\x1b[@",
+		screen: []string{" ab漢fgh"}, cursor: [2]int{0, 0},
+		check: all(unders(core.Extra{}, concealed, concealed, concealed, concealed, concealed, core.Extra{}, concealed), linked(0, ".......a", "u")), apart: noAreas},
+	{name: "what is concealed is the pen's: SGR 0 and 28, DECSTR and RIS end it, DECSC keeps it and a report has it", tier: Tier2,
+		in:     "\x1b[8;1ma\x1bP$qm\x1b\\\x1b[1;1;1;1#|\x1b7\x1b[0mb\x1bP$qm\x1b\\\x1b[1;1;1;2#|\x1b8\x1b[Cc\x1b[28md\x1b[8m\x1b[!pe\x1b[8;4;58:5:9m\x1bP$qm\x1b\\\x1b[28m\x1bP$qm\x1b\\",
+		screen: []string{"abcde"}, cursor: [2]int{5, 0}, replies: "\x1bP1$r0;1;8m\x1b\\\x1b[0;1;8m\x1bP1$r0m\x1b\\\x1b[0m\x1bP1$r0;4;8;58:5:9m\x1b\\\x1bP1$r0;4;58:5:9m\x1b\\",
+		check: unders(concealed, core.Extra{}, concealed, core.Extra{}, core.Extra{}), apart: noAreas},
 	{name: "rows of no link and no underline's color hold no plane, and a row erased whole none", tier: Tier2,
 		in:     "\x1b[58;5;3m\x1b[1;31mab\x1b]8;;u\a\x1b]8;;\acd\r\n\x1b]8;;u\aef\x1b]8;;\a\x1b[2K",
 		screen: []string{"abcd"}, cursor: [2]int{2, 1}, check: func(t *testing.T, k core.Core) {

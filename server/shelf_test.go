@@ -514,6 +514,34 @@ func TestASessionsLinesComeBackAsTheyWere(t *testing.T) {
 	}
 }
 
+// What a program conceals is in no file of its lines, and spaces are where it was, a wrap's end among them:
+// so no server after this one shows it, nor does who reads the file
+func TestConcealedTextIsNotKept(t *testing.T) {
+	for _, over := range []string{"", "\x1b[?1049h"} {
+		k := vt.New(10, 3, 100)
+		k.Feed([]byte("id \x1b[8;4mhunter2漢\x1b[m ok\r\none\r\n\x1b[8msecret\x1b[28mshown\r\nlast" + over))
+		b := slices.Clone((&scribe{}).lines(ofCore(k), 100, true))
+		for _, part := range []string{"hun", "ter2", "漢", "sec", "ret"} {
+			if bytes.Contains(b, []byte(part)) {
+				t.Errorf("%q is kept in %q", part, b)
+			}
+		}
+		back, got := vt.New(10, 3, 100), []string(nil)
+		if err := feedLines(back, b); err != nil {
+			t.Fatal(err)
+		}
+		n := int(back.State().History + back.State().Rows)
+		cells := make([]core.Cell, 10*n)
+		back.Rows(cells, -int(back.State().History), n)
+		for y := range n {
+			got = append(got, row(cells[y*10:(y+1)*10]))
+		}
+		if want := []string{"id", "   ok", "one", "      show", "n", "last", ""}; !slices.Equal(got, want) {
+			t.Errorf("behind %q its lines come back as %q, want %q", over, got, want)
+		}
+	}
+}
+
 // Whatever a file of lines holds, its sum made good, it is refused, or it does no more than show text
 func FuzzAnyLinesAreTextOrRefused(f *testing.F) {
 	for seed := range uint64(30) {

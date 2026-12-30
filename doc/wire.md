@@ -24,7 +24,8 @@ offset  size  field
 Every number in a payload is little-endian. Cells cross as they lie in memory,
 twelve bytes each, and their extras eight, which a `Hello` checks: it carries a
 known cell and a known extra beside the version, 10, and a peer that lays either
-out otherwise, or speaks another version, is refused. The version is told of one refused, so
+out otherwise, or speaks another version, is refused. An extra may say that its cell is
+[concealed](core.md#extras), which a client of before v0.48.0 draws as any. The version is told of one refused, so
 a client knows an older server from a newer.
 
 The version moves where a peer of before would read another thing than is meant. A message to the server

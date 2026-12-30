@@ -576,7 +576,7 @@ func (v *VT) deleteCells(y, x, n int) {
 // origin mode reset and the cursor at the first
 func (v *VT) align() {
 	v.top, v.bot, v.lft, v.rgt = 0, v.rows-1, 0, v.cols
-	v.origin, v.pen.Attrs = false, v.pen.Attrs&(terminal.AttrFgColor|terminal.AttrBgColor)
+	v.origin, v.pen.Attrs, v.pen.Rune = false, v.pen.Attrs&(terminal.AttrFgColor|terminal.AttrBgColor), 0
 	v.mix()
 	v.moveTo(0, 0)
 	v.eraseRows(0, v.rows-1)

@@ -505,6 +505,8 @@ type scribe struct {
 	out    []byte
 	cells  []core.Cell
 	wraps  []uint64
+	planes []uint64 // the rows that may hold an extra, and one's
+	extras []core.Extra
 	starts []int // where in out a line begins, one of some hundred
 }
 
@@ -596,11 +598,13 @@ func (w *scribe) read(k core.Core, st *core.State, y, n int) {
 	}
 	w.cells = slices.Grow(w.cells[:0], n*cols)[:n*cols]
 	k.Rows(w.cells[:above*cols], y, above)
+	w.hides(k, w.cells[:above*cols], cols, y, above)
 	w.wraps = k.Wraps(w.wraps, y, above)
 	if behind == 0 {
 		return
 	}
 	k.Rows(w.cells[above*cols:], core.Behind+y+above, behind)
+	w.hides(k, w.cells[above*cols:], cols, core.Behind+y+above, behind)
 	for i, word := range k.Wraps(nil, core.Behind+y+above, behind) {
 		for ; word != 0; word &= word - 1 {
 			at := above + (i<<6 | bits.TrailingZeros64(word))
@@ -609,6 +613,24 @@ func (w *scribe) read(k core.Core, st *core.State, y, n int) {
 		}
 	}
 	w.wraps = append(w.wraps, make([]uint64, max((n+63)>>6-len(w.wraps), 0))...)
+}
+
+// hides puts spaces for the concealed ones of n rows' cells from row y on: a file has none, nor does the next
+// server show what no client did
+func (w *scribe) hides(k core.Core, cells []core.Cell, cols, y, n int) {
+	w.planes = k.Planes(w.planes, y, n)
+	for i, word := range w.planes {
+		for ; word != 0; word &= word - 1 {
+			at := i<<6 | bits.TrailingZeros64(word)
+			w.extras = slices.Grow(w.extras[:0], cols)[:cols]
+			k.Extras(w.extras, y+at, 1)
+			for x := range w.extras {
+				if c := &cells[at*cols+x]; w.extras[x].Kind&core.Concealed != 0 {
+					c.Rune, c.Attrs = ' ', c.Attrs&^(terminal.AttrWide|terminal.AttrSpacer)
+				}
+			}
+		}
+	}
 }
 
 // ended is whether no line is begun in what is written from head on

@@ -112,8 +112,14 @@ func Read(line []byte, under terminal.Cell) (pieces []Piece) {
 		if c.Rune >= core.ClusterFirst {
 			runes = strings.Map(text, string(k.Cluster(nil, c.Rune)))
 		}
+		extra := core.Extra{Under: extras[i].Under, Kind: extras[i].Kind &^ core.Concealed}
+		if extras[i].Kind&core.Concealed != 0 {
+			if runes = " "; c.Attrs&terminal.AttrWide != 0 {
+				runes = "  "
+			}
+			conceal(&c)
+		}
 		c.Rune, c.Attrs = 0, c.Attrs&^terminal.AttrWide
-		extra := core.Extra{Under: extras[i].Under, Kind: extras[i].Kind}
 		n := len(pieces)
 		joined := ""
 		if n > 0 && runes[0] >= utf8.RuneSelf {
