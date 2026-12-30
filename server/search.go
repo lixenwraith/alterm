@@ -42,15 +42,31 @@ func (p *pace) stepped(fed uint64) { p.busy, p.fed, p.last = fed != p.fed, fed, 
 // storage by each step, and how often its session had been fed as the last began
 type seeker struct {
 	q     *wire.Search
-	s     *lines.Search
+	s     finder
 	cells []core.Cell
 	wraps []uint64
 	fed   uint64
 }
 
-// newSeeker is q's search, its lines numbered from the top row the client had, 0
-func newSeeker(q *wire.Search) *seeker {
-	return &seeker{q: q, s: lines.NewSearch(q.Text, lines.Spot{Line: int64(q.From.Row), X: q.From.X}, q.Back)}
+// finder is what reads the rows of a search: it is handed those Next names, and with none named the search is
+// over once Read had that too
+type finder interface {
+	Next(oldest, end int64, most int) (first int64, n int)
+	Read(cells []core.Cell, cols int, first int64, wraps []uint64, names []string) (lines.Selection, bool)
+}
+
+// newSeeker is q's search, its lines numbered from the top row the client had, 0, or its answer where that is an
+// expression to be refused
+func newSeeker(q *wire.Search) (*seeker, *wire.Found) {
+	from := lines.Spot{Line: int64(q.From.Row), X: q.From.X}
+	if !q.Expr {
+		return &seeker{q: q, s: lines.NewSearch(q.Text, from, q.Back)}, nil
+	}
+	e, err := lines.NewExpression(q.Text, from, q.Back, q.Lines)
+	if err != nil {
+		return nil, &wire.Found{Session: q.Session, N: q.N, Expr: true, Lines: q.Lines, Status: -1, Why: err.Error()}
+	}
+	return &seeker{q: q, s: e}, nil
 }
 
 // look makes m the client's search, in the place of any before it: with no text, of none
@@ -89,8 +105,7 @@ func (c *conn) next() *wire.Search {
 func (c *conn) search() {
 	defer c.s.gate.leave()
 	for q := c.next(); q != nil; q = c.next() {
-		s := newSeeker(q)
-		var f *wire.Found
+		s, f := newSeeker(q)
 		for f == nil && c.asked.Load() == q {
 			if c.s.gate.shut.Load() {
 				c.s.gate.pass()
@@ -121,24 +136,33 @@ func (ss *session) step(s *seeker) *wire.Found {
 	if st.Modes&core.ModeAltScreen == 0 { // whose program draws every row
 		oldest -= int64(st.History)
 	}
-	first, n := int64(0), 0
+	first, n, most := int64(0), 0, max(min(stepRows, stepCells/cols), 1)
+	if q.Expr { // whose matching leaves nothing of the last step's cells at hand: it is to hold no session longer
+		most = (most + 1) / 2
+	}
 	if anew == 0 {
-		first, n = s.s.Next(oldest, top+int64(st.Rows), max(min(stepRows, stepCells/cols), 1))
+		first, n = s.s.Next(oldest, top+int64(st.Rows), most)
 	}
 	s.cells = slices.Grow(s.cells[:0], n*cols)[:n*cols]
 	ss.core.Rows(s.cells, int(first-top), n)
 	s.wraps = ss.core.Wraps(s.wraps, int(first-top), n)
 	names := ss.names
 	ss.mu.Unlock()
-	if n == 0 {
-		return &wire.Found{Session: q.Session, N: q.N, Lines: st.Lines, Status: -1}
+	var m lines.Selection
+	ok := false
+	if anew == 0 {
+		if m, ok = s.s.Read(s.cells, cols, first, s.wraps, names); !ok && n > 0 {
+			return nil
+		}
 	}
-	m, ok := s.s.Read(s.cells, cols, first, s.wraps, names)
-	if !ok {
-		return nil
+	f := &wire.Found{Session: q.Session, N: q.N, Found: ok, Expr: q.Expr, Lines: st.Lines, Status: -1}
+	if e, is := s.s.(*lines.Expression); is {
+		f.Cut = e.Cut()
 	}
-	at := func(p lines.Spot) wire.Spot { return wire.Spot{Row: int(p.Line - top), X: p.X} }
-	return &wire.Found{Session: q.Session, N: q.N, Found: true, Lines: st.Lines, First: at(m.Start), Last: at(m.End), Status: -1}
+	if at := func(p lines.Spot) wire.Spot { return wire.Spot{Row: int(p.Line - top), X: p.X} }; ok {
+		f.First, f.Last = at(m.Start), at(m.End)
+	}
+	return f
 }
 
 // wheresMost is how many cells a client may ask for ahead of the answers

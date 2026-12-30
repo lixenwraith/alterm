@@ -1144,11 +1144,21 @@ func TestWhatAClientWaitsForComesAcrossAHandOver(t *testing.T) {
 			a.send(typed(id, "\n")) // while its program writes a search rests between its steps
 			a.until("the program's lines", func(wire.Message) bool { return a.states[id].Lines > was+100 })
 			a.send(&wire.Search{Session: id, N: 7, Back: true, Lines: a.states[id].Lines, From: wire.Spot{Row: 5}, Text: "none"})
-			asked := time.Now()
+			b.send(&wire.Search{Session: id, N: 8, Back: true, Expr: true, Lines: a.states[id].Lines, From: wire.Spot{Row: 5}, Text: "n+one"})
+			b.send(&wire.List{}) // and what it asked behind that is answered too
 			s.replaced("alterm")
-			f := a.until("its answer", func(m wire.Message) bool { _, ok := m.(*wire.Found); return ok }).(*wire.Found)
-			if f.N != 7 || f.Found {
-				t.Errorf("after %v it is answered %+v", time.Since(asked), f)
+			for c, n := range map[*client]uint32{a: 7, b: 8} {
+				listed := c == a
+				c.until("its answer", func(m wire.Message) bool {
+					if _, ok := m.(*wire.Sessions); ok {
+						listed = true
+					}
+					f, ok := m.(*wire.Found)
+					if ok && (f.N != n || f.Found || f.Expr != (n == 8) || f.Why != "") {
+						t.Errorf("it is answered %+v", f)
+					}
+					return ok && listed
+				})
 			}
 			s.put("stop")
 		}},

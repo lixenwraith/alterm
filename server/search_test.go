@@ -256,6 +256,56 @@ func (c *client) ask(n uint32, text string) {
 	c.until("a refusal", func(m wire.Message) bool { _, ok := m.(*wire.Error); return ok })
 }
 
+// A text said to be an expression is looked for as one, in whole lines wherever they wrap, both ways, and the answer
+// says so; one that is none is refused by an answer that says why, and one that is too large, and the client goes on.
+// A line too long to be read as one is read in parts, which is told, and a plain text is told of as it was
+func TestAnExpressionIsAnsweredAsOne(t *testing.T) {
+	start, programs := fakes(1)
+	a := dial(t, serve(t, config.Config{History: 20_000}, start), true)
+	id := a.attach(0, 20, 5)
+	f, n := <-programs, uint32(0)
+	ask := func(back, expr bool, text string) string {
+		t.Helper()
+		n++
+		q := &wire.Search{Session: id, N: n, Back: back, Expr: expr, Lines: a.states[id].Lines, From: wire.Spot{Row: 4, X: 20}, Text: text}
+		if !back {
+			q.From = wire.Spot{Row: -20_000, X: -1}
+		}
+		f := a.found(q)
+		if f.Expr != expr || f.Status != -1 || !expr && (f.Cut || f.Why != "") {
+			t.Errorf("%q, an expression: %v, is answered %+v", text, expr, f)
+		}
+		cut := ""
+		if f.Cut {
+			cut = ", a line in parts"
+		}
+		if !f.Found {
+			return f.Why + cut
+		}
+		return fmt.Sprintf("%d,%d to %d,%d%s", int(f.Lines)+f.First.Row, f.First.X, int(f.Lines)+f.Last.Row, f.Last.X, cut)
+	}
+	f.write("one Error: 12 of a line\r\ntwo error: 7 of another\r\nand cafe\u0301\r\nend")
+	a.shows(id, "end")
+	for _, c := range []struct {
+		back, expr bool
+		text, want string
+	}{
+		{false, true, `error: \d+ of a line$`, "0,4 to 1,2"}, {false, true, `error: \d+ OF a`, ""}, {true, true, `^\w+ error: \d of.*r$`, "2,0 to 3,2"}, {true, true, `line$|\d`, "2,11 to 2,11"},
+		{true, true, `caf\x{e9}`, "4,4 to 4,7"}, {true, true, `\bcaf[é]$`, "4,4 to 4,7"}, {false, true, "x*", ""}, {false, true, "a(b", "missing closing ): `a(b`"},
+		{true, true, "(abc){900}", "too large an expression"}, {true, true, "end", "5,0 to 5,2"}, {true, false, `d+`, ""}, {true, false, "err", "2,4 to 2,6"},
+	} {
+		if got := ask(c.back, c.expr, c.text); got != c.want {
+			t.Errorf("%q, back %v, an expression: %v: %q, want %q", c.text, c.back, c.expr, got, c.want)
+		}
+	}
+	f.write("\r\n" + strings.Repeat("0123456789", 5_000))
+	f.write(strings.Repeat("0123456789", 5_000) + "\r\nlast")
+	a.shows(id, "last")
+	if one, other, none := ask(true, true, "0123456789$"), ask(true, true, "^0"), ask(true, true, "l.st"); !strings.HasSuffix(one, "a line in parts") || !strings.HasSuffix(other, "a line in parts") || none != "5006,0 to 5006,3" {
+		t.Errorf("of a line of 100,000 cells: %q and %q, and beneath it %q", one, other, none)
+	}
+}
+
 // A search has the runes of each cluster its session made, one made since the last among
 // them: a letter is found with its mark typed and without, and not with another
 func TestASearchHasTheRunesOfTheClusters(t *testing.T) {
@@ -469,11 +519,16 @@ func TestAClientIsToldWhereANewWidthTookACell(t *testing.T) {
 // more than it may, each line that the program writes while one holds the session is shown before a few more
 // have gone by, all are there after it, and it ends
 func TestASearchOfAMillionLinesHoldsNoSession(t *testing.T) {
-	t.Run("a text", func(t *testing.T) { holdsNone(t, stepRows, false) })
-	t.Run("a cell of another width", func(t *testing.T) { holdsNone(t, 2*stepRows, true) })
+	t.Run("a text", func(t *testing.T) { holdsNone(t, stepRows, false, wire.Search{Text: "none"}) })
+	t.Run("a text of its lines", func(t *testing.T) { holdsNone(t, stepRows, false, wire.Search{Text: strings.Repeat("line", 256)}) })
+	t.Run("an expression", func(t *testing.T) { holdsNone(t, stepRows/2, false, wire.Search{Text: "none$", Expr: true}) })
+	t.Run("one as dear as is taken", func(t *testing.T) { // of which a row takes 0.2 ms: another ends it
+		holdsNone(t, stepRows/2, false, wire.Search{Text: "(?:(a|l|i)*(n|e| )*){1,180}z", Expr: true})
+	})
+	t.Run("a cell of another width", func(t *testing.T) { holdsNone(t, 2*stepRows, true, wire.Search{}) })
 }
 
-func holdsNone(t *testing.T, most int, cell bool) {
+func holdsNone(t *testing.T, most int, cell bool, q wire.Search) {
 	const lines, writes, waits = 1_000_000, 50, 12
 	start, programs := fakes(1)
 	cfg := config.Default()
@@ -499,7 +554,8 @@ func holdsNone(t *testing.T, most int, cell bool) {
 	if cell {
 		b.send(&wire.Where{Session: id, N: 1, Lines: was.Lines, At: wire.Spot{Row: -900_000, X: 3}})
 	} else {
-		b.send(&wire.Search{Session: id, N: 1, Back: true, Lines: was.Lines, From: wire.Spot{Row: 4}, Text: "none"})
+		q.Session, q.N, q.Back, q.Lines, q.From.Row = id, 1, true, was.Lines, 4
+		b.send(&q)
 	}
 	ended := make(chan wire.Message, 1)
 	go func() { ended <- b.next(time.Minute) }()
@@ -535,8 +591,12 @@ func holdsNone(t *testing.T, most int, cell bool) {
 		t.Fatalf("it ends by %+v as %d lines are written", m, writes)
 	case written <- struct{}{}:
 	}
+	if q.N = 1; strings.Contains(q.Text, "{") {
+		q = wire.Search{Session: id, N: 2, Back: true, Expr: true, Lines: was.Lines, Text: "none$"}
+		b.send(&q)
+	}
 	answer, ok := (<-over).(*wire.Found)
-	if !ok || answer.Found != cell || cell && (answer.First.X != 3 || answer.First.Row != -900_000-writes) {
+	if !ok || answer.Found != cell || answer.N != q.N || answer.Expr != q.Expr || answer.Why != "" || cell && (answer.First.X != 3 || answer.First.Row != -900_000-writes) {
 		t.Errorf("%d lines later it is told %+v", writes, answer)
 	}
 	ss.mu.Lock()

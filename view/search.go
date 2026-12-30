@@ -1,9 +1,13 @@
 package view
 
 import (
+	"errors"
 	"math"
 	"math/bits"
+	"regexp"
+	"regexp/syntax"
 	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"unicode"
@@ -467,3 +471,329 @@ func written(row []core.Cell) int {
 	}
 	return n
 }
+
+// longest is the cells of a line that an Expression reads as one: a longer one is read in parts of as many. And
+// sizeMost bounds what an expression makes of each rune, by size
+const (
+	longest  = 1 << 16
+	sizeMost = 1 << 11
+)
+
+// Expression looks for what a regular expression of Go's finds in lines it is handed some at a time, those
+// Next names, as a Search is handed them: the match that begins nearest to a cell, back or forth, of all that
+// regexp finds in each whole line from its first cell on, but those of no rune. So both ways go over the same
+// ones. A line is what a Search reads, in Unicode's composed form.
+type Expression struct {
+	re   *regexp.Regexp
+	back bool
+	from Spot
+	base int64 // the number line 0 has in its session, by which a line too long is parted alike whoever asks
+
+	end, oldest int64 // the line past the newest there was as it began, and the oldest there is
+	begun       bool
+	seeks       bool // the line from is in is looked for its first row yet, or back for its last
+
+	// The rows held, of cols cells each, from lo up to hi: at lo something to be read begins, or back at hi
+	// it ends. Those of a step before lie in the storage that the next one's come to
+	lo, hi     int64
+	cols, most int // and how many rows a line is read as one of
+	cells      []core.Cell
+	held, room []core.Cell // their storage, and the other
+	wraps      []bool
+	longest    int
+	cut        bool // a line was read in parts
+
+	names  []string // the clusters' runes, composed
+	text   []byte   // what is matched, and where each cell's of it begins
+	places []place
+}
+
+type place struct{ at, cell int32 }
+
+// NewExpression looks for what text, an expression, matches: the match that begins nearest before from, back,
+// or after it, line 0 being number base of its session. As with a Search letters match in either case but where
+// text has a capital, one that is no part of how an expression is written; and (?i) and (?-i) say otherwise. One
+// that regexp does not take, or that asks for more of each rune than sizeMost, is refused.
+func NewExpression(text string, from Spot, back bool, base uint64) (*Expression, error) {
+	text = norm.NFC.String(text)
+	is, err := syntax.Parse(text, syntax.Perl)
+	if err != nil {
+		return nil, errors.New(strings.TrimPrefix(err.Error(), "error parsing regexp: "))
+	}
+	if size(is) > sizeMost {
+		return nil, errors.New("too large an expression")
+	}
+	if !capital(text) {
+		text = "(?i)" + text
+	}
+	re, err := regexp.Compile(text)
+	if err != nil {
+		return nil, err
+	}
+	return &Expression{re: re, back: back, from: from, base: int64(base), cols: 1, most: 1, longest: longest}, nil
+}
+
+// size is at least the instructions that an expression comes to, each of which may look at a rune: Go
+// bounds how often one is said to be repeated, and not what comes of that
+func size(e *syntax.Regexp) (n int) {
+	for _, of := range e.Sub {
+		n += size(of)
+	}
+	switch e.Op {
+	case syntax.OpLiteral:
+		n = len(e.Rune)
+	case syntax.OpRepeat:
+		n = (n + 1) * max(e.Min+1, e.Max)
+	case syntax.OpCapture, syntax.OpStar: // of what may be nothing one is a plus that may be left out
+		n += 2
+	case syntax.OpPlus, syntax.OpQuest:
+		n++
+	case syntax.OpAlternate:
+		n += len(e.Sub) - 1
+	}
+	return max(n, 1)
+}
+
+// capital is whether an expression has an upper-case letter that it is to match: none behind a backslash, nor
+// in the name of a class or a group, nor among a group's flags
+func capital(text string) bool {
+	for text != "" {
+		r, n := utf8.DecodeRuneInString(text)
+		if strings.HasPrefix(text, `\Q`) {
+			said, rest, _ := strings.Cut(text[2:], `\E`)
+			if strings.ContainsFunc(said, unicode.IsUpper) {
+				return true
+			}
+			text = rest
+			continue
+		}
+		skip := ofSyntax.FindString(text)
+		if skip == "" && unicode.IsUpper(r) {
+			return true
+		}
+		text = text[max(n, len(skip)):]
+	}
+	return false
+}
+
+// ofSyntax is what of an expression is how it is written, where that may hold a capital
+var ofSyntax = regexp.MustCompile(`^(?:\\[pP]\{[^}]*\}|\\[pP].|\\x\{[^}]*\}|\\x..|\\.|\(\?P?<[^>]*>|\(\?[a-zA-Z-]*)`)
+
+// Cut is whether a line was too long to be read as one, so that a match over a cut in it is not found
+func (e *Expression) Cut() bool { return e.cut }
+
+// Next is as a Search's: once it names none, and Read had that, there is no match
+func (e *Expression) Next(oldest, end int64, most int) (first int64, n int) {
+	if !e.begun {
+		if e.begun, e.seeks, e.end = true, true, end; e.from.Line >= end { // the newest is not as far on as it was
+			e.from = Spot{end - 1, math.MaxInt32}
+		}
+		if e.lo = e.from.Line; e.lo < oldest {
+			e.lo, e.seeks = oldest, false
+		} else if !e.back {
+			e.lo++
+		}
+		e.hi = e.lo
+	}
+	e.oldest, e.end = oldest, min(end, e.end)
+	if e.seeks && (!e.back && e.lo <= oldest || e.back && e.hi >= e.end) {
+		e.sought()
+	}
+	if e.back != e.seeks {
+		first = max(e.lo-int64(most), oldest)
+		return first, int(max(e.lo-first, 0))
+	}
+	if e.hi < oldest { // history let go of those between
+		e.lo, e.hi, e.cells, e.wraps = oldest, oldest, nil, nil
+	}
+	return e.hi, int(max(min(int64(most), e.end-e.hi), 0))
+}
+
+// Read is as a Search's, and is to be had the none that Next named last too
+func (e *Expression) Read(cells []core.Cell, cols int, first int64, wraps []uint64, names []string) (Selection, bool) {
+	e.cols, e.most = cols, max(e.longest/cols, 1)
+	n, on := len(cells)/cols, make([]bool, 0, len(cells)/cols+len(e.wraps))
+	for y := range n {
+		on = append(on, y>>6 < len(wraps) && wraps[y>>6]>>(y&63)&1 != 0)
+	}
+	ahead, behind := e.cells, cells
+	if e.back != e.seeks {
+		ahead, behind = cells, e.cells
+		e.lo, e.wraps = e.lo-int64(n), append(on, e.wraps...)
+	} else {
+		e.hi, e.wraps = e.hi+int64(n), append(e.wraps, on...)
+	}
+	held := append(append(e.room[:0], ahead...), behind...)
+	e.cells, e.room = held, e.held
+	e.held = held
+	for _, cell := range names[min(len(e.names), len(names)):] {
+		e.names = append(e.names, norm.NFC.String(cell))
+	}
+	if e.seeks && !e.sought() {
+		return Selection{}, false
+	}
+	for from, to := e.part(n == 0); from < to; from, to = e.part(n == 0) {
+		m, ok := e.match(from, to)
+		if at := int(to - e.lo); e.back {
+			at = int(from - e.lo)
+			e.hi, e.cells, e.wraps = from, e.cells[:at*e.cols], e.wraps[:at]
+		} else {
+			e.lo, e.cells, e.wraps = to, e.cells[at*e.cols:], e.wraps[at:]
+		}
+		if ok {
+			return m, true
+		}
+	}
+	return Selection{}, false
+}
+
+// on is whether row y, one of those held, wraps
+func (e *Expression) on(y int64) bool { return e.wraps[y-e.lo] }
+
+// parted is the first row past y at which a line too long is parted, by its number in the session
+func (e *Expression) parted(y int64) int64 {
+	most := int64(e.most)
+	return y + most - ((y+e.base)%most+most)%most
+}
+
+// sought ends the look for where the line begins that from is in, or back where it ends, and lets go of the
+// rows past that, once that is held: or it is too long, and is parted there
+func (e *Expression) sought() bool {
+	y, most := e.from.Line, int64(e.most)
+	if e.back {
+		for ; y < e.hi && e.on(y); y++ {
+		}
+		switch {
+		case y < e.hi:
+			y++
+		case y-e.from.Line > most:
+			y, e.cut = e.parted(e.from.Line), true
+		case e.hi < e.end:
+			return false
+		}
+		at := int(y - e.lo)
+		e.hi, e.seeks, e.cells, e.wraps = y, false, e.cells[:at*e.cols], e.wraps[:at]
+		return true
+	}
+	for ; y > e.lo && e.on(y-1); y-- {
+	}
+	switch {
+	case y > e.lo:
+	case e.hi-y > most:
+		y, e.cut = e.parted(e.from.Line)-most, true
+	case e.lo > e.oldest:
+		return false
+	}
+	at := int(y - e.lo)
+	e.lo, e.seeks, e.cells, e.wraps = y, false, e.cells[at*e.cols:], e.wraps[at:]
+	return true
+}
+
+// part is the rows of the next line, from one up to another, or of a part of one too long: none where more of
+// it is to be read first, which last says there is none of
+func (e *Expression) part(last bool) (from, to int64) {
+	from, to = e.lo, e.hi
+	if from == to {
+		return 0, 0
+	}
+	whole, long := last, false
+	if e.back {
+		for from = to - 1; from > e.lo && e.on(from-1); from-- {
+		}
+		whole = whole || from > e.lo || from <= e.oldest
+		if long = to-from > int64(e.most); long {
+			from = e.parted(to-1) - int64(e.most)
+		}
+	} else {
+		for to = from; to < e.hi && e.on(to); to++ {
+		}
+		if whole = whole || to < e.hi || e.hi >= e.end; to < e.hi {
+			to++
+		}
+		if long = to-from > int64(e.most); long {
+			to = e.parted(from)
+		}
+	}
+	if e.cut = e.cut || long; !whole && !long {
+		return 0, 0
+	}
+	return from, to
+}
+
+// match is the match in the rows held from one up to another, a line or a part of one
+func (e *Expression) match(from, to int64) (m Selection, ok bool) {
+	e.text, e.places = e.text[:0], e.places[:0]
+	for y := from; y < to; y++ {
+		at := int(y-e.lo) * e.cols
+		row := e.cells[at : at+e.cols]
+		for x, c := range row[:written(row)] {
+			if c.Attrs&terminal.AttrSpacer != 0 {
+				continue
+			}
+			e.places = append(e.places, place{int32(len(e.text)), int32(int(y-from)*e.cols + x)})
+			switch i := int(c.Rune - core.ClusterFirst); {
+			case c.Rune == 0:
+				e.text = append(e.text, ' ')
+			case c.Rune < 0x340: // none before is another one composed
+				e.text = utf8.AppendRune(e.text, c.Rune)
+			case i >= 0 && i < len(e.names):
+				e.text = append(e.text, e.names[i]...)
+			default:
+				if is := composed()[c.Rune]; is != "" {
+					e.text = append(e.text, is...)
+				} else {
+					e.text = utf8.AppendRune(e.text, c.Rune)
+				}
+			}
+		}
+	}
+	spot := func(at int) (Spot, bool) { // that of the cell byte at is of, and whether that is wide
+		p := e.places[sort.Search(len(e.places), func(i int) bool { return int(e.places[i].at) > at })-1]
+		y := from + int64(int(p.cell)/e.cols)
+		x := int(p.cell) % e.cols
+		return Spot{y, x}, e.cells[int(y-e.lo)*e.cols+x].Attrs&terminal.AttrWide != 0
+	}
+	for _, most := range [...]int{1, -1} { // most often there is none, or the first is it
+		if e.back {
+			most = -1
+		}
+		all := e.re.FindAllIndex(e.text, most)
+		for _, at := range all {
+			if at[0] == at[1] {
+				continue
+			}
+			var is Selection
+			is.Start, _ = spot(at[0])
+			if e.back && !is.Start.before(e.from) {
+				return m, ok
+			}
+			var wide bool
+			if is.End, wide = spot(at[1] - 1); wide {
+				is.End.X++
+			}
+			if !e.back && !e.from.before(is.Start) {
+				continue
+			}
+			if m, ok = is, true; !e.back {
+				return m, ok
+			}
+		}
+		if e.back || len(all) == 0 {
+			break
+		}
+	}
+	return m, ok
+}
+
+// composed is the runes that are another, or several, composed: those kept for another's sake
+var composed = sync.OnceValue(func() map[rune]string {
+	of := make(map[rune]string)
+	for _, all := range begun() {
+		for _, r := range all {
+			if is := norm.NFC.String(string(r)); is != string(r) {
+				of[r] = is
+			}
+		}
+	}
+	return of
+})

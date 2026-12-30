@@ -976,7 +976,9 @@ func (s *server) staying(asker *conn) (all []joined) {
 			}
 			return false
 		})
-		if q := c.asked.Load(); q != nil {
+		if q := c.asked.Load(); q != nil && q.Expr { // a list has no such: it is asked for once more
+			j.Read = append(wire.Append(nil, q), j.Read...)
+		} else if q != nil {
 			j.Search = *q
 		}
 		for id, v := range c.views {

@@ -528,6 +528,23 @@ names, are answered with no bytes.
 - A session keeps each cluster's runes as it is made, and a step takes them under the lock
   and reads its rows by them outside it.
 
+### By an expression
+
+`view.Expression` is handed rows as `view.Search` is, by the same steps, and knows as little of a session. Go's `regexp`
+reads forth alone, and what `^`, `$` and `\b` match hangs on what is beside, so a line is had whole before it is matched:
+
+- The rows of a line that wraps are held from one step to the next until its first or its last has come; most steps hold
+  whole lines, and match each by itself. Forth it begins at the first row of the line it is in, back at the last.
+- A line may be every row of a history, and 65,536 cells are the most that are held. A longer one is parted at each row whose
+  number is a multiple of as many as make that, so that back and forth, from wherever, have the same parts.
+- What it matches with is made with the session let go of, and of half as many rows a step as a text's, as the matching
+  leaves nothing of the last step's at hand for the next copy: so it holds the session no longer than a text's does.
+- The work a character may take is bounded by the expression's size, told before it is compiled (`size`): 1 KiB of text may
+  ask for a million instructions. One of the 2,048 that are taken needs 0.8 s for a line of 65,536 cells at the worst, a
+  usual one 0.1 to 2 us for a row. A step is not broken off, so that is how long a later search, or `alterm replace`, waits.
+- A hand-over has it as the message that the client sent, ahead of those it sent since: the list is as it was, and an
+  alterm of before looks for the text as it stands.
+
 ## A cell on a new width
 
 - A `Where` is asked of the core on a goroutine of its own, one a client, by steps: the core reads 512 rows at most

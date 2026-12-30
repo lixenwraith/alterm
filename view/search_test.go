@@ -3,6 +3,8 @@ package view
 import (
 	"fmt"
 	"math/rand/v2"
+	"regexp"
+	"regexp/syntax"
 	"slices"
 	"strings"
 	"testing"
@@ -359,6 +361,166 @@ func TestACapitalMatchesAsItIs(t *testing.T) {
 		}
 		if !slices.Equal(got, want) {
 			t.Errorf("%q is found at %v, want %v", text, got, want)
+		}
+	}
+}
+
+// anyExpression is one of depth at most, of the runes there are
+func anyExpression(r *rand.Rand, all []glyph, depth int) string {
+	some := func() string { return anyExpression(r, all, depth-1) }
+	switch n := r.IntN(12); {
+	case depth > 0 && n < 3:
+		return some() + some()
+	case depth > 0 && n < 7:
+		return "(?:" + some() + ")" + []string{"*", "+", "?", "*?", "{2}", "{1,3}", "{2,}"}[r.IntN(7)]
+	case depth > 0 && n == 7:
+		return "(" + some() + "|" + some() + ")"
+	}
+	switch n := r.IntN(10); {
+	case n < 6:
+		of := all[r.IntN(len(all))].runes
+		if r.IntN(3) == 0 {
+			of = strings.ToLower(of)
+		}
+		return regexp.QuoteMeta(strings.ReplaceAll(of, "\n", "$"))
+	case n == 6:
+		return "[" + regexp.QuoteMeta(strings.ReplaceAll(all[r.IntN(len(all))].runes, "\n", "a")) + " b]"
+	}
+	return []string{".", "^", "$", `\s`, `\S`, `\b`, `\pL`, "[^a]", "(?-i)", "a", "é", ""}[r.IntN(12)]
+}
+
+// matched is what regexp finds of nearest to from in the lines of h, a match's cells from the one that has its
+// first byte to the one with its last. A line of more than most rows is parted at each whose number is a multiple
+// of that, the first screen row's being base.
+func (h *held) matched(re *regexp.Regexp, from Spot, back bool, most int, base int64) (found Selection, ok bool) {
+	rows := make([][]glyph, h.n)
+	for _, g := range h.whole() {
+		if g.runes != "\n" {
+			rows[int(g.first.Line)+h.history] = append(rows[int(g.first.Line)+h.history], g)
+		}
+	}
+	for lo := 0; lo < h.n; {
+		end := lo + 1
+		for end < h.n && h.on(end-1) {
+			end++
+		}
+		for long := end-lo > most; lo < end; {
+			text, of := "", []Selection(nil)
+			for y := lo; lo < end && (lo == y || !long || (int64(lo-h.history)+base)%int64(most) != 0); lo++ {
+				for _, g := range rows[lo] {
+					is := norm.NFC.String(g.runes)
+					text += is
+					of = append(of, slices.Repeat([]Selection{{g.first, g.last}}, len(is))...)
+				}
+			}
+			for _, m := range re.FindAllStringIndex(text, -1) {
+				switch {
+				case m[0] == m[1]:
+				case back && of[m[0]].Start.before(from):
+					found, ok = Selection{of[m[0]].Start, of[m[1]-1].End}, true
+				case !back && from.before(of[m[0]].Start):
+					return Selection{of[m[0]].Start, of[m[1]-1].End}, true
+				}
+			}
+		}
+	}
+	return found, ok
+}
+
+// Whatever a session's lines hold and wherever it goes from, an expression finds what regexp does in the lines
+// joined, back and forth, however many rows it is handed at a time and however they wrap; a line longer than it
+// reads as one it reads in parts, the same ones each way, and says so
+func TestAnExpressionFindsWhatRegexpDoes(t *testing.T) {
+	found, across, none, cut := 0, 0, 0, 0
+	for seed := range uint64(40000) {
+		r := rand.New(rand.NewPCG(seed, 2))
+		h := randomLines(r)
+		all := append(h.whole(), glyph{runes: "\n"})
+		text := anyExpression(r, all, r.IntN(4))
+		from := Spot{int64(r.IntN(h.n+4) - h.history - 2), r.IntN(h.cols+3) - 1}
+		back, most, rows, base := r.IntN(2) == 0, 1+r.IntN(1+r.IntN(20)), 1+r.IntN(1+r.IntN(40)), uint64(1000+r.IntN(50))
+		if r.IntN(2) == 0 {
+			rows = 1000
+		}
+		e, err := NewExpression(text, from, back, base)
+		if err != nil {
+			t.Fatalf("seed %d: %q is refused: %v", seed, text, err)
+		}
+		e.longest = rows * h.cols
+		folds := "(?i)"
+		if strings.ContainsFunc(regexp.MustCompile(`\\pL|\\S`).ReplaceAllString(text, ""), unicode.IsUpper) {
+			folds = ""
+		}
+		want, ok := h.matched(regexp.MustCompile(folds+norm.NFC.String(text)), from, back, rows, int64(base))
+		got, gotOK := Selection{}, false
+		for steps := 0; ; steps++ {
+			first, n := e.Next(-int64(h.history), int64(h.n-h.history), most)
+			at, wraps := int(first)+h.history, make([]uint64, (n+63)>>6)
+			for y := range n {
+				if h.on(at + y) {
+					wraps[y>>6] |= 1 << (y & 63)
+				}
+			}
+			if got, gotOK = e.Read(h.cells[at*h.cols:(at+n)*h.cols], h.cols, first, wraps, h.names); gotOK || n == 0 {
+				break
+			}
+			if steps > 2*h.n+2 {
+				t.Fatalf("seed %d: %q never ends", seed, text)
+			}
+		}
+		if ok != gotOK || got != want {
+			t.Fatalf("seed %d: %q from %+v, back %v, %d rows at a time, a line of %d at most from %d on: found %+v, %v; regexp finds %+v, %v, in\n%v", seed, text, from, back, most, rows,
+				base, got, gotOK, want, ok, all)
+		}
+		if found++; !ok {
+			found--
+			none++
+		} else if want.Start.Line != want.End.Line {
+			across++
+		}
+		if e.Cut() {
+			cut++
+		}
+	}
+	if found < 10000 || none < 5000 || across < 700 || cut < 2000 {
+		t.Errorf("%d expressions found something, %d of them across rows, and %d nothing; %d had a line cut: too few to tell", found, across, none, cut)
+	}
+}
+
+// An expression's letters match in either case unless one that it is to match is a capital: none of how it is
+// written. One that regexp does not take is refused by what it says, and one that asks for too much of each
+// rune by its size, which is no less than what regexp makes of any
+func TestAnExpressionIsReadAsItIsWritten(t *testing.T) {
+	for text, want := range map[string]bool{`error`: false, `Error`: true, `\S+\W\D\B`: false, `\Sa\SB`: true, `\pL\PN`: false, `\pLX`: true, `\p{Greek}\P{Lu}`: false, `\p{Greek}A`: true,
+		`(?P<Name>a)(?<B>b)`: false, `(?P<n>A)`: true, `(?U)a+`: false, `(?U)A`: true, `(?U:a)`: false, `\x4A`: false, `\x{4A}`: false, `\x4AB`: true, `\Qa.\E`: false, `\QA`: true, `\Qa\EA`: true,
+		`[^A]`: true, `[a-z]`: false, `Ω`: true, `ω`: false, ``: false, `\`: false} {
+		if got := capital(text); got != want {
+			t.Errorf("%q has a capital: %v, want %v", text, got, want)
+		}
+	}
+	for text, want := range map[string]string{`a(b`: "missing closing ): `a(b`", `*a`: "missing argument to repetition operator: `*`", `a\`: "trailing backslash at end of expression: ``",
+		strings.Repeat("a", 900) + `{9}` + strings.Repeat("(b{999})", 3): "too large an expression", `a{1,1000}`: ""} {
+		said := ""
+		if _, err := NewExpression(text, Spot{}, false, 0); err != nil {
+			said = err.Error()
+		}
+		if said != want {
+			t.Errorf("%.20q is answered %q, want %q", text, said, want)
+		}
+	}
+	all := []glyph{{runes: "a"}, {runes: "中"}, {runes: "Ab"}}
+	for seed := range uint64(20000) {
+		text := anyExpression(rand.New(rand.NewPCG(seed, 3)), all, 5)
+		is, err := syntax.Parse(text, syntax.Perl)
+		if err != nil {
+			continue
+		}
+		prog, err := syntax.Compile(is.Simplify())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n := len(prog.Inst) - 2; n > size(is) { // its first and its last are of all
+			t.Fatalf("%q comes to %d instructions, and is said to be of %d", text, n, size(is))
 		}
 	}
 }

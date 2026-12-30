@@ -59,22 +59,16 @@ A view is placed by where a new width put its first cell (`wire.Where`), and wha
 out is asked for again, and the mode's cursor stays as many rows from the view's first. Closes with the mode's cursor, a
 selection's two ends and the match a search is at asked for beside that cell, and kept.
 
-## A search takes no regular expression
+## No key searches by an expression
 
-- Priority: P3
-- Affected files: `view/`, `server/`, `wire/`, `client/`
+- Priority: P2
+- Affected files: `client/search.go`, `config/`, `README.md`, `doc/client.md`
 
-`view.Search` matches a text rune by rune, back as well as forth, in rows that need not
-hold the whole of a line. Go's `regexp` reads forth alone, a match may be as long as the
-line, and all but a plain literal costs it 2 us a row of 80 columns for the search's
-0.25. Closes with:
+The server takes a regular expression ([wire.md](wire.md#by-an-expression)) and no client sends one. Closes with:
 
-- a step that takes whole lines, bounded, and says so where one is longer: a line may be
-  every row of a history
-- back, the matches of a line found forth and the last before the cursor taken
-- a flag in `Search` that says the text is one, and one that does not compile refused by an
-  answer the strip shows, neither by the connection's end
-- a key that types one, bound as the others are
+- a key that types one, bound as `?` and `/` are, and `n` and `N` that go on by it
+- on the strip why one was refused (`Found.Why`), that a line was read in parts (`Found.Cut`), and, of an answer that does
+  not say `Expr`, that the server is an older alterm and `alterm replace` what mends it
 
 ## A selection turned to lines takes one row of its first line
 

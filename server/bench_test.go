@@ -90,8 +90,8 @@ func (t *timed) Wraps(dst []uint64, y, n int) []uint64 {
 
 // A search of a million lines of 80 columns, words of 1 to 9 letters, in the steps it reads
 // them in: to a match in the line furthest off, and to none; and the same of words that begin
-// with a marked letter, one of the text's marked too. How long a step holds the session, the
-// median of all and the longest
+// with a marked letter, one of the text's marked too; and each of an expression. How long a step holds the
+// session, the median of all and the longest
 func BenchmarkSearch(b *testing.B) {
 	const most, cols = 1_000_000, 80
 	for _, marked := range []bool{false, true} {
@@ -123,8 +123,9 @@ func BenchmarkSearch(b *testing.B) {
 		st := ss.state
 		for _, c := range []struct {
 			name, text string
-			back       bool
-		}{{"back to the oldest line", "o" + mark + "ldest line", true}, {"back to none", "no" + mark + " line", true}, {"forth to the newest line", "n" + mark + "ewest line", false}} {
+			back, expr bool
+		}{{"back to the oldest line", "o" + mark + "ldest line", true, false}, {"back to none", "no" + mark + " line", true, false}, {"forth to the newest line", "n" + mark + "ewest line", false, false},
+			{"an expression, back to none", "no" + mark + " +line", true, true}, {"an expression, forth to the newest line", "n" + mark + "ewest +line$", false, true}} {
 			b.Run(c.name+of, func(b *testing.B) {
 				k.held = k.held[:0]
 				b.ReportAllocs()
@@ -134,11 +135,11 @@ func BenchmarkSearch(b *testing.B) {
 						from = -int(st.History)
 					}
 					var f *wire.Found
-					s := newSeeker(&wire.Search{Back: c.back, Lines: st.Lines, From: wire.Spot{Row: from}, Text: c.text})
+					s, _ := newSeeker(&wire.Search{Back: c.back, Expr: c.expr, Lines: st.Lines, From: wire.Spot{Row: from}, Text: c.text})
 					for f == nil {
 						f = ss.step(s)
 					}
-					if f.Found != (c.name != "back to none") {
+					if f.Found == strings.HasSuffix(c.name, "to none") {
 						b.Fatalf("%q is found: %v", c.text, f.Found)
 					}
 				}
@@ -178,10 +179,10 @@ func BenchmarkFedMeanwhile(b *testing.B) {
 		return f != nil
 	}}, {"a text looked for", nil}} {
 		if c.name == "a text looked for" {
-			s := newSeeker(&wire.Search{Back: true, Lines: ss.state.Lines, Text: "none"})
+			s, _ := newSeeker(&wire.Search{Back: true, Lines: ss.state.Lines, Text: "none"})
 			c.step = func() bool {
 				if ss.step(s) != nil {
-					s = newSeeker(&wire.Search{Back: true, Lines: ss.state.Lines, Text: "none"})
+					s, _ = newSeeker(&wire.Search{Back: true, Lines: ss.state.Lines, Text: "none"})
 					return true
 				}
 				return false

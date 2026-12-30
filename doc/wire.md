@@ -30,6 +30,7 @@ a client knows an older server from a newer.
 The version moves where a peer of before would read another thing than is meant. A message to the server
 alone, a `Do` of a `Change` and a flag that a peer passes over move none: a server of before v0.40.0 closes
 on a `Start` and a `Typed`, and refuses the two changes there were not, and who asks says that it is older.
+v0.48.0's mode of no echo and its search by an expression are such bits (`TestAnAlteramOfBeforeAndThisOneTellEachOther`).
 
 ### Which alterm it is
 
@@ -344,6 +345,23 @@ What the command line's commands ask (`client/script.go`), each on a connection 
   short: the client asks again from where its cursor is once the update that numbers them
   so has come.
 
+### By an expression
+
+- With `Expr`, a bit beside `Back`, the text is an expression of Go's `regexp`. Of what that finds in each whole line,
+  rows that wrap joined, from the line's first cell on, the match is found that begins nearest, by the same two rules, a
+  match of no character passed over. So back and forth go over the same matches. `^` and `$` are a line's ends.
+- Letters match in either case unless one that the expression is to match is a capital: that of `\S`, `\pL`, `(?P<Name>`
+  or `(?U)` is none. `(?i)` and `(?-i)` overrule it. The expression and the lines are read composed, so an é is one
+  character of each however it was written.
+- The `Found` says by `Expr`, a bit beside its own `Found`, that the text was read so. A server of before v0.48.0 passes
+  over that of a `Search`, looks for the text as it stands and says nothing by the other: so a client knows of an answer
+  without it that the server is older, and says that instead.
+- `Cut`, a bit more, says that a line of more than 65,536 cells was read in parts of as many: a match over a cut is not
+  found. The parts are the same whoever asks, and whichever way.
+- `Why` says why an expression was refused, by `regexp`'s own words, or as too large where it would have regexp do some 2,000
+  steps for each character. It lies behind the rest, and only there: no other answer has a byte more than it had, and
+  only a client that asked by an expression is ever sent one.
+
 ## A shell's mark
 
 - `Kind` is 1 for a prompt, 2 for a command line, 3 for a command's output, 4 for its end, 5 for the
@@ -428,8 +446,8 @@ keeps; a payload cut short or with
 bytes left over; an `Update` whose marks lie off its screen, whose extras are of
 rows it does not mark, or whose cells and extras are not its marked rows'; a
 `Rows` whose extras are of rows it does not hold; a `Search` whose text is past 1,024
-bytes, is not UTF-8 or holds a control character, or a `Report` with one past 4,096, or else such a
-one; `Colors` past the last there is, or of a word that is no color; a name of a group or a tab past 256
+bytes, is not UTF-8 or holds a control character, or a `Report` or a `Found` that says why with one past 4,096, or else
+such a one; `Colors` past the last there is, or of a word that is no color; a name of a group or a tab past 256
 bytes, or else such a one; a `Tree` with a tab whose parts are not one whole, of 256 panes at
 most, with its focus among them. A peer that sends one is disconnected.
 
