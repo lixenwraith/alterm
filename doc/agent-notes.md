@@ -659,6 +659,11 @@ techniques, a bullet each. Delete a note the code has since made impossible.
 - The tests that build alterm need no Go in the guest: the binaries are built on the host by `compile` with
   `GOOS=freebsd` in its environment, and a script named `go` on the guest's path copies the one that `-o` names.
   The server's tests take half a minute so, from a tree of `wire`, `core`, `server` and the README.
+- So does every package: `go test -c` for it here, run there in its directory of the whole tree. No variable of such a run
+  begins with `ALTERM_`, which a test counts. FreeBSD's own make wants the go command as `go127`, and `client`'s tests
+  take a quarter of an hour there, past the ten minutes that Go gives a package (`-timeout`).
+- A run of tests cut off by `timeout` leaves the servers it started, and a program that writes without end in one of them:
+  each takes a CPU from all that is measured or tested after. `ps` is looked at first.
 - The guest rebooted (`shutdown -r now`) is back in a minute, and shows what no signal sent by a test does: in
   which order a machine ends a server and its shells.
 - FreeBSD's `head` and `tr` write a terminal a line at a time, a system call each:
