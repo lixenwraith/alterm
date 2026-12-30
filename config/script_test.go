@@ -1,0 +1,339 @@
+package config
+
+import (
+	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/lixenwraith/alterm/lua"
+	"github.com/lixenwraith/toml"
+)
+
+// needsLua skips a test where the machine has no Lua
+func needsLua(t testing.TB) {
+	if _, err := lua.Find(); err != nil {
+		t.Skip(err)
+	}
+}
+
+// inLua is a value of TOML's as a script spells it
+func inLua(v any) string {
+	switch v := v.(type) {
+	case []any:
+		all := []string{}
+		for _, v := range v {
+			all = append(all, inLua(v))
+		}
+		return "{ " + strings.Join(all, ", ") + " }"
+	case map[string]any:
+		all := []string{}
+		for name, v := range v {
+			all = append(all, name+" = "+inLua(v))
+		}
+		return "{ " + strings.Join(all, ", ") + " }"
+	case string:
+		return fmt.Sprintf("%q", v)
+	}
+	return fmt.Sprint(v)
+}
+
+// is is cfg less what tells that a script gave it
+func is(cfg Config) Config {
+	cfg.Script.Close()
+	cfg.Script = nil
+	return cfg
+}
+
+// A script that sets a key gives what TOML with that key gives, or is refused as that is and by its line, whichever
+// key it is and whatever its value; but the server's keys, which it may not set
+func TestAScriptsKeyIsTOMLs(t *testing.T) {
+	needsLua(t)
+	type one struct {
+		key toml.Key
+		v   any
+	}
+	var all []one
+	var walk func(key toml.Key, v any)
+	walk = func(key toml.Key, v any) {
+		if in, ok := v.(map[string]any); ok && len(in) > 0 {
+			for name, v := range in {
+				walk(append(slices.Clip(key), name), v)
+			}
+			if len(key) > 1 {
+				all = append(all, one{key, in})
+			}
+			return
+		}
+		others := []any{v, map[string]any{"no": 1}, []any{"x", int64(3)}}
+		switch v := v.(type) {
+		case bool:
+			others = append(others, !v)
+		case int64:
+			others = append(others, v+1, v-1, int64(-5), "5")
+		case string:
+			others = append(others, "", "#102030", "block", "f9", "bold", "no such", int64(7), []any{"f8", "f9"}, []any{})
+		case []any:
+			others = append(others, []any{}, "f7")
+		}
+		for _, v := range others {
+			all = append(all, one{key, v})
+		}
+	}
+	tree, err := toml.NewParser([]byte(own)).Parse()
+	if err != nil {
+		t.Fatal(err)
+	}
+	walk(nil, tree)
+	for _, of := range []string{"[{ text = \"{host}\", when = \"prefix\" }, { time = \"%H\", utc = true }]", "[{ run = [\"a\"], every = 5 }, { began = \"%H\", style = \"bold\" }]", "[{}]", "[{ text = \"a\", time = \"%H\" }]", "[{ txt = \"a\" }]"} {
+		in, err := toml.NewParser([]byte("a = " + of)).Parse()
+		if err != nil {
+			t.Fatal(err)
+		}
+		all = append(all, one{toml.Key{"strip", "right"}, in["a"]})
+	}
+	for _, v := range []any{map[string]any{"run": []any{"a"}}, map[string]any{"run": []any{"a"}, "place": "background"}, map[string]any{"run": []any{}}, map[string]any{"run": []any{"a"}, "place": "x"}} {
+		all = append(all, one{toml.Key{"programs", "mine"}, v}, one{toml.Key{"programs", "new"}, v})
+	}
+	t.Parallel()
+	taken := make(chan bool, len(all))
+	t.Run("each", func(t *testing.T) {
+		for part := range 4 {
+			t.Run("", func(t *testing.T) {
+				t.Parallel()
+				for i := part; i < len(all); i += 4 {
+					o := all[i]
+					doc := o.v
+					for _, name := range slices.Backward(o.key) {
+						doc = map[string]any{name: doc}
+					}
+					data, err := toml.Marshal(doc)
+					if err != nil {
+						t.Fatal(err)
+					}
+					want, werr := read(data, false)
+					got, gerr := scripted(nil, "\n"+o.key.String()+" = "+inLua(o.v), "a.lua", false)
+					switch why := (*ScriptError)(nil); {
+					case slices.Contains(servers, o.key[0]):
+						if gerr == nil || !strings.HasSuffix(gerr.Error(), "it is the server's, which reads the settings file alone") {
+							t.Errorf("%s = %v is taken: %v", o.key, o.v, gerr)
+						}
+					case werr != nil:
+						if !errors.As(gerr, &why) || why.Line != 2 {
+							t.Errorf("%s = %v: %v of TOML's, %v of a script's", o.key, o.v, werr, gerr)
+						}
+					case gerr != nil:
+						t.Errorf("%s = %v: %v of a script's alone", o.key, o.v, gerr)
+					default:
+						if got = is(got); !reflect.DeepEqual(got, want) {
+							t.Errorf("%s = %v differs:\n%+v\n%+v", o.key, o.v, got, want)
+						}
+						taken <- true
+					}
+				}
+			})
+		}
+	})
+	if n := len(taken); n < 700 || len(all)-n < 700 {
+		t.Errorf("%d of %d are taken: too few of either to tell", n, len(all))
+	}
+}
+
+// A script wins over the file: a key it gives is taken from what has it there, as the file's is from a default, and
+// what it leaves is as the file has it. It reads what stands without it.
+func TestAScriptWinsOverTheFile(t *testing.T) {
+	needsLua(t)
+	cfg, err := scripted([]byte("text_size = 20\nprefix = \"f1\"\n[bindings]\nnew = \"x\"\nkill = \"k\"\nnext = [\"n\", \"f2\"]\n[cursor]\nbar = { color = \"#102030\", as = \"block\" }\n[programs]\na = { run = [\"b\"], place = \"background\" }\n[line]\nedit = \"vi\"\n[vi.command]\nundo = \"U\"\n"),
+		"text_size = text_size + 4 bindings.kill = 'x' prefix = 'f2' cursor.bar.color = '#405060' programs.a.run = { 'c' } bindings.a = 'z' vi.command.redo = 'U'", "a.lua", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := read([]byte("text_size = 24\nprefix = \"f2\"\n[bindings]\nnew = \"\"\nkill = \"x\"\nnext = \"n\"\na = \"z\"\n[cursor]\nbar = { color = \"#405060\", as = \"block\" }\n[programs]\na = { run = [\"c\"], place = \"background\" }\n[line]\nedit = \"vi\"\n[vi.command]\nundo = \"\"\nredo = \"U\"\n"), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := is(cfg); !reflect.DeepEqual(got, want) {
+		t.Errorf("got  %+v\nwant %+v", got, want)
+	}
+}
+
+// facts are a pane's, for a function
+var facts = map[string]any{"program": "nvim", "dir": "/home/user/src/alterm", "host": "db1", "status": 1, "cols": 200, "still": 250, "title": "a{b\x1b[2J"}
+
+// A function stands in a setting's place where that takes one, and else is refused by its key. What it gives is a
+// color, a style, a text less what no cell holds, or the commands it runs, or is refused by its key and its line.
+func TestAFunctionStandsInASettingsPlace(t *testing.T) {
+	needsLua(t)
+	cfg, err := scripted([]byte("panes.ground = \"#010203\"\ncursor.bar = { color = \"#040506\" }\n"), `
+panes.ground = function(p) return p.host == "db1" and "#2a1414" or nil end
+panes.ground_unfocused = function() return "red" end
+cursor.color = function(p) return "", 16 end
+cursor.block = { color = function() return "#ffffff", 1 end }
+strip.right = { { text = "a" }, { text = function(p) return p.title end, style = function(p) return "bold" end, when = "failed" } }
+programs.work = { run = function(p) alterm.run("split_right") alterm.run("lock") alterm.run("paste") end }
+programs.lock = { run = { "a" } }
+bindings.work = "W"
+on.ended = function() alterm.run("next") alterm.run("kill") end
+on.focus = function() alterm.run("work") end
+on.back = function() alterm.run("no such") end`, "a.lua", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cfg.Script.Close()
+	if cfg.Panes.Ground.Hex() != "#010203" || cfg.Cursor.Bar.By != nil || cfg.Cursor.Underline.By != cfg.Cursor.ColorBy || cfg.Cursor.Block.By == cfg.Cursor.ColorBy {
+		t.Errorf("what stands without them is %+v, %+v", cfg.Panes, cfg.Cursor)
+	}
+	piece, work := &cfg.Strip.Right[1], &cfg.Programs[1]
+	if piece.When != WhenFailed || work.Name != "work" || cfg.Programs[0].By != nil || cfg.Strip.Right[0].TextBy != nil {
+		t.Fatalf("they stand in %+v, %+v", cfg.Strip.Right, cfg.Programs)
+	}
+	for _, c := range []struct {
+		of   string
+		f    func() (any, error)
+		gave string
+	}{
+		{"ground", func() (any, error) {
+			c, set, next, err := cfg.Panes.GroundBy.Color(facts)
+			return []any{c.Hex(), set, next}, err
+		}, "[#2a1414 true 0s]"},
+		{"no ground", func() (any, error) { _, set, _, err := cfg.Panes.GroundBy.Color(nil); return set, err }, "false"},
+		{"others'", func() (any, error) { _, _, _, err := cfg.Panes.UnfocusedBy.Color(facts); return nil, err }, `a.lua: panes.ground_unfocused: it gives no color as "#rrggbb" is`},
+		{"cursor", func() (any, error) {
+			c, set, next, err := cfg.Cursor.ColorBy.Color(facts)
+			return []any{c.Set, set, next}, err
+		}, "[false true 16ms]"},
+		{"block", func() (any, error) { _, _, _, err := cfg.Cursor.Block.By.Color(facts); return nil, err }, "a.lua: cursor.block.color: its second value is no number of milliseconds from 16 to 86400000"},
+		{"text", func() (any, error) { s, _, err := piece.TextBy.Text(facts); return s, err }, "a{b[2J"},
+		{"style", func() (any, error) {
+			s, _, err := piece.StyleBy.Style(facts)
+			return s == Style{Attrs: Plain.Attrs | 1<<0} || s != Plain, err
+		}, "true"},
+		{"key", func() (any, error) { c, err := work.By.Runs(facts, false); return c, err }, fmt.Sprint([]Command{CommandSplitRight, Commands, CommandPaste})},
+		{"ended", func() (any, error) { c, err := cfg.On.Ended.By.Runs(facts, true); return c, err }, "a.lua, line 10: on.ended: kill is run by a key alone"},
+		{"itself", func() (any, error) { c, err := cfg.On.Focus.By.Runs(facts, true); return c, err }, "a.lua, line 11: on.focus: work is a function itself"},
+		{"unknown", func() (any, error) { c, err := cfg.On.Back.By.Runs(facts, true); return c, err }, `a.lua, line 12: on.back: "no such" is no command of [bindings]`},
+	} {
+		if gave, err := c.f(); err != nil && err.Error() != c.gave || err == nil && fmt.Sprintf("%v", gave) != c.gave && !strings.Contains(c.gave, fmt.Sprintf("%d", gave)) {
+			t.Errorf("%s gives %v, %v, not %s", c.of, gave, err, c.gave)
+		}
+	}
+	named, err := scripted(nil, "programs.work = { run = function() alterm.run('paste') end } on.ended = 'work'", "a.lua", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer named.Script.Close()
+	if _, err := named.On.Ended.By.Runs(facts, true); err == nil || err.Error() != "a.lua, line 1: programs.work.run: paste is run by a key alone" {
+		t.Errorf("a program that happens runs what its key does: %v", err)
+	}
+	for src, want := range map[string]string{
+		"\ntext_size = function() end":                     "a.lua, line 2: text_size: it takes no function",
+		"strip.right = { { run = function() end } }":       "a.lua, line 1: strip.right[0].run: it takes no function",
+		"strip.left = { { text = 'a', when = print } }":    "a.lua, line 1: print is not there for a script",
+		"programs.a = { run = { function() end } }":        "a.lua, line 1: programs.a.run[0]: it takes no function",
+		"\n\nstrip.left = { { text = 'a', style = 'x' } }": "a.lua, line 3: strip.left[0].style: \"x\" is no style as \"bold #rrggbb on #rrggbb\" is, or a part of that",
+		"\nprefix = ''\nlocal x = 1":                       "a.lua, line 2: bindings.new: c types, which a key pressed alone must not",
+		"history = 5":                                      "a.lua, line 1: history: it is the server's, which reads the settings file alone",
+		"cursor.colour = 1":                                "a.lua, line 1: unknown key \"cursor.colour\"",
+		"alterm.run('next')":                               "a.lua, line 1: alterm.run is for the function of a key or of what happens",
+		"line.insert['end'] = 'a'":                         "a.lua, line 1: unknown key \"line.insert.end\": it is eof now, which alterm settings writes",
+	} {
+		if _, err := scripted(nil, src, "a.lua", false); err == nil || err.Error() != want {
+			t.Errorf("%q: %v, not %s", src, err, want)
+		}
+	}
+}
+
+// The script is the file beside the settings', of its name with .lua at its end, whether that is there or not; and where
+// there is no Lua that is said
+func TestTheScriptIsBesideTheSettings(t *testing.T) {
+	needsLua(t)
+	dir := t.TempDir()
+	put := func(name, text string) string {
+		path := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	for _, home := range []string{"XDG_CONFIG_HOME", "HOME", "AppData"} {
+		t.Setenv(home, dir)
+	}
+	size := func(path string) (int, error) {
+		cfg, err := Load(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg, err = cfg.Scripted(); err == nil {
+			defer cfg.Script.Close()
+		}
+		return cfg.TextSize, err
+	}
+	other := put("other.toml", "text_size = 30\n")
+	if n, err := size(other); n != 30 || err != nil {
+		t.Error(n, err)
+	}
+	put("other.lua", "text_size = text_size + 1")
+	if n, err := size(other); n != 31 || err != nil {
+		t.Error(n, err)
+	}
+	beside := strings.TrimSuffix(Path(), ".toml") + ".lua"
+	if rel, err := filepath.Rel(dir, beside); err != nil {
+		t.Fatal(err)
+	} else {
+		put(rel, "text_size = 40")
+	}
+	if n, err := size(""); n != 40 || err != nil {
+		t.Error(n, err)
+	}
+	t.Setenv("PATH", dir)
+	if _, err := size(""); err == nil || err.Error() != "alterm.lua is there and not read: there is no Lua 5.4 or later here" {
+		t.Error(err)
+	}
+}
+
+// README.md's scripts are taken, and each function in them gives something
+func TestTheREADMEsScriptsAreTaken(t *testing.T) {
+	needsLua(t)
+	text, err := os.ReadFile("../README.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	parts := strings.Split(string(text), "```lua\n")[1:]
+	if len(parts) < 6 {
+		t.Fatalf("it has %d", len(parts))
+	}
+	for _, part := range parts {
+		src, _, _ := strings.Cut(part, "```")
+		cfg, err := scripted(nil, src, "alterm.lua", false)
+		if err != nil {
+			t.Errorf("%v:\n%s", err, src)
+			continue
+		}
+		at := maps.Clone(facts)
+		by := []*Func{cfg.Panes.GroundBy, cfg.Panes.UnfocusedBy, cfg.Cursor.ColorBy, cfg.On.Back.By}
+		for _, p := range slices.Concat(cfg.Strip.Left, cfg.Strip.Right) {
+			by = append(by, p.TextBy, p.StyleBy)
+		}
+		for _, p := range cfg.Programs {
+			by = append(by, p.By)
+		}
+		for _, f := range by {
+			if f == nil {
+				continue
+			}
+			is, _, err := f.gives(at)
+			if runs, _ := f.Runs(at, false); err != nil && len(runs) == 0 || is == nil && len(runs) == 0 {
+				t.Errorf("%s gives %v, %v:\n%s", f.key, is, err, src)
+			}
+		}
+		cfg.Script.Close()
+	}
+}

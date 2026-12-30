@@ -265,7 +265,7 @@ history_next = "down"
 search = "ctrl_r"    # the shell's search: every key is its own until escape
 redraw = "ctrl_l"    # the shell's, and the line is back at once
 interrupt = "ctrl_c"
-end = "ctrl_d"       # of an empty line alone
+eof = "ctrl_d"       # of an empty line alone
 
 [line.command]       # keys ahead of [vi.command]'s
 enter = "enter"
@@ -276,7 +276,7 @@ history_next = ["j", "down"]
 search = ["/", "?"]
 redraw = "ctrl_l"
 interrupt = "ctrl_c"
-end = "ctrl_d"
+eof = "ctrl_d"
 
 [vi.insert]          # vi's keys, each one or several with a blank between, pressed one behind another
 command = "escape"
@@ -393,6 +393,12 @@ around_angles = ["a <", "a >"]
 # name = { run = ["a program", "its argument"], place = "tab" }
 [programs]
 
+[on]                 # a command of [bindings], or a program of yours, run as something happens; empty, none
+back = ""            # the first key, or press of the pointer, after so long with neither:
+back_after = 600     # the seconds of that, from 1 to 86400
+focus = ""           # another pane has the focus
+ended = ""           # a command ended in a pane that is shown, of a shell that marks its own
+
 [restore]            # the groups, tabs and panes, kept in a file and brought back by a server started where none runs
 every = 60           # the seconds from one save to the next, up to 86400; 0, nothing is saved nor brought back
 history = 0          # the last lines of each session kept with them, up to 1000000; 0, none
@@ -444,6 +450,7 @@ mark = "none"
 arrows = { up = "", down = "", left = "", right = "" }
 dim = false          # whether the panes without the focus are dimmed
 ground = ""          # the background of the one with the focus, "#rrggbb"; empty, as any other's
+ground_unfocused = "" # and of the others; empty, the window's or the terminal's own
 # the prompt of a command that failed, of a shell that marks its own: its lines' background, "#rrggbb"; empty, none
 prompt_failed = { ground = "" }
 label = []           # that one's program and dir, or either, on the line above it, or else on the one below

@@ -35,7 +35,8 @@ and a window or the terminal alterm was started from is its client.
   as the modes the session's program set ask: the modes live with the core.
 - Packages import downward: `cmd/alterm` over `client` and `server`, those over
   `view`, `wire` and `pty`, those over `core`. `server` and `client` never
-  import each other, and `core` and `wire` import nothing above them.
+  import each other, and `core` and `wire` import nothing above them. `lua`, which `config`
+  is over, imports nothing of alterm's and no module: it is to be one of its own.
 - The CPU draws: a GPU is used only where one is there already, never required.
 - terminal must not get slower for alterm. A change to a hot path, here a core's
   `Feed` and `Damage`, an update's bytes and a client's frame, there the ones
@@ -72,3 +73,5 @@ gates are the only check.
   each `-fuzz` for its minute. `make verify` does all but the minutes where there
   is a C compiler.
 - A change to `wire` runs its fuzz target a minute.
+- A change to `lua`, or to what a script sets, is tested where there is a Lua 5.4 or later: with none its tests are
+  skipped. `lua`'s fuzz target runs a minute too.

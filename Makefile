@@ -116,7 +116,8 @@ install:
 	else \
 		echo "note:   alterm settings, run by each user, makes their settings file or brings it up to date"; \
 	fi; \
-	echo "note:   a server that runs goes on as it was: alterm replace puts this one in its place"
+	echo "note:   a server that runs goes on as it was: alterm replace puts this one in its place"; \
+	echo "note:   settings in Lua (alterm.lua) need Lua 5.4 or later, installed separately"
 
 # uninstall takes the directories it empties too, but those a machine has whatever is installed
 uninstall:

@@ -153,6 +153,14 @@ with no keyboard, printer or status line of its own answers:
 Closes with each line's case at its tier and its row of `esctestApart` or
 `vttestApart` gone, or the line dropped as never owed.
 
+## A script is not run on Windows
+
+- Priority: P3
+- Affected files: `lua/`
+
+`lua.command` bounds a Lua's memory by a shell's `ulimit`, and a pipe there has no deadline. Closes with a job object
+that bounds both and ends it, and a Lua found by the names it has there.
+
 ## Windows
 
 - Priority: P2

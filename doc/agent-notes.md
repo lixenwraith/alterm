@@ -682,3 +682,13 @@ techniques, a bullet each. Delete a note the code has since made impossible.
 - So a client's guards there all run from one file, `$TMPDIR/terminal-guard<n>/terminal-guard`
   (`ps -o args`), which a client killed with no guard beside it leaves: tests have a `$TMPDIR`
   of their own (`own`). An upgrade is played by another build renamed over alterm's file.
+
+## A script of settings
+
+- A Lua interpreter in Go was tried and left: two of them ran past a bound of 1 s by up to 80 on work that they count
+  as one step however long it is, as `utf8.len` of 7 MB. A process ends when it is killed.
+- `string.rep(s, n)` is charged by some for its copies too, so a test's long text is made of parts, or it is refused
+  for its size and the test shows nothing.
+- An error raised in `host.lua` by level names that file's line, or none where `table.insert` called it: `refuse` looks
+  for the nearest line of the script's.
+- The client's tests of a script take real time, as another process has none of `testing/synctest`'s.

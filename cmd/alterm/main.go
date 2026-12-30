@@ -264,6 +264,11 @@ func settle(file string) error {
 // show is a client in the front end the settings, the flags, this build and
 // this start choose, a terminal it is nested in under a guard
 func show(cfg config.Config, ask client.Ask) error {
+	if over, err := cfg.Scripted(); err == nil {
+		cfg = over
+	} else {
+		cfg.Says = err.Error()
+	}
 	onTerminal := func() bool { return term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd())) }
 	display := runtime.GOOS == "windows" || os.Getenv("DISPLAY") != "" || os.Getenv("WAYLAND_DISPLAY") != ""
 	front, err := choose(cmp.Or(asked, cfg.Frontend), openWindow != nil, windowByDefault, onTerminal(), display)

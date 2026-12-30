@@ -95,12 +95,16 @@ func Run(open func() (terminal.Terminal, error), cfg config.Config, ask Ask) err
 	if c.came = came; lacks != nil {
 		c.message = lacks.Error()
 	}
+	if cfg.Says != "" {
+		c.adds(cfg.Says)
+	}
 	c.warn()
 	c.serves(r.alterm)
 	if err := c.enlist(tree, ask); err != nil {
 		return err
 	}
 	defer c.strip.rest()
+	defer c.script.end()
 	return c.run(r)
 }
 
@@ -163,6 +167,8 @@ type session struct {
 	of       *record
 	screen   view.Screen
 	pane     view.Pane
+	grounds  [2]function // what gives its ground, without the focus and with it
+	ends     int64       // when its last command ended, as far as what is run for that was told, 1 for none and 0 for not yet
 	shown    bool
 	attached bool
 	joined   time.Time // when that was asked for
@@ -321,7 +327,10 @@ type client struct {
 	vi    edit.Editor
 	lines *time.Timer
 
-	tires  *time.Timer
+	tires   *time.Timer
+	script  scripted         // the functions of the settings' script
+	grounds [2]*view.Palette // the colors of a pane without the focus and of the one with it, nil for the view's own
+
 	guards int // those asked for past the first
 	caret  caret
 	pulls  []*pull   // the selections asked for by themselves, in their order
@@ -355,6 +364,8 @@ func newClient(term terminal.Terminal, w io.Writer, cfg config.Config) *client {
 	c.lines, c.tires = time.NewTimer(time.Hour), time.NewTimer(time.Hour)
 	c.lines.Stop()
 	c.tires.Stop()
+	c.script.due = time.NewTimer(time.Hour)
+	c.script.due.Stop()
 	c.vi.Registers.Tell = c.tellsSystem
 	c.caret.due.Stop()
 	c.retry.Stop()
@@ -399,7 +410,7 @@ func (c *client) use(cfg config.Config) {
 	c.strip.set(&c.cfg, &c.view)
 	line := view.Over(cfg.Panes.Line, config.Plain)
 	focused := view.Over(cfg.Panes.Focused, line)
-	c.view.Line, c.view.Focused, c.view.Dim, c.view.Ground = &line, &focused, cfg.Panes.Dim, nil
+	c.view.Line, c.view.Focused, c.view.Dim = &line, &focused, cfg.Panes.Dim
 	kind, whole := cfg.Panes.FocusedKind, false
 	if c.desktop == nil {
 		if kind = cfg.Panes.NestedKind; kind == config.LineBand {
@@ -409,9 +420,8 @@ func (c *client) use(cfg config.Config) {
 	}
 	c.view.Lines = view.Lines{Kind: view.Kind(cfg.Panes.LineKind), Focused: view.Kind(kind), Mark: view.Mark(cfg.Panes.Mark),
 		Arrows: cfg.Panes.Arrows, Drawn: c.desktop != nil && cfg.Panes.Drawn, Whole: whole}
-	if cfg.Panes.Ground.Set {
-		c.view.Ground = c.view.Own.On(cfg.Panes.Ground.RGB)
-	}
+	c.grounds = [2]*view.Palette{c.on(cfg.Panes.Unfocused), c.on(cfg.Panes.Ground)}
+	c.scripts(cfg.Script)
 	c.caret.set = c.styles() || c.caret.color.Set || slices.ContainsFunc(c.sessions, func(s *session) bool { return s.ink != 0 }) // which the next frame gives back
 	if c.desktop == nil {
 		c.term.AskColors(nesting[:]...)
@@ -507,8 +517,11 @@ func (c *client) news(m wire.Message) error {
 }
 
 // refusedAs is what the strip says of settings refused: the first line at fault, and why. Load's
-// own words name the file ahead of that, for which there is no room.
+// own words name the file ahead of that, for which there is no room, and those of a script name that.
 func refusedAs(err error) string {
+	if why, ok := errors.AsType[*config.ScriptError](err); ok {
+		return "settings refused: " + why.Error()
+	}
 	at, why := "", errors.Unwrap(err).Error()
 	if r, ok := errors.AsType[config.Refusal](err); ok {
 		if why = r[0].Why; r[0].Line > 0 {
@@ -603,6 +616,9 @@ func (c *client) run(r *reader) error {
 			c.pulledIs(text)
 		case <-c.lines.C:
 			c.dues()
+		case <-c.script.due.C:
+		case took := <-c.script.gives:
+			took()
 		case <-c.tires.C:
 			c.tired()
 		case m := <-c.strip.prints:
@@ -617,6 +633,7 @@ func (c *client) run(r *reader) error {
 		}
 		if !c.done {
 			c.tend()
+			c.consult()
 			c.draw()
 		} else {
 			c.leavesLines()
@@ -1056,7 +1073,7 @@ func (c *client) update(m wire.Message) error {
 	if u.State.Copies != r.count {
 		c.counted(s.id, u.State.Copies)
 	}
-	if c.strip.told {
+	if c.wantsLast() {
 		c.looksUp(s, u)
 	}
 	if s.fails != nil {
@@ -1143,14 +1160,23 @@ var reactions = [...]func(*client, terminal.Event) error{
 // key of the settings' that key: by the time of the taps, whenever either is done
 func (c *client) event(ev terminal.Event) error {
 	twice := c.tapped != 0 && c.taps(ev)
-	if err := c.react(ev); err != nil || !twice {
-		return err
+	back := c.cfg.On.Back.Set() && c.isBack(ev)
+	err := c.react(ev)
+	if err == nil && twice {
+		err = c.react(config.Twice(config.ModifierOf(ev.Key)))
 	}
-	return c.react(config.Twice(config.ModifierOf(ev.Key)))
+	if err == nil && back {
+		c.happens(c.cfg.On.Back)
+	}
+	return err
 }
 
 // react does what ev asks, or has it wait for what was asked before
 func (c *client) react(ev terminal.Event) error {
+	if ev.Type == eventCommand {
+		c.command(c.focus, config.Command(ev.Width))
+		return nil
+	}
 	if c.later(ev) {
 		return nil
 	}

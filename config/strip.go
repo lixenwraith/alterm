@@ -78,13 +78,15 @@ var (
 // Piece is a part of the strip in a style: a text, the first line a program prints, or a clock, of the
 // time it is or of when the last command began
 type Piece struct {
-	Text  Text
-	Run   []string      // the command, nil for none, and its arguments
-	Every time.Duration // from one time it is run at to the next
-	Time  Clock
-	Began Clock
-	Style Style
-	When  When
+	Text    Text
+	TextBy  *Func         // what gives it,
+	StyleBy *Func         // and its style
+	Run     []string      // the command, nil for none, and its arguments
+	Every   time.Duration // from one time it is run at to the next
+	Time    Clock
+	Began   Clock
+	Style   Style
+	When    When
 }
 
 // everyMost bounds the seconds from one run of a command to the next, a day of them

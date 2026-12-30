@@ -53,6 +53,8 @@ type part struct {
 	key      string
 	run      *run
 	said     bool
+
+	text, look function // what a function gives of it
 }
 
 // newStrip is a strip of no settings yet
@@ -84,7 +86,7 @@ func (st *strip) set(cfg *config.Config, v *view.View) {
 	st.sides, st.marked, st.told, st.lines, st.line = [2][]part{}, false, false, false, config.Always
 	for i, side := range [...][]config.Piece{set.Left, set.Right} {
 		for j := range side {
-			p := part{Piece: &side[j], style: view.Over(side[j].Style, own), key: fmt.Sprintf("strip.%s[%d]", [...]string{"left", "right"}[i], j)}
+			p := part{Piece: &side[j], style: view.Over(side[j].Style, own), key: fmt.Sprintf("strip.%s[%d]", [...]string{"left", "right"}[i], j), text: function{by: side[j].TextBy}, look: function{by: side[j].StyleBy}}
 			p.lines = p.Text.Has(config.NameMode, config.NameKeys)
 			p.tells = p.When.OfLast() || p.Began.Format != "" || p.Text.Has(config.NameStatus, config.NameTook)
 			if !p.isTimed() && !p.tells && !p.lines {

@@ -244,16 +244,16 @@ func ownAs() (file, loose) {
 				Visual  string "toml:\"visual\""
 				Replace string "toml:\"replace\""
 			}{Insert: "bar", Command: "block", Visual: "block", Replace: "underline"}, Insert: spelled{"complete": []string{"tab"},
-				"end":          []string{"ctrl_d"},
 				"enter":        []string{"enter"},
+				"eof":          []string{"ctrl_d"},
 				"history_next": []string{"down"},
 				"history_prev": []string{"up"},
 				"interrupt":    []string{"ctrl_c"},
 				"redraw":       []string{"ctrl_l"},
 				"row_new":      []string{"alt_enter"},
 				"search":       []string{"ctrl_r"}}, Command: spelled{"complete": []string{""},
-				"end":          []string{"ctrl_d"},
 				"enter":        []string{"enter"},
+				"eof":          []string{"ctrl_d"},
 				"history_next": []string{"j", "down"},
 				"history_prev": []string{"k", "up"},
 				"interrupt":    []string{"ctrl_c"},
@@ -362,7 +362,12 @@ func ownAs() (file, loose) {
 				"inner_double_quotes":  []string{"i \""},
 				"inner_parens":         []string{"i (", "i )", "i b"},
 				"inner_single_quotes":  []string{"i '"},
-				"inner_word":           []string{"i w"}}}, Restore: struct {
+				"inner_word":           []string{"i w"}}}, On: struct {
+				Back      string "toml:\"back\""
+				BackAfter int    "toml:\"back_after\""
+				Focus     string "toml:\"focus\""
+				Ended     string "toml:\"ended\""
+			}{Back: "", BackAfter: 600, Focus: "", Ended: ""}, Restore: struct {
 				Every    int                "toml:\"every\""
 				History  int                "toml:\"history\""
 				Programs map[string][]Again "toml:\"programs\""
@@ -386,6 +391,7 @@ func ownAs() (file, loose) {
 				} "toml:\"arrows\""
 				Dim          bool   "toml:\"dim\""
 				Ground       string "toml:\"ground\""
+				Unfocused    string "toml:\"ground_unfocused\""
 				PromptFailed struct {
 					Ground string "toml:\"ground\""
 				} "toml:\"prompt_failed\""
@@ -400,7 +406,7 @@ func ownAs() (file, loose) {
 				Down  string "toml:\"down\""
 				Left  string "toml:\"left\""
 				Right string "toml:\"right\""
-			}{Up: "", Down: "", Left: "", Right: ""}, Dim: false, Ground: "", PromptFailed: struct {
+			}{Up: "", Down: "", Left: "", Right: ""}, Dim: false, Ground: "", Unfocused: "", PromptFailed: struct {
 				Ground string "toml:\"ground\""
 			}{Ground: ""}, Label: []string{}, Step: 5}, Cursor: struct {
 				Color           string "toml:\"color\""
@@ -454,7 +460,12 @@ func ownAs() (file, loose) {
 				Command any "toml:\"command\""
 				Visual  any "toml:\"visual\""
 				Object  any "toml:\"object\""
-			}{Insert: any(nil), Command: any(nil), Visual: any(nil), Object: any(nil)}, Restore: struct {
+			}{Insert: any(nil), Command: any(nil), Visual: any(nil), Object: any(nil)}, On: struct {
+				Back      string "toml:\"back\""
+				BackAfter int    "toml:\"back_after\""
+				Focus     string "toml:\"focus\""
+				Ended     string "toml:\"ended\""
+			}{Back: "", BackAfter: 600, Focus: "", Ended: ""}, Restore: struct {
 				Every    int "toml:\"every\""
 				History  int "toml:\"history\""
 				Programs any "toml:\"programs\""
@@ -478,6 +489,7 @@ func ownAs() (file, loose) {
 				} "toml:\"arrows\""
 				Dim          bool   "toml:\"dim\""
 				Ground       string "toml:\"ground\""
+				Unfocused    string "toml:\"ground_unfocused\""
 				PromptFailed struct {
 					Ground string "toml:\"ground\""
 				} "toml:\"prompt_failed\""
@@ -492,7 +504,7 @@ func ownAs() (file, loose) {
 				Down  string "toml:\"down\""
 				Left  string "toml:\"left\""
 				Right string "toml:\"right\""
-			}{Up: "", Down: "", Left: "", Right: ""}, Dim: false, Ground: "", PromptFailed: struct {
+			}{Up: "", Down: "", Left: "", Right: ""}, Dim: false, Ground: "", Unfocused: "", PromptFailed: struct {
 				Ground string "toml:\"ground\""
 			}{Ground: ""}, Label: []any{}, Step: 5}, Cursor: struct {
 				Color           string "toml:\"color\""
