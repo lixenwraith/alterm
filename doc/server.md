@@ -485,6 +485,10 @@ names, are answered with no bytes.
   an e with any mark, and one typed with its mark an e with that mark. The automaton needs
   letters that match alike wherever they match at all, so it goes by the first runes, and a
   bit for each cell of the text beside it says whether a match as far as there lacks a mark.
+- Text and cells are read in one form, by Unicode's canonical decompositions: é is an e with its
+  mark whether it was written as one rune or as two, on either side, and й an и with its own. A
+  syllable of Hangul is one letter, however written. Those tables, `golang.org/x/text/unicode/norm`,
+  are 119 KB of the build that is the terminal alone, and font brings them into the other.
 - A session keeps each cluster's runes as it is made, and a step takes them under the lock
   and reads its rows by them outside it.
 

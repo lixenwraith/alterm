@@ -73,15 +73,6 @@ line, and all but a plain literal costs it 2 us a row of 80 columns for the sear
   answer the strip shows, neither by the connection's end
 - a key that types one, bound as the others are
 
-## A search takes é for another letter than e with a mark
-
-- Priority: P3
-- Affected files: `view/`
-
-Most keyboards type é as one rune, and where its program wrote e and a mark, as macOS
-names files, a search finds none; nor the other way about. Closes with `view.Search`
-reading both in one form, by Unicode's decompositions, which the standard library has not.
-
 ## A selection turned to lines takes one row of its first line
 
 - Priority: P3

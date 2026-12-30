@@ -19,9 +19,9 @@ and a window or the terminal alterm was started from is its client.
 - The module imports the standard library, `lixenwraith/terminal` and its
   `window` module, `ebitengine/purego`, which the window brings and `core/clib`
   alone names, `lixenwraith/font`, `lixenwraith/color`, `lixenwraith/toml`,
-  `lixenwraith/config`, `lixenwraith/log`, `golang.org/x/sys` and
-  `golang.org/x/term` alone. A change terminal or font needs lands in that module,
-  under its own rules, and alterm takes its tag.
+  `lixenwraith/config`, `lixenwraith/log`, `golang.org/x/sys`,
+  `golang.org/x/term` and `golang.org/x/text` alone. A change terminal or font needs
+  lands in that module, under its own rules, and alterm takes its tag.
 - cgo is `core/capi`'s alone, the core in Go as a C library, behind the tag
   `alterm_capi`: no build of alterm has the tag, and none links cgo.
 - The core boundary is flat: nothing crosses `core.Core` but numbers, cells and

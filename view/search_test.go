@@ -6,11 +6,13 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/lixenwraith/alterm/core"
 	"github.com/lixenwraith/alterm/core/vt"
 	"github.com/lixenwraith/terminal"
+	"golang.org/x/text/unicode/norm"
 )
 
 // glyph is what a cell of a session's text holds, a rune and those that join it, and the
@@ -83,17 +85,38 @@ func laidOut(text string) (cells []string) {
 	return cells[:len(cells)-1] // but the line's end
 }
 
+// apart is what a cell holds taken apart, each letter from its marks but Hangul's, whose parts
+// are put together
+func apart(cell string) []rune {
+	runes := parts[cell]
+	if runes == nil {
+		if runes = []rune(norm.NFD.String(cell)); terminal.RuneWidth(runes[0]) == 2 && unicode.Is(unicode.Hangul, runes[0]) {
+			runes = []rune(norm.NFC.String(cell))
+		}
+		parts[cell] = runes
+	}
+	return runes
+}
+
+var parts = map[string][]rune{}
+
 // scanned is the match a plain scan of all finds: of every place text lies, the nearest to
 // from. A cell is of text where its first rune is, and every other text has there is among
-// its others.
+// its others, each cell's taken apart.
 func scanned(all []glyph, text string, from Spot, back bool) (found Selection, ok bool) {
-	want := laidOut(text)
+	var want, held [][]rune
+	for _, cell := range laidOut(text) {
+		want = append(want, apart(cell))
+	}
+	for _, g := range all {
+		held = append(held, apart(g.runes))
+	}
 	capital := strings.ToLower(text) != text
 	is := func(a, b rune) bool { return a == b || !capital && strings.EqualFold(string(a), string(b)) }
 	for i := 0; i+len(want) <= len(all); i++ {
 		same := true
 		for j := 0; j < len(want) && same; j++ {
-			has, asks := []rune(all[i+j].runes), []rune(want[j])
+			has, asks := held[i+j], want[j]
 			same = is(has[0], asks[0])
 			for _, r := range asks[1:] {
 				same = same && slices.ContainsFunc(has[1:], func(q rune) bool { return is(q, r) })
@@ -139,7 +162,8 @@ func (h *held) searched(text string, from Spot, back bool, most int) (Selection,
 // though both their halves are erased
 func randomLines(r *rand.Rand) held {
 	runes := [][]rune{[]rune("aaAbBс ﬀСкК中Σσς  "), []rune("aaab"), []rune("a中"),
-		[]rune("aab\u0301\u0301\u0308"), []rune("aA \u0301\u0345\u0399é中👩\u200d\u200d🚀🏽\ufe0f")}[r.IntN(5)]
+		[]rune("aab\u0301\u0301\u0308"), []rune("aA \u0301\u0345\u0399é中👩\u200d\u200d🚀🏽\ufe0f"),
+		[]rune("eeéÉèẹ\u0301\u0323\u0300ӧӦо\u0308ﬀΩ\u2126kK\u212a"), []rune("가각까\u1100\u1100\u1161\u1161\u11a8\u0301e")}[r.IntN(7)]
 	cols, ends := 1+r.IntN(12), r.IntN(4) > 0
 	if !ends { // all is one line, a long one
 		cols *= 3
@@ -179,9 +203,9 @@ func (f feeder) Write(p []byte) (int, error) { f.k.Feed(p); return len(p), nil }
 // Whatever a session's lines hold and wherever it goes from, a search finds what a plain
 // scan of its whole text does, back and forth, however many lines it is handed at a time,
 // and nothing where there is none: a letter whatever its marks, and one typed with some
-// where they are among them
+// where they are among them, whether either was written as one rune or as several
 func TestASearchFindsWhatAPlainScanFinds(t *testing.T) {
-	found, across, marked, without, long := 0, 0, 0, 0, 0
+	found, across, marked, without, long, other := 0, 0, 0, 0, 0, 0
 	for seed := range uint64(60000) {
 		r := rand.New(rand.NewPCG(seed, 1))
 		h := randomLines(r)
@@ -193,7 +217,7 @@ func TestASearchFindsWhatAPlainScanFinds(t *testing.T) {
 				some := []rune(all[r.IntN(len(all))].runes)
 				text = append(text, some[r.IntN(len(some)):]...)
 			}
-		default: // what is there, whatever its case, with all that joins it, some or none
+		default: // what is there, whatever its case and its form, with all that joins it, some or none
 			keeps := r.IntN(3)
 			for _, g := range all[at:min(at+1+r.IntN(1+r.IntN([]int{40, 200}[r.IntN(2)])), len(all))] {
 				for i, q := range []rune(g.runes) {
@@ -205,6 +229,9 @@ func TestASearchFindsWhatAPlainScanFinds(t *testing.T) {
 					}
 				}
 			}
+		}
+		if in := r.IntN(4); in < 2 {
+			text = []rune([...]norm.Form{norm.NFC, norm.NFD}[in].String(string(text)))
 		}
 		if r.IntN(8) == 0 { // and one mark more than is there
 			text = slices.Insert(text, 1+r.IntN(len(text)), '\u0301')
@@ -239,11 +266,14 @@ func TestASearchFindsWhatAPlainScanFinds(t *testing.T) {
 			if utf8.RuneCountInString(there) > utf8.RuneCountInString(want) {
 				without++
 			}
+			if same := norm.NFD.String(there) == norm.NFD.String(want); same && there != want {
+				other++
+			}
 		}
 	}
-	if found < 10000 || across < 1000 || marked < 2000 || without < 2000 || long < 20 {
-		t.Errorf("%d searches found, %d of them across the lines of a step, %d of a text with marks, %d of a long one, %d where there are more: too few to tell",
-			found, across, marked, long, without)
+	if found < 10000 || across < 1000 || marked < 2000 || without < 2000 || long < 20 || other < 500 {
+		t.Errorf("%d searches found, %d of them across the lines of a step, %d of a text with marks, %d of a long one, %d where there are more, %d written otherwise: too few to tell",
+			found, across, marked, long, without, other)
 	}
 }
 
@@ -284,6 +314,30 @@ func TestAMatchIsOfLinesThatFollowOneAnother(t *testing.T) {
 		read(-9, 'a')
 		if found := read(oldest, 'b'); found != (oldest == -9) {
 			t.Errorf("a on line -9 and b on the oldest held then, %d: found %v", oldest, found)
+		}
+	}
+}
+
+// A letter written as one rune with its mark is one that has the mark behind it, whichever of the two is
+// searched for, and is found by the letter alone; a syllable of Hangul is one letter, however written
+func TestALetterAndItsMarkAreOneHoweverWritten(t *testing.T) {
+	k := vt.New(60, 1, 0)
+	k.Feed([]byte("caf\u00e9 cafe\u0301 caf\u00e8 cafe CAF\u00c9 \uac01 \u1100\u1161\u11a8 \uac00 \u0439 \u0438\u0306"))
+	h := hold(k)
+	for text, want := range map[string][]int{"caf\u00e9": {0, 5, 20}, "cafe\u0301": {0, 5, 20}, "cafe\u0300": {10}, "cafe": {0, 5, 10, 15, 20}, "CAFE\u0301": {20},
+		"\uac01": {25, 28}, "\u1100\u1161\u11a8": {25, 28}, "\uac00": {31}, "\u0439": {34, 36}, "\u0438": {34, 36}, "\u0438\u0308": nil} {
+		for _, back := range []bool{false, true} {
+			var got []int
+			from := Spot{0, -1}
+			if back {
+				from.X = 60
+			}
+			for m, ok := h.searched(text, from, back, 9); ok; m, ok = h.searched(text, from, back, 9) {
+				got, from = append(got, m.Start.X), m.Start
+			}
+			if slices.Sort(got); !slices.Equal(got, want) {
+				t.Errorf("%+q, back %v, is found at %v, want %v", text, back, got, want)
+			}
 		}
 	}
 }
