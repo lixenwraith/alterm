@@ -485,13 +485,13 @@ func TestAFontIsAFileFirstAndThenAFacesNumber(t *testing.T) {
 }
 
 // Of the faces the settings name, the first that does not open is told of by why and then
-// its file's name; one that is no file, whose reading may never end, or past any font's
-// size is not read
+// its file's name, or its own; one that is no file, whose reading may never end, or past any
+// font's size is not read
 func TestAFontThatDoesNotOpenIsToldOf(t *testing.T) {
 	dir := t.TempDir()
 	there, huge, pipe, halves := filepath.Join(dir, "there.ttf"), filepath.Join(dir, "huge.ttf"), filepath.Join(dir, "pipe.ttf"), filepath.Join(dir, "halves.ttc")
-	if err := cmp.Or(os.WriteFile(there, []byte("no font"), 0o600), os.WriteFile(huge, nil, 0o600), os.Truncate(huge, fontMost+1), syscall.Mkfifo(pipe, 0o600),
-		os.WriteFile(halves, halfFaces('中'), 0o600)); err != nil {
+	if err := cmp.Or(os.WriteFile(there, []byte("no font"), 0o600), os.WriteFile(huge, nil, 0o600), os.Truncate(huge, 1<<30+1), syscall.Mkfifo(pipe, 0o600),
+		os.WriteFile(halves, halfFaces('中', "Halves"), 0o600)); err != nil {
 		t.Fatal(err)
 	}
 	for _, c := range []struct{ font, why, name string }{
@@ -499,23 +499,24 @@ func TestAFontThatDoesNotOpenIsToldOf(t *testing.T) {
 		{there, "font: ", "there.ttf"},
 		{there + "#7", "font: ", "there.ttf#7"},
 		{halves + "#2", "font: no face 2 in a file of 2", "halves.ttc#2"},
-		{huge, "no font file", "huge.ttf"},
-		{pipe, "no font file", "pipe.ttf"},
-		{"/dev/zero", "no font file", "zero"},
+		{huge, "font: no font file", "huge.ttf"},
+		{pipe, "font: no font file", "pipe.ttf"},
+		{"/dev/zero", "font: no font file", "zero"},
+		{"A Family No Machine Has", "font: no font of that name", "A Family No Machine Has"},
 	} {
-		faces, err := fallback([]string{c.font, "/second"})
-		if len(faces) > 0 || err == nil || !strings.HasPrefix(err.Error(), "fallback_fonts: "+c.why) || !strings.HasSuffix(err.Error(), ": "+c.name) {
-			t.Errorf("%s opens %d faces: %v", c.font, len(faces), err)
+		err := (&fallback{}).open(config.Config{FallbackFonts: []string{c.font, "/second"}})
+		if err == nil || !strings.HasPrefix(err.Error(), "fallback_fonts: "+c.why) || !strings.HasSuffix(err.Error(), ": "+c.name) {
+			t.Errorf("%s opens: %v", c.font, err)
 		}
 	}
-	if faces, err := fallback(nil); faces != nil || err != nil {
-		t.Errorf("no font named: %v, %v", faces, err)
+	if err := (&fallback{}).open(config.Config{}); err != nil {
+		t.Errorf("no font named: %v", err)
 	}
 }
 
-// halfFaces is a collection of two TrueType faces that draw r alone: a block over the left half
-// of its em, and one over the right
-func halfFaces(r rune) []byte {
+// halfFaces is a collection of two TrueType faces of a family that draw r alone: a block over the
+// left half of its em, and one over the right
+func halfFaces(r rune, family string) []byte {
 	numbers := func(n any) []byte { b, _ := binary.Append(nil, binary.BigEndian, n); return b }
 	words, longs := func(n ...uint16) []byte { return numbers(n) }, func(n ...uint32) []byte { return numbers(n) }
 	const faces, em = 2, 1000
@@ -533,6 +534,7 @@ func halfFaces(r rune) []byte {
 			{"hmtx", words(em, 0, em, 0)},
 			{"loca", longs(0, 0, uint32(len(block)))},
 			{"maxp", append(words(1, 0, 2), make([]byte, 26)...)},
+			{"name", append(words(0, 1, 18, 1, 0, 0, 1, uint16(len(family)), 0), family...)},
 		}
 		binary.BigEndian.PutUint32(file[12+4*i:], uint32(len(file)))
 		at := len(file) + 12
@@ -573,26 +575,35 @@ func seen(t *testing.T, x, y int, want color.RGB) func(x, y int) color.RGB {
 }
 
 // The window draws a rune that Hack lacks by the first face the settings name that opens and
-// has it, a collection's first with no number and else the one of that number, and as ▯, whose
-// middle is clear, where none does
+// has it, a collection's first with no number and else the one of that number, or a family's by
+// its name; then by one of the system's, where the settings have them asked; and as ▯, whose middle
+// is clear, where none has it
 func TestTheWindowDrawsWhatHackLacksWithTheFacesThatOpen(t *testing.T) {
 	onEach(t, func(t *testing.T, on *stage) {
 		dir := t.TempDir()
-		halves, other := filepath.Join(dir, "halves.ttc"), filepath.Join(dir, "other.ttc")
-		if err := cmp.Or(os.WriteFile(halves, halfFaces('中'), 0o600), os.WriteFile(other, halfFaces('文'), 0o600)); err != nil {
+		halves, other, right := filepath.Join(dir, "halves.ttc"), filepath.Join(dir, "other.ttc"), filepath.Join(dir, "right.ttf")
+		t.Setenv("XDG_DATA_HOME", dir)
+		if err := cmp.Or(os.WriteFile(halves, halfFaces('中', "A"), 0o600), os.WriteFile(other, halfFaces('文', "B"), 0o600), os.WriteFile(right, halfFaces('\uf8fd', "C"), 0o600),
+			os.Mkdir(filepath.Join(dir, "fonts"), 0o700), os.WriteFile(filepath.Join(dir, "fonts/halves.ttc"), halfFaces('中', "alterm's Halves"), 0o600),
+			os.WriteFile(filepath.Join(dir, "fonts/icon.ttf"), halfFaces('\uf8fd', "alterm's Nerd Font"), 0o600)); err != nil {
 			t.Fatal(err)
 		}
 		ink, none := color.RGB{R: 0xc0, G: 0xc0, B: 0xc0}, color.RGB{}
+		const han, icon = '中', '\uf8fd' // the second a private one, which no Nerd Font has
 		for _, c := range []struct {
+			r           rune
 			fonts       []string
+			system      bool
 			left, right color.RGB
 		}{
-			{nil, none, none}, {[]string{other}, none, none}, {[]string{halves + "#2"}, none, none},
-			{[]string{halves}, ink, none}, {[]string{halves + "#1", halves}, none, ink},
-			{[]string{filepath.Join(dir, "gone.ttf"), other, halves + "#1"}, none, ink},
+			{han, nil, false, none, none}, {han, []string{other}, false, none, none}, {han, []string{halves + "#2"}, false, none, none},
+			{han, []string{halves}, false, ink, none}, {han, []string{halves + "#1", halves}, false, none, ink},
+			{han, []string{filepath.Join(dir, "gone.ttf"), other, halves + "#1"}, false, none, ink},
+			{han, []string{"alterm's halves"}, false, ink, none}, {han, []string{halves + "#1", "alterm's halves"}, true, none, ink},
+			{icon, nil, false, none, none}, {icon, nil, true, ink, none}, {icon, []string{other, right + "#1"}, true, none, ink},
 		} {
 			cfg := config.Default()
-			cfg.FallbackFonts = c.fonts
+			cfg.FallbackFonts, cfg.SystemFonts = c.fonts, c.system
 			term, _ := openWindow(cfg)
 			if term == nil {
 				t.Skip("no window opens")
@@ -602,11 +613,20 @@ func TestTheWindowDrawsWhatHackLacksWithTheFacesThatOpen(t *testing.T) {
 			}
 			const own = terminal.AttrFgDefault | terminal.AttrBgDefault
 			cells := make([]terminal.Cell, 80*24)
-			cells[0], cells[1], cells[2] = terminal.Cell{Rune: '中', Attrs: own | terminal.AttrWide}, terminal.Cell{Attrs: own | terminal.AttrSpacer}, terminal.Cell{Rune: '█', Attrs: own}
+			cells[0], cells[1], cells[2] = terminal.Cell{Rune: c.r, Attrs: own | terminal.AttrWide}, terminal.Cell{Attrs: own | terminal.AttrSpacer}, terminal.Cell{Rune: '█', Attrs: own}
 			term.Flush(cells, 80, 24)
-			at := seen(t, 2*12+6, 12, ink) // the block behind it, drawn with it
-			if left, right := at(9, 12), at(14, 12); left != c.left || right != c.right {
-				t.Errorf("with %q the halves of a wide rune are drawn %v and %v, want %v and %v", c.fonts, left, right, c.left, c.right)
+			at := seen(t, 2*12+6, 12, ink) // the block behind it, drawn with it, and ahead of a font that is looked for
+			near, far := 9, 14             // in either half, across a pair or in an icon's one column
+			if c.r == icon {
+				near, far = 4, 7
+			}
+			if c.left == ink {
+				at = seen(t, near, 12, ink)
+			} else if c.right == ink {
+				at = seen(t, far, 12, ink)
+			}
+			if left, right := at(near, 12), at(far, 12); left != c.left || right != c.right {
+				t.Errorf("with %q, and the system's %v, the halves of %U are drawn %v and %v, want %v and %v", c.fonts, c.system, c.r, left, right, c.left, c.right)
 			}
 			term.Fini()
 		}

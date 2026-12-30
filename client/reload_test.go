@@ -49,6 +49,7 @@ func anySettings(r *rand.Rand) string {
 	set("vsync", "true", "false")
 	set("text_size", "12", "20", "24", "36", "48")
 	set("fallback_fonts", `[]`, `["/a.ttf"]`, `["/a.ttf", "/b.ttc#2"]`)
+	set("system_fonts", "true", "false")
 	set("pointer", `"terminal"`, `"alterm"`)
 	set("pointer_modifier", `"shift"`, `"alt"`)
 	set("zoom_modifier", `"ctrl"`, `""`, `"alt"`)

@@ -108,11 +108,11 @@ A client draws in one of two places and is the same program in both:
   nested to half a cell, or on a terminal of few colors a whole one.
 - The window draws every style in Hack, blinking text steady, and signs and letters that
   Hack lacks, such as ❤ ☀ ✔ ➜, in DejaVu Sans Mono. What neither has, as CJK, a Nerd Font's
-  icons and a letter with its marks, the files of [`fallback_fonts`](#settings) draw. Where
-  none has it a rune is ▯, a wide one across its two cells, and of a rune with marks or of
-  joined runes the first is drawn. Nested, the terminal draws each its own way, and
-  `fallback_fonts` is nothing to it. A terminal that joins fewer runes than alterm shows the
-  first of them.
+  icons and a letter with its marks, [the fonts of the system](#fonts) draw, once found. Until then,
+  and where none has it, a rune is ▯, a wide one across its two cells, and of a rune with marks or
+  of joined runes the first is drawn. Nested, the terminal draws each its own way, and
+  `fallback_fonts` and `system_fonts` are nothing to it. A terminal that joins fewer runes than
+  alterm shows the first of them.
 - Windows has no primary selection: a selection reaches the clipboard by the
   copy command alone, `paste_primary` pastes the clipboard, and the middle button
   nothing.
@@ -907,7 +907,8 @@ frontend = "auto"    # auto, window or nested
 maximized = false    # whether the window opens filling its screen
 vsync = true         # whether the window's frames wait for the screen's refresh
 text_size = 24       # the pixels a line is tall as the window opens, from 7 to 96
-fallback_fonts = []  # font files for what Hack and DejaVu lack, in the window
+fallback_fonts = []  # fonts for what Hack and DejaVu lack, in the window: a family's name each, or a file's whole path
+system_fonts = true  # whether the system's fonts, found as a character first needs one, draw what those lack
 pointer = "terminal" # nested, the pointer's taker: the terminal, or alterm
 pointer_modifier = "shift" # held, takes the pointer from a program: ctrl, alt or shift
 zoom_modifier = "ctrl" # held in the window, the wheel zooms: ctrl, alt or shift; empty, never
@@ -1432,31 +1433,7 @@ more CPU, as up to 250 frames a second are drawn whatever the screen shows. It c
 where a GPU draws the window, though a GPU's driver may not heed it, and on Wayland, where it tears
 nothing and helps a key that comes as other output is drawn alone. Elsewhere no frame waits.
 
-`fallback_fonts` names each file by its whole path, on Windows with `/` or `\\`: a TrueType
-or an OpenType font, `.ttf` or `.otf`, or a collection of them. A character that Hack and
-DejaVu lack is drawn by the first that has it, in the one style of its file. For a Nerd
-Font's icons, each in its one column and as large as fits it, and after them CJK:
-
-```toml
-fallback_fonts = ["/usr/share/fonts/TTF/HackNerdFont-Regular.ttf", "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc"]
-```
-
-An emoji is drawn in the text's color, by a font that has an outline for it, as Symbola.
-Noto Color Emoji, whose glyphs are all pictures, does not open, nor does a font of bitmaps.
-
-A collection holds several faces: `#` and a number after the path take one, counted from 0,
-and without them the first is taken. A path may hold a `#` of its own, as the whole of it is
-tried as a file first. Noto Sans CJK's first face draws Japanese forms, and its Simplified
-Chinese is `"/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc#2"`. The number is the file's
-own order, which an update of the font can change. Fontconfig's `fc-scan` lists a file's
-faces by it; one from 65536 up is a style of a variable font, and no face:
-
-```
-fc-scan --format '%{index} %{fullname[0]}\n' /usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc
-```
-
-A font that does not open is left out, and a number its file has no face for never takes
-the first: the strip names it and says why, of the first such font alone and until a key.
+`fallback_fonts` and `system_fonts` are [what draws](#fonts) a character that Hack and DejaVu lack.
 
 `[colors]` are the window's own: those of text whose program names no color, or one of the
 palette's first sixteen by its number, and of a list, a selection and, where `[strip]` names
@@ -1577,7 +1554,7 @@ So `x` after the prefix has cmatrix over the screen until any key is pressed.
 `reload = "r"` in `[bindings]` has `r` after the prefix read the file again, and the client be as
 that has it by now: that client alone, and at once, but for these:
 
-- `frontend`, `maximized`, `vsync` and `fallback_fonts` wait for alterm's next start, and
+- `frontend`, `maximized`, `vsync`, `fallback_fonts` and `system_fonts` wait for alterm's next start, and
   `shell`, `history`, `program_paste` and `[restore]` for the server's, which `alterm replace` is too. The strip names
   those the file has otherwise than what runs.
 - A `text_size` that is another is the text's at once; while it is the same a zoom stays.
@@ -1603,7 +1580,7 @@ Its globals are the settings, by the same names and in the same shapes, a list i
 ```lua
 text_size = 28
 prefix = "ctrl_a"
-fallback_fonts = { "/usr/share/fonts/TTF/HackNerdFont-Regular.ttf" }
+fallback_fonts = { "Noto Sans CJK SC" }
 
 bindings.split_right = "|"
 bindings.split_down = "_"
@@ -1758,6 +1735,49 @@ What a file with every key means:
 - So the bindings of [tabs, panes and groups](#tabs-panes-and-groups) go in the lines that are there, and
   not behind them in a table of their own, which the file has already.
 
+### Fonts
+
+What Hack and DejaVu lack, CJK, a Nerd Font's icons, or another script, is drawn by the fonts that are
+installed, with nothing set. The first such character has them looked for, never a start: it is ▯ for
+some hundredths of a second, longer where the disk is to be read, and then drawn. The fonts are those in
+`~/.local/share/fonts` and `~/.fonts`, in `fonts` under each of `$XDG_DATA_DIRS`, and in
+`/usr/local/share/fonts` and `/usr/share/fonts`; on Windows the user's and the machine's. Fontconfig's
+`fonts.conf` is not read. One installed since is found at alterm's next start.
+
+- An icon is a Nerd Font's, whichever is there, each in its one column and as large as fits it.
+- Of many fonts that have a character
+  [a rule](https://github.com/lixenwraith/font#the-fonts-of-a-system) takes one, the same each time: one that
+  has most of the characters beside it too, upright, of a regular weight and with no serifs.
+- An ideograph has its Japanese form where Noto Sans CJK draws it. `fallback_fonts` names another.
+- An emoji is drawn in the text's color, by a font that has an outline for it, as Symbola. Noto Color
+  Emoji, whose glyphs are all pictures, draws none.
+
+`fallback_fonts` names those to be asked first, in their order, each by its family's name, in whatever
+case, or by its file's whole path, on Windows with `/` or `\\`: a TrueType or an OpenType font, `.ttf` or
+`.otf`, or a collection of them. A character is drawn by the first that has it, in the one style of its
+face, of a family the one nearest to a regular. For Chinese in its Simplified forms:
+
+```toml
+fallback_fonts = ["Noto Sans CJK SC"]
+```
+
+`system_fonts = false` leaves the system's out: only those of `fallback_fonts` are asked, and nothing is
+looked for. A family that `fallback_fonts` names is looked for among them all the same, as the window
+opens.
+
+A collection holds several faces: `#` and a number after the path take one, counted from 0,
+and without them the first is taken. A path may hold a `#` of its own, as the whole of it is
+tried as a file first. The number is the file's own order, which an update of the font can change, as a
+name does not. Fontconfig's `fc-scan` lists a file's faces by it; one from 65536 up is a style of a
+variable font, and no face:
+
+```
+fc-scan --format '%{index} %{fullname[0]}\n' /usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc
+```
+
+A font that does not open is left out, and a number its file has no face for never takes
+the first: the strip names it and says why, of the first such font alone and until a key.
+
 ### The panes
 
 The lines at the pane with the focus are in a style of their own, `focused`, and may be of another kind than
@@ -1792,7 +1812,7 @@ mark = "wedge" # or tee, or arrow
 - `arrow` is a character, by itself a small triangle, to which a heavy line thins. `arrows` has your own in its
   place, one or up to 5 that lie along the line, from the left or from the top: `up` stands on the line below
   the pane, `right` on the one at its left. The window has them where Hack, DejaVu or a file of
-  [`fallback_fonts`](#settings) does, and shows them in an editor as it does on the line.
+  [a font of the system's](#fonts) does, and shows them in an editor as it does on the line.
 
 ```toml
 arrows = { up = "^", down = "v", left = "<", right = ">" }          # any terminal at all

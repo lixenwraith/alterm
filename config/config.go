@@ -379,7 +379,8 @@ type Config struct {
 	Maximized       bool              // the window opens filling its screen
 	VSync           bool              // each frame of the window's waits for the screen's refresh
 	TextSize        int               // the pixels a line is tall as the window opens, on Windows and Wayland times its screen's scale
-	FallbackFonts   []string          // the window's fonts for what Hack lacks: whole paths, some with a # and a face's number
+	FallbackFonts   []string          // the window's fonts for what Hack lacks: families' names, and whole paths, some with a # and a face's number
+	SystemFonts     bool              // the system's draw what those lack
 	Strip           Strip             // when the strip of tabs has a row of its own, and what stands on it
 	Panes           Panes             // how a tab's panes are told apart, and how far a line between them moves
 	Cursor          Cursor            // how the cursor is drawn
@@ -680,6 +681,14 @@ func scheme(s string) bool {
 	return s != ""
 }
 
+// family reports whether s may be a font's family's name: what a path has in it is in none, so that a
+// path that is not whole is refused, and not looked for as a name
+func family(s string) bool {
+	file := strings.ToLower(strings.TrimRight(s, "#0123456789"))
+	return strings.TrimSpace(s) != "" && !strings.ContainsAny(s, `/\`) && !slices.ContainsFunc([]string{".ttf", ".otf", ".ttc", ".otc"},
+		func(end string) bool { return strings.HasSuffix(file, end) })
+}
+
 // Opens reports whether uri is of a scheme listed, in any case: one that starts as
 // no scheme does, with a dash an opener reads as an option's, is of none
 func (l *Links) Opens(uri string) bool {
@@ -700,6 +709,7 @@ type document[list, keys, named, lines, pieces any] struct {
 	VSync           bool   `toml:"vsync"`
 	TextSize        int    `toml:"text_size"`
 	FallbackFonts   list   `toml:"fallback_fonts"`
+	SystemFonts     bool   `toml:"system_fonts"`
 	Pointer         string `toml:"pointer"`
 	PointerModifier string `toml:"pointer_modifier"`
 	ZoomModifier    string `toml:"zoom_modifier"`
@@ -985,7 +995,7 @@ func (cfg *Config) Keep(was *Config) (own, servers []string) {
 	}{
 		{"frontend", cfg.Frontend == was.Frontend, &own}, {"maximized", cfg.Maximized == was.Maximized, &own},
 		{"vsync", cfg.VSync == was.VSync, &own},
-		{"fallback_fonts", slices.Equal(cfg.FallbackFonts, was.FallbackFonts), &own},
+		{"fallback_fonts", slices.Equal(cfg.FallbackFonts, was.FallbackFonts), &own}, {"system_fonts", cfg.SystemFonts == was.SystemFonts, &own},
 		{"shell", cfg.Shell == was.Shell, &servers}, {"history", cfg.History == was.History, &servers},
 		{"program_paste", cfg.ProgramPaste == was.ProgramPaste, &servers},
 		{"restore", reflect.DeepEqual(cfg.Restore, was.Restore), &servers},
@@ -994,7 +1004,7 @@ func (cfg *Config) Keep(was *Config) (own, servers []string) {
 			*s.of = append(*s.of, s.name)
 		}
 	}
-	cfg.Frontend, cfg.Maximized, cfg.VSync, cfg.FallbackFonts = was.Frontend, was.Maximized, was.VSync, was.FallbackFonts
+	cfg.Frontend, cfg.Maximized, cfg.VSync, cfg.FallbackFonts, cfg.SystemFonts = was.Frontend, was.Maximized, was.VSync, was.FallbackFonts, was.SystemFonts
 	cfg.Shell, cfg.History, cfg.Restore, cfg.ProgramPaste = was.Shell, was.History, was.Restore, was.ProgramPaste
 	cfg.Panes.Drawn = was.Panes.Drawn // by the face its window opened with
 	return own, servers
@@ -1267,7 +1277,7 @@ func (f file) config(given ...[allTables]spelled) (Config, faults) {
 			refuse(key, "%d is not from %d to %d", v, least, most)
 		}
 	}
-	cfg := Config{Shell: f.Shell, History: f.History, ProgramCopy: f.ProgramCopy, ProgramPaste: f.ProgramPaste, Maximized: f.Maximized, VSync: f.VSync, TextSize: f.TextSize, FallbackFonts: f.FallbackFonts, NestedChords: f.NestedChords,
+	cfg := Config{Shell: f.Shell, History: f.History, ProgramCopy: f.ProgramCopy, ProgramPaste: f.ProgramPaste, Maximized: f.Maximized, VSync: f.VSync, TextSize: f.TextSize, FallbackFonts: f.FallbackFonts, SystemFonts: f.SystemFonts, NestedChords: f.NestedChords,
 		Frontend: Frontend(pick("frontend", f.Frontend, frontends[:])), Pointer: Pointer(pick("pointer", f.Pointer, pointers[:])),
 		KeyForm: KeyForm(pick("key_form", f.KeyForm, keyForms[:])), Strip: readStrip(&f.Strip, refuse, pick, within)}
 	within("history", f.History, 0, MaxHistory)
@@ -1287,8 +1297,8 @@ func (f file) config(given ...[allTables]spelled) (Config, faults) {
 		refuse("links.opener", "it names no program")
 	}
 	for _, font := range f.FallbackFonts {
-		if !filepath.IsAbs(font) {
-			refuse("fallback_fonts", "%q is not a file's whole path", font)
+		if !filepath.IsAbs(font) && !family(font) {
+			refuse("fallback_fonts", "%q is no family's name, nor a file's whole path", font)
 		}
 	}
 	colored := func(key, spelled string) color.RGB {

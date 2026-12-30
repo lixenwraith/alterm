@@ -101,19 +101,6 @@ kept apart from the view's.
 lays a program's, and says again which runes join: a test holds one to the other. Closes
 with one function that both call, terminal's own beside its `RuneWidth` for one.
 
-## A wide rune takes a font file named by its path
-
-- Priority: P2
-- Affected files: `cmd/alterm/gui.go`, `config/`, `README.md`
-
-Hack and DejaVu hold no wide rune, so CJK and emoji are ▯ but where `fallback_fonts` names a
-file that has them, by a path an update of the font may move, read whole into each window's
-memory. Closes with:
-
-- a file mapped and not read: Noto Sans CJK's 19 MB are open in 1 ms so, and in 8 as they are;
-- a family's name taken in a path's place, found by font's `Names`;
-- the system's fonts found where the setting names none.
-
 ## The system's name is the server's
 
 - Priority: P3
