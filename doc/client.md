@@ -1164,6 +1164,22 @@ a file of every key                6.96    6.86    7.59      260     640
 - Two thirds of the reading is config's: its paths registered, and each value copied as it is taken.
 - The binary is 7.37 MB for 6.57.
 
+On config v0.10.1 and toml v0.17.0, against the build before on v0.8.1 and v0.13.0 and a copy of that: the same start,
+nested, medians of 700 rounds in turn, and the reading alone:
+
+```
+                                          ms                 us
+                                 before    copy    this   before    this
+a file of 14 keys                  6.60    6.74    6.28      810     220
+a file of every key                7.80    8.04    7.16     1940     870
+```
+
+- So the reading is what it was before config, or less. The binary is 8.69 MB for 8.77, and nested alone 6.87 for 6.96.
+- A path of each list's own type, by config's marks for one key as a list of one and a table laid over its defaults,
+  reads 14 keys in 420 us for 220: `config.loose` stays.
+- 46,000 files, those of the tests and of README.md, `some`'s and as many with a part changed, read, refuse by key and
+  line, and are brought up to date as before.
+
 The cursor's settings and the panes', on terminal v0.43.0, against the build before them and a copy of that:
 `BenchmarkFrame`, medians in ns of 14 to 16 rounds in turn, where the copy's lie up to 3.4 % from the build's,
 and of the first two rows over eight layouts of the linker's, five rounds each, where this one is 1 % slower:

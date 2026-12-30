@@ -1134,8 +1134,8 @@ func untaken(data []byte, err error) Refusal {
 		return refusal(data, []fault{{key: "strip", why: fmt.Sprintf("strip: it is a table now, [strip], and in that row = %q%s", was, writes)}})
 	}
 	f := fault{why: err.Error()}
-	if at, ok := errors.AsType[*conf.KeyError](err); ok {
-		f = fault{key: at.Path, why: at.Error()}
+	if at, ok := errors.AsType[*conf.KeyError](err); ok { // whose own words have its line
+		f = fault{key: at.Path, why: fmt.Sprintf("%s: %v", at.Path, at.Err)}
 	}
 	return refusal(data, []fault{f})
 }

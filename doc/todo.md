@@ -113,16 +113,6 @@ reads and a session's start, under emulation, where its leader nearly doubles it
 Closes with that check run on FreeBSD, and the benchmarks, bench and the start on
 bare metal (lixenwraith/scratch's `alterm-eval/bench.sh`).
 
-## A start pays for lixenwraith/config
-
-- Priority: P2, after config's next version
-- Affected files: `config/`, `doc/client.md`
-
-A nested client shows its first frame 0.4 ms later since its settings are read by config v0.8.1, and 0.6
-where the file has every key. Closes with a start timed again on config's next version, as
-[client.md](client.md#measured) has it, and with `config.loose` gone if a path of a list's own type costs no
-more there.
-
 ## A view finds its line on a new width by its text
 
 - Priority: P3

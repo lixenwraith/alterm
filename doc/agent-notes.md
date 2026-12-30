@@ -397,7 +397,9 @@ techniques, a bullet each. Delete a note the code has since made impossible.
 - Neovim asks for a selection by OSC 52 from 0.10 on alone (`let g:clipboard = "osc52"`), which Ubuntu's is before:
   its release's tarball runs from any directory.
 - scratch's `alterm-eval/start` ends each client half a second late, as its far end leaves an ask unanswered: 200
-  rounds of three take five minutes, of which nothing is in the figures.
+  rounds of three take five minutes, of which nothing is in the figures. It answers only a question that one read holds
+  whole: one cut in two is never answered, and that client waits for ever. Given each byte as it comes, and answering
+  while it ends a client, it runs 400 rounds of three in 17 s and stalls at none.
 - What a cursor's settings draw is read as a frame against the one a client without them has, cell by cell
   (`newPointed`), over cells of every kind, wide ones among them.
 
