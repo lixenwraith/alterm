@@ -61,8 +61,154 @@ func xvfb(t *testing.T) (end func()) {
 		t.Skipf("Xvfb named no display: %v", err)
 	}
 	t.Setenv("DISPLAY", ":"+strings.TrimSpace(number))
+	t.Setenv("WAYLAND_DISPLAY", "")
+	t.Setenv("TERMINAL_WINDOW", "")
 	t.Setenv("LIBGL_ALWAYS_SOFTWARE", "1")
 	return end
+}
+
+// swaying starts a compositor of the test's own, whose screen of 1280 by 800 pixels is at a scale and no machine's, and
+// makes it the display until end is called or the test ends, a window of alterm's at its first pixel, or with tiled as
+// large as the screen. A keyboard is there, by which one has the focus. A machine that lacks one of its programs skips.
+func swaying(t *testing.T, scale float64, tiled bool) (end func()) {
+	t.Helper()
+	tools(t, "sway", "swaymsg", "grim", "wtype", "wl-copy", "wl-paste")
+	dir, err := os.MkdirTemp("", "alt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	conf := fmt.Sprintf("output HEADLESS-1 mode 1280x800 position 0 0 scale %v\ndefault_border none\nxwayland disable\n", scale)
+	if !tiled {
+		conf += "for_window [app_id=alterm] floating enable, move position 0 0\n"
+	}
+	at, sock := filepath.Join(dir, "wayland-1"), filepath.Join(dir, "sway.sock")
+	if err := os.WriteFile(filepath.Join(dir, "config"), []byte(conf), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, is := range map[string]string{"DISPLAY": "", "WAYLAND_DISPLAY": "", "TERMINAL_WINDOW": "", "SWAYSOCK": sock, "LIBGL_ALWAYS_SOFTWARE": "1"} {
+		t.Setenv(name, is)
+	}
+	cmd := exec.Command("sway", "-c", filepath.Join(dir, "config"))
+	cmd.Env = append(slices.DeleteFunc(os.Environ(), func(v string) bool {
+		return strings.HasPrefix(v, "DISPLAY=") || strings.HasPrefix(v, "WAYLAND_DISPLAY=")
+	}), "XDG_RUNTIME_DIR="+dir, "WLR_BACKENDS=headless", "WLR_RENDERER=pixman", "WLR_LIBINPUT_NO_DEVICES=1")
+	if err := cmd.Start(); err != nil {
+		t.Skip(err)
+	}
+	end = sync.OnceFunc(func() {
+		cmd.Process.Signal(syscall.SIGTERM)
+		cmd.Wait()
+	})
+	t.Cleanup(end)
+	for by := time.Now().Add(10 * time.Second); exec.Command("swaymsg", "-t", "get_version").Run() != nil; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(by) {
+			t.Skip("sway did not start")
+		}
+	}
+	t.Setenv("WAYLAND_DISPLAY", at)
+	keyboard := exec.Command("wtype", "-s", "600000")
+	if err := keyboard.Start(); err != nil {
+		t.Skip(err)
+	}
+	t.Cleanup(func() {
+		keyboard.Process.Kill()
+		keyboard.Wait()
+	})
+	says(t, "keyboard", "swaymsg", "-r", "-t", "get_inputs")
+	return end
+}
+
+// onEach runs a test on an X server with these tools and on a compositor, as far as the machine has them
+func onEach(t *testing.T, test func(t *testing.T, on *stage), x11 ...string) {
+	t.Run("X11", func(t *testing.T) {
+		tools(t, x11...)
+		test(t, &stage{end: xvfb(t)})
+	})
+	t.Run("Wayland", func(t *testing.T) { test(t, &stage{wayland: true, end: swaying(t, 1, false)}) })
+}
+
+// stage is the display that a test opens its windows on, its own, which end ends; and on X11 the window of another
+// program, once the test asked for that
+type stage struct {
+	wayland bool
+	end     func()
+	other   *window.Window
+}
+
+// beside opens the window of another program that holds selections, which Wayland has programs without one do
+func (on *stage) beside(t *testing.T) {
+	t.Helper()
+	if on.wayland {
+		return
+	}
+	other, err := window.Open(window.Config{Title: "other", Font: atlas.Hack(), Cols: 20, Rows: 5})
+	if err != nil {
+		t.Skip(err)
+	}
+	t.Cleanup(other.Close)
+	on.other = other
+}
+
+// primary is what wl-copy and wl-paste are told of a selection
+func primary(sel window.Selection) (args []string) {
+	if sel == window.Primary {
+		args = []string{"--primary"}
+	}
+	return args
+}
+
+// holds has the other program put a text on a selection
+func (on *stage) holds(t *testing.T, sel window.Selection, text string) {
+	t.Helper()
+	if !on.wayland {
+		on.other.Copy(sel, text)
+		return
+	}
+	copies := exec.Command("wl-copy", append(primary(sel), "--type", "text/plain;charset=utf-8")...)
+	copies.Stdin = strings.NewReader(text)
+	if err := copies.Run(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// pastes waits until the other program is given a text by a selection
+func (on *stage) pastes(t *testing.T, sel window.Selection, want string) {
+	t.Helper()
+	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); {
+		if on.wayland {
+			if out, _ := exec.Command("wl-paste", append(primary(sel), "--no-newline")...).Output(); string(out) == want {
+				return
+			}
+			time.Sleep(20 * time.Millisecond)
+			continue
+		}
+		on.other.Paste(sel)
+		for wait := time.After(500 * time.Millisecond); ; {
+			var ev terminal.Event
+			select {
+			case ev = <-on.other.Events():
+			case <-wait:
+			}
+			if ev.Type == terminal.EventPaste && ev.Text == want {
+				return
+			}
+			if ev.Type != terminal.EventFocus && ev.Type != terminal.EventResize {
+				break
+			}
+		}
+	}
+	t.Fatalf("selection %d never pasted %q", sel, want)
+}
+
+// titled waits until alterm's window has a title
+func (on *stage) titled(t *testing.T, title string) {
+	t.Helper()
+	argv := []string{"xprop", "-name", title, "_NET_WM_NAME"}
+	if on.wayland {
+		argv = []string{"swaymsg", "-r", "-t", "get_tree"}
+	}
+	says(t, strconv.Quote(title), argv...)
 }
 
 // tools skips a test on a machine that lacks a program it drives its window with
@@ -147,6 +293,14 @@ func press(term terminal.Terminal, ev terminal.Event) {
 	term.PostEvent(ev)
 }
 
+// wide is how wide the window's cell of so many pixels a line is
+func wide(h int) int {
+	if h < 12 {
+		return (h + 1) / 2
+	}
+	return h / 2
+}
+
 // A wedge that the window draws is on its line, at any size of the text: the line goes on whole through the
 // cell, and what stands on it begins there, narrows to a tip that points into the pane and ends clear of
 // that, the same to either side of its middle; a block has it cut out and a half from behind
@@ -169,8 +323,8 @@ func TestTheWindowsWedgeIsOnItsLineAndClearOfThePane(t *testing.T) {
 		} else if band {
 			kind = view.Block
 		}
-		for h := 12; h <= 96; h++ {
-			w := h / 2
+		for h := 7; h <= 96; h++ {
+			w := wide(h)
 			fails := func(why string, v ...any) {
 				t.Helper()
 				t.Fatalf("on a line of kind %d, pointing %d, %d pixels a line: "+why, append([]any{kind, way, h}, v...)...)
@@ -217,7 +371,7 @@ func TestTheWindowsWedgeIsOnItsLineAndClearOfThePane(t *testing.T) {
 					}
 				}
 			}
-			if first < 0 && kind == view.Double && way == view.PointsRight && w == 6 {
+			if first < 0 && kind < view.Block && end >= across-1 {
 				continue // the line leaves its cell one pixel there, the pane's margin
 			}
 			if first < 1 || last >= across-1 {
@@ -251,8 +405,8 @@ func TestTheWindowsBandIsOfOneThickness(t *testing.T) {
 			continue
 		}
 		drawn++
-		for h := 12; h <= 96; h++ {
-			w := h / 2
+		for h := 7; h <= 96; h++ {
+			w := wide(h)
 			mask, want := make([]byte, w*h), make([]byte, w*h)
 			if on < view.Kinds {
 				copy(want, lines.Cover(ruled[on][view.PointsLeft], 0, w, h))
@@ -393,17 +547,22 @@ func halfFaces(r rune) []byte {
 	return file
 }
 
-// seen waits until the test's X server shows the color want at a pixel of its screen, and
-// returns the color it then shows at any other. Its test has asked for import.
+// seen waits until the test's display shows the color want at a pixel of its screen, and
+// returns the color it then shows at any other. On X11 its test has asked for import.
 func seen(t *testing.T, x, y int, want color.RGB) func(x, y int) color.RGB {
 	t.Helper()
 	const width, height = 1280, 800
+	argv, head := []string{"import", "-window", "root", "-depth", "8", "rgb:-"}, 0
+	if os.Getenv("WAYLAND_DISPLAY") != "" {
+		argv, head = []string{"grim", "-t", "ppm", "-"}, len("P6\n1280 800\n255\n")
+	}
 	var got color.RGB
 	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
-		out, _ := exec.Command("import", "-window", "root", "-depth", "8", "rgb:-").Output()
-		if len(out) != 3*width*height {
+		out, _ := exec.Command(argv[0], argv[1:]...).Output()
+		if len(out) != head+3*width*height {
 			continue
 		}
+		out = out[head:]
 		at := func(x, y int) color.RGB { p := out[3*(y*width+x):]; return color.RGB{R: p[0], G: p[1], B: p[2]} }
 		if got = at(x, y); got == want {
 			return at
@@ -417,56 +576,57 @@ func seen(t *testing.T, x, y int, want color.RGB) func(x, y int) color.RGB {
 // has it, a collection's first with no number and else the one of that number, and as ▯, whose
 // middle is clear, where none does
 func TestTheWindowDrawsWhatHackLacksWithTheFacesThatOpen(t *testing.T) {
-	tools(t, "import")
-	xvfb(t)
-	dir := t.TempDir()
-	halves, other := filepath.Join(dir, "halves.ttc"), filepath.Join(dir, "other.ttc")
-	if err := cmp.Or(os.WriteFile(halves, halfFaces('中'), 0o600), os.WriteFile(other, halfFaces('文'), 0o600)); err != nil {
-		t.Fatal(err)
-	}
-	ink, none := color.RGB{R: 0xc0, G: 0xc0, B: 0xc0}, color.RGB{}
-	for _, c := range []struct {
-		fonts       []string
-		left, right color.RGB
-	}{
-		{nil, none, none}, {[]string{other}, none, none}, {[]string{halves + "#2"}, none, none},
-		{[]string{halves}, ink, none}, {[]string{halves + "#1", halves}, none, ink},
-		{[]string{filepath.Join(dir, "gone.ttf"), other, halves + "#1"}, none, ink},
-	} {
-		cfg := config.Default()
-		cfg.FallbackFonts = c.fonts
-		term, _ := openWindow(cfg)
-		if term == nil {
-			t.Skip("no window opens")
-		}
-		if err := term.Init(); err != nil {
+	onEach(t, func(t *testing.T, on *stage) {
+		dir := t.TempDir()
+		halves, other := filepath.Join(dir, "halves.ttc"), filepath.Join(dir, "other.ttc")
+		if err := cmp.Or(os.WriteFile(halves, halfFaces('中'), 0o600), os.WriteFile(other, halfFaces('文'), 0o600)); err != nil {
 			t.Fatal(err)
 		}
-		const own = terminal.AttrFgDefault | terminal.AttrBgDefault
-		cells := make([]terminal.Cell, 80*24)
-		cells[0], cells[1], cells[2] = terminal.Cell{Rune: '中', Attrs: own | terminal.AttrWide}, terminal.Cell{Attrs: own | terminal.AttrSpacer}, terminal.Cell{Rune: '█', Attrs: own}
-		term.Flush(cells, 80, 24)
-		at := seen(t, 2*12+6, 12, ink) // the block behind it, drawn with it
-		if left, right := at(9, 12), at(14, 12); left != c.left || right != c.right {
-			t.Errorf("with %q the halves of a wide rune are drawn %v and %v, want %v and %v", c.fonts, left, right, c.left, c.right)
+		ink, none := color.RGB{R: 0xc0, G: 0xc0, B: 0xc0}, color.RGB{}
+		for _, c := range []struct {
+			fonts       []string
+			left, right color.RGB
+		}{
+			{nil, none, none}, {[]string{other}, none, none}, {[]string{halves + "#2"}, none, none},
+			{[]string{halves}, ink, none}, {[]string{halves + "#1", halves}, none, ink},
+			{[]string{filepath.Join(dir, "gone.ttf"), other, halves + "#1"}, none, ink},
+		} {
+			cfg := config.Default()
+			cfg.FallbackFonts = c.fonts
+			term, _ := openWindow(cfg)
+			if term == nil {
+				t.Skip("no window opens")
+			}
+			if err := term.Init(); err != nil {
+				t.Fatal(err)
+			}
+			const own = terminal.AttrFgDefault | terminal.AttrBgDefault
+			cells := make([]terminal.Cell, 80*24)
+			cells[0], cells[1], cells[2] = terminal.Cell{Rune: '中', Attrs: own | terminal.AttrWide}, terminal.Cell{Attrs: own | terminal.AttrSpacer}, terminal.Cell{Rune: '█', Attrs: own}
+			term.Flush(cells, 80, 24)
+			at := seen(t, 2*12+6, 12, ink) // the block behind it, drawn with it
+			if left, right := at(9, 12), at(14, 12); left != c.left || right != c.right {
+				t.Errorf("with %q the halves of a wide rune are drawn %v and %v, want %v and %v", c.fonts, left, right, c.left, c.right)
+			}
+			term.Fini()
 		}
-		term.Fini()
-	}
+	}, "import")
 }
 
 // The window opens without a face the settings name that does not, and says so beside it
 func TestTheWindowOpensWithoutAFontThatDoesNot(t *testing.T) {
-	xvfb(t)
-	cfg := config.Default()
-	cfg.FallbackFonts = []string{"/nowhere.ttf"}
-	term, err := openWindow(cfg)
-	if term == nil {
-		t.Skip("no window opens")
-	}
-	term.Fini()
-	if err == nil || !strings.HasSuffix(err.Error(), ": nowhere.ttf") {
-		t.Errorf("beside the window it says %v", err)
-	}
+	onEach(t, func(t *testing.T, on *stage) {
+		cfg := config.Default()
+		cfg.FallbackFonts = []string{"/nowhere.ttf"}
+		term, err := openWindow(cfg)
+		if term == nil {
+			t.Skip("no window opens")
+		}
+		term.Fini()
+		if err == nil || !strings.HasSuffix(err.Error(), ": nowhere.ttf") {
+			t.Errorf("beside the window it says %v", err)
+		}
+	})
 }
 
 // watched is a window that keeps the last frame drawn in it
@@ -486,219 +646,222 @@ func (w *watched) Flush(cells []terminal.Cell, width, height int) {
 
 // A window goes with its client, which starts no guard for it and has nothing to say of one
 func TestAWindowHasNoGuard(t *testing.T) {
-	xvfb(t)
-	open, opened, drawn := openWindow, false, make(chan []terminal.Cell, 1)
-	defer func() { openWindow = open }()
-	openWindow = func(cfg config.Config) (terminal.Terminal, error) {
-		term, err := open(cfg)
-		if opened = term != nil; !opened {
-			return nil, err
-		}
-		return &watched{term.(windowed), drawn}, err
-	}
-	cfg := own(t, "echo a shell\nread -r _\n", "")
-	cfg.Frontend = config.FrontendWindow
-	ended := make(chan error, 1)
-	go func() { ended <- show(cfg, client.Ask{New: true}) }()
-	for rows := []string(nil); len(rows) == 0 || !strings.HasPrefix(rows[0], "a shell"); {
-		select {
-		case err := <-ended:
-			if !opened {
-				t.Skip("no window opens")
+	onEach(t, func(t *testing.T, on *stage) {
+		open, opened, drawn := openWindow, false, make(chan []terminal.Cell, 1)
+		defer func() { openWindow = open }()
+		openWindow = func(cfg config.Config) (terminal.Terminal, error) {
+			term, err := open(cfg)
+			if opened = term != nil; !opened {
+				return nil, err
 			}
-			t.Fatalf("the client ended with %v", err)
-		case cells := <-drawn:
-			rows = rows[:0]
-			for row := range slices.Chunk(cells, 80) {
-				var b strings.Builder
-				for _, c := range row {
-					b.WriteRune(max(c.Rune, ' '))
+			return &watched{term.(windowed), drawn}, err
+		}
+		cfg := own(t, "echo a shell\nread -r _\n", "")
+		cfg.Frontend = config.FrontendWindow
+		ended := make(chan error, 1)
+		go func() { ended <- show(cfg, client.Ask{New: true}) }()
+		for rows := []string(nil); len(rows) == 0 || !strings.HasPrefix(rows[0], "a shell"); {
+			select {
+			case err := <-ended:
+				if !opened {
+					t.Skip("no window opens")
 				}
-				rows = append(rows, strings.TrimRight(b.String(), " "))
+				t.Fatalf("the client ended with %v", err)
+			case cells := <-drawn:
+				rows = rows[:0]
+				for row := range slices.Chunk(cells, 80) {
+					var b strings.Builder
+					for _, c := range row {
+						b.WriteRune(max(c.Rune, ' '))
+					}
+					rows = append(rows, strings.TrimRight(b.String(), " "))
+				}
+				if strip := rows[len(rows)-1]; strip != "" && strip != " 1" {
+					t.Errorf("the strip shows %q", strip)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatalf("the window shows %q", rows)
 			}
-			if strip := rows[len(rows)-1]; strip != "" && strip != " 1" {
-				t.Errorf("the strip shows %q", strip)
+		}
+		parents, guards := processes(t)
+		for _, guard := range guards {
+			if parents[guard] == os.Getpid() {
+				t.Error("the client in a window has a guard")
 			}
-		case <-time.After(10 * time.Second):
-			t.Fatalf("the window shows %q", rows)
 		}
-	}
-	parents, guards := processes(t)
-	for _, guard := range guards {
-		if parents[guard] == os.Getpid() {
-			t.Error("the client in a window has a guard")
+		client.Kill(cfg, client.Ask{Session: 1})
+		if err := <-ended; err != nil {
+			t.Errorf("the client ended with %v", err)
 		}
-	}
-	client.Kill(cfg, client.Ask{Session: 1})
-	if err := <-ended; err != nil {
-		t.Errorf("the client ended with %v", err)
-	}
+	})
 }
 
 // A window and a terminal alterm is nested in, of a size and on one group, show the same whichever of the
 // two did it: a pane beside another, what is typed there, a border moved, a pane alone and a tab
 func TestAWindowAndATerminalShowOneGroup(t *testing.T) {
-	xvfb(t)
-	cfg := own(t, "stty -echo; echo ready; while read -r x; do echo $x $x; done\n", tabKeys)
-	o, _ := nest(cfg, client.Ask{New: true})
-	o.shows(t, "ready")
-	drawn, opened := make(chan []terminal.Cell, 1), make(chan terminal.Terminal, 1)
-	go client.Run(func() (terminal.Terminal, error) {
-		term, err := openWindow(cfg)
-		if err != nil {
-			opened <- nil
-			return nil, err
+	onEach(t, func(t *testing.T, on *stage) {
+		cfg := own(t, "stty -echo; echo ready; while read -r x; do echo $x $x; done\n", tabKeys)
+		o, _ := nest(cfg, client.Ask{New: true})
+		o.shows(t, "ready")
+		drawn, opened := make(chan []terminal.Cell, 1), make(chan terminal.Terminal, 1)
+		go client.Run(func() (terminal.Terminal, error) {
+			term, err := openWindow(cfg)
+			if err != nil {
+				opened <- nil
+				return nil, err
+			}
+			w := &watched{term.(windowed), drawn}
+			opened <- w
+			return w, nil
+		}, cfg, client.Ask{})
+		win := <-opened
+		if win == nil {
+			t.Skip("no window opens")
 		}
-		w := &watched{term.(windowed), drawn}
-		opened <- w
-		return w, nil
-	}, cfg, client.Ask{})
-	win := <-opened
-	if win == nil {
-		t.Skip("no window opens")
-	}
-	read := func(cells []terminal.Cell) string {
-		var b strings.Builder
-		for i, c := range cells {
-			if b.WriteRune(max(c.Rune, ' ')); i%80 == 79 {
-				b.WriteByte('\n')
+		read := func(cells []terminal.Cell) string {
+			var b strings.Builder
+			for i, c := range cells {
+				if b.WriteRune(max(c.Rune, ' ')); i%80 == 79 {
+					b.WriteByte('\n')
+				}
+			}
+			return b.String()
+		}
+		var last string
+		alike := func(what, text string) {
+			t.Helper()
+			var other string
+			for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+				select {
+				case cells := <-drawn:
+					last = read(cells)
+				default:
+				}
+				if other = read(o.shown().cells); last == other && strings.Contains(last, text) {
+					return
+				}
+			}
+			t.Fatalf("%s: the window shows\n%s\nand the terminal\n%s\nwant %q in both", what, last, other, text)
+		}
+		alt := func(r rune) terminal.Event {
+			return terminal.Event{Key: terminal.KeyRune, Rune: r, Modifiers: terminal.ModAlt}
+		}
+		typed := func(text string) {
+			for _, r := range text {
+				ev := terminal.Event{Key: terminal.KeyRune, Rune: r, Text: string(r)}
+				if r == '\r' {
+					ev = terminal.Event{Key: terminal.KeyEnter}
+				}
+				press(win, ev)
 			}
 		}
-		return b.String()
-	}
-	var last string
-	alike := func(what, text string) {
-		t.Helper()
-		var other string
-		for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
-			select {
-			case cells := <-drawn:
-				last = read(cells)
-			default:
-			}
-			if other = read(o.shown().cells); last == other && strings.Contains(last, text) {
-				return
-			}
-		}
-		t.Fatalf("%s: the window shows\n%s\nand the terminal\n%s\nwant %q in both", what, last, other, text)
-	}
-	alt := func(r rune) terminal.Event {
-		return terminal.Event{Key: terminal.KeyRune, Rune: r, Modifiers: terminal.ModAlt}
-	}
-	typed := func(text string) {
-		for _, r := range text {
-			ev := terminal.Event{Key: terminal.KeyRune, Rune: r, Text: string(r)}
-			if r == '\r' {
-				ev = terminal.Event{Key: terminal.KeyEnter}
-			}
-			press(win, ev)
-		}
-	}
-	alike("as it opens", "main 1:sh")
-	o.keys <- []byte("\x02\\nested\r")
-	alike("a pane beside, by the terminal", "│nested nested")
-	press(win, alt('h'))
-	typed("window\r")
-	alike("typed in the first, by the window", "window window")
-	o.keys <- []byte("\x1bL")
-	alike("the border moved, by the terminal", strings.Repeat(" ", 40)+"    │")
-	press(win, terminal.Event{Key: terminal.KeyRune, Rune: 'b', Modifiers: terminal.ModCtrl})
-	typed("z")
-	alike("the pane alone, by the window", "1:shZ")
-	o.keys <- []byte("\x02c")
-	alike("a tab, by the terminal", "2:sh")
-	alike("what its program prints", "ready") // which behind it would mark the tab
-	press(win, terminal.Event{Key: terminal.KeyLeft, Modifiers: terminal.ModAlt})
-	alike("the first again, by the window", "2:sh-")
+		alike("as it opens", "main 1:sh")
+		o.keys <- []byte("\x02\\nested\r")
+		alike("a pane beside, by the terminal", "│nested nested")
+		press(win, alt('h'))
+		typed("window\r")
+		alike("typed in the first, by the window", "window window")
+		o.keys <- []byte("\x1bL")
+		alike("the border moved, by the terminal", strings.Repeat(" ", 40)+"    │")
+		press(win, terminal.Event{Key: terminal.KeyRune, Rune: 'b', Modifiers: terminal.ModCtrl})
+		typed("z")
+		alike("the pane alone, by the window", "1:shZ")
+		o.keys <- []byte("\x02c")
+		alike("a tab, by the terminal", "2:sh")
+		alike("what its program prints", "ready") // which behind it would mark the tab
+		press(win, terminal.Event{Key: terminal.KeyLeft, Modifiers: terminal.ModAlt})
+		alike("the first again, by the window", "2:sh-")
+	})
 }
 
 // The window is drawn in the settings' colors: a program's text and an index of it, the cells
 // around them and the strip; in the program's once it sets its own, but for the strip, and in the
 // settings' again as it resets those
 func TestTheWindowIsDrawnInTheSettingsColors(t *testing.T) {
-	tools(t, "import")
-	end := xvfb(t)
-	fg, bg, red := color.RGB{R: 0xc0, G: 0xca, B: 0xf5}, color.RGB{R: 0x1a, G: 0x1b, B: 0x26}, color.RGB{R: 0xf7, G: 0x76, B: 0x8e}
-	palette := slices.Repeat([]string{"#808080"}, 16)
-	palette[1] = red.Hex()
-	cfg := own(t, "printf '█\\033[31m█\\033[m'\nread -r _\nprintf '\\033]4;1;#010101\\007\\033]10;#020202\\007\\033]11;#030303\\007'\nread -r _\nprintf '\\033]104\\007\\033]110\\007\\033]111\\007'\nread -r _\n",
-		fmt.Sprintf("[colors]\nforeground = %q\nbackground = %q\npalette = %s\n", fg.Hex(), bg.Hex(), strings.ReplaceAll(fmt.Sprintf("%q", palette), " ", ", ")))
-	term, ended := windowOf(t, cfg)
-	shows := func(what string, fg, red, bg color.RGB) {
-		t.Helper()
-		at := seen(t, 12+6, 12, red)
-		if text, beside := at(6, 12), at(5*12, 12); text != fg || beside != bg {
-			t.Errorf("%s: text is drawn %v and a cell of nothing %v, want %v and %v", what, text, beside, fg, bg)
+	onEach(t, func(t *testing.T, on *stage) {
+		fg, bg, red := color.RGB{R: 0xc0, G: 0xca, B: 0xf5}, color.RGB{R: 0x1a, G: 0x1b, B: 0x26}, color.RGB{R: 0xf7, G: 0x76, B: 0x8e}
+		palette := slices.Repeat([]string{"#808080"}, 16)
+		palette[1] = red.Hex()
+		cfg := own(t, "printf '█\\033[31m█\\033[m'\nread -r _\nprintf '\\033]4;1;#010101\\007\\033]10;#020202\\007\\033]11;#030303\\007'\nread -r _\nprintf '\\033]104\\007\\033]110\\007\\033]111\\007'\nread -r _\n",
+			fmt.Sprintf("[colors]\nforeground = %q\nbackground = %q\npalette = %s\n", fg.Hex(), bg.Hex(), strings.ReplaceAll(fmt.Sprintf("%q", palette), " ", ", ")))
+		term, ended := windowOf(t, cfg)
+		shows := func(what string, fg, red, bg color.RGB) {
+			t.Helper()
+			at := seen(t, 12+6, 12, red)
+			if text, beside := at(6, 12), at(5*12, 12); text != fg || beside != bg {
+				t.Errorf("%s: text is drawn %v and a cell of nothing %v, want %v and %v", what, text, beside, fg, bg)
+			}
+			if strip := at(40*12, 23*24+12); strip != cfg.Colors.Foreground {
+				t.Errorf("%s: the strip is %v, want the settings' foreground, %v", what, strip, cfg.Colors.Foreground)
+			}
 		}
-		if strip := at(40*12, 23*24+12); strip != cfg.Colors.Foreground {
-			t.Errorf("%s: the strip is %v, want the settings' foreground, %v", what, strip, cfg.Colors.Foreground)
-		}
-	}
-	shows("the program set none", fg, red, bg)
-	press(term, terminal.Event{Key: terminal.KeyEnter})
-	shows("it set its own", color.RGB{R: 2, G: 2, B: 2}, color.RGB{R: 1, G: 1, B: 1}, color.RGB{R: 3, G: 3, B: 3})
-	press(term, terminal.Event{Key: terminal.KeyEnter})
-	shows("it reset them", fg, red, bg)
-	end()
-	<-ended
+		shows("the program set none", fg, red, bg)
+		press(term, terminal.Event{Key: terminal.KeyEnter})
+		shows("it set its own", color.RGB{R: 2, G: 2, B: 2}, color.RGB{R: 1, G: 1, B: 1}, color.RGB{R: 3, G: 3, B: 3})
+		press(term, terminal.Event{Key: terminal.KeyEnter})
+		shows("it reset them", fg, red, bg)
+		on.end()
+		<-ended
+	}, "import")
 }
 
 // In the window a program that asks for the clipboard and the primary selection is told what another
 // program put there, where the settings let it, and is told nothing where they do not, or where a
 // selection is no one's; and of a color the one that the window draws it in
 func TestAProgramInTheWindowIsToldTheSelections(t *testing.T) {
-	xvfb(t)
-	other, err := window.Open(window.Config{Title: "other", Font: atlas.Hack(), Cols: 20, Rows: 5})
-	if err != nil {
-		t.Skip(err)
-	}
-	defer other.Close()
-	const none, colors = "\x1b]52;c;\a\x1b]52;p;\a", "\x1b]11;rgb:fdfd/f6f6/e3e3\a\x1b]12;rgb:2e2e/e6e6/6b6b\a"
-	is := func(paste bool, want string) {
-		t.Helper()
-		script, told := asks(t, `\033]11;?\007\033]12;?\007\033]52;c;?\007\033]52;p;?\007`)
-		term, ended := windowOf(t, own(t, script, fmt.Sprintf("program_paste = %v\n[cursor]\nblock = { color = \"#2ee66b\" }\n[colors]\nbackground = \"#fdf6e3\"\n", paste)))
-		if got := told(colors + want); got != colors+want {
-			t.Errorf("program_paste %v: a program is told %q, want %q", paste, got, colors+want)
+	onEach(t, func(t *testing.T, on *stage) {
+		on.beside(t)
+		const none, colors = "\x1b]52;c;\a\x1b]52;p;\a", "\x1b]11;rgb:fdfd/f6f6/e3e3\a\x1b]12;rgb:2e2e/e6e6/6b6b\a"
+		is := func(paste bool, want string) {
+			t.Helper()
+			script, told := asks(t, `\033]11;?\007\033]12;?\007\033]52;c;?\007\033]52;p;?\007`)
+			term, ended := windowOf(t, own(t, script, fmt.Sprintf("program_paste = %v\n[cursor]\nblock = { color = \"#2ee66b\" }\n[colors]\nbackground = \"#fdf6e3\"\n", paste)))
+			if got := told(colors + want); got != colors+want {
+				t.Errorf("program_paste %v: a program is told %q, want %q", paste, got, colors+want)
+			}
+			term.PostEvent(terminal.Event{Type: terminal.EventClosed})
+			<-ended
 		}
-		term.PostEvent(terminal.Event{Type: terminal.EventClosed})
-		<-ended
-	}
-	is(true, none)
-	other.Copy(window.Clipboard, "é a\nb")
-	other.Copy(window.Primary, "c")
-	is(true, "\x1b]52;c;w6kgYQpi\a\x1b]52;p;Yw==\a")
-	is(false, none)
+		is(true, none)
+		on.holds(t, window.Clipboard, "é a\nb")
+		on.holds(t, window.Primary, "c")
+		is(true, "\x1b]52;c;w6kgYQpi\a\x1b]52;p;Yw==\a")
+		is(false, none)
+	})
 }
 
 // Alterm run from a file of another name opens a window of its own class all the same, by which
 // a desktop finds its entry and a window manager its rules
 func TestTheWindowsClassIsAltermWhateverTheFileIsNamed(t *testing.T) {
-	tools(t, "openbox", "xprop")
-	xvfb(t)
-	manager(t)
-	cfg := own(t, "exec cat\n", "")
-	self, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	binary, err := os.ReadFile(self)
-	if err != nil {
-		t.Fatal(err)
-	}
-	another := filepath.Join(t.TempDir(), "another")
-	if err := os.WriteFile(another, binary, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	cmd := exec.Command(another, "-window", "-config", cfg.File)
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	defer cmd.Wait()
-	defer cmd.Process.Signal(syscall.SIGTERM)
-	if class := says(t, "= ", "xprop", "-id", managed(t), "WM_CLASS"); class != "\"alterm\", \"alterm\"\n" {
-		t.Errorf("the window's class is %s", class)
-	}
+	onEach(t, func(t *testing.T, on *stage) {
+		if !on.wayland {
+			manager(t)
+		}
+		cfg := own(t, "exec cat\n", "")
+		self, err := os.Executable()
+		if err != nil {
+			t.Fatal(err)
+		}
+		binary, err := os.ReadFile(self)
+		if err != nil {
+			t.Fatal(err)
+		}
+		another := filepath.Join(t.TempDir(), "another")
+		if err := os.WriteFile(another, binary, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command(another, "-window", "-config", cfg.File)
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		defer cmd.Wait()
+		defer cmd.Process.Signal(syscall.SIGTERM)
+		if on.wayland {
+			says(t, `"app_id": "alterm"`, "swaymsg", "-r", "-t", "get_tree")
+		} else if class := says(t, "= ", "xprop", "-id", managed(t), "WM_CLASS"); class != "\"alterm\", \"alterm\"\n" {
+			t.Errorf("the window's class is %s", class)
+		}
+	}, "openbox", "xprop")
 }
 
 // Asked for so the window opens maximized, as its manager has it, and the program in it starts
@@ -735,147 +898,219 @@ func TestTheWindowOpensMaximized(t *testing.T) {
 	}
 }
 
+// The pixels a window has past its whole cells are of the ground of the one pane there: the settings' background, then
+// as they are read again the ground they have for the pane with the focus, over that what its program sets, and of two
+// panes the settings' background; under a manager that maximizes it, and as a tile of a screen at a scale of 1.25, whose
+// own pixels the text's size and the zoom's steps are then of
+func TestTheWindowsEdgeIsOfTheGroundBesideIt(t *testing.T) {
+	const x, y = 1280 - 2, 400 // in either the cells leave more than that
+	paper, ground, sets := color.RGB{R: 0x1a, G: 0x1b, B: 0x26}, color.RGB{R: 0x20, G: 0x20, B: 0x30}, color.RGB{R: 1, G: 2, B: 3}
+	edges := func(t *testing.T) (terminal.Terminal, func()) {
+		text := "maximized = true\n[chords]\nreload = \"f5\"\nsplit_down = \"f6\"\n[colors]\nbackground = \"" + paper.Hex() + "\"\n"
+		cfg := own(t, "while read -r _; do printf '\\033]11;#010203\\007'; done\n", text)
+		term, _ := windowOf(t, cfg)
+		return term, func() {
+			t.Helper()
+			seen(t, x, y, paper)
+			if err := os.WriteFile(cfg.File, fmt.Appendf(nil, "shell = %q\n%s[panes]\nground = %q\n", cfg.Shell, text, ground.Hex()), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			press(term, terminal.Event{Key: terminal.KeyF5})
+			seen(t, x, y, ground)
+			press(term, terminal.Event{Key: terminal.KeyEnter})
+			seen(t, x, y, sets)
+			press(term, terminal.Event{Key: terminal.KeyF6})
+			seen(t, x, y, paper)
+		}
+	}
+	t.Run("X11", func(t *testing.T) {
+		tools(t, "openbox", "xprop", "import")
+		xvfb(t)
+		manager(t)
+		_, follow := edges(t)
+		follow()
+	})
+	t.Run("Wayland", func(t *testing.T) {
+		swaying(t, 1.25, true)
+		term, follow := edges(t)
+		is := func(line int) {
+			t.Helper()
+			for end := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+				cols, rows := term.Size()
+				if cols == 1280/(line/2) && rows == 800/line {
+					return
+				}
+				if time.Now().After(end) {
+					t.Fatalf("a line of %d pixels: the grid is %d by %d", line, cols, rows)
+				}
+			}
+		}
+		is(24 * 5 / 4)
+		if density := term.(client.Desktop).Density(); density != 1.25 {
+			t.Errorf("a dp is %v pixels", density)
+		}
+		follow()
+		for _, step := range []struct {
+			key  rune
+			line int
+		}{{'=', 32}, {'=', 34}, {'0', 30}, {'-', 28}} {
+			press(term, terminal.Event{Key: terminal.KeyRune, Rune: step.key, Modifiers: terminal.ModCtrl})
+			is(step.line)
+		}
+	})
+}
+
 // Under a window manager each zoom step gives the grid its cell leaves of the window, of
 // which a program inside is told once, and full screen the screen's, the window saying so
 // until it is back. The X server going away ends the client alone: its session is the
 // next one's, here nested.
 func TestTheWindowZoomsFillsTheScreenAndLeavesItsSessions(t *testing.T) {
-	tools(t, "openbox", "xprop")
-	end := xvfb(t)
-	told := filepath.Join(t.TempDir(), "told")
-	cfg := own(t, "echo the session goes on\ntrap 'stty size >>\""+told+"\"' WINCH\nstty size >>\""+told+"\"\nwhile :; do sleep 9 & wait; kill $!; done\n",
-		"[chords]\nfullscreen = \"f11\"\n")
-	term, ended := windowOf(t, cfg)
-	manager(t)
-	managed(t)
-	var want []string
-	sized := func(what string, cols, rows int) {
-		t.Helper()
-		want = append(want, fmt.Sprintf("%d %d", rows-1, cols)) // the strip has a row
-		var got []string
-		for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+	onEach(t, func(t *testing.T, on *stage) {
+		told := filepath.Join(t.TempDir(), "told")
+		cfg := own(t, "echo the session goes on\ntrap 'stty size >>\""+told+"\"' WINCH\nstty size >>\""+told+"\"\nwhile :; do sleep 9 & wait; kill $!; done\n",
+			"[chords]\nfullscreen = \"f11\"\n")
+		term, ended := windowOf(t, cfg)
+		if !on.wayland {
+			manager(t)
+			managed(t)
+		}
+		var want []string
+		sized := func(what string, cols, rows int) {
+			t.Helper()
+			want = append(want, fmt.Sprintf("%d %d", rows-1, cols)) // the strip has a row
+			var got []string
+			for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+				text, _ := os.ReadFile(told)
+				if got = strings.Split(strings.TrimSpace(string(text)), "\n"); len(got) >= len(want) {
+					break
+				}
+			}
+			time.Sleep(100 * time.Millisecond) // for one more to come
 			text, _ := os.ReadFile(told)
-			if got = strings.Split(strings.TrimSpace(string(text)), "\n"); len(got) >= len(want) {
-				break
+			got = strings.Split(strings.TrimSpace(string(text)), "\n")
+			if w, h := term.Size(); w != cols || h != rows || !slices.Equal(got, want) {
+				t.Fatalf("%s: the grid is %d by %d, want %d by %d, and the program was told %q, want %q", what, w, h, cols, rows, got, want)
 			}
 		}
-		time.Sleep(100 * time.Millisecond) // for one more to come
-		text, _ := os.ReadFile(told)
-		got = strings.Split(strings.TrimSpace(string(text)), "\n")
-		if w, h := term.Size(); w != cols || h != rows || !slices.Equal(got, want) {
-			t.Fatalf("%s: the grid is %d by %d, want %d by %d, and the program was told %q, want %q", what, w, h, cols, rows, got, want)
+		sized("as it opened", 80, 24)
+		key := func(r rune) { press(term, terminal.Event{Key: terminal.KeyRune, Rune: r, Modifiers: terminal.ModCtrl}) }
+		for _, step := range []struct {
+			key  rune
+			size int
+		}{{'=', 26}, {'=', 28}, {'=', 30}, {'0', 24}, {'-', 22}, {'-', 20}, {'=', 22}, {'0', 24}} {
+			key(step.key)
+			sized(fmt.Sprintf("a line of %d pixels", step.size), 80*12/(step.size/2), 24*24/step.size)
 		}
-	}
-	sized("as it opened", 80, 24)
-	key := func(r rune) { press(term, terminal.Event{Key: terminal.KeyRune, Rune: r, Modifiers: terminal.ModCtrl}) }
-	for _, step := range []struct {
-		key  rune
-		size int
-	}{{'=', 26}, {'=', 28}, {'=', 30}, {'0', 24}, {'-', 22}, {'-', 20}, {'=', 22}, {'0', 24}} {
-		key(step.key)
-		sized(fmt.Sprintf("a line of %d pixels", step.size), 80*12/(step.size/2), 24*24/step.size)
-	}
-	for _, full := range []bool{true, false} {
-		press(term, terminal.Event{Key: terminal.KeyF11})
-		cols, rows := 80, 24
-		if full {
-			cols, rows = 1280/12, 800/24
+		for _, full := range []bool{true, false} {
+			press(term, terminal.Event{Key: terminal.KeyF11})
+			cols, rows := 80, 24
+			if full {
+				cols, rows = 1280/12, 800/24
+			}
+			sized(fmt.Sprintf("full screen %v", full), cols, rows)
+			if got := term.(client.Desktop).Fullscreen(); got != full {
+				t.Errorf("full screen %v asked for: the window says %v", full, got)
+			}
 		}
-		sized(fmt.Sprintf("full screen %v", full), cols, rows)
-		if got := term.(client.Desktop).Fullscreen(); got != full {
-			t.Errorf("full screen %v asked for: the window says %v", full, got)
+		on.end()
+		select {
+		case err := <-ended:
+			if err != nil {
+				t.Errorf("the client ended with %v as its display went", err)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("the client went on past its display's end")
 		}
-	}
-	end()
-	select {
-	case err := <-ended:
-		if err != nil {
-			t.Errorf("the client ended with %v as the X server went", err)
+		next, left := nest(cfg, client.Ask{})
+		next.shows(t, "the session goes on")
+		next.keys <- []byte("\x02d")
+		if err := <-left; err != nil {
+			t.Errorf("the next client ended with %v", err)
 		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("the client went on past its X server's end")
-	}
-	next, left := nest(cfg, client.Ask{})
-	next.shows(t, "the session goes on")
-	next.keys <- []byte("\x02d")
-	if err := <-left; err != nil {
-		t.Errorf("the next client ended with %v", err)
-	}
+	}, "openbox", "xprop")
 }
 
 // Whatever asks alterm to end, a signal or the X server as it goes, ends it in order, and a program in a
 // tab goes on, which the next window shows
 func TestAWindowAskedToEndLeavesItsTabs(t *testing.T) {
-	tools(t, "xdotool")
-	end := xvfb(t)
-	cfg, pid := programs(t)
-	for n, ends := range []struct {
-		how string
-		do  func(p *os.Process)
-	}{
-		{"SIGTERM", func(p *os.Process) { p.Signal(syscall.SIGTERM) }}, {"SIGHUP", func(p *os.Process) { p.Signal(syscall.SIGHUP) }},
-		{"SIGINT", func(p *os.Process) { p.Signal(syscall.SIGINT) }}, {"the X server's end", func(*os.Process) { end() }},
-	} {
-		alterm := exec.Command(os.Args[0], "-window", "-config", cfg.File) // the group there is, or a new one at first
-		if err := alterm.Start(); err != nil {
-			t.Fatal(err)
-		}
-		defer alterm.Process.Kill()
-		pressed := make(chan struct{})
-		go func() { // a window just mapped loses the first keys, and over its tab the program's does nothing
-			for {
-				select {
-				case <-pressed:
-					return
-				case <-time.After(200 * time.Millisecond):
-					exec.Command("xdotool", "key", "F9").Run()
-				}
+	onEach(t, func(t *testing.T, on *stage) {
+		cfg, pid := programs(t)
+		for n, ends := range []struct {
+			how string
+			do  func(p *os.Process)
+		}{
+			{"SIGTERM", func(p *os.Process) { p.Signal(syscall.SIGTERM) }}, {"SIGHUP", func(p *os.Process) { p.Signal(syscall.SIGHUP) }},
+			{"SIGINT", func(p *os.Process) { p.Signal(syscall.SIGINT) }}, {"its display's end", func(*os.Process) { on.end() }},
+		} {
+			alterm := exec.Command(os.Args[0], "-window", "-config", cfg.File) // the group there is, or a new one at first
+			if err := alterm.Start(); err != nil {
+				t.Fatal(err)
 			}
-		}()
-		never := pid(1)
-		if n > 0 {
-			time.Sleep(500 * time.Millisecond) // for its key to be pressed over it
+			defer alterm.Process.Kill()
+			pressed := make(chan struct{})
+			go func() { // a window just mapped loses the first keys, and over its tab the program's does nothing
+				for {
+					select {
+					case <-pressed:
+						return
+					case <-time.After(200 * time.Millisecond):
+						key := []string{"xdotool", "key", "F9"}
+						if on.wayland {
+							key = []string{"wtype", "-k", "F9"}
+						}
+						exec.Command(key[0], key[1:]...).Run()
+					}
+				}
+			}()
+			never := pid(1)
+			if n > 0 {
+				time.Sleep(500 * time.Millisecond) // for its key to be pressed over it
+			}
+			close(pressed)
+			ends.do(alterm.Process)
+			if err := alterm.Wait(); err != nil {
+				t.Errorf("asked to end by %s, alterm ends with %v", ends.how, err)
+			}
+			if left := sessions(cfg); len(left) != 2 || syscall.Kill(never, 0) != nil {
+				t.Fatalf("alterm asked to end by %s, there is %q", ends.how, left)
+			}
 		}
-		close(pressed)
-		ends.do(alterm.Process)
-		if err := alterm.Wait(); err != nil {
-			t.Errorf("asked to end by %s, alterm ends with %v", ends.how, err)
-		}
-		if left := sessions(cfg); len(left) != 2 || syscall.Kill(never, 0) != nil {
-			t.Fatalf("alterm asked to end by %s, there is %q", ends.how, left)
-		}
-	}
+	}, "xdotool")
 }
 
-// An X server that ends as a client closes its window has the client end as at any close, its
-// session going on, and the process it is in go on: a hundred windows, ten to a server that is
-// told to end in the moment they are closed in
-func TestAnXServerThatEndsAsAWindowClosesEndsNothingElse(t *testing.T) {
-	const servers, windows = 10, 10
-	cfg := own(t, "exec cat\n", "")
-	for range servers {
-		end := xvfb(t)
-		terms, ended := windowsOf(t, cfg, windows)
-		go end()
-		for _, term := range terms {
-			go func() {
-				time.Sleep(rand.N(500 * time.Microsecond))
-				term.PostEvent(terminal.Event{Type: terminal.EventClosed})
-			}()
-		}
-		for range terms {
-			select {
-			case err := <-ended:
-				if err != nil {
-					t.Errorf("a client ended with %v", err)
+// An X server or a compositor that ends as a client closes its window has the client end as at any close, its
+// session going on, and the process it is in go on: a hundred windows, ten to a display that is told to end in the
+// moment they are closed in
+func TestADisplayThatEndsAsAWindowClosesEndsNothingElse(t *testing.T) {
+	const displays, windows = 10, 10
+	for name, on := range map[string]func(t *testing.T) (end func()){"X11": xvfb, "Wayland": func(t *testing.T) func() { return swaying(t, 1, false) }} {
+		t.Run(name, func(t *testing.T) {
+			cfg := own(t, "exec cat\n", "")
+			for range displays {
+				end := on(t)
+				terms, ended := windowsOf(t, cfg, windows)
+				go end()
+				for _, term := range terms {
+					go func() {
+						time.Sleep(rand.N(500 * time.Microsecond))
+						term.PostEvent(terminal.Event{Type: terminal.EventClosed})
+					}()
 				}
-			case <-time.After(10 * time.Second):
-				t.Fatal("a client goes on past its window's close")
+				for range terms {
+					select {
+					case err := <-ended:
+						if err != nil {
+							t.Errorf("a client ended with %v", err)
+						}
+					case <-time.After(10 * time.Second):
+						t.Fatal("a client goes on past its window's close")
+					}
+				}
 			}
-		}
-	}
-	if left := sessions(cfg); len(left) != servers*windows {
-		t.Errorf("of %d sessions %d go on", servers*windows, len(left))
+			if left := sessions(cfg); len(left) != displays*windows {
+				t.Errorf("of %d sessions %d go on", displays*windows, len(left))
+			}
+		})
 	}
 }
 
@@ -910,77 +1145,50 @@ func TestAnEdgeDraggedAfterAZoomStopsAtWholeCells(t *testing.T) {
 }
 
 // In the window, the text a double press selects is the primary selection, and
-// Ctrl+Shift+C's the clipboard, which another window pastes back through the X
-// server; the paste command pastes the clipboard another window copied to the
+// Ctrl+Shift+C's the clipboard, which another program is given back by the
+// display; the paste command pastes the clipboard another program copied to the
 // program shown; and the clipboard and the window's title are what that program
 // sets them to
 func TestTheWindowCopiesPastesAndTakesTheTitle(t *testing.T) {
-	xvfb(t)
-	xprop, err := exec.LookPath("xprop")
-	if err != nil {
-		t.Skip("no xprop to read a window's title with")
-	}
-	other, err := window.Open(window.Config{Title: "other", Font: atlas.Hack(), Cols: 20, Rows: 5})
-	if err != nil {
-		t.Skip(err)
-	}
-	defer other.Close()
-	term, ended := windowOf(t, own(t, "printf 'selectme\\n\\033]2;ready\\007'\nexec /bin/sh\n", ""))
-	titled := func(title string) {
-		t.Helper()
-		for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
-			if out, err := exec.Command(xprop, "-name", title, "_NET_WM_NAME").Output(); err == nil && strings.Contains(string(out), strconv.Quote(title)) {
-				return
+	onEach(t, func(t *testing.T, on *stage) {
+		on.beside(t)
+		term, ended := windowOf(t, own(t, "printf 'selectme\\n\\033]2;ready\\007'\nexec /bin/sh\n", ""))
+		types := func(ev terminal.Event, wayland ...string) { // which has a selection set by a key of the compositor's own alone
+			t.Helper()
+			if !on.wayland {
+				press(term, ev)
+			} else if err := exec.Command("wtype", wayland...).Run(); err != nil {
+				t.Fatal(err)
 			}
 		}
-		t.Fatalf("no window is titled %q", title)
-	}
-	pasted := func(sel window.Selection, want string) {
-		t.Helper()
-		for end := time.Now().Add(10 * time.Second); time.Now().Before(end); {
-			other.Paste(sel)
-			for wait := time.After(500 * time.Millisecond); ; {
-				var ev terminal.Event
-				select {
-				case ev = <-other.Events():
-				case <-wait:
-				}
-				if ev.Type == terminal.EventPaste && ev.Text == want {
-					return
-				}
-				if ev.Type != terminal.EventFocus && ev.Type != terminal.EventResize {
-					break
-				}
+		on.titled(t, "ready")
+		types(terminal.Event{Key: terminal.KeyLeftCtrl}, "-M", "ctrl", "-m", "ctrl")
+		for range 2 {
+			for _, action := range []terminal.MouseAction{terminal.MouseActionPress, terminal.MouseActionRelease} {
+				term.PostEvent(terminal.Event{Type: terminal.EventMouse, MouseX: 2, MouseBtn: terminal.MouseBtnLeft, MouseAction: action})
 			}
 		}
-		t.Fatalf("selection %d never pasted %q", sel, want)
-	}
-	titled("ready")
-	for range 2 {
-		for _, action := range []terminal.MouseAction{terminal.MouseActionPress, terminal.MouseActionRelease} {
-			term.PostEvent(terminal.Event{Type: terminal.EventMouse, MouseX: 2, MouseBtn: terminal.MouseBtnLeft, MouseAction: action})
+		on.pastes(t, window.Primary, "selectme")
+		types(terminal.Event{Key: terminal.KeyRune, Rune: 'c', Shifted: 'C', Modifiers: terminal.ModCtrl | terminal.ModShift}, "-M", "ctrl", "-M", "shift", "c", "-m", "shift", "-m", "ctrl")
+		on.pastes(t, window.Clipboard, "selectme")
+		paste := "printf '\\033]52;c;aGk=\\007\\033]2;pasted %s\\007' $((2+3))\n"
+		on.holds(t, window.Clipboard, paste)
+		on.pastes(t, window.Clipboard, paste)
+		types(terminal.Event{Key: terminal.KeyRune, Rune: 'b', Modifiers: terminal.ModCtrl}, "-M", "ctrl", "b", "-m", "ctrl")
+		types(terminal.Event{Key: terminal.KeyRune, Rune: ']', Text: "]"}, "]")
+		on.titled(t, "pasted 5")
+		on.pastes(t, window.Clipboard, "hi")
+		for _, r := range "exit" {
+			press(term, terminal.Event{Key: terminal.KeyRune, Rune: r, Text: string(r)})
 		}
-	}
-	pasted(window.Primary, "selectme")
-	press(term, terminal.Event{Key: terminal.KeyRune, Rune: 'c', Shifted: 'C', Modifiers: terminal.ModCtrl | terminal.ModShift})
-	pasted(window.Clipboard, "selectme")
-	paste := "printf '\\033]52;c;aGk=\\007\\033]2;pasted %s\\007' $((2+3))\n"
-	other.Copy(window.Clipboard, paste)
-	pasted(window.Clipboard, paste)
-	press(term, terminal.Event{Key: terminal.KeyRune, Rune: 'b', Modifiers: terminal.ModCtrl})
-	press(term, terminal.Event{Key: terminal.KeyRune, Rune: ']', Text: "]"})
-	titled("pasted 5")
-	pasted(window.Clipboard, "hi")
-	for _, r := range "exit" {
-		press(term, terminal.Event{Key: terminal.KeyRune, Rune: r, Text: string(r)})
-	}
-	press(term, terminal.Event{Key: terminal.KeyEnter})
-	select {
-	case err := <-ended:
-		if err != nil {
-			t.Errorf("the client ended with %v as its shell did", err)
+		press(term, terminal.Event{Key: terminal.KeyEnter})
+		select {
+		case err := <-ended:
+			if err != nil {
+				t.Errorf("the client ended with %v as its shell did", err)
+			}
+		case <-time.After(10 * time.Second):
+			t.Error("the client went on past its shell's end")
 		}
-	case <-time.After(10 * time.Second):
-		t.Error("the client went on past its shell's end")
-	}
+	}, "xprop")
 }

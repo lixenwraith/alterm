@@ -6,10 +6,10 @@ github.com/lixenwraith/config v0.8.1 h1:XNLqSYYZYFvdVh50/ew0sPpZIHLyTi37cJubDcOQ
 github.com/lixenwraith/config v0.8.1/go.mod h1:JfuBpB085vCfTgjmUHI5UHFptM04T8o9jDETG/SElhc=
 github.com/lixenwraith/font v0.3.0 h1:dIzPXdzQwgh6ts92TxdzOQQRJV1ZWBIVfCF6A3GCEM0=
 github.com/lixenwraith/font v0.3.0/go.mod h1:HRsknGs5sc+7an6JugczP+T+tfsxsUnPHMckLxtqZgE=
-github.com/lixenwraith/terminal v0.44.0 h1:44AQpk9wN7KaJ+CNxeJQzDFkQFxEMxcyGS51iT9035o=
-github.com/lixenwraith/terminal v0.44.0/go.mod h1:8aoQO+5quZpobyIXv0/at8QGUYK3wIKpg1gPmpC8GOE=
-github.com/lixenwraith/terminal/window v0.44.0 h1:3MwJLlbqRSIrlCgtg7DLdtm/A2cyIji/byolMHN9TjI=
-github.com/lixenwraith/terminal/window v0.44.0/go.mod h1:OJAudTrY6eqwQpmPQ/7J9c6ZuqEx1FwqKNsLN8FN6KY=
+github.com/lixenwraith/terminal v0.49.0 h1:w35e+vtGtwnfUaEQBgkOdJKPC91RcqnkPq/704R53JI=
+github.com/lixenwraith/terminal v0.49.0/go.mod h1:8aoQO+5quZpobyIXv0/at8QGUYK3wIKpg1gPmpC8GOE=
+github.com/lixenwraith/terminal/window v0.49.0 h1:x+C2cWgEBOYR/JuLFxnTlLdSyTuMvOQkkCrt1mTBOcw=
+github.com/lixenwraith/terminal/window v0.49.0/go.mod h1:ilbqs1+6whPVaqfO7gCPlJbhhnLw207hnRpCCpPp8Gk=
 github.com/lixenwraith/toml v0.13.0 h1:ucaM+FvejFtUOq+1cvyfvDX/Khl+hvZtTXZeyr1s3cs=
 github.com/lixenwraith/toml v0.13.0/go.mod h1:itcT/Vt5mwmX9KVGCMsWZr6vbU/JgZ24wV/I0J5cMt0=
 golang.org/x/image v0.49.0 h1:Qtqdy1fMtVp/Lg1555q6Xv/m6KmImY62ehi5b+qsbxI=

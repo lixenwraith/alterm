@@ -97,9 +97,19 @@ func (c *client) inks() config.Ink {
 	return as.Color
 }
 
+// nesting is what the terminal alterm is nested in is asked for of its own colors: its text's, its background
+// and the sixteen that its settings have, as past those a palette is xterm's
+var nesting = [...]terminal.TermColor{terminal.ColorForeground, terminal.ColorBackground, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15}
+
+// colored tells the server what the terminal answered, or that one of its colors is another
+func (c *client) colored(terminal.Event) error {
+	c.tellColors()
+	return nil
+}
+
 // tellColors tells the server the colors that the client draws in, where they are others than it told last,
 // for a program that asks for one: in a window the settings', past whose sixteen it draws in xterm's, as it
-// is taken to where it says none; nested the cursor's alone, as nothing of the terminal's own is known
+// is taken to where it says none; nested the terminal's, as far as that answered, and the settings' cursor's
 func (c *client) tellColors() {
 	own := make([]uint32, 259)
 	set := func(i int, of color.RGB) { own[i] = 1<<24 | uint32(of.R)<<16 | uint32(of.G)<<8 | uint32(of.B) }
@@ -109,6 +119,12 @@ func (c *client) tellColors() {
 		}
 		set(256, c.cfg.Colors.Foreground)
 		set(257, c.cfg.Colors.Background)
+	} else {
+		for _, which := range nesting {
+			if of, known := c.term.Color(which); known {
+				set(int(which), of)
+			}
+		}
 	}
 	if c.caret.told = c.inks(); c.caret.told.Set {
 		set(258, c.caret.told.RGB)

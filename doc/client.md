@@ -80,8 +80,8 @@ lays out its frames and `config` reads its settings.
   a tee's stem and `►` reach its edge, `▸` leaves 10 rows of the line empty, and `🭬` 8. So the window draws a wedge
   (`lineFace`), as a face of its font asked for runes of a private plane (`view.DrawnWedge`): the font's own line at
   that size, and on it a tip that ends a tenth of the cell's width from its edge. A block has it cut out, and a half
-  from behind. A double line at the pane's left leaves no room for one in a cell of 6 pixels, a text of
-  12 or 13. The face is there only where the settings ask for such a mark or a band as the window opens, as with any the
+  from behind. A line that leaves one pixel of its cell has no room for one: a double line at the pane's left in a
+  cell of 6 pixels, a text of 11 to 13, and more that are upright in one of 5 or 4, a text of 10 and under. The face is there only where the settings ask for such a mark or a band as the window opens, as with any the
   window's GPU holds room for 8 MiB of glyphs.
 - Panes are dimmed, and the one with the focus given a ground of its own, as their rows are drawn
   (`view.Pane.dress`): a frame costs that for the rows an update marks and no more. The ground is one of the
@@ -314,7 +314,7 @@ lays out its frames and `config` reads its settings.
 
 ## How a client ends
 
-- The client ends as the last group goes, as its window is closed, and as the X server
+- The client ends as the last group goes, as its window is closed, and as the X server or the compositor
   the window is on goes away, which the window posts as its close. One that goes in the
   middle of a close changes nothing of it. (With a libX11 before 1.7 Xlib ends the process
   in both.) Each ends the client alone: the server is a process of its own, and its
@@ -573,13 +573,13 @@ Marks, a line that begins, answers: a client cannot tell who did.
   wide as its line is tall, and the window is asked for odd lines too
   (`window.Config.OddLines`): one of 17 pixels has the cell of 16, 8 wide, with a row
   more between lines.
-- The zoom steps through every even size from 12 to 96, `config.TextSizes`, which a test
+- The zoom steps through every even size from 8 to 96, `config.TextSizes`, which a test
   holds to the font: every size a window takes whose cell is twice as tall as wide.
-  `text_size` opens it at any from 12 to 96; a step from an odd one lands on the next
-  even one, and `zoom_reset` goes back to it.
-- The steps are the display's own pixels, which a line is `Density` times its size of. A
-  Windows display's scale is in that, and the window takes 96 times it: at 150 % one that
-  opens at 24 is 36 pixels a line, and the steps go on from 96 to 144.
+  `text_size` opens it at any from 7 to 96; a step from an odd one lands on the next
+  even one, and `zoom_reset` goes back to it. Under 12 an odd line has the cell of the even one above it, 5 wide by 9.
+- The steps are the display's own pixels, which a line is `Density` times its size of. The scale of a
+  Windows display is in that, and on Wayland that of the screen the window is on, and the window takes 96 times it:
+  at 150 % one that opens at 24 is 36 pixels a line, and the steps go on from 96 to 144. On X11 it is 1.
 - The font holds no wide rune. Signs and letters of one column that Hack lacks are in
   it from DejaVu Sans Mono, and a rune in neither is drawn by the first face of
   `fallback_fonts` that has it, asked at the cell's size, or is ▯. Each
@@ -593,7 +593,24 @@ Marks, a line that begins, answers: a client cannot tell who did.
 - The window's manager resizes it by the cell a zoom left, so an edge dragged stops at
   whole cells at any size, with nothing around the grid.
 - `fullscreen` asks for the state the window does not say it is in, on X11 its
-  manager's word: pressed again before the manager answered it asks for the same.
+  manager's word and on Wayland the compositor's: pressed again before that answered it asks for the same.
+
+### On Wayland
+
+Which of the two a window is on is terminal's to choose, and nothing here goes by it: a compositor where one is, or
+what `TERMINAL_WINDOW` names, `x11` or `wayland` (terminal's doc/window.md). What a client meets there alone:
+
+- A screen's scale that is no whole number, as Hyprland's 1.6: the cells are whole pixels of the screen, with none
+  stretched, and what they leave of the window is under a cell and the few pixels that a scale's step is.
+- As the window comes to a screen of another scale its cell and its grid follow, a resize as any other.
+- The app id is the class, `alterm`, by which a desktop has the window and `alterm.desktop` be one, and sway's
+  `[app_id="alterm"]` and Hyprland's `match = { class = "alterm" }` find it.
+- Without the keyboard's focus nothing is told of a selection, so a paste asked for then brings nothing and a program
+  is told of none, as [it is not](#what-a-program-sets-beside-its-screen) in any window; a copy waits for the focus.
+- A selection is taken by a key or a button of the compositor's own: two copies behind one key are one with the second
+  text, which a clipboard's history may have the first of.
+- The tests of windows run on both, on Xvfb and on a sway with no screen of a machine's (`onEach`), each where it is
+  installed.
 
 ## What a program sets beside its screen
 
@@ -606,11 +623,11 @@ A state counts it and a `Fetch` brings it.
 - It goes behind a frame, and the next is asked for behind that frame, so a program
   that sets them without end is held to what the terminal takes: the client held 26 MB
   at most as one set 400 KB at a time.
-- A program's question for a selection (`Asked`) is answered by the window's: `Desktop.Paste`, whose text comes as
-  any paste does, with no word of who asked, and not at all where the selection is empty. So one for a program is
-  out alone (`client.reads`), behind the user's own pastes, and those pressed meanwhile wait for it; after a second
-  it is given up, and what comes of it yet is dropped, which else would be typed. Where the client refuses it
-  answers nothing at once, and asks the system for nothing.
+- A program's question for a selection (`Asked`) is answered by the window's: `Desktop.AskSelection`, whose text comes
+  by a channel of its own and is no paste, at once where the selection is empty, and never where its owner says nothing
+  for a second or it is past 1 MiB, which closes that. Those asked for are answered in their order (`client.pull`), and
+  so is a register of the system's that [a line](#a-shells-line) puts. Where the client refuses it answers nothing at
+  once, and asks the system for nothing.
 - One the terminal took marks the session's tab in the frame after, until the user, or
   another session's program, copies to that selection. A copy made by another program
   of the desktop is not seen.
@@ -641,12 +658,19 @@ A state counts it and a `Fetch` brings it.
   under the session's for its cells, and alone for the strip, a list and what is blank past
   the screen, as none of these is any program's. Only those that differ from what the window
   draws by itself are, so with none set there is nothing to pay for either. The background
-  is the window's `Backdrop` as well, where it has no cell, and a program's leaves that be.
+  is what the window opens in as well.
+- The window's pixels past its last cell are of the ground beside them (`view.View.Rim`): of a pane that is alone in the
+  frame what a cell of it with nothing written has, its program's background, the focus's `ground` or the window's own,
+  and its foreground where the screen is reversed; with more panes or a list the window's own. As it is another it is
+  told ahead of the frame (`SetBackdrop`), which takes it along.
 - What a program that asks is told of the colors it did not set the client says by `Colors` (`client.tellColors`),
   as it starts, ahead of its first `Attach`, and as one is another: with the settings read again, and with the
   cursor's as the program with the focus asks for another shape, but not for the mode's cursor nor for a window
   without the focus, which are alterm's. A window tells the settings' eighteen and leaves the palette past them,
-  where it draws xterm's, unsaid. Nested nothing is said but the cursor's, and so none of the window's.
+  where it draws xterm's, unsaid.
+- Nested they are the terminal's own eighteen (`Terminal.AskColors`), asked for as the client starts and as the settings
+  are read, and by terminal again where the terminal tells of a change: a round trip, which no frame waits for, so one
+  that never answers, and a program that asks ahead of it, has xterm's. The cursor's is the settings', which is not asked.
 - A screen its program reversed (DECSCNM), as terminfo's `flash` does for 100 ms where
   bash, vim or less is set to a visual bell, is drawn in the colors xterm draws one in:
   the terminal's own foreground and background change places, as the palette's 0 and 7

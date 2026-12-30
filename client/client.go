@@ -312,16 +312,15 @@ type client struct {
 	questions []question
 	look      *look
 
-	// What edits a shell's line: vi's commands, with the registers, and that of them whose text the clipboard
-	// was asked for; and when a line waits for something next
-	vi      edit.Editor
-	pulling rune
-	lines   *time.Timer
+	// What edits a shell's line: vi's commands, with the registers; and when a line waits for something next
+	vi    edit.Editor
+	lines *time.Timer
 
 	guards int // those asked for past the first
 	caret  caret
-	reads  reads
-	owned  []uint32 // the colors that the server was told the client draws in, nil for not yet
+	pulls  []*pull   // the selections asked for by themselves, in their order
+	rim    color.RGB // the window's pixels past its last cell, as it was told that last
+	owned  []uint32  // the colors that the server was told the client draws in, nil for not yet
 }
 
 // heldKey is a key as its press, repeats and release name it
@@ -346,16 +345,16 @@ type offered struct {
 
 func newClient(term terminal.Terminal, w io.Writer, cfg config.Config) *client {
 	c := &client{term: term, w: w, retry: time.NewTimer(time.Hour), focused: true, strip: newStrip(), records: make(map[uint32]*record),
-		edge: time.NewTimer(time.Hour), at: nowhere, failed: make(chan error, 1), caret: caret{due: time.NewTimer(time.Hour)}, reads: reads{due: time.NewTimer(time.Hour)}}
+		edge: time.NewTimer(time.Hour), at: nowhere, failed: make(chan error, 1), caret: caret{due: time.NewTimer(time.Hour)}}
 	c.lines = time.NewTimer(time.Hour)
 	c.lines.Stop()
 	c.vi.Registers.Tell = c.tellsSystem
 	c.caret.due.Stop()
-	c.reads.due.Stop()
 	c.retry.Stop()
 	c.edge.Stop()
 	c.dir, _ = os.Getwd()
 	c.desktop, _ = term.(Desktop)
+	c.rim = cfg.Colors.Background // as the window opened
 	c.windows = runtime.GOOS == "windows"
 	c.view.Resize(term.Size())
 	c.view.Name = func(n rune, runes string) { term.SetCluster(n, runes) }
@@ -407,6 +406,9 @@ func (c *client) use(cfg config.Config) {
 		c.view.Ground = c.view.Own.On(cfg.Panes.Ground.RGB)
 	}
 	c.caret.set = c.styles() || c.caret.color.Set // which the next frame gives back
+	if c.desktop == nil {
+		c.term.AskColors(nesting[:]...)
+	}
 	c.tellColors()
 	c.view.Idle, c.view.Found = idle(cfg.Cursor.Pane), [2]color.RGB{cfg.Cursor.Find.Pane, cfg.Cursor.Find.Lines}
 	for _, s := range c.sessions {
@@ -568,8 +570,8 @@ func (c *client) run(r *reader) error {
 			c.flip()
 		case <-c.strip.due.C:
 			c.tick()
-		case <-c.reads.due.C:
-			c.givesUp()
+		case text := <-c.pulled():
+			c.pulledIs(text)
 		case <-c.lines.C:
 			c.dues()
 		case m := <-c.strip.prints:
@@ -694,6 +696,12 @@ func (c *client) draw() {
 	cursor := c.view.Draw(f)
 	if c.caret.set || f.Finds {
 		cursor = c.styled(cursor)
+	}
+	if c.desktop != nil {
+		if is := c.view.Rim(); is != c.rim {
+			c.rim = is
+			c.desktop.SetBackdrop(is)
+		}
 	}
 	if cursor.Visible {
 		if cursor.Shape != c.caret.shape {
@@ -1089,14 +1097,12 @@ var reactions = [...]func(*client, terminal.Event) error{
 	terminal.EventFocus: (*client).refocused, terminal.EventClosed: (*client).closed,
 	terminal.EventKeyReport: (*client).reported, terminal.EventMouseLeave: (*client).left,
 	terminal.EventError: (*client).lost, terminal.EventGuardLost: (*client).guardLost,
+	terminal.EventColors: (*client).colored,
 }
 
 // event takes an event of the terminal's as it comes, and behind the second tap of a modifier that is a
 // key of the settings' that key: by the time of the taps, whenever either is done
 func (c *client) event(ev terminal.Event) error {
-	if ev.Type == terminal.EventPaste && c.desktop != nil && c.pulled(ev.Text) {
-		return nil
-	}
 	twice := c.tapped != 0 && c.taps(ev)
 	if err := c.react(ev); err != nil || !twice {
 		return err

@@ -62,7 +62,7 @@ History takes what its lines hold: a million of 150 characters are 169 MiB, for 
 
 A client draws in one of two places and is the same program in both:
 
-- In a window, on Linux and FreeBSD through X11 and on Windows.
+- In a window, on Linux and FreeBSD through Wayland or X11, and on Windows.
 - Nested: in the terminal alterm was started from, as tmux draws, so a session
   is reached over SSH from any terminal.
 
@@ -93,10 +93,11 @@ A client draws in one of two places and is the same program in both:
 - Nested, the size of the text, full screen and a maximized window are the terminal's own,
   and what asks for them does nothing. On X11 the window manager is asked for full screen
   and for a maximized window, and one that has neither leaves the window as it is.
-- On X11 the window's class is `alterm`, both parts of its `WM_CLASS`, whatever name its
-  binary has. A window manager's rules match it, and a desktop finds the window's entry by
-  it: the file `alterm.desktop`, which [`make install`](#installing) puts, or one of another name
-  that says `StartupWMClass=alterm`.
+- The window's app id on Wayland is `alterm`, and on X11 its class, both parts of its `WM_CLASS`,
+  whatever name its binary has. A window manager's rules match it, and a desktop has the window and its
+  entry be one by it: the file `alterm.desktop`, which [`make install`](#installing) puts, or one of
+  another name that says `StartupWMClass=alterm`.
+- Where a Wayland compositor is there the window is a [Wayland window](#a-window-on-wayland).
 - Nested, colors are the terminal's own, and the window's (`[colors]`) are nothing to it.
 - A cursor that blinks is the terminal's to blink nested, at its own speed; in the
   window it blinks for 15 s after it last moved, then rests shown, or as [`[cursor]`](#the-cursor)
@@ -250,11 +251,12 @@ In the window, and nested with `nested_chords = true`, these chords need no pref
   `alt_enter` fills the screen
 
 The window opens 80 columns by 24 rows, or filling its screen (`maximized`). A line of its
-text is 24 pixels tall as it opens (`text_size`), any from 12 to 96, and Hack is drawn for
+text is 24 pixels tall as it opens (`text_size`), any from 7 to 96, and Hack is drawn for
 each: its strokes on whole pixels, its edges in shades. A cell is half as wide as an even
-line is tall, and an odd line's is as wide as the one a pixel less: 17 gives a cell of 8 by
-17. The zoom steps by 2 pixels through the even sizes, from an odd one to the next even. On
-a scaled Windows display the steps are its own pixels and go on to 144 at 150 %: a line
+line is tall, and an odd line's is as wide as the one a pixel less, or under 12 a pixel more: 17
+gives a cell of 8 by 17, and 9 one of 5 by 9. The zoom steps by 2 pixels through the even sizes, from
+an odd one to the next even. On a scaled screen, on Windows and on Wayland, a line is that many pixels times
+the scale, and the steps are the screen's own pixels and go on to 144 at 150 %: a line
 that opens there at 36 steps to 38 or 34. A zoom lasts as long as its window.
 
 In the window the pointer is that of the pane under it, and what a button held does that of the pane
@@ -273,6 +275,27 @@ where `links.schemes` lists its scheme, and `links.opener` is run with the URI a
 argument, through no shell. One that holds a control character opens nowhere, nor on
 Windows one that holds a space or a quote, where each program splits its command line its
 own way. The strip says why one does not open.
+
+### A window on Wayland
+
+Where `WAYLAND_DISPLAY` names a compositor that has what a window needs, and the libraries of a desktop on it are
+there (`libwayland-client` from 1.20 on and `libxkbcommon`), the window is Wayland's own, and else X11's, through
+XWayland where that runs. It is drawn pixel for pixel at any scale of its screen, one that is no whole number too,
+where a window through XWayland is stretched and its letters with it.
+
+- `TERMINAL_WINDOW=x11` in the environment that alterm is started from has the window on X11, and `wayland` on
+  Wayland and nowhere else: where that is not to be had alterm says why.
+- A line is `text_size` times the screen's scale in the screen's own pixels: 24 are 30 at 125 % and 36 at 150 %, as
+  tall to the eye as 24 at 100 %. On X11 a line is `text_size` pixels whatever the scale, so a size
+  chosen for one that was stretched may want to be another.
+- A program that is told the clipboard, `paste` and `paste_primary` need the window to have the keyboard's focus, as
+  a compositor tells no other what a selection holds: without it a paste does nothing. A copy made meanwhile, as by
+  a program in it, is on the clipboard once the focus is back.
+- GNOME draws no title bar of its own, so the window has one, in `background` made brighter: its title, the buttons
+  that minimize, maximize and close, and a drag that moves it.
+- What an input method composes stands at the cursor, underlined, until it is typed.
+- Where a window opens is the compositor's to say, and one that tiles its windows, as sway, takes no word of
+  `maximized`.
 
 ### Tabs, panes and groups
 
@@ -802,8 +825,10 @@ end
 
 - A color it did not set (OSC 4 and 10 to 19), a dark background or a light one by them, is that of the client
   that typed last in its pane. In a window those are `[colors]` and the cursor's, as `[cursor]` has it for the
-  shape the program asked for, and new ones once the settings are read again. Nested the cursor's is told, and for
-  the rest xterm's, light on black: what the terminal's own are alterm does not know.
+  shape the program asked for, and new ones once the settings are read again. Nested it is the terminal's own, of
+  its text, its background and its first sixteen: alterm asks for them as it starts and as the settings are read
+  again, and is told of others where the terminal tells of a change. Of one that answers none, and for a program
+  that asks before the answer is there, it is xterm's, light on black.
 - That it may set the clipboard, as long as `program_copy` is on: so Neovim, from 0.12 on and with no other tool
   for it there, copies by OSC 52 with no setting of its own, over SSH too. That goes by the settings as the server
   read them, where the client has a `program_copy` read again at once.
@@ -834,7 +859,7 @@ brings it up to date. Every key, at its default:
 frontend = "auto"    # auto, window or nested
 maximized = false    # whether the window opens filling its screen
 vsync = true         # whether the window's frames wait for the screen's refresh
-text_size = 24       # the pixels a line is tall as the window opens, from 12 to 96
+text_size = 24       # the pixels a line is tall as the window opens, from 7 to 96
 fallback_fonts = []  # font files for what Hack and DejaVu lack, in the window
 pointer = "terminal" # nested, the pointer's taker: the terminal, or alterm
 pointer_modifier = "shift" # held, takes the pointer from a program: ctrl, alt or shift
@@ -1280,8 +1305,8 @@ palette = [
 ```
 
 On Windows `opener` is `["rundll32", "url.dll,FileProtocolHandler"]`, the chords of
-`fullscreen` are `["f11", "alt_enter"]`, and a line is `text_size` pixels times the
-display's scale.
+`fullscreen` are `["f11", "alt_enter"]`. There, and on Wayland, a line is `text_size` pixels times the
+screen's scale.
 
 `[bindings]`, `[chords]`, `[select]` and, at [a line edited here](#a-line-edited-in-alterm), the tables of `[line]`
 and `[vi]` hold every key alterm acts on but the prefix. A
@@ -1317,7 +1342,8 @@ own, `[bindings]` where no prefix is set, `[chords]`.
 With `vsync = false` what a key changed is on the screen up to a whole refresh sooner, 17 ms at
 60 Hz. A frame may then be shown torn where no compositor runs, and output without end costs
 more CPU, as up to 250 frames a second are drawn whatever the screen shows. It counts on X11
-where a GPU draws the window: elsewhere no frame waits, and a GPU's driver may not heed it.
+where a GPU draws the window, though a GPU's driver may not heed it, and on Wayland, where it tears
+nothing and helps a key that comes as other output is drawn alone. Elsewhere no frame waits.
 
 `fallback_fonts` names each file by its whole path, on Windows with `/` or `\\`: a TrueType
 or an OpenType font, `.ttf` or `.otf`, or a collection of them. A character that Hack and
@@ -1445,8 +1471,6 @@ that has it by now: that client alone, and at once, but for these:
 - `frontend`, `maximized`, `vsync` and `fallback_fonts` wait for alterm's next start, and
   `shell`, `history`, `program_paste` and `[restore]` for the server's, which `alterm replace` is too. The strip names
   those the file has otherwise than what runs.
-- The window's pixels past its last whole cell keep their color until alterm's next start,
-  where the rest of it takes a new `background` at once.
 - A `text_size` that is another is the text's at once; while it is the same a zoom stays.
 
 A file that is refused changes nothing. The strip says what came of it until a key, and of a file
@@ -1544,8 +1568,8 @@ label = ["program", "dir"] # on its line, " vim ~/src "
 ```
 
 - `ground` is that of every cell a program gave no background of its own, written or not, and of a pane that is
-  alone in its tab too. One a program sets for its screen (OSC 11) is over it, and what is past the window's last
-  whole cell stays in the window's `background`.
+  alone in its tab too. One a program sets for its screen (OSC 11) is over it. The window's pixels past its last
+  whole cell are of the ground of a pane that is alone there, and beside others in the window's `background`.
 - `label` stands on the line above the pane, or else on the one below. A pane that has others at its sides
   alone has neither, and so no label.
 - A pane alone in its tab, or filling it, has no label, and none beside it to dim.

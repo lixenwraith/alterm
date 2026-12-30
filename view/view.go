@@ -542,13 +542,7 @@ func (v *View) idle(f *Frame, p *Pane) {
 // find lights p: the row and the column of its cursor, where the pane shows that, and beside them the
 // cells on a ground no program gave them
 func (v *View) find(p *Pane) {
-	at, own := p.cursor(), []terminal.Cell{{Attrs: plain}}
-	if p.turned {
-		turn(own)
-	}
-	if p.palette != nil {
-		p.palette.paint(own)
-	}
+	at, own := p.cursor(), groundOf(p.blank())
 	at.Shape = terminal.CursorBlock // as wide as a block is
 	from, to := v.under(at)
 	x0, x1 := from%max(v.W, 1), from%max(v.W, 1)+to-from
@@ -565,7 +559,7 @@ func (v *View) find(p *Pane) {
 			switch crosses := from < to && y == at.Y || x >= lo && x < hi; {
 			case crosses:
 				light(v.over(y*v.W+x), v.Found[1])
-			case groundOf(row[x]) == groundOf(own[0]):
+			case groundOf(row[x]) == own:
 				light(v.over(y*v.W+x), v.Found[0])
 			}
 		}
@@ -625,6 +619,29 @@ func (p *Palette) blank() terminal.Cell {
 		p.paint(c[:])
 	}
 	return c[0]
+}
+
+// blank is a cell that its program wrote nothing in, as the pane draws one
+func (p *Pane) blank() terminal.Cell {
+	c := [1]terminal.Cell{{Attrs: plain}}
+	if p.turned {
+		turn(c[:])
+	}
+	if p.palette != nil {
+		p.palette.paint(c[:])
+	}
+	return c[0]
+}
+
+// Rim is the ground beside the last frame, for the pixels of a window that no cell of it has: of a pane that is alone
+// there its own, and else what lies past a pane
+func (v *View) Rim() color.RGB {
+	cell := v.Own.blank()
+	if len(v.panes) == 1 && !v.listed {
+		cell = v.panes[0].blank()
+	}
+	_, ground := terminal.CellColors(cell)
+	return ground
 }
 
 // put has the pane be drawn whole at its place in v's frame, but for a row the strip is over

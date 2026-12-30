@@ -267,8 +267,8 @@ func TestNestedACursorsColorIsSentOnceAChange(t *testing.T) {
 }
 
 // A client tells the colors it draws in as it starts and as one of them is another, once: in a window the
-// settings', nested none of the terminal's own, and in both the cursor's, as the program with the focus has
-// it, whatever the mode's is and the focus of the window
+// settings', nested the terminal's own as that answers, asked again as the settings are read, and in both the
+// cursor's, as the program with the focus has it, whatever the mode's is and the focus of the window
 func TestAClientTellsTheColorsItDrawsIn(t *testing.T) {
 	const own, green, amber = `foreground = "#c0caf5"` + "\n", 0x12ee66b, 0x1ffb000
 	colored := "[cursor]\nblock = { color = \"#ffb000\" }\nbar = { color = \"#2ee66b\" }\nwindow_unfocused = { color = \"#555555\" }\n[colors]\n" + own
@@ -299,6 +299,9 @@ func TestAClientTellsTheColorsItDrawsIn(t *testing.T) {
 					want[i] = 1<<24 | uint32(of.R)<<16 | uint32(of.G)<<8 | uint32(of.B)
 				}
 				want[256], want[257] = fg, 1<<24
+			}
+			for which, of := range d.own {
+				want[which] = 1<<24 | uint32(of.R)<<16 | uint32(of.G)<<8 | uint32(of.B)
 			}
 			for len(want) > 0 && want[len(want)-1] == 0 {
 				want = want[:len(want)-1]
@@ -348,6 +351,25 @@ func TestAClientTellsTheColorsItDrawsIn(t *testing.T) {
 		c.use(set(t, ""))
 		c.draw()
 		told("none set", 0x1c0c0c0, 0)
+		if window {
+			if d.asks > 0 {
+				t.Error("a window is asked for colors of its own")
+			}
+			continue
+		}
+		if d.asks != 4 {
+			t.Errorf("the terminal was asked for its colors %d times, as it started and as its settings were read", d.asks)
+		}
+		answers := func(own map[terminal.TermColor]color.RGB) {
+			d.own = own
+			c.event(terminal.Event{Type: terminal.EventColors})
+		}
+		answers(map[terminal.TermColor]color.RGB{terminal.ColorForeground: {}, terminal.ColorBackground: {R: 0xff, G: 0xff, B: 0xf0}, 4: {B: 0xee}})
+		told("the terminal's answer", 0, 0)
+		answers(d.own)
+		told("the same again", 0, 1)
+		answers(map[terminal.TermColor]color.RGB{terminal.ColorForeground: {R: 9}, terminal.ColorBackground: {}, 4: {B: 0xee}})
+		told("another theme of the terminal's", 0, 0)
 	}
 }
 

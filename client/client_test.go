@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"encoding/base64"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -88,6 +89,8 @@ type fake struct {
 	rung    []time.Time
 	mouse   terminal.MouseMode
 	reports []string // each key report asked, and its sources
+	asks    int      // how often it was asked for its own colors, and what it answered
+	own     map[terminal.TermColor]color.RGB
 	calls   []string // init, fini, and what was called after fini
 	flushes int      // the frames flushed, and those as Waits was asked last
 	asked   int
@@ -288,6 +291,13 @@ func (f *fake) PostEvent(ev terminal.Event) {
 	}
 }
 
+func (f *fake) AskColors(...terminal.TermColor) { f.asks++ }
+
+func (f *fake) Color(which terminal.TermColor) (c color.RGB, known bool) {
+	c, known = f.own[which]
+	return c, known
+}
+
 func (f *fake) Suspend() error                          { return nil }
 func (f *fake) ResizeChan() <-chan terminal.ResizeEvent { return nil }
 func (f *fake) ColorMode() terminal.ColorMode           { return f.depth }
@@ -435,118 +445,92 @@ func (s *script) start(id uint32, cols, rows int, cells []core.Cell) {
 	s.expect(&wire.Ack{Session: id, Seq: 0})
 }
 
-// board is a window whose system hands over a selection when the test says so
-type board struct {
-	*desk
-	asks []terminal.Selection
-}
-
-func (b *board) Paste(sel terminal.Selection) { b.asks = append(b.asks, sel) }
-
-// A program's question for a selection is answered by that, once and with none of it typed, whatever the
-// user pastes meanwhile: the selection as it is, and nothing where it is empty or its owner silent for a
-// second, or past 1 MiB. Nothing at once, and no selection asked for, is told where the settings are off,
-// nested, and of a pane or in a window without the focus.
+// A program's question for a selection is answered by that, in the order they are asked: the selection as it is, and
+// nothing where it is empty, past 1 MiB or its owner says nothing. What the user pastes meanwhile is the user's. Nothing at
+// once, and no selection asked for, is told where the settings are off, nested, and of a pane or in a window without the focus.
 func TestAProgramIsToldTheSelectionItAsksFor(t *testing.T) {
 	const clip, primary = terminal.SelectionClipboard, terminal.SelectionPrimary
 	most := strings.Repeat("a", 1<<20)
 	for _, c := range []struct {
-		what, steps string // "?n" pane 1 asks for the clipboard as its question n, "!n" for the primary; "=text" one comes; "p" the user pastes; a number of ms passes; "-" the focus goes, and "+" comes
+		what, steps string // "?n" pane 1 asks for the clipboard as its question n, "!n" for the primary; "n=text" the nth selection asked for has come, and "n" its owner said nothing; "p" the user pastes; "-" the focus goes, and "+" comes
 		pane, off   bool   // pane 2 has the focus; the setting is off
 		nested      bool
-		want        string // what goes to the server, "n:text" an answer and "text" a paste, and "<" a selection asked for
+		want        string // what goes to the server, "n:text" an answer and "text" a paste
 		sels        []terminal.Selection
 	}{
-		{what: "asked for", steps: "?1 =a\tb\ré ?2 =b", want: "< 1:a\tb\ré < 2:b", sels: []terminal.Selection{clip, clip}},
-		{what: "the primary", steps: "!1 =a", want: "< 1:a", sels: []terminal.Selection{primary}},
-		{what: "asked for twice at once", steps: "?1 !2 =a =b", want: "< 1:a < 2:b", sels: []terminal.Selection{clip, primary}},
-		{what: "empty", steps: "?1 999 1 ?2 =a", want: "< 1: < 2:a", sels: []terminal.Selection{clip, clip}},
-		{what: "come late", steps: "?1 1000 =late p =a", want: "< 1: < a", sels: []terminal.Selection{clip, clip}},
-		{what: "come late, behind the user's", steps: "?1 1000 p =a =late", want: "< 1: < a", sels: []terminal.Selection{clip, clip}},
-		{what: "of the most a program is told", steps: "?1 =" + most + " ?2 =a" + most, want: "< 1:" + most + " < 2:", sels: []terminal.Selection{clip, clip}},
-		{what: "as the user pastes", steps: "p ?1 100 =a =b", want: "< a < 1:b", sels: []terminal.Selection{clip, clip}},
-		{what: "as the user pastes nothing", steps: "p 400 ?1 599 1 =b", want: "< < 1:b", sels: []terminal.Selection{clip, clip}},
-		{what: "and the user pastes meanwhile", steps: "?1 p p =a =b =c", want: "< 1:a < < b c", sels: []terminal.Selection{clip, clip, clip}},
-		{what: "of a pane without the focus", steps: "?1 p =a", pane: true, want: "1: < a", sels: []terminal.Selection{clip}},
-		{what: "in a window without the focus", steps: "- ?1 + ?2 =a", want: "1: < 2:a", sels: []terminal.Selection{clip}},
-		{what: "the focus gone meanwhile", steps: "?1 ?2 - =a =b", want: "< 1: < 2:", sels: []terminal.Selection{clip, clip}},
-		{what: "with the setting off", steps: "?1 p =a", off: true, want: "1: < a", sels: []terminal.Selection{clip}},
-		{what: "nested", steps: "?1 =a", nested: true, want: "1: a"},
+		{what: "asked for", steps: "?1 1=a\tb\ré ?2 2=b", want: "1:a\tb\ré 2:b", sels: []terminal.Selection{clip, clip}},
+		{what: "the primary", steps: "!1 1=a", want: "1:a", sels: []terminal.Selection{primary}},
+		{what: "asked for twice at once", steps: "?1 !2 1=a 2=b", want: "1:a 2:b", sels: []terminal.Selection{clip, primary}},
+		{what: "the second here first", steps: "?1 !2 2=b 1=a", want: "1:a 2:b", sels: []terminal.Selection{clip, primary}},
+		{what: "empty", steps: "?1 1= ?2 2=a", want: "1: 2:a", sels: []terminal.Selection{clip, clip}},
+		{what: "of an owner that says nothing", steps: "?1 1 ?2 2=a", want: "1: 2:a", sels: []terminal.Selection{clip, clip}},
+		{what: "of the most a program is told", steps: "?1 1=" + most + " ?2 2=a" + most, want: "1:" + most + " 2:", sels: []terminal.Selection{clip, clip}},
+		{what: "as the user pastes", steps: "?1 p 1=a p", want: "pasted 1:a pasted", sels: []terminal.Selection{clip}},
+		{what: "of a pane without the focus", steps: "?1 p", pane: true, want: "1: pasted"},
+		{what: "in a window without the focus", steps: "- ?1 + ?2 1=a", want: "1: 2:a", sels: []terminal.Selection{clip}},
+		{what: "the focus gone meanwhile", steps: "?1 ?2 - 1=a 2=b", want: "1: 2:", sels: []terminal.Selection{clip, clip}},
+		{what: "with the setting off", steps: "?1 p", off: true, want: "1: pasted"},
+		{what: "nested", steps: "?1", nested: true, want: "1:"},
 	} {
-		synctest.Test(t, func(t *testing.T) {
-			cfg := config.Default()
-			cfg.ProgramPaste = !c.off
-			b := &board{desk: newDesk(40, 13)}
-			var on terminal.Terminal = b
-			if c.nested {
-				on = b.fake
-			}
-			cl := newClient(on, io.Discard, cfg)
-			focus := uint32(1)
-			if c.pane {
-				focus = 2
-			}
-			shows(cl, ofFour(0, focus, false))
-			said(cl)
-			var got []string
-			asked := 0
-			tells := func() {
-				for _, m := range said(cl) {
-					switch m := m.(type) {
-					case *wire.Answer:
-						got = append(got, fmt.Sprintf("%d:%s", m.N, m.Data))
-					case *wire.Input:
-						if m.Event.Type == terminal.EventPaste {
-							got = append(got, m.Event.Text)
-						}
-					}
+		cfg := config.Default()
+		cfg.ProgramPaste = !c.off
+		d := newDesk(40, 13)
+		d.boards, d.holds = [2]string{"pasted", "pasted"}, true
+		var on terminal.Terminal = d
+		if c.nested {
+			on = d.fake
+		}
+		cl := newClient(on, io.Discard, cfg)
+		focus := uint32(1)
+		if c.pane {
+			focus = 2
+		}
+		shows(cl, ofFour(0, focus, false))
+		said(cl)
+		var got []string
+		for _, step := range strings.Split(c.steps, " ") {
+			n, _ := strconv.Atoi(strings.Trim(step[:min(len(step), 2)], "?!="))
+			switch step[0] {
+			case '?', '!':
+				cl.handle(arrives(&wire.Asked{Session: 1, N: uint32(n), Sel: map[byte]uint8{'?': core.SelClipboard, '!': core.SelPrimary}[step[0]]}))
+			case 'p':
+				cl.pasted(clip)
+			case '-', '+':
+				cl.event(terminal.Event{Type: terminal.EventFocus, Focused: step == "+"})
+			default:
+				if _, text, has := strings.Cut(step, "="); has && len(text) <= d.pulls[n-1].most {
+					d.pulls[n-1].text <- text
 				}
-				for ; asked < len(b.asks); asked++ {
-					got = append(got, "<")
-				}
+				close(d.pulls[n-1].text)
 			}
-			for _, step := range strings.Split(c.steps, " ") {
-				switch step[0] {
-				case '?', '!':
-					n, _ := strconv.Atoi(step[1:])
-					cl.handle(arrives(&wire.Asked{Session: 1, N: uint32(n), Sel: map[byte]uint8{'?': core.SelClipboard, '!': core.SelPrimary}[step[0]]}))
-				case '=':
-					cl.event(terminal.Event{Type: terminal.EventPaste, Text: step[1:]})
-				case 'p':
-					cl.pasted(clip)
-				case '-', '+':
-					cl.event(terminal.Event{Type: terminal.EventFocus, Focused: step == "+"})
+			for more := true; more; {
+				select {
+				case text := <-cl.pulled():
+					cl.pulledIs(text)
+				case ev := <-d.events:
+					cl.event(ev)
 				default:
-					ms, _ := strconv.Atoi(step)
-					for end := time.After(time.Duration(ms) * time.Millisecond); end != nil; {
-						select {
-						case <-end:
-							end = nil
-						case <-cl.reads.due.C:
-							cl.givesUp()
-						}
-						synctest.Wait()
-					}
-					select {
-					case <-cl.reads.due.C:
-						cl.givesUp()
-					default:
+					more = false
+				}
+			}
+			for _, m := range said(cl) {
+				switch m := m.(type) {
+				case *wire.Answer:
+					got = append(got, fmt.Sprintf("%d:%s", m.N, m.Data))
+				case *wire.Input:
+					if m.Event.Type == terminal.EventPaste {
+						got = append(got, m.Event.Text)
 					}
 				}
-				tells()
 			}
-			if says := strings.Join(got, " "); says != c.want || !slices.Equal(b.asks, c.sels) {
-				if len(says) > 100 {
-					says = says[:100]
-				}
-				t.Errorf("%s: the client says %q, and asks for %v; want %.100q, %v", c.what, says, b.asks, c.want, c.sels)
-			}
-			select {
-			case <-cl.reads.due.C:
-				t.Errorf("%s: a client at rest is woken", c.what)
-			case <-time.After(time.Hour):
-			}
-		})
+		}
+		var asked []terminal.Selection
+		for _, p := range d.pulls {
+			asked = append(asked, p.sel)
+		}
+		if says := strings.Join(got, " "); says != c.want || !slices.Equal(asked, c.sels) {
+			t.Errorf("%s: the client says %.100q, and asks for %v; want %.100q, %v", c.what, says, asked, c.want, c.sels)
+		}
 	}
 }
 
@@ -1205,8 +1189,8 @@ func FuzzAnyBytesFromAServer(f *testing.F) {
 			if i%5 == 4 {
 				c.command(c.focus, config.CommandCursorFind)
 			}
-			if i%7 == 6 { // the time for a selection is over
-				c.givesUp()
+			if i%7 == 6 && len(c.pulls) > 0 { // a selection asked for is here
+				c.pulledIs(<-c.pulled())
 			}
 			draw()
 			for _, s := range c.sessions { // the frame waits for no rows and no colors, nor a motion
@@ -1373,6 +1357,16 @@ type desk struct {
 	sizes      []float64 // each asked for
 	full       bool      // full screen, as its manager says
 	fills      []bool    // each state asked for
+	pulls      []pulling // each selection asked for by itself, which with holds the test answers
+	holds      bool
+	rim        color.RGB // the pixels past its last cell
+	rims       int       // and how often they were given a color
+}
+
+type pulling struct {
+	sel  terminal.Selection
+	most int
+	text chan string
 }
 
 func newDesk(w, h int) *desk {
@@ -1384,6 +1378,16 @@ func (d *desk) open() (terminal.Terminal, error) { return d, nil }
 func (d *desk) Paste(sel terminal.Selection) {
 	d.events <- terminal.Event{Type: terminal.EventPaste, Text: d.boards[sel]}
 }
+
+func (d *desk) AskSelection(sel terminal.Selection, most int) <-chan string {
+	p := pulling{sel, most, make(chan string, 1)}
+	if d.pulls = append(d.pulls, p); !d.holds {
+		p.text <- d.boards[sel]
+	}
+	return p.text
+}
+
+func (d *desk) SetBackdrop(c color.RGB) { d.rim, d.rims = c, d.rims+1 }
 
 func (d *desk) Cell() float64 {
 	d.mu.Lock()
@@ -2045,6 +2049,74 @@ func TestTheSettingsColorsAreTheWindowsOwn(t *testing.T) {
 	set.Fg, set.Attrs = nine, terminal.AttrBgDefault
 	run("nested", newClient(term, io.Discard, cfg), term, map[string][]terminal.Cell{"none set": {own, four},
 		"two set": {set, rgb(nine, color.RGB{})}, "one reset": {set, four}})
+}
+
+// The window's pixels past its last cell are of the ground beside them: of a pane that is alone in the frame, in its
+// program's color, the focus's or the settings', reversed as its cells are, and else the settings'; with the frame that
+// shows it, once for each that is another, and as the settings are read again
+func TestTheWindowsEdgeIsOfTheGroundBesideIt(t *testing.T) {
+	const theme, lit = "[colors]\nforeground = \"#c0caf5\"\nbackground = \"#1a1b26\"\n", "[panes]\nground = \"#202030\"\n"
+	ink, paper, ground, own := color.RGB{R: 0xc0, G: 0xca, B: 0xf5}, color.RGB{R: 0x1a, G: 0x1b, B: 0x26}, color.RGB{R: 0x20, G: 0x20, B: 0x30}, color.RGB{R: 9, G: 9, B: 9}
+	d := newDesk(80, 25)
+	c := newClient(d, io.Discard, set(t, theme))
+	joins(c, 1)
+	count, seq := uint32(0), uint32(0)
+	is := func(what string, want color.RGB) {
+		t.Helper()
+		c.owed = true
+		if c.draw(); c.rim != want || d.rims > 0 && d.rim != want {
+			t.Errorf("%s: the edge is %v, want %v", what, c.rim, want)
+		}
+	}
+	shown := func(modes core.Mode) { // the first pane's, with its program's background or none
+		u := update(1, seq, 80, 24, make([]core.Cell, 80*24), modes)
+		seq++
+		u.State.Colors = count
+		c.handle(arrives(u))
+	}
+	sets := func(bg uint32) {
+		count++
+		shown(0)
+		c.draw() // which asks for them
+		data := make([]byte, 4*258)
+		binary.LittleEndian.PutUint32(data[4*257:], bg)
+		c.handle(&wire.Fetched{Session: 1, Kind: wire.FetchColors, Set: count, Data: string(data)})
+	}
+	shown(0)
+	if is("as it opens", paper); d.rims > 0 {
+		t.Error("the edge that the window opened with is set again")
+	}
+	sets(1<<24 | 0x090909)
+	is("its program's", own)
+	c.list = &listing{}
+	is("a list", paper)
+	c.list = nil
+	is("the list gone", own)
+	sets(0)
+	is("the program's reset", paper)
+	shown(core.ModeReverseScreen)
+	is("reversed", ink)
+	shown(0)
+	is("and back", paper)
+	c.use(set(t, theme+lit))
+	is("the focus's", ground)
+	n := d.rims
+	shown(0)
+	if is("the next frame", ground); d.rims != n {
+		t.Error("the edge is set again by a frame that has it as it was")
+	}
+	c.use(set(t, ""))
+	is("no setting", color.RGB{})
+	c.use(set(t, theme+lit))
+	shows(c, ofFour(0, 1, false))
+	for id := uint32(1); id < 5; id++ {
+		at := c.find(id).pane.Place
+		c.handle(arrives(update(id, 9, at.W, at.H, make([]core.Cell, at.W*at.H), 0)))
+	}
+	is("four panes", paper)
+	shows(c, ofFour(0, 1, true))
+	shown(0)
+	is("the one that fills its tab", ground)
 }
 
 // An underline colored by an index goes to the terminal in the color its session's program
@@ -3401,9 +3473,9 @@ func TestTheZoomStepsThroughTheSizesTheFontDrawsWhole(t *testing.T) {
 		keys    string
 		want    []float64 // the display's pixels
 	}{
-		{24, 1, "==", []float64{26, 28}}, {16, 1, "----", []float64{14, 12}}, {24, 1, "=0-0", []float64{26, 24, 22, 24}},
+		{24, 1, "==", []float64{26, 28}}, {16, 1, "------", []float64{14, 12, 10, 8}}, {24, 1, "=0-0", []float64{26, 24, 22, 24}},
 		{17, 1, "=", []float64{18}}, {17, 1, "-", []float64{16}}, {17, 1, "==0--", []float64{18, 20, 17, 16, 14}},
-		{12, 1, "-=", []float64{14}}, {94, 1, "==-", []float64{96, 94}},
+		{8, 1, "-=", []float64{10}}, {7, 1, "-=", []float64{8}}, {94, 1, "==-", []float64{96, 94}},
 		{95, 1.5, "==", []float64{144}}, {24, 1.5, "=0-0", []float64{38, 36, 34, 36}},
 		{24, 113. / 96, "==-", []float64{30, 32, 30}}, // where 30 pixels in dp come back as less than 30
 	} {

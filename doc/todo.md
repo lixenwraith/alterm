@@ -101,17 +101,6 @@ Each closes with a command. For the last a client keeps the tab it shows, and th
 the server and the wire need nothing. Open is which of the two the next client finds, and what `alterm focus` then
 does for a client that goes its own way.
 
-## The window's edge keeps its color as the settings are read again
-
-- Priority: P2, with alterm's next terminal
-- Affected files: `client/`, `cmd/alterm/gui.go`
-
-A window takes the color of its pixels past the last whole cell as it opens (`Backdrop`), so a
-`background` read again is theirs at alterm's next start alone, and beside a pane with a `ground` that
-reaches the window's edge they stay in the `background`. Closes with alterm on terminal v0.45.0, whose
-window sets it (`SetBackdrop`): to the settings' as the client takes them, and to the pane's with the
-focus, its ground or its program's color, where that one is alone.
-
 ## FreeBSD is run in qemu alone
 
 - Priority: P2
@@ -203,24 +192,6 @@ memory. Closes with:
 - a file mapped and not read: Noto Sans CJK's 19 MB are open in 1 ms so, and in 8 as they are;
 - a family's name taken in a path's place, found by font's `Names`;
 - the system's fonts found where the setting names none.
-
-## Nested, a program is told xterm's colors and not the terminal's
-
-- Priority: P3, after terminal has the call
-- Affected files: `client/cursor.go`
-
-The client says none of the colors of the terminal it is nested in, as it cannot ask for them, so a program that goes
-by the background takes a light terminal for a dark one. Closes with a call of terminal's that asks (OSC 4, 10 and 11)
-and hands on what is answered, and `client.tellColors` saying it.
-
-## A window's paste says not whom it is for
-
-- Priority: P3, after terminal's window has the call
-- Affected files: `client/selection.go`
-
-A selection that a program asked for comes as any paste does, and one that is empty not at all: the program then waits
-a second to be told so, and the user's own paste behind it as long. Closes with a call of terminal's window that hands
-a selection's text to who asked, an empty one's too, and `client.reads` gone.
 
 ## The system's name is the server's
 
