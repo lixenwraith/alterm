@@ -106,6 +106,7 @@ text_erase = "backspace" # over that alone too
 copy = "y"
 paste = "]"
 paste_primary = "}"
+copy_list = ""       # lists the copies kept, for one to be pasted, or by copy's key put on the clipboard
 zoom_in = "="
 zoom_out = "-"
 zoom_reset = "0"
@@ -203,6 +204,7 @@ text_erase = ""
 copy = "ctrl_shift_c"
 paste = "ctrl_shift_v"
 paste_primary = "shift_insert"
+copy_list = ""
 zoom_in = ["ctrl_=", "ctrl_+"]
 zoom_out = "ctrl_-"
 zoom_reset = "ctrl_0"
@@ -401,6 +403,10 @@ history = 0          # the last lines of each session kept with them, up to 1000
 # nvim = [{ file = "Session.vim", run = ["nvim", "-S"] }, { run = ["nvim"] }]
 # ssh = { args = ["[A-Za-z0-9_][A-Za-z0-9_.@-]*"], run = ["ssh", "{1}"] }
 [restore.programs]
+
+[copies]             # the last texts put on the clipboard, by you or a program, kept in memory alone, as one may be a password
+kept = 0             # how many, up to 100; 0, none
+bytes = 1048576      # and of how many bytes in all, up to 67108864: the oldest go first, and a longer one is not kept
 
 [strip]              # the strip of tabs, and pieces of text beside them
 row = "always"       # its row: always, or tabs, while there are two or more, or the one is synced

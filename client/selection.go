@@ -1,10 +1,14 @@
 package client
 
 import (
+	"fmt"
 	"slices"
+	"strings"
 	"time"
 
+	"github.com/lixenwraith/alterm/config"
 	"github.com/lixenwraith/alterm/core"
+	"github.com/lixenwraith/alterm/edit"
 	"github.com/lixenwraith/alterm/view"
 	"github.com/lixenwraith/alterm/wire"
 	"github.com/lixenwraith/color"
@@ -437,6 +441,86 @@ func (c *client) copy(sel terminal.Selection, text string) bool {
 	c.offered[sel], c.setBy[sel] = offered{}, 0
 	c.holdsText(sel, text)
 	return true
+}
+
+// What the strip says where there is no copy to list
+const (
+	noneKept   = "no copy is kept: copies.kept is 0"
+	noneCopied = "nothing was copied yet"
+)
+
+// keeps has a text that the clipboard was given be the last of the copies kept, and there once, where the settings
+// have any kept
+func (c *client) keeps(text string) {
+	if text != "" && c.cfg.Copies.Kept > 0 && len(text) <= c.cfg.Copies.Bytes {
+		c.kept = append(slices.DeleteFunc(c.kept, func(of string) bool { return of == text }), text)
+		c.forgets()
+	}
+}
+
+// forgets lets go of the oldest copies past as many, and as many bytes, as the settings have
+func (c *client) forgets() {
+	most, bytes := c.cfg.Copies, 0
+	c.kept = slices.DeleteFunc(c.kept, func(of string) bool { return len(of) > most.Bytes })
+	n := len(c.kept)
+	for n > 0 && len(c.kept)-n < most.Kept && bytes+len(c.kept[n-1]) <= most.Bytes {
+		n--
+		bytes += len(c.kept[n])
+	}
+	c.kept = slices.Delete(c.kept, 0, n)
+}
+
+// listCopies lists the copies kept, the newest first, for one to be pasted or put on the clipboard again
+func (c *client) listCopies(*session) {
+	if c.owed = true; len(c.kept) == 0 {
+		if c.message = noneCopied; c.cfg.Copies.Kept == 0 {
+			c.message = noneKept
+		}
+		return
+	}
+	l := &listing{texts: slices.Clone(c.kept)}
+	slices.Reverse(l.texts)
+	l.view.Title = fmt.Sprintf("copies: %v pastes one, ", c.firstKey(config.CommandListChoose))
+	if k := c.firstKey(config.CommandCopy); k != (config.Chord{}) {
+		l.view.Title += fmt.Sprintf("%v puts it on the clipboard, ", k)
+	}
+	l.view.Title += fmt.Sprintf("%v leaves", c.firstKey(config.CommandListLeave, config.CommandCopyList))
+	for i, text := range l.texts {
+		says := lineOf(text)
+		if n := strings.Count(strings.TrimRight(text, "\n"), "\n"); n > 0 {
+			says = fmt.Sprintf("%d lines: %s", n+1, says)
+		}
+		l.view.Lines = append(l.view.Lines, fmt.Sprintf("%3d: %s", i+1, says))
+	}
+	c.list = l
+}
+
+// lineOf is the beginning of a text as a list has it, on one line: the blanks ahead of it left out, and whatever has no
+// look of its own by its number, as a program may have made it
+func lineOf(text string) string {
+	var b strings.Builder
+	for text = strings.TrimSpace(text); text != "" && b.Len() < titleBytes; {
+		runes, _ := edit.Cell(text)
+		text = text[len(runes):]
+		switch shown := edit.Shown(runes); {
+		case strings.TrimSpace(runes) == "":
+			b.WriteByte(' ')
+		case shown != "":
+			b.WriteString(shown)
+		default:
+			b.WriteString(strings.ToValidUTF8(runes, "?"))
+		}
+	}
+	return b.String()
+}
+
+// copiesAgain puts the one chosen of the copies listed on the clipboard
+func (c *client) copiesAgain(l *listing) {
+	if l.texts != nil {
+		if c.list = nil; !c.copy(terminal.SelectionClipboard, l.texts[l.view.Selected]) {
+			c.message = notCopied
+		}
+	}
 }
 
 // primary is the selection paste_primary pastes: the clipboard on Windows, which

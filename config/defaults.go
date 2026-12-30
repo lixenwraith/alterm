@@ -11,6 +11,7 @@ func ownAs() (file, loose) {
 				"command_copy":   []string{""},
 				"command_select": []string{""},
 				"copy":           []string{"y"},
+				"copy_list":      []string{""},
 				"cursor_find":    []string{""},
 				"detach":         []string{"d"},
 				"failed_prev":    []string{""},
@@ -104,6 +105,7 @@ func ownAs() (file, loose) {
 				"command_copy":   []string{""},
 				"command_select": []string{""},
 				"copy":           []string{"ctrl_shift_c"},
+				"copy_list":      []string{""},
 				"cursor_find":    []string{""},
 				"detach":         []string{""},
 				"failed_prev":    []string{""},
@@ -364,7 +366,10 @@ func ownAs() (file, loose) {
 				Every    int                "toml:\"every\""
 				History  int                "toml:\"history\""
 				Programs map[string][]Again "toml:\"programs\""
-			}{Every: 60, History: 0, Programs: map[string][]Again{}},
+			}{Every: 60, History: 0, Programs: map[string][]Again{}}, Copies: struct {
+				Kept  int "toml:\"kept\""
+				Bytes int "toml:\"bytes\""
+			}{Kept: 0, Bytes: 1048576},
 			Strip: stripped[[]piece]{Row: "always", At: "foot", Align: "left", Style: "", Left: []piece{}, Tab: texted{Text: " {number}{ title}{marks} ", Style: "", When: ""}, Shown: texted{Text: "", Style: "", When: ""}, Bell: styled{Style: ""}, Unseen: styled{Style: ""}, Ended: marked{Mark: "", Style: ""}, Failed: marked{Mark: "", Style: ""}, Synced: marked{Mark: "=", Style: "bold #ffffff on #cd0000"}, Right: []piece{}}, Panes: struct {
 				Line    ruled "toml:\"line\""
 				Focused struct {
@@ -453,7 +458,10 @@ func ownAs() (file, loose) {
 				Every    int "toml:\"every\""
 				History  int "toml:\"history\""
 				Programs any "toml:\"programs\""
-			}{Every: 60, History: 0, Programs: any(nil)},
+			}{Every: 60, History: 0, Programs: any(nil)}, Copies: struct {
+				Kept  int "toml:\"kept\""
+				Bytes int "toml:\"bytes\""
+			}{Kept: 0, Bytes: 1048576},
 			Strip: stripped[any]{Row: "always", At: "foot", Align: "left", Style: "", Left: []any{}, Tab: texted{Text: " {number}{ title}{marks} ", Style: "", When: ""}, Shown: texted{Text: "", Style: "", When: ""}, Bell: styled{Style: ""}, Unseen: styled{Style: ""}, Ended: marked{Mark: "", Style: ""}, Failed: marked{Mark: "", Style: ""}, Synced: marked{Mark: "=", Style: "bold #ffffff on #cd0000"}, Right: []any{}}, Panes: struct {
 				Line    ruled "toml:\"line\""
 				Focused struct {

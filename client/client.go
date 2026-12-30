@@ -253,7 +253,7 @@ type client struct {
 	prefix  string    // its name, shown while it leads
 	message string    // the server's refusal, shown until a key
 	came    time.Time // when the client was started
-	list    *listing  // the tree, listed for one of it to be chosen
+	list    *listing  // the tree, or the copies kept, listed for one to be chosen
 	mouse   terminal.MouseMode
 	asked   terminal.KeyReport // what the terminal was asked to report of each key
 	reports terminal.KeyReport // what it answered that it does
@@ -278,6 +278,7 @@ type client struct {
 	offers  bool
 	setBy   [core.Selections]uint32
 	sets    bool
+	kept    []string // and the last texts that the clipboard was given, as many as the settings have, the newest last
 
 	// What the terminal has named, by number: the clusters of the session whose numbers are as they
 	// are, and nested its links; those of the other panes shown, by the numbers they have here; and
@@ -420,6 +421,7 @@ func (c *client) use(cfg config.Config) {
 	for _, s := range c.sessions {
 		s.fails, s.pane.Failed, s.there, s.finds = nil, nil, nil, nil
 	}
+	c.forgets()
 	c.retell(time.Now())
 	c.lay()
 	c.untold = true
@@ -1272,6 +1274,7 @@ var commands = [config.Commands]struct {
 	config.CommandList:       {run: (*client).listed, list: (*client).unlist},
 	config.CommandListChoose: {list: (*client).chosen},
 	config.CommandListLeave:  {list: (*client).unlist},
+	config.CommandCopyList:   {run: (*client).listCopies, list: (*client).unlist},
 	config.CommandPageUp: {run: func(c *client, s *session) { c.scroll(s, c.page(s)) }, back: true,
 		mode: down(func(c *client, s *session) int { return -c.page(s) }, true)},
 	config.CommandPageDown: {run: func(c *client, s *session) { c.scroll(s, -c.page(s)) }, back: true,
@@ -1280,13 +1283,13 @@ var commands = [config.Commands]struct {
 		list: func(_ *client, l *listing) { l.view.Selected = max(l.view.Selected-1, 0) },
 		mode: down(func(*client, *session) int { return -1 }, false)},
 	config.CommandLineDown: {run: func(c *client, s *session) { c.scroll(s, -1) }, back: true,
-		list: func(_ *client, l *listing) { l.view.Selected = min(l.view.Selected+1, len(l.to)-1) },
+		list: func(_ *client, l *listing) { l.view.Selected = min(l.view.Selected+1, len(l.view.Lines)-1) },
 		mode: down(func(*client, *session) int { return 1 }, false)},
 	config.CommandTop: {run: func(c *client, s *session) { c.scroll(s, held(s)) }, back: true,
 		mode: (*client).oldest},
 	config.CommandLive: {run: func(c *client, s *session) { c.scroll(s, -s.screen.Back) }, back: true,
 		mode: (*client).newest},
-	config.CommandCopy:         {run: (*client).copied, mode: (*client).copies},
+	config.CommandCopy:         {run: (*client).copied, list: (*client).copiesAgain, mode: (*client).copies},
 	config.CommandPaste:        {run: func(c *client, _ *session) { c.pasted(terminal.SelectionClipboard) }},
 	config.CommandPastePrimary: {run: func(c *client, _ *session) { c.pasted(c.primary()) }},
 	config.CommandZoomIn:       {run: func(c *client, _ *session) { c.zoom(1) }},

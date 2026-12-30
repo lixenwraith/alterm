@@ -424,6 +424,11 @@ lays out its frames and `config` reads its settings.
   on: a terminal is sent none past 512 KiB, a window takes none past a request of its
   X server's, 16 MB on most, and Windows none to the primary selection it has not. The
   strip says so of one its user asked for, and nothing of one that selecting made.
+- The copies kept (`client.kept`) are what the clipboard was given by a call that the terminal or the window took, a
+  program's as the user's: one place notes both (`client.holdsText`), which a line's registers go by too. They are the
+  client's alone, as the server would need words for them, and another client would have a password it never showed. The
+  list is of them as it was opened, so none moves under the key that chooses, and one chosen goes as a paste does: into a
+  text typed, a line edited or to the program.
 - `Desktop` is what a window has beside its terminal, which the window's terminal
   carries for the client to find: a paste from a selection, the size of its text and
   full screen. Nested there is none: the outer terminal pastes and zooms.

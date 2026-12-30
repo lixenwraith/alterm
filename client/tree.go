@@ -776,10 +776,11 @@ func (c *client) launch(p *config.Program, s *session) {
 // target is a line of the list: a group, or of that a tab, or of that a pane
 type target struct{ group, tab, pane uint32 }
 
-// listing is the groups, their tabs and their panes listed for the user to choose one
+// listing is the groups, their tabs and their panes listed for the user to choose one, or the copies kept
 type listing struct {
-	to   []target
-	view view.List
+	to    []target
+	texts []string // nil for the tree's
+	view  view.List
 }
 
 // listed lists the tree, the pane with the focus chosen
@@ -791,23 +792,27 @@ func (c *client) listed(*session) {
 	}
 }
 
-// relist has the list be of the tree as it is by now, the same line of it chosen
-func (c *client) relist() {
-	keys, was := c.cfg.Bindings, target{}
-	first := func(of ...config.Command) (k config.Chord) {
-		for _, cmd := range of {
-			if len(keys[cmd]) > 0 && k == (config.Chord{}) {
-				k = keys[cmd][0]
-			}
+// firstKey is the first key of [bindings] that any of these commands has, none where none has one
+func (c *client) firstKey(of ...config.Command) (k config.Chord) {
+	for _, cmd := range of {
+		if keys := c.cfg.Bindings[cmd]; len(keys) > 0 && k == (config.Chord{}) {
+			k = keys[0]
 		}
-		return k
 	}
-	l := c.list
+	return k
+}
+
+// relist has a list of the tree be of that as it is by now, the same line of it chosen
+func (c *client) relist() {
+	l, was := c.list, target{}
+	if l.texts != nil {
+		return
+	}
 	if len(l.to) > 0 {
 		was = l.to[l.view.Selected]
 	}
 	l.to, l.view = nil, view.List{Selected: l.view.Selected, Title: fmt.Sprintf("groups, tabs and panes: %v shows one, %v leaves",
-		first(config.CommandListChoose), first(config.CommandListLeave, config.CommandList))}
+		c.firstKey(config.CommandListChoose), c.firstKey(config.CommandListLeave, config.CommandList))}
 	lines(&c.tree, func(to target, line string) {
 		l.to, l.view.Lines = append(l.to, to), append(l.view.Lines, line)
 	}, func(p *wire.Pane) []string { return nil })
@@ -817,9 +822,11 @@ func (c *client) relist() {
 	l.view.Selected, c.owed = max(min(l.view.Selected, len(l.to)-1), 0), true
 }
 
-// chosen shows what is chosen of the list
+// chosen shows what is chosen of the list, or pastes it
 func (c *client) chosen(l *listing) {
-	if c.list = nil; len(l.to) > 0 {
+	if c.list = nil; l.texts != nil {
+		c.paste(terminal.Event{Type: terminal.EventPaste, Text: l.texts[l.view.Selected]})
+	} else if len(l.to) > 0 {
 		to := l.to[l.view.Selected]
 		c.goTo(to.group, to.tab, to.pane)
 	}

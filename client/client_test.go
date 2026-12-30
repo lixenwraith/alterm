@@ -1689,6 +1689,125 @@ func TestASelectionAProgramSetsIsCopiedOnce(t *testing.T) {
 	})
 }
 
+// Of the texts that the clipboard was given, by a program as by its user, the last are kept, each once, as many of them
+// and of as many bytes as the settings have, none with nothing set; not what selecting alone took nor what no terminal
+// took. Listed, the newest first, one is pasted to the pane with the focus or put on the clipboard again.
+func TestTheLastCopiesAreKept(t *testing.T) {
+	const text = "nested_chords = true\n[bindings]\ncopy_list = \"#\"\n[chords]\nsplit_right = \"alt_r\"\n[copies]\n"
+	made, pasted, let := 0, 0, 0
+	for seed := range uint64(150) {
+		rng := rand.New(rand.NewPCG(seed, 71))
+		settings := func() config.Config {
+			return set(t, text+fmt.Sprintf("kept = %d\nbytes = %d\n", rng.IntN(6), 1+rng.IntN(60)))
+		}
+		var o *over
+		var want []string // the newest last
+		fits := func() {
+			n, bytes := 0, 0
+			want = slices.DeleteFunc(want, func(s string) bool { return len(s) > o.cfg.Copies.Bytes })
+			for i := len(want) - 1; i >= 0 && n < o.cfg.Copies.Kept && bytes+len(want[i]) <= o.cfg.Copies.Bytes; i-- {
+				n, bytes = n+1, bytes+len(want[i])
+			}
+			let += len(want) - n
+			want = want[len(want)-n:]
+		}
+		o = overHub(t, settings(), 81, 20)
+		o.press("alt_r")
+		o.settles()
+		copied := uint32(0)
+		for range 60 {
+			one := strings.Repeat(string(rune('a'+rng.IntN(5))), 1+rng.IntN(4)) + []string{"", "\nb\n", " \x1b\u202e", "  c", strings.Repeat("d", 60)}[rng.IntN(5)]
+			takes := rng.IntN(8) > 0
+			o.term.refuses = [2]bool{!takes, false}
+			switch n := rng.IntN(6); {
+			case n < 2: // the user's, by a selection that is taken
+				o.focus.sel = &selection{text: one, some: true}
+				o.event(prefix)
+				o.press("y")
+				o.focus.sel = nil
+			case n == 2: // and of the other selection, which is no copy
+				o.copy(terminal.SelectionPrimary, one)
+				takes = false
+			case n == 3: // a program's, whichever pane it is in
+				copied++
+				id := o.panes[rng.IntN(2)].id
+				o.records[id] = &record{asks: 1}
+				o.handle(&wire.Fetched{Session: id, Kind: wire.FetchSelection, Set: copied, Data: one})
+				o.draw()
+			case n == 4:
+				if rng.IntN(3) == 0 {
+					o.use(settings())
+				}
+				takes = false
+			default:
+				takes = false
+				o.event(prefix)
+				o.press("#")
+				if len(want) == 0 {
+					if says := map[bool]string{true: noneKept, false: noneCopied}[o.cfg.Copies.Kept == 0]; o.list != nil || o.message != says {
+						t.Fatalf("seed %d: with none kept a list shows, or the strip says %q", seed, o.message)
+					}
+					break
+				}
+				o.sent = append(o.sent, o.hub.tells(0)) // which is no word of a copy
+				o.settles()
+				frame, _ := o.term.last()
+				rows := texts(frame, 81)
+				if title := "copies: enter pastes one, y puts it on the clipboard, escape leaves"; strings.TrimSpace(rows[0]) != title || strings.TrimSpace(rows[len(want)]) == "" || strings.TrimSpace(rows[len(want)+1]) != "" {
+					t.Fatalf("seed %d: of %q the list is\n%s", seed, want, strings.Join(rows, "\n"))
+				}
+				i := rng.IntN(len(want))
+				for range i {
+					o.press("down")
+				}
+				is := want[len(want)-1-i]
+				if first, _, _ := strings.Cut(is, "\n"); !strings.Contains(rows[1+i], strings.NewReplacer("\x1b", "^[", "\u202e", "<202e>").Replace(first)) || strings.Contains(rows[1+i], "2 lines") != strings.Contains(is, "\nb") {
+					t.Fatalf("seed %d: %q is listed as %q", seed, is, rows[1+i])
+				}
+				o.hub.typed = nil
+				switch key := []string{"enter", "enter", "y", "escape", "#"}[rng.IntN(5)]; key {
+				case "enter":
+					o.press(key)
+					o.settles()
+					if got := []string{fmt.Sprintf("%d:%s", o.focus.id, is)}; !slices.Equal(o.hub.typed, got) {
+						t.Fatalf("seed %d: chosen, %q is pasted, want %q", seed, o.hub.typed, got)
+					}
+					pasted++
+				case "y":
+					if o.press(key); o.term.refuses[core.SelClipboard] {
+						if o.message != notCopied {
+							t.Fatalf("seed %d: not taken again, the strip says %q", seed, o.message)
+						}
+						break
+					}
+					one, takes = is, true
+				default:
+					o.press(key)
+				}
+				if o.list != nil {
+					t.Fatalf("seed %d: the list stays", seed)
+				}
+			}
+			if takes && o.cfg.Copies.Kept > 0 && len(one) <= o.cfg.Copies.Bytes {
+				made++
+				want = append(slices.DeleteFunc(want, func(s string) bool { return s == one }), one)
+			}
+			for len(o.term.copied) > 0 {
+				<-o.term.copied
+			}
+			if fits(); !slices.Equal(o.kept, want) {
+				t.Fatalf("seed %d: %q are kept, want %q, by %+v", seed, o.kept, want, o.cfg.Copies)
+			}
+		}
+	}
+	if made < 1000 || pasted < 150 || let < 300 {
+		t.Errorf("%d copies were made, %d pasted and %d let go of: too few to tell", made, pasted, let)
+	}
+	if o := overHub(t, config.Default(), 81, 20); o.copy(terminal.SelectionClipboard, "a password") && o.kept != nil {
+		t.Errorf("with nothing set %q is kept", o.kept)
+	}
+}
+
 // The link under the pointer is shown, its cells marked and its URI, asked for once, on
 // the strip, until a key or the pointer's leave; a click with the settings' modifier opens
 // it where its scheme is listed, the URI one argument whatever it holds, and the strip says

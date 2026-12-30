@@ -35,18 +35,6 @@ though it goes nowhere but there. On the server's machine the terminal's own sta
 with no echo, a shell's editor reads by characters. Closes with that told in an `Update`'s state, and no line edited
 with it so.
 
-## What tmux has and alterm has not
-
-- Priority: P3
-- Affected files: `client/`, `config/`
-
-- paste buffers: more than one copy kept, and one chosen
-- two clients on one group with a tab each
-
-Each closes with a command. For the last a client keeps the tab it shows, and the one before, as it does its group:
-the server and the wire need nothing. Open is which of the two the next client finds, and what `alterm focus` then
-does for a client that goes its own way.
-
 ## FreeBSD is run in qemu alone
 
 - Priority: P2

@@ -153,7 +153,7 @@ var others = map[string][]string{
 	"line.edit": {`"vi"`}, "line.begins": {`"command"`}, "line.clipboard": {"true"}, "line.cursor": {"{}", `{ command = "underline" }`},
 	"line.insert": {`{ enter = "ctrl_j" }`, `{ search = ["up", "ctrl_r"] }`}, "line.command": {`{ search = "k", complete = "" }`, "{}"}, "vi.insert": {`{ command = ["escape", "ctrl_c"] }`},
 	"vi.command": {`{ undo = "d" }`, `{ count = "", delete_one = "1" }`, `{ replace_one = "3", redo = "g" }`}, "vi.visual": {`{ delete = "o" }`}, "vi.object": {`{ inner_word = "i" }`, `{ around_angles = "a t" }`},
-	"restore.every": {"0", "900"}, "restore.history": {"2_000"},
+	"copies.kept": {"20"}, "copies.bytes": {"4_096"}, "restore.every": {"0", "900"}, "restore.history": {"2_000"},
 	"restore.programs": {`{ htop = { run = ["htop"] } }`, `{ nvim = [{ file = "Session.vim", run = ["nvim", "-S"] }, { run = ["nvim"] }] }`},
 	"links.opener":     {`["a", "b"]`}, "colors.foreground": {`"#a9b1d6"`}, "colors.background": {`"#1a1b26"`}, "colors.palette": {strings.TrimPrefix(sixteen("#0a0b0c"), "palette = ")},
 }

@@ -200,6 +200,7 @@ The commands, after the prefix, `ctrl_b`:
 - `y` copies the selection to the clipboard, `]` pastes the clipboard and `}`
   the primary selection; the strip says so where a selection is too long to copy,
   over 512 KiB in a terminal or some 16 MB in the window on X11
+- `copy_list` the last copies, to paste one again ([below](#the-last-copies)), where the settings have any kept
 - `[` or `space` a selection by keys, and `?` and `/` a search of the session's lines,
   back and forth ([below](#a-selection-by-keys-and-a-search))
 - `=` and `-` the window's text a size larger and smaller, `0` the size it opened
@@ -300,6 +301,29 @@ where a window through XWayland is stretched and its letters with it.
 - What an input method composes stands at the cursor, underlined, until it is typed.
 - Where a window opens is the compositor's to say, and one that tiles its windows, as sway, takes no word of
   `maximized`.
+
+### The last copies
+
+```toml
+[copies]
+kept = 20
+
+[bindings]
+copy_list = "#"
+```
+
+With `kept` set alterm keeps that many of the last texts that it put on the clipboard, and `copy_list` lists them, the
+newest first and of each its first characters. Over them `up` and `down` choose, `enter` pastes the one chosen to the pane
+with the focus, nested as in the window, `y` puts it on the clipboard again, and `escape` or the list's own key leaves.
+
+- **A copy may be a password.** With nothing set none is kept. With `kept` set each is, one that a program made (OSC 52)
+  as one of yours: what a password manager copies in a pane is among them and in the list, though the manager clears the
+  clipboard later. `kept = 0`, and the settings [read again](#settings-read-again), let go of all of them, and
+  `program_copy = false` keeps programs from the clipboard and so from the list.
+- They are in the client's memory alone and in no file. They go as it ends or is detached, and no other client has them.
+- One is there once, as the last it was made. The oldest go past `kept`, or past `bytes` in all, and one longer than that
+  by itself is not kept. What selecting alone puts on the primary selection is no copy, nor is what another program than
+  those in alterm put on the clipboard.
 
 ### Tabs, panes and groups
 
@@ -987,6 +1011,7 @@ text_erase = "backspace" # over that alone too
 copy = "y"
 paste = "]"
 paste_primary = "}"
+copy_list = ""       # lists the copies kept, for one to be pasted, or by copy's key put on the clipboard
 zoom_in = "="
 zoom_out = "-"
 zoom_reset = "0"
@@ -1084,6 +1109,7 @@ text_erase = ""
 copy = "ctrl_shift_c"
 paste = "ctrl_shift_v"
 paste_primary = "shift_insert"
+copy_list = ""
 zoom_in = ["ctrl_=", "ctrl_+"]
 zoom_out = "ctrl_-"
 zoom_reset = "ctrl_0"
@@ -1283,6 +1309,10 @@ history = 0          # the last lines of each session kept with them, up to 1000
 # ssh = { args = ["[A-Za-z0-9_][A-Za-z0-9_.@-]*"], run = ["ssh", "{1}"] }
 [restore.programs]
 
+[copies]             # the last texts put on the clipboard, by you or a program, kept in memory alone, as one may be a password
+kept = 0             # how many, up to 100; 0, none
+bytes = 1048576      # and of how many bytes in all, up to 67108864: the oldest go first, and a longer one is not kept
+
 [strip]              # the strip of tabs, and pieces of text beside them
 row = "always"       # its row: always, or tabs, while there are two or more, or the one is synced
 at = "foot"          # where that is: foot, or top
@@ -1367,7 +1397,7 @@ two for the same:
 - after the prefix, or alone where none is set: `[bindings]`
 - alone, in the window and nested: `[chords]` where they count, and `[bindings]` where no
   prefix is set
-- over the list: `line_up`, `line_down`, `list`, `list_choose` and `list_leave`
+- over a list: `line_up`, `line_down`, `list`, `copy_list`, `list_choose`, `list_leave` and `copy`
   of either
 - over a text typed: `text_take`, `text_leave` and `text_erase` of either
 - in the mode that selects by keys: `[select]`

@@ -147,6 +147,7 @@ const (
 	CommandCopy         // the selection to the clipboard
 	CommandPaste        // the clipboard to the program shown
 	CommandPastePrimary // the primary selection to it
+	CommandCopyList     // list the copies kept, to paste one
 	CommandZoomIn       // the window's text a size larger
 	CommandZoomOut      // and smaller
 	CommandZoomReset    // back to the size it opened at
@@ -195,7 +196,7 @@ type Place uint8
 const (
 	AfterPrefix Place = 1 << iota // after the prefix, or with none set alone
 	Alone                         // alone, in the window, and nested where the settings have it so
-	OverList                      // over the list of groups, tabs and panes
+	OverList                      // over the list of groups, tabs and panes, or of copies
 	OverText                      // over a text as it is typed on the strip
 	InMode                        // in the mode that selects by keys
 
@@ -289,9 +290,10 @@ var commands = [Commands]struct {
 	CommandLineDown:     {"line_down", pressed | OverList | InMode},
 	CommandTop:          {"top", pressed | InMode},
 	CommandLive:         {"live", pressed | InMode},
-	CommandCopy:         {"copy", pressed | InMode},
+	CommandCopy:         {"copy", pressed | OverList | InMode},
 	CommandPaste:        {"paste", pressed},
 	CommandPastePrimary: {"paste_primary", pressed},
+	CommandCopyList:     {"copy_list", pressed | OverList},
 	CommandZoomIn:       {"zoom_in", pressed},
 	CommandZoomOut:      {"zoom_out", pressed},
 	CommandZoomReset:    {"zoom_reset", pressed},
@@ -399,11 +401,19 @@ type Config struct {
 	Select          Keys              // each command's keys in the mode that selects, pressed alone
 	Programs        []Program         // those that keys run, by their names' order
 	Restore         Restore           // how the sessions are kept for a server after this one
+	Copies          Copies            // the last texts put on the clipboard, kept by the client
 	Line            Line              // how a shell's line is edited
 	Links           Links
 	Colors          Colors
 	File            string // the settings file read, its whole path, "" for none
 }
+
+// Copies is how many of the last texts put on the clipboard a client keeps, 0 for none, and of how many
+// bytes in all
+type Copies struct{ Kept, Bytes int }
+
+// copiesMost and copyBytesMost bound those
+const copiesMost, copyBytesMost = 100, 64 << 20
 
 // Restore is how the server keeps its groups, tabs and panes in a file, for one that starts where
 // none runs to bring back
@@ -700,6 +710,11 @@ type document[list, keys, named, lines, pieces any] struct {
 		History  int   `toml:"history"`
 		Programs lines `toml:"programs"`
 	} `toml:"restore"`
+
+	Copies struct {
+		Kept  int `toml:"kept"`
+		Bytes int `toml:"bytes"`
+	} `toml:"copies"`
 
 	Strip stripped[pieces] `toml:"strip"`
 
@@ -1325,6 +1340,9 @@ programs:
 			}
 		}
 	}
+	within("copies.kept", f.Copies.Kept, 0, copiesMost)
+	within("copies.bytes", f.Copies.Bytes, 1, copyBytesMost)
+	cfg.Copies = Copies{f.Copies.Kept, f.Copies.Bytes}
 	cfg.Restore = Restore{time.Duration(f.Restore.Every) * time.Second, f.Restore.History, f.Restore.Programs}
 	var err error
 	if cfg.Prefix, err = ParseChord(f.Prefix); err != nil {

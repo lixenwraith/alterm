@@ -78,7 +78,7 @@ func anySettings(r *rand.Rand) string {
 	for _, name := range programs {
 		fmt.Fprintf(&b, "%s = %s\n", name, keys("alt_x", "alt_y", "f3"))
 	}
-	for _, name := range strings.Fields("new next prev detach kill list page_up page_down line_up top copy paste paste_primary zoom_in zoom_out zoom_reset fullscreen select search_back search_forth") {
+	for _, name := range strings.Fields("new next prev detach kill list page_up page_down line_up top copy copy_list paste paste_primary zoom_in zoom_out zoom_reset fullscreen select search_back search_forth") {
 		if alone {
 			fmt.Fprintf(&b, "%s = %s\n", name, keys(chordsBound...))
 		} else if r.IntN(4) == 0 {
@@ -121,6 +121,9 @@ func anySettings(r *rand.Rand) string {
 	set("blink_time", "100", "2000")
 	set("pane_unfocused", `{ shape = "block" }`, fmt.Sprintf(`{ shape = "underline", color = %q }`, color()))
 	set("window_unfocused", `{ shape = "none" }`, `{ shape = "hollow", color = "#555555" }`)
+	b.WriteString("[copies]\n")
+	set("kept", "0", "3")
+	set("bytes", "4", "1000")
 	b.WriteString("[strip]\n")
 	set("row", `"always"`, `"tabs"`)
 	set("at", `"foot"`, `"top"`)

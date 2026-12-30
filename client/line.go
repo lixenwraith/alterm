@@ -1235,9 +1235,12 @@ func (c *client) tellsSystem(name rune, text string) {
 	}
 }
 
-// holdsText has the registers have what was put on the system's, which nested nothing else tells
+// holdsText has the registers have what was put on the system's, which nested nothing else tells, and the copies kept
+// what the clipboard was given, whoever made it
 func (c *client) holdsText(sel terminal.Selection, text string) {
-	c.vi.Registers.Hold(systems[sel], text)
+	if c.vi.Registers.Hold(systems[sel], text); sel == terminal.SelectionClipboard {
+		c.keeps(text)
+	}
 }
 
 // overlays gives a pane of the frame the line that is edited over it, and takes away one that is not
