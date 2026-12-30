@@ -67,10 +67,10 @@ help:
 $(BIN_DIR):
 	mkdir -p $(BIN_DIR)
 
-# The window is in every Linux, FreeBSD and Windows build, Xlib and GL loaded at
-# run time through purego so cgo stays off: gui is the same binary opening it
-# wherever it is started, for a desktop entry; nested leaves it out, for a
-# machine with no X to load.
+# The window is in every Linux, FreeBSD and Windows build, Wayland's libraries, Xlib
+# and GL loaded at run time through purego so cgo stays off: gui is the same binary
+# opening it wherever it is started, for a desktop entry; nested leaves it out, for a
+# machine with none of them to load.
 release: $(BIN_DIR)
 	CGO_ENABLED=0 $(GOEXP) $(GO) build $(GO_BUILDFLAGS) $(GUI_GCFLAGS) -tags "$(TAGS)" -ldflags="$(GO_LDFLAGS)" -o $(BIN_DIR)/$(BINARY) $(SRC)
 	@dir=$$($(GO) list -m -f '{{.Dir}}' github.com/lixenwraith/terminal); \
