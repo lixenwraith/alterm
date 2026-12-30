@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -137,10 +138,50 @@ func build(t testing.TB, name string) string {
 		t.Fatal(err)
 	}
 	path, err := made()
+	if errors.Is(err, errNotHere) {
+		t.Skip(err)
+	}
 	if err != nil {
 		t.Fatalf("building %s: %v", name, err)
 	}
 	return path
+}
+
+// of0440 names alterm v0.44.0 as it was released, one of before a mode of no echo and a search by an
+// expression, and its commit: it is built from the repository's own history, or is the file that
+// ALTERM_TEST_V0440 names, where the tests run apart from that
+const (
+	of0440     = "v0.44.0"
+	commit0440 = "14e02f1630711b70b15ed8346d5bb4ea5a395ea2"
+)
+
+var errNotHere = errors.New("no alterm v0.44.0: its commit is not in this repository, nor does ALTERM_TEST_V0440 name one")
+
+// released builds it into dir
+func released(root, dir string) error {
+	to := filepath.Join(dir, of0440)
+	if file := os.Getenv("ALTERM_TEST_V0440"); file != "" {
+		return os.Symlink(file, to)
+	}
+	tree := to + "-tree"
+	if err := os.Mkdir(tree, 0o700); err != nil {
+		return err
+	}
+	files, err := exec.Command("git", "-C", root, "archive", commit0440).Output()
+	if err != nil {
+		return errNotHere
+	}
+	unpack := exec.Command("tar", "-x", "-C", tree)
+	unpack.Stdin = bytes.NewReader(files)
+	if out, err := unpack.CombinedOutput(); err != nil {
+		return fmt.Errorf("%w\n%s", err, out)
+	}
+	cmd := exec.Command("go", "build", "-buildvcs=false", "-tags", "alterm_nogui", "-o", to, "./cmd/alterm")
+	cmd.Dir = tree
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("%w\n%s", err, out)
+	}
+	return nil
 }
 
 // compile builds the variant named so into dir, its lines put in by an overlay
@@ -148,6 +189,9 @@ func compile(dir, name string) error {
 	root, err := filepath.Abs("..")
 	if err != nil {
 		return err
+	}
+	if name == of0440 {
+		return released(root, dir)
 	}
 	replace := map[string]string{}
 	for file, lines := range variants[name] {
@@ -1716,5 +1760,131 @@ func TestAListOfEachVersionIsReadOrRefused(t *testing.T) {
 		case version == listVersion && !bytes.Equal(l.bytes(), kept):
 			t.Errorf("the list of version %d is another now: a change of what is listed makes the next version", version)
 		}
+	}
+}
+
+// shown is an alterm that shows a session in a terminal of the test's
+type shown struct {
+	t    *testing.T
+	p    *pty.PTY
+	mu   sync.Mutex
+	core core.Core
+}
+
+// showsIn has the binary named so attach to session id
+func (s *stage) showsIn(t *testing.T, name string, id uint32) *shown {
+	t.Helper()
+	argv := []string{"env", "-u", "TMUX"}
+	for _, v := range []string{"XDG_RUNTIME_DIR=", "XDG_STATE_HOME=", "HOME="} {
+		i := slices.IndexFunc(s.env, func(is string) bool { return strings.HasPrefix(is, v) && strings.Contains(is, s.dir) })
+		argv = append(argv, s.env[i])
+	}
+	p, err := pty.Start(append(argv, build(t, name), "-nested", "attach", strconv.Itoa(int(id))), "/", 60, 12)
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := &shown{t: t, p: p, core: vt.New(60, 12, 100)}
+	t.Cleanup(func() { p.Close() })
+	go func() {
+		for b := make([]byte, 1<<16); ; {
+			n, err := p.Read(b)
+			if err != nil {
+				return
+			}
+			o.mu.Lock()
+			o.core.Feed(b[:n])
+			answers := o.core.Replies(nil)
+			o.mu.Unlock()
+			p.Write(answers)
+		}
+	}()
+	return o
+}
+
+// shows waits until the terminal has each text, and none of those not
+func (o *shown) shows(texts []string, not ...string) {
+	o.t.Helper()
+	screen := ""
+	for end := time.Now().Add(20 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		o.mu.Lock()
+		cells := make([]core.Cell, 60*12)
+		o.core.Rows(cells, 0, 12)
+		o.mu.Unlock()
+		screen = ""
+		for y := range 12 {
+			screen += row(cells[y*60:(y+1)*60]) + "\n"
+		}
+		in := func(text string) bool { return strings.Contains(screen, text) }
+		if !slices.ContainsFunc(texts, func(text string) bool { return !in(text) }) && !slices.ContainsFunc(not, in) {
+			return
+		}
+	}
+	o.t.Fatalf("it never shows %q and none of %q, but\n%s", texts, not, screen)
+}
+
+// An alterm v0.44.0 as it was released never meets a message that it would refuse for bytes left over, nor
+// does this one of it, though the two speak one version of the messages: it shows a session of this server's
+// that reads with no echo, searches it and goes on, as this one does at a server of its; what a client asks by an
+// expression that server looks for as it stands, and says so by what it does not say. Neither closes on the other
+func TestAnAltermOfBeforeAndThisOneTellEachOther(t *testing.T) {
+	const program = `echo here one; stty -echo; read x; stty echo; echo "[$x]"; i=0; while [ $i -lt 40 ]; do echo "line $i"; i=$((i + 1)); done; printf '\033]133;A\a$ '; read y; echo "<$y>"; read z`
+	for _, c := range []struct{ server, client string }{{"alterm", of0440}, {of0440, "alterm"}, {"alterm", "alterm"}} {
+		t.Run(c.client+" at a server "+c.server, func(t *testing.T) {
+			t.Parallel()
+			s := onStage(t, c.server, "")
+			is := c.server == "alterm"
+			a := dial(t, s.socket(), true)
+			a.send(&wire.Watch{Reports: true, Answers: true, Hellos: true, Lines: true})
+			id := a.attach(0, 60, 11, "sh", "-c", program)
+			a.shows(id, "here one")
+			facts := func() *wire.Facts {
+				a.send(&wire.Look{Session: id})
+				return a.until("the facts", func(m wire.Message) bool { _, ok := m.(*wire.Facts); return ok }).(*wire.Facts)
+			}
+			within(t, "the echo is not off", func() bool { return facts().NoEcho == is })
+			for is && a.states[id].Modes&wire.ModeNoEcho == 0 {
+				a.update()
+			}
+			o := s.showsIn(t, c.client, id)
+			o.shows([]string{"here one"})
+			if out, err := s.run(c.client, "facts", "-pane", strconv.Itoa(int(id))); err != nil || !strings.Contains(out, "program") {
+				t.Errorf("its facts are %q, %v", out, err)
+			}
+			o.p.Write([]byte("hidden\r"))
+			o.shows([]string{"line 39", "$"}, "here one")
+			a.shows(id, "$")
+			if a.states[id].Modes&wire.ModeNoEcho != 0 || facts().NoEcho {
+				t.Error("it is told of with no echo still")
+			}
+			o.p.Write([]byte("\x02?here one\r")) // the prefix, and the search back that goes behind it
+			o.shows([]string{"here one", "[hidden]"}, "line 39")
+			for n, q := range []wire.Search{{Back: true, Text: "line 1"}, {Back: true, Expr: true, Text: "^line 1$"}, {Expr: true, Text: `\[hid+en\]$`}, {Back: true, Expr: true, Text: "a(b"}, {Text: "none"}} {
+				q.Session, q.N, q.Lines, q.From = id, uint32(n+1), a.states[id].Lines, wire.Spot{Row: -99, X: -1}
+				if q.Back {
+					q.From = wire.Spot{Row: 10, X: 60}
+				}
+				f := a.found(&q)
+				at := int(int64(f.Lines)) + f.First.Row // 0 is the program's first line, and 2 on its lines by their number
+				if want := map[int]int{0: 21, 1: 3, 2: 1}[n]; f.Expr != (is && q.Expr) || (f.Why != "") != (is && n == 3) || f.Cut ||
+					(is || !q.Expr) && (f.Found != (n < 3) || f.Found && at != want) || !is && q.Expr && f.Found {
+					t.Errorf("%+v is answered %+v", q, f)
+				}
+			}
+			a.send(&wire.Mark{Session: id, N: 9, Kind: core.MarkPrompt, Back: true, Lines: a.states[id].Lines, From: wire.Spot{Row: 10, X: 60}})
+			if f := a.until("a mark", isFound).(*wire.Found); !f.Found || f.Expr || f.Cut || f.Why != "" {
+				t.Errorf("the prompt's mark is found as %+v", f)
+			}
+			o.p.Write([]byte("q")) // out of the mode, and it types on
+			o.shows([]string{"line 39", "$"}, "here one")
+			o.p.Write([]byte("typed\r"))
+			o.shows([]string{"<typed>"})
+			if out, err := s.run(c.client, "ls"); err != nil || !strings.Contains(out, "main") {
+				t.Errorf("it lists %q, %v", out, err)
+			}
+			a.shows(id, "<typed>")
+			if a.list(); a.eof {
+				t.Error("the server let the client go")
+			}
+		})
 	}
 }

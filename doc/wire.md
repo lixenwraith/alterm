@@ -30,7 +30,7 @@ a client knows an older server from a newer.
 The version moves where a peer of before would read another thing than is meant. A message to the server
 alone, a `Do` of a `Change` and a flag that a peer passes over move none: a server of before v0.40.0 closes
 on a `Start` and a `Typed`, and refuses the two changes there were not, and who asks says that it is older.
-v0.48.0's mode of no echo and its search by an expression are such bits (`TestAnAlteramOfBeforeAndThisOneTellEachOther`).
+v0.48.0's mode of no echo and its search by an expression are such bits (`TestAnAltermOfBeforeAndThisOneTellEachOther`).
 
 ### Which alterm it is
 
