@@ -64,6 +64,8 @@ type program interface {
 	Foreground() (name, dir string, group int, again time.Duration)
 	Arguments() (name string, args []string)
 	Group() int
+	Above(group int, of []int) (found int, known bool)
+	Lives(group int) bool
 }
 
 // startProgram runs argv as session id's program, which is told that number, and of the session
@@ -101,7 +103,10 @@ type session struct {
 	state   core.State // as of the core's last bytes
 	names   []string   // each cluster's runes, by its number, which a search reads it as
 	name    []byte     // and one's, as the core gives them
-	title   []byte
+	title   string     // as its clients have it,
+	retold  uint32     // how often that was told anew,
+	front   int        // the process group in the foreground that it is for,
+	titles  []titled   // and those that the programs which go on set, each its last
 	views   []*view
 	syncOn  bool      // the program holds a synchronized update open
 	held    bool      // and its bound has not passed: updates wait
@@ -155,6 +160,12 @@ type said struct {
 	Group     int
 }
 
+// titled is a title and the process group that had the terminal as it was set, 0 where that is not known
+type titled struct {
+	text  string
+	group int
+}
+
 // view is a client's place in a session: what it is owed
 type view struct {
 	c          *conn
@@ -167,7 +178,7 @@ type view struct {
 	seq        uint32      // its last update
 	waiting    bool        // that update is not acknowledged yet
 	state      core.State  // the session's as that update had it
-	titles     uint32      // the session's titles as of the last it was sent
+	titles     uint32      // the session's retold as of the title it was sent last
 	asks       int         // the updates it acknowledges yet before it can have no selection left to ask for
 	asked      []asking    // the program's questions that its client is to answer
 	edits      uint32      // the lines its editor said, up to the last that the client was told or is to be told no more
@@ -557,7 +568,7 @@ func (ss *session) answered(v *view) {
 func (ss *session) entry() wire.Session {
 	ss.mu.Lock()
 	defer ss.mu.Unlock()
-	return wire.Session{ID: ss.id, Cols: int(ss.state.Cols), Rows: int(ss.state.Rows), Clients: len(ss.views), Title: clean(string(ss.title), wire.MaxName)}
+	return wire.Session{ID: ss.id, Cols: int(ss.state.Cols), Rows: int(ss.state.Rows), Clients: len(ss.views), Title: clean(ss.title, wire.MaxName)}
 }
 
 // owed appends to dst what v may be sent now: a title that moved, and the rows
@@ -575,9 +586,9 @@ func (ss *session) due(v *view, dst []byte) (_ []byte, done bool) {
 	if v.gone {
 		return dst, false
 	}
-	if v.titles != ss.state.Titles {
-		v.titles = ss.state.Titles
-		dst = wire.Append(dst, &wire.Title{Session: ss.id, Text: string(ss.title)})
+	if v.titles != ss.retold {
+		v.titles = ss.retold
+		dst = wire.Append(dst, &wire.Title{Session: ss.id, Text: ss.title})
 	}
 	for i := range v.asked {
 		if a := &v.asked[i]; !a.Sent {
@@ -805,6 +816,7 @@ func (ss *session) tally() {
 	ss.mu.Unlock()
 	name, dir, group, again := ss.prog.Foreground()
 	args, rest := ss.arguments(name)
+	ss.entitle(group)
 	ss.mu.Lock()
 	defer ss.mu.Unlock()
 	if again > 0 && !ss.looks && !ss.ended {
@@ -878,7 +890,7 @@ func (ss *session) tells(name string, args []string, rest bool, dir string, grou
 // were known last where they are not; under the lock and the server's mu
 func (ss *session) facts(name, dir string, group int) wire.Pane {
 	p := wire.Pane{ID: ss.id, Copies: ss.state.Copies, Wrote: ss.wrote, Rang: ss.rang, Ended: ss.ran, Failed: ss.failed, Synced: ss.pane.Synced, Command: ss.command,
-		Program: clean(name, wire.MaxName), Title: clean(string(ss.title), wire.MaxName)}
+		Program: clean(name, wire.MaxName), Title: clean(ss.title, wire.MaxName)}
 	if p.Program == "" {
 		p.Program = ss.pane.Program
 	}
@@ -907,6 +919,50 @@ func (ss *session) dirOf(dir string, group int) (path, host string) {
 		return word.Dir, word.Host
 	}
 	return ss.local, ""
+}
+
+// entitles takes the title that was just set for that of the program in the foreground; under the lock
+func (ss *session) entitles() {
+	ss.title, ss.retold = string(ss.core.Title(nil)), ss.retold+1
+	if ss.front = 0; ss.prog != nil {
+		ss.front = ss.prog.Group()
+	}
+	ss.titles = slices.DeleteFunc(ss.titles, func(t titled) bool { return t.group == ss.front })
+	ss.titles = append(ss.titles, titled{ss.title, ss.front})
+}
+
+// entitle has the session's title be that of process group group, which has the terminal now, or else of the
+// nearest above it that set one, "" for none: so a title goes with its program, as an ssh's far shell sets one and
+// none takes it back, and comes again with one that was stopped. The kernel is asked with nothing held.
+func (ss *session) entitle(group int) {
+	ss.mu.Lock()
+	all, set, same := slices.Clone(ss.titles), ss.state.Titles, group == 0 || group == ss.front || len(ss.titles) == 0
+	ss.mu.Unlock()
+	if same {
+		return
+	}
+	all = slices.DeleteFunc(all, func(t titled) bool { return t.group != 0 && !ss.prog.Lives(t.group) })
+	of := make([]int, len(all))
+	for i, t := range all {
+		of[i] = t.group
+	}
+	found, known := ss.prog.Above(group, of)
+	ss.mu.Lock()
+	defer ss.mu.Unlock()
+	if !known || set != ss.state.Titles { // one set meanwhile is its title, and has another look come
+		return
+	}
+	ss.front, ss.titles = group, all
+	text := ""
+	if i := slices.Index(of, found); i >= 0 {
+		text = all[i].text
+	}
+	if text != ss.title {
+		ss.title, ss.retold = text, ss.retold+1
+		for _, v := range ss.views {
+			v.c.wake()
+		}
+	}
 }
 
 // heard is the directory an OSC 7 tells, and its machine: a file's URI, whose path is its bytes
@@ -958,6 +1014,7 @@ func (ss *session) asked() *wire.Facts {
 	reads, _ := readsLine(ss.prog.Reader())
 	reads = reads && ss.lined.Load() != ss.fed.Load()+1
 	name, dir, group, _ := ss.prog.Foreground()
+	ss.entitle(group)
 	ss.mu.Lock()
 	defer ss.mu.Unlock()
 	ss.inputs()
@@ -994,7 +1051,7 @@ func (ss *session) collect() {
 	resized := st.Cols != ss.state.Cols || st.Rows != ss.state.Rows
 	titled := st.Titles != ss.state.Titles
 	if titled {
-		ss.title = ss.core.Title(ss.title[:0])
+		ss.entitles()
 	}
 	if resized {
 		ss.row, ss.extras = make([]core.Cell, st.Cols), make([]core.Extra, st.Cols)

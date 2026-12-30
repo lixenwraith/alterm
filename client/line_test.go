@@ -17,7 +17,7 @@ import (
 	"github.com/lixenwraith/terminal"
 )
 
-// prompt is a client over a shell of the test's own, whose editor is as readline's with the README's lines, and which
+// prompt is a client over a shell of the test's own, whose editor is as readline's with doc/shell.md's lines, and which
 // answers, searches, completes and runs in the time that the test gives it. What it completes and what a program beside
 // it says holds runes that no key types.
 type prompt struct {
@@ -502,6 +502,18 @@ func TestALinesRegistersAreTheClipboard(t *testing.T) {
 			if c.message != notShown {
 				t.Errorf("what was put is entered with no frame of it: %q", c.message)
 			}
+		}
+	})
+}
+
+// Nested a register of the system's is put as a line is typed like any other, and its name is no part of the text
+func TestARegisterNestedIsPutAsTheLineIsTyped(t *testing.T) {
+	cfg := set(t, byVi+"\n[vi.insert]\nregister = \"ctrl_g\"\n")
+	synctest.Test(t, func(t *testing.T) {
+		p := atPrompt(t, 1, cfg)
+		p.press(keys("ab\x1b\"+yiwA \x07+")...)
+		if is, _ := p.client.focus.line.is(); is != "ab ab" {
+			t.Errorf("the line is %q, want %q", is, "ab ab")
 		}
 	})
 }

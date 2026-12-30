@@ -13,6 +13,7 @@ shell = ""           # the program a new session runs; empty, the user's shell
 history = 100000     # the lines of history a session keeps, up to 1000000
 program_copy = true  # whether a program may set the clipboard and the primary selection
 program_paste = false # whether it may read them, in the window that has the focus, in the pane that has it
+bell = true          # whether its bell rings the window, or the terminal nested; its tab is marked either way
 prefix = "ctrl_b"    # the key that leads a command; empty, the bindings alone
 tap_time = 500       # the milliseconds ctrl_ctrl, Ctrl tapped twice, and its like may take, from 100 to 2000
 repeats = []         # the commands of [bindings] whose keys repeat behind one prefix, by name: ["border_left", "border_right"]
@@ -250,7 +251,7 @@ output_copy = ""
 command_select = ""
 command_copy = ""
 
-[line]               # a shell's line at its prompt, edited here and sent whole, where the shell has the README's lines for it
+[line]               # a shell's line at its prompt, edited here and sent whole, where the shell has the lines of doc/shell.md for it
 edit = "shell"       # by whose keys: the shell's own, or vi, those below
 begins = "insert"    # the mode a line begins in: insert or command
 clipboard = false    # whether what names no register goes by the clipboard
@@ -429,7 +430,7 @@ tab = { text = " {number}{ title}{marks} " } # a tab's piece
 # the shown one's: with no text tab's; with no style the window's or the terminal's own
 # colors, bold
 shown = {}
-bell = { style = "" } # over a tab's, where a bell rang
+bell = { style = "" } # over a tab's, where a bell rang; what silences one is the bell above, bell = false
 unseen = { style = "" } # over a tab's with output unseen, under the bell's
 ended = { mark = "", style = "" } # over that, where a command ended unseen; the mark is among the tab's
 failed = { mark = "", style = "" } # over that, where one did that failed

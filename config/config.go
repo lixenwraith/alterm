@@ -394,6 +394,7 @@ type Config struct {
 	History         int               // the lines of history a session keeps
 	ProgramCopy     bool              // a program may set the clipboard and the primary selection
 	ProgramPaste    bool              // and may ask for them
+	Bell            bool              // its bell rings the window, or the terminal nested
 	Prefix          Chord             // the key that leads a command; none, the bindings are pressed alone
 	TapTime         time.Duration     // what a modifier tapped twice may take, from its first press on
 	Repeats         []Command         // those whose keys repeat behind one prefix,
@@ -719,6 +720,7 @@ type document[list, keys, named, lines, pieces any] struct {
 	History         int    `toml:"history"`
 	ProgramCopy     bool   `toml:"program_copy"`
 	ProgramPaste    bool   `toml:"program_paste"`
+	Bell            bool   `toml:"bell"`
 	Prefix          string `toml:"prefix"`
 	TapTime         int    `toml:"tap_time"`
 	Repeats         list   `toml:"repeats"`
@@ -1277,7 +1279,7 @@ func (f file) config(given ...[allTables]spelled) (Config, faults) {
 			refuse(key, "%d is not from %d to %d", v, least, most)
 		}
 	}
-	cfg := Config{Shell: f.Shell, History: f.History, ProgramCopy: f.ProgramCopy, ProgramPaste: f.ProgramPaste, Maximized: f.Maximized, VSync: f.VSync, TextSize: f.TextSize, FallbackFonts: f.FallbackFonts, SystemFonts: f.SystemFonts, NestedChords: f.NestedChords,
+	cfg := Config{Shell: f.Shell, History: f.History, ProgramCopy: f.ProgramCopy, ProgramPaste: f.ProgramPaste, Bell: f.Bell, Maximized: f.Maximized, VSync: f.VSync, TextSize: f.TextSize, FallbackFonts: f.FallbackFonts, SystemFonts: f.SystemFonts, NestedChords: f.NestedChords,
 		Frontend: Frontend(pick("frontend", f.Frontend, frontends[:])), Pointer: Pointer(pick("pointer", f.Pointer, pointers[:])),
 		KeyForm: KeyForm(pick("key_form", f.KeyForm, keyForms[:])), Strip: readStrip(&f.Strip, refuse, pick, within)}
 	within("history", f.History, 0, MaxHistory)

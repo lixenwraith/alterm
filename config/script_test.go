@@ -299,10 +299,10 @@ func TestTheScriptIsBesideTheSettings(t *testing.T) {
 	}
 }
 
-// README.md's scripts are taken, and each function in them gives something
-func TestTheREADMEsScriptsAreTaken(t *testing.T) {
+// doc/settings.md's scripts are taken, and each function in them gives something
+func TestTheDocumentsScriptsAreTaken(t *testing.T) {
 	needsLua(t)
-	text, err := os.ReadFile("../README.md")
+	text, err := os.ReadFile("../doc/settings.md")
 	if err != nil {
 		t.Fatal(err)
 	}

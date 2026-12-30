@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -241,6 +242,27 @@ strip.right = { { text = function(p) n = n + 1 return n .. " " .. p.title .. " "
 	}
 }
 
+// However many functions there are each is called: more than may wait at once once those did
+func TestEveryFunctionIsCalled(t *testing.T) {
+	const n = 150
+	p := acting(t, "", "strip.left = {}\nlocal all = {}\nfor i = 1, "+strconv.Itoa(n)+" do all[i] = { text = function() return \"x\" end } end\nstrip.left = all")
+	given := func() (n int) {
+		for i := range p.strip.sides[0] {
+			if of := p.strip.sides[0][i].Text; len(of) > 0 && of[0].Before != "" {
+				n++
+			}
+		}
+		return n
+	}
+	for end := time.Now().Add(5 * time.Second); given() < n && time.Now().Before(end); {
+		time.Sleep(callEvery)
+		p.settles()
+	}
+	if is := given(); is != n {
+		t.Errorf("%d of %d pieces have their text", is, n)
+	}
+}
+
 // A key bound to a function runs the commands that calls for, each behind what the one before asked for, and what is
 // typed next goes where they leave the focus
 func TestAKeyRunsAFunctionsCommands(t *testing.T) {
@@ -312,6 +334,80 @@ on.ended = function(p) if p.status == 3 then alterm.run("cursor_find") end end`}
 			if p.told(); found() != want {
 				t.Errorf("%s\nend %d has something run: %v", src, i, !want)
 			}
+		}
+	}
+}
+
+// A function of what happens is told for how long no key was pressed: up to now, whatever else the settings have, and up to
+// the key that is back
+func TestWhatHappensIsToldTheIdleTime(t *testing.T) {
+	const say = `error(p.idle >= 60 and p.idle < 70 and "a minute" or p.idle)`
+	for _, back := range []string{"", ` on.back = "cursor_find"`, ` on.back_after = 1 on.back = function(p) ` + say + ` end`} {
+		p := acting(t, "", `on.ended = function(p) `+say+` end`+back)
+		p.event(typedKey('a'))
+		p.settles()
+		p.message, p.script.touch = "", time.Now().Add(-time.Minute)
+		if strings.Contains(back, "error") {
+			p.event(typedKey('b'))
+		} else {
+			p.h.marks[p.panes[0].id] = func(of *wire.Pane) {
+				of.Command = wire.Command{Mark: core.MarkEnd, Began: 50, Took: 1}
+			}
+			p.told()
+		}
+		if p.settles(); !strings.Contains(p.message, "a minute") {
+			t.Errorf("a minute behind the last key, with%q beside it, it is told %q", back, p.message)
+		}
+	}
+}
+
+// While a text is typed on the strip nothing that happens has anything run: it stays, and what is typed goes on in it
+func TestWhatHappensLeavesATextTyped(t *testing.T) {
+	for _, src := range []string{`on.ended = "cursor_find"`, `on.ended = function() alterm.run("cursor_find") end`} {
+		p := acting(t, "[bindings]\ntab_name = \",\"\n", src)
+		ends := int64(1)
+		p.h.marks[p.panes[0].id] = func(of *wire.Pane) {
+			of.Command = wire.Command{Mark: core.MarkEnd, Began: ends, Took: 1}
+		}
+		p.told()
+		p.settles()
+		p.caret.found, p.script.ended = time.Time{}, time.Time{} // the next end has it run again
+		p.event(prefix)
+		p.event(typedKey(','))
+		p.event(typedKey('a'))
+		ends += 10
+		p.told()
+		p.settles()
+		p.event(typedKey('b'))
+		if p.settles(); p.typing == nil || p.typing.text != "ab" || len(p.h.typed) > 0 || !p.caret.found.IsZero() {
+			t.Errorf("%s: %+v is typed on the strip and %v in the pane", src, p.typing, p.h.typed)
+		}
+	}
+}
+
+// A function that has the settings read again runs what it names behind that by its name in those: another program than
+// it was, or none; and the time since the last key is known to settings that ask for it only now
+func TestAFunctionGoesOnBehindSettingsReadAgain(t *testing.T) {
+	work := `programs.work = { run = function() alterm.run("reload") alterm.run("shot") end }
+bindings.work = "W"`
+	for after, want := range map[string]int{"": 0, "[programs]\nother = { run = [\"false\"], place = \"background\" }\n": 0,
+		"[programs]\na = { run = [\"false\"] }\nshot = { run = [\"true\"] }\n": 1} {
+		p := acting(t, "[programs]\nshot = { run = [\"true\"], place = \"background\" }\n", work)
+		p.came = time.Now().Add(-time.Hour)
+		p.event(typedKey('a'))
+		if err := os.WriteFile(p.cfg.File, []byte(after+"[on]\nback = \"cursor_find\"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		os.Remove(strings.TrimSuffix(p.cfg.File, ".toml") + ".lua")
+		p.event(prefix)
+		p.event(typedKey('W'))
+		p.settles()
+		if p.cfg.Script != nil || len(p.h.begun) != want || want > 0 && !slices.Equal(p.h.begun[0], []string{"true"}) {
+			t.Errorf("behind %q read again it began %q", after, p.h.begun)
+		}
+		p.event(typedKey('b'))
+		if p.settles(); !p.caret.found.IsZero() {
+			t.Error("a key right behind another is the first after long")
 		}
 	}
 }

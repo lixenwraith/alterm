@@ -645,8 +645,12 @@ func (e *Expression) Next(oldest, end int64, most int) (first int64, n int) {
 		first = max(e.lo-int64(most), oldest)
 		return first, int(max(e.lo-first, 0))
 	}
-	if e.hi < oldest { // history let go of those between
+	if e.hi < oldest { // history let go of those between, and back of all there was to read
 		e.lo, e.hi, e.cells, e.wraps = oldest, oldest, nil, nil
+		if e.back {
+			e.seeks = false
+			return oldest, 0
+		}
 	}
 	return e.hi, int(max(min(int64(most), e.end-e.hi), 0))
 }

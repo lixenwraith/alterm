@@ -1580,7 +1580,10 @@ func TestAServerReplacedKeepsItsSessionsOn(t *testing.T) {
 	os.RemoveAll(s.shelf(""))
 	s.replaced("alterm")
 	d := s.watcher()
-	d.until("where they are", func(wire.Message) bool { return strings.Contains(d.holding(), "[1 in /usr 2 in /etc]") })
+	are := func(wire.Message) bool { return strings.Contains(d.holding(), "[1 in /usr 2 in /etc]") }
+	if !are(nil) { // told with its first tree, or as they are looked at
+		d.until("where they are", are)
+	}
 	want := d.holding()
 	s.keeps("both, of an older server", func(l *layout) bool { return len(l.Sessions) == 2 })
 	cmd.Process.Signal(syscall.SIGTERM)

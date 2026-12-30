@@ -371,7 +371,9 @@ func TestAProgramsFirstLineIsShown(t *testing.T) {
 // cells for; and all of them are as the client ends
 func TestAProgramThatNeverEndsIsEnded(t *testing.T) {
 	defer func(most time.Duration) { runMost = most }(runMost)
-	runMost = 400 * time.Millisecond
+	at := time.Now()
+	exec.Command("sh", "-c", "sleep 0; echo").Run()
+	runMost = max(400*time.Millisecond, 12*time.Since(at)) // or a slow machine ends a program ahead of its first line
 	pids := filepath.Join(t.TempDir(), "pids")
 	script := func(does string) string { return fmt.Sprintf("echo $$ >> %s; %s", pids, does) }
 	r := commanded(t, script("sleep 1000"), script("sleep 1000 & echo $! >> "+pids+"; echo first; while :; do echo more; done"), script("while :; do printf 'xy'; done"))

@@ -97,7 +97,7 @@ To the server:
   [a shell's editor holds](#an-editors-line).
 - `Colors`: the [colors](#colors-and-selections) the client draws in.
 - `Answer`: what a selection holds that an `Asked` was for.
-- `Change`: a change of the tree, one of [those there are](#a-change-of-the-tree).
+- `Change`: a change of the tree, one of [those there are](#a-change).
 
 To the client:
 
@@ -136,7 +136,8 @@ To the client:
 - `Asked`: a program's question for a selection, by its number in the session, to a client that said
   in its `Watch` that it answers one.
 - `Line`: [a line](#an-editors-line) that a shell's editor holds, to a client that asked by its `Watch`.
-- `Title`, `Sessions`, `Exited`, `Error`.
+- `Title`: what a session is called from now on, "" for nothing: [whose title that is](server.md#what-it-tells-of-a-session).
+- `Sessions`, `Exited`, `Error`.
 
 A client ends where it is sent a message of a type it does not know, so `Report`, `Asked` and `Line` go to
 those alone that asked for them.

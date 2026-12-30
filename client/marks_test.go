@@ -70,7 +70,7 @@ func marking(t testing.TB, seed uint64) config.Config {
 type entered struct {
 	line, out string
 	status    int
-	twice     bool // the shell says its end twice, as zsh does with the README's lines
+	twice     bool // the shell says its end twice, as zsh does with doc/shell.md's lines
 	says      bool // and says what line it is, which goes on behind a >
 	right     bool // a prompt is at its right
 }
@@ -576,6 +576,21 @@ func TestALongOutputIsCopiedWhole(t *testing.T) {
 		}
 		if n := len(s.screen.History.Lines); n > 100 || seen > 0 || s.sel == nil || s.sel.cells != was {
 			t.Errorf("%d lines are kept, and %d frames show other cells selected than were", n, seen)
+		}
+	})
+}
+
+// A program may say another command line than the screen shows: as that is copied where the shown one is selected,
+// the strip has what the clipboard was given
+func TestACommandLineCopiedIsSaid(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		k := vt.New(40, 8, 100)
+		k.Feed([]byte("\x1b]133;A\a$ \x1b]133;B\als -l\r\n\x1b]133;C;cmdline_url=other%20than%20that\aout\r\n\x1b]133;D;0\a\x1b]133;A\a$ \x1b]133;B\a"))
+		d, r := drive(t, marking(t, 0), k, 0), rand.New(rand.NewPCG(0, 0))
+		d.keys(r, "alt_f")
+		d.keys(r, "y")
+		if got := d.term.copies(); d.client.message != lineCopied("other than that") || !slices.Contains(got, fmt.Sprintf("%d other than that", terminal.SelectionClipboard)) {
+			t.Errorf("the strip says %q, and what was copied is %q", d.client.message, got)
 		}
 	})
 }

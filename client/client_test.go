@@ -4209,6 +4209,19 @@ func TestABellRingsTheTerminalNoMoreOftenThanItsBound(t *testing.T) {
 				t.Errorf("ring %d came %v after the one before", i, gap)
 			}
 		}
+		rung := len(term.rung)
+		for _, on := range []bool{false, true} { // by the settings read again, none of before to come late
+			cfg := config.Default()
+			cfg.Bell = on
+			c.use(cfg)
+			if time.Sleep(bellEvery); len(term.rung) != rung {
+				t.Errorf("bell = %v: rung %d times with no bell since", on, len(term.rung)-rung)
+			}
+			if rings(2, 9+bells); (len(term.rung) != rung) != on {
+				t.Errorf("bell = %v: rung %d times for one", on, len(term.rung)-rung)
+			}
+			rings(2, 7+bells)
+		}
 		if len(term.wrong) > 0 {
 			t.Errorf("the terminal was given %q", term.wrong)
 		}

@@ -1,6 +1,7 @@
 package client
 
 import (
+	"cmp"
 	"math"
 	"slices"
 	"time"
@@ -295,7 +296,9 @@ func (c *client) consult() {
 			if cursor {
 				told["still"] = now.Sub(st.stood).Milliseconds()
 			}
-			c.evaluate(a, told)
+			if c.evaluate(a, told); !a.out { // as many wait as may, and it is asked for once they went
+				a.due, next = now.Add(callEvery), min(next, callEvery)
+			}
 		case !a.due.IsZero():
 			next = min(next, a.due.Sub(now))
 		}
@@ -422,7 +425,11 @@ func (c *client) calls(by *config.Func, s *session, happened bool) {
 	f := c.factsOf(s)
 	told := f.told()
 	if happened {
-		told["idle"] = c.script.idle.Seconds()
+		idle := c.script.idle // up to the key that is back
+		if last := cmp.Or(c.script.touch, c.came); by != c.cfg.On.Back.By {
+			idle = time.Since(last)
+		}
+		told["idle"] = idle.Seconds()
 	}
 	c.script.keyed = time.Now()
 	c.call(nil, func() func() {
@@ -431,7 +438,9 @@ func (c *client) calls(by *config.Func, s *session, happened bool) {
 			if c.script.keyed = (time.Time{}); err != nil {
 				c.wrong(err)
 			}
-			c.does(runs...)
+			if !happened || c.typing == nil {
+				c.does(runs...)
+			}
 		}
 	})
 }
@@ -441,6 +450,9 @@ func (c *client) does(commands ...config.Command) {
 	evs := make([]terminal.Event, len(commands))
 	for i, cmd := range commands {
 		evs[i] = terminal.Event{Type: eventCommand, Width: int(cmd)}
+		if cmd >= config.Commands { // by its name, as one ahead of it may read other settings
+			evs[i].Text = c.cfg.Programs[cmd-config.Commands].Name
+		}
 	}
 	if len(evs) > 0 {
 		c.script.quiet = true
@@ -448,12 +460,13 @@ func (c *client) does(commands ...config.Command) {
 	c.queue = append(evs, c.queue...) // which the frame to come sees to
 }
 
-// happens has what the settings have for something that happens run
-func (c *client) happens(what config.Does) {
+// happens has what the settings have for something that happens run, a function told of s, but while a text is typed
+// on the strip, which a command would leave: what is typed next would be the program's
+func (c *client) happens(what config.Does, s *session) {
 	switch {
-	case c.focus == nil:
+	case s == nil, c.typing != nil:
 	case what.By != nil:
-		c.calls(what.By, c.focus, true)
+		c.calls(what.By, s, true)
 	case what.Command != config.None:
 		c.does(what.Command)
 	}
@@ -482,7 +495,7 @@ func (c *client) happened() {
 	}
 	was := st.focus
 	if st.focus = c.focus.id; was != st.focus && was != 0 && on.Focus.Set() && !st.quiet {
-		c.happens(on.Focus)
+		c.happens(on.Focus, c.focus)
 	}
 	if on.Ended.Set() {
 		for _, s := range c.panes {
@@ -500,11 +513,7 @@ func (c *client) happened() {
 			}
 			if now := time.Now(); was != 0 && ends != 0 && ends != was && !st.quiet && now.Sub(st.ended) >= endedEvery {
 				st.ended = now
-				if on.Ended.By != nil {
-					c.calls(on.Ended.By, s, true)
-				} else {
-					c.happens(on.Ended)
-				}
+				c.happens(on.Ended, s)
 			}
 		}
 	}

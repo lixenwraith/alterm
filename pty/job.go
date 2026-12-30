@@ -97,6 +97,32 @@ func (p *PTY) Foreground() (name, dir string, group int, again time.Duration) {
 	return named(arg), directory(pid), group, 0
 }
 
+// Above is the process group among of that group is, or else that of the nearest program above it in the session, going
+// by who began which; 0 for none, and known is false where the kernel does not tell of one on the way
+func (p *PTY) Above(group int, of []int) (found int, known bool) {
+	if slices.Contains(of, group) {
+		return group, true
+	}
+	from := []int{group}
+	if _, err := unix.Getpgid(group); err != nil { // a pipeline whose first program ended: one of the others may be init's
+		from = p.members(group)
+	}
+	known = len(from) > 0
+	for _, pid := range from {
+		for pid != p.pid && pid > 1 {
+			pid = parent(pid)
+			is, err := unix.Getpgid(pid)
+			if known = known && pid > 0 && err == nil; pid > 0 && err == nil && slices.Contains(of, is) {
+				return is, true
+			}
+		}
+	}
+	return 0, known
+}
+
+// Lives is whether process group group has a process yet
+func (p *PTY) Lives(group int) bool { return unix.Kill(-group, 0) != unix.ESRCH }
+
 // argumentsMost is how many bytes of a program's arguments are asked for: one with more is told none
 const argumentsMost = 8 << 10
 

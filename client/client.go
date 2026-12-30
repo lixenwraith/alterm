@@ -913,14 +913,14 @@ func (c *client) entitle() {
 	}
 }
 
-// ring rings the terminal where the program of a pane shown rang, but within
-// bellEvery of its last ring: a program can ring without end
+// ring rings the terminal where the program of a pane shown rang and the settings have that heard, but
+// within bellEvery of its last ring: a program can ring without end
 func (c *client) ring() {
 	if !c.rang {
 		return
 	}
 	c.rang = false
-	if now := time.Now(); now.Sub(c.rung) >= bellEvery {
+	if now := time.Now(); c.cfg.Bell && now.Sub(c.rung) >= bellEvery {
 		c.rung = now
 		c.term.Bell()
 	}
@@ -1160,13 +1160,13 @@ var reactions = [...]func(*client, terminal.Event) error{
 // key of the settings' that key: by the time of the taps, whenever either is done
 func (c *client) event(ev terminal.Event) error {
 	twice := c.tapped != 0 && c.taps(ev)
-	back := c.cfg.On.Back.Set() && c.isBack(ev)
+	back := c.isBack(ev) && c.cfg.On.Back.Set() // noted whatever the settings have, which may be read again
 	err := c.react(ev)
 	if err == nil && twice {
 		err = c.react(config.Twice(config.ModifierOf(ev.Key)))
 	}
 	if err == nil && back {
-		c.happens(c.cfg.On.Back)
+		c.happens(c.cfg.On.Back, c.focus)
 	}
 	return err
 }
@@ -1174,7 +1174,15 @@ func (c *client) event(ev terminal.Event) error {
 // react does what ev asks, or has it wait for what was asked before
 func (c *client) react(ev terminal.Event) error {
 	if ev.Type == eventCommand {
-		c.command(c.focus, config.Command(ev.Width))
+		cmd := config.Command(ev.Width)
+		if ev.Text != "" {
+			i := slices.IndexFunc(c.cfg.Programs, func(p config.Program) bool { return p.Name == ev.Text })
+			if i < 0 {
+				return nil
+			}
+			cmd = config.Commands + config.Command(i)
+		}
+		c.command(c.focus, cmd)
 		return nil
 	}
 	if c.later(ev) {

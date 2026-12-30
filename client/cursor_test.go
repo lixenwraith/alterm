@@ -677,6 +677,26 @@ func TestACursorBlinksAsTheSettingsHaveIt(t *testing.T) {
 	}
 }
 
+// A frame drawn as the marks' time runs out has the client wake for the end of them, though that is past by then:
+// with no wake they would stay, and the cursor steady, until something else is drawn
+func TestTheMarksEndThoughAFrameTookTheRestOfTheirTime(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := newPointed(t, "[cursor]\nblink = \"always\"\n[chords]\ncursor_find = \"f9\"\n", true, 3)
+		p.asks(1, bar, true)
+		p.event(stroke(t, "f9"))
+		p.draw()
+		time.Sleep(p.cfg.Cursor.Find.Time)
+		if p.blink(p.caret.at); !p.caret.waits {
+			t.Fatal("the client waits for nothing")
+		}
+		<-p.caret.due.C
+		p.flip()
+		if p.draw(); p.frame.Finds || !p.caret.waits {
+			t.Errorf("the marks are there: %v, and the cursor blinks on: %v", p.frame.Finds, p.caret.waits)
+		}
+	})
+}
+
 // taken is what a client does with events of its terminal, each at its time: "ctrl", "x" and the like
 // go down, "-ctrl" comes up, "=ctrl" repeats, "~ctrl" is lost, and "@120" is 120 ms from the first
 func taken(t *testing.T, c *client, spelled string, after func()) {

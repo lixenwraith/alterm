@@ -282,7 +282,7 @@ type Rows struct {
 	cells, extras []byte
 }
 
-// Title is the title a session's program set
+// Title is the title of the program in front in a session, or of the nearest above it that set one, "" for none
 type Title struct {
 	Session uint32
 	Text    string

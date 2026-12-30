@@ -1825,6 +1825,50 @@ func (o *shown) shows(texts []string, not ...string) {
 	o.t.Fatalf("it never shows %q and none of %q, but\n%s", texts, not, screen)
 }
 
+// A title goes with its program across a hand-over too: one of a program that ended stays gone, and one of a program
+// that goes on ends with it
+func TestATitleGoesWithItsProgramAcrossAReplacement(t *testing.T) {
+	t.Parallel()
+	s := onStage(t, "alterm", "")
+	a := dial(t, s.socket(), true)
+	id := a.attach(0, 60, 11, "sh", "-i") // whose own prompt sets no title
+	title := "none told"
+	is := func(what, want string) {
+		t.Helper()
+		if title == want {
+			return
+		}
+		a.until(what, func(m wire.Message) bool {
+			if m, ok := m.(*wire.Title); ok {
+				title = m.Text
+			}
+			return title == want
+		})
+	}
+	types := func(text string) {
+		a.send(&wire.Input{Session: id, Event: terminal.Event{Type: terminal.EventPaste, Text: text}})
+		a.send(key(id, terminal.KeyEnter, 0))
+	}
+	far := func(name string) {
+		types(`sh -c 'printf "\033]0;` + name + `\007in"; read x'`)
+		is("the title of "+name, name)
+	}
+	far("one")
+	types("")
+	is("the shell's again", "")
+	s.replaced("alterm")
+	types("echo replaced")
+	a.shows(id, "\nreplaced")
+	far("two")
+	s.replaced("alterm")
+	types("")
+	is("the shell's again, with another server", "")
+	a.send(&wire.Look{Session: id})
+	if f := a.until("the facts", func(m wire.Message) bool { _, ok := m.(*wire.Facts); return ok }).(*wire.Facts); f.Title != "" {
+		t.Errorf("its facts have the title %q", f.Title)
+	}
+}
+
 // An alterm v0.44.0 as it was released never meets a message that it would refuse for bytes left over, nor
 // does this one of it, though the two speak one version of the messages: it shows a session of this server's
 // that reads with no echo, searches it and goes on, as this one does at a server of its; what a client asks by an

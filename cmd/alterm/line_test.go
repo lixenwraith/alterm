@@ -16,22 +16,22 @@ import (
 	"github.com/lixenwraith/alterm/core"
 )
 
-// prompted are the shells whose lines the README has, with the file those stand in and what sets a prompt of two rows
+// prompted are the shells whose lines doc/shell.md has, with the file those stand in and what sets a prompt of two rows
 var prompted = []struct{ name, file, prompt, args string }{
 	{"bash", ".bashrc", "PS1='two\\n$ '\nHISTFILE=\n", `--noprofile --rcfile "$HOME/.bashrc" -i`},
 	{"zsh", ".zshrc", "PS1=$'two\\n$ '\n", "-i"},
 	{"fish", ".config/fish/config.fish", "function fish_greeting; end\nfunction fish_prompt; printf 'two\\n$ '; end\n", "-i"},
 }
 
-// linesOf are the README's blocks of lines for a shell: those by which it marks its prompts, and those by which its line
+// linesOf are doc/shell.md's blocks of lines for a shell: those by which it marks its prompts, and those by which its line
 // is edited here
 func linesOf(t *testing.T, shell string) (marks, edits string) {
 	t.Helper()
-	readme, err := os.ReadFile("../../README.md")
+	page, err := os.ReadFile("../../doc/shell.md")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, b := range strings.Split(string(readme), "```"+shell+"\n")[1:] {
+	for _, b := range strings.Split(string(page), "```"+shell+"\n")[1:] {
 		b, _, _ = strings.Cut(b, "```")
 		if strings.Contains(b, "133;A") {
 			marks = b
@@ -40,7 +40,7 @@ func linesOf(t *testing.T, shell string) (marks, edits string) {
 		}
 	}
 	if marks == "" || edits == "" {
-		t.Fatalf("the README has not both of the lines for %s", shell)
+		t.Fatalf("doc/shell.md has not both of the lines for %s", shell)
 	}
 	return marks, edits
 }
@@ -465,8 +465,8 @@ func TestALineLargerThanThePaneIsShownWhole(t *testing.T) {
 			for i := range 60 {
 				fmt.Fprintf(&text, "echo r%d >>rows\n", i)
 			}
-			e.types("\x1b[200~" + text.String() + "wc -l <rows\x1b[201~")
-			e.is("insert", "wc -l <rows")
+			e.types("\x1b[200~" + text.String() + "grep -c r rows\x1b[201~")
+			e.is("insert", "grep -c r rows")
 			for i := 0; ; i++ {
 				e.types("\r")
 				time.Sleep(200 * time.Millisecond)
