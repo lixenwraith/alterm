@@ -209,29 +209,13 @@ func (t *tree) holds(ids []uint32) error {
 	if m, err := wire.Parse(wire.TypeTree, wire.Append(nil, all)[5:]); err != nil || !reflect.DeepEqual(m, all) {
 		return none
 	}
-	return t.each(func(tb *tab) error {
-		for i := range tb.Parts {
-			if len(lifted(tb.Parts, i)) != len(tb.Parts) {
-				return none
-			}
-		}
-		return nil
-	})
+	return nil
 }
 
 // numbered is whether ids are from 1 to last, and each there once
 func numbered(ids []uint32, last uint32) bool {
 	ids = slices.Sorted(slices.Values(ids))
 	return len(ids) == 0 || ids[0] > 0 && ids[len(ids)-1] <= last && len(slices.Compact(slices.Clone(ids))) == len(ids)
-}
-
-// each is the first error of f's for a tab
-func (t *tree) each(f func(*tab) error) (err error) {
-	t.tab(func(tb *tab) bool {
-		err = f(tb)
-		return err != nil
-	})
-	return err
 }
 
 // shelf is the directory in which a server keeps its sessions for the next one, its own while it
