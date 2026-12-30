@@ -804,6 +804,31 @@ forth to the newest line, marked      375   405   349        23.7  27.6  22.6
 - The dearest text there is, a kilobyte of marked letters over rows of the same one, costs
   34 ns a cell.
 
+With é read in one form, four cells looked at at once, and an expression beside a text, against v0.44.0 and a copy of
+it: medians of five rounds in turn on a machine at 2.1 GHz, and millions of instructions under callgrind for the same over
+50,000 lines, twice:
+
+```
+                                             ms                  held, us         instructions, millions
+                                   before  copy  this      before  copy  this      before   copy   this
+back to the oldest line               157   155   121        12.2  12.2  11.9
+back to none                          156   159   119        12.3  12.2  12.0       227.8  227.8  191.4
+forth to the newest line              142   143   116        11.7  11.7  11.6       212.1  212.0  191.2
+back to the oldest line, marked       387   394   316        21.7  21.9  21.4
+back to none, marked                  390   390   321        21.7  22.3  21.7       371.3  371.2  278.9
+forth to the newest line, marked      382   382   315        21.4  21.2  21.1       371.5  371.6  280.0
+an expression, back to none                       1,559                    6.9
+an expression, forth                              1,564                    6.6
+an expression, back to none, marked               2,353                   11.1
+an expression, forth, marked                      4,950                   12.8
+```
+
+- Most letters differ from their other case in one bit, so a cell takes one test and not two, and a cluster's first rune is
+  looked up once. Only that pays for é: a letter is found with its marks among rows of other scripts at what it took, and
+  one of Latin's sought among rows of Cyrillic takes a tenth more.
+- An update takes the instructions it did, 3,394 of one row for 3,395 and 57,673 of every row for 57,654, and
+  `BenchmarkThroughput` reads 73.9 MB/s with no client and 69.5 with one, for 73.7 and 69.8.
+
 The collection that hands memory back, `BenchmarkHandBack`: with thirty sessions of 100,000 lines
 at 161 columns, and one that cleared as many, it takes 3.2 ms, and one of the thirty waits at the
 longest 0.12 ms for a line to be fed meanwhile, for 0.02 in as long without it. A server whose one

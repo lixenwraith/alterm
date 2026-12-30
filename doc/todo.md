@@ -37,6 +37,7 @@ password has that shown as a line that is edited. Closes with:
 - no line edited with the mode on, one that is begun put away and its keys the program's, and the facts asked for as the
   first key of a line comes, ahead of keeping it
 - a mark on the strip while the pane with the focus is so, that `[strip]` can style
+- a line of `alterm facts` that says it
 
 ## FreeBSD is run in qemu alone
 

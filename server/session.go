@@ -763,6 +763,9 @@ func (ss *session) isFresh() bool {
 // the lock, which it holds for one system call.
 func (ss *session) inputs() {
 	was := ss.tty
+	if ss.ended { // and its terminal is closed
+		return
+	}
 	if ss.tty = ss.prog.Input(); (ss.tty == pty.InputHidden) != (was == pty.InputHidden) {
 		ss.collect()
 	}
