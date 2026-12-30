@@ -41,10 +41,24 @@ type PTY struct {
 	err    error
 	waits  atomic.Bool
 	atLast atomic.Bool
+	input  atomic.Uint32 // one more than the Input that Input told last, 0 for none
 }
 
-// ErrHeld is what a read or a write returns that Hold kept from waiting
-var ErrHeld = errors.New("pty: the program is held")
+// What a read or a write returns that Hold kept from waiting; and a read of nothing, to one that asked for
+// Input and is about to wait, once that is another than it told last
+var (
+	ErrHeld  = errors.New("pty: the program is held")
+	ErrInput = errors.New("pty: the terminal takes what is typed otherwise")
+)
+
+// Input is how a terminal hands its program what is typed, as that program has it do
+type Input uint8
+
+const (
+	InputRaw    Input = iota // as it comes, which an editor, a game and an ssh read it by
+	InputLine                // by the line, shown as it is typed
+	InputHidden              // by the line, and not shown, as a password is read
+)
 
 // State is what a process takes over a program by that another ran: its terminal, a
 // descriptor of the process that asks or -1 once closed, its process, or its status where
@@ -164,7 +178,39 @@ func (p *PTY) taken(fd uintptr) bool {
 		return true
 	}
 	p.waits.Store(true)
+	if p.turned(fd) {
+		p.err = ErrInput
+		return true
+	}
 	return false
+}
+
+// Input is how the terminal takes what is typed now, asked of the kernel, which tells of no change
+func (p *PTY) Input() (is Input) {
+	p.control(func(fd uintptr) { is = inputOf(fd) })
+	p.input.Store(uint32(is) + 1)
+	return is
+}
+
+// Turned is whether Input told one, and would tell another now
+func (p *PTY) Turned() (is bool) {
+	p.control(func(fd uintptr) { is = p.turned(fd) })
+	return is
+}
+
+func (p *PTY) turned(fd uintptr) bool {
+	was := p.input.Load()
+	return was != 0 && uint32(inputOf(fd)) != was-1
+}
+
+func inputOf(fd uintptr) Input {
+	switch t, err := unix.IoctlGetTermios(int(fd), getTermios); {
+	case err != nil || t.Lflag&unix.ICANON == 0:
+		return InputRaw
+	case t.Lflag&unix.ECHO == 0:
+		return InputHidden
+	}
+	return InputLine
 }
 
 // Settled is whether all that the program has written by now was read, and is done with: who reads

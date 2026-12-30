@@ -143,6 +143,10 @@ The state in an `Update` has what a shell said so far: the last mark's kind, the
 the last one's status. So a client that shows a session knows with the rows whether its shell is
 at a prompt; when a command began and how long it took is its pane's to tell.
 
+Its modes have one that is no core's, `ModeNoEcho`, the highest bit: the session's terminal reads by the line and shows
+nothing of what is typed, as where a password is read. The server [looks for it](server.md#what-is-typed-and-not-shown).
+It is a bit where there was none, so a client of before passes over it, and it is never set by a server of before.
+
 A client places history's rows by `State.Lines`, row `y` line `Lines + y`. A
 resize that changes the width, or a height that brings lines back from history,
 numbers every row anew by adding 2^32, so rows a client holds are behind the
@@ -263,6 +267,8 @@ its own, by the number in `ALTERM_SESSION`, right behind the `D` that ended the 
 - `Synced` says that what is typed in another pane of its tab is typed there too. `Reads`, which `Facts` alone
   have, says that a shell [reads a line](server.md#what-a-panes-shell-is) there: with that a script knows a
   prompt of a shell that prints no marks. Behind a line that a script typed it says so only once the shell wrote.
+- `NoEcho`, which `Facts` alone have too, is `ModeNoEcho` as the terminal is then. A state may be behind that, so a client
+  that keeps what is typed asks as the first key of a line comes.
 - `Copies` counts the selections its program set. As it moves a client fetches both, attached
   or not, and one put at a count past the last it took is new. What the first `Tree` counts
   was set before, and a pane that comes later began at 0.

@@ -25,15 +25,18 @@ macros, no `Ctrl+A` and no colors: zsh's highlighting and fish's suggestions are
 line. What was typed is lost with a client that is killed, where the shell had it. Each closes by itself, the press
 first (`view.Edited` knows the cell of each character).
 
-## A client does not know that a program reads with no echo
+## A client edits a line where a password is read
 
-- Priority: P3
-- Affected files: `server/`, `wire/`, `client/line.go`
+- Priority: P2
+- Affected files: `client/line.go`, `client/strip.go`, `config/`, `doc/client.md`
 
-A program that prints a prompt's marks and then has another read a password has that shown as a line that is edited,
-though it goes nowhere but there. On the server's machine the terminal's own state tells: a password is read by lines
-with no echo, a shell's editor reads by characters. Closes with that told in an `Update`'s state, and no line edited
-with it so.
+A state says that the terminal shows nothing of what is typed (`wire.ModeNoEcho`), and a pane's facts say it as it is then
+(`Pane.NoEcho`), and a client passes over both: a program that prints a prompt's marks and then has another read a
+password has that shown as a line that is edited. Closes with:
+
+- no line edited with the mode on, one that is begun put away and its keys the program's, and the facts asked for as the
+  first key of a line comes, ahead of keeping it
+- a mark on the strip while the pane with the focus is so, that `[strip]` can style
 
 ## FreeBSD is run in qemu alone
 

@@ -156,6 +156,42 @@ selections it did, and whether a row changed or its bell rang with no client att
 - A session whose program set a selection and ended is kept 10 s where a client reads the tree,
   which may fetch that yet, and is told of once more where it had not told of the selection.
 
+### What is typed and not shown
+
+A client is told by a mode of its state that a program reads by the line with no echo (`ICANON` with no `ECHO`), as it does
+a password: so none shows what is typed there, nor keeps it for a shell's line. A master tells of its terminal's
+settings, and neither kernel says that they changed, so the server asks (`session.inputs`), one system call each time:
+
+- as the reader has read all there is and is about to wait (`pty.ErrInput`). `sudo`, `ssh`, `su`, and `read -s` with a
+  prompt, turn the echo off ahead of their prompt, so the client has that a frame behind the prompt at the latest;
+- with the look behind what was written, 100 ms on, which finds who turns it off behind the last byte: zsh's `read -s` does
+  1.3 ms behind, and 4 on FreeBSD in qemu. That look comes once a second at most, but where a shell's prompt was marked last and
+  the terminal shows what is typed by the line: a program that prints a prompt's marks may read a password next, so there
+  it comes 100 ms behind whatever is written, and once more with nothing written since;
+- as something is typed, and as a client attaches or asks for the facts, for a program that turned it off long after it wrote.
+
+At rest nothing asks. What no client is told:
+
+- of a password asked for behind an `ssh`: the terminal here hands on each key for as long as that runs, and only the far
+  one's settings say that nothing is shown;
+- of one that is read by each key: fish's `read -s`, `sudo` with `pwfeedback`, a pinentry;
+- that a program turned the echo off with nothing written, until something is typed, or asked.
+
+A game or an editor has its terminal hand on each key, and is told of as nothing new. At 240x66, `bench`'s `frames` played 60
+times a second, 493 KB each:
+
+```
+                              before      copy      this
+system calls a second         13,060               13,300
+  of them this one                                     63    once a frame, as the reader waits for the next
+wake-ups a second       4,130, 4,300  4,220, 4,050  4,120, 4,110
+CPU, ms a second            293, 288    292, 285    280, 288
+```
+
+- It takes 0.25 us beside the 0.3 of the read it follows that finds nothing: 15 us a second. The look behind what was
+  written is the one a second there was. At 80 by 24 it is 62 of 3,180 calls. A program that writes as fast as it is read,
+  as `bench` has it by itself, never has the reader wait, and is looked at 3 times a second.
+
 ### A command's time
 
 A `Found` tells of a command found in history when it began and how long it took. The core says which

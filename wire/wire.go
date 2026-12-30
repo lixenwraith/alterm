@@ -245,6 +245,10 @@ type Attached struct {
 	Cols, Rows int
 }
 
+// ModeNoEcho is a bit of an Update's State.Modes that no core has and the server sets: the session's
+// terminal reads by the line and shows nothing of what is typed, as where a password is read
+const ModeNoEcho core.Mode = 1 << 31
+
 // Update is what changed on a session's screen: the lines it scrolled by, then
 // the rows Dirty marks, with its state and the rows that wrap, and the extras
 // of those of them Planes marks. Row and Extra give a sender each marked row's
@@ -533,12 +537,12 @@ type Part struct {
 // another than the server's; how many selections were set, and whether with no client attached
 // it changed a row, rang, or its shell's command ended, and one of those with a status but 0;
 // whether what is typed in its tab's other panes is typed there; and, in Facts alone, whether a
-// shell reads a line there
+// shell reads a line there, and whether the terminal shows nothing of what is typed, as ModeNoEcho says
 type Pane struct {
 	ID, Copies                uint32
 	Wrote, Rang               bool
 	Ended, Failed             bool
-	Synced, Reads             bool
+	Synced, Reads, NoEcho     bool
 	Program, Title, Dir, Host string
 	Command
 }
@@ -1090,10 +1094,11 @@ const (
 	markFailed
 	markSynced
 	markReads
+	markNoEcho
 )
 
 func pane(b []byte, p *Pane) []byte {
-	marks := bitsOf(p.Wrote, p.Rang, p.Ended, p.Failed, p.Synced, p.Reads)
+	marks := bitsOf(p.Wrote, p.Rang, p.Ended, p.Failed, p.Synced, p.Reads, p.NoEcho)
 	b = str(str(str(append(u32(u32(b, p.ID), p.Copies), marks), p.Program), p.Title), p.Dir)
 	return u64(u64(i32(append(str(b, p.Host), p.Mark), p.Status), uint64(p.Began)), uint64(p.Took))
 }
@@ -1102,7 +1107,7 @@ func (d *dec) pane() Pane {
 	p := Pane{ID: d.u32(), Copies: d.u32()}
 	marks := d.u8()
 	p.Wrote, p.Rang, p.Ended, p.Failed = marks&markWrote != 0, marks&markRang != 0, marks&markEnded != 0, marks&markFailed != 0
-	p.Synced, p.Reads = marks&markSynced != 0, marks&markReads != 0
+	p.Synced, p.Reads, p.NoEcho = marks&markSynced != 0, marks&markReads != 0, marks&markNoEcho != 0
 	if p.Program, p.Title, p.Dir, p.Host = d.line(MaxName), d.line(MaxName), d.str(), d.line(MaxName); len(p.Dir) > MaxDir {
 		d.err = ErrPayload
 	}

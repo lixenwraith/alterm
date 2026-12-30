@@ -559,3 +559,42 @@ func BenchmarkForeground(b *testing.B) {
 		})
 	}
 }
+
+// How the terminal takes what is typed is told ahead of a read's wait, once it is another than was told
+// last, and to no one that never asked
+func TestAReadTellsHowWhatIsTypedIsTaken(t *testing.T) {
+	const script = "stty -echo; echo one; read x; stty -icanon; echo two; read x; stty icanon echo; echo three; read x"
+	p, o := start(t, 80, 24, "sh", "-c", script)
+	for _, w := range []string{"one", "two", "three"} {
+		o.wait(t, w)
+		p.Write([]byte("\n"))
+	}
+	o.end(t, p)
+	p, err := Start([]string{"sh", "-c", script}, "/", 80, 24)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	if is := p.Input(); is != InputLine || p.Turned() {
+		t.Errorf("a new terminal takes it by %d, and otherwise since: %v", is, p.Turned())
+	}
+	is := InputLine
+	for _, want := range []struct {
+		says string
+		is   Input
+	}{{"one", InputHidden}, {"two", InputRaw}, {"three", InputLine}} {
+		said := ""
+		for buf := make([]byte, 99); !strings.Contains(said, want.says) || is != want.is; {
+			n, err := p.Read(buf)
+			if said += string(buf[:n]); err == ErrInput {
+				is = p.Input()
+			} else if err != nil {
+				t.Fatalf("%v behind %q", err, said)
+			}
+		}
+		if p.Turned() {
+			t.Errorf("behind %q it is taken otherwise than was told", said)
+		}
+		p.Write([]byte("\n"))
+	}
+}

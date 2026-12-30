@@ -1243,7 +1243,10 @@ func (s *server) adopt(l *list) error {
 		if err != nil {
 			return fmt.Errorf("session %d: %w", is.ID, err)
 		}
+		is.ss.mu.Lock()
 		is.ss.prog = prog
+		is.ss.inputs() // which its clients were told as it was
+		is.ss.mu.Unlock()
 	}
 	for _, j := range l.Clients {
 		f := os.NewFile(uintptr(j.Socket), "client")
