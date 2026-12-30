@@ -32,6 +32,12 @@ fill = "z"
 kill = "x"
 tab_name = ","
 group_new = "C"
+swap_left = "H"
+layout_beside = "v"
+layout_below = "b"
+layout_tiled = "t"
+layout_main = "m"
+sync = "a"
 [chords]
 prev = "alt_left"
 next = "alt_right"
@@ -149,7 +155,8 @@ func TestTwoClientsOnAGroupShowTheSame(t *testing.T) {
 		text string
 	}{
 		{a, "\x02\\", "│"}, {b, "\x02-", "├"}, {a, "typed\r", "typed typed"}, {b, "\x1bh", ""}, {b, "left\r", "left left"}, {a, "\x1bH", ""},
-		{a, "\x1br", ""}, {b, "\x02z", "1:shZ"}, {a, "\x02z", "├"}, {a, "\x02c", "2:sh"}, {b, "\x02,edit\r", "2:edit"}, {a, altLeft, "2:edit-"},
+		{a, "\x1br", ""}, {b, "\x02z", "1:shZ"}, {a, "\x02z", "├"},
+		{b, "\x02H", ""}, {a, "\x02b", ""}, {b, "\x02v", ""}, {a, "\x02t", "┴"}, {b, "\x02m", "├"}, {a, "\x02a", "1:sh="}, {b, "all\r", "all all"}, {b, "\x02a", "1:sh "}, {a, "\x02c", "2:sh"}, {b, "\x02,edit\r", "2:edit"}, {a, altLeft, "2:edit-"},
 		{b, altShiftRight, ""}, {a, "\x02x", ""}, {b, altLeft, ""},
 	} {
 		step.by.keys <- []byte(step.keys)

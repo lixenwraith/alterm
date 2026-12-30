@@ -86,23 +86,33 @@ const (
 	CommandTab8
 	CommandTab9
 	CommandTab10
-	CommandTabName     // type the tab's name
-	CommandTabClose    // end every session of the tab, once that is typed
-	CommandMoveNext    // move the tab a place on along the strip
-	CommandMovePrev    // or back
-	CommandSplitRight  // start a session in a pane at the right of the one with the focus
-	CommandSplitDown   // or below it
-	CommandFocusLeft   // give the focus to the pane at the left
-	CommandFocusRight  // at the right
-	CommandFocusUp     // above
-	CommandFocusDown   // below
-	CommandBorderLeft  // move the pane's border a step to the left
-	CommandBorderRight // to the right
-	CommandBorderUp    // up
-	CommandBorderDown  // down
-	CommandFill        // have the pane fill its tab, or no more
-	CommandRotate      // have each pane take the place of the one before
-	CommandSend1       // send the pane to the first tab, the view staying, and so on
+	CommandTabName      // type the tab's name
+	CommandTabClose     // end every session of the tab, once that is typed
+	CommandMoveNext     // move the tab a place on along the strip
+	CommandMovePrev     // or back
+	CommandMoveGroup    // type the name of a group, and move the tab there, the view staying
+	CommandSplitRight   // start a session in a pane at the right of the one with the focus
+	CommandSplitDown    // or below it
+	CommandFocusLeft    // give the focus to the pane at the left
+	CommandFocusRight   // at the right
+	CommandFocusUp      // above
+	CommandFocusDown    // below
+	CommandSwapLeft     // have the pane change places with the one at the left
+	CommandSwapRight    // at the right
+	CommandSwapUp       // above
+	CommandSwapDown     // below
+	CommandBorderLeft   // move the pane's border a step to the left
+	CommandBorderRight  // to the right
+	CommandBorderUp     // up
+	CommandBorderDown   // down
+	CommandFill         // have the pane fill its tab, or no more
+	CommandRotate       // have each pane take the place of the one before
+	CommandLayoutBeside // have the tab's panes lie side by side
+	CommandLayoutBelow  // one below another
+	CommandLayoutTiled  // in rows of as many
+	CommandLayoutMain   // the one with the focus in the left half, the rest one below another beside it
+	CommandSync         // have what is typed in one of them typed in each, or no more
+	CommandSend1        // send the pane to the first tab, the view staying, and so on
 	CommandSend2
 	CommandSend3
 	CommandSend4
@@ -115,6 +125,7 @@ const (
 	CommandSendNext     // to the next tab, the view following
 	CommandSendPrev     // to the one before
 	CommandSendNew      // to a tab of its own
+	CommandSendGroup    // to one in the group whose name is typed, the view staying
 	CommandGroupNew     // type a new group's name, and start a session there
 	CommandGroupName    // type the group's name
 	CommandGroupEnd     // end every session of the group, once that is typed
@@ -224,18 +235,28 @@ var commands = [Commands]struct {
 	CommandTabClose:     {"tab_close", pressed},
 	CommandMoveNext:     {"move_next", pressed},
 	CommandMovePrev:     {"move_prev", pressed},
+	CommandMoveGroup:    {"move_group", pressed},
 	CommandSplitRight:   {"split_right", pressed},
 	CommandSplitDown:    {"split_down", pressed},
 	CommandFocusLeft:    {"focus_left", pressed},
 	CommandFocusRight:   {"focus_right", pressed},
 	CommandFocusUp:      {"focus_up", pressed},
 	CommandFocusDown:    {"focus_down", pressed},
+	CommandSwapLeft:     {"swap_left", pressed},
+	CommandSwapRight:    {"swap_right", pressed},
+	CommandSwapUp:       {"swap_up", pressed},
+	CommandSwapDown:     {"swap_down", pressed},
 	CommandBorderLeft:   {"border_left", pressed},
 	CommandBorderRight:  {"border_right", pressed},
 	CommandBorderUp:     {"border_up", pressed},
 	CommandBorderDown:   {"border_down", pressed},
 	CommandFill:         {"fill", pressed},
 	CommandRotate:       {"rotate", pressed},
+	CommandLayoutBeside: {"layout_beside", pressed},
+	CommandLayoutBelow:  {"layout_below", pressed},
+	CommandLayoutTiled:  {"layout_tiled", pressed},
+	CommandLayoutMain:   {"layout_main", pressed},
+	CommandSync:         {"sync", pressed},
 	CommandSend1:        {"send_1", pressed},
 	CommandSend2:        {"send_2", pressed},
 	CommandSend3:        {"send_3", pressed},
@@ -249,6 +270,7 @@ var commands = [Commands]struct {
 	CommandSendNext:     {"send_next", pressed},
 	CommandSendPrev:     {"send_prev", pressed},
 	CommandSendNew:      {"send_new", pressed},
+	CommandSendGroup:    {"send_group", pressed},
 	CommandGroupNew:     {"group_new", pressed},
 	CommandGroupName:    {"group_name", pressed},
 	CommandGroupEnd:     {"group_end", pressed},

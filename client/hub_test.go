@@ -40,6 +40,7 @@ type hubTab struct {
 	id, focus uint32
 	name      string
 	fill      bool
+	sync      bool
 	top       *hubPart
 }
 
@@ -112,17 +113,78 @@ func (h *hub) show(g *hubGroup, t *hubTab) {
 	}
 }
 
-// open puts pane id in a tab of its own
-func (h *hub) open(id uint32, at wire.Place) {
+// home is the group that a place names, made where there is none
+func (h *hub) home(at wire.Place) *hubGroup {
 	i := slices.IndexFunc(h.groups, func(g *hubGroup) bool {
 		return at.To == g.ID || at.To == 0 && g.Name == cmp.Or(at.Name, wire.MainGroup)
 	})
 	if i < 0 {
 		h.groups, i = append(h.groups, &hubGroup{Group: wire.Group{ID: h.number(), Name: cmp.Or(at.Name, wire.MainGroup)}}), len(h.groups)
 	}
-	g, t := h.groups[i], &hubTab{id: h.number(), focus: id, top: &hubPart{id: id}}
+	return h.groups[i]
+}
+
+// open puts pane id in a tab of its own
+func (h *hub) open(id uint32, at wire.Place) {
+	g, t := h.home(at), &hubTab{id: h.number(), focus: id, top: &hubPart{id: id}}
 	g.tabs = append(g.tabs, t)
 	h.show(g, t)
+}
+
+// move has the tab at i of g go to a place
+func (h *hub) move(g *hubGroup, i int, at wire.Place) {
+	to, t := h.home(at), g.tabs[i]
+	if to == g {
+		g.tabs = slices.Delete(g.tabs, i, i+1)
+	} else {
+		h.close(g, i)
+	}
+	if at.At < 1 || at.At > len(to.tabs) {
+		at.At = len(to.tabs) + 1
+	}
+	if to.tabs = slices.Insert(to.tabs, at.At-1, t); to != g {
+		h.show(to, t)
+	}
+}
+
+// lays has a tab's panes lie by a layout, id first where one is
+func (h *hub) lays(t *hubTab, layout int, id uint32) {
+	ids := t.top.panes()
+	evenly := func(down bool, of ...*hubPart) *hubPart {
+		if len(of) == 1 {
+			return of[0]
+		}
+		for k, part := range of {
+			part.share = (k+1)*wire.Whole/len(of) - k*wire.Whole/len(of)
+		}
+		return &hubPart{id: h.number(), down: down, parts: of}
+	}
+	each := func(ids []uint32) (of []*hubPart) {
+		for _, id := range ids {
+			of = append(of, &hubPart{id: id})
+		}
+		return of
+	}
+	switch layout {
+	case wire.LayBeside, wire.LayBelow:
+		t.top = evenly(layout == wire.LayBelow, each(ids)...)
+	case wire.LayTiled:
+		rows, cols := 1, 1
+		for rows*cols < len(ids) {
+			if rows++; rows*cols < len(ids) {
+				cols++
+			}
+		}
+		var of []*hubPart
+		for row := range slices.Chunk(ids, cols) {
+			of = append(of, evenly(false, each(row)...))
+		}
+		t.top = evenly(true, of...)
+	case wire.LayMain:
+		rest := slices.DeleteFunc(slices.Clone(ids), func(of uint32) bool { return of == id })
+		t.top = evenly(false, &hubPart{id: id}, evenly(true, each(rest)...))
+	}
+	t.fill = false
 }
 
 // put puts pane id at the right of another or below it
@@ -164,6 +226,7 @@ func (h *hub) take(id uint32) {
 		heir = j - 1
 	}
 	of.parts[heir].share += of.parts[j].share
+	t.sync = t.sync && len(ids) > 2
 	if of.parts = slices.Delete(of.parts, j, j+1); len(of.parts) == 1 {
 		one := *of.parts[0]
 		one.share = of.share
@@ -200,7 +263,7 @@ func (h *hub) tells(n uint32) *wire.Tree {
 			of.Tabs = append(of.Tabs, tab.id)
 			t.Tabs = append(t.Tabs, wire.Tab{ID: tab.id, Focus: tab.focus, Fill: tab.fill, Name: tab.name, Parts: tab.top.flat(0)})
 			for _, id := range tab.top.panes() {
-				p := wire.Pane{ID: id, Program: cmp.Or(h.program[id], "sh"), Dir: "/"}
+				p := wire.Pane{ID: id, Program: cmp.Or(h.program[id], "sh"), Dir: "/", Synced: tab.sync}
 				if h.marks[id] != nil {
 					h.marks[id](&p)
 				}
@@ -294,7 +357,7 @@ func (h *hub) changes(m *wire.Change) []wire.Message {
 			return h.ends(m.N, ids...)
 		}
 		h.groups[i].Name = m.Name
-	case wire.TabName, wire.TabMove, wire.TabShow, wire.TabClose, wire.TabRotate:
+	case wire.TabName, wire.TabMove, wire.TabShow, wire.TabClose, wire.TabRotate, wire.TabLay, wire.TabSync:
 		g, i := h.tab(func(t *hubTab) bool { return t.id == m.ID })
 		if g == nil {
 			return refuse()
@@ -305,11 +368,16 @@ func (h *hub) changes(m *wire.Change) []wire.Message {
 		case wire.TabShow:
 			h.show(g, t)
 		case wire.TabMove:
-			g.tabs = slices.Delete(g.tabs, i, i+1)
-			if m.At < 1 || m.At > len(g.tabs) {
-				m.At = len(g.tabs) + 1
+			h.move(g, i, m.Place)
+		case wire.TabLay:
+			if t.top.parts != nil {
+				h.lays(t, m.At, m.To)
 			}
-			g.tabs = slices.Insert(g.tabs, m.At-1, t)
+		case wire.TabSync:
+			if m.At != 0 && t.top.parts == nil {
+				return refuse()
+			}
+			t.sync = m.At != 0
 		case wire.TabClose:
 			return h.ends(m.N, t.top.panes()...)
 		case wire.TabRotate:
@@ -332,7 +400,7 @@ func (h *hub) changes(m *wire.Change) []wire.Message {
 				t.focus, t.fill = now[at], false
 			}
 		}
-	case wire.PaneFocus, wire.PaneFill, wire.PaneSend:
+	case wire.PaneFocus, wire.PaneFill, wire.PaneSend, wire.PaneSwap:
 		g, i := h.with(m.ID)
 		if g == nil {
 			return refuse()
@@ -345,12 +413,22 @@ func (h *hub) changes(m *wire.Change) []wire.Message {
 		case wire.PaneFill:
 			t.focus, t.fill = m.ID, m.At != 0
 		case wire.PaneSend:
-			h.take(m.ID)
-			if m.Side == 0 {
+			if m.Side == 0 && t.top.parts == nil {
+				h.move(g, i, m.Place)
+				break
+			}
+			if h.take(m.ID); m.Side == 0 {
 				h.open(m.ID, m.Place)
 			} else {
 				h.put(m.ID, m.Place)
 			}
+		case wire.PaneSwap:
+			a, j := t.top.in(m.ID)
+			b, k := t.top.in(m.To)
+			if a == nil || b == nil {
+				return refuse()
+			}
+			a.parts[j].id, b.parts[k].id = m.To, m.ID
 		}
 	case wire.SplitShare:
 		var set func(p *hubPart) bool

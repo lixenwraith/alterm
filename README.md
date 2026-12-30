@@ -309,11 +309,20 @@ where a window through XWayland is stretched and its letters with it.
 - `border_left`, `border_right`, `border_up` and `border_down` the pane's border a step that way
   ([`[panes]`](#settings)): its right one or its lower, or of the last in a row or a column its left one
   or its upper
+- `swap_left`, `swap_right`, `swap_up` and `swap_down` the pane in the place of the one that `focus_left` and its
+  like go to, and that one in its place; the focus goes along. In a tab that a pane fills nothing
 - `fill` the pane alone, over all of its tab, and back
 - `rotate` each pane in the place of the one before
+- `layout_beside`, `layout_below`, `layout_tiled` and `layout_main` the tab's panes side by side, one below another, in
+  rows of as many, or the one with the focus in the left half and the rest below one another beside it
+  ([pictures](doc/wire.md#a-layout))
+- `sync` what is typed in one of the tab's panes typed in each, as by [`alterm sync`](#panes-by-a-script), until it is
+  given again or one pane is left
 - `send_1` to `send_10` the pane sent to the tab at that place, below the one with the focus there, and
   this tab shown still; `send_next` and `send_prev` to the tab after or before, which is shown then; and
   `send_new` to a tab of its own
+- `send_group` the pane to a tab of its own in the group whose name is typed, and `move_group` the tab to that group,
+  whole as typed and made where there is none; the group shown stays that, for as long as it has a tab
 - `tab_name` a name for the tab, or with none typed its program's again; `move_next` and `move_prev`
   the tab a place on or back along the strip; `tab_close` every session of the tab ended
 - `group_new` a new group, by the name typed, or the one there is of that name; `group_name` another name
@@ -346,6 +355,11 @@ group_new = "C"
 group_end = "X"
 group_last = "S"
 group_find = "g"
+swap_left = "H"             # and J, K and L
+layout_beside = "alt_1"
+layout_below = "alt_2"
+layout_main = "alt_4"
+layout_tiled = "alt_5"
 
 [chords]
 prev = "alt_left"
@@ -536,8 +550,8 @@ alterm layout [-pane id] <beside | below | tiled | main>
 alterm sync [-pane id] <on | off>
 ```
 
-Each acts on the pane that `-pane` names by its session's id, and with none on the one it is run in
-(`ALTERM_SESSION`). Four panes with a program in each, whoever looks on or none does:
+Keys do the same to the pane with the focus ([above](#tabs-panes-and-groups)). Each of these acts on the pane that
+`-pane` names by its session's id, and with none on the one it is run in (`ALTERM_SESSION`). Four panes with a program in each, whoever looks on or none does:
 
 ```bash
 #!/bin/sh -e
@@ -900,18 +914,28 @@ tab_name = ""
 tab_close = ""
 move_next = ""       # the tab a place on along the strip
 move_prev = ""
+move_group = ""      # the tab to the group typed, made where there is none; this one is shown still
 split_right = ""
 split_down = ""
 focus_left = ""
 focus_right = ""
 focus_up = ""
 focus_down = ""
+swap_left = ""       # the pane and the one that focus_left goes to change places
+swap_right = ""
+swap_up = ""
+swap_down = ""
 border_left = ""
 border_right = ""
 border_up = ""
 border_down = ""
 fill = ""
 rotate = ""
+layout_beside = ""   # the tab's panes side by side
+layout_below = ""    # one below another
+layout_tiled = ""    # in rows of as many
+layout_main = ""     # that with the focus in the left half, and the rest one below another beside it
+sync = ""            # what is typed in one of the tab's panes typed in each, or no more
 send_1 = ""          # the pane to the first tab on the strip, and so on
 send_2 = ""
 send_3 = ""
@@ -925,6 +949,7 @@ send_10 = ""
 send_next = ""
 send_prev = ""
 send_new = ""        # the pane to a tab of its own
+send_group = ""      # and to one in the group typed, as move_group has it
 group_new = ""
 group_name = ""
 group_end = ""
@@ -986,18 +1011,28 @@ tab_name = ""
 tab_close = ""
 move_next = ""
 move_prev = ""
+move_group = ""
 split_right = ""
 split_down = ""
 focus_left = ""
 focus_right = ""
 focus_up = ""
 focus_down = ""
+swap_left = ""
+swap_right = ""
+swap_up = ""
+swap_down = ""
 border_left = ""
 border_right = ""
 border_up = ""
 border_down = ""
 fill = ""
 rotate = ""
+layout_beside = ""
+layout_below = ""
+layout_tiled = ""
+layout_main = ""
+sync = ""
 send_1 = ""
 send_2 = ""
 send_3 = ""
@@ -1011,6 +1046,7 @@ send_10 = ""
 send_next = ""
 send_prev = ""
 send_new = ""
+send_group = ""
 group_new = ""
 group_name = ""
 group_end = ""

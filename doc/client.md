@@ -44,8 +44,12 @@ lays out its frames and `config` reads its settings.
 - A session beside a pane is asked for at the size it has once it is there (`split`), so its program
   starts at that and is told no other.
 - To a side is the pane whose edge the line there touches; of several the one that had the focus last by
-  the client's count; past the tab's edge those at the other. A border's step goes as far as the panes
+  the client's count; past the tab's edge those at the other (`client.aside`), and so for a swap. A border's step goes as far as the panes
   on either side of it each keep a cell, and is told in shares that give the same cells again.
+- A pane or a tab sent to a group by its name is asked for by that name and not by a number (`wire.Place`), so the server
+  tells whether there is one and makes it. The group sent to shows what came, and the client the group it did.
+- What a script does by `alterm swap`, `send`, `layout` and `sync` a key does by the same change of the tree, and a refusal
+  is in the server's words.
 - With the group gone the client shows the one it showed before, or else the one that comes to its place,
   and with the last it ends.
 

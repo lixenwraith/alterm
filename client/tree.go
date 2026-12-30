@@ -545,20 +545,52 @@ func splits(side uint8) func(*client, *session) {
 	return func(c *client, s *session) { c.start(nil, wire.Place{Side: side, To: s.id}, "", nil) }
 }
 
-// focuses is the command that gives the focus to the pane on a side, of several the one that had it
-// last, or else the first
+// aside is the pane on a side of s's, 0 for none: of several the one that had the focus last, or else
+// the first
+func (c *client) aside(s *session, side int) (to uint32) {
+	l, used := whole(c.tab.Parts, c.area(c.bared())), uint64(0)
+	for _, id := range l.beside(s.id, side) {
+		if r := c.record(id); to == 0 || r.used > used {
+			to, used = id, r.used
+		}
+	}
+	return to
+}
+
+// focuses is the command that gives the focus to the pane on a side
 func focuses(side int) func(*client, *session) {
 	return func(c *client, s *session) {
-		l := whole(c.tab.Parts, c.area(c.bared()))
-		to, used := uint32(0), uint64(0)
-		for _, id := range l.beside(s.id, side) {
-			if r := c.record(id); to == 0 || r.used > used {
-				to, used = id, r.used
-			}
-		}
-		if to != 0 {
+		if to := c.aside(s, side); to != 0 {
 			c.change(&wire.Change{Do: wire.PaneFocus, ID: to})
 		}
+	}
+}
+
+// swaps is the command that has the pane change places with that one, where both are shown. The focus goes along.
+func swaps(side int) func(*client, *session) {
+	return func(c *client, s *session) {
+		if to := c.aside(s, side); to != 0 && len(c.panes) > 1 {
+			c.change(&wire.Change{Do: wire.PaneSwap, ID: s.id, Place: wire.Place{To: to}})
+		}
+	}
+}
+
+// lays is the command that has the tab's panes lie by a layout, that pane first where one is
+func lays(layout int) func(*client, *session) {
+	return func(c *client, s *session) {
+		if len(c.tab.Parts) > 1 {
+			c.change(&wire.Change{Do: wire.TabLay, ID: c.tab.ID, Place: wire.Place{At: layout, To: s.id}})
+		}
+	}
+}
+
+// syncTab has what is typed in one of the tab's panes typed in each, or no more
+func (c *client) syncTab(*session) {
+	if m := (&wire.Change{Do: wire.TabSync, ID: c.tab.ID}); len(c.tab.Parts) > 1 {
+		if !c.synced {
+			m.At = 1
+		}
+		c.change(m)
 	}
 }
 
@@ -608,6 +640,27 @@ func (c *client) nameGroup(*session) {
 	c.asksFor("group's name", func(c *client, name string) {
 		if name != "" {
 			c.change(&wire.Change{Do: wire.GroupName, ID: id, Place: wire.Place{Name: name}})
+		}
+	})
+}
+
+// sendToGroup types the name of a group and sends the pane to a tab of its own there, and moveToGroup the tab: the
+// server makes the group where there is none, and this client shows the one it did. In the group it is in already the
+// pane goes to a tab of its own, and the tab nowhere.
+func (c *client) sendToGroup(s *session) {
+	id := s.id
+	c.asksFor("send pane to group", func(c *client, name string) {
+		if g, tab := placeOf(&c.tree, id); name != "" && (g == nil || g.Name != name || len(tab.Parts) > 1) {
+			c.change(&wire.Change{Do: wire.PaneSend, ID: id, Place: wire.Place{Name: name}})
+		}
+	})
+}
+
+func (c *client) moveToGroup(*session) {
+	id, from := c.tab.ID, c.group
+	c.asksFor("move tab to group", func(c *client, name string) {
+		if g := c.groupOf(from); name != "" && (g == nil || g.Name != name) {
+			c.change(&wire.Change{Do: wire.TabMove, ID: id, Place: wire.Place{Name: name}})
 		}
 	})
 }

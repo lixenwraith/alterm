@@ -139,7 +139,7 @@ var others = map[string][]string{
 // their tables, a few at another value than the default, with comments
 func some(seed uint64) string {
 	r := rand.New(rand.NewPCG(seed, 1))
-	share, moved := r.Float64(), r.Float64()/12
+	share, moved := r.Float64(), r.Float64()/16
 	pick := func(of ...string) string { return of[r.IntN(len(of))] }
 	comment := func() string { return pick("", "", "", "# mine", "# [not] = a \"table\"", "#") }
 	chord := func() string {
