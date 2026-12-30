@@ -481,11 +481,15 @@ func TestALinesRegistersAreTheClipboard(t *testing.T) {
 			if is, _ := c.focus.line.is(); is != "ab cd" {
 				t.Errorf("%q before the clipboard is here", is)
 			}
-			for len(d.events) > 0 {
-				c.event(<-d.events)
-			}
+			c.pulledIs(<-c.pulled())
 			if is, _ := c.focus.line.is(); is != "ab cdfrom outsid" {
 				t.Errorf("clipboard = %v: \"+p has the line be %q", all, is)
+			}
+			d.boards[terminal.SelectionClipboard] = ""
+			press("\"+px") // of which the key behind it alone does anything
+			c.pulledIs(<-c.pulled())
+			if is, _ := c.focus.line.is(); is != "ab cdfrom outsi" {
+				t.Errorf("clipboard = %v: \"+p of an empty one has the line be %q", all, is)
 			}
 			press("a\r")
 			if c.message != notShown {

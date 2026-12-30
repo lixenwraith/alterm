@@ -266,9 +266,89 @@ func TestNestedACursorsColorIsSentOnceAChange(t *testing.T) {
 	}
 }
 
+// The cursor of the pane with the focus is in the color its program set, ahead of the settings' for its shape, from the
+// update that says one to the next that does, and in the settings' or the terminal's again behind one that gives it back;
+// but the mode's, a text's as it is typed and a window's without the focus that has a color of its own. A pane attached
+// to anew has none till an update says one.
+func TestTheCursorIsInTheColorItsProgramSet(t *testing.T) {
+	const amber, dull, green, red = 0xffb000, 0x555555, 0x2ee66b, 0xff0000
+	for _, c := range []struct {
+		text      string
+		own, away uint32 // the settings' own, and what a window without the focus has: 0 for the program's or none
+	}{
+		{"", 0, 0}, {`color = "#ffb000"`, amber, 0}, {`window_unfocused = { color = "#555555" }`, 0, dull}, {`block = { color = "#ffb000", as = "bar" }`, amber, 0},
+	} {
+		for _, window := range []bool{true, false} {
+			p := newPointed(t, "[cursor]\n"+c.text+"\n", window, 3)
+			is := func(what string, want uint32) {
+				t.Helper()
+				p.owed = true
+				p.draw()
+				got := uint32(0)
+				if at := p.term.placed; at.Colored {
+					got = uint32(at.Color.R)<<16 | uint32(at.Color.G)<<8 | uint32(at.Color.B)
+				}
+				if got != want {
+					t.Errorf("%q, in a window %v, %s: the cursor is in #%06x, want #%06x", c.text, window, what, got, want)
+				}
+			}
+			sets := func(id, of uint32) { // 0 gives it back
+				if p.at[id].State.CursorColor, p.at[id].Recolored = of, true; of != 0 {
+					p.at[id].State.CursorColor |= 1 << 24
+				}
+				p.asks(id, block, true)
+				p.at[id].Recolored = false
+			}
+			for id := uint32(1); id < 5; id++ {
+				p.asks(id, block, true)
+			}
+			is("none set", c.own)
+			sets(1, green)
+			sets(2, red)
+			is("one set", green)
+			p.at[1].State.CursorColor = 0
+			p.asks(1, block, true)
+			is("behind an update that says none", green)
+			p.event(terminal.Event{Type: terminal.EventFocus})
+			want := uint32(green)
+			if window && c.away != 0 {
+				want = c.away
+			}
+			is("without the focus", want)
+			p.event(terminal.Event{Type: terminal.EventFocus, Focused: true})
+			p.enter(p.focus)
+			is("in the mode", c.own)
+			p.leaveMode(p.focus)
+			p.asksFor("a name", func(*client, string) {})
+			is("a text typed", c.own)
+			p.untyped()
+			is("both left", green)
+			shows(p.client, ofFour(1, 2, false))
+			is("another pane's", red)
+			shows(p.client, ofFour(2, 3, false))
+			is("that of one that set none", c.own)
+			sets(1, 0)
+			shows(p.client, ofFour(3, 1, false))
+			is("given back", c.own)
+			sets(1, green)
+			p.enter(p.find(2))                  // by which it is kept
+			shows(p.client, ofFour(4, 1, true)) // the others are hidden
+			shows(p.client, ofFour(5, 2, false))
+			for id := uint32(2); id < 5; id++ {
+				p.asks(id, block, true)
+			}
+			p.leaveMode(p.find(2))
+			is("attached to anew", c.own)
+			p.use(p.cfg)
+			shows(p.client, ofFour(6, 1, false))
+			is("the settings read again", green)
+		}
+	}
+}
+
 // A client tells the colors it draws in as it starts and as one of them is another, once: in a window the
-// settings', nested none of the terminal's own, and in both the cursor's, as the program with the focus has
-// it, whatever the mode's is and the focus of the window
+// settings', nested the terminal's own as that answers, asked again as the settings are read, and in both the
+// cursor's, as the program with the focus has it, whatever the mode's is and the focus of the window
 func TestAClientTellsTheColorsItDrawsIn(t *testing.T) {
 	const own, green, amber = `foreground = "#c0caf5"` + "\n", 0x12ee66b, 0x1ffb000
 	colored := "[cursor]\nblock = { color = \"#ffb000\" }\nbar = { color = \"#2ee66b\" }\nwindow_unfocused = { color = \"#555555\" }\n[colors]\n" + own
@@ -299,6 +379,9 @@ func TestAClientTellsTheColorsItDrawsIn(t *testing.T) {
 					want[i] = 1<<24 | uint32(of.R)<<16 | uint32(of.G)<<8 | uint32(of.B)
 				}
 				want[256], want[257] = fg, 1<<24
+			}
+			for which, of := range d.own {
+				want[which] = 1<<24 | uint32(of.R)<<16 | uint32(of.G)<<8 | uint32(of.B)
 			}
 			for len(want) > 0 && want[len(want)-1] == 0 {
 				want = want[:len(want)-1]
@@ -348,6 +431,25 @@ func TestAClientTellsTheColorsItDrawsIn(t *testing.T) {
 		c.use(set(t, ""))
 		c.draw()
 		told("none set", 0x1c0c0c0, 0)
+		if window {
+			if d.asks > 0 {
+				t.Error("a window is asked for colors of its own")
+			}
+			continue
+		}
+		if d.asks != 4 {
+			t.Errorf("the terminal was asked for its colors %d times, as it started and as its settings were read", d.asks)
+		}
+		answers := func(own map[terminal.TermColor]color.RGB) {
+			d.own = own
+			c.event(terminal.Event{Type: terminal.EventColors})
+		}
+		answers(map[terminal.TermColor]color.RGB{terminal.ColorForeground: {}, terminal.ColorBackground: {R: 0xff, G: 0xff, B: 0xf0}, 4: {B: 0xee}})
+		told("the terminal's answer", 0, 0)
+		answers(d.own)
+		told("the same again", 0, 1)
+		answers(map[terminal.TermColor]color.RGB{terminal.ColorForeground: {R: 9}, terminal.ColorBackground: {}, 4: {B: 0xee}})
+		told("another theme of the terminal's", 0, 0)
 	}
 }
 

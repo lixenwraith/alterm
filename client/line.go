@@ -58,14 +58,14 @@ type line struct {
 	took       time.Duration // how long the last answer did
 	returning  bool          // the line comes back with an answer, and then to the mode of commands
 	leaves     bool
-	interrupts bool // it is handed over for an interrupt, and then
-	broken     bool // the one that comes next is waited for
-	pauses     bool // the shell does not read, which fish does not for a moment as it runs what a key is bound to
-	settles    bool // it was entered, and may go on, or be there still
-	pulls      func()
+	interrupts bool    // it is handed over for an interrupt, and then
+	broken     bool    // the one that comes next is waited for
+	pauses     bool    // the shell does not read, which fish does not for a moment as it runs what a key is bound to
+	settles    bool    // it was entered, and may go on, or be there still
+	pulls      *pull   // the selection that a command puts, nil for none asked for
 	queue      []early // the keys that wait for any of this
 	step       step
-	due, until time.Time // for that, and the last that keys wait for a clipboard, a line or a shell that reads
+	due, until time.Time // for that, and the last that keys wait for a line or a shell that reads
 	lingers    time.Time // until when the text stays, for the shell's own to take its place
 
 	keys     []config.Pressed // those of a command's so far
@@ -635,13 +635,8 @@ func (c *client) dues() {
 		if past(l.lingers) {
 			l.lingers, c.owed = time.Time{}, true
 		}
-		if past(l.until) { // nothing is on the clipboard, or nothing took the interrupt
+		if past(l.until) { // nothing took the interrupt
 			l.until = time.Time{}
-			if l.pulls != nil {
-				l.pulls = nil
-				l.text.Count()
-				c.replays(s)
-			}
 			if l.broken || l.pauses {
 				text, _ := l.is()
 				l.moved = l.moved || l.pauses && text != ""
@@ -1019,7 +1014,8 @@ func (c *client) typesIn(s *session, char string) {
 // puts reports whether the character that the line waits for names a register to be put
 func (l *line) puts() bool { return l.text.Mode() == edit.Inserting || l.text.Mode() == edit.Replacing }
 
-// pullsFor has what a register of the system's holds be asked for, in a window, and do done once it is here
+// pullsFor has what a register of the system's holds be asked for, in a window, and do done once it is here: with
+// nothing there the command is let go of
 func (c *client) pullsFor(s *session, r rune, do func()) bool {
 	sel := terminal.SelectionClipboard
 	switch {
@@ -1030,10 +1026,24 @@ func (c *client) pullsFor(s *session, r rune, do func()) bool {
 		sel = c.primary()
 	}
 	l := s.line
-	l.pulls, l.until = do, time.Now().Add(readMost)
-	c.pulling = r
-	c.pasted(sel)
-	c.winds()
+	var asked *pull
+	asked = c.pull(sel, func(text string) {
+		if s.line != l || l.pulls != asked {
+			return // the line went meanwhile
+		}
+		if l.pulls = nil; text == "" {
+			l.text.Count()
+		} else {
+			was := l.text.Buffer.String()
+			c.vi.Registers.Hold(r, strings.ReplaceAll(text, "\r\n", "\n"))
+			do()
+			l.marks(was, false)
+			l.pressed, c.owed = "", true
+			c.empties(s)
+		}
+		c.replays(s)
+	})
+	l.pulls = asked
 	return true
 }
 
@@ -1149,23 +1159,14 @@ func (c *client) pastesIn(s *session, text string) {
 	c.empties(s)
 }
 
-// pasteEdited has a paste be the line's of the pane with the focus, where it is edited here, or, asked for by a
-// command that puts it, that register's; and reports whether it is
+// pasteEdited has a paste be the line's of the pane with the focus, where it is edited here, and reports whether
+// it is
 func (c *client) pasteEdited(ev terminal.Event) bool {
 	s := c.focus
 	if s == nil || s.line == nil {
 		return false
 	}
 	switch l := s.line; {
-	case l.pulls != nil:
-		do, was := l.pulls, l.text.Buffer.String()
-		l.pulls, l.until = nil, time.Time{}
-		c.vi.Registers.Hold(c.pulling, strings.ReplaceAll(ev.Text, "\r\n", "\n"))
-		do()
-		l.marks(was, false)
-		l.pressed, c.owed = "", true
-		c.empties(s)
-		c.replays(s)
 	case l.waits():
 		if len(l.queue) < queueMost {
 			l.queue = append(l.queue, early{ev, c.frames})

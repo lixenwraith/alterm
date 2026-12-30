@@ -145,6 +145,14 @@ a selection by keys, and
 .B d
 detaches: the client ends, and all it showed goes on.
 The settings file has every command and its keys.
+.SH ENVIRONMENT
+.TP
+.B TERMINAL_WINDOW
+.B x11
+has the window on X11, through XWayland where the desktop is Wayland's, and
+.B wayland
+on Wayland alone.
+With neither it is on Wayland where a compositor is there, and else on X11.
 .SH FILES
 .TP
 .I ~/.config/alterm/alterm.toml

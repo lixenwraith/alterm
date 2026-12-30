@@ -19,6 +19,7 @@ var fetches = [...]func(*client, *session, *wire.Fetched){
 	wire.FetchLink:     (*client).resolved,
 	wire.FetchColors:   (*client).recolored,
 	wire.FetchClusters: (*client).learned,
+	wire.FetchLine:     (*client).lined,
 }
 
 // fetched takes what the client asked for beside a session's updates

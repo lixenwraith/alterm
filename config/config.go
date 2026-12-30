@@ -336,13 +336,13 @@ const MaxHistory = 1_000_000
 
 // textLeast and textMost bound text_size, as the window does: its font's smallest cell, and
 // four times its own
-const textLeast, textMost = 12, 96
+const textLeast, textMost = 7, 96
 
 // TextSizes are the pixels a line is tall at each step of the window's zoom, the display's
 // own, of which density make one of text_size's: every even one, as far as the window takes
 // them. Its font draws each for itself, and an odd one that text_size names too.
 func TextSizes(density float64) (sizes []int) {
-	for size := textLeast; float64(size) <= textMost*density; size += 2 {
+	for size := textLeast + textLeast&1; float64(size) <= textMost*density; size += 2 {
 		sizes = append(sizes, size)
 	}
 	return sizes
@@ -353,7 +353,7 @@ type Config struct {
 	Frontend        Frontend
 	Maximized       bool              // the window opens filling its screen
 	VSync           bool              // each frame of the window's waits for the screen's refresh
-	TextSize        int               // the pixels a line is tall as the window opens, on Windows times its display's scale
+	TextSize        int               // the pixels a line is tall as the window opens, on Windows and Wayland times its screen's scale
 	FallbackFonts   []string          // the window's fonts for what Hack lacks: whole paths, some with a # and a face's number
 	Strip           Strip             // when the strip of tabs has a row of its own, and what stands on it
 	Panes           Panes             // how a tab's panes are told apart, and how far a line between them moves
@@ -1134,8 +1134,8 @@ func untaken(data []byte, err error) Refusal {
 		return refusal(data, []fault{{key: "strip", why: fmt.Sprintf("strip: it is a table now, [strip], and in that row = %q%s", was, writes)}})
 	}
 	f := fault{why: err.Error()}
-	if at, ok := errors.AsType[*conf.KeyError](err); ok {
-		f = fault{key: at.Path, why: at.Error()}
+	if at, ok := errors.AsType[*conf.KeyError](err); ok { // whose own words have its line
+		f = fault{key: at.Path, why: fmt.Sprintf("%s: %v", at.Path, at.Err)}
 	}
 	return refusal(data, []fault{f})
 }

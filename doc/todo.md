@@ -27,37 +27,6 @@ over what says that what is typed goes to each pane (`Pane.Synced`): who types t
   lit as the focus's is
 - a command of the settings that turns it on and off, and one for each layout, `main` for the pane with the focus
 
-## The strip does not say that the server is an older alterm
-
-- Priority: P2
-- Affected files: `client/`
-
-A server goes on as the alterm it was started as, and names it in its `Hello` (`Hello.Alterm`), which the client reads
-past. Closes with:
-
-- the strip naming `alterm replace` where `wire.Older` has the server's before the client's own, `core.Build`
-- `Hellos` set in the client's `Watch`, and a handler of the `Hello` that another alterm then says as it takes the
-  server's place, by which that is said no more, or is said
-
-## The cursor is not drawn in the color a program set
-
-- Priority: P2
-- Affected files: `client/cursor.go`
-
-An `Update` with `Recolored` set has the color a program set for the cursor (`State.CursorColor`, 0 for none), and the
-client passes over it. Closes with the pane's cursor drawn in it, ahead of the settings' `color`: kept from an update to
-the next that says one, and none behind an `Attached`.
-
-## A command's line is copied as the screen has it
-
-- Priority: P2
-- Affected files: `client/marks.go`
-
-`command_copy` takes the cells from the line's mark to the output's, with the `>` ahead of a line that goes on and a
-prompt at the right. Closes with the line that the shell said asked for by the number that the output's mark has
-(`Found.Command`, a `Fetch` of `wire.FetchLine`), and the cells where that has none. It is a program's bytes: the
-clipboard takes it as it is, and the strip shows it cleaned.
-
 ## The mode that selects has keys of its own beside vi's
 
 - Priority: P3
@@ -101,17 +70,6 @@ Each closes with a command. For the last a client keeps the tab it shows, and th
 the server and the wire need nothing. Open is which of the two the next client finds, and what `alterm focus` then
 does for a client that goes its own way.
 
-## The window's edge keeps its color as the settings are read again
-
-- Priority: P2, with alterm's next terminal
-- Affected files: `client/`, `cmd/alterm/gui.go`
-
-A window takes the color of its pixels past the last whole cell as it opens (`Backdrop`), so a
-`background` read again is theirs at alterm's next start alone, and beside a pane with a `ground` that
-reaches the window's edge they stay in the `background`. Closes with alterm on terminal v0.45.0, whose
-window sets it (`SetBackdrop`): to the settings' as the client takes them, and to the pane's with the
-focus, its ground or its program's color, where that one is alone.
-
 ## FreeBSD is run in qemu alone
 
 - Priority: P2
@@ -124,27 +82,14 @@ reads and a session's start, under emulation, where its leader nearly doubles it
 Closes with that check run on FreeBSD, and the benchmarks, bench and the start on
 bare metal (lixenwraith/scratch's `alterm-eval/bench.sh`).
 
-## A start pays for lixenwraith/config
-
-- Priority: P2, after config's next version
-- Affected files: `config/`, `doc/client.md`
-
-A nested client shows its first frame 0.4 ms later since its settings are read by config v0.8.1, and 0.6
-where the file has every key. Closes with a start timed again on config's next version, as
-[client.md](client.md#measured) has it, and with `config.loose` gone if a path of a list's own type costs no
-more there.
-
-## A view finds its line on a new width by its text
+## What is selected is dropped on a new width
 
 - Priority: P3
 - Affected files: `client/history.go`, `client/mode.go`, `client/selection.go`
 
-A view scrolled back reads history around where it should be and looks for what it showed, 16,384 rows either way at
-most, and what is selected is dropped. The server answers where a cell went (`wire.Where`, by a `Found`). Closes with:
-
-- the view's first cell asked for as an update numbers the lines anew, and the view placed by the answer; the text is
-  looked for as now where that has none
-- the mode's cursor, a selection's two ends and the match a search is at asked for beside it, and kept
+A view is placed by where a new width put its first cell (`wire.Where`), and what is selected goes, a search that is
+out is asked for again, and the mode's cursor stays as many rows from the view's first. Closes with the mode's cursor, a
+selection's two ends and the match a search is at asked for beside that cell, and kept.
 
 ## A search takes no regular expression
 
@@ -203,24 +148,6 @@ memory. Closes with:
 - a file mapped and not read: Noto Sans CJK's 19 MB are open in 1 ms so, and in 8 as they are;
 - a family's name taken in a path's place, found by font's `Names`;
 - the system's fonts found where the setting names none.
-
-## Nested, a program is told xterm's colors and not the terminal's
-
-- Priority: P3, after terminal has the call
-- Affected files: `client/cursor.go`
-
-The client says none of the colors of the terminal it is nested in, as it cannot ask for them, so a program that goes
-by the background takes a light terminal for a dark one. Closes with a call of terminal's that asks (OSC 4, 10 and 11)
-and hands on what is answered, and `client.tellColors` saying it.
-
-## A window's paste says not whom it is for
-
-- Priority: P3, after terminal's window has the call
-- Affected files: `client/selection.go`
-
-A selection that a program asked for comes as any paste does, and one that is empty not at all: the program then waits
-a second to be told so, and the user's own paste behind it as long. Closes with a call of terminal's window that hands
-a selection's text to who asked, an empty one's too, and `client.reads` gone.
 
 ## The system's name is the server's
 

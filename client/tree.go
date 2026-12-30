@@ -433,7 +433,7 @@ func (c *client) meet(s *session) {
 		c.put(&wire.Resize{Session: s.id, Cols: is[0], Rows: is[1]})
 		return
 	}
-	s.attached, s.applied, s.joined = true, false, time.Now()
+	s.attached, s.applied, s.joined, s.ink = true, false, time.Now(), 0 // which the first update says
 	s.of.joins++
 	c.put(&wire.Attach{Session: s.id, Cols: is[0], Rows: is[1]})
 }

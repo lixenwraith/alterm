@@ -13,6 +13,8 @@ lays out its frames and `config` reads its settings.
 - Clients that start at once start a server each: the first to lock the socket's directory
   serves them all. One whose own left the socket to another asks again, twice at most, as
   that has its lock a moment before it listens.
+- The server's `Hello` says which alterm it is. Of an older one than this (`wire.Older`) the strip names what puts this
+  one in its place, until a key, or until another that takes the place says a `Hello` of its own (`client.serves`).
 - `Hello` each way, then a `Watch`, whose first `Tree` has every group. `alterm` shows the
   `Last`, or starts a session in `main` where there is none, and `attach` the group asked for,
   its tab and its pane where that is a session's; `new` starts one, whose group it shows once
@@ -80,8 +82,8 @@ lays out its frames and `config` reads its settings.
   a tee's stem and `►` reach its edge, `▸` leaves 10 rows of the line empty, and `🭬` 8. So the window draws a wedge
   (`lineFace`), as a face of its font asked for runes of a private plane (`view.DrawnWedge`): the font's own line at
   that size, and on it a tip that ends a tenth of the cell's width from its edge. A block has it cut out, and a half
-  from behind. A double line at the pane's left leaves no room for one in a cell of 6 pixels, a text of
-  12 or 13. The face is there only where the settings ask for such a mark or a band as the window opens, as with any the
+  from behind. A line that leaves one pixel of its cell has no room for one: a double line at the pane's left in a
+  cell of 6 pixels, a text of 11 to 13, and more that are upright in one of 5 or 4, a text of 10 and under. The face is there only where the settings ask for such a mark or a band as the window opens, as with any the
   window's GPU holds room for 8 MiB of glyphs.
 - Panes are dimmed, and the one with the focus given a ground of its own, as their rows are drawn
   (`view.Pane.dress`): a frame costs that for the rows an update marks and no more. The ground is one of the
@@ -190,6 +192,9 @@ lays out its frames and `config` reads its settings.
 
 - `view` gives the cursor of the pane with the focus as its program has it, or the mode's, and the client
   makes of that the settings' (`client.styled`): its shape, its color and whether it is shown now.
+- The color its program set goes ahead of the settings' for its shape, but for the mode's cursor, a text's as it is typed
+  and a window's without the focus. An update says it as it changes alone, so it is kept with the session (`session.ink`),
+  and is none behind an attach till one says it.
 - Its color is terminal's to draw (`SetCursorColor`), told ahead of the frame that shows it as it comes to be
   another, so nested it goes in that frame's update, once a change. The cursors of panes without the focus are
   laid in cells (`view.View.idle`) for one frame, a block as they are reversed and a line as they are
@@ -314,7 +319,7 @@ lays out its frames and `config` reads its settings.
 
 ## How a client ends
 
-- The client ends as the last group goes, as its window is closed, and as the X server
+- The client ends as the last group goes, as its window is closed, and as the X server or the compositor
   the window is on goes away, which the window posts as its close. One that goes in the
   middle of a close changes nothing of it. (With a libX11 before 1.7 Xlib ends the process
   in both.) Each ends the client alone: the server is a process of its own, and its
@@ -370,17 +375,20 @@ lays out its frames and `config` reads its settings.
   acknowledged with no frame drawn, as that would show rows gone since.
 - Scrolled back, a view keeps the text it begins with on its first line, never past
   the oldest held: by `State.Lines` as output arrives, and as a height sends lines to
-  history and takes them back. A new width cuts the lines into other rows, and no
-  message says where one went, so the client looks for what the view showed
-  (`view.Shown`): the runes drawn and where each line ends, which no width changes.
-  It starts as far into the rows held as the view was and goes outward, 16,384 rows
+  history and takes them back. A new width cuts the lines into other rows, so the client asks
+  where the cell went that the view began with (`Where`, `client.goes`), and the view begins with
+  the row that has it. It is asked for by the numbers it had first, though many widths come behind
+  one another, until the view is scrolled: so a zoom, or a drag of the window's corner, leaves the text
+  where it was, and once undone the lines that were there.
+- The frame waits for that answer as for history's rows, 50 ms at most, and asks for those behind it, once. One of
+  lines numbered as an update still to come has them has the last one acknowledged with no frame drawn, and of lines
+  numbered anew since it is asked again.
+- Where the server knows of none, as of a line whose beginning history let go of, or does not say in time, the
+  client looks for what the view showed (`view.Shown`): the runes drawn and where each line ends, which no width
+  changes. It starts as far into the rows held as the view was and goes outward, 16,384 rows
   either way at most, the nearest place first; the screen's rows under a view a few
-  lines back tell two such places apart, but where a prompt was drawn again since.
-- So a zoom, or a drag of the window's corner, leaves the text where it was, and once
-  undone the lines that were there, until the view is scrolled. By the rows alone, as
-  far from the screen's top as before, one zoom step in 80 columns of `ls -la`, three
-  pages back, left none of the lines it showed. Text found nowhere, written over or
-  off the end of a full history, leaves the view as far into the rows as it was.
+  lines back tell two such places apart, but where a prompt was drawn again since. Text found nowhere,
+  written over or off the end of a full history, leaves the view as far into the rows as it was.
 - Lines numbered anew let the rows kept and a selection go. The alternate screen,
   whose program draws every row, takes the view live, as a taller screen does that
   holds all the view showed.
@@ -445,8 +453,8 @@ lays out its frames and `config` reads its settings.
 - A text is taken a line after another as they come, 4,096 rows an answer, and no more of
   them kept as cells than the view wants. One past 16 MiB, more than any terminal or window
   takes, is left there, and the strip says it was not copied.
-- On a new size the view begins with the text it did, found as a view scrolled back finds
-  it, or above it where there are not as many lines under it, and its cursor stays as many
+- On a new size the view begins with the text it did, placed as a view scrolled back is,
+  or above it where there are not as many lines under it, and its cursor stays as many
   rows from it: the size undone, both are where they were.
 - A search's answer (`Found`) is by its number, and one ended since is dropped. On a line of
   an update still to come it waits for that; on a line history let go of since it is none
@@ -486,6 +494,10 @@ lays out its frames and `config` reads its settings.
   another's.
 - Where the lines are numbered anew under a look, or a mark is on a line of an update still to come, it begins
   again behind that update, from the view as a new width has it.
+- A command's line is asked for by the number its output's mark has (`client.asksLine`), a `Fetch` behind the marks, and
+  handed on as it is; the strip shows it with nothing in it that a terminal acts on. In the mode the cells are selected
+  that hold it, where it is of one line (`view.Along`), else all there are up to the output, and as long as they are the
+  ones selected their text is that line (`selection.said`). With none said it is what the cells hold.
 - A text is handed to the clipboard by a selection that no frame shows (`unshown`), so it is taken as any is: its
   lines as they come, 4,096 an answer, and none kept. The one there was is back behind it, or as another command
   comes first, some 50 ms on: nothing is copied then, and the strip says so.
@@ -573,13 +585,13 @@ Marks, a line that begins, answers: a client cannot tell who did.
   wide as its line is tall, and the window is asked for odd lines too
   (`window.Config.OddLines`): one of 17 pixels has the cell of 16, 8 wide, with a row
   more between lines.
-- The zoom steps through every even size from 12 to 96, `config.TextSizes`, which a test
+- The zoom steps through every even size from 8 to 96, `config.TextSizes`, which a test
   holds to the font: every size a window takes whose cell is twice as tall as wide.
-  `text_size` opens it at any from 12 to 96; a step from an odd one lands on the next
-  even one, and `zoom_reset` goes back to it.
-- The steps are the display's own pixels, which a line is `Density` times its size of. A
-  Windows display's scale is in that, and the window takes 96 times it: at 150 % one that
-  opens at 24 is 36 pixels a line, and the steps go on from 96 to 144.
+  `text_size` opens it at any from 7 to 96; a step from an odd one lands on the next
+  even one, and `zoom_reset` goes back to it. Under 12 an odd line has the cell of the even one above it, 5 wide by 9.
+- The steps are the display's own pixels, which a line is `Density` times its size of. The scale of a
+  Windows display is in that, and on Wayland that of the screen the window is on, and the window takes 96 times it:
+  at 150 % one that opens at 24 is 36 pixels a line, and the steps go on from 96 to 144. On X11 it is 1.
 - The font holds no wide rune. Signs and letters of one column that Hack lacks are in
   it from DejaVu Sans Mono, and a rune in neither is drawn by the first face of
   `fallback_fonts` that has it, asked at the cell's size, or is ▯. Each
@@ -593,7 +605,24 @@ Marks, a line that begins, answers: a client cannot tell who did.
 - The window's manager resizes it by the cell a zoom left, so an edge dragged stops at
   whole cells at any size, with nothing around the grid.
 - `fullscreen` asks for the state the window does not say it is in, on X11 its
-  manager's word: pressed again before the manager answered it asks for the same.
+  manager's word and on Wayland the compositor's: pressed again before that answered it asks for the same.
+
+### On Wayland
+
+Which of the two a window is on is terminal's to choose, and nothing here goes by it: a compositor where one is, or
+what `TERMINAL_WINDOW` names, `x11` or `wayland` (terminal's doc/window.md). What a client meets there alone:
+
+- A screen's scale that is no whole number, as Hyprland's 1.6: the cells are whole pixels of the screen, with none
+  stretched, and what they leave of the window is under a cell and the few pixels that a scale's step is.
+- As the window comes to a screen of another scale its cell and its grid follow, a resize as any other.
+- The app id is the class, `alterm`, by which a desktop has the window and `alterm.desktop` be one, and sway's
+  `[app_id="alterm"]` and Hyprland's `match = { class = "alterm" }` find it.
+- Without the keyboard's focus nothing is told of a selection, so a paste asked for then brings nothing and a program
+  is told of none, as [it is not](#what-a-program-sets-beside-its-screen) in any window; a copy waits for the focus.
+- A selection is taken by a key or a button of the compositor's own: two copies behind one key are one with the second
+  text, which a clipboard's history may have the first of.
+- The tests of windows run on both, on Xvfb and on a sway with no screen of a machine's (`onEach`), each where it is
+  installed.
 
 ## What a program sets beside its screen
 
@@ -606,11 +635,11 @@ A state counts it and a `Fetch` brings it.
 - It goes behind a frame, and the next is asked for behind that frame, so a program
   that sets them without end is held to what the terminal takes: the client held 26 MB
   at most as one set 400 KB at a time.
-- A program's question for a selection (`Asked`) is answered by the window's: `Desktop.Paste`, whose text comes as
-  any paste does, with no word of who asked, and not at all where the selection is empty. So one for a program is
-  out alone (`client.reads`), behind the user's own pastes, and those pressed meanwhile wait for it; after a second
-  it is given up, and what comes of it yet is dropped, which else would be typed. Where the client refuses it
-  answers nothing at once, and asks the system for nothing.
+- A program's question for a selection (`Asked`) is answered by the window's: `Desktop.AskSelection`, whose text comes
+  by a channel of its own and is no paste, at once where the selection is empty, and never where its owner says nothing
+  for a second or it is past 1 MiB, which closes that. Those asked for are answered in their order (`client.pull`), and
+  so is a register of the system's that [a line](#a-shells-line) puts. Where the client refuses it answers nothing at
+  once, and asks the system for nothing.
 - One the terminal took marks the session's tab in the frame after, until the user, or
   another session's program, copies to that selection. A copy made by another program
   of the desktop is not seen.
@@ -641,12 +670,19 @@ A state counts it and a `Fetch` brings it.
   under the session's for its cells, and alone for the strip, a list and what is blank past
   the screen, as none of these is any program's. Only those that differ from what the window
   draws by itself are, so with none set there is nothing to pay for either. The background
-  is the window's `Backdrop` as well, where it has no cell, and a program's leaves that be.
+  is what the window opens in as well.
+- The window's pixels past its last cell are of the ground beside them (`view.View.Rim`): of a pane that is alone in the
+  frame what a cell of it with nothing written has, its program's background, the focus's `ground` or the window's own,
+  and its foreground where the screen is reversed; with more panes or a list the window's own. As it is another it is
+  told ahead of the frame (`SetBackdrop`), which takes it along.
 - What a program that asks is told of the colors it did not set the client says by `Colors` (`client.tellColors`),
   as it starts, ahead of its first `Attach`, and as one is another: with the settings read again, and with the
   cursor's as the program with the focus asks for another shape, but not for the mode's cursor nor for a window
   without the focus, which are alterm's. A window tells the settings' eighteen and leaves the palette past them,
-  where it draws xterm's, unsaid. Nested nothing is said but the cursor's, and so none of the window's.
+  where it draws xterm's, unsaid.
+- Nested they are the terminal's own eighteen (`Terminal.AskColors`), asked for as the client starts and as the settings
+  are read, and by terminal again where the terminal tells of a change: a round trip, which no frame waits for, so one
+  that never answers, and a program that asks ahead of it, has xterm's. The cursor's is the settings', which is not asked.
 - A screen its program reversed (DECSCNM), as terminfo's `flash` does for 100 ms where
   bash, vim or less is set to a visual bell, is drawn in the colors xterm draws one in:
   the terminal's own foreground and background change places, as the palette's 0 and 7
@@ -1140,6 +1176,22 @@ a file of every key                6.96    6.86    7.59      260     640
 - Two thirds of the reading is config's: its paths registered, and each value copied as it is taken.
 - The binary is 7.37 MB for 6.57.
 
+On config v0.10.1 and toml v0.17.0, against the build before on v0.8.1 and v0.13.0 and a copy of that: the same start,
+nested, medians of 700 rounds in turn, and the reading alone:
+
+```
+                                          ms                 us
+                                 before    copy    this   before    this
+a file of 14 keys                  6.60    6.74    6.28      810     220
+a file of every key                7.80    8.04    7.16     1940     870
+```
+
+- So the reading is what it was before config, or less. The binary is 8.69 MB for 8.77, and nested alone 6.87 for 6.96.
+- A path of each list's own type, by config's marks for one key as a list of one and a table laid over its defaults,
+  reads 14 keys in 420 us for 220: `config.loose` stays.
+- 46,000 files, those of the tests and of README.md, `some`'s and as many with a part changed, read, refuse by key and
+  line, and are brought up to date as before.
+
 The cursor's settings and the panes', on terminal v0.43.0, against the build before them and a copy of that:
 `BenchmarkFrame`, medians in ns of 14 to 16 rounds in turn, where the copy's lie up to 3.4 % from the build's,
 and of the first two rows over eight layouts of the linker's, five rounds each, where this one is 1 % slower:
@@ -1239,3 +1291,29 @@ edit = "vi"                  0.34      0.45          0.28 to 0.40
   both are within the rounds' spread. At rest neither client nor server wakes, off or on.
 - A line handed over is there in 2 ms in bash, 2.5 in zsh and 3 to 4 in fish, and a question answered in 0.4, 0.4 and
   0.8.
+
+On terminal v0.49.0, config v0.10.1 and toml v0.17.0 and with the wire's 10 used, against the build before (v0.43.0) and
+a copy of that: `BenchmarkFrame`, ns, medians over eight layouts of the linker's, six rounds each, and callgrind's
+instructions a frame. A start is from the client's exec to its first whole frame, ms, 550 rounds nested, on a server that
+none of the three is, and 60 in the window on Xvfb:
+
+```
+                                       ns/op                   instructions
+                             before    copy    this      before    copy    this
+one row                         386     392     383       3,291   3,334   3,304
+every row                     14894   14855   14879      53,095  53,005  53,039
+one row, a selection            565     564     568       6,156   6,142   6,151
+one row, scrolled back         5289    5293    5272      30,498  30,548  30,609
+one row, the settings' colors   941     940     947      14,432  14,440  14,489
+one row, of one of four panes   288     292     291       3,760   3,815   3,810
+
+a start nested, no settings    5.98    6.13    6.25
+a start nested, 14 keys        6.71    6.75    6.60
+a start in the window         158.7   159.4   159.6
+```
+
+- Of the 22 rows none is slower past the copy's spread. The window's edge is looked at as a pane's ground may be another,
+  and at no other frame; a cursor's color costs a frame nothing until a program set one.
+- The terminal's colors are asked for ahead of the first frame, 177 bytes: that start is within 0.1 ms of one without.
+- A width's change with the view scrolled back, from the terminal's new size to the last frame for it, takes 7.0 ms a page
+  back for 7.4, and 10,000 lines back 9.1 for 7.2: the server goes through those lines for the cell.

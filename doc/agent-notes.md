@@ -251,6 +251,10 @@ techniques, a bullet each. Delete a note the code has since made impossible.
 - What the window draws is read by `import -window root -depth 8 rgb:-`, three bytes a pixel
   (`seen`). A test waits for a pixel that nothing else gives its color: the cursor's block
   on a screen still blank is the foreground's. A font for a test is made in it (`halfFaces`).
+- A window is tried on Wayland under `sway` with no screen (`swaying`): `WAYLAND_DISPLAY` may be a whole path, so alterm
+  keeps an `XDG_RUNTIME_DIR` of its own; `wtype -s` held open is the keyboard without which no window has the focus;
+  `swaymsg` tells titles, app ids and places, and `grim` takes the picture, resampled at a scale that is not whole.
+  An event that a test posts brings no serial, so a copy behind one after another program's is dropped: type it.
 - Under Xvfb a test drives a client by `PostEvent` on the window's terminal,
   and a second `window.Window` pastes what it copied back through the server.
 - A client slower than a drag is sent a shorter screen and its undoing in one update,
@@ -393,7 +397,9 @@ techniques, a bullet each. Delete a note the code has since made impossible.
 - Neovim asks for a selection by OSC 52 from 0.10 on alone (`let g:clipboard = "osc52"`), which Ubuntu's is before:
   its release's tarball runs from any directory.
 - scratch's `alterm-eval/start` ends each client half a second late, as its far end leaves an ask unanswered: 200
-  rounds of three take five minutes, of which nothing is in the figures.
+  rounds of three take five minutes, of which nothing is in the figures. It answers only a question that one read holds
+  whole: one cut in two is never answered, and that client waits for ever. Given each byte as it comes, and answering
+  while it ends a client, it runs 400 rounds of three in 17 s and stalls at none.
 - What a cursor's settings draw is read as a frame against the one a client without them has, cell by cell
   (`newPointed`), over cells of every kind, wide ones among them.
 

@@ -219,8 +219,8 @@ func TestAValueAltermCannotUseIsRefusedByItsKey(t *testing.T) {
 		`history = -1`:                                                         "history: ",
 		`history = "many"`:                                                     "history: ",
 		`maximized = "yes"`:                                                    "maximized: ",
-		`text_size = 11`:                                                       "text_size: 11 is not from 12 to 96",
-		`text_size = 97`:                                                       "text_size: 97 is not from 12 to 96",
+		`text_size = 6`:                                                        "text_size: 6 is not from 7 to 96",
+		`text_size = 97`:                                                       "text_size: 97 is not from 7 to 96",
 		`zoom_modifier = "super"`:                                              "zoom_modifier: \"super\" is not ctrl, alt or shift",
 		`fallback_fonts = "/a.ttf"`:                                            "fallback_fonts: ",
 		`fallback_fonts = ["b.ttf"]`:                                           "fallback_fonts: \"b.ttf\" is not a file's whole path",
@@ -591,7 +591,7 @@ func FuzzAnySettingsAreTakenOrRefused(f *testing.F) {
 			}
 			return
 		}
-		if cfg.TextSize < 12 || cfg.TextSize > 96 || cfg.History < 0 || cfg.History > MaxHistory || len(cfg.Links.Opener) == 0 {
+		if cfg.TextSize < 7 || cfg.TextSize > 96 || cfg.History < 0 || cfg.History > MaxHistory || len(cfg.Links.Opener) == 0 {
 			t.Fatalf("taken with %+v", cfg)
 		}
 		if i := slices.IndexFunc(cfg.FallbackFonts, func(font string) bool { return !filepath.IsAbs(font) }); i >= 0 {

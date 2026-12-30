@@ -1,7 +1,7 @@
 frontend = "auto"    # auto, window or nested
 maximized = false    # whether the window opens filling its screen
 vsync = true         # whether the window's frames wait for the screen's refresh
-text_size = 24       # the pixels a line is tall as the window opens, from 12 to 96
+text_size = 24       # the pixels a line is tall as the window opens, from 7 to 96
 fallback_fonts = []  # font files for what Hack and DejaVu lack, in the window
 pointer = "terminal" # nested, the pointer's taker: the terminal, or alterm
 pointer_modifier = "shift" # held, takes the pointer from a program: ctrl, alt or shift

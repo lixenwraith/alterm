@@ -520,8 +520,7 @@ func asks(t *testing.T, oscs string) (script string, told func(want string) stri
 	}
 }
 
-// Nested a program that asks for a color is told the cursor's that the settings have, and of the terminal's
-// own none that is the window's
+// Nested a program that asks for a color is told the cursor's that the settings have, and none that is the window's
 func TestAProgramNestedIsToldNoColorOfTheWindows(t *testing.T) {
 	const want = "\x1b]4;1;rgb:cdcd/0000/0000\a\x1b]11;rgb:0000/0000/0000\a\x1b]12;rgb:2e2e/e6e6/6b6b\a"
 	script, told := asks(t, `\033]4;1;?\007\033]11;?\007\033]12;?\007`)
@@ -531,6 +530,37 @@ func TestAProgramNestedIsToldNoColorOfTheWindows(t *testing.T) {
 		t.Errorf("a program is told %q, want %q", got, want)
 	}
 	o.keys <- []byte("\x02d")
+}
+
+// Nested a program that asks for a color is told the one that the terminal alterm is in has, once that answered, and as
+// it changes where that tells of it
+func TestAProgramNestedIsToldTheTerminalsColors(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "told")
+	o := onTTY(t, own(t, `stty raw -echo
+while :; do printf '\033]4;1;?\007\033]10;?\007\033]11;?\007'; sleep .02; done &
+exec cat >'`+file+"'\n", ""), "alterm new")
+	for _, is := range []struct {
+		red, ink, paper uint32
+		want            string
+	}{
+		{0xb00000, 0x101010, 0xfffff0, "\x1b]4;1;rgb:b0b0/0000/0000\a\x1b]10;rgb:1010/1010/1010\a\x1b]11;rgb:ffff/ffff/f0f0\a"},
+		{0xff0000, 0xeeeeee, 0x202020, "\x1b]4;1;rgb:ffff/0000/0000\a\x1b]10;rgb:eeee/eeee/eeee\a\x1b]11;rgb:2020/2020/2020\a"},
+	} {
+		colors := make([]uint32, 258)
+		colors[1], colors[256], colors[257] = 1<<24|is.red, 1<<24|is.ink, 1<<24|is.paper
+		o.mu.Lock()
+		o.core.Own(colors, 0)
+		told := o.core.Replies(nil) // that they are others, where alterm has asked for that by now
+		o.mu.Unlock()
+		o.sends <- told
+		var data []byte
+		for end := time.Now().Add(10 * time.Second); !strings.Contains(string(data), is.want); time.Sleep(5 * time.Millisecond) {
+			if data, _ = os.ReadFile(file); time.Now().After(end) {
+				t.Fatalf("a program is told %q last, want %q", data[max(len(data)-200, 0):], is.want)
+			}
+		}
+	}
+	o.types("\x02d")
 }
 
 // A key's program is told the pane that its key was pressed over: one in a tab beside its own number, and one
