@@ -388,3 +388,97 @@ func TestATabTellsOfACommandThatEndedUnseen(t *testing.T) {
 		}
 	}
 }
+
+// A synced tab has its mark among the others', or where the settings' text for it has none behind that, in the style that
+// lies over any other: shown or not, though its pieces wait for the prefix, and though the one tab there is has no row
+// of the strip's else. As each of its panes is lit, so is each line; with that off, and of one pane alone, there is none.
+func TestASyncedTabIsTold(t *testing.T) {
+	red, mine := config.Default().Strip.Synced.Style, terminal.Cell{Fg: color.RGB{R: 1, G: 2, B: 3}}
+	const styles = "[strip]\nstyle = \"on #262626\"\nbell = { style = \"on #0000ff\" }\nshown = { style = \"on #00ff00\" }\n"
+	for _, c := range []struct {
+		text, shown, hidden string // what it reads as the group shows it, and another
+		of                  terminal.Cell
+	}{
+		{"", " 1= ", " 1!-= ", red},
+		{styles, " 1= ", " 1!-= ", red},
+		{styles + "tab = { text = \"<{number}>\" }\n", "<1>=", "<1>=", red},
+		{styles + "tab = { text = \"<{number}{marks}>\", when = \"prefix\" }\nsynced = { mark = \"both\", style = \"#010203\" }\n", "<1both>", "<1!-both>", mine},
+		{styles + "synced = { mark = \"\" }\n", " 1 ", " 1!- ", red},
+		{"[strip]\nrow = \"tabs\"\nat = \"top\"\n", " 1= ", " 1!-= ", red},
+	} {
+		for _, window := range []bool{false, true} {
+			d := newDesk(60, 12)
+			var on terminal.Terminal = d.fake
+			if window {
+				on = d
+			}
+			o := &over{t: t, hub: newHub(), term: d.fake}
+			o.client = newClient(on, io.Discard, set(t, "nested_chords = true\n"+paneKeys+c.text))
+			o.hub.serves(o.client, Ask{})
+			o.press("alt_d")
+			o.settles()
+			rows := o.panes[0].pane.Place.H + o.panes[1].pane.Place.H
+			row, line := 11, o.panes[1].pane.Place.Y-1
+			if c := o.cfg.Strip; c.Top {
+				row = 0
+			}
+			syncs := func(on, rang bool) {
+				for _, id := range o.hub.groups[0].tabs[0].top.panes() {
+					o.hub.marks[id] = func(p *wire.Pane) { p.Synced, p.Rang = on, rang }
+				}
+				o.sent = append(o.sent, o.hub.tells(0))
+				o.settles()
+			}
+			// lit is whether each cell of the line between the panes is as the pane's with the focus are
+			lit := func() (n int) {
+				frame, _ := o.term.last()
+				for _, c := range frame[line*60:][:60] {
+					if c.Rune == '─' && c.Fg == o.cfg.Panes.Focused.Fg {
+						n++
+					}
+				}
+				return n
+			}
+			tells := func(what, want string) {
+				t.Helper()
+				frame, _ := o.term.last()
+				runs, styles := styled(frame[row*60:][:60])
+				for i, run := range runs {
+					of := styles[i]
+					if of.Attrs&terminal.AttrReverse != 0 {
+						of.Fg, of.Bg = of.Bg, of.Fg
+					}
+					if run == want && of.Fg == c.of.Fg && (c.of != red || of.Bg == red.Bg && of.Attrs&terminal.AttrBold != 0) {
+						return
+					}
+				}
+				t.Errorf("%q, in a window %v, %s: the strip reads %q in %+v, want %q in %+v", c.text, window, what, runs, styles, want, c.of)
+			}
+			if lit() != 30 {
+				t.Errorf("%q: of the line between two panes %d cells are lit", c.text, lit())
+			}
+			syncs(true, false)
+			if tells("shown", c.shown); o.cfg.Strip.Row == config.RowTabs { // which has its row now
+				line, rows = o.panes[1].pane.Place.Y-1, rows-1
+			}
+			if now := o.panes[0].pane.Place.H + o.panes[1].pane.Place.H; lit() != 60 || now != rows {
+				t.Errorf("%q: synced, %d cells of the line are lit, and the panes have %d rows of %d", c.text, lit(), now, rows)
+			}
+			o.press("alt_f")
+			o.settles()
+			if frame, _ := o.term.last(); !strings.Contains(texts(frame, 60)[row], strings.TrimSpace(o.cfg.Strip.Synced.Mark)) {
+				t.Errorf("%q: with a pane filling it the strip reads %q", c.text, texts(frame, 60)[row])
+			}
+			o.press("alt_f f1")
+			o.settles()
+			syncs(true, true)
+			tells("hidden", c.hidden)
+			o.press("alt_1")
+			o.settles()
+			syncs(false, false)
+			if frame, _ := o.term.last(); lit() != 30 || c.shown != " 1 " && strings.Contains(texts(frame, 60)[row], strings.TrimSpace(o.cfg.Strip.Synced.Mark)) {
+				t.Errorf("%q: synced no more, %d cells of the line are lit, and the strip reads %q", c.text, lit(), texts(frame, 60)[row])
+			}
+		}
+	}
+}

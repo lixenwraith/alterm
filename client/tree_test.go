@@ -275,7 +275,7 @@ func TestAClientIsAttachedToThePanesItShows(t *testing.T) {
 				t.Fatalf("seed %d, step %d, %s: the client shows a group that is gone, of %v", seed, step, what, o.hub)
 			}
 			tab := g.tabs[slices.IndexFunc(g.tabs, func(t *hubTab) bool { return t.id == g.Shown })]
-			at := o.area(len(g.tabs))
+			at := o.area(o.bared())
 			l, fits := lay(tab.top.flat(0), at)
 			if tab.fill || !fits {
 				l = layout{panes: []placed{{tab.focus, at}}}
@@ -293,7 +293,7 @@ func TestAClientIsAttachedToThePanesItShows(t *testing.T) {
 			}
 			frame, _ := o.term.last()
 			for y := at.Y; y < at.Y+at.H && o.term.h > 1; y++ { // a frame of one row is the strip's
-				if o.bare(len(g.tabs)) && (y == 0 && cfg.Strip.Top || y == o.term.h-1 && !cfg.Strip.Top) {
+				if o.bared() && (y == 0 && cfg.Strip.Top || y == o.term.h-1 && !cfg.Strip.Top) {
 					continue // which the strip may be over
 				}
 				for x := range at.W {

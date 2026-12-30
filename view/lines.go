@@ -153,7 +153,7 @@ const (
 // rule draws the lines between f's panes, joined where they meet, those at the pane with the focus in their
 // own kind and style, with the marks that point into it, and what f says of that one on its line. The one
 // line between two is at both: its first half is the first's, but where a mark or its own side tells whose
-// it is, and a band is whole.
+// it is, and a band is whole. Synced, every line is as that pane's are, but for what is at its side alone.
 func (v *View) rule(f *Frame) {
 	if v.label = f.Label; len(f.Borders) == 0 {
 		return
@@ -193,6 +193,11 @@ func (v *View) rule(f *Frame) {
 		}
 	}
 	v.inOwn(styles[:])
+	if f.Synced {
+		if styles[0] = styles[1]; kinds[1] < Half {
+			kinds[0] = kinds[1]
+		}
+	}
 	for _, l := range f.Borders {
 		each(l, func(x, y, i int) {
 			if y == bar {

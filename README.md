@@ -166,6 +166,8 @@ strip by its place and the title that program set, the one shown lit, and behind
 - `!` a bell rang there, and `#` its output changed, since it was shown
 - `-` the group showed it before this one
 - `Z` one pane of several is shown alone: it fills the tab
+- `=` it is synced: what is typed in one of its panes is [typed in each](#panes-by-a-script). The tab is red for as
+  long, shown or not, and each line between its panes is lit as those at the pane with the focus are
 - `+` its program, and not you, made the last copy to the clipboard or the primary selection
 
 The settings add marks for a command that ended there and one that failed
@@ -232,11 +234,11 @@ place as lines arrive and as the window or its text changes size, the keys that
 scroll need no prefix, and any key the program reads takes the view back to the
 live screen on its way to it.
 
-With `row = "tabs"` in `[strip]` the strip has its row only while the group has two tabs or more.
-Over one the screen has every row, and the strip comes over the last, or at the top the first,
+With `row = "tabs"` in `[strip]` the strip has its row only while the group has two tabs or more, or its one is
+synced. Over one the screen has every row, and the strip comes over the last, or at the top the first,
 for as long as it has something to say: the prefix pressed, a message, a text typed, where a
 view scrolled back or the mode's cursor stands, a link's URI. A program is told its new size as
-a second tab comes and as it goes, and of nothing that the strip says.
+a second tab comes and as it goes, or as the one is synced and no more, and of nothing that the strip says.
 
 In the window, and nested with `nested_chords = true`, these chords need no prefix:
 
@@ -580,7 +582,8 @@ alterm focus -pane "$a"
 - `layout` has the panes of the pane's tab lie side by side, one below another, in rows of as many, or that pane in
   the left half and the rest below one another beside it ([pictures](doc/wire.md#a-layout)).
 - With `sync on` a key and a paste typed in one pane of the tab are typed in each, by whichever client, until
-  `sync off`, one pane is left or `alterm replace` is run. What `type` and `press` type goes to their pane alone.
+  `sync off`, one pane is left or `alterm replace` is run. Every client that shows the group tells of it, by the tab's
+  mark and by its lines. What `type` and `press` type goes to their pane alone.
 - A script shows nothing, and leaves to each client what is the client's: the group it shows, how far it is
   scrolled back, what is selected. The panes keep the size that who typed last gave them, and those of a tab where
   none did have the room they will be shown with, or 80 by 24 where no client is there.
@@ -729,6 +732,8 @@ it always did.
   edited where a program reads. What is typed there shows, and goes to it with Enter alone.
 - The shell has the line where the pane loses the focus or the client ends. Two clients on a pane have a line each: the
   one entered is what runs.
+- In a tab that is synced each key goes to the shells as it is pressed, as with the setting off, and the line is alterm's
+  again once it is not. What stood there as that began is with the shell of its own pane alone.
 
 Each goes behind [the lines above](#a-shells-lines), at the end of the file, and fish's from 4.3 on alone. bash, from
 5.1 on:
@@ -1240,7 +1245,7 @@ history = 0          # the last lines of each session kept with them, up to 1000
 [restore.programs]
 
 [strip]              # the strip of tabs, and pieces of text beside them
-row = "always"       # its row: always, or tabs, while there are two or more
+row = "always"       # its row: always, or tabs, while there are two or more, or the one is synced
 at = "foot"          # where that is: foot, or top
 align = "left"       # the tabs: left, behind what is there, or center
 # its colors: "bold #rrggbb on #rrggbb" or any part of that; empty, the window's or the
@@ -1257,6 +1262,9 @@ bell = { style = "" } # over a tab's, where a bell rang
 unseen = { style = "" } # over a tab's with output unseen, under the bell's
 ended = { mark = "", style = "" } # over that, where a command ended unseen; the mark is among the tab's
 failed = { mark = "", style = "" } # over that, where one did that failed
+# over any tab's, the shown one's too, where what is typed in one of its panes is typed in each; the mark is among the
+# tab's, or behind its text where that has none
+synced = { mark = "=", style = "bold #ffffff on #cd0000" }
 right = []           # the pieces at its right
 
 [panes]              # the panes of a tab
@@ -1647,7 +1655,7 @@ have `text`:
   [the line edited](#the-mode-of-a-line-on-the-strip). In `tab` and
   `shown` they are `{number}`, the tab's place, by which `tab_1` shows it, `{title}`, the title set by the
   program of its pane with the focus, `{name}`, the name the tab was given or else that program's, each 24
-  cells of it at most, and `{marks}`, the `!`, `#`, `-`, `Z` and `+` above.
+  cells of it at most, and `{marks}`, the `!`, `#`, `-`, `Z`, `=` and `+` above.
 - `run`, a program and its arguments, and with it `every`, the seconds from one time it is run
   to the next, from 1 to 86400: the piece is the first line it prints, as a terminal shows it, in
   the colors and styles SGR gives it there ([below](#commands-on-the-strip)).
@@ -1666,6 +1674,10 @@ have `text`:
   prefix's name shows then, before what is at the right. `when = "failed"`, `"passed"` or `"runs"`: it
   shows as the last command did or does, and otherwise takes no cell; and so by a line that is edited
   `"insert"`, `"command"`, `"visual"`, `"replace"` or `"shell"`. A tab's has `prefix` alone.
+
+`synced` is a tab's in which what is typed in one pane is typed in each: its style lies over any other the tab has, the
+shown one's too, and its mark is among `{marks}`, or behind a text that has none. Such a tab shows whatever its `when`
+is. With `mark = ""` the style alone tells, and with neither the lines between its panes.
 
 A blank or a sign beside a name in its braces shows only as the name has something to show:
 `{ title}` leaves no blank where a tab has no title, and `{ marks}` parts them from the text

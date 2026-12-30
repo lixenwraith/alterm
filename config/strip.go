@@ -24,6 +24,7 @@ type Strip struct {
 	Bell, Unseen Style // over a tab's, where a bell rang and where it has output unseen
 	Ended        Badge // over those of output unseen, where a command ended unseen,
 	Failed       Badge // and over that, where one did that failed
+	Synced       Badge // over all of those, the shown one's too, where what is typed in one of its panes is typed in each
 }
 
 // Badge is what tells a tab from the others: a text among its marks, "" for none, and a style
@@ -59,7 +60,7 @@ func (w When) OfLast() bool   { return w >= WhenFailed && w <= WhenPassed }
 func (w When) OfLine() bool   { return w >= WhenInsert }
 func (w When) String() string { return whens[w] }
 
-// Row is when the strip has a row of its own: always, or while there are two tabs or more
+// Row is when the strip has a row of its own: always, or while there are two tabs or more, or the one is synced
 type Row uint8
 
 const (
@@ -243,6 +244,7 @@ type stripped[pieces any] struct {
 	Unseen styled `toml:"unseen"`
 	Ended  marked `toml:"ended"`
 	Failed marked `toml:"failed"`
+	Synced marked `toml:"synced"`
 	Right  pieces `toml:"right"`
 }
 
@@ -358,5 +360,5 @@ func readStrip(t *strip, refuse func(key, format string, v ...any), pick func(ke
 	}
 	return Strip{Row: Row(pick("strip.row", t.Row, stripRows[:])), Top: pick("strip.at", t.At, stripAts[:]) == 1, Center: pick("strip.align", t.Align, aligns[:]) == 1, Style: style("strip", t.Style),
 		Left: side("strip.left", t.Left), Right: side("strip.right", t.Right), Tab: tab("strip.tab", t.Tab), Shown: tab("strip.shown", t.Shown),
-		Bell: style("strip.bell", t.Bell.Style), Unseen: style("strip.unseen", t.Unseen.Style), Ended: badge("strip.ended", t.Ended), Failed: badge("strip.failed", t.Failed)}
+		Bell: style("strip.bell", t.Bell.Style), Unseen: style("strip.unseen", t.Unseen.Style), Ended: badge("strip.ended", t.Ended), Failed: badge("strip.failed", t.Failed), Synced: badge("strip.synced", t.Synced)}
 }

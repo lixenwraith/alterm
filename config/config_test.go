@@ -572,7 +572,7 @@ func FuzzAnySettingsAreTakenOrRefused(f *testing.F) {
 			"tab = { text = \" {number}:{name}{ marks} \", style = \"#87d7d7\" }\nshown = { text = \"[{number}{(title)}]\" }\nbell = { style = \"bold\" }\nunseen = { style = \"bold #ff8787\" }\n",
 		"[[strip.right]]\ntext = \"{prefix}\"\n[[strip.right]]\ntext = \"{\"\n",
 		"[strip]\nright = [{ run = [\"/a/status.sh\", \"-sgr\", \"\"], every = 1, style = \"#afd7d7\" }, { run = [\"b\"], every = 86400, when = \"prefix\" }, { time = \"%F %T+00:00 \", utc = true }, { time = \"%% %s\" }]\n", "strip = \"tabs\"\n",
-		"[strip]\nright = [{ text = \" {status}{ took}\", when = \"failed\" }, { began = \" %H:%M\", utc = true, when = \"passed\" }, { text = \"{took}\", when = \"runs\" }]\nended = { mark = \"*\" }\nfailed = { mark = \"\\u2717\", style = \"bold\" }\n",
+		"[strip]\nright = [{ text = \" {status}{ took}\", when = \"failed\" }, { began = \" %H:%M\", utc = true, when = \"passed\" }, { text = \"{took}\", when = \"runs\" }]\nended = { mark = \"*\" }\nfailed = { mark = \"\\u2717\", style = \"bold\" }\nsynced = { mark = \"both\", style = \"\" }\n",
 		"[bindings]\nprompt_prev = \"[\"\nselect = \"space\"\noutput_copy = \"o\"\n[chords]\nprompt_prev = \"alt_[\"\nfailed_prev = \"f9\"\n[select]\nprompt_next = [\"]\", \"}\"]\noutput_select = \"o\"\n",
 		"[cursor]\ncolor = \"#ffb000\"\nbar = { color = \"#2ee66b\", as = \"block\" }\nunderline = {}\nshape = \"bar\"\nblink = \"always\"\nblink_time = 100\nblink_rest = 0\n" +
 			"pane_unfocused = { shape = \"underline\", color = \"#555555\" }\nwindow_unfocused = { shape = \"hollow\" }\nfind = { lines = \"#d0b060\", time = 900 }\n[chords]\ncursor_find = \"f9\"\n",

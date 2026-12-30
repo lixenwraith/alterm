@@ -343,7 +343,7 @@ func ownAs() (file, loose) {
 				History  int                "toml:\"history\""
 				Programs map[string][]Again "toml:\"programs\""
 			}{Every: 60, History: 0, Programs: map[string][]Again{}},
-			Strip: stripped[[]piece]{Row: "always", At: "foot", Align: "left", Style: "", Left: []piece{}, Tab: texted{Text: " {number}{ title}{marks} ", Style: "", When: ""}, Shown: texted{Text: "", Style: "", When: ""}, Bell: styled{Style: ""}, Unseen: styled{Style: ""}, Ended: marked{Mark: "", Style: ""}, Failed: marked{Mark: "", Style: ""}, Right: []piece{}}, Panes: struct {
+			Strip: stripped[[]piece]{Row: "always", At: "foot", Align: "left", Style: "", Left: []piece{}, Tab: texted{Text: " {number}{ title}{marks} ", Style: "", When: ""}, Shown: texted{Text: "", Style: "", When: ""}, Bell: styled{Style: ""}, Unseen: styled{Style: ""}, Ended: marked{Mark: "", Style: ""}, Failed: marked{Mark: "", Style: ""}, Synced: marked{Mark: "=", Style: "bold #ffffff on #cd0000"}, Right: []piece{}}, Panes: struct {
 				Line    ruled "toml:\"line\""
 				Focused struct {
 					Kind   string "toml:\"kind\""
@@ -432,7 +432,7 @@ func ownAs() (file, loose) {
 				History  int "toml:\"history\""
 				Programs any "toml:\"programs\""
 			}{Every: 60, History: 0, Programs: any(nil)},
-			Strip: stripped[any]{Row: "always", At: "foot", Align: "left", Style: "", Left: []any{}, Tab: texted{Text: " {number}{ title}{marks} ", Style: "", When: ""}, Shown: texted{Text: "", Style: "", When: ""}, Bell: styled{Style: ""}, Unseen: styled{Style: ""}, Ended: marked{Mark: "", Style: ""}, Failed: marked{Mark: "", Style: ""}, Right: []any{}}, Panes: struct {
+			Strip: stripped[any]{Row: "always", At: "foot", Align: "left", Style: "", Left: []any{}, Tab: texted{Text: " {number}{ title}{marks} ", Style: "", When: ""}, Shown: texted{Text: "", Style: "", When: ""}, Bell: styled{Style: ""}, Unseen: styled{Style: ""}, Ended: marked{Mark: "", Style: ""}, Failed: marked{Mark: "", Style: ""}, Synced: marked{Mark: "=", Style: "bold #ffffff on #cd0000"}, Right: []any{}}, Panes: struct {
 				Line    ruled "toml:\"line\""
 				Focused struct {
 					Kind   string "toml:\"kind\""

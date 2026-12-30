@@ -186,6 +186,37 @@ func TestTheLinesTellThePaneWithTheFocus(t *testing.T) {
 	}
 }
 
+// Of a synced tab every line is as those at the pane with the focus are, in their style and their kind, but for one
+// that is at that pane's own side: a half or a band, from which the others go on in that style and their own kind
+func TestTheLinesOfASyncedTabAreAllLit(t *testing.T) {
+	rng := rand.New(rand.NewPCG(9, 10))
+	line, focused, lit := terminal.Cell{Fg: color.RGB{R: 1}}, terminal.Cell{Fg: color.RGB{R: 2}, Attrs: terminal.AttrBold}, 0
+	for range 2000 {
+		synced := &View{Line: &line, Focused: &focused, Lines: Lines{Kind: Kind(rng.IntN(int(Half))), Focused: Kind(rng.IntN(int(Kinds))), Mark: Mark(rng.IntN(int(Marks))), Drawn: rng.IntN(2) == 0}}
+		one := &View{Line: &focused, Focused: &focused, Lines: synced.Lines} // of one style, and of one kind where that has any side
+		if one.Lines.Focused < Half {
+			one.Lines.Kind = one.Lines.Focused
+		}
+		w, h := 1+rng.IntN(40), 1+rng.IntN(16)
+		synced.Resize(w, h)
+		one.Resize(w, h)
+		places, borders := carved(rng, Rect{W: w, H: h}, 3)
+		f := Frame{Bare: true, Borders: borders, Focus: rng.IntN(len(places))}
+		for _, place := range places {
+			f.Panes = append(f.Panes, &Pane{Screen: screen(place.W, make([]string, place.H)...), Place: place})
+		}
+		one.Draw(&f)
+		f.Synced = true
+		if synced.Draw(&f); !slices.Equal(synced.Cells, one.Cells) {
+			t.Fatalf("%+v, pane %d of %v: the lines are not all lit as that one's", synced.Lines, f.Focus, places)
+		}
+		lit += len(borders)
+	}
+	if lit < 3000 {
+		t.Errorf("%d lines were lit: too few to tell", lit)
+	}
+}
+
 // Where the lines at the pane with the focus meet the others in a kind that Unicode has no rune for with
 // theirs, that pane's corner closes and the other line ends beside it; where it has, all are joined
 func TestACornerClosesWhereNoRuneHasBothKinds(t *testing.T) {

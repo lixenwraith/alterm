@@ -137,6 +137,7 @@ func anySettings(r *rand.Rand) string {
 	set("shown", `{ text = "[{number}{ title}]" }`, fmt.Sprintf("{ style = %q }", style()))
 	set("bell", fmt.Sprintf("{ style = %q }", style()))
 	set("failed", fmt.Sprintf("{ mark = \"x\", style = %q }", style()))
+	set("synced", fmt.Sprintf("{ mark = \"S\", style = %q }", style()), `{ mark = "" }`)
 	return b.String()
 }
 
@@ -322,7 +323,7 @@ func TestSettingsReadAgainAreAsTheLastFileHasThem(t *testing.T) {
 				}
 				c.hub.marks[1] = func(p *wire.Pane) {
 					p.Command = wire.Command{Mark: core.MarkLine, Status: int(seed % 2), Began: int64(time.Second), Took: int64(time.Minute)}
-					if p.Rang = true; title {
+					if p.Rang, p.Synced = true, seed%4 == 1; title {
 						p.Title = "a title"
 					}
 				}

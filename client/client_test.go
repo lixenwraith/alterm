@@ -2561,6 +2561,8 @@ func (d *driven) settle(r *rand.Rand) {
 				if d.input != nil {
 					d.input(m.Event)
 				}
+			case *wire.Typed:
+				d.input(m.Event)
 			}
 			return true
 		},

@@ -379,7 +379,7 @@ history = 0          # the last lines of each session kept with them, up to 1000
 [restore.programs]
 
 [strip]              # the strip of tabs, and pieces of text beside them
-row = "always"       # its row: always, or tabs, while there are two or more
+row = "always"       # its row: always, or tabs, while there are two or more, or the one is synced
 at = "foot"          # where that is: foot, or top
 align = "left"       # the tabs: left, behind what is there, or center
 # its colors: "bold #rrggbb on #rrggbb" or any part of that; empty, the window's or the
@@ -396,6 +396,9 @@ bell = { style = "" } # over a tab's, where a bell rang
 unseen = { style = "" } # over a tab's with output unseen, under the bell's
 ended = { mark = "", style = "" } # over that, where a command ended unseen; the mark is among the tab's
 failed = { mark = "", style = "" } # over that, where one did that failed
+# over any tab's, the shown one's too, where what is typed in one of its panes is typed in each; the mark is among the
+# tab's, or behind its text where that has none
+synced = { mark = "=", style = "bold #ffffff on #cd0000" }
 right = []           # the pieces at its right
 
 [panes]              # the panes of a tab

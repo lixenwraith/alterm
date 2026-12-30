@@ -143,6 +143,7 @@ func (c *client) treed(m wire.Message) error {
 	if err := c.keep(t); err != nil {
 		return err
 	}
+	c.shares()
 	for len(c.asks) > 0 && c.asks[0].n <= t.N {
 		a := c.asks[0]
 		if c.asks = c.asks[1:]; a.then != nil {
@@ -180,8 +181,8 @@ func (c *client) start(argv []string, p wire.Place, leads string, then func(c *c
 	if g := c.groupOf(p.To); p.Side == 0 && g != nil {
 		tabs += len(g.Tabs)
 	}
-	if at = c.area(tabs); p.Side != 0 {
-		dir, at = "", c.area(c.tabs)
+	if at = c.area(c.bare(tabs)); p.Side != 0 {
+		dir, at = "", c.area(c.bared())
 		if l, fits := lay(split(c.tab.Parts, p.To, p.Side == wire.SideBelow), at); fits && l.find(0) >= 0 {
 			at = l.panes[l.find(0)].at
 		}
@@ -270,6 +271,9 @@ func (c *client) heed() {
 	}
 	c.order = slices.Index(c.tree.Order, g.ID)
 	c.tab, c.tabs, c.untold = *c.tabOf(g.Shown), len(g.Tabs), true
+	if synced := c.paneOf(c.tab.Focus).Synced; synced != c.synced {
+		c.synced, c.frame.Synced, c.owed = synced, synced, true
+	}
 	c.arrange()
 	for _, r := range c.records {
 		r.old = r.old && r.joins > 0
@@ -304,10 +308,10 @@ func (c *client) goTo(group, tab, pane uint32) {
 	}
 }
 
-// area is the panes' cells in the frame with so many tabs in the group: all but a row of the strip's
-func (c *client) area(tabs int) view.Rect {
+// area is the panes' cells in the frame: all but a row of the strip's, where that is not bare
+func (c *client) area(bare bool) view.Rect {
 	at := view.Rect{W: max(c.view.W, 1), H: c.view.H}
-	if !c.bare(tabs) {
+	if !bare {
 		if at.H--; c.cfg.Strip.Top {
 			at.Y = 1
 		}
@@ -323,7 +327,7 @@ func (c *client) arrange() {
 	if len(c.tab.Parts) == 0 {
 		return
 	}
-	at := c.area(c.tabs)
+	at := c.area(c.bared())
 	l, fits := lay(c.tab.Parts, at)
 	if c.tab.Fill || !fits {
 		l = layout{panes: []placed{{c.tab.Focus, at}}}
@@ -545,7 +549,7 @@ func splits(side uint8) func(*client, *session) {
 // last, or else the first
 func focuses(side int) func(*client, *session) {
 	return func(c *client, s *session) {
-		l := whole(c.tab.Parts, c.area(c.tabs))
+		l := whole(c.tab.Parts, c.area(c.bared()))
 		to, used := uint32(0), uint64(0)
 		for _, id := range l.beside(s.id, side) {
 			if r := c.record(id); to == 0 || r.used > used {
@@ -562,7 +566,7 @@ func focuses(side int) func(*client, *session) {
 func borders(side int) func(*client, *session) {
 	return func(c *client, s *session) {
 		if len(c.panes) > 1 {
-			if of, shares := moved(c.tab.Parts, c.area(c.tabs), s.id, side, c.cfg.Panes.Step); shares != nil {
+			if of, shares := moved(c.tab.Parts, c.area(c.bared()), s.id, side, c.cfg.Panes.Step); shares != nil {
 				c.change(&wire.Change{Do: wire.SplitShare, ID: of, Shares: shares})
 			}
 		}

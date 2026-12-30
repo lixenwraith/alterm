@@ -68,6 +68,9 @@ lays out its frames and `config` reads its settings.
   (`view.View.rule`). It has the focused style and kind where it touches that pane, corners among it, but
   between two panes alone half of it does, the upper or the left one for the first, unless a mark or a half
   block says whose it is, or it is a band, which is whole.
+- Of a synced tab (`wire.Pane.Synced`) every line is in the focused style and kind (`view.Frame.Synced`), so that who types
+  there sees it where the eyes are, on a terminal of eight colors too. A half and a band are at one pane's side: with those
+  the other lines keep their own kind, in that style. Which pane has the focus a mark, a ground and the cursor tell still.
 - What goes on from a cell each way is two bits of a number (`view.joints`), by which the rune is found: 109 of
   the 256 there are. Light and heavy have all their joints, light and double 18 of 50, and heavy and double none.
 - A block is a blank cell in the line's color, which needs no rune of any font and leaves no seam.
@@ -113,6 +116,8 @@ lays out its frames and `config` reads its settings.
   piece does: a frame compares them and no more. A title is cut to its cells first, with no rune
   at its ends that would join what the settings have beside it.
 - A tab's title and program are those of its pane with the focus, and its marks tell of any of its panes.
+- That a tab is synced shows as the tree says it, ahead of any key typed since, in the shown tab and in another: its style
+  goes over the bell's, its mark stands behind a text with no `{marks}`, and its pieces do not wait for the prefix.
 - A style lies over the strip's own as it is drawn (`view.Over`). The strip's own with none set is
   the terminal's two colors swapped, which is a cell reversed with neither named: a color set
   over that is the other one of the cell's.
@@ -170,7 +175,8 @@ lays out its frames and `config` reads its settings.
 
 ### Its row
 
-- With `row = "tabs"` the strip has a row of its own while its group has two tabs or more. As they go
+- With `row = "tabs"` the strip has a row of its own while its group has two tabs or more, or the one is synced
+  (`client.bared`), as a pane that fills that would tell of it nowhere else. As they go
   from one to two and back each pane shown is told its new size, once, and for nothing that the
   strip says. A new session is asked for at the size it has beside the tabs there are, so a
   second one's program starts at that and is told no other.
@@ -522,6 +528,9 @@ what it was asked.
 - Lent (`lent`) as it completes, up to the next key that types, and given (`given`) as it searches or a chord with no
   command here opens what it likes, up to Escape.
 - Nobody's (`nobodys`) behind Enter and as a command runs: each key goes as anywhere.
+- Nobody's while the tab is synced (`line.shared`), and nothing is asked: a line edited here would reach the other panes
+  with Enter alone, as a word that a shell without the README's lines runs. As the tree says that it is, the shell is
+  handed what is here (`client.shares`), and as it is no more the line begins as one does behind an attach.
 - fish 4 takes bracketed paste back for a moment as it runs what a key is bound to: a key that comes then waits for it,
   100 ms at most.
 
@@ -531,6 +540,8 @@ what it was asked.
   characters, the length and the line as one word of letters, digits, `_./-` and `%XX`, and `F12`, by which the shell
   makes its line of that and says what it has. The key that asked for it goes behind, in the same write. So no byte of a
   line ends a paste or is a key, and no shell drops or escapes one, as fish does a tab.
+- Those words of alterm's, the questions among them, go as what a script types does (`wire.Typed`), to the one pane, though
+  the tab was synced a moment before this client is told. What a key asks of the shell goes as any key.
 - From the shell: `F9` or `F10`, in turn, which it answers by 0 or 1. An answer counts by the number asked last.
 - A lost byte shows: of the text the length does not fit, the shell's line stays empty and Enter runs nothing; of `F12`
   what is entered is `: 12 27 git%20commit...`, which does nothing in any of the three. The shell's word is held to what

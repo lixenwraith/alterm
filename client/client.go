@@ -220,6 +220,7 @@ type client struct {
 	panes    []*session // those shown, in the order of the tab's parts
 	focus    *session   // of them the one with the focus, nil before any is shown
 	alone    bool       // it is shown alone, of several
+	synced   bool       // what is typed in one of the tab's panes is typed in each
 	view     view.View
 	frame    view.Frame
 	strip    strip
@@ -677,7 +678,7 @@ func (c *client) draw() {
 	if c.strip.lines {
 		c.relines()
 	}
-	f.Bare, f.Prefix, f.Message, f.List, f.Asks = c.bare(c.tabs), "", c.message, nil, ""
+	f.Bare, f.Prefix, f.Message, f.List, f.Asks = c.bared(), "", c.message, nil, ""
 	if t := c.typing; t != nil {
 		if f.Asks, f.Text, f.Fits = t.asks, t.text, ""; t.fits != nil {
 			f.Fits = t.fits(c, t.text)
@@ -816,9 +817,13 @@ func (c *client) find(id uint32) *session {
 // one for two or more alone
 func (c *client) bare(tabs int) bool { return c.cfg.Strip.Row == config.RowTabs && tabs < 2 }
 
+// bared is that of the tab shown, over which it has one while that is synced too: a pane that fills it
+// tells of it in no other way
+func (c *client) bared() bool { return !c.synced && c.bare(c.tabs) }
+
 // under reports whether the strip, with no row of its own, is over a row of s's while it is there
 func (c *client) under(s *session) bool {
-	if !c.bare(c.tabs) {
+	if !c.bared() {
 		return false
 	}
 	at := &s.pane.Place
@@ -850,7 +855,7 @@ func (c *client) onStrip(y int) bool {
 	if c.cfg.Strip.Top {
 		at = 0
 	}
-	return y == at && (!c.bare(c.tabs) || c.covers())
+	return y == at && (!c.bared() || c.covers())
 }
 
 // says reports whether the strip says anything over a live screen, for which alone it is there

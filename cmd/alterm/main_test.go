@@ -263,10 +263,15 @@ func (o *outer) Wake() {
 
 // nest runs a client nested in a terminal of the test's own
 func nest(cfg config.Config, ask client.Ask) (*outer, <-chan error) {
+	return nestIn(cfg, ask, terminal.ColorModeTrueColor)
+}
+
+// nestIn is nest in a terminal of so many colors
+func nestIn(cfg config.Config, ask client.Ask, colors terminal.ColorMode) (*outer, <-chan error) {
 	o, ended := &outer{core: vt.New(80, 24, 0), keys: make(chan []byte, 8), wake: make(chan struct{}, 1)}, make(chan error, 1)
 	go func() {
 		ended <- client.Run(func() (terminal.Terminal, error) {
-			return terminal.NewWithBackend(o, terminal.ColorModeTrueColor), nil
+			return terminal.NewWithBackend(o, colors), nil
 		}, cfg, ask)
 	}()
 	return o, ended
