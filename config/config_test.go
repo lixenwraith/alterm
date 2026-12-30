@@ -43,7 +43,7 @@ func TestAKeyNotSetKeepsItsDefault(t *testing.T) {
 	root := filepath.VolumeName(t.TempDir()) + "/" // which a whole path starts with on Windows
 	empty := settings(t, "")
 	some := settings(t, "history = 5\nprogram_copy = false\nmaximized = true\nvsync = false\ntext_size = 20\nzoom_modifier = \"\"\nkey_form = \"legacy\"\nnested_chords = true\n"+
-		"fallback_fonts = [\""+root+"a.otf\", \""+root+"b.ttc#2\"]\n\n"+
+		"fallback_fonts = [\""+root+"a.otf\", \"Noto Sans CJK SC\", \""+root+"b.ttc#2\"]\nsystem_fonts = false\n\n"+
 		"[bindings]\nnext = \"alt_n\"\nprev = [\"alt_p\", \"b\"]\n\n[chords]\ncopy = \"\"\npaste = []\n\n[select]\nleave = [\"q\", \"i\"]\n\n"+
 		"[links]\nschemes = [\"gemini\"]\n\n[colors]\nforeground = \"#a9B1d6\"\n"+sixteen("#0a0B0c")+
 		"\n[cursor]\ncolor = \"#ffb000\"\nbar = { color = \"#2ee66b\", as = \"block\" }\nblink_rest = 0\nwindow_unfocused = { shape = \"none\" }\n"+
@@ -62,7 +62,7 @@ func TestAKeyNotSetKeepsItsDefault(t *testing.T) {
 			cfg.Strip.Row, cfg.Strip.Top, cfg.Strip.Style = RowTabs, true, Style{Bg: color.RGB{R: 0x26, G: 0x26, B: 0x26}, Attrs: terminal.AttrFgDefault}
 			cfg.Strip.Left = []Piece{{Text: Text{{Name: NameHost}, {Before: ": "}}, Style: Plain}, {Text: Text{{Before: " PREFIX "}}, Style: Plain, When: WhenPrefix}}
 			cfg.Strip.Tab.Style.Attrs |= terminal.AttrBold // its text as it was
-			cfg.FallbackFonts = []string{root + "a.otf", root + "b.ttc#2"}
+			cfg.FallbackFonts, cfg.SystemFonts = []string{root + "a.otf", "Noto Sans CJK SC", root + "b.ttc#2"}, false
 			cfg.Colors.Foreground = color.RGB{R: 0xa9, G: 0xb1, B: 0xd6} // the background as it was
 			every, bar := Ink{color.RGB{R: 0xff, G: 0xb0}, true}, Ink{color.RGB{R: 0x2e, G: 0xe6, B: 0x6b}, true}
 			cfg.Cursor.Color, cfg.Cursor.Block.Color, cfg.Cursor.Underline.Color, cfg.Cursor.Bar = every, every, every, Drawn{As: terminal.CursorBlock, Color: bar}
@@ -226,7 +226,11 @@ func TestAValueAltermCannotUseIsRefusedByItsKey(t *testing.T) {
 		`text_size = 97`:                                                       "text_size: 97 is not from 7 to 96",
 		`zoom_modifier = "super"`:                                              "zoom_modifier: \"super\" is not ctrl, alt or shift",
 		`fallback_fonts = "/a.ttf"`:                                            "fallback_fonts: ",
-		`fallback_fonts = ["b.ttf"]`:                                           "fallback_fonts: \"b.ttf\" is not a file's whole path",
+		`fallback_fonts = ["Hack Nerd Font", "b.ttf"]`:                         "fallback_fonts: \"b.ttf\" is no family's name, nor a file's whole path",
+		`fallback_fonts = ["b.TTC#2"]`:                                         "fallback_fonts: \"b.TTC#2\" is no family's name",
+		`fallback_fonts = ["fonts/b"]`:                                         "fallback_fonts: \"fonts/b\" is no family's name",
+		`fallback_fonts = [" "]`:                                               "fallback_fonts: \" \" is no family's name",
+		`system_fonts = "no"`:                                                  "system_fonts: ",
 		`prefix = "alt_alt_b"`:                                                 "prefix: ",
 		`prefix = "fn_b"`:                                                      "prefix: ",
 		`prefix = "alt_ctrl_ctrl"`:                                             "prefix: \"alt_ctrl_ctrl\" names no key",
@@ -605,7 +609,7 @@ func FuzzAnySettingsAreTakenOrRefused(f *testing.F) {
 		if cfg.TextSize < 7 || cfg.TextSize > 96 || cfg.History < 0 || cfg.History > MaxHistory || len(cfg.Links.Opener) == 0 {
 			t.Fatalf("taken with %+v", cfg)
 		}
-		if i := slices.IndexFunc(cfg.FallbackFonts, func(font string) bool { return !filepath.IsAbs(font) }); i >= 0 {
+		if i := slices.IndexFunc(cfg.FallbackFonts, func(font string) bool { return !filepath.IsAbs(font) && strings.Contains(font, "/") }); i >= 0 {
 			t.Fatalf("%q is taken as a font", cfg.FallbackFonts[i])
 		}
 		f, _ := defaults(false)

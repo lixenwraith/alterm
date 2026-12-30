@@ -13,7 +13,7 @@ import (
 
 	"github.com/lixenwraith/alterm/client"
 	"github.com/lixenwraith/alterm/config"
-	"github.com/lixenwraith/font"
+	"github.com/lixenwraith/font/system"
 	"github.com/lixenwraith/terminal"
 	"github.com/lixenwraith/terminal/atlas"
 	"github.com/lixenwraith/terminal/glyph"
@@ -25,57 +25,64 @@ import (
 // is its own: it pastes, zooms and fills the screen as the client has it do alone.
 func init() {
 	openWindow = func(cfg config.Config) (terminal.Terminal, error) {
-		hack := atlas.HackFamily()
-		faces, lacks := fallback(cfg.FallbackFonts)
-		if hack.Fallback = faces; cfg.Panes.Drawn {
-			hack.Fallback = append([]glyph.Face{&lineFace{lines: glyph.NewTextures(hack)}}, faces...)
+		hack, others, opened := atlas.HackFamily(), &fallback{}, make(chan error, 1)
+		if hack.Fallback = nil; cfg.Panes.Drawn {
+			hack.Fallback = []glyph.Face{&lineFace{lines: glyph.NewTextures(hack)}}
 		}
+		if cfg.SystemFonts || len(cfg.FallbackFonts) > 0 {
+			hack.Fallback = append(hack.Fallback, others)
+		}
+		go func() { opened <- others.open(cfg) }() // beside the window, which takes longer
 		win, err := window.Open(window.Config{Title: "alterm", Class: "alterm", Font: hack, Cols: 80, Rows: 24,
 			Cell: float64(cfg.TextSize), Maximized: cfg.Maximized, Backdrop: cfg.Colors.Background,
 			NoRefreshWait: !cfg.VSync, NoPasteChords: true, NoFullscreenChords: true, OddLines: true})
+		lacks := <-opened
 		if err != nil {
 			return nil, err
 		}
+		others.window = win
 		return windowed{terminal.NewWithHost(win), win}, lacks
 	}
 }
 
-// fontMost is the most bytes a font file may have, each read before the window opens: no
-// collection comes near it
-const fontMost = 1 << 30
+// fallback is the fonts for what the window's lacks, open ahead of its first frame: those the
+// settings name, in their order, and then the system's, looked for as a rune first needs one
+type fallback struct {
+	*system.Later
+	window *window.Window
+}
 
-// fallback opens the faces the settings name, in their order, and says of the first that
-// does not open why it did not, ahead of its name: the strip cuts an end
-func fallback(fonts []string) (faces []glyph.Face, lacks error) {
-	for _, spelled := range fonts {
-		face, err := openFace(spelled)
+// open says of the first font named that does not open why it did not, ahead of its name:
+// the strip cuts an end
+func (f *fallback) open(cfg config.Config) (lacks error) {
+	var faces []*system.Face
+	fonts, named := system.System(), system.Under()
+	if cfg.SystemFonts {
+		named = fonts
+	}
+	for _, spelled := range cfg.FallbackFonts {
+		face, err := openFace(fonts, spelled)
 		if err == nil {
 			faces = append(faces, face)
 		} else if lacks == nil {
 			lacks = fmt.Errorf("fallback_fonts: %w: %s", err, filepath.Base(spelled))
 		}
 	}
-	return faces, lacks
+	f.Later = named.Later(func() { f.window.AskAgain() }, faces...)
+	return lacks
 }
 
-// openFace opens the face a setting spells; a pipe or a device is not read, as one may
-// never end
-func openFace(spelled string) (*font.Face, error) {
-	path, face := faceAt(spelled)
-	var file []byte
-	info, err := os.Stat(path)
-	if err == nil && (!info.Mode().IsRegular() || info.Size() > fontMost) {
-		err = errors.New("no font file")
-	} else if err == nil {
-		file, err = os.ReadFile(path)
+// openFace opens the face a setting spells: a file's by its whole path, or one of fonts by its
+// family's name
+func openFace(fonts *system.Fonts, spelled string) (*system.Face, error) {
+	if !filepath.IsAbs(spelled) {
+		return fonts.Named(spelled)
 	}
-	switch pathed, ok := errors.AsType[*fs.PathError](err); {
-	case ok: // the caller has the path
+	face, err := system.OpenFile(faceAt(spelled))
+	if pathed, ok := errors.AsType[*fs.PathError](err); ok { // the caller has the path
 		return nil, pathed.Err
-	case err != nil:
-		return nil, err
 	}
-	return font.Open(file, face)
+	return face, err
 }
 
 // faceAt is the file a setting spells and the number of the face in it: the whole of it

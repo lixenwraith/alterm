@@ -643,11 +643,14 @@ Marks, a line that begins, answers: a client cannot tell who did.
   at 150 % one that opens at 24 is 36 pixels a line, and the steps go on from 96 to 144. On X11 it is 1.
 - The font holds no wide rune. Signs and letters of one column that Hack lacks are in
   it from DejaVu Sans Mono, and a rune in neither is drawn by the first face of
-  `fallback_fonts` that has it, asked at the cell's size, or is ▯. Each
-  file is read whole as the window opens: the one a name spells whole, else the one before
-  its last `#`. The first that does not open is said on the strip, why and then its name,
-  number and all, and the window opens all the same, since a setting is mended in a
-  terminal: what is no file, a pipe or a device, is not read at all.
+  `fallback_fonts` that has it, then by one of the system's (font's `system.Later`), asked at the
+  cell's size, or is ▯. A frame reads no file: the first rune whose face is not at hand is ▯ in it, and a
+  goroutine finds the face, reads its file through and has the window ask again (`AskAgain`).
+- Each file is mapped, and those the settings name are opened beside the window: the one a path
+  spells whole, else the one before its last `#`, or a family's by its name, for which the system's fonts are
+  searched. The first that does not open is said on the strip, why and then its name, number and all, and
+  the window opens all the same, since a setting is mended in a terminal: what is no file, a pipe or a
+  device, is not read at all.
 - The window's grid follows as one `EventResize`, for a zoom as for a drag's step: the
   client gives each session one `Resize`, and a program that fills the screen is told
   its new size once. The pointer is over another cell then, which its next move tells.
@@ -1386,3 +1389,42 @@ a start, 30 keys, a script            -     14.35         -
 - Of a script's 6 ms its Lua's start is 1.7, and the shell's ahead of it 1.2.
 - A function's call takes 70 to 85 us, there and back, and none is in a frame.
 - The Lua holds 0.4 MB of its own at rest and wakes for nothing.
+
+A window with the system's fonts drawn with, against the build before it and a copy of that, on Xvfb with four cores at
+2.1 GHz: from its exec to its first frame, by the server's copy, with nothing set and 1,001 fonts there, medians of 55
+rounds in turn and the quartiles:
+
+```
+                  before           copy           this
+ms                 180.6          179.4          180.6
+           177.3 - 190.2  177.6 - 186.2  177.1 - 188.9
+```
+
+- Nothing is looked for in a start, and a program that draws no rune that Hack lacks looks for nothing at all.
+
+From the frame that shows a rune as ▯ to the one with its glyph, the search with it, in ms, medians of 8 rounds, and of
+5 with the system's cache dropped ahead of the window's exec:
+
+```
+                              402 fonts   1,001
+an icon                              14      22
+an ideograph                         19      29
+an icon, off the disk               186     439
+an ideograph, off the disk          217     464
+```
+
+- The frame that asks for it takes 0.3 ms for that and no page off the disk, and neither do the 3,000 ideographs after
+  the first, off a cache dropped ahead of it.
+
+A window's memory, its share of what others have too, with 400 ideographs drawn by Noto Sans CJK, 19 MB, medians of 3:
+
+```
+                                               MB    its own alone
+with no font, before and this          72.2, 72.4       26.6, 26.8
+by its path, read whole, before              92.3             46.7
+by its path, mapped                          78.6             28.6
+by its name, looked for among 402            83.2             33.3
+the system's, found among 402                87.0             37.1
+```
+
+- What a search keeps is 0.8 MB of that: the rest is room that the heap grew to for it.

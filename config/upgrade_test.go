@@ -143,7 +143,7 @@ func TestNoKeyIsAWordOfLuas(t *testing.T) {
 
 // others are values of each key but its default, spelled some of the ways TOML has for them
 var others = map[string][]string{
-	"frontend": {`"nested"`}, "maximized": {"true"}, "vsync": {"false"}, "text_size": {"32", "0x20"}, "fallback_fonts": {`["/a.ttf", "/b.ttc#1"]`, "[\n  \"/a.ttf\", # icons\n]"},
+	"frontend": {`"nested"`}, "maximized": {"true"}, "vsync": {"false"}, "text_size": {"32", "0x20"}, "system_fonts": {"false"}, "fallback_fonts": {`["/a.ttf", "/b.ttc#1"]`, `["Hack Nerd Font"]`, "[\n  \"/a.ttf\", # icons\n]"},
 	"pointer": {`"alterm"`}, "pointer_modifier": {`"alt"`}, "zoom_modifier": {`""`, `'alt'`}, "key_form": {`"legacy"`}, "nested_chords": {"true"}, "shell": {`"/bin/sh"`}, "history": {"5", "1_000"},
 	"program_copy": {"false"}, "prefix": {`"ctrl_a"`, `"f12"`, `"c"`}, "tap_time": {"300"}, "repeats": {`["next"]`, `[]`, "[\n  \"border_left\", # a step\n]"}, "repeat_time": {"1_000"}, "strip.row": {`"tabs"`}, "strip.at": {`"top"`}, "strip.align": {`"center"`}, "strip.style": {`"on #262626"`},
 	"strip.left": {`[{ text = "a" }, { time = "%T", utc = true }]`}, "strip.tab": {`{ style = "bold" }`, "{}"}, "strip.shown": {`{ text = "[{number}]" }`}, "strip.bell": {"{}"}, "strip.unseen": {`{ style = "bold" }`},

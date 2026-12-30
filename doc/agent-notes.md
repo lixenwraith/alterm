@@ -482,7 +482,8 @@ techniques, a bullet each. Delete a note the code has since made impossible.
 - Until the terminal version `go.mod` names is tagged, build under a `go.work`
   outside the tree that uses alterm, terminal and `terminal/window` and has
   `replace github.com/lixenwraith/terminal vX.Y.Z => <its checkout>`: without
-  the replace every build fails on `unknown revision`.
+  the replace every build fails on `unknown revision`. font, and `terminal/window` at a version of its own to
+  come, take a `use` and a `replace` each likewise.
 - No BSD make is installed in a cloud session: the Makefile's `!=` lines are
   written as vif's, which runs under both. FreeBSD's own make runs `make verify`
   in the machine terminal's notes describe, given `GO=` for Go's release
