@@ -544,7 +544,7 @@ what it was asked.
 - Nobody's (`nobodys`) behind Enter and as a command runs: each key goes as anywhere.
 - Nobody's while the tab is synced (`line.shared`), and nothing is asked: a line edited here would reach the other panes
   with Enter alone, as a word that a shell without the README's lines runs. As the tree says that it is, the shell is
-  handed what is here (`client.shares`), and as it is no more the line begins as one does behind an attach.
+  handed what is here (`client.sharesLines`), and as it is no more the line begins as one does behind an attach.
 - fish 4 takes bracketed paste back for a moment as it runs what a key is bound to: a key that comes then waits for it,
   100 ms at most.
 

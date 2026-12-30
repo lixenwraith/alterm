@@ -161,10 +161,10 @@ func (c *client) chord(s *session, key terminal.Key) {
 	c.tellsShell(s, terminal.Event{Type: terminal.EventKey, Key: key, Modifiers: terminal.ModCtrl | terminal.ModAlt | terminal.ModShift, Report: terminal.KeyReportFull})
 }
 
-// shares has the line at the prompt of each pane be the shell's own from when what is typed there is typed in others
-// too, with what it has here by then, and edited here again from when it is not: handed over whole it would reach shells
-// that know no word of alterm's, and nothing of it any of them until then
-func (c *client) shares() {
+// sharesLines has the line at the prompt of each pane be the shell's own for as long as what is typed there is typed in
+// others too, handed over as it stands, and be edited here again after. Those others would see nothing of one edited here
+// till it is entered, and then a word of alterm's that a shell without its lines runs.
+func (c *client) sharesLines() {
 	for _, s := range c.sessions {
 		l, p := s.line, c.paneOf(s.id)
 		if l == nil || p == nil || p.Synced == l.shared {
@@ -964,7 +964,9 @@ func (c *client) lineKey(s *session, ev terminal.Event) {
 	c.scroll(s, -s.screen.Back)
 	if l.view.Shows, c.owed = -1, true; !l.sized {
 		if l.sized = true; s.told != (size{int(s.screen.State.Cols), int(s.screen.State.Rows)}) {
-			c.lead(c.groupOf(c.group)) // as a key has the session be of this client's size, and none goes yet
+			if g := c.groupOf(c.group); g != nil {
+				c.lead(g) // as a key has the session be of this client's size, and none goes yet
+			}
 		}
 	}
 	at, was := l.text.Place(), l.text.Buffer.String()

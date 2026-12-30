@@ -143,7 +143,7 @@ func (c *client) treed(m wire.Message) error {
 	if err := c.keep(t); err != nil {
 		return err
 	}
-	c.shares()
+	c.sharesLines()
 	for len(c.asks) > 0 && c.asks[0].n <= t.N {
 		a := c.asks[0]
 		if c.asks = c.asks[1:]; a.then != nil {

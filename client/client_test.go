@@ -1115,6 +1115,11 @@ func FuzzAnyBytesFromAServer(f *testing.F) {
 	moved := update(1, 1, 20, 8, cells, core.ModeCursorVisible|core.ModeMouseClick)
 	moved.Scrolled, moved.Dirty, moved.State.CursorX, moved.State.CursorY, moved.State.Bells = 2, []uint64{0xce}, 19, 7, 1
 	moved.State.Lines, moved.State.History, moved.Wraps, moved.State.Mark = 30, 30, []uint64{0x5}, core.MarkLine
+	alike, one := ofFour(0, 2, false), ofTabs(0, 0, 1) // synced, and a shell's own at a line that is edited
+	for i := range alike.Panes {
+		alike.Panes[i].Synced = true
+	}
+	one.Panes[0].Synced = true
 	recut := update(1, 2, 10, 8, cells, 0) // half as wide, its lines numbered anew
 	recut.State.Lines, recut.State.History, recut.Wraps = 1<<32+60, 60, []uint64{0x55}
 	links := slices.Repeat([]core.Extra{{Link: 3}}, len(cells))
@@ -1131,7 +1136,7 @@ func FuzzAnyBytesFromAServer(f *testing.F) {
 		recut, &wire.Rows{Session: 1, Row: -60, Cols: 10, Lines: 1<<32 + 60, Wraps: []uint64{0x5555}, Cells: slices.Repeat(cells, 4)[:600]},
 		&wire.Title{Session: 1, Text: "a ti\u0301tle \U0001f469\u200d\U0001f680"}, ofFour(0, 1, false), &wire.Attached{Session: 2, Cols: 3, Rows: 2}, update(2, 0, 3, 2, cells, 0),
 		&wire.Facts{Pane: wire.Pane{ID: 1, Command: wire.Command{Mark: core.MarkOutput, Status: -1, Began: 1}}},
-		ofFour(1, 2, true), ofFour(2, 3, false), &wire.Attached{Session: 3}, &wire.Attached{Session: 4}, update(3, 0, 20, 8, cells, core.ModeReverseScreen), update(4, 0, 2, 9, cells, 0), ofTabs(3, 1, 1, 2, 3),
+		alike, ofFour(1, 2, true), ofFour(2, 3, false), &wire.Attached{Session: 3}, &wire.Attached{Session: 4}, update(3, 0, 20, 8, cells, core.ModeReverseScreen), update(4, 0, 2, 9, cells, 0), ofTabs(3, 1, 1, 2, 3),
 		&wire.Found{Session: 1, N: 1, Found: true, Lines: 30, First: wire.Spot{Row: -9, X: 3}, Last: wire.Spot{Row: -7, X: 40}},
 		&wire.Found{Session: 1, N: 2, Lines: 31}, &wire.Found{Session: 1, N: 3, Found: true, Lines: 30, First: wire.Spot{Row: -9, X: 3}, Status: 1},
 		&wire.Found{Session: 1, N: 4, Found: true, Lines: 30, First: wire.Spot{Row: 4}, Status: -1}, &wire.Found{Session: 1, N: 5, Found: true, Lines: 1<<32 + 60, First: wire.Spot{Row: 2, X: 90}},
@@ -1150,7 +1155,7 @@ func FuzzAnyBytesFromAServer(f *testing.F) {
 	runs.State.Mark, runs.State.Commands = core.MarkOutput, 1
 	var edited []byte // a shell's line, said to begin, answered and run
 	for i, m := range slices.Concat([]wire.Message{ofTabs(0, 0, 1), &wire.Attached{Session: 1, Cols: 20, Rows: 8}, prompt}, slices.Repeat([]wire.Message{&wire.Line{Session: 1, N: -1}, prompt, &wire.Found{Session: 1, Found: true, First: wire.Spot{Row: 7, X: 2}},
-		&wire.Line{Session: 1, X: 3, Text: "a \u202eb\n\x1b"}, &wire.Line{Session: 1, N: 1, X: 90, Text: strings.Repeat("\u6f22", 99)}, prompt, &wire.Line{Session: 1, N: 2}, runs}, 40)) {
+		&wire.Line{Session: 1, X: 3, Text: "a \u202eb\n\x1b"}, &wire.Line{Session: 1, N: 1, X: 90, Text: strings.Repeat("\u6f22", 99)}, prompt, &wire.Line{Session: 1, N: 2}, one, prompt, &wire.Line{Session: 1, N: -1}, ofTabs(0, 0, 1), runs}, 40)) {
 		if found, ok := m.(*wire.Found); ok {
 			m = &wire.Found{Session: 1, N: uint32(i / 3), Found: true, First: found.First}
 		}
@@ -1192,7 +1197,8 @@ func FuzzAnyBytesFromAServer(f *testing.F) {
 		f.Add(stream, uint8(from*32+1))
 		f.Add(edited, uint8(from*32+4))
 	}
-	cfg, drawn := set(f, paneKeys), set(f, "program_paste = true\n"+paneKeys+"[line]\nedit = \"vi\"\n[panes]\ndim = true\nground = \"#14202c\"\nlabel = [\"program\", \"dir\"]\nprompt_failed = { ground = \"#4a1212\" }\n[strip]\nright = [{ text = \"{status}{ took}\" }, { began = \"%S\", when = \"runs\" }, { text = \"{mode}{ keys}\" }]\nended = { mark = \"*\" }\n"+
+	acts = append(acts, prefix, stroke(f, "H"), stroke(f, "H"), prefix, stroke(f, "#"), stroke(f, "down"), stroke(f, "y"), prefix, stroke(f, "#"), stroke(f, "enter"))
+	cfg, drawn := set(f, paneKeys), set(f, "program_paste = true\nrepeats = [\"swap_left\", \"copy_list\"]\n"+paneKeys+"[bindings]\nswap_left = \"H\"\ncopy_list = \"#\"\n[copies]\nkept = 3\nbytes = 20\n[line]\nedit = \"vi\"\n[panes]\ndim = true\nground = \"#14202c\"\nlabel = [\"program\", \"dir\"]\nprompt_failed = { ground = \"#4a1212\" }\n[strip]\nright = [{ text = \"{status}{ took}\" }, { began = \"%S\", when = \"runs\" }, { text = \"{mode}{ keys}\" }]\nended = { mark = \"*\" }\n"+
 		"[cursor]\ncolor = \"#ffb000\"\nblink = \"always\"\npane_unfocused = { shape = \"block\", color = \"#555555\" }\nwindow_unfocused = { shape = \"hollow\", color = \"#555555\" }\n")
 	cfg.Links.Schemes, drawn.Links.Schemes = nil, nil // no opener runs
 	f.Fuzz(func(t *testing.T, data []byte, at uint8) {
@@ -1230,6 +1236,7 @@ func FuzzAnyBytesFromAServer(f *testing.F) {
 			}
 			if i%4 == 3 {
 				c.dues()
+				c.tired()
 			}
 			if i%5 == 4 {
 				c.command(c.focus, config.CommandCursorFind)
