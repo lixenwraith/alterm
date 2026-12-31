@@ -25,10 +25,12 @@ type Binding struct {
 	Set  string   // the line of the settings that has it so
 }
 
-// Stroke is a key as it is pressed: its chords one behind another, the first of them the prefix where Led
+// Stroke is a key as it is pressed: its chords one behind another, the first of them the prefix where Led; and of a table of
+// commands how the settings have it
 type Stroke struct {
 	Chords []Chord
 	Led    bool
+	Bound
 }
 
 // shownFirst are the tables of commands in the order that a user is shown them, those needed first ahead
@@ -38,6 +40,11 @@ var shownFirst = [...]table{inTab, inPane, inPin, inGroup, inAlterm, inView, inC
 // shell's line where that is edited here
 func (cfg *Config) Tables(chorded bool) (all []Table) {
 	says := said()
+	lead := Binding{Name: PrefixName, Says: "what leads the keys behind it; pressed twice it is sent to the program", Does: None, Set: setting("keys", "prefix", []string{cfg.Prefix.String()})}
+	if cfg.Prefix != (Chord{}) {
+		lead.Keys = []Stroke{{Chords: []Chord{cfg.Prefix}, Bound: Bound{cfg.Prefix, Alone}}}
+	}
+	all = append(all, Table{Name: "keys", Says: "what they are led by", Rows: []Binding{lead}})
 	for _, in := range shownFirst {
 		at := tables[in].at
 		t := Table{Name: tables[in].name, Says: says.of["keys."+tables[in].name]}
@@ -54,9 +61,9 @@ func (cfg *Config) Tables(chorded bool) (all []Table) {
 					r.Says = cfg.Programs[c-Commands].says()
 				}
 				for _, k := range cfg.Keys[at][c] {
-					by := Stroke{Chords: []Chord{k}}
+					by := Stroke{Chords: []Chord{k}, Bound: Bound{k, at}}
 					if at == AfterPrefix && cfg.Prefix != (Chord{}) {
-						by = Stroke{Chords: []Chord{cfg.Prefix, k}, Led: true}
+						by.Chords, by.Led = []Chord{cfg.Prefix, k}, true
 					}
 					r.Keys = append(r.Keys, by)
 					set = append(set, spelledPressed(k.String(), at))
@@ -64,7 +71,7 @@ func (cfg *Config) Tables(chorded bool) (all []Table) {
 				if at == AfterPrefix {
 					for _, k := range cfg.Keys[Alone][c] {
 						if set = append(set, k.String()); chorded {
-							r.Keys = append(r.Keys, Stroke{Chords: []Chord{k}})
+							r.Keys = append(r.Keys, Stroke{Chords: []Chord{k}, Bound: Bound{k, Alone}})
 						}
 					}
 				}
@@ -149,6 +156,14 @@ var said = sync.OnceValue(func() saying {
 
 // commented is a line of the file less the comment behind it, and that
 func commented(line string) (is, says string) {
+	if at := commentAt(line); at >= 0 {
+		return strings.TrimSpace(line[:at]), strings.TrimSpace(line[at+1:])
+	}
+	return line, ""
+}
+
+// commentAt is where the comment of a line begins, -1 where it has none
+func commentAt(line string) int {
 	quoted := false
 	for i := 0; i < len(line); i++ {
 		switch {
@@ -157,8 +172,8 @@ func commented(line string) (is, says string) {
 		case line[i] == '"':
 			quoted = !quoted
 		case line[i] == '#' && !quoted:
-			return strings.TrimSpace(line[:i]), strings.TrimSpace(line[i+1:])
+			return i
 		}
 	}
-	return line, ""
+	return -1
 }

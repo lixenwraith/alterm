@@ -286,6 +286,9 @@ type client struct {
 	list    *listing  // the tree, or the copies kept, listed for one to be chosen
 	mouse   terminal.MouseMode
 	hovered bool               // whether a menu is shown, which follows the pointer
+	hears   bool               // and whether one that a key is pressed for, whatever that is
+	echo    echo               // the key that was pressed for that, or chose to be asked for one, while it is held
+	stamp   string             // what the settings files were as they were read, whatever came of that
 	asked   terminal.KeyReport // what the terminal was asked to report of each key
 	reports terminal.KeyReport // what it answered that it does
 	release bool               // the program shown asks for releases; else those there are the client's own
@@ -407,6 +410,7 @@ func newClient(term terminal.Terminal, w io.Writer, cfg config.Config) *client {
 	c.view.Name = func(n rune, runes string) { term.SetCluster(n, runes) }
 	term.SetPasteMode(true)
 	term.SetFocusMode(true)
+	c.stamp = cfg.Stamp()
 	c.use(cfg)
 	return c
 }
@@ -477,17 +481,20 @@ func (c *client) use(cfg config.Config) {
 // reload reads the settings again and has the client be as they have it by now, but in what waits
 // for a start, which the strip names. A file refused changes nothing; but of one written for a newer alterm, as the server
 // is by then, this one takes what it knows.
-func (c *client) reload() {
-	c.owed = true
+func (c *client) reload() { c.rereads() }
+
+// rereads is reload, and reports whether the settings are read whole
+func (c *client) rereads() bool {
+	c.owed, c.stamp = true, c.cfg.Stamp()
 	cfg, err := c.cfg.Again()
 	if err != nil {
 		if c.message = refusedAs(err); !c.older {
-			return
+			return false
 		}
 		c.message = c.differs + "; " + c.message
 		rest, ok := c.cfg.Known(err)
 		if cfg = rest; !ok {
-			return
+			return false
 		}
 	}
 	size := c.cfg.TextSize
@@ -507,7 +514,10 @@ func (c *client) reload() {
 	if c.use(cfg); c.desktop != nil && cfg.TextSize != size { // a zoom stays else
 		c.desktop.SetCell(float64(cfg.TextSize))
 	}
-	c.warn()
+	if c.warn(); c.list != nil && c.list.sheet != nil {
+		c.resheet(c.list)
+	}
+	return err == nil
 }
 
 // warn has the strip say once, beside what it says, of a command that the settings bind to chords
@@ -762,6 +772,9 @@ func (c *client) draw() {
 	if menu := c.list != nil && c.list.menu != nil; menu != c.hovered {
 		c.hovered = menu
 		c.follow()
+	}
+	if c.hears && (c.list == nil || c.list.asks == nil) {
+		c.listens(false)
 	}
 	if c.strip.told && c.focus != nil {
 		c.asksThere(c.focus)
@@ -1528,6 +1541,9 @@ func (c *client) fullscreen() {
 // are presses. Where the program asks for no releases, and they come for a modifier's taps, it and the
 // client's commands have each key as without them: its repeats as presses, and no release.
 func (c *client) key(ev terminal.Event) error {
+	if c.echoes(ev) || c.heard(ev) {
+		return nil
+	}
 	if config.IsTwice(ev) {
 		c.claim(ev) // the program saw the modifier go down and up
 		return nil
@@ -1652,6 +1668,7 @@ func (c *client) choose(ev terminal.Event) {
 		c.message, c.owed = "", true
 	}
 	cmd, bound := c.cfg.Keys[config.OverList].Command(ev)
+	bound = bound && (cmd != config.CommandListChange || c.list.sheet != nil) // whose alone it is
 	if l := c.list; l.sheet != nil && l.sheet.pressed(c, l, ev, cmd, bound) || l.menu != nil && l.menu.pressed(c, l, ev, cmd, bound) {
 		return
 	}
@@ -1662,10 +1679,14 @@ func (c *client) choose(ev terminal.Event) {
 		}
 	}
 	switch {
+	case bound && cmd == config.CommandListChange: // which runs others, and so is none of commands
+		c.changes(c.list)
 	case !bound || commands[cmd].list == nil:
 		return
 	case cmd == config.CommandListChoose:
-		c.enters(c.list)
+		if c.enters(c.list); c.list != nil && c.list.asks != nil { // held, it is no key that was meant
+			c.echo.until = time.Now().Add(echoFor)
+		}
 	default:
 		commands[cmd].list(c, c.list)
 	}
@@ -1745,8 +1766,13 @@ func (c *client) refocused(ev terminal.Event) error {
 	if c.focused = ev.Focused; !c.focused {
 		c.left(ev)
 		c.leavesLine(c.focus)
-	} else if c.focus != nil {
-		c.regains(c.focus)
+	} else {
+		if c.focus != nil {
+			c.regains(c.focus)
+		}
+		if c.typing == nil && (c.list == nil || c.list.menu == nil) && c.cfg.Stamp() != c.stamp { // looked at then alone: no timer does
+			c.rereads()
+		}
 	}
 	c.owed = c.owed || c.desktop != nil && c.cfg.Cursor.Window != config.Drawn{}
 	return c.input(ev)

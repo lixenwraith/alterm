@@ -299,15 +299,30 @@ func raised(t *testing.T, own *Palette, f *shot, w, h int) (cells []terminal.Cel
 		at.Visible = at.Visible && at.Y > 0
 	} else if at.Y++; at == (Cursor{Y: 1}) {
 		at.Y = 0
+	} else { // the strip has the first of the screen's rows, and the mode has one less to be in
+		at.Visible = at.Visible && f.Mode.Row < int(f.Screen.State.Rows)-1
 	}
-	for y, r := 0, foot.raised; f.List != nil && y < r.H; y++ { // over which the list stands a row below
-		copy(cells[(r.Y+y+1)*w+r.X:][:r.W], foot.Cells[(r.Y+y)*w+r.X:][:r.W])
-		at = Cursor{}
-		if of := &plane[r.Y+y+1]; r.W == w {
-			*of = nil
-		} else if *of != nil {
-			*of = append(slices.Clone(*of), make([]core.Extra, w-len(*of))...)
-			clear((*of)[r.X:][:r.W])
+	var over []Rect // which the list has, and what it stands over, a row below
+	if f.List != nil {
+		over = append(over, foot.raised)
+	}
+	if f.List != nil && f.List.Under != nil {
+		under := *f
+		under.List = f.List.Under
+		foot.Draw(&under)
+		over = append(over, foot.raised)
+		foot.Draw(f)
+	}
+	for _, r := range over {
+		for y := range r.H {
+			copy(cells[(r.Y+y+1)*w+r.X:][:r.W], foot.Cells[(r.Y+y)*w+r.X:][:r.W])
+			at = Cursor{}
+			if of := &plane[r.Y+y+1]; r.W == w {
+				*of = nil
+			} else if *of != nil {
+				*of = append(slices.Clone(*of), make([]core.Extra, w-len(*of))...)
+				clear((*of)[r.X:][:r.W])
+			}
 		}
 	}
 	return cells, plane, at
@@ -397,7 +412,10 @@ func drawnFromDamage(t *testing.T, own *Palette, top, console bool) {
 			if list = nil; rng.IntN(3) > 0 {
 				list = &List{Title: "t", Lines: []string{"a", "b", "c"}[:1+rng.IntN(3)], Selected: rng.IntN(3)}
 				if rng.IntN(2) == 0 {
-					list = &List{Title: "m", Items: []Item{{Says: "a", Key: [2]string{"b ", "c"}}, {}, {Says: "d", More: true}, {Says: "e", Off: true}}, Opens: [2]int{rng.IntN(40), rng.IntN(8)}, Selected: 2 * rng.IntN(2)}
+					list = &List{Title: "m", Items: []Item{{Says: "a", Key: [2]string{"b ", "c"}}, {}, {Says: "d", More: true}, {Says: "e", Off: true}}, Opens: [2]int{rng.IntN(40), rng.IntN(8)}, Selected: 2*rng.IntN(2) - rng.IntN(2)}
+					if rng.IntN(2) == 0 {
+						list.Under = &List{Title: "u", Lines: []string{"f", "g"}}
+					}
 				}
 			}
 		case 7: // cells are selected, or none

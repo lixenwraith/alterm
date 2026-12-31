@@ -63,6 +63,35 @@ func TestAMenuStandsWhereItOpens(t *testing.T) {
 	}
 }
 
+// A menu stands over the list that it is of, under the row chosen there, which is all as it was without it
+func TestAMenuStandsOverAList(t *testing.T) {
+	var v single
+	v.Theme = sixteens
+	v.Resize(60, 20)
+	f := &shot{Screen: screen(60, make([]string, 19)...), List: &List{Title: "list", Lines: strings.Fields("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa bbbb cccc dddd eeee ffff gggg hhhh"), Selected: 1}}
+	v.Draw(f)
+	alone, under := writtenOn(&v.View), f.List
+	at := under.Below()
+	if !strings.HasPrefix(string([]rune(alone[at[1]-1])[at[0]-2:]), "bbbb") {
+		t.Fatalf("under the second row is %v:\n%s", at, strings.Join(alone, "\n"))
+	}
+	f.List = &List{Title: "m", Items: []Item{{Says: "one"}, {Says: "two", Off: true}}, Selected: -1, Opens: at, Under: under}
+	v.Draw(f)
+	got := writtenOn(&v.View)
+	for y := range got {
+		if over := y >= at[1] && y < at[1]+4; !over && got[y] != alone[y] {
+			t.Errorf("row %d is %q, and was %q", y, got[y], alone[y])
+		}
+	}
+	if all := strings.Join(got, "\n"); !strings.Contains(all, " m ") || !strings.Contains(all, "  one") || strings.Count(all, "\u258c") != 1 {
+		t.Errorf("with none chosen in it the menu is\n%s", all)
+	}
+	f.List = under
+	if v.Draw(f); !slices.Equal(writtenOn(&v.View), alone) {
+		t.Error("left, the list is another")
+	}
+}
+
 // At any size and wherever it opens a menu draws in the panes' rows alone, the line chosen in view, and is gone with the next
 // frame
 func TestAMenuHasRoomAnywhere(t *testing.T) {

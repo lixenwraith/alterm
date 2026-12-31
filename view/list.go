@@ -16,6 +16,7 @@ type List struct {
 	Sheet       *Sheet // nil for those
 	Items       []Item // nil for those
 	Opens       [2]int // the frame's cell that those open at
+	Under       *List  // what they stand over, nil for the panes alone
 	Selected    int
 
 	box   tui.Region // the frame's cells that it took as it was drawn last,
@@ -109,6 +110,16 @@ func (l *List) At(x, y int) (i int, in bool) {
 	return max(l.lines[l.from+y-l.body.Y], -1), in
 }
 
+// Below is the cell of the frame under the one chosen, a little in, as it was shown last: where a menu of that opens
+func (l *List) Below() [2]int {
+	for y := l.from; y < min(l.from+l.body.H, len(l.lines)); y++ {
+		if l.lines[y] == l.Selected {
+			return [2]int{l.body.X + 4, l.body.Y + y - l.from + 1}
+		}
+	}
+	return [2]int{l.body.X, l.body.Y}
+}
+
 // Page is how many of them a page is, as the frame showed them last
 func (l *List) Page() int {
 	n := 0
@@ -184,7 +195,7 @@ func (l *List) lay(in, box tui.Region, th tui.Theme) {
 	}
 	l.items = slices.Grow(l.items[:0], len(l.lines))[:len(l.lines)]
 	clear(l.items)
-	if l.Size() == 0 {
+	if l.Size() == 0 || l.Selected < 0 {
 		chosen = -1
 	} else {
 		l.items[chosen].Icon, l.items[chosen].IconStyle = th.Glyphs.Pointer, th.Ink(th.Accent, th.Selected)
@@ -199,6 +210,9 @@ func (v *View) list(l *List) {
 	}
 	th := v.Theme.Full()
 	th.Text = th.On(th.Raised) // as the box is drawn on
+	if l.Under != nil {
+		v.list(l.Under)
+	}
 	switch {
 	case l.Sheet != nil:
 		v.sheet(l, th)

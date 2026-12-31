@@ -310,6 +310,10 @@ func (c *client) pointsAt(l *listing, ev terminal.Event) {
 		c.moves(l, -wheelLines)
 	case ev.MouseBtn == terminal.MouseBtnWheelDown:
 		c.moves(l, wheelLines)
+	case ev.MouseBtn == terminal.MouseBtnRight && l.sheet != nil && at >= 0:
+		c.moves(l, at-l.view.Selected)
+		c.grab = grabLost
+		c.changesAt(l, [2]int{ev.MouseX, ev.MouseY})
 	case ev.MouseBtn != terminal.MouseBtnLeft:
 	case !in:
 		c.list = nil

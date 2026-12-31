@@ -24,6 +24,7 @@ type Script struct {
 	may  func(c Command) error // why it may not run one now, nil at any other time
 	runs []Command
 	cfg  *Config
+	keys map[string]bool // the names whose keys it has
 }
 
 // Func is a function of a script's in a setting's place
@@ -115,7 +116,10 @@ func beside(file string) string {
 
 // Scripted is cfg with the settings of the script beside its file over it, which has the file's name with .lua at its
 // end, or cfg itself where there is none. What is wrong is a *ScriptError.
-func (cfg *Config) Scripted() (Config, error) {
+func (cfg *Config) Scripted() (Config, error) { return cfg.scriptedOver(nil) }
+
+// scriptedOver is that over a text in the place of what the file holds, nil for that
+func (cfg *Config) scriptedOver(data []byte) (Config, error) {
 	file := cmp.Or(cfg.File, Path())
 	path := beside(file)
 	if file == "" || path == file {
@@ -128,8 +132,7 @@ func (cfg *Config) Scripted() (Config, error) {
 	} else if info, lost := os.Stat(path); cfg.Here && lost == nil && !trusted(info) {
 		return *cfg, nil
 	}
-	var data []byte
-	if err == nil && cfg.File != "" {
+	if err == nil && data == nil && cfg.File != "" {
 		data, err = os.ReadFile(cfg.File)
 	}
 	if err != nil {
@@ -234,6 +237,18 @@ func scripted(data []byte, src, name string, windows bool) (cfg Config, err erro
 		if c := d.Command; d.By == nil && c >= Commands && cfg.Programs[c-Commands].By != nil { // which runs less so than by its key
 			d.By = cfg.Programs[c-Commands].By
 		}
+	}
+	s.keys = map[string]bool{}
+	for i, names := range ahead(set) {
+		for name := range names {
+			if i >= len(tables) { // of a line's keys
+				break
+			}
+			s.keys[named{table(i), name}.String()] = true
+		}
+	}
+	if keys, _ := set["keys"].(map[string]any); keys["prefix"] != nil {
+		s.keys[PrefixName] = true
 	}
 	cfg.Script, s.cfg = s, &cfg
 	return cfg, nil

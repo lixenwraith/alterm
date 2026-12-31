@@ -25,6 +25,7 @@ type menu struct {
 	of    target
 	items []item
 	up    *listing
+	apart bool // it is of no pane, tab or group, and runs whatever has the focus
 	armed bool // the pointer chose a line of it, for a button that comes up to run
 }
 
@@ -122,7 +123,7 @@ func (m *menu) shows(c *client, s *session, l *listing) {
 		if it.does == config.CommandFill && c.tab.Fill {
 			to.Says = "Unzoom"
 		}
-		if it.says != "" && !to.More {
+		if it.says != "" && !to.More && it.does != config.None {
 			to.Key = c.keyOf(it.does)
 		}
 		if l.view.Selected < 0 && it.says != "" && !to.Off {
@@ -150,6 +151,9 @@ func (m *menu) moves(l *view.List, d int) {
 		if it := &l.Items[i]; it.Says != "" && !it.Off {
 			can = append(can, i)
 		}
+	}
+	if len(can) == 0 {
+		return
 	}
 	at := slices.Index(can, l.Selected) + d
 	if n := len(can); d == 1 || d == -1 {
@@ -197,7 +201,7 @@ func (c *client) among(items []item, cmd config.Command) *item {
 
 // menuFor is the pane with the focus where that is the menu's, or is in the tab or the group that it is of, else nil
 func (c *client) menuFor(m *menu) *session {
-	if s := c.focus; s != nil && (m.of == target{pane: s.id} || m.of == target{tab: c.tab.ID} || m.of == target{group: c.group}) {
+	if s := c.focus; s != nil && (m.apart || m.of == target{pane: s.id} || m.of == target{tab: c.tab.ID} || m.of == target{group: c.group}) {
 		return s
 	}
 	return nil
@@ -205,6 +209,9 @@ func (c *client) menuFor(m *menu) *session {
 
 // runs does what is chosen of the menu
 func (m *menu) runs(c *client, l *listing) {
+	if l.view.Selected < 0 {
+		return
+	}
 	it, to := &m.items[l.view.Selected], &l.view.Items[l.view.Selected]
 	if s := c.menuFor(m); it.more != nil && !to.Off && s != nil {
 		c.opensMenu(m.of, s, it.more(c, s), l.view.Opens)
@@ -236,7 +243,9 @@ func (m *menu) points(c *client, l *listing, ev terminal.Event) {
 	on := at >= 0 && l.view.Items[at].Says != "" && !l.view.Items[at].Off
 	switch press := ev.MouseAction == terminal.MouseActionPress; {
 	case press && !in:
-		if c.list, c.owed = nil, true; ev.MouseBtn == terminal.MouseBtnRight {
+		if c.list, c.owed = nil, true; m.apart {
+			c.list = m.up
+		} else if ev.MouseBtn == terminal.MouseBtnRight {
 			c.pointed(ev)
 		}
 	case ev.MouseAction == terminal.MouseActionRelease:

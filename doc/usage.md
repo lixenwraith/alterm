@@ -72,9 +72,30 @@ does, and its name in them. One with no key has a dash.
 - `enter`, or a press on the one chosen, runs it, one with no key too.
 - A program that wants `F1` for itself, as htop, gets it once `keys` in `[keys.alterm]` is without `"f1"`.
 - The last rows say what the one chosen does, and the line of the settings that gives it its keys.
+- Only a key pressed there does what those over a list, over a text and in the mode that selects do.
 
-The keys over a list, a text and in the mode that selects are there to be read: only a key pressed there does what they
-do. With `edit = "vi"` in [`[line]`](settings.md#the-shells-line) so are those of a shell's line.
+### A key changed
+
+Over that list `F2`, or the right button, opens a menu of the command: add a key, replace or remove one it has, or give it
+its default ones back. The first row is the prefix, which is changed alike.
+
+**Press the key as you will use it**: the prefix and then `v`, or `alt_v` alone. Whatever it does else, it is the one asked for:
+
+- It is whole as it goes down, with the modifiers held then: Ctrl+Enter is `ctrl_enter`. There is no time to wait out.
+- Behind the prefix the next key is the one, however long you take.
+- A modifier alone goes with the next key. Tapped twice, with nothing between, it is a key itself: `ctrl_ctrl`.
+- What does not show does not reach alterm: the desktop, or the terminal that alterm is nested in, keeps it.
+
+Then a menu says what that comes to, as which command has the key by now, and nothing is changed before you choose `Save`.
+
+- A change counts at once, and is written to your settings file: the command's line, and that of the one the key is taken
+  from. All else there stays, the comments too. With no file one is made.
+- `Undo the last change` is in the menu until you leave the list.
+- Every other window reads the file [as it gets the focus](settings.md#settings-read-again).
+- **You cannot lock yourself out.** A key alone that a program needs, as Enter or a letter, is refused; and so is what would
+  leave this list, a way through it or a way out with no key that every terminal sends, one that sends bytes alone too.
+- What a [script](settings.md#settings-in-lua) sets is the script's to change. The other settings of `[keys]`, and the keys of
+  a shell's line, are changed in the file.
 
 ### A pane's menu
 

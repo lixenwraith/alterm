@@ -154,6 +154,7 @@ const (
 	CommandKeys         // list every command with its keys and what it does, to run one
 	CommandListChoose   // show the one chosen, over the list alone
 	CommandListLeave    // leave the list, over it alone
+	CommandListChange   // change the keys of the one chosen, over the list of the keys alone
 	CommandPageUp       // scroll history back a page
 	CommandPageDown     // and forth
 	CommandLineUp       // back a line
@@ -342,6 +343,7 @@ var commands = [Commands][]named{
 	CommandKeys:         {{inAlterm, "keys"}},
 	CommandListChoose:   {{inList, "choose"}},
 	CommandListLeave:    {{inList, "leave"}},
+	CommandListChange:   {{inList, "change"}},
 	CommandPageUp:       {{inView, "page_up"}, {inList, "page_up"}, {inSelect, "page_up"}},
 	CommandPageDown:     {{inView, "page_down"}, {inList, "page_down"}, {inSelect, "page_down"}},
 	CommandLineUp:       {{inView, "line_up"}, {inList, "up"}, {inSelect, "line_up"}},
