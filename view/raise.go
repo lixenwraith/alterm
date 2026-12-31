@@ -116,8 +116,8 @@ func marksIn(r tui.Region, y int, words []string) {
 	}
 }
 
-// cut is s as far as it fits in n columns, with a mark where that is not all of it
-func cut(s string, n int) string {
+// cut is s as far as it fits in n columns, with the theme's mark where that is not all of it
+func (v *View) cut(s string, n int) string {
 	if columns(s) <= n {
 		return s
 	} else if n < 1 {
@@ -127,7 +127,7 @@ func cut(s string, n int) string {
 	for cols := 0; ; {
 		of, rest := first(s)
 		if cols += columns(of); cols > n-1 {
-			return strings.TrimRight(b.String(), " ") + "\u2026"
+			return strings.TrimRight(b.String(), " ") + string(v.Theme.Full().Glyphs.Cut)
 		}
 		b.WriteString(of)
 		s = rest

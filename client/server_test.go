@@ -120,8 +120,7 @@ func TestAServerAskedToBeReplacedIsBelieved(t *testing.T) {
 	asked := make(chan string, 1)
 	answer := func(w wire.Word, text string) func(net.Conn) {
 		return func(nc net.Conn) {
-			hello := wire.Append(nil, &wire.Hello{})
-			hello[9] = 200
+			hello := wire.Append(nil, &wire.Hello{Alterm: "v0.55.0"})
 			nc.Write(hello)
 			b := make([]byte, 4096)
 			n, _ := nc.Read(b)
@@ -136,7 +135,9 @@ func TestAServerAskedToBeReplacedIsBelieved(t *testing.T) {
 		nc.Write(wire.Append(nil, &wire.Hello{}))
 		nc.Read(make([]byte, 1))
 	})
-	if said, err := UpdateServer(unthemed()); said != "2 sessions kept" || err != nil {
+	defer func(is string) { core.Build = is }(core.Build)
+	core.Build = "v0.56.0"
+	if said, err := UpdateServer(unthemed()); said != "the server was v0.55.0 and is v0.56.0\n2 sessions kept" || err != nil {
 		t.Errorf("%q, %v", said, err)
 	}
 	if path := <-asked; !strings.HasPrefix(path, "/") {
@@ -159,10 +160,10 @@ func TestTheClientsAreUpdatedOfTheSameAltermAlone(t *testing.T) {
 		version       byte
 		want          string // of the refusal, "" for none
 	}{
-		{"v0.54.0", "v0.54.0", wire.Version, ""}, {"", "", wire.Version, ""},
-		{"v0.54.0", "v0.53.1", wire.Version, "the server is an alterm v0.53.1, and this one v0.54.0: `alterm update` has both be this one"},
-		{"", "v0.54.0", wire.Version, "an alterm v0.54.0, and this one of no version"},
-		{"v0.54.0", "v0.54.0", wire.Version + 1, "an alterm of another version, and this one v0.54.0"},
+		{"v0.55.0+20270102030405.abcdefabcdef", "v0.55.0+20270102030405.abcdefabcdef", wire.Version, ""}, {"v0.55.0", "v0.55.0", wire.Version, ""},
+		{"v0.55.0+20270102030405.abcdefabcdef", "v0.0.0-20261231054105-fd7b45465b7f", wire.Version, "the server is before v0.55.0 (fd7b454, 2026-12-31), and this alterm v0.55.0 (abcdefa, 2027-01-02): `alterm update` has both be this one"},
+		{"v0.55.0+20270102030405.abcdefabcdef", "v0.55.0+20270102030406.0bcdefabcdef.dirty", wire.Version, "the server is v0.55.0 (0bcdefa with changes, 2027-01-02), and"},
+		{"v0.55.0", "v0.55.0", wire.Version + 1, "the server is of a version whose messages this one does not speak, and this alterm v0.55.0"},
 	} {
 		hello := wire.Append(nil, &wire.Hello{Alterm: of.server})
 		hello[9], core.Build = of.version, of.build

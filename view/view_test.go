@@ -142,6 +142,7 @@ func TestABareStripIsOverTheLastRowWhileItSaysSomething(t *testing.T) {
 	s.Extras = slices.Repeat([]core.Extra{{Link: 1}}, len(s.Cells))
 	list := &List{Title: "sessions", Lines: []string{"a", "b", "c"}, Selected: 2}
 	var v single
+	v.Theme = sixteens
 	v.Resize(20, 3)
 	for i, c := range []struct {
 		says string
@@ -158,8 +159,8 @@ func TestABareStripIsOverTheLastRowWhileItSaysSomething(t *testing.T) {
 		{"the lines scrolled back", 1, shot{}, "above|one| 1 sh           1/1", true},
 		{"the mode's line", 0, shot{Mode: &Mode{Line: 2, Lines: 4}}, "one|two| 1 sh  select 2/4 1", true},
 		{"a text typed", 0, shot{Mode: &Mode{Line: 2, Lines: 4}, Asks: "a", Text: "b"}, "one|two| a: b  select 2/4 1", true},
-		{"nothing, over a list", 1, shot{List: list}, "      sessions|  b|▸ c", false},
-		{"a message, over a list", 1, shot{List: list, Message: "no"}, "  b|▸ c| no", true},
+		{"nothing, over a list", 1, shot{List: list}, "      sessions|  b|▌ c", false},
+		{"a message, over a list", 1, shot{List: list, Message: "no"}, "  b|▌ c| no", true},
 		{"the prefix waits, and a piece says so", 0, shot{Leads: true, Left: []Piece{{Text: "!", Style: Lit}}}, "one|two|! 1 sh", true},
 		{"nothing at last", 0, shot{}, "one|two|9", false},
 	} {
@@ -240,9 +241,9 @@ func TestAListStandsOverTheScreen(t *testing.T) {
 	}{
 		{30, 11, "leaves the list", []string{
 			"xx┌──────── list ─────────┐xxx", "xx│   a                   │xxx", "xx│   b                   │xxx",
-			"xx│   c                   │xxx", "xx│ ▸ d                   │xxx", "xx│   e                   │xxx",
+			"xx│   c                   │xxx", "xx│ ▌ d                   │xxx", "xx│   e                   │xxx",
 			"xx│   f                   │xxx", "xx│ ─── leaves the list ─ │xxx", "xx└───────────────────────┘xxx", strings.Repeat("x", 30)}},
-		{8, 4, "", []string{"  list", "  c", "▸ d"}},
+		{8, 4, "", []string{"  list", "  c", "▌ d"}},
 	} {
 		var v single
 		v.Theme = sixteens

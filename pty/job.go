@@ -138,6 +138,18 @@ func (p *PTY) Arguments() (name string, args []string) {
 	return program(j.pid)
 }
 
+// Begun is the directory that the program Foreground told of last was begun in: that of the process which began it, a
+// shell's most often, as its own may be another by now, "" where the kernel does not tell
+func (p *PTY) Begun() string {
+	j := &p.job
+	j.Lock()
+	defer j.Unlock()
+	if group := p.Group(); group == 0 || group != j.group || j.pid == p.pid {
+		return ""
+	}
+	return directory(parent(j.pid))
+}
+
 // program is process pid's name and its arguments, none where the kernel does not tell them all
 func program(pid int) (name string, args []string) {
 	b := arguments(pid, make([]byte, argumentsMost))

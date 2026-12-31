@@ -627,7 +627,7 @@ func (v *VT) identify(b byte) {
 // version is alterm's as the build names it, major.minor.patch, "" where it
 // names none; versionNumber is it as major*10000 + minor*100 + patch
 var version, versionNumber = func() (string, int) {
-	ver, _, _ := strings.Cut(strings.TrimPrefix(core.Build, "v"), "-")
+	ver, _, _ := strings.Cut(strings.TrimPrefix(core.Version, "v"), "-")
 	ver, _, _ = strings.Cut(ver, "+")
 	parts, n := strings.Split(ver, "."), 0
 	if len(parts) != 3 {

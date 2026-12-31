@@ -63,6 +63,7 @@ type program interface {
 	Reader() (name string, args []string)
 	Foreground() (name, dir string, group int, again time.Duration)
 	Arguments() (name string, args []string)
+	Begun() string
 	Group() int
 	Above(group int, of []int) (found int, known bool)
 	Lives(group int) bool
@@ -94,8 +95,7 @@ type session struct {
 	pane wire.Pane // what the tree told of it last, under the server's mu,
 	rev  uint64    // and the last change of the tree that it was part of
 	at   placed    // and what is kept of it for a server after this one,
-	args []string  // its program's arguments among that,
-	rest bool      // whether that is a shell at its prompt, so that nothing is lost with it,
+	keep leftBy    // what of its program is among that,
 	line uint64    // how often its core was fed as its lines were kept last: the shelf's
 
 	mu      sync.Mutex
@@ -269,15 +269,15 @@ func (ss *session) runs(id uint32, argv []string, dir string) {
 	if len(dir) <= wire.MaxDir {
 		ss.pane.Dir, ss.local = dir, dir
 	}
-	ss.args = ss.srv.keeps(ss.pane.Program, argv[1:])
+	ss.keep.args = ss.srv.keeps(ss.pane.Program, argv[1:])
 	ss.place()
 }
 
 // place notes what is kept of the session for a server after this one; under the lock and the
 // server's mu
 func (ss *session) place() {
-	ss.at = placed{ID: ss.id, Cols: int(ss.state.Cols), Rows: int(ss.state.Rows), Program: ss.pane.Program, Args: ss.args, Dir: ss.local}
-	if ss.rest && ss.srv.cfg.Restore.Programs[ss.at.Program] == nil {
+	ss.at = placed{ID: ss.id, Cols: int(ss.state.Cols), Rows: int(ss.state.Rows), Program: ss.pane.Program, Args: ss.keep.args, Dir: cmp.Or(ss.keep.from, ss.local)}
+	if ss.keep.rest && ss.srv.cfg.Restore.Programs[ss.at.Program] == nil {
 		ss.at.Program = ""
 	}
 }
@@ -815,7 +815,7 @@ func (ss *session) tally() {
 	ss.inputs()
 	ss.mu.Unlock()
 	name, dir, group, again := ss.prog.Foreground()
-	args, rest := ss.arguments(name)
+	is := ss.runsNow(name)
 	ss.entitle(group)
 	ss.mu.Lock()
 	defer ss.mu.Unlock()
@@ -825,7 +825,7 @@ func (ss *session) tally() {
 	if ss.seen != ss.fed.Load() && !ss.looks && ss.mayHide() { // and once with nothing written for so long
 		ss.lookIn(lookSoon)
 	}
-	ss.tells(name, args, rest, dir, group)
+	ss.tells(name, is, dir, group)
 	ss.srv.mu.Lock()
 	ss.srv.kept.wrote()
 	ss.srv.mu.Unlock()
@@ -847,38 +847,50 @@ func (ss *session) settle() {
 	}
 }
 
-// arguments are those of the program in the foreground, of name, where the settings have them typed
-// again, and whether that is a shell at its prompt, whose are looked at and not kept: no other's
-// are. The kernel is asked with nothing held.
-func (ss *session) arguments(name string) (args []string, rest bool) {
+// leftBy is what is kept of a session's program for a server after this one beside its name: its arguments, where the settings
+// have them typed again; the directory it was begun in, where they name it, "" else; and whether it is a shell at its
+// prompt, with which nothing is lost
+type leftBy struct {
+	args []string
+	from string
+	rest bool
+}
+
+// runsNow is that of the program in the foreground, of name. A shell's arguments are looked at and not kept; no other's
+// are looked at. The kernel is asked with nothing held.
+func (ss *session) runsNow(name string) (is leftBy) {
 	name = clean(name, wire.MaxName)
+	lines, again := ss.srv.cfg.Restore.Programs[name]
 	_, shell := shellNames[name]
-	if !shell && !slices.ContainsFunc(ss.srv.cfg.Restore.Programs[name], func(a config.Again) bool { return a.Args != nil }) {
-		return nil, false
+	if again {
+		is.from = ss.prog.Begun()
+	}
+	if !shell && !slices.ContainsFunc(lines, func(a config.Again) bool { return a.Takes() }) {
+		return is
 	}
 	of, args := ss.prog.Arguments()
 	if clean(of, wire.MaxName) != name { // another came meanwhile
-		return nil, false
+		return leftBy{}
 	}
-	return ss.srv.keeps(name, args), shell && prompts(args)
+	is.args, is.rest = ss.srv.keeps(name, args), shell && prompts(args)
+	return is
 }
 
 // keeps is args, a program's of name, where a line of the settings has them typed again
 func (s *server) keeps(name string, args []string) []string {
-	if slices.ContainsFunc(s.cfg.Restore.Programs[name], func(a config.Again) bool { return a.Args != nil && a.Fits(args) }) {
+	if slices.ContainsFunc(s.cfg.Restore.Programs[name], func(a config.Again) bool { return a.Takes() && a.Fits(args) }) {
 		return args
 	}
 	return nil
 }
 
-// tells has the tree tell of the session as it is, name, args, dir and group its program's, and
-// rest that this is a shell at its prompt; under the lock
-func (ss *session) tells(name string, args []string, rest bool, dir string, group int) {
+// tells has the tree tell of the session as it is, name, is, dir and group its program's; under the lock
+func (ss *session) tells(name string, is leftBy, dir string, group int) {
 	s := ss.srv
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if name != "" {
-		ss.args, ss.rest = args, rest
+		ss.keep = is
 	}
 	if p := ss.facts(name, dir, group); s.sessions[ss.id] == ss { // neither killed meanwhile nor ended
 		s.tell(ss, p)

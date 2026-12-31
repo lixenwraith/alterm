@@ -470,7 +470,7 @@ func TestTheStripSaysWhatWaitsAndWhatIsRefused(t *testing.T) {
 func TestSettingsOfANewerAltermAreReadAsFarAsTheyAreKnown(t *testing.T) {
 	defer func(is string) { core.Build = is }(core.Build)
 	core.Build = "v0.44.0"
-	const why, newer, some, none = "settings refused, line 2: unknown key \"strip.newer\"", newerServes + "; ", "window.text_size = 30\nstrip.newer = 1\n", "window.text_size = 30\nstrip.newer = \n"
+	const why, newer, some, none = "settings refused, line 2: unknown key \"strip.newer\"", "the server is v0.45.0, this alterm v0.44.0: `alterm update client`; ", "window.text_size = 30\nstrip.newer = 1\n", "window.text_size = 30\nstrip.newer = \n"
 	for _, of := range []struct {
 		server, text, script string
 		want                 string

@@ -4,7 +4,7 @@
 #
 # ============================================ THE LOOK ============================================
 [window] # the window alterm opens; nested in a terminal, frontend alone counts
-frontend = "auto"    # where alterm draws: window, nested in the terminal it is started from, or auto, by where that is
+frontend = "auto"    # where alterm draws: window, but nested where no display is; nested; or auto, by where it is started
 maximized = false    # whether the window opens filling its screen
 text_size = 24       # the pixels a line is tall as the window opens, from 7 to 96
 zoom_modifier = "ctrl" # held, the wheel zooms: ctrl, alt or shift; empty, never
@@ -136,8 +136,9 @@ every = 60           # the seconds from one save to the next, up to 86400; 0, no
 history = 0          # the last lines of each session kept with them, up to 1000000; 0, none
 
 # programs run again in their panes, by name: what is typed to the pane's new shell, or a list, of which the first
-# whose file is in the pane's directory, and whose args match those the program had, an expression for each:
-# nvim = [{ file = "Session.vim", run = ["nvim", "-S"] }, { run = ["nvim"] }]
+# whose file is in the pane's directory, and whose args match those the program had, an expression for each; "{args}" is
+# all that it had, as the files it was given:
+# nvim = [{ file = "Session.vim", run = ["nvim", "-S"] }, { run = ["nvim", "{args}"] }]
 # ssh = { args = ["[A-Za-z0-9_][A-Za-z0-9_.@-]*"], run = ["ssh", "{1}"] }
 [restore.programs]
 

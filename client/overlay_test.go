@@ -13,25 +13,29 @@ import (
 // tui's of the terminal's own where they name none, and with a text alone in its two; and in fewer colors in tui's for that
 func TestAnOverlayIsInTheSettingsStyles(t *testing.T) {
 	const text = "[overlay]\nborder = { kind = \"heavy\", style = \"#0000ff\" }\n"
-	whole := set(t, text+"text = \"#ffffff on #000000\"\nkey = \"bold #ffff00\"\nselected = \"on #202020\"\nshadow = \"#404040\"\n").Overlay
-	bare, two := set(t, text).Overlay, set(t, "[overlay]\nborder = { kind = \"ascii\" }\ntext = \"#ffffff on #000000\"\n").Overlay
+	whole := set(t, text+"text = \"#ffffff on #000000\"\nkey = \"bold #ffff00\"\nselected = \"on #202020\"\nshadow = \"#404040\"\n")
+	bare, two := set(t, text), set(t, "[overlay]\nborder = { kind = \"ascii\" }\ntext = \"#ffffff on #000000\"\n[strip]\nunseen = { style = \"bold #ff0000 on #0000ff\" }\n")
 	white, blue, grey := color.RGB{R: 0xff, G: 0xff, B: 0xff}, color.RGB{B: 0xff}, color.RGB{R: 0x20, G: 0x20, B: 0x20}
 	for _, mode := range []terminal.ColorMode{terminal.ColorMode256, terminal.ColorModeTrueColor} {
-		th := overlaid(&whole, mode)
+		th := overlaid(&whole, mode, false)
 		if th.Raised != (tui.Style{Fg: white}.Inked().Opaque()) || th.Border.Fg != blue || th.Selected.Bg != grey || !th.Shaded || th.Key != (tui.Style{Fg: color.RGB{R: 0xff, G: 0xff}, Attr: terminal.AttrBold}.Inked()) || th.Glyphs.Line != tui.LineHeavy {
 			t.Errorf("colors %d: the theme is %+v", mode, th)
 		}
-		if th := overlaid(&bare, mode); th.Border.Fg != blue || th.Text != tui.Theme16.Text || th.Selected != tui.Theme16.Selected || th.Key != tui.Theme16.Warning || th.Shaded {
+		if th := overlaid(&bare, mode, false); th.Border.Fg != blue || th.Text != tui.Theme16.Text || th.Selected != tui.Theme16.Selected || th.Key != tui.Theme16.Warning || th.Shaded {
 			t.Errorf("colors %d: with a border alone it is %+v", mode, th)
 		}
-		if th := overlaid(&two, mode); th.Selected.Attr&terminal.AttrReverse == 0 || th.Border.Fg != white || th.Accent.Fg != white || th.Glyphs != tui.GlyphsASCII {
+		if th := overlaid(&two, mode, false); th.Selected.Attr&terminal.AttrReverse == 0 || th.Border.Fg != white || th.Accent.Fg != white || th.Glyphs.Cut != tui.GlyphsASCII.Cut || th.Glyphs.Line != tui.LineASCII || th.Glyphs.Pointer != '*' ||
+			th.Warning != (tui.Style{Fg: color.RGB{R: 0xff}, Attr: terminal.AttrBold}.Inked()) || th.Key == th.Warning {
 			t.Errorf("colors %d: with a text alone it is %+v", mode, th)
 		}
 	}
 	for mode, want := range map[terminal.ColorMode]tui.Theme{terminal.ColorMode16: tui.Theme16, terminal.ColorModeNone: tui.MonoTheme} {
-		want.Glyphs.Line = tui.LineHeavy
-		if th := overlaid(&whole, mode); th != (view.Theme{Theme: want.Full(), Key: want.Warning, Shaded: true}) {
+		want.Glyphs.Line, want.Glyphs.Pointer = tui.LineHeavy, want.Glyphs.Focus
+		if th := overlaid(&whole, mode, false); th != (view.Theme{Theme: want.Full(), Key: want.Warning, Shaded: true}) {
 			t.Errorf("colors %d: the theme is %+v, want tui's", mode, th)
+		}
+		if th := overlaid(&whole, mode, true); th.Glyphs.Line != tui.LineSingle || th.Glyphs.Cut != tui.GlyphsCP437.Cut || th.Glyphs.Pointer != tui.GlyphsCP437.Focus {
+			t.Errorf("colors %d, on a console: the marks are %+v", mode, th.Glyphs)
 		}
 	}
 }

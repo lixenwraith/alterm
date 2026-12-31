@@ -412,11 +412,14 @@ groups, of 70 panes, that is 9 KB.
 ### A program's arguments
 
 - The kernel is asked for them as it is for the program's name, of a shell, and of one alone that has a line
-  with `args` in `[restore.programs]`, and they are kept only where one of those takes them. So the file holds no
-  word of any other command line.
+  with `args` or `"{args}"` in `[restore.programs]`, and they are kept only where one of those takes them. So the file
+  holds no word of any other command line.
+- With them goes the directory of the process that began the program (`pty.Begun`), a shell's most often, in the place of
+  the program's own: a file it was given is named from there, and an editor may go elsewhere.
 - What takes them is `config.Again.Fits`, as they are asked for and again as the file is read: as many as the
   line has expressions, each matched whole; none past 1,024 bytes, nor all past 4,096; no control character
-  and nothing that is no UTF-8; and none that begins with a dash but where its expression does.
+  and nothing that is no UTF-8; and none that begins with a dash but where its expression does. With `"{args}"` there is
+  no expression, and any 64 within those bounds are taken, a dash ahead of them too.
 - They are typed as every word of `run` is (`quoted`): as it is where it is of letters, digits and `_+:,./-`
   alone, and else in single quotes, a single quote and a backslash of its own each outside of them behind a
   backslash. That is one word to sh, bash, zsh and fish alike, `!`, `$` and a space in it among them; a tab or a

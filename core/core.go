@@ -5,34 +5,7 @@
 // the same calls, altcore.h's in C. doc/core.md is its contract.
 package core
 
-import (
-	"runtime/debug"
-
-	"github.com/lixenwraith/terminal"
-)
-
-// Build is the version of the alterm that this is part of, as its build names it: a tag, or what Go
-// makes of the commit's time where that has none. "" is a build that names none.
-var Build = func() string {
-	const module = "github.com/lixenwraith/alterm"
-	bi, ok := debug.ReadBuildInfo()
-	if !ok {
-		return ""
-	}
-	version := ""
-	if bi.Main.Path == module {
-		version = bi.Main.Version
-	}
-	for _, d := range bi.Deps {
-		if d.Path == module {
-			version = d.Version
-		}
-	}
-	if version == "(devel)" {
-		return ""
-	}
-	return version
-}()
+import "github.com/lixenwraith/terminal"
 
 // Cell is a screen cell, terminal's own: twelve bytes, a rune, two colors and
 // the attributes that say how to read them

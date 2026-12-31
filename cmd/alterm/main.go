@@ -16,6 +16,7 @@ import (
 
 	"github.com/lixenwraith/alterm/client"
 	"github.com/lixenwraith/alterm/config"
+	"github.com/lixenwraith/alterm/core"
 	"github.com/lixenwraith/alterm/server"
 	"github.com/lixenwraith/terminal"
 	"golang.org/x/term"
@@ -92,8 +93,16 @@ func main() {
 	anyway := flag.Bool("anyway", false, "with -server, go on without what the settings are refused for, as the client that started it does")
 	again := flag.Int("again", 0, "be the client that an update starts again, which was as the file at this `descriptor` says")
 	file := flag.String("config", "", "read the settings from `file`, not "+config.Path()+", nor where there is none ./alterm.toml")
+	version := flag.Bool("version", false, "say which alterm this is, and which the server is that runs")
 	flag.Usage = usage
 	flag.Parse()
+	if *version {
+		fmt.Println("alterm " + core.Spoken(core.Build))
+		if is := client.Server(config.Default()); is != "" {
+			fmt.Println("server " + is)
+		}
+		return
+	}
 	args := flag.Args()
 	if *serve {
 		args = nil // the server's own, where another starts it
@@ -312,12 +321,23 @@ func show(cfg config.Config, ask client.Ask) error {
 	}
 	onTerminal := func() bool { return term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd())) }
 	display := runtime.GOOS == "windows" || os.Getenv("DISPLAY") != "" || os.Getenv("WAYLAND_DISPLAY") != ""
-	front, err := choose(cmp.Or(asked, cfg.Frontend), openWindow != nil, windowByDefault, onTerminal(), display)
+	if onTerminal() && os.Getenv("TERM") == "linux" { // a text console, whose user may have a display named that is on another
+		display = false
+	}
+	front, err := choose(asked, cfg.Frontend, openWindow != nil, windowByDefault, onTerminal(), display)
 	if err != nil {
 		return err
 	}
 	if front == config.FrontendWindow {
-		return client.Run(func() (terminal.Terminal, error) { return openWindow(cfg, ask.Again) }, cfg, ask)
+		none := false
+		err := client.Run(func() (terminal.Terminal, error) {
+			t, err := openWindow(cfg, ask.Again)
+			none = t == nil
+			return t, err
+		}, cfg, ask)
+		if !none || asked == config.FrontendWindow || !onTerminal() {
+			return err
+		} // else the display it names is not there, and the terminal is
 	}
 	// A terminal that goes is a read or a write that fails, and a signal, in any order. The
 	// signal is held: one that comes last would end alterm ahead of its words.
@@ -334,18 +354,22 @@ func show(cfg config.Config, ask client.Ask) error {
 	return err
 }
 
-// choose is the front end a client draws in: the one asked for where this build
+// choose is the front end a client draws in: the one a flag asks for, or else the settings, where this build
 // and this start have it, else the window in a build that opens it by default,
-// else nested from a terminal and the window from a desktop
-func choose(asked config.Frontend, hasWindow, windowDefault, onTerminal, display bool) (config.Frontend, error) {
-	switch {
+// else nested from a terminal and the window from a desktop. The settings are one user's wherever they log in: a window
+// of theirs is no word against a text console, which has no display, nor against a build that has none.
+func choose(flag, set config.Frontend, hasWindow, windowDefault, onTerminal, display bool) (config.Frontend, error) {
+	if flag == config.FrontendAuto && set == config.FrontendWindow && (!display || !hasWindow) && onTerminal {
+		return config.FrontendNested, nil
+	}
+	switch asked := cmp.Or(flag, set); {
 	case asked == config.FrontendWindow && !hasWindow:
 		return 0, errors.New("this build has no window")
 	case asked == config.FrontendNested && !onTerminal:
 		return 0, errors.New("not started from a terminal to nest in")
 	case asked != config.FrontendAuto:
 		return asked, nil
-	case hasWindow && windowDefault, hasWindow && !onTerminal && display:
+	case hasWindow && windowDefault && (display || !onTerminal), hasWindow && !onTerminal && display:
 		return config.FrontendWindow, nil
 	case onTerminal:
 		return config.FrontendNested, nil

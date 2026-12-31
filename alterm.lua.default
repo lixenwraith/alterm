@@ -4,7 +4,7 @@
 --
 -- ============================================ THE LOOK ============================================
 -- window: the window alterm opens; nested in a terminal, frontend alone counts
--- where alterm draws: window, nested in the terminal it is started from, or auto, by where that is
+-- where alterm draws: window, but nested where no display is; nested; or auto, by where it is started
 window.frontend = "auto"
 window.maximized = false    -- whether the window opens filling its screen
 window.text_size = 24       -- the pixels a line is tall as the window opens, from 7 to 96
@@ -66,8 +66,8 @@ panes.step = 5              -- the cells that keys.layout.border_left and its li
 -- the line around it: rounded, light, heavy, double or ascii; and its style
 overlay.border = { kind = "rounded", style = "#7aa2f7" }
 -- what it says, and the ground of all; empty, the sixteen and the terminal's own two
-overlay.text = "#a9b1d6 on #1f2335"
-overlay.muted = "#828bb8"           -- what is said beside
+overlay.text = "#c0caf5 on #1f2335"
+overlay.muted = "#9aa5ce"           -- what is said beside
 overlay.accent = "bold #7dcfff"     -- its title and headings
 overlay.key = "bold #e0af68"        -- a key
 overlay.selected = "on #2e3c64"     -- the row chosen
@@ -138,8 +138,9 @@ on.ended = ""           -- a command ended in a pane that is shown, of a shell t
 -- restore.history = 0          -- the last lines of each session kept with them, up to 1000000; 0, none
 
 -- programs run again in their panes, by name: what is typed to the pane's new shell, or a list, of which the first
--- whose file is in the pane's directory, and whose args match those the program had, an expression for each:
--- restore.programs.nvim = {{ file = "Session.vim", run = {"nvim", "-S"} }, { run = {"nvim"} }}
+-- whose file is in the pane's directory, and whose args match those the program had, an expression for each; "{args}" is
+-- all that it had, as the files it was given:
+-- restore.programs.nvim = {{ file = "Session.vim", run = {"nvim", "-S"} }, { run = {"nvim", "{args}"} }}
 -- restore.programs.ssh = { args = {"[A-Za-z0-9_][A-Za-z0-9_.@-]*"}, run = {"ssh", "{1}"} }
 
 -- ============================================ THE KEYS ============================================

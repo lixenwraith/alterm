@@ -212,9 +212,21 @@ func TestAnAltermIsOlderAsItsBuildWasMade(t *testing.T) {
 	for _, of := range []struct {
 		a, b string
 		same bool
-	}{{"v0.54.0", "v0.54.0", true}, {"v0.54.0", "v0.54.1", false}, {"", "", false}, {"v0.0.0-20270102030405-abcdefabcdef+dirty", "v0.0.0-20270102030405-abcdefabcdef+dirty", false}} {
+	}{{"v0.55.0+20270102030405.abcdefabcdef", "v0.55.0+20270102030405.abcdefabcdef", true}, {"v0.55.0+20270102030405.abcdefabcdef", "v0.55.0+20270102030406.abcdefabcdef", false},
+		{"v0.55.0", "v0.55.0", false}, {"", "", false}, {"v0.55.0+20270102030405.abcdefabcdef.dirty", "v0.55.0+20270102030405.abcdefabcdef.dirty", false}} {
 		if Same(of.a, of.b) != of.same {
 			t.Errorf("%q and %q are the same: %v", of.a, of.b, !of.same)
+		}
+	}
+	named := []string{"v0.0.0-20261231054105-fd7b45465b7f+dirty", "v0.55.0+20270102030405.fbcdefabcdef", "v0.55.0+20270102030406.0bcdefabcdef.dirty", "v0.55.1+20260102030406.0bcdefabcdef"}
+	for i, a := range named {
+		for j, b := range named {
+			if got := Older(a, b); got != (i < j) {
+				t.Errorf("%s is older than %s: %v", a, b, got)
+			}
+		}
+		if i > 0 && (Older(a, "v0.55.0") || Older("v0.55.0", a) != (i == 3)) {
+			t.Errorf("%s is older or newer than its version alone", a)
 		}
 	}
 	for _, tool := range []string{"go", "git"} {
@@ -554,11 +566,18 @@ func FuzzAnyBytesAreMessagesOrRefused(f *testing.F) {
 				return
 			}
 			buf = rest
+			const most = MaxFrame / cellSize // past which a client takes no screen
 			switch m, _ := Parse(kind, payload); m := m.(type) {
 			case *Update:
+				if int(m.State.Cols)*int(m.State.Rows) > most {
+					continue
+				}
 				m.Apply(make([]core.Cell, int(m.State.Cols)*int(m.State.Rows)))
 				m.ApplyExtras(make([]core.Extra, int(m.State.Cols)*int(m.State.Rows)))
 			case *Rows:
+				if m.N()*m.Cols > most {
+					continue
+				}
 				m.Copy(make([]core.Cell, m.N()*m.Cols))
 				m.CopyExtras(make([]core.Extra, m.N()*m.Cols))
 			case *Tree:

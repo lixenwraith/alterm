@@ -502,7 +502,8 @@ type Restore struct {
 // Again is a line that runs a program again, typed to its pane's new shell: the first of its
 // program's whose File is in the pane's directory, "" for whatever is there, and whose Args, a
 // regular expression each, fit the arguments the program had, nil for whatever it had. With Args a
-// word of Run has the n-th argument in the place of {n}, and a brace that is text typed twice.
+// word of Run has the n-th argument in the place of {n}, and a brace that is text typed twice; with none the word AllArgs
+// is every argument it had, each a word.
 type Again struct {
 	File string   `toml:"file"`
 	Args []string `toml:"args"`
@@ -513,18 +514,32 @@ type Again struct {
 // ArgCount how many
 const ArgMost, ArgsMost, ArgCount = 1 << 10, 4 << 10, 64
 
+// AllArgs is the word of a line's Run that every argument the program had stands in the place of
+const AllArgs = "{args}"
+
+// all is whether the line takes whatever arguments the program had
+func (a *Again) all() bool { return a.Args == nil && slices.Contains(a.Run, AllArgs) }
+
+// Takes is whether the line has arguments of the program's typed, which are kept for no other
+func (a *Again) Takes() bool { return a.Args != nil || a.all() }
+
 // Fits is whether args are ones the line has typed again: as many as its Args, each of which that
-// one's matches whole, with none that a line cannot hold as it is, for a control character or as it
+// one's matches whole, or any with AllArgs, with none that a line cannot hold as it is, for a control character or as it
 // is no UTF-8, and one that begins with a dash, which a program may take for an option, only where
 // its expression begins with that too
 func (a *Again) Fits(args []string) bool {
-	if a.Args == nil || len(args) != len(a.Args) {
-		return a.Args == nil
+	if !a.Takes() || a.Args != nil && len(args) != len(a.Args) {
+		return !a.Takes()
 	}
 	size := 0
 	for i, arg := range args {
-		if size += len(arg); len(arg) > ArgMost || size > ArgsMost || !utf8.ValidString(arg) || strings.ContainsFunc(arg, unicode.IsControl) ||
-			strings.HasPrefix(arg, "-") && !strings.HasPrefix(a.Args[i], "-") {
+		if size += len(arg); len(arg) > ArgMost || size > ArgsMost || i >= ArgCount || !utf8.ValidString(arg) || strings.ContainsFunc(arg, unicode.IsControl) {
+			return false
+		}
+		if a.Args == nil {
+			continue
+		}
+		if strings.HasPrefix(arg, "-") && !strings.HasPrefix(a.Args[i], "-") {
 			return false
 		}
 		if whole, err := wholly(a.Args[i]); err != nil || !whole.MatchString(arg) {
@@ -545,7 +560,15 @@ func wholly(expr string) (*regexp.Regexp, error) {
 // Typed is the words of Run for a program that had args, which Fit
 func (a *Again) Typed(args []string) []string {
 	if a.Args == nil {
-		return a.Run
+		words := []string{}
+		for _, w := range a.Run {
+			if w == AllArgs {
+				words = append(words, args...)
+			} else {
+				words = append(words, w)
+			}
+		}
+		return words
 	}
 	words := make([]string, len(a.Run))
 	for i, w := range a.Run {
@@ -1684,8 +1707,14 @@ func (f file) config(given ...[allTables]spelled) (Config, faults) {
 					clash(at+".args", key, "%v", err)
 				}
 			}
+			if len(line.Run) > 0 && line.Run[0] == AllArgs {
+				clash(at+".run", key, "%q names no program by itself", AllArgs)
+			}
+			if line.Args != nil && slices.Contains(line.Run, AllArgs) {
+				clash(at+".run", key, "%q is of a line without args", AllArgs)
+			}
 			for k, word := range line.Run {
-				if line.Args == nil {
+				if line.Args == nil || word == AllArgs {
 					break
 				}
 				if _, err := filled(word, line.Args); err != nil {

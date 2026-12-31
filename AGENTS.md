@@ -56,6 +56,11 @@ and a window or the terminal alterm was started from is its client.
   default (`alterm_gui`); `make nested`, the terminal alone (`alterm_nogui`),
   which links neither the window, purego nor font.
 
+## The version
+
+`core.Version` is the version that the PR makes, the one its title begins with, and is raised in the same commit: a build
+says by it which alterm it is. A test holds it to the last commit's subject.
+
 ## Gates
 
 `go build ./...`, `gofmt -l` on changed files, `go test` on the packages the

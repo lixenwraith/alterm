@@ -39,10 +39,11 @@ Behind those a `Hello` has the version of the alterm that says it, as its build 
 most, none where the build names none. Two that speak one version of the messages may be of two builds, and a
 server goes on as the one it was started as.
 
-- `Older` tells which of two was made first. Go names a build by its commit's tag; behind one by the version
-  after it and the commit's time (`v0.41.1-0.20270102030405-…`); and where there is no tag by that time alone
-  (`v0.0.0-20270102030405-…`). So all are in the order of semantic versions. A file changed since its commit
-  (`+dirty`) makes a build neither older nor newer than that, and one of no name is neither than any.
+- `core.Build` is the version that the source says it is (`core.Version`), and behind a `+` the commit's time, the first
+  of its hash, and `dirty` for files changed since: `v0.55.0+20270102030405.abcdefabcdef`. A build Go knows no commit of
+  has the version alone. One of before v0.55.0 has what Go names a commit without a tag, `v0.0.0-20270102030405-…`.
+- `Older` tells which of two was made first, by the version, and of one version by the commit's time. One of no name is
+  neither older nor newer than any. `Same` tells whether they are one: with no commit, or with files changed, it cannot.
 - A client stays as `alterm update server` puts another in its server's place, and knows by its `Watch` (`Hellos`): that
   one says `Hello` to it, once, ahead of anything it tells of the tree. One that did not ask is sent none.
 

@@ -39,7 +39,7 @@ the prefix types a backtick.
 - `\` a pane at the right, `-` one below, `z` fills the tab with it and back, `x` ends its session
 - `c` a new tab, `n` the next, `p` the one before, `l` the last one, `,` names it, `&` ends it
 - `C` a new group, `)` the next, `(` the one before, `S` the last one, `g` finds one, `$` names it
-- `s` list all groups, tabs and panes: `up` and `down` choose, `enter` shows one, `escape` leaves
+- `s` list all [groups, tabs and panes](#the-list-of-all): `up` and `down` choose, `enter` shows one, `escape` leaves
 - `page_up`, `page_down`, `up` and `down` scroll, `home` goes to the oldest line, `end` back to the live screen; scrolled
   back these need no prefix
 - `[` select by keys, `/` searches
@@ -75,6 +75,15 @@ does, and its name in them. One with no key has a dash.
 
 The keys over a list, a text and in the mode that selects are there to be read: only a key pressed there does what they
 do. With `edit = "vi"` in [`[line]`](settings.md#the-shells-line) so are those of a shell's line.
+
+### The list of all
+
+The prefix and `s` shows every group with its tabs and their panes. A pane has its number, by which `alterm attach` and
+the commands for a script know it, its directory, the last name of which says most, and its program, which stands out
+where it is no shell. At the end is what tells it from the others: `exit 1` where its last command failed so,
+`unseen` or `bell`, and `focus` in each tab, or `fills`.
+
+The chords of the window's text and of full screen (`ctrl_+`, `ctrl_-`, `ctrl_0`) do over any list what they do anywhere.
 
 ## Commands of the shell
 
@@ -284,6 +293,7 @@ anywhere, a pane of alterm's among them, puts the one you run in their place:
 
 ```
 $ alterm update
+the server was v0.55.0 (fd7b454, 2026-12-31) and is v0.56.0 (0a1b2c3, 2027-01-09)
 this alterm serves now: 5 sessions kept, held 6ms
 2 clients start again as this alterm
 ```
@@ -294,11 +304,12 @@ this alterm serves now: 5 sessions kept, held 6ms
   [last copies](settings.md#the-clipboard). What was scrolled back is at the live screen again, a selection is gone, and
   what a window alone held for the clipboard goes with it, as when you close one. The settings are read anew.
 - `alterm update client` does that alone. The server has to be the very alterm you run, or it is refused:
-  `the server is an alterm v0.54.0, and this one v0.55.0`. A client that is that one already is left as it is.
-- A client from before v0.54.0 cannot start again by itself. The update says how many there are: leave each, and start
-  alterm again.
+  `the server is v0.55.0, and this alterm v0.56.0`. A client that is that one already is left as it is.
+- A client from before v0.54.0 cannot start again by itself, whichever command you run. The update says how many there
+  are: close each, and start alterm again. A click on its icon may only bring the old window to the front.
 
-Where the server is older than a client, or newer, the strip of that says so and names the command.
+`alterm -version` says which alterm it is, and which the server is that runs. Where a client is another than its server
+its strip has both, and the command: ``the server is v0.56.0, this alterm v0.55.0: `alterm update client` ``.
 
 Where the two speak other versions of the messages no client can stay as it is at the new server: each starts again as
 the new one, after `alterm update server` too. One from before v0.54.0 ends, and `alterm` shows the sessions again.

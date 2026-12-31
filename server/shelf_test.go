@@ -1497,6 +1497,41 @@ func TestAnArgumentReachesTheProgramAsItWas(t *testing.T) {
 	}
 }
 
+// A program run again with all that it was given finds the files of that, as an editor: its pane's shell begins where it was
+// started, wherever it went itself since
+func TestAProgramIsRunAgainOnItsFiles(t *testing.T) {
+	t.Parallel()
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip(err)
+	}
+	s := setStage(t, "alterm", "")
+	edits := filepath.Join(s.dir, "edits")
+	os.Symlink("/bin/sh", edits)
+	os.MkdirAll(filepath.Join(s.dir, "work", "sub"), 0o700)
+	os.WriteFile(filepath.Join(s.dir, "work", "sub", "it's a file"), []byte("its text\n"), 0o600)
+	os.WriteFile(filepath.Join(s.dir, ".bashrc"), []byte("PS1='$ '; PATH="+s.dir+":$PATH\n"), 0o600)
+	os.WriteFile(s.settings, []byte(fmt.Sprintf("session.shell = %q\n%s[restore.programs]\nedits = [{ file = \"none\", run = [\"no\"] }, { run = [\"edits\", \"{args}\"] }]\n", bash, eachSecond)), 0o600)
+	cmd := s.serves()
+	c := s.watcher()
+	c.opens(filepath.Join(s.dir, "work"), wire.Place{})
+	c.until("the shell", func(wire.Message) bool { return strings.Contains(c.text(1), "$") })
+	c.send(&wire.Input{Session: 1, Event: terminal.Event{Type: terminal.EventPaste, Text: `edits -c 'cat "$1"; cd sub; while :; do sleep 1; done' x "sub/it's a file"`}})
+	c.send(key(1, terminal.KeyEnter, 0))
+	c.until("the program", func(wire.Message) bool {
+		return c.tree.Panes[0].Program == "edits" && strings.HasSuffix(c.tree.Panes[0].Dir, "/sub") && strings.Contains(c.text(1), "its text")
+	})
+	cmd.Process.Signal(syscall.SIGTERM)
+	s.ends(cmd)
+	if l := s.kept(); l == nil || !strings.HasSuffix(l.Sessions[0].Dir, "/work") || len(l.Sessions[0].Args) != 4 || l.Sessions[0].Args[3] != "sub/it's a file" {
+		t.Fatalf("on the shelf is %+v", l)
+	}
+	s.serves()
+	d := s.watcher()
+	d.send(&wire.Attach{Session: 1, Cols: 100, Rows: 12})
+	d.until("the file once more", func(wire.Message) bool { return strings.Contains(d.text(1), "its text") })
+}
+
 // A pane's shell is told by what reads the terminal and not by the name of the settings', which may be a
 // script's, whether that becomes the shell or goes on beneath it: nothing is said of a shell, and a
 // program's line is typed to it. None is to what is no shell, though it takes keys as they come: a

@@ -261,7 +261,15 @@ func TestAGroupAloneSaysWhatMakesAnother(t *testing.T) {
 		t.Errorf("with two it says %q in %s", o.message, o.groupOf(o.group).Name)
 	}
 	o.press("f12")
-	if want := []string{"group main", "  tab 1, shown", "group dev", "  tab 1, shown"}; o.list == nil || !slices.Equal(slices.DeleteFunc(slices.Clone(o.list.view.Lines), func(l string) bool { return strings.HasPrefix(l, "    ") }), want) {
+	var rows []string
+	if o.list != nil {
+		for _, r := range o.list.view.Rows {
+			if r.Depth < 2 {
+				rows = append(rows, fmt.Sprint(r.Depth, " ", r.Cells[0].Text, ": ", r.Ends[0].Text))
+			}
+		}
+	}
+	if want := []string{"0 main: 1 tab, 1 pane", "1 tab 1: shown", "0 dev: 1 tab, 2 panes", "1 tab 1: shown"}; !slices.Equal(rows, want) {
 		t.Errorf("the list is %+v", o.list)
 	}
 	if o.press("f12"); o.list != nil {

@@ -8,8 +8,10 @@ import (
 )
 
 // overlaid is the theme of what stands over the panes as the settings have it, in a terminal of these colors: with 16 or
-// none tui's own for that, and where the settings name no text tui's of the terminal's own colors, under what they name
-func overlaid(set *config.Overlay, mode terminal.ColorMode) (th view.Theme) {
+// none tui's own for that, and where the settings name no text tui's of the terminal's own colors, under what they name.
+// What is to be told apart has the colors that the strip has for it. A text console's font has not every line and mark.
+func overlaid(cfg *config.Config, mode terminal.ColorMode, console bool) (th view.Theme) {
+	set := &cfg.Overlay
 	named := mode == terminal.ColorMode256 || mode == terminal.ColorModeTrueColor
 	switch {
 	case mode == terminal.ColorModeNone:
@@ -17,27 +19,41 @@ func overlaid(set *config.Overlay, mode terminal.ColorMode) (th view.Theme) {
 	case !named || set.Text == config.Plain:
 		th.Theme = tui.Theme16
 	}
-	if named {
-		for _, of := range [...]struct {
-			role *tui.Style
-			is   config.Style
-		}{
-			{&th.Text, set.Text}, {&th.Raised, set.Text}, {&th.Muted, set.Muted}, {&th.Accent, set.Accent}, {&th.Border, set.Border}, {&th.Key, set.Key},
-			{&th.Selected, set.Selected}, {&th.Input, set.Input}, {&th.Thumb, set.Thumb}, {&th.Track, set.Track}, {&th.Shadow, set.Shadow},
-		} {
-			if of.is != config.Plain {
+	type part struct {
+		role *tui.Style
+		is   config.Style
+	}
+	names := func(parts ...part) {
+		for _, of := range parts {
+			if named && of.is != config.Plain {
 				*of.role = roleOf(of.is)
 			}
 		}
 	}
-	th.Theme, th.Shaded = th.Full(), set.Shadow != config.Plain
+	names(part{&th.Text, set.Text}, part{&th.Raised, set.Text}, part{&th.Muted, set.Muted}, part{&th.Accent, set.Accent}, part{&th.Border, set.Border}, part{&th.Key, set.Key},
+		part{&th.Selected, set.Selected}, part{&th.Input, set.Input}, part{&th.Thumb, set.Thumb}, part{&th.Track, set.Track}, part{&th.Shadow, set.Shadow})
 	if th.Key == (tui.Style{}) {
-		th.Key = th.Warning
+		th.Key = th.Full().Warning
 	}
-	if th.Glyphs.Line = linesOf[set.Line]; set.Line == config.OverlayASCII {
+	names(part{&th.Warning, inkOf(cfg.Strip.Unseen)}, part{&th.Error, inkOf(cfg.Strip.Failed.Style)}, part{&th.Success, inkOf(cfg.Strip.Ended.Style)})
+	th.Theme, th.Shaded = th.Full(), set.Shadow != config.Plain
+	switch th.Glyphs.Line = linesOf[set.Line]; {
+	case set.Line == config.OverlayASCII:
 		th.Glyphs = tui.GlyphsASCII
+	case console:
+		if th.Glyphs = tui.GlyphsCP437; set.Line == config.OverlayDouble {
+			th.Glyphs.Line = tui.LineDouble
+		}
+	}
+	if th.Glyphs.Pointer = th.Glyphs.Focus; set.Line == config.OverlayASCII { // a bar, as an arrow is of what opens and folds
+		th.Glyphs.Pointer = '*'
 	}
 	return th
+}
+
+// inkOf is the color of a style's text alone
+func inkOf(s config.Style) config.Style {
+	return config.Style{Fg: s.Fg, Attrs: s.Attrs&(terminal.AttrFgColor|terminal.AttrBold) | terminal.AttrBgDefault}
 }
 
 // linesOf are tui's of the settings'

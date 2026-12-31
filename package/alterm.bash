@@ -12,7 +12,7 @@ _alterm() {
 	case $verb:$prev in
 	:-config) compopt -o default; return ;;
 	:-again) return ;;
-	:*) mapfile -t COMPREPLY < <(compgen -W '-again -anyway -config -nested -server -window attach new ls kill update settings split type press read facts focus swap send layout sync' -- "$cur"); return ;;
+	:*) mapfile -t COMPREPLY < <(compgen -W '-again -anyway -config -nested -server -version -window attach new ls kill update settings split type press read facts focus swap send layout sync' -- "$cur"); return ;;
 	attach:attach|kill:kill|new:-group|send:-group) ;;
 	split:-pane|type:-pane|press:-pane|read:-pane|facts:-pane|focus:-pane|swap:-pane|send:-pane|layout:-pane|sync:-pane)
 		mapfile -t COMPREPLY < <(compgen -W "$(alterm ls 2>/dev/null | sed -n 's/^    \([0-9]*\):.*/\1/p')" -- "$cur"); return ;;

@@ -839,16 +839,25 @@ var alterm = func() string {
 	return core.Build
 }()
 
-// Same is whether alterms a and b are one, as far as their builds' names tell: one of no name, or of files changed
-// since its commit, may be another whatever that is
-func Same(a, b string) bool { return a == b && a != "" && !strings.HasSuffix(a, "+dirty") }
+// Same is whether alterms a and b are one, as far as their builds' names tell: one that names no commit, or of files
+// changed since, may be another whatever that is
+func Same(a, b string) bool {
+	return a == b && strings.Contains(a, "+") && !strings.HasSuffix(a, "dirty")
+}
 
-// Older is whether alterm a was made before b, each by the version its build names: a tag's, one a
-// build behind a tag has for its commit's time, or where there is no tag for that time alone. They are
-// in semantic versioning's order. One that names none is neither older nor newer than any.
+// Older is whether alterm a was made before b, each by the version its build names, in semantic versioning's order: one
+// of before v0.55.0 has that which Go gives a commit without a tag, by its time. Of one version the commits' times
+// tell. One that names none is neither older nor newer than any.
 func Older(a, b string) bool {
 	x, preA, okA := release(a)
 	y, preB, okB := release(b)
+	if okA && okB && x == y && preA == preB {
+		_, a, _ = strings.Cut(a, "+")
+		_, b, _ = strings.Cut(b, "+")
+		a, _, _ = strings.Cut(a, ".")
+		b, _, _ = strings.Cut(b, ".")
+		return len(a) == len(b) && a < b
+	}
 	if c := slices.Compare(x[:], y[:]); !okA || !okB || c != 0 {
 		return okA && okB && c < 0
 	}

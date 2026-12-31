@@ -1,7 +1,6 @@
 package client
 
 import (
-	"cmp"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -106,21 +105,45 @@ func Kill(cfg config.Config, a Ask) error {
 // UpdateServer has the server that runs become this binary, its sessions kept, and returns what
 // it says of that
 func UpdateServer(cfg config.Config) (string, error) {
-	return says(cfg, wire.WordBecome, func(wire.Message, error) error { return nil })
+	was := ""
+	said, err := says(cfg, wire.WordBecome, func(m wire.Message, err error) error {
+		was = spokenOf(m, err)
+		return nil
+	})
+	if is := core.Spoken(core.Build); err == nil && was != is {
+		said = "the server was " + was + " and is " + is + "\n" + said
+	} else if err == nil {
+		said = "the server is " + is + ", as it was\n" + said
+	}
+	return said, err
+}
+
+// spokenOf is which alterm a server is by its Hello, or by why that is refused
+func spokenOf(m wire.Message, err error) string {
+	if hello, ok := m.(*wire.Hello); ok && err == nil {
+		return core.Spoken(hello.Alterm)
+	}
+	return "of a version whose messages this one does not speak"
+}
+
+// Server is which alterm the server that runs is, as Spoken has it, "" where none does
+func Server(cfg config.Config) string {
+	is := ""
+	says(cfg, wire.WordReport, func(m wire.Message, err error) error {
+		is = spokenOf(m, err)
+		return errors.New("that is all")
+	})
+	return is
 }
 
 // UpdateClients has every client of the server that runs become this binary, and returns what it says of that. A server
 // that is another alterm than this keeps its clients: they would be none of its own.
 func UpdateClients(cfg config.Config) (string, error) {
 	return says(cfg, wire.WordClients, func(m wire.Message, err error) error {
-		is := "of another version"
-		if hello, ok := m.(*wire.Hello); ok && err == nil {
-			if hello.Alterm == core.Build {
-				return nil
-			}
-			is = cmp.Or(hello.Alterm, "of no version")
+		if hello, ok := m.(*wire.Hello); ok && err == nil && hello.Alterm == core.Build {
+			return nil
 		}
-		return fmt.Errorf("the server is an alterm %s, and this one %s: `alterm update` has both be this one", is, cmp.Or(core.Build, "of no version"))
+		return fmt.Errorf("the server is %s, and this alterm %s: `alterm update` has both be this one", spokenOf(m, err), core.Spoken(core.Build))
 	})
 }
 

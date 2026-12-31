@@ -78,6 +78,10 @@ lays out its frames and `config` reads its settings.
 - Its frame, rules, scroll bar, field and rows are `terminal/tui`'s, in a `tui.Theme` of `[overlay]`'s styles
   (`client.overlaid`). What tui lacks for alterm is a rune of two columns and a cluster, so text that may have either is
   written by `View.text`. A gap in tui is closed in tui.
+- The list of the groups is `view.Row`s: fields in roles of the theme, each column as wide as the widest of its depth
+  (`view/rows.go`). Where all is too wide the path gives way first, at its beginning. tui's `Tree` has the lines and the
+  row chosen. The mark of that is a bar at its side, `*` in ASCII: an arrow is of what opens and folds.
+- On a text console (`TERM=linux`) the marks and the frame are tui's of code page 437, which its font has.
 - Each pane (`view.Pane`) has its own rows drawn, its view, its selection, its colors and its
   extras, and its cells are those of a frame of its own. A wide rune cut by its edge, as by a program
   not told its new size yet, is a blank.
@@ -255,7 +259,8 @@ lays out its frames and `config` reads its settings.
 - Each place but the first two has a table of its own in the file, and those share the rest, a table for each kind of
   command: there a key says that it is behind the prefix, `"prefix c"`. So a command is on one line with all its keys,
   and what that has is all it has.
-- Over a list the key that opens one leaves it too, though it is in no table of a list's (`client.choose`). No key is
+- Over a list the key that opens one leaves it too, though it is in no table of a list's (`client.choose`), and the
+  chords of the window's own commands count (`client.ofWindow`): not their keys behind the prefix, which are the list's. No key is
   written in code: one with no binding at its place does nothing, or is the program's.
 - Over the list of the keys (`client/keys.go`) one that types is of the text looked for, whatever a list binds it to, so
   that list has the keys of `[keys.list]` that type nothing alone. What each command does is said once, by the comment of
