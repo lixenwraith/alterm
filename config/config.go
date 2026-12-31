@@ -424,6 +424,7 @@ type Config struct {
 	SystemFonts     bool              // the system's draw what those lack
 	Strip           Strip             // when the strip of tabs has a row of its own, and what stands on it
 	Panes           Panes             // how a tab's panes are told apart, and how far a line between them moves
+	Overlay         Overlay           // how what stands over them is drawn
 	Cursor          Cursor            // how the cursor is drawn
 	Pointer         Pointer           // who takes the pointer nested
 	PointerModifier terminal.Modifier // held, gives alterm the pointer a program takes
@@ -597,10 +598,35 @@ type Panes struct {
 	Dim                   bool
 	Ground, Unfocused     Ink // of the pane with the focus, and of the others
 	GroundBy, UnfocusedBy *Func
-	PromptFailed          Ink // the background of the prompt of a command that failed
+	PromptFailed          Ink   // the background of the prompt of a command that failed
+	Selection             Style // of what is selected, where every color can be drawn; Plain, its own colors the other way about
 	Label                 []Label
 	Step                  int
 }
+
+// Overlay is the look of what stands over the panes, as the lists and the keys: each style is a role of a theme of
+// terminal's tui, of which Plain names none
+type Overlay struct {
+	Line                 OverlayLine
+	Border               Style // of the line around it, and those in it
+	Text, Muted, Accent  Style // what it says, on the ground it has; what is said beside; titles
+	Key                  Style // a key
+	Selected, Input      Style // the row chosen, and a text typed
+	Thumb, Track, Shadow Style // a scroll bar's two, and the cells beside that it shades
+}
+
+// OverlayLine is the line around it
+type OverlayLine uint8
+
+const (
+	OverlayRounded OverlayLine = iota
+	OverlayLight
+	OverlayHeavy
+	OverlayDouble
+	OverlayASCII
+)
+
+var overlayLines = [...]string{OverlayRounded: "rounded", OverlayLight: "light", OverlayHeavy: "heavy", OverlayDouble: "double", OverlayASCII: "ascii"}
 
 // LineKind is how a line between panes is drawn, in view's order
 type LineKind uint8
@@ -656,6 +682,7 @@ type Cursor struct {
 	Blink                 Blink
 	BlinkTime, BlinkRest  time.Duration // in the window: how long it is shown, and hidden; and after what it rests shown, 0 never
 	Pane, Window          Drawn         // in a pane without the focus, and in a window without it
+	Select                Ink           // in the mode that selects by keys, none as any other's
 	Find                  Find
 }
 
@@ -855,9 +882,22 @@ type document[list, keys, programs, lines, pieces any] struct {
 		PromptFailed struct {
 			Ground string `toml:"ground"`
 		} `toml:"prompt_failed"`
-		Label list `toml:"label"`
-		Step  int  `toml:"step"`
+		Selection string `toml:"selection"`
+		Label     list   `toml:"label"`
+		Step      int    `toml:"step"`
 	} `toml:"panes"`
+	Overlay struct {
+		Border   ruled  `toml:"border"`
+		Text     string `toml:"text"`
+		Muted    string `toml:"muted"`
+		Accent   string `toml:"accent"`
+		Key      string `toml:"key"`
+		Selected string `toml:"selected"`
+		Input    string `toml:"input"`
+		Thumb    string `toml:"thumb"`
+		Track    string `toml:"track"`
+		Shadow   string `toml:"shadow"`
+	} `toml:"overlay"`
 	Cursor struct {
 		Color           string `toml:"color"`
 		Block           drawn  `toml:"block"`
@@ -869,6 +909,7 @@ type document[list, keys, programs, lines, pieces any] struct {
 		BlinkRest       int    `toml:"blink_rest"`
 		PaneUnfocused   shaped `toml:"pane_unfocused"`
 		WindowUnfocused shaped `toml:"window_unfocused"`
+		Select          inked  `toml:"select"`
 		Find            struct {
 			Pane  string `toml:"pane"`
 			Lines string `toml:"lines"`
@@ -894,8 +935,8 @@ type (
 	loose document[any, any, any, any, any]
 )
 
-// ruled is a line between panes as the settings file spells it, drawn a cursor's shape, how that is
-// drawn, and shaped a cursor without the focus
+// ruled is a line between panes, or around what stands over them, as the settings file spells it, drawn a cursor's shape,
+// how that is drawn, shaped a cursor without the focus, and inked one that alterm gives its shape
 type (
 	ruled struct {
 		Kind  string `toml:"kind"`
@@ -907,6 +948,9 @@ type (
 	}
 	shaped struct {
 		Shape string `toml:"shape"`
+		Color string `toml:"color"`
+	}
+	inked struct {
 		Color string `toml:"color"`
 	}
 )
@@ -1168,6 +1212,18 @@ func (cfg *Config) Again() (Config, error) {
 		return now, err
 	}
 	return now.Scripted()
+}
+
+// Known is what Again refuses for why less what is at fault, as LoadRest has it, and whether that leaves anything: with a
+// script, which has the whole file or none, it does not
+func (cfg *Config) Known(why error) (Config, bool) {
+	path := cfg.File
+	if path == Path() {
+		path = ""
+	}
+	rest := LoadRest(path, why)
+	with, err := rest.Scripted()
+	return with, err == nil && rest.Rest
 }
 
 // Keep has cfg, read as a client runs, hold what waits for a start as was, which that runs with,
@@ -1539,6 +1595,18 @@ func (f file) config(given ...[allTables]spelled) (Config, faults) {
 		Line: styleOf(refuse, "panes.line", styled{f.Panes.Line.Style}), Focused: styleOf(refuse, "panes.focused", styled{f.Panes.Focused.Style}),
 		Mark: Mark(pick("panes.mark", f.Panes.Mark, marks[:])), Dim: f.Panes.Dim, Ground: inked("panes.ground", f.Panes.Ground), Unfocused: inked("panes.ground_unfocused", f.Panes.Unfocused),
 		PromptFailed: inked("panes.prompt_failed.ground", f.Panes.PromptFailed.Ground), Step: f.Panes.Step}
+	look := func(key, spelled string) Style {
+		s, ok := parseStyle(spelled)
+		if !ok {
+			refuse(key, "%q is no style as \"bold #rrggbb on #rrggbb\" is, or a part of that", spelled)
+		}
+		return s
+	}
+	cfg.Panes.Selection = look("panes.selection", f.Panes.Selection)
+	o := &f.Overlay
+	cfg.Overlay = Overlay{Line: OverlayLine(pick("overlay.border.kind", o.Border.Kind, overlayLines[:])), Border: look("overlay.border.style", o.Border.Style),
+		Text: look("overlay.text", o.Text), Muted: look("overlay.muted", o.Muted), Accent: look("overlay.accent", o.Accent), Key: look("overlay.key", o.Key), Selected: look("overlay.selected", o.Selected),
+		Input: look("overlay.input", o.Input), Thumb: look("overlay.thumb", o.Thumb), Track: look("overlay.track", o.Track), Shadow: look("overlay.shadow", o.Shadow)}
 	if cfg.Panes.FocusedKind = cfg.Panes.LineKind; f.Panes.Focused.Kind != "" {
 		cfg.Panes.FocusedKind = LineKind(pick("panes.focused.kind", f.Panes.Focused.Kind, lineKinds[:]))
 	}
@@ -1765,6 +1833,7 @@ func (f *file) cursor(pick func(key, value string, names []string) int, within f
 		Blink: Blink(pick("cursor.blink", set.Blink, blinks[:])), BlinkTime: time.Duration(set.BlinkTime) * time.Millisecond, BlinkRest: time.Duration(set.BlinkRest) * time.Second,
 		Pane:   Drawn{As: shape("cursor.pane_unfocused.shape", set.PaneUnfocused.Shape, 0, 3), Color: inked("cursor.pane_unfocused.color", set.PaneUnfocused.Color)},
 		Window: Drawn{As: orOwn("cursor.window_unfocused.shape", set.WindowUnfocused.Shape, 0, len(cursorNames)), Color: inked("cursor.window_unfocused.color", set.WindowUnfocused.Color)},
+		Select: inked("cursor.select.color", set.Select.Color),
 		Find:   Find{colored("cursor.find.pane", set.Find.Pane), colored("cursor.find.lines", set.Find.Lines), time.Duration(set.Find.Time) * time.Millisecond}}
 	within("cursor.blink_time", set.BlinkTime, 100, 5000)
 	within("cursor.blink_rest", set.BlinkRest, 0, 3600)

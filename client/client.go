@@ -258,6 +258,7 @@ type client struct {
 	untold        bool // what the tabs tell changed since the last frame
 
 	chorded bool      // the settings' chords count here: in the window, or nested as they ask
+	older   bool      // the server is a newer alterm than this
 	folded  bool      // the terminal alterm is nested in, asked for its keys in full, sends them as bytes
 	warned  bool      // and the strip said which of the chords do not arrive so
 	leading bool      // the prefix was pressed: a command's key is next
@@ -427,6 +428,10 @@ func (c *client) use(cfg config.Config) {
 	}
 	c.view.Lines = view.Lines{Kind: view.Kind(cfg.Panes.LineKind), Focused: view.Kind(kind), Mark: view.Mark(cfg.Panes.Mark),
 		Arrows: cfg.Panes.Arrows, Drawn: c.desktop != nil && cfg.Panes.Drawn, Whole: whole}
+	c.view.Theme, c.view.Marked = overlaid(&cfg.Overlay, c.term.ColorMode()), nil
+	if cfg.Panes.Selection != config.Plain && c.term.ColorMode() == terminal.ColorModeTrueColor { // which else may read as another's
+		c.view.Marked = &c.cfg.Panes.Selection
+	}
 	c.grounded()
 	c.scripts(cfg.Script)
 	c.caret.set = c.styles() || c.caret.color.Set || slices.ContainsFunc(c.sessions, func(s *session) bool { return s.ink != 0 }) // which the next frame gives back
@@ -448,13 +453,20 @@ func (c *client) use(cfg config.Config) {
 }
 
 // reload reads the settings again and has the client be as they have it by now, but in what waits
-// for a start, which the strip names. A file refused changes nothing.
+// for a start, which the strip names. A file refused changes nothing; but of one written for a newer alterm, as the server
+// is by then, this one takes what it knows.
 func (c *client) reload() {
 	c.owed = true
 	cfg, err := c.cfg.Again()
 	if err != nil {
-		c.message = refusedAs(err)
-		return
+		if c.message = refusedAs(err); !c.older {
+			return
+		}
+		c.message = newerServes + "; " + c.message
+		rest, ok := c.cfg.Known(err)
+		if cfg = rest; !ok {
+			return
+		}
 	}
 	size := c.cfg.TextSize
 	drawn := cfg.Panes.Drawn
@@ -467,7 +479,9 @@ func (c *client) reload() {
 			own = append(own, "panes.focused.kind")
 		}
 	}
-	c.message = readAs(own, servers)
+	if c.message = readAs(own, servers); err != nil {
+		c.message = newerServes + "; " + refusedAs(err) + "; the rest counts"
+	}
 	if c.use(cfg); c.desktop != nil && cfg.TextSize != size { // a zoom stays else
 		c.desktop.SetCell(float64(cfg.TextSize))
 	}
@@ -496,14 +510,20 @@ func (c *client) adds(text string) {
 // olderServes is what the strip says while the server is an older alterm than this
 const olderServes = "an older alterm serves: `alterm replace` puts this one in its place"
 
-// serves takes which alterm the server is: of an older one the strip says what puts this in its place, until a key
+// newerServes is that while it is a newer one, which `alterm replace` has put there alone
+const newerServes = "a newer alterm serves: leave this one and start alterm again"
+
+// serves takes which alterm the server is: of an older one or a newer the strip says what has the two be one, until a key
 // or until it is not that any more
 func (c *client) serves(alterm string) {
-	if said := strings.Split(c.message, "; "); slices.Contains(said, olderServes) {
-		c.message = strings.Join(slices.DeleteFunc(said, func(s string) bool { return s == olderServes }), "; ")
+	of := func(s string) bool { return s == olderServes || s == newerServes }
+	if said := strings.Split(c.message, "; "); slices.ContainsFunc(said, of) {
+		c.message = strings.Join(slices.DeleteFunc(said, of), "; ")
 		c.owed = c.owed || c.focus != nil
 	}
-	if wire.Older(alterm, core.Build) {
+	if c.older = wire.Older(core.Build, alterm); c.older {
+		c.adds(newerServes)
+	} else if wire.Older(alterm, core.Build) {
 		c.adds(olderServes)
 	}
 }

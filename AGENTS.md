@@ -22,6 +22,8 @@ and a window or the terminal alterm was started from is its client.
   `lixenwraith/config`, `lixenwraith/log`, `golang.org/x/sys`,
   `golang.org/x/term` and `golang.org/x/text` alone. A change terminal or font needs
   lands in that module, under its own rules, and alterm takes its tag.
+- What stands over the panes, a list, a menu or a box, is drawn with the components
+  and the theme of `terminal/tui`, and none is made here that tui has.
 - cgo is `core/capi`'s alone, the core in Go as a C library, behind the tag
   `alterm_capi`: no build of alterm has the tag, and none links cgo.
 - The core boundary is flat: nothing crosses `core.Core` but numbers, cells and

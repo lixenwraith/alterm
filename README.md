@@ -58,7 +58,7 @@ alterm
 shows a shell: in a window from a desktop, or in the terminal you typed it in. A command's key follows the prefix, the
 backtick, which pressed twice is typed:
 
-- `?` every key there is and what it does. Type to look for one, Enter runs it
+- `?`, or `F1` alone, every key there is and what it does. Type to look for one, Enter runs it
 - `\` and `-` a pane at the right and below, `x` ends it; Alt with `h`, `j`, `k`, `l` goes to another
 - `c` a new tab, `n` and `p` the next and the one before, and so Alt with the right and the left arrow
 - `C` a new group of tabs, as a second session of tmux's; Alt with the arrows down and up goes to another
@@ -71,6 +71,8 @@ Your settings go in `~/.config/alterm/alterm.toml`, which `alterm settings` make
 - [alterm.toml.default](alterm.toml.default): what alterm does by itself, and what that command writes
 - [alterm.toml.tmux](alterm.toml.tmux): tmux's keys, Ctrl+B ahead of them, and its look
 - [alterm.toml](alterm.toml): the author's own
+
+[alterm.lua.default](alterm.lua.default) is the first of them as [a script](doc/settings.md#settings-in-lua).
 
 To keep one, copy it there. With none there alterm takes the `alterm.toml` of the directory it is started in, so a build
 is tried from a checkout with no install: `make release && bin/alterm`, for the author's, or with

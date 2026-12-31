@@ -14,6 +14,15 @@ A client reads the file as it starts and by `alterm.reload`, so one that was ope
 that brings the open window to the front makes that look like a setting that does nothing. Closes with a look at the
 file's time as the window gets the focus, no timer, and the strip saying that it is newer, with the key that reads it.
 
+## An open window stays the older alterm behind `alterm replace`
+
+- Priority: P2
+- Affected files: `client/client.go`, `cmd/alterm/main.go`
+
+The server is another program then, and the window the one it was started as until it is closed and opened again, which
+its strip asks for. Closes with a window that a key has start the newer alterm in its place, at the same group, tab and
+size, and end once that one shows.
+
 ## The list is long with many groups
 
 - Priority: P2

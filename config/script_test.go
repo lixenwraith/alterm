@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -336,5 +337,119 @@ func TestTheDocumentsScriptsAreTaken(t *testing.T) {
 			}
 		}
 		cfg.Script.Close()
+	}
+}
+
+// theDefaultsInLua is alterm.toml.default as a script: each key by its whole name, for its line to stand alone, with the
+// comments of that; and the server's, which no script sets, as comments
+func theDefaultsInLua() string {
+	const wide = 120
+	var b strings.Builder
+	b.WriteString(`-- alterm's settings in Lua, each at its default: alterm.toml.default as a script. A script is ~/.config/alterm/alterm.lua,
+-- which needs no more than the lines you change, and wins over the alterm.toml beside it where both have a setting.
+-- The server's settings are comments here, as it reads alterm.toml alone. doc/settings.md has what a script can do beyond.
+--
+`)
+	// apart is a line's TOML in Lua, and the comment behind it
+	apart := func(line string) (code, says string) {
+		quoted := false
+		is := []byte(line)
+		for i, c := range is {
+			switch {
+			case c == '"' && !(i > 0 && is[i-1] == '\\' && !(i > 1 && is[i-2] == '\\')):
+				quoted = !quoted
+			case quoted:
+			case c == '[':
+				is[i] = '{'
+			case c == ']':
+				is[i] = '}'
+			case c == '#':
+				return string(is[:i]), strings.TrimPrefix(line[i+1:], " ")
+			}
+		}
+		return string(is), ""
+	}
+	_, text, _ := strings.Cut(own, "\n#\n") // the words of that file on itself
+	lines := strings.Split(strings.TrimSuffix(text, "\n"), "\n")
+	table := func(at int) string { // the one that line is of, or stands above
+		for _, line := range lines[at:] {
+			if name, _, ok := strings.Cut(line, "]"); ok && line[0] == '[' {
+				return name[1:] + "."
+			}
+		}
+		return ""
+	}
+	in, example := "", regexp.MustCompile(`^# (\w+ = [{\[].*)`)
+	for i, line := range lines {
+		name, says, _ := strings.Cut(line, "]")
+		switch m := example.FindStringSubmatch(line); {
+		case m != nil:
+			code, _ := apart(m[1])
+			line = "-- " + table(i) + code
+		case line == "":
+		case line[0] == '#':
+			line = "--" + line[1:]
+		case line[0] == '[':
+			if in = name[1:] + "."; says == "" {
+				continue
+			}
+			line = "-- " + name[1:] + ": " + strings.TrimPrefix(says, " # ")
+		default:
+			code, says := apart(line)
+			if key, _, ok := strings.Cut(code, " = "); ok && line[0] != ' ' {
+				if code = in + code; serversIn(toml.Key(strings.Split(in+key, ".")), nil) != "" {
+					code = "-- " + code
+				}
+			}
+			if line = strings.TrimRight(code, " "); says != "" && len(code)+3+len(says) > wide {
+				line = "-- " + says + "\n" + line
+			} else if says != "" {
+				line = code + "-- " + says
+			}
+		}
+		b.WriteString(line + "\n")
+	}
+	return b.String()
+}
+
+// alterm.lua.default is the defaults as a script, as alterm.toml.default has them by now: run beside no file, or beside that,
+// it gives the settings that there are with neither
+func TestTheDefaultsInLuaAreTheDefaults(t *testing.T) {
+	const name = "../alterm.lua.default"
+	want := theDefaultsInLua()
+	if *update {
+		if err := os.WriteFile(name, []byte(want), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if is, err := os.ReadFile(name); err != nil || string(is) != want {
+		t.Errorf("%s is not alterm.toml.default in Lua, %v: go test ./config -update writes it", name, err)
+	}
+	needsLua(t)
+	for what, file := range map[string]string{"no file": "", "alterm.toml.default": own} {
+		cfg, err := scripted([]byte(file), want, "alterm.lua.default", false)
+		if err != nil {
+			t.Fatalf("beside %s it is refused: %v", what, err)
+		}
+		n := len(cfg.Script.ran.Values())
+		if cfg = is(cfg); !reflect.DeepEqual(cfg, Default()) {
+			t.Errorf("beside %s it gives other settings than no file does", what)
+		}
+		tree, _ := toml.NewParser([]byte(own)).Parse()
+		keys := 0
+		var count func(at toml.Key, tree map[string]any)
+		count = func(at toml.Key, tree map[string]any) {
+			for name, v := range tree {
+				key := append(slices.Clone(at), name)
+				if in, ok := v.(map[string]any); ok && len(in) > 0 {
+					count(key, in)
+				} else if serversIn(key, v) == "" && !ok {
+					keys++
+				}
+			}
+		}
+		if count(nil, tree); n < keys {
+			t.Errorf("beside %s it sets %d of %d keys", what, n, keys)
+		}
 	}
 }

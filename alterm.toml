@@ -27,16 +27,17 @@ palette = [
 [cursor] # the cursor, as its program asks for it but for these
 color = ""           # "#rrggbb"; empty, that of the text it is on, and nested the terminal's own
 # over that, a shape's own color, and the shape it is drawn as: block, underline or bar; empty, as it is.
-# bash's vi mode and Neovim ask for a bar to insert, here a green block, and for a block for commands, an orange one
+# bash's vi mode and Neovim ask for a bar to insert, here a light blue block, and for a block for commands, an orange one
 block = { color = "#ff9e64", as = "" }
 underline = { color = "", as = "" }
-bar = { color = "#9ece6a", as = "block" }
+bar = { color = "#7dcfff", as = "block" }
 shape = ""           # where a program names none: block, underline or bar; empty, a block, nested the terminal's own
 blink = "always"     # whether it blinks: as its program asks, always or never
 blink_time = 250     # in the window, the milliseconds it is shown, and then hidden, from 100 to 5000
 blink_rest = 0       # in the window, the seconds it blinks for once it last moved, up to 3600; 0, without end
 pane_unfocused = { shape = "none", color = "" } # in a pane without the focus: none, block or underline
 window_unfocused = { shape = "hollow", color = "" } # in a window without it: those, bar or hollow; empty, as it is
+select = { color = "#bb9af7" } # in the mode that selects by keys; empty, as any other's
 # what keys.alterm.cursor_find lights: the pane, the cursor's row and column, and the milliseconds it does, 100 to 10000
 find = { pane = "#1c2630", lines = "#6b5300", time = 500 }
 
@@ -51,6 +52,8 @@ focused = { kind = "band", nested = "", style = "bold #00ffff" }
 mark = "none"
 # an arrow's characters by where it points, up to 5 along the line; empty, alterm's own
 arrows = { up = "", down = "", left = "", right = "" }
+# what is selected, in a window and a terminal of true color; empty, and in any other terminal, its own colors swapped
+selection = "#1a1b26 on #f5c2e7"
 label = []            # what that pane's line says of it: "program", "dir" or both
 ground = "#202030"    # that pane's background, "#rrggbb"; empty, as any other's
 ground_unfocused = "" # and that of the others; empty, the window's or the terminal's own
@@ -58,6 +61,19 @@ dim = false           # whether the others are dimmed
 # the prompt of a command that failed, of a shell that marks its own: its lines' background, "#rrggbb"; empty, none
 prompt_failed = { ground = "#3b1219" }
 step = 5              # the cells that keys.layout.border_left and its like move a border by, from 1 to 100
+
+[overlay] # what stands over the panes, as the keys; a terminal of 16 colors draws it in those, one of none in its two
+# the line around it: rounded, light, heavy, double or ascii; and its style
+border = { kind = "rounded", style = "#7aa2f7" }
+text = "#a9b1d6 on #1f2335" # what it says, and the ground of all; empty, the sixteen and the terminal's own two
+muted = "#828bb8"           # what is said beside
+accent = "bold #7dcfff"     # its title and headings
+key = "bold #e0af68"        # a key
+selected = "on #2e3c64"     # the row chosen
+input = "on #292e42"        # a text typed
+thumb = "#7aa2f7"           # the scroll bar's part in view
+track = "#3b4261"           # and the rest of it
+shadow = "#414868 on #15161e" # the cells beside that it shades; empty, none
 
 [strip] # the row of tabs, and pieces of text beside them
 row = "always"          # when there is one: always, or tabs, while there are two or more, or the one is synced
@@ -265,11 +281,11 @@ zoom_reset = ["prefix 0", "ctrl_0"]        # give the text the size it opened wi
 fullscreen = "prefix f"                    # fill the screen, and back
 
 [keys.alterm] # alterm as a whole
-list = "prefix s"               # list all groups, tabs and panes, to go to one
-keys = ["prefix ?", "prefix :"] # list every command and its keys, to look one up or run it
-cursor_find = "ctrl_ctrl"       # light up the cursor, as cursor.find has it
-reload = "prefix r"             # read this file again
-detach = "prefix d"             # leave alterm; every session goes on
+list = "prefix s"                     # list all groups, tabs and panes, to go to one
+keys = ["prefix ?", "prefix :", "f1"] # list every command and its keys, to look one up or run it
+cursor_find = "ctrl_ctrl"             # light up the cursor, as cursor.find has it
+reload = "prefix r"                   # read this file again
+detach = "prefix d"                   # leave alterm; every session goes on
 
 [keys.program] # [programs], each by its name
 lock = "ctrl_x" # show it over the tab

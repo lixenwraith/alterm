@@ -142,12 +142,17 @@ func (o *overlay) is(row, x int) bool {
 // at is such a cell of the frame
 func (o *overlay) at(row, x int) int { return (o.p.y+o.y+row)*o.v.W + o.p.x + x }
 
-// blank has one be blank, and reversed where it is among the cells selected
-func (o *overlay) blank(row, x int) *terminal.Cell {
+// blank has one be blank, and as such where it is among the cells selected
+func (o *overlay) blank(row, x int) *terminal.Cell { return o.blankAs(row, x, false) }
+
+// blankAs has it be so of a character that stands for another, or not
+func (o *overlay) blankAs(row, x int, instead bool) *terminal.Cell {
 	c, sel := o.v.over(o.at(row, x)), &o.p.sel
-	*c = o.own
-	if at := (Spot{o.top + int64(o.y+row), x}); o.p.selected && !at.before(sel.Start) && !sel.End.before(at) {
+	if *c = o.own; instead {
 		c.Attrs ^= terminal.AttrReverse
+	}
+	if at := (Spot{o.top + int64(o.y+row), x}); o.p.selected && !at.before(sel.Start) && !sel.End.before(at) {
+		pick(c, o.v.Marked)
 	}
 	return c
 }
@@ -161,16 +166,16 @@ func (o *overlay) isBlank(row, x int) bool {
 	return c.Rune == ' ' || c.Rune == 0 && c.Attrs&terminal.AttrSpacer == 0
 }
 
-// draws has a character be drawn, reversed or not, and reports whether anything was there
-func (o *overlay) draws(l lain, reversed bool) (met bool) {
+// draws has a character be drawn, one that is selected as such, and reports whether anything was there
+func (o *overlay) draws(l lain, selected bool) (met bool) {
 	if l.x > 0 && o.v.Cells[o.at(l.row, l.x)].Attrs&terminal.AttrSpacer != 0 { // half of a wide rune's
 		o.blank(l.row, l.x-1)
 	}
 	for i := range l.cols {
 		met = met || !o.isBlank(l.row, l.x+i)
-		c := o.blank(l.row, l.x+i)
-		if reversed {
-			c.Attrs ^= terminal.AttrReverse
+		c := o.blankAs(l.row, l.x+i, l.instead)
+		if selected {
+			pick(c, o.v.Marked)
 		}
 		switch {
 		case i > 0:
@@ -258,7 +263,7 @@ func (v *View) edits(p *Pane) {
 			}
 			if !o.is(l.row, l.x) || !o.is(l.row, l.x+l.cols-1) {
 				missed++
-			} else if o.draws(l, isMarked(at) != l.instead) {
+			} else if o.draws(l, isMarked(at)) {
 				met = l.row
 			}
 			if l.n == l.of-1 && missed == 0 {
@@ -274,7 +279,7 @@ func (v *View) edits(p *Pane) {
 			if last {
 				shows(at, at)
 			} else if shows(at, off); isMarked(at) { // its end is selected too
-				o.blank(row, x).Attrs ^= terminal.AttrReverse
+				pick(o.blank(row, x), o.v.Marked)
 			}
 		}
 		row, x = row+1, 0

@@ -14,7 +14,9 @@ lays out its frames and `config` reads its settings.
   serves them all. One whose own left the socket to another asks again, twice at most, as
   that has its lock a moment before it listens.
 - The server's `Hello` says which alterm it is. Of an older one than this (`wire.Older`) the strip names what puts this
-  one in its place, until a key, or until another that takes the place says a `Hello` of its own (`client.serves`).
+  one in its place, until a key, or until another that takes the place says a `Hello` of its own (`client.serves`). Of a
+  newer one, which `alterm replace` leaves an open window with, it says to start this one again; a file that is refused
+  is read by that window as far as it knows it (`Config.Known`), as what it does not know may be the newer one's.
 - `Hello` each way, then a `Watch`, whose first `Tree` has every group. `alterm` shows the
   `Last`, or starts a session in `main` where there is none, and `attach` the group asked for,
   its tab and its pane where that is a session's; `new` starts one, whose group it shows once
@@ -64,7 +66,13 @@ lays out its frames and `config` reads its settings.
   sent fewer frames, each whole.
 - `view` keeps the frame and copies into it the rows an update marks alone, of the pane it
   is of: one of four costs its own cells. A scroll or a new size draws its pane whole, and panes
-  laid otherwise or a list the frame. The strip is drawn only when what it shows changes.
+  laid otherwise the frame. The strip is drawn only when what it shows changes.
+- What stands over the panes, a list or the keys, is raised (`view/raise.go`): the panes are drawn as ever, then the
+  cells it takes are kept (`View.over`) and drawn over, and the next frame puts them back first. So whatever a program
+  does behind it is there once it goes. `raise` gives a `tui.Region` on the frame's own cells.
+- Its frame, rules, scroll bar, field and rows are `terminal/tui`'s, in a `tui.Theme` of `[overlay]`'s styles
+  (`client.overlaid`). What tui lacks for alterm is a rune of two columns and a cluster, so text that may have either is
+  written by `View.text`. A gap in tui is closed in tui.
 - Each pane (`view.Pane`) has its own rows drawn, its view, its selection, its colors and its
   extras, and its cells are those of a frame of its own. A wide rune cut by its edge, as by a program
   not told its new size yet, is a blank.
@@ -247,7 +255,7 @@ lays out its frames and `config` reads its settings.
 - Over the list of the keys (`client/keys.go`) one that types is of the text looked for, whatever a list binds it to, so
   that list has the keys of `[keys.list]` that type nothing alone. What each command does is said once, by the comment of
   its line in `alterm.toml.default`, which `Config.Tables` reads as the list is opened: a command with none fails a test.
-  The list is a `view.Sheet`, in the palette's colors, laid out anew for each frame that has it.
+  The list is a `view.Sheet`, laid out anew for each frame that has it.
 - The file's keys are bound first and then the defaults, a command at a time, each but where its key
   is taken by then: so the file wins, and what a default lost is not told of. A default
   pressed alone would be one that a program had, so a command new to alterm has none such, and with `prefix = ""` those
@@ -307,7 +315,8 @@ lays out its frames and `config` reads its settings.
   not, and the tables of `[keys]` and `[programs]` are laid over the defaults key by key.
 - That file is at the root of the repository, beside the two that a user may copy: a package embeds from its own
   directory alone, so the one there (`embed.go`) has it and `config` imports that. The two are held to have every
-  setting too, which `-update` adds. The tests that press keys or look at colors run with settings of their own
+  setting too, which `-update` adds. `alterm.lua.default` is the first of them as a script, which `-update` writes line
+  by line, and a test holds what that gives to `config.Default`. The tests that press keys or look at colors run with settings of their own
   (`config/configtest`), so that another default changes none.
 - The defaults are a dark theme's and are laid under what a file has, so they give way where that would show: a shape's
   color to `cursor.color` (`reading.yields`), and a ground that is nearer to the text's color than to what lies behind
@@ -504,7 +513,7 @@ lays out its frames and `config` reads its settings.
 - It is one client's over a pane, left by its commands, as its session ends, and by a paste, and stays
   while the focus is another's or the pane is hidden. Its cursor is a cell of the view and the
   terminal's own is placed there, so no cell changes for it: a steady block, or on a cell
-  that is selected a line under it, as a block there shows the cell as one that is not.
+  that is selected and reversed a line under it, as a block there shows the cell as one that is not.
 - The view holds its lines (`view.Screen.Held`): those it shows of the screen are kept as
   they were beside history's, and an update is applied and acknowledged with a frame that
   changes the strip alone. A view that went on with its program would move the text under a
@@ -758,8 +767,10 @@ A state counts it and a `Fetch` brings it.
   is what the window opens in as well.
 - The window's pixels past its last cell are of the ground beside them (`view.View.Rim`): of a pane that is alone in the
   frame what a cell of it with nothing written has, its program's background, the focus's `ground` or the window's own,
-  and its foreground where the screen is reversed; with more panes or a list the window's own. As it is another it is
+  and its foreground where the screen is reversed; with more panes the window's own. As it is another it is
   told ahead of the frame (`SetBackdrop`), which takes it along.
+- What is selected has a style of its own (`View.Marked`) with true color alone. In fewer it would be the nearest of a
+  palette that is not alterm's, so there the cell's own two colors are swapped, which differ by themselves.
 - What a program that asks is told of the colors it did not set the client says by `Colors` (`client.tellColors`),
   as it starts, ahead of its first `Attach`, and as one is another: with the settings read again, and with the
   cursor's as the program with the focus asks for another shape, but not for the mode's cursor nor for a window

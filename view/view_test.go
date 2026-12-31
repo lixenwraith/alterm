@@ -158,8 +158,8 @@ func TestABareStripIsOverTheLastRowWhileItSaysSomething(t *testing.T) {
 		{"the lines scrolled back", 1, shot{}, "above|one| 1 sh           1/1", true},
 		{"the mode's line", 0, shot{Mode: &Mode{Line: 2, Lines: 4}}, "one|two| 1 sh  select 2/4 1", true},
 		{"a text typed", 0, shot{Mode: &Mode{Line: 2, Lines: 4}, Asks: "a", Text: "b"}, "one|two| a: b  select 2/4 1", true},
-		{"nothing, over a list", 1, shot{List: list}, " sessions| b| c", false},
-		{"a message, over a list", 1, shot{List: list, Message: "no"}, " sessions| c| no", true},
+		{"nothing, over a list", 1, shot{List: list}, "      sessions|  b|▸ c", false},
+		{"a message, over a list", 1, shot{List: list, Message: "no"}, "  b|▸ c| no", true},
 		{"the prefix waits, and a piece says so", 0, shot{Leads: true, Left: []Piece{{Text: "!", Style: Lit}}}, "one|two|! 1 sh", true},
 		{"nothing at last", 0, shot{}, "one|two|9", false},
 	} {
@@ -229,17 +229,29 @@ func TestTheCursorIsWhereTheProgramLeftIt(t *testing.T) {
 	}
 }
 
-// Lines are shown in the screen's place under their title, from one that keeps
-// the selected line in view, the selected marked
-func TestAListIsShownInTheScreensPlace(t *testing.T) {
-	var v single
-	v.Resize(8, 4)
-	v.Draw(&shot{Screen: screen(8, "xxxxxxxx", "xxxxxxxx", "xxxxxxxx"),
-		List: &List{Title: "list", Lines: []string{"a", "b", "c", "d"}, Selected: 3}})
-	want := slices.Concat(row(8, inList, seg{" ", plain}, seg{"list", lit}), row(8, inList, seg{" c", plain}),
-		row(8, onBar, seg{" d", bar}))
-	if !slices.Equal(v.Cells[:24], want) {
-		t.Errorf("list:\n%v\nwant\n%v", v.Cells[:24], want)
+// Lines stand over the screen in a frame of their own size with their title, from one that keeps the
+// selected in view, that marked; and with no room for the frame in all of the screen's rows
+func TestAListStandsOverTheScreen(t *testing.T) {
+	list := &List{Title: "list", Lines: []string{"a", "b", "c", "d", "e", "f"}, Selected: 3}
+	for _, c := range []struct {
+		w, h int
+		hint string
+		want []string
+	}{
+		{30, 11, "leaves the list", []string{
+			"xx┌──────── list ─────────┐xxx", "xx│   a                   │xxx", "xx│   b                   │xxx",
+			"xx│   c                   │xxx", "xx│ ▸ d                   │xxx", "xx│   e                   │xxx",
+			"xx│   f                   │xxx", "xx│ ─── leaves the list ─ │xxx", "xx└───────────────────────┘xxx", strings.Repeat("x", 30)}},
+		{8, 4, "", []string{"  list", "  c", "▸ d"}},
+	} {
+		var v single
+		v.Theme = sixteens
+		v.Resize(c.w, c.h)
+		list.Hint = c.hint
+		v.Draw(&shot{Screen: screen(c.w, slices.Repeat([]string{strings.Repeat("x", c.w)}, c.h-1)...), List: list})
+		if got := writtenOn(&v.View)[:c.h-1]; !slices.Equal(got, c.want) {
+			t.Errorf("%dx%d: the list is\n%s\nwant\n%s", c.w, c.h, strings.Join(got, "\n"), strings.Join(c.want, "\n"))
+		}
 	}
 }
 
@@ -268,7 +280,7 @@ func raised(t *testing.T, own *Palette, f *shot, w, h int) (cells []terminal.Cel
 	live := f.Screen == nil || f.Screen.Back <= 0 && !f.Screen.Held
 	if said := foot.room < h; !said {
 		return cells, plane, at
-	} else if n := w * (h - 1); !f.Bare || f.List != nil || !live {
+	} else if n := w * (h - 1); !f.Bare || !live {
 		if at.Y++; f.Asks != "" && f.List == nil {
 			at.Y = 0
 		} else if at == (Cursor{Y: 1}) {
@@ -277,7 +289,7 @@ func raised(t *testing.T, own *Palette, f *shot, w, h int) (cells []terminal.Cel
 		return slices.Concat(cells[n:], cells[:n]), slices.Concat(plane[h-1:], plane[:h-1]), at
 	}
 	without := *f
-	without.Leads, without.Prefix, without.Message, without.Asks, without.Mode = false, "", "", "", nil
+	without.Leads, without.Prefix, without.Message, without.Asks, without.Mode, without.List = false, "", "", "", nil, nil
 	under, y := bare.Draw(&without), h-1
 	if cells, plane = slices.Concat(cells[y*w:], bare.Cells[w:]), slices.Concat(plane[y:], bare.Extras(nil, every)[1:]); f.Asks != "" {
 		at.Y = 0
@@ -286,6 +298,16 @@ func raised(t *testing.T, own *Palette, f *shot, w, h int) (cells []terminal.Cel
 		at.Visible = at.Visible && at.Y > 0
 	} else if at.Y++; at == (Cursor{Y: 1}) {
 		at.Y = 0
+	}
+	for y, r := 0, foot.raised; f.List != nil && y < r.H; y++ { // over which the list stands a row below
+		copy(cells[(r.Y+y+1)*w+r.X:][:r.W], foot.Cells[(r.Y+y)*w+r.X:][:r.W])
+		at = Cursor{}
+		if of := &plane[r.Y+y+1]; r.W == w {
+			*of = nil
+		} else if *of != nil {
+			*of = append(slices.Clone(*of), make([]core.Extra, w-len(*of))...)
+			clear((*of)[r.X:][:r.W])
+		}
 	}
 	return cells, plane, at
 }
@@ -604,6 +626,14 @@ func TestAClusterHasANumberWhileItIsShown(t *testing.T) {
 	}
 }
 
+// under is what the cells were that v's last frame drew over, which the next begins with
+func under(v *View) (cells []terminal.Cell) {
+	for _, c := range v.covered {
+		cells = append(cells, c.cell)
+	}
+	return cells
+}
+
 // So has a cluster on the line of the pane with the focus, whatever the strip or that line says next
 func TestALabelsClusterHasANumberWhileItIsShown(t *testing.T) {
 	names := map[rune]string{}
@@ -631,7 +661,7 @@ func TestALabelsClusterHasANumberWhileItIsShown(t *testing.T) {
 		}
 		v.Draw(f)
 		held := map[rune]bool{}
-		for _, c := range v.Cells {
+		for _, c := range append(under(v), v.Cells...) {
 			if c.Rune >= core.ClusterFirst {
 				if held[c.Rune] = true; names[c.Rune] == "" {
 					t.Fatalf("step %d: %#x is in a cell and names nothing", step, c.Rune)
@@ -970,7 +1000,7 @@ func TestAWindowsOwnColorsLieUnderAPrograms(t *testing.T) {
 	cells := []core.Cell{{Rune: 'a', Attrs: own}, {Rune: 'b', Attrs: own | terminal.AttrReverse}, {Rune: 'c', Fg: index(5), Bg: index(6), Attrs: fg | bg},
 		{Rune: 'd', Fg: index(200), Bg: index(5), Attrs: fg | bg}, {Rune: 'e', Fg: index(5), Bg: index(5)}}
 	s := &Screen{State: core.State{Cols: 5, Rows: 1}, Cells: cells}
-	v := single{View: View{Own: Own(ink, paper, first)}}
+	v := single{View: View{Own: Own(ink, paper, first), Theme: sixteens}}
 	v.Resize(6, 3)
 	six, last := color.Xterm256(6), color.Xterm256(200)
 	alone := []pair{{ink, paper}, {paper, ink}, {five, six}, {last, five}, {index(5), index(5)}}
@@ -994,8 +1024,8 @@ func TestAWindowsOwnColorsLieUnderAPrograms(t *testing.T) {
 			t.Errorf("of the program's %s: past the screen, on the tab shown and beside it cells are drawn in %v, want %v", c.name, got, want)
 		}
 		v.Draw(&shot{Screen: s, Tabs: []Tab{tab(1, "", "", true)}, List: &List{Title: "t", Lines: []string{"a"}}})
-		if got, want := pairs([]terminal.Cell{v.Cells[1], v.Cells[7]}), []pair{{ink, paper}, {paper, ink}}; !slices.Equal(got, want) {
-			t.Errorf("of the program's %s: a list's title and its line chosen are drawn in %v, want %v", c.name, got, want)
+		if got, want := pairs([]terminal.Cell{v.Cells[2], v.Cells[8]}), []pair{{paper, ink}, {ink, paper}}; !slices.Equal(got, want) {
+			t.Errorf("of the program's %s: a list's line chosen and what is under it are drawn in %v, want %v", c.name, got, want)
 		}
 	}
 	first[5] = color.Xterm256(5)
@@ -1539,6 +1569,40 @@ func TestWhatIsDrawnOverAFrameIsOfThatAlone(t *testing.T) {
 			}
 			if again := v.Draw(f); again != bare.Draw(&w) || !slices.Equal(v.Cells, bare.Cells) || slices.Equal(over, v.Cells) {
 				t.Fatalf("step %d: of %d panes on %dx%d what was drawn over the last frame is there yet, or none was", step, len(f.Panes), v.W, v.H)
+			}
+		}
+	}
+}
+
+// What is selected is in the style that the view has for that, whatever colors its cells have and reversed or not, a wide rune
+// in both its cells, and keeps how they are written but dim; and with no style its two colors are the other way about
+func TestASelectionHasItsStyle(t *testing.T) {
+	red, blue, pink, black := color.RGB{R: 9}, color.RGB{B: 9}, color.RGB{R: 0xf5, G: 0xc2, B: 0xe7}, color.RGB{R: 1, G: 1, B: 1}
+	s := screen(4, "abcd")
+	s.Cells = []core.Cell{{Rune: '\u6f22', Fg: red, Bg: blue, Attrs: terminal.AttrWide | terminal.AttrBold | terminal.AttrDim}, {Attrs: terminal.AttrSpacer},
+		{Rune: 'c', Fg: red, Bg: blue, Attrs: terminal.AttrReverse}, {Rune: 'd', Attrs: plain}}
+	style := terminal.Cell{Fg: black, Bg: pink}
+	for _, marked := range []*terminal.Cell{nil, &style} {
+		v := single{View: View{Marked: marked}}
+		v.Resize(4, 2)
+		v.Draw(&shot{Screen: s, Selected: &Selection{Start: Spot{0, 0}, End: Spot{0, 2}}})
+		for i, got := range v.Cells[:4] {
+			fg, bg := terminal.CellColors(got)
+			want := s.Cells[i]
+			if i < 3 && marked == nil {
+				want.Attrs ^= terminal.AttrReverse
+			}
+			wantFg, wantBg := terminal.CellColors(want)
+			if keeps := terminal.AttrWide | terminal.AttrSpacer | terminal.AttrBold; got.Rune != want.Rune || got.Attrs&keeps != want.Attrs&keeps {
+				t.Errorf("cell %d, in a style %v, is %+v, of %+v", i, marked != nil, got, want)
+			}
+			if i < 3 && marked != nil {
+				if wantFg, wantBg = black, pink; got.Attrs&terminal.AttrDim != 0 {
+					t.Errorf("cell %d is dim", i)
+				}
+			}
+			if fg != wantFg || bg != wantBg {
+				t.Errorf("cell %d, in a style %v, is drawn in %v on %v, want %v on %v", i, marked != nil, fg, bg, wantFg, wantBg)
 			}
 		}
 	}

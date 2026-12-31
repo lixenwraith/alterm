@@ -250,18 +250,6 @@ func (s *Screen) Link(p Spot) uint32 {
 	return 0
 }
 
-// List is lines shown in the panes' place under a title, or a Sheet, Selected marked
-type List struct {
-	Title    string
-	Lines    []string
-	Sheet    *Sheet // nil for those
-	Selected int
-	top      int   // the frame's row that it began at as it was drawn last,
-	drawn    []int // which of it each row from there on showed, -1 for none,
-	from     int   // and of a sheet's lines, those, the first in view
-	lines    []int
-}
-
 // Rect is cells of a frame, W by H of them from column X and row Y on
 type Rect struct{ X, Y, W, H int }
 
@@ -341,6 +329,7 @@ type Pane struct {
 	back       int             // the lines it was scrolled back by
 	held       bool            // it held its lines, from line first on
 	turned     bool            // its program had the screen reversed
+	marked     *terminal.Cell  // what is selected is in this style, or with nil reversed
 	numbered   bool            // its clusters were by Numbers
 	link       uint32          // the link marked
 	first      int64           // which is 0 where it held none
@@ -389,6 +378,10 @@ type View struct {
 	Lines Lines
 	// Dim has the panes without the focus dimmed
 	Dim bool
+	// Theme is that of what stands over the panes, as a list
+	Theme Theme
+	// Marked is the style of what is selected, nil for its own colors the other way about
+	Marked *terminal.Cell
 	// Idle is the cursor of a pane without the focus, drawn in its cells: a block, or else a line
 	// under them; nil for none
 	Idle *Idle
@@ -397,6 +390,7 @@ type View struct {
 
 	whole    bool    // every cell is drawn at the next Draw
 	listed   bool    // the last Draw had a list,
+	raised   Rect    // which took these cells,
 	room     int     // these rows but for the strip's,
 	above    int     // as many of the strip's above them,
 	focus    int     // the focus here,
@@ -494,36 +488,36 @@ func (v *View) Draw(f *Frame) Cursor {
 	}
 	p, listed := f.focused(), f.List != nil
 	rows := f.room(v.H, p)
-	if v.whole || listed || v.listed || rows != v.room || f.Focus != v.focus || f.Synced != v.synced || !same(f.Panes, v.panes) {
+	if v.whole || rows != v.room || f.Focus != v.focus || f.Synced != v.synced || !same(f.Panes, v.panes) {
 		v.arrange(f, rows)
 	}
 	if len(f.Label)+len(v.label) > 0 && f.Label != v.label {
 		v.restrip = true
 	}
-	if listed {
-		v.list(f.List, rows)
-		v.inOwn(v.body)
-	} else {
-		for _, of := range f.Panes {
-			if of.Edited == nil && of.down == 0 {
-				of.draw(v, of == p)
-				continue
-			}
-			of.goDown(v)
-			if of.draw(v, of == p); of.Edited != nil {
-				v.edits(of)
-			}
+	for _, of := range f.Panes {
+		if of.Edited == nil && of.down == 0 {
+			of.draw(v, of == p)
+			continue
+		}
+		of.goDown(v)
+		if of.draw(v, of == p); of.Edited != nil {
+			v.edits(of)
 		}
 	}
-	if v.Idle == nil && !f.Finds || listed {
+	v.restrip, v.listed, v.raised = v.restrip || listed || v.listed, listed, Rect{} // whose clusters are taken back with the strip's
+	if v.Idle == nil && !f.Finds && !listed {
 		return v.finish(f, p)
 	}
 	cursor := v.finish(f, p)
 	if v.Idle != nil {
 		v.idle(f, p)
 	}
-	if f.Finds && p != nil {
+	if f.Finds && p != nil && !listed {
 		v.find(p)
+	}
+	if listed {
+		v.list(f.List)
+		v.takeBack()
 	}
 	return cursor
 }
@@ -618,16 +612,13 @@ func groundOf(c terminal.Cell) ground {
 // arrange blanks the frame's rows but the strip's, draws the lines there and has each pane be
 // drawn whole at its place
 func (v *View) arrange(f *Frame, rows int) {
-	v.restrip = v.restrip || f.List != nil || v.listed || rows != v.room || f.Label != "" // with a list or a label, which hold numbers too
-	v.whole, v.listed, v.room, v.focus, v.synced, v.panes, v.rims = false, f.List != nil, rows, f.Focus, f.Synced, f.Panes, true
+	v.restrip = v.restrip || rows != v.room || f.Label != "" // with a label, which holds numbers too
+	v.whole, v.room, v.focus, v.synced, v.panes, v.rims = false, rows, f.Focus, f.Synced, f.Panes, true
 	if v.above = 0; v.Top && rows < v.H {
 		v.above = 1
 	}
 	v.body = v.Cells[v.above*v.W:][:rows*v.W]
 	fill(v.body, v.Own.blank())
-	if v.listed {
-		return
-	}
 	for _, p := range f.Panes {
 		p.dim = v.Dim && p != f.focused()
 		p.put(v)
@@ -664,7 +655,7 @@ func (v *View) Rim() (of color.RGB, told bool) {
 	}
 	v.rims = false
 	cell := v.Own.blank()
-	if len(v.panes) == 1 && !v.listed {
+	if len(v.panes) == 1 {
 		cell = v.panes[0].blank()
 	}
 	_, of = terminal.CellColors(cell)
@@ -804,9 +795,16 @@ func (p *Pane) goneBack() int {
 func (v *View) Extras(dst [][]core.Extra) [][]core.Extra {
 	dst = slices.Grow(dst[:0], v.H)[:v.H]
 	clear(dst)
-	if !v.listed {
-		for _, p := range v.panes {
-			p.extras(v, dst)
+	for _, p := range v.panes {
+		p.extras(v, dst)
+	}
+	for y := v.raised.Y; y < v.raised.Y+v.raised.H; y++ { // what is raised has none
+		if v.raised.W == v.W {
+			dst[y] = nil
+		} else if row := slices.Clone(dst[y]); row != nil { // which may be the screen's own
+			dst[y] = nil
+			v.beside(dst, 0, y, row, nil)
+			clear(dst[y][v.raised.X:][:v.raised.W])
 		}
 	}
 	if v.Inked() {
@@ -925,7 +923,7 @@ func (p *Pane) anew(v *View, lead int) {
 	p.whole, p.lead, p.shown, p.link, p.numbered = false, lead, s, p.Link, s.Numbers != nil
 	p.cols, p.rows, p.back, p.set, p.first = int(s.State.Cols), int(s.State.Rows), p.goneBack(), s.Palette, 0
 	p.palette, p.failed, v.rims = p.set.over(own, &p.mixed), p.Failed, true
-	p.turned = s.State.Modes&core.ModeReverseScreen != 0
+	p.turned, p.marked = s.State.Modes&core.ModeReverseScreen != 0, v.Marked
 	if p.held = s.Held; p.held {
 		p.first = s.first()
 	}
@@ -955,10 +953,12 @@ func (v *View) finish(f *Frame, p *Pane) Cursor {
 			v.strip(row)
 			v.inOwn(row)
 		}
-		if f.Label+v.label != "" && !v.listed {
+		if f.Label+v.label != "" {
 			v.rule(f)
 		}
-		v.takeBack()
+		if f.List == nil {
+			v.takeBack()
+		}
 	}
 	switch {
 	case f.List != nil || v.H == 0:
@@ -983,7 +983,7 @@ func (p *Pane) cursor() Cursor {
 	x, y, shape := int(st.CursorX), int(st.CursorY)+p.back-p.lead, terminal.CursorShape(st.Cursor)
 	if m != nil {
 		x, y, shape = m.X, m.Row, terminal.CursorBlock
-		if at := (Spot{p.first + int64(y), x}); p.selected && !at.before(p.sel.Start) && !p.sel.End.before(at) {
+		if at := (Spot{p.first + int64(y), x}); p.marked == nil && p.selected && !at.before(p.sel.Start) && !p.sel.End.before(at) {
 			shape = terminal.CursorUnderline // a block would show a reversed cell as any other
 		}
 	}
@@ -1216,7 +1216,7 @@ func (p *Pane) fail(row []terminal.Cell, line int64) {
 	}
 }
 
-// reverse shows the cells selected of a row, which shows line, in reverse video
+// reverse shows the cells selected of a row, which shows line, as such
 func (p *Pane) reverse(row []terminal.Cell, line int64) {
 	if line < p.sel.Start.Line || line > p.sel.End.Line {
 		return
@@ -1232,35 +1232,25 @@ func (p *Pane) reverse(row []terminal.Cell, line int64) {
 		return
 	}
 	row = row[x0 : x1+1]
+	if p.marked == nil {
+		for i := range row {
+			row[i].Attrs ^= terminal.AttrReverse
+		}
+		return
+	}
 	for i := range row {
-		row[i].Attrs ^= terminal.AttrReverse
+		pick(&row[i], p.marked)
 	}
 }
 
-// list draws l in the panes' rows: its title, then its lines from one that
-// keeps Selected in view, Selected marked
-func (v *View) list(l *List, rows int) {
-	if v.W == 0 {
+// pick has a cell be one that is selected, in a style, which is for bright text, or with nil in reverse video
+func pick(c *terminal.Cell, style *terminal.Cell) {
+	if style == nil {
+		c.Attrs ^= terminal.AttrReverse
 		return
 	}
-	if l.top, l.drawn = v.above, l.drawn[:0]; l.Sheet != nil {
-		v.sheet(l, rows)
-		return
-	}
-	first := max(l.Selected-(rows-1)+1, 0)
-	for y := range min(rows, len(l.Lines)-first+1) {
-		row, text, attrs := v.body[y*v.W:(y+1)*v.W], l.Title, terminal.Attr(lit)
-		if l.drawn = append(l.drawn, first+y-1); y == 0 {
-			l.drawn[0] = -1
-		} else {
-			text, attrs = l.Lines[first+y-1], plain
-		}
-		if y > 0 && first+y-1 == l.Selected {
-			attrs = bar
-		}
-		fill(row, terminal.Cell{Rune: ' ', Attrs: attrs &^ terminal.AttrBold})
-		v.put(row, 1, text, terminal.Cell{Attrs: attrs})
-	}
+	*c = Over(*style, *c)
+	c.Attrs &^= terminal.AttrDim
 }
 
 // put writes s in style into cells from the one at on, which may lie before the first, as far as
