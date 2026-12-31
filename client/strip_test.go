@@ -12,23 +12,43 @@ import (
 	"time"
 
 	"github.com/lixenwraith/alterm/config"
+	"github.com/lixenwraith/alterm/config/configtest"
 	"github.com/lixenwraith/alterm/core"
 	"github.com/lixenwraith/alterm/wire"
 	"github.com/lixenwraith/color"
 	"github.com/lixenwraith/terminal"
 )
 
-// set is the settings a file of text has
+// set is the settings a file of text has, over the plain ones
 func set(t testing.TB, text string) config.Config {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "alterm.toml")
-	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte(configtest.Over(text)), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err := config.Load(path)
 	if err != nil {
 		t.Fatal(err)
 	}
+	return cfg
+}
+
+// unthemed is those alone, of no file
+func unthemed() config.Config {
+	path, err := os.MkdirTemp("", "alterm")
+	if err != nil {
+		panic(err)
+	}
+	defer os.RemoveAll(path)
+	file := filepath.Join(path, "alterm.toml")
+	if err = os.WriteFile(file, []byte(configtest.Over("")), 0o600); err != nil {
+		panic(err)
+	}
+	cfg, err := config.Load(file)
+	if err != nil {
+		panic(err)
+	}
+	cfg.File = ""
 	return cfg
 }
 
@@ -425,7 +445,7 @@ func TestATabWhereNothingTypedShowsIsTold(t *testing.T) {
 // lies over any other: shown or not, though its pieces wait for the prefix, and though the one tab there is has no row
 // of the strip's else. As each of its panes is lit, so is each line; with that off, and of one pane alone, there is none.
 func TestASyncedTabIsTold(t *testing.T) {
-	red, mine := config.Default().Strip.Synced.Style, terminal.Cell{Fg: color.RGB{R: 1, G: 2, B: 3}}
+	red, mine := unthemed().Strip.Synced.Style, terminal.Cell{Fg: color.RGB{R: 1, G: 2, B: 3}}
 	const styles = "[strip]\nstyle = \"on #262626\"\nbell = { style = \"on #0000ff\" }\nshown = { style = \"on #00ff00\" }\n"
 	for _, c := range []struct {
 		text, shown, hidden string // what it reads as the group shows it, and another

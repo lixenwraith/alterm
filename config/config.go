@@ -1,11 +1,11 @@
 // Package config is alterm's settings, a default for every one, and the paths
-// alterm finds by its roots: never by the directory it was started in.
+// alterm finds by its roots: by the directory it was started in the settings file
+// alone, and that last.
 package config
 
 import (
 	"bytes"
 	"cmp"
-	_ "embed"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -25,6 +25,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/lixenwraith/alterm"
 	"github.com/lixenwraith/color"
 	conf "github.com/lixenwraith/config"
 	"github.com/lixenwraith/terminal"
@@ -242,7 +243,7 @@ type named struct {
 }
 
 // commands are each command's names in the settings file, the first of them the one it is called by. Its default keys
-// are in alterm.toml: in the window those other terminals bind, in the mode vi's, beside any that does the same and is
+// are in alterm.toml.default: in the window those other terminals bind, in the mode vi's, beside any that does the same and is
 // no letter.
 var commands = [Commands][]named{
 	CommandNew:          {{inTab, "new"}},
@@ -448,6 +449,7 @@ type Config struct {
 	Links           Links
 	Colors          Colors
 	File            string  // the settings file read, its whole path, "" for none
+	Here            bool    // it is that of the directory alterm was started in, which nobody named
 	Refused         error   // why that is refused, where a start has gone on without what is, nil else,
 	Rest            bool    // and whether what else it has counts
 	Script          *Script // that beside it, nil for none,
@@ -930,9 +932,7 @@ const onWindows = runtime.GOOS == "windows"
 
 // own is the settings file with every key at its default, and what each is: the one source of
 // the defaults
-//
-//go:embed alterm.toml
-var own string
+var own = alterm.Defaults
 
 // onWindowsAlone are the lines of own that Windows has otherwise. Only there has full screen
 // chords: an X window's manager has its own, and programs read F11.
@@ -964,7 +964,7 @@ func spelledOut(windows bool) (f file, l loose) {
 		listed(tree, tableOf(i)...)
 	}
 	if err = cmp.Or(err, toml.Decode(tree, &f), toml.Decode(tree, &l)); err != nil {
-		panic("config: alterm.toml is refused: " + err.Error())
+		panic("config: alterm.toml.default is refused: " + err.Error())
 	}
 	k := &l.Keys
 	k.Group, k.Tab, k.Show, k.Pane, k.Layout, k.Send, k.View, k.Shell, k.Clipboard, k.Window, k.Alterm, k.Program, k.List, k.Text, k.Select = nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil
@@ -995,6 +995,21 @@ func Default() Config {
 	return cfg
 }
 
+// grounds are those that a pane and a failed command's prompt have by default
+var grounds = sync.OnceValue(func() [2]Ink {
+	p := Default().Panes
+	return [...]Ink{p.Ground, p.PromptFailed}
+})
+
+// Fits reports whether a ground is to be drawn where text and what lies behind it have these colors: each is but one of
+// the defaults, which are a dark theme's, that is nearer to the text's
+func Fits(ground Ink, text, behind color.RGB) bool {
+	light := func(c color.RGB) int { return 299*int(c.R) + 587*int(c.G) + 114*int(c.B) }
+	from := func(c color.RGB) int { d := light(ground.RGB) - light(c); return max(d, -d) }
+	own := grounds()
+	return !slices.Contains(own[:], ground) || from(behind) <= from(text)
+}
+
 // Path is the settings file alterm reads unless -config names another:
 // alterm.toml in alterm's directory of the user's configuration directory, ""
 // where the user has none
@@ -1003,17 +1018,38 @@ func Path() string {
 	if err != nil {
 		return ""
 	}
-	return filepath.Join(dir, "alterm", "alterm.toml")
+	return filepath.Join(dir, "alterm", fileName)
+}
+
+// fileName is the settings file's, in alterm's directory of the user's and in the one it is started in
+const fileName = "alterm.toml"
+
+// found is the settings file that is read where none is named: the one Path names, or where the user has neither that nor
+// a script beside it, one in the directory alterm was started in, so that a checkout is tried with no install. What
+// another user may have written there is passed over, as a settings file names programs to run.
+func found() (path string, here bool) {
+	path = Path()
+	for _, own := range [...]string{path, beside(path)} {
+		if _, err := os.Stat(own); own != "" && !errors.Is(err, fs.ErrNotExist) {
+			return path, false
+		}
+	}
+	if is, err := filepath.Abs(fileName); err == nil {
+		if info, err := os.Stat(is); err == nil && info.Mode().IsRegular() && trusted(info) {
+			return is, true
+		}
+	}
+	return path, false
 }
 
 // Load reads the settings file at path, which must be there, or with path "" the
-// one Path names where there is one. A key the file does not set keeps its
+// one found where there is one. A key the file does not set keeps its
 // default, and one alterm has no setting for is refused by name. The path is made
 // whole, as the server that reads the file again runs in another directory.
 func Load(path string) (Config, error) {
-	named := path != ""
+	named, here := path != "", false
 	if !named {
-		if path = Path(); path == "" {
+		if path, here = found(); path == "" {
 			return Default(), nil
 		}
 	}
@@ -1032,7 +1068,7 @@ func Load(path string) (Config, error) {
 	if err != nil {
 		return Config{}, fmt.Errorf("settings %s: %w", path, err)
 	}
-	cfg.File = path
+	cfg.File, cfg.Here = path, here
 	return cfg, nil
 }
 
@@ -1043,13 +1079,17 @@ const restMost = 100
 // file does not parse none counts. What a wrong setting could not take back is not done: with none known for them the
 // sessions kept are left alone, and a program sets no clipboard.
 func LoadRest(path string, why error) Config {
-	path, _ = filepath.Abs(cmp.Or(path, Path()))
+	here := false
+	if path == "" {
+		path, here = found()
+	}
+	path, _ = filepath.Abs(path)
 	data, err := regular(path) // which Load has read once, and a pipe gives no more
 	cfg, left, read := Default(), []string(nil), false
 	if err == nil {
 		cfg, left, read = rest(data, onWindows)
 	}
-	cfg.File, cfg.Refused, cfg.Rest = path, why, read
+	cfg.File, cfg.Here, cfg.Refused, cfg.Rest = path, here, why, read
 	at := func(key string) bool {
 		return !read || slices.ContainsFunc(left, func(l string) bool { return within(key, l) || within(l, key) })
 	}
@@ -1115,18 +1155,19 @@ func rest(data []byte, windows bool) (cfg Config, left []string, read bool) {
 // Again is the settings as a start would read them now, with their script: of the file cfg is of, or where that was
 // not named the one there is by now. What is no file any more, as a pipe, may never end: it is refused.
 func (cfg *Config) Again() (Config, error) {
-	path := cfg.File
-	if path == Path() {
+	path, is := cfg.File, cfg.File
+	if path == Path() || path == "" {
 		path = ""
+		is, _ = found()
 	}
-	if info, err := os.Stat(cmp.Or(path, Path())); err == nil && !info.Mode().IsRegular() {
-		return Config{}, fmt.Errorf("settings: %w", &fs.PathError{Op: "read", Path: cmp.Or(path, Path()), Err: errors.New("it is no file")})
+	if info, err := os.Stat(is); err == nil && !info.Mode().IsRegular() {
+		return Config{}, fmt.Errorf("settings: %w", &fs.PathError{Op: "read", Path: is, Err: errors.New("it is no file")})
 	}
-	is, err := Load(path)
+	now, err := Load(path)
 	if err != nil {
-		return is, err
+		return now, err
 	}
-	return is.Scripted()
+	return now.Scripted()
 }
 
 // Keep has cfg, read as a client runs, hold what waits for a start as was, which that runs with,
@@ -1320,6 +1361,7 @@ type reading struct {
 	cfg        Config
 	file       file
 	given, own [allTables]spelled // its keys as it has them, and those that stand by default
+	yields     []toml.Key         // what a value of the file's has a default be none
 	unknown    faults             // each key alterm has no setting for, which cfg is read without,
 	older      faults             // and the first of those that a file from before v0.50.0 had
 	faults     faults             // each value it cannot use
@@ -1370,6 +1412,14 @@ func take(data []byte, windows bool, ahead ...[allTables]spelled) (r reading, er
 	if err := toml.Decode(tree, &f); err != nil {
 		key, _, _ := strings.Cut(err.Error(), ": ")
 		return r, faults{{key: key, why: err.Error()}}
+	}
+	if of, _ := kept.GetSource("cursor.color", conf.SourceFile); of != nil && of != "" { // a cursor's is every shape's that the file gives none
+		for shape, color := range map[string]*string{"block": &f.Cursor.Block.Color, "underline": &f.Cursor.Underline.Color, "bar": &f.Cursor.Bar.Color} {
+			key := toml.Key{"cursor", shape, "color"}
+			if _, set := kept.GetSource(key.String(), conf.SourceFile); !set {
+				*color, r.yields = "", append(r.yields, key)
+			}
+		}
 	}
 	unknown := kept.UnknownKeys(conf.SourceFile)
 	for _, key := range toml.Unmapped(tree, &f) {

@@ -562,13 +562,13 @@ func BenchmarkStrip(b *testing.B) {
 		})
 	}
 	titles := [...]string{"a title of thirty letters or so", "another title of as many letters"}
-	drawn("a title", config.Default(), func(c *client, i int) { c.handle(&wire.Title{Session: 1, Text: titles[i&1]}) })
+	drawn("a title", unthemed(), func(c *client, i int) { c.handle(&wire.Title{Session: 1, Text: titles[i&1]}) })
 
 	var lines [2][]byte
 	for i, text := range [...]string{"41", "42"} {
 		lines[i] = []byte("\x1b[38;5;252;48;5;238m RAM  7% \x1b[0m \x1b[1;38;5;255;48;5;160m CPU " + text + "% \x1b[0m \x1b[38;5;232;48;5;114m BAT 62% \x1b[0m ")
 	}
-	cfg := config.Default()
+	cfg := unthemed()
 	cfg.Strip.Right = append(slices.Repeat([]config.Piece{{Run: []string{"none"}, Every: time.Hour, Style: config.Plain}}, 4),
 		config.Piece{Time: config.Clock{Format: "%F %T"}, Style: config.Plain})
 	read := [...][]view.Piece{view.Read(lines[0], view.Bar), view.Read(lines[1], view.Bar)}

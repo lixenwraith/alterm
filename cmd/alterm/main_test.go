@@ -20,6 +20,7 @@ import (
 
 	"github.com/lixenwraith/alterm/client"
 	"github.com/lixenwraith/alterm/config"
+	"github.com/lixenwraith/alterm/config/configtest"
 	"github.com/lixenwraith/alterm/core"
 	"github.com/lixenwraith/alterm/core/vt"
 	"github.com/lixenwraith/alterm/wire"
@@ -191,7 +192,7 @@ func own(t *testing.T, script, text string) config.Config {
 	if err := os.WriteFile(shell, []byte("#!/bin/sh\n"+script), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(settings, []byte(fmt.Sprintf("session.shell = %q\n%s", shell, text)), 0o600); err != nil {
+	if err := os.WriteFile(settings, []byte(configtest.Over(fmt.Sprintf("session.shell = %q\n%s", shell, text))), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err := config.Load(settings)

@@ -32,28 +32,33 @@ view scrolled back, selection and zoom. The panes take the size of the client th
 
 ## The first keys
 
-A command's key follows the prefix, `ctrl_b` unless you set another. So a new tab is Ctrl+B, then `c`.
+A command's key follows the prefix, the backtick unless you set another. So a new tab is `` ` ``, then `c`; pressed twice
+the prefix types a backtick.
 
 - `?` [every key and what it does](#the-keys-looked-up), to look one up or run it
-- `%` a pane at the right, `"` one below, the arrows go to the one there, `z` fills the tab with it and back, `x` ends
-  its session; Ctrl or Alt with an arrow moves its border, once more within a moment with no new prefix
-- `c` a new tab, `n` the next, `p` the one before, `l` the last one, `1` to `9` and `0` by their places, `,` names it,
-  `&` ends it
-- `C` a new group, `)` the next, `(` the one before, `L` the last one, `$` names it
-- `s` or `w` list all groups, tabs and panes: `up` and `down` choose, `enter` shows one, `escape` leaves
-- `page_up` and `page_down` scroll, `home` goes to the oldest line, `end` back to the live screen; scrolled back these
-  need no prefix
-- `[` or `space` select by keys, `/` searches
-- `y` copy the selection, `]` paste the clipboard, `=` the last copies
-- `f` full screen, `r` read the settings again
+- `\` a pane at the right, `-` one below, `z` fills the tab with it and back, `x` ends its session
+- `c` a new tab, `n` the next, `p` the one before, `l` the last one, `,` names it, `&` ends it
+- `C` a new group, `)` the next, `(` the one before, `S` the last one, `g` finds one, `$` names it
+- `s` list all groups, tabs and panes: `up` and `down` choose, `enter` shows one, `escape` leaves
+- `page_up`, `page_down`, `up` and `down` scroll, `home` goes to the oldest line, `end` back to the live screen; scrolled
+  back these need no prefix
+- `[` select by keys, `/` searches
+- `y` copy the selection, `]` paste the clipboard, `}` the primary selection, `#` the last copies
+- `v`, `b`, `t` and `m` lay the panes side by side, one below another, in rows and columns, or beside this one
+- `=` larger text, `0` as it was, `f` full screen, `r` read the settings again
 - `d` leave; all goes on. `alterm` brings you back
-- the prefix twice sends it to the program
 
-In the window these work with no prefix: `ctrl_shift_t` a new tab, `ctrl_tab` and `ctrl_shift_tab` to the next and back,
-`ctrl_shift_c` and `ctrl_shift_v` copy and paste, `shift_page_up` and `shift_page_down` scroll, `ctrl_shift_f` search,
-`ctrl_+`, `ctrl_-` and `ctrl_0` the text's size.
+These have no prefix, in a window and in [a terminal that tells them apart](settings.md#keys-pressed-alone-in-a-terminal):
 
-They are tmux's where that has one, and each is [yours to change](settings.md#keys).
+- Alt with `h`, `j`, `k`, `l` goes to the pane there, and with Ctrl too moves its border
+- Alt with the arrows: right and left the next tab and the one before, down and up the groups. With Shift too, right and
+  left take the pane along
+- Alt with `1` to `9` and `0` the tab at that place, and with Shift too sends the pane there
+- `ctrl_shift_t` a new tab, `ctrl_shift_c` and `ctrl_shift_v` copy and paste, `ctrl_shift_f` search, `alt_page_up`
+  scrolls, `alt_page_down` selects by keys, `ctrl_+`, `ctrl_-` and `ctrl_0` the text's size
+- Ctrl tapped twice lights up the cursor
+
+Each is [yours to change](settings.md#keys), and for tmux's keys there is [a file](../alterm.toml.tmux) to copy.
 
 ### The keys looked up
 
@@ -200,13 +205,14 @@ list-keys, command-prompt               alterm.keys
 detach-client, source-file              alterm.detach, alterm.reload
 ```
 
-The keys behind the prefix are [tmux's](settings.md#tmuxs-keys-or-near-them), or near them. What `tmux-resurrect` and `tmux-continuum` do
-alterm does [by itself](#sessions-across-a-restart), and a script has [commands too](#panes-by-a-script). Not there: a
-command for the pane that had the focus last, and a message that goes by itself ([todo.md](todo.md)).
+For tmux's own keys and its look copy [alterm.toml.tmux](settings.md#tmuxs-keys). What `tmux-resurrect` and
+`tmux-continuum` do alterm does [by itself](#sessions-across-a-restart), and a script has [commands
+too](#panes-by-a-script). Not there: a command for the pane that had the focus last, and a message that goes by itself
+([todo.md](todo.md)).
 
 ## A selection by keys, and a search
 
-`[` or `space` after the prefix, or `ctrl_shift_space` in the window, enters a mode over the pane with the focus. The
+`[` after the prefix, or `ctrl_shift_space`, enters a mode over the pane with the focus. The
 view holds still while the program writes on, and these keys need no prefix:
 
 - `h`, `j`, `k`, `l` or the arrows a cell or a row; `w`, `b`, `e` by words; `0`, `^`, `$` along the line

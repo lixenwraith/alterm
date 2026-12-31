@@ -47,7 +47,7 @@ func TestAKeyNotSetKeepsItsDefault(t *testing.T) {
 		"[keys]\nnested_form = \"legacy\"\nnested = true\n[keys.tab]\nnext = \"prefix alt_n\"\nprev = [\"prefix alt_p\", \"prefix b\", \"f3\"]\n\n[keys.clipboard]\ncopy = \"\"\npaste = []\n\n[keys.select]\nleave = [\"q\", \"i\"]\n\n"+
 		"[links]\nschemes = [\"gemini\"]\n\n[colors]\nforeground = \"#a9B1d6\"\n"+sixteen("#0a0B0c")+
 		"\n[cursor]\ncolor = \"#ffb000\"\nbar = { color = \"#2ee66b\", as = \"block\" }\nblink_rest = 0\nwindow_unfocused = { shape = \"none\" }\n"+
-		"\n[strip]\nrow = \"tabs\"\nat = \"top\"\nstyle = \"on #262626\"\nleft = [{ text = \"{host}: \" }, { text = \" PREFIX \", when = \"prefix\" }]\ntab = { style = \"bold\" }\n")
+		"\n[strip]\nrow = \"tabs\"\nat = \"top\"\nstyle = \"on #262627\"\nleft = [{ text = \"{host}: \" }, { text = \" PREFIX \", when = \"prefix\" }]\ntab = { style = \"bold\" }\n")
 	for _, c := range []struct {
 		path string
 		set  func(*Config)
@@ -56,14 +56,15 @@ func TestAKeyNotSetKeepsItsDefault(t *testing.T) {
 		{some, func(cfg *Config) {
 			behind, alone := cfg.Keys[AfterPrefix], cfg.Keys[Alone]
 			behind[CommandNext], alone[CommandNext] = []Chord{{char, 'n', alt}}, nil // which is all it has then
+			behind[CommandLayoutBelow] = nil
 			behind[CommandPrev], alone[CommandPrev] = []Chord{{char, 'p', alt}, {char, 'b', 0}}, []Chord{{terminal.KeyF3, 0, 0}}
 			behind[CommandCopy], behind[CommandPaste], alone[CommandCopy], alone[CommandPaste] = nil, nil, nil, nil
 			cfg.Keys[InMode][CommandLeave] = []Chord{{char, 'q', 0}, {char, 'i', 0}}
 			cfg.History, cfg.ProgramCopy, cfg.Links.Schemes = 5, false, []string{"gemini"}
 			cfg.Maximized, cfg.VSync, cfg.TextSize, cfg.ZoomModifier, cfg.KeyForm, cfg.Nested = true, false, 20, 0, KeysLegacy, true
-			cfg.Strip.Row, cfg.Strip.Top, cfg.Strip.Style = RowTabs, true, Style{Bg: color.RGB{R: 0x26, G: 0x26, B: 0x26}, Attrs: terminal.AttrFgDefault}
+			cfg.Strip.Row, cfg.Strip.Top, cfg.Strip.Style = RowTabs, true, Style{Bg: color.RGB{R: 0x26, G: 0x26, B: 0x27}, Attrs: terminal.AttrFgDefault}
 			cfg.Strip.Left = []Piece{{Text: Text{{Name: NameHost}, {Before: ": "}}, Style: Plain}, {Text: Text{{Before: " PREFIX "}}, Style: Plain, When: WhenPrefix}}
-			cfg.Strip.Tab.Style.Attrs |= terminal.AttrBold // its text as it was
+			cfg.Strip.Tab.Style = Style{Attrs: Plain.Attrs | terminal.AttrBold} // its text as it was
 			cfg.FallbackFonts, cfg.SystemFonts = []string{root + "a.otf", "Noto Sans CJK SC", root + "b.ttc#2"}, false
 			cfg.Colors.Foreground = color.RGB{R: 0xa9, G: 0xb1, B: 0xd6} // the background as it was
 			every, bar := Ink{color.RGB{R: 0xff, G: 0xb0}, true}, Ink{color.RGB{R: 0x2e, G: 0xe6, B: 0x6b}, true}
@@ -80,6 +81,46 @@ func TestAKeyNotSetKeepsItsDefault(t *testing.T) {
 		if cfg, err := Load(c.path); err != nil || !reflect.DeepEqual(cfg, want) {
 			t.Errorf("%s: %+v, %v; want %+v", c.path, cfg, err, want)
 		}
+	}
+}
+
+// A default ground is a dark theme's: it is not drawn where it is nearer to the text's color than to what lies behind that,
+// as in a light one, and any other is, as its user chose it
+func TestADefaultGroundFitsItsTheme(t *testing.T) {
+	set, own := Default().Colors, Default().Panes
+	rgb := func(v uint32) color.RGB { return color.RGB{R: uint8(v >> 16), G: uint8(v >> 8), B: uint8(v)} }
+	for _, c := range []struct {
+		text, behind color.RGB
+		want         bool
+	}{{set.Foreground, set.Background, true}, {rgb(0xc0c0c0), rgb(0), true}, {rgb(0x839496), rgb(0x002b36), true}, {rgb(0), rgb(0xffffff), false}, {rgb(0x657b83), rgb(0xfdf6e3), false}, {rgb(0x24292f), rgb(0xf6f8fa), false}} {
+		for _, ground := range []Ink{own.Ground, own.PromptFailed} {
+			if got := Fits(ground, c.text, c.behind); got != c.want {
+				t.Errorf("%v under %v on %v fits: %v", ground.RGB, c.text, c.behind, got)
+			}
+		}
+		if !Fits(Ink{rgb(0x303030), true}, c.text, c.behind) {
+			t.Error("a ground that its user chose is not drawn")
+		}
+	}
+}
+
+// The color that a file gives the cursor is that of each shape it gives none, whatever theirs are by default, and an upgrade
+// leaves it so
+func TestACursorsColorIsEveryShapes(t *testing.T) {
+	const text = "[cursor]\ncolor = \"#010203\"\nbar = { as = \"block\" }\nunderline = { color = \"#040506\" }\n"
+	want, other := Ink{color.RGB{R: 1, G: 2, B: 3}, true}, Ink{color.RGB{R: 4, G: 5, B: 6}, true}
+	is, _, err := upgraded(t, text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, text := range []string{text, string(is)} {
+		cfg, err := read([]byte(text), false)
+		if c := cfg.Cursor; err != nil || c.Block.Color != want || c.Bar.Color != want || c.Underline.Color != other {
+			t.Errorf("the shapes are in %v, %v and %v, %v:\n%s", c.Block.Color, c.Bar.Color, c.Underline.Color, err, text)
+		}
+	}
+	if c := Default().Cursor; c.Block.Color == c.Bar.Color {
+		t.Error("by default the shapes have no colors of their own: too little to tell")
 	}
 }
 
@@ -118,6 +159,68 @@ func TestANamedFileIsReadOrRefusedByItsWholePath(t *testing.T) {
 			t.Errorf("%s is refused with %v, want it named", name, err)
 		}
 	}
+}
+
+// Where the user has no settings file, nor a script in its place, one in the directory alterm was started in is read, last
+// and by its whole path, and told of; not one that another may have written, nor its script, and it is not made or
+// changed as the user's own is
+func TestTheFileOfThisDirectoryIsReadLast(t *testing.T) {
+	for _, home := range []string{"XDG_CONFIG_HOME", "HOME", "AppData"} {
+		t.Setenv(home, t.TempDir())
+	}
+	dir := t.TempDir()
+	t.Chdir(dir)
+	there, history := filepath.Join(dir, "alterm.toml"), Default().History
+	reads := func(what, file string, here bool, lines int) Config {
+		t.Helper()
+		cfg, err := Load("")
+		if err != nil || cfg.File != file || cfg.Here != here || cfg.History != lines {
+			t.Errorf("%s: %q is read, of this directory %v, with %d lines of history, %v; want %q", what, cfg.File, cfg.Here, cfg.History, err, file)
+		}
+		return cfg
+	}
+	write := func(path, text string) {
+		t.Helper()
+		os.MkdirAll(filepath.Dir(path), 0o700)
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reads("none anywhere", "", false, history)
+	write(there, "session.history = 5\n")
+	was := reads("one here alone", there, true, 5)
+	t.Chdir(t.TempDir())
+	if cfg, err := was.Again(); err != nil || cfg.File != there || cfg.History != 5 {
+		t.Errorf("read again from elsewhere it is %q, %v", cfg.File, err)
+	}
+	t.Chdir(dir)
+	if up, err := Upgrade("", true); err != nil || up.File != Path() || !up.Made {
+		t.Errorf("an upgrade is of %q, %v", up.File, err)
+	}
+	write(there, "nothing = 5\nsession.history = 5\n")
+	if _, err := Load(""); err == nil || !strings.Contains(err.Error(), there) {
+		t.Errorf("refused it is told of as %v", err)
+	} else if cfg := LoadRest("", err); cfg.File != there || !cfg.Here || cfg.History != 5 {
+		t.Errorf("without what is refused it is %q, of this directory %v", cfg.File, cfg.Here)
+	}
+	write(there, "session.history = 5\n")
+	if runtime.GOOS != "windows" {
+		os.Chmod(there, 0o666)
+		reads("one that anybody may write", "", false, history)
+		os.Chmod(there, 0o644)
+		script := filepath.Join(dir, "alterm.lua")
+		write(script, "this is no Lua")
+		os.Chmod(script, 0o666)
+		if _, err := was.Scripted(); err != nil {
+			t.Errorf("a script that anybody may write is run: %v", err)
+		}
+	}
+	lua := strings.TrimSuffix(Path(), ".toml") + ".lua"
+	write(lua, "")
+	reads("the user has a script", "", false, history)
+	os.Remove(lua)
+	write(Path(), "session.history = 6\n")
+	reads("the user has a file", Path(), false, 6)
 }
 
 // Read again, the settings are those of the file they were read from, or where none was named of
@@ -300,7 +403,7 @@ func TestAValueAltermCannotUseIsRefusedByItsKey(t *testing.T) {
 		"[keys]\npane.close = \"prefix c\"\ntab.new = \"prefix c\"":                  "keys.pane.close: prefix c is tab.new's key",
 		"[keys]\npane.close = [\"prefix &\", \"prefix p\"]\ntab.prev = \"prefix p\"": "keys.pane.close: prefix p is tab.prev's key",
 		"[keys]\ntab.new = [\"prefix c\", 3]":                                        "keys.tab.new[1]: ",
-		"[keys]\ntab.new = \"prefix ctrl_b\"":                                        "keys.tab.new: ctrl_b is the prefix",
+		"[keys]\nprefix = \"ctrl_b\"\ntab.new = \"prefix ctrl_b\"":                   "keys.tab.new: ctrl_b is the prefix",
 		"keys.prefix = \"\"\nkeys.tab.new = \"prefix c\"":                            "keys.tab.new: c types",
 		"[keys]\nalterm.list = 3":                                                    "keys.alterm.list: ",
 		"[links]\nmodifier = \"super\"":                                              "links.modifier: \"super\" is not ctrl, alt or shift",
@@ -322,7 +425,7 @@ func TestAValueAltermCannotUseIsRefusedByItsKey(t *testing.T) {
 		"[keys]\ntext.take = \"prefix f1\"":                                          "keys.text.take: \"prefix f1\": no prefix leads a key here",
 		"[keys]\nalterm.list = \"ctrl_tab\"\ntab.next = \"ctrl_tab\"":                "keys.alterm.list: ctrl_tab is tab.next's key",
 		"keys.prefix = \"ctrl_tab\"\n[keys.tab]\nnext = \"ctrl_tab\"":                "keys.tab.next: ctrl_tab is the prefix",
-		"[keys]\ntext.take = \"ctrl_b\"":                                             "keys.text.take: ctrl_b is the prefix",
+		"[keys]\nprefix = \"ctrl_b\"\ntext.take = \"ctrl_b\"":                        "keys.text.take: ctrl_b is the prefix",
 		"[keys]\ntext.erase = \"x\"":                                                 "keys.text.erase: x types, which over a text typed is that text",
 		"[keys]\ntext.leave = \"space\"":                                             "keys.text.leave: space types",
 		"keys.prefix = ":                                                             "",
@@ -444,13 +547,13 @@ func TestTheFileWinsOverADefault(t *testing.T) {
 		},
 		"keys.prefix = \"c\"": func(behind, _ Keys, cfg *Config) { cfg.Prefix, behind[CommandNew] = is("c")[0], nil },
 		"keys.prefix = \"k\"": func(_, _ Keys, cfg *Config) { cfg.Prefix, cfg.Keys[OverList][CommandLineUp] = is("k")[0], is("up") },
-		"[programs]\nlock = { run = [\"a\"] }\n[keys.program]\nlock = [\"prefix c\", \"ctrl_tab\"]": func(_, _ Keys, cfg *Config) {
+		"[programs]\nlock = { run = [\"a\"] }\n[keys.program]\nlock = [\"prefix c\", \"alt_right\"]": func(_, _ Keys, cfg *Config) {
 			cfg.Programs = []Program{{Name: "lock", Run: []string{"a"}, Tab: true}}
 			for at := range cfg.Keys {
 				cfg.Keys[at] = append(cfg.Keys[at], nil)
 			}
 			cfg.Keys[AfterPrefix][Commands], cfg.Keys[AfterPrefix][CommandNew] = is("c"), nil
-			cfg.Keys[Alone][Commands], cfg.Keys[Alone][CommandNext] = is("ctrl_tab"), nil
+			cfg.Keys[Alone][Commands], cfg.Keys[Alone][CommandNext] = is("alt_right"), nil
 		},
 	} {
 		want := Default()
@@ -1005,7 +1108,7 @@ func TestAChordArrivesInBytesAsItIsSaidTo(t *testing.T) {
 func TestACommandWhoseChordsDoNotArriveIsNamed(t *testing.T) {
 	for text, want := range map[string]string{
 		"": "",
-		"[keys.tab]\nnext = \"ctrl_tab\"\n[keys.window]\nzoom_in = \"ctrl_+\"\n":                                                                               "", // as they have by default
+		"[keys.tab]\nnew = \"ctrl_shift_t\"\n[keys.window]\nzoom_in = \"ctrl_+\"\n":                                                                            "", // as they have by default
 		"[keys.tab]\nnext = [\"ctrl_tab\", \"ctrl_1\"]\n":                                                                                                      "keys.tab.next: ctrl_tab comes as tab in this terminal",
 		"[keys.tab]\nnext = [\"ctrl_tab\", \"alt_right\"]\nnew = \"\"\n[keys.pane]\nclose = \"alt_!\"\n":                                                       "",
 		"[keys.tab]\nprev = \"ctrl_shift_n\"\nnext = [\"ctrl_1\", \"ctrl_shift_n\"]\nprev = \"f1\"\n":                                                          "refused",

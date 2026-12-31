@@ -12,7 +12,7 @@ import (
 // A user is shown every command there is, each in its table and once for each name it has, with words of its own that fit
 // a line of the help, the keys it has by now and the line of the settings that gives it those
 func TestEveryCommandIsShown(t *testing.T) {
-	cfg, err := Load(settings(t, "[line]\nedit = \"vi\"\n[programs]\nlock = { run = [\"a\", \"b\"], place = \"background\" }\n[keys.program]\nlock = \"prefix X\"\n[keys.pane]\nsplit_down = [\"prefix -\", \"alt_enter\"]\n"))
+	cfg, err := Load(settings(t, "keys.prefix = \"ctrl_b\"\n[line]\nedit = \"vi\"\n[programs]\nlock = { run = [\"a\", \"b\"], place = \"background\" }\n[keys.program]\nlock = \"prefix X\"\n[keys.pane]\nsplit_down = [\"prefix -\", \"alt_enter\"]\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,7 +76,7 @@ func TestEveryCommandIsShown(t *testing.T) {
 		if strings.HasPrefix(of.Name, "vi.") || strings.HasPrefix(of.Name, "line.") {
 			t.Errorf("%s is shown, with no line edited here", of.Name)
 		}
-		if i := slices.IndexFunc(of.Rows, func(r Binding) bool { return r.Name == "tab.next" }); i >= 0 && strings.Join(spelled(of.Rows[i]), ",") != "ctrl_b n" {
+		if i := slices.IndexFunc(of.Rows, func(r Binding) bool { return r.Name == "tab.next" }); i >= 0 && strings.Join(spelled(of.Rows[i]), ",") != "` n" {
 			t.Errorf("nested, tab.next has %q", spelled(of.Rows[i]))
 		}
 	}

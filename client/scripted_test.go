@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/lixenwraith/alterm/config"
+	"github.com/lixenwraith/alterm/config/configtest"
 	"github.com/lixenwraith/alterm/core"
 	"github.com/lixenwraith/alterm/lua"
 	"github.com/lixenwraith/alterm/wire"
@@ -32,7 +33,7 @@ func withScript(t testing.TB, text, src string) (config.Config, error) {
 		t.Skip(err)
 	}
 	path := filepath.Join(t.TempDir(), "alterm.toml")
-	for name, text := range map[string]string{path: text, strings.TrimSuffix(path, ".toml") + ".lua": src} {
+	for name, text := range map[string]string{path: configtest.Over(text), strings.TrimSuffix(path, ".toml") + ".lua": src} {
 		if err := os.WriteFile(name, []byte(text), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -162,6 +163,37 @@ end`)
 	p.handle(arrives(u))
 	if watch(150 * time.Millisecond); p.script.inks[p.cfg.Cursor.ColorBy].when != was {
 		t.Error("it is called in a window without the focus")
+	}
+}
+
+// The defaults' ground is a dark theme's: a window whose own colors are a light one's has none, nor a terminal that tells
+// of such, once it does
+func TestADefaultGroundIsNoLightThemes(t *testing.T) {
+	light, dark := [2]color.RGB{{}, {R: 255, G: 255, B: 255}}, [2]color.RGB{{R: 200, G: 200, B: 200}, {}}
+	for name, c := range map[string]struct {
+		told, set [2]color.RGB
+		window    bool
+		want      bool
+	}{"a dark window": {set: dark, window: true, want: true}, "a light window": {set: light, window: true}, "a dark terminal": {told: dark, set: light, want: true}, "a light terminal": {told: light, set: dark}} {
+		cfg := config.Default()
+		cfg.Colors.Foreground, cfg.Colors.Background = c.set[0], c.set[1]
+		d := newDesk(30, 4)
+		var on terminal.Terminal = d.fake
+		if c.window {
+			on = d
+		}
+		o := newClient(on, io.Discard, cfg)
+		joins(o, 1)
+		if o.ground(); (o.focus.pane.Ground != nil) != (!c.window || c.want) {
+			t.Errorf("%s: as it starts there is a ground: %v", name, o.focus.pane.Ground != nil)
+		}
+		if !c.window {
+			d.own = map[terminal.TermColor]color.RGB{terminal.ColorForeground: c.told[0], terminal.ColorBackground: c.told[1]}
+			o.event(terminal.Event{Type: terminal.EventColors})
+		}
+		if (o.focus.pane.Ground != nil) != c.want || o.fails != c.want {
+			t.Errorf("%s: there is a ground: %v, and one for a prompt that failed: %v; want %v", name, o.focus.pane.Ground != nil, o.fails, c.want)
+		}
 	}
 }
 
@@ -395,7 +427,7 @@ keys.program.work = "prefix W"`
 		p := acting(t, "[programs]\nshot = { run = [\"true\"], place = \"background\" }\n", work)
 		p.came = time.Now().Add(-time.Hour)
 		p.event(typedKey('a'))
-		if err := os.WriteFile(p.cfg.File, []byte(after+"[on]\nback = \"alterm.cursor_find\"\n"), 0o600); err != nil {
+		if err := os.WriteFile(p.cfg.File, []byte(configtest.Over(after+"[on]\nback = \"alterm.cursor_find\"\n")), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		os.Remove(strings.TrimSuffix(p.cfg.File, ".toml") + ".lua")
@@ -463,7 +495,7 @@ func FuzzAnyScriptLeavesTheClientDrawing(f *testing.F) {
 	f.Fuzz(func(t *testing.T, src, title string) {
 		cfg, err := withScript(t, "", src)
 		if err != nil {
-			cfg = config.Default()
+			cfg = unthemed()
 			if cfg.Says = err.Error(); strings.ContainsAny(cfg.Says, "\n\x1b") {
 				t.Fatalf("%q", err)
 			}

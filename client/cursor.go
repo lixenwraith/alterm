@@ -108,6 +108,8 @@ var nesting = [...]terminal.TermColor{terminal.ColorForeground, terminal.ColorBa
 // colored tells the server what the terminal answered, or that one of its colors is another
 func (c *client) colored(terminal.Event) error {
 	c.tellColors()
+	c.grounded()
+	c.ground()
 	return nil
 }
 

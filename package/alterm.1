@@ -135,17 +135,17 @@ nor
 alterm is nested where it is started from a terminal, and a window from a
 desktop.
 .SH KEYS
-Commands follow a prefix, Ctrl+b, by default:
+Commands follow a prefix, the backtick, by default, which pressed twice is typed:
 .B c
 a new tab,
 .B n
 and
 .B p
 the next and the one before,
-.B %
+.B \e
 and
-.B \(dq
-a pane at the right and below, the arrows to go to another,
+.B \-
+a pane at the right and below, Alt with h, j, k and l to go to another,
 .B C
 a new group of tabs,
 .B s
@@ -176,6 +176,9 @@ The settings, under
 where that is set:
 .B alterm settings
 writes every key there is, with its default and what it does.
+With none there, and no alterm.lua, the
+.I alterm.toml
+of the directory alterm is started in is read, but one that another user may have written.
 .TP
 .I ~/.config/alterm/alterm.lua
 Settings in Lua over those, where the file is there. It takes a Lua of the machine's, 5.4 or later, which is installed

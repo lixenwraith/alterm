@@ -826,7 +826,7 @@ func TestAGroupGoneGivesWayToTheOneBefore(t *testing.T) {
 		"a pane of no number":    func(m *wire.Tree) { m.Tabs[1].Parts[0].ID, m.Tabs[1].Focus, m.Panes[1].ID = 0, 0, 0 },
 		"nothing is wrong there": func(*wire.Tree) {},
 	} {
-		c, m := newClient(newFake(80, 25), io.Discard, config.Default()), whole()
+		c, m := newClient(newFake(80, 25), io.Discard, unthemed()), whole()
 		if breaks(m); (c.handle(m) == nil) != strings.HasPrefix(what, "nothing") {
 			t.Errorf("%s: the client takes it or ends otherwise than it should", what)
 		}

@@ -96,7 +96,7 @@ func main() {
 	nested := flag.Bool("nested", false, "draw in the terminal alterm was started from")
 	serve := flag.Bool("server", false, "be the server: a client starts one where none runs")
 	anyway := flag.Bool("anyway", false, "with -server, go on without what the settings are refused for, as the client that started it does")
-	file := flag.String("config", "", "read the settings from `file`, not "+config.Path())
+	file := flag.String("config", "", "read the settings from `file`, not "+config.Path()+", nor where there is none ./alterm.toml")
 	flag.Usage = usage
 	flag.Parse()
 	args := flag.Args()

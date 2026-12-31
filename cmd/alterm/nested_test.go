@@ -390,8 +390,8 @@ func TestTheSettingsAreReadAgainByTheirKey(t *testing.T) {
 		o.types("\x02r")
 		o.shows(t, says)
 	}
-	shell, _, _ := strings.Cut(string(first), "\n")
-	reads(shell+"\nkeys.nested = true\n[keys.alterm]\nreload = [\"prefix r\", \"f5\"]\n[keys.pane]\nclose = \"\"\n[strip]\nright = [{ text = \"as read\" }]\n", " settings read      ")
+	shell := fmt.Sprintf("session.shell = %q", cfg.Shell)
+	reads(shell+"\nkeys.nested = true\nkeys.prefix = \"ctrl_b\"\n[keys.alterm]\nreload = [\"prefix r\", \"f5\"]\n[keys.pane]\nclose = \"\"\n[strip]\nright = [{ text = \"as read\" }]\n", " settings read      ")
 	o.shows(t, "as read")
 	o.types("\x02x") // no command's now, which drops the prefix
 	o.types("\x1b[15;5~y")
@@ -628,13 +628,10 @@ func TestAProgramInATabOutlivesItsClient(t *testing.T) {
 func TestAStartGoesOnWithoutWhatIsRefused(t *testing.T) {
 	cfg := own(t, "echo the shell of the settings\nexec cat\n", "")
 	t.Setenv("SHELL", cfg.Shell)
-	first, err := os.ReadFile(cfg.File)
-	if err != nil {
-		t.Fatal(err)
-	}
+	first := fmt.Sprintf("session.shell = %q\n", cfg.Shell)
 	for _, c := range []struct{ text, says, title string }{
-		{string(first) + "[keys.tab]\nnwe = \"x\"\n[strip]\nleft = [{ text = \"mine \" }]\n", ` settings refused, line 3: unknown key "keys.tab.nwe"; the rest counts `, "mine "},
-		{string(first) + "[strip\n", " settings refused, line 2: expected closing bracket for table; none of them co", " 1 "},
+		{first + "[keys.tab]\nnwe = \"x\"\n[strip]\nleft = [{ text = \"mine \" }]\n", ` settings refused, line 3: unknown key "keys.tab.nwe"; the rest counts `, "mine "},
+		{first + "[strip\n", " settings refused, line 2: expected closing bracket for table; none of them co", " 1 "},
 	} {
 		if err := os.WriteFile(cfg.File, []byte(c.text), 0o600); err != nil {
 			t.Fatal(err)

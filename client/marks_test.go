@@ -737,7 +737,7 @@ func TestTheStripTellsOfTheCommandTheViewStandsAt(t *testing.T) {
 			unset := seed%8 == 7
 			cfg, either := set(t, "[strip]\nright = [{ text = \"{status}|{took}\" }, { text = \"RUNS\", when = \"runs\" }]\n"), eitherStrip(seed)
 			if unset {
-				cfg = config.Default()
+				cfg = unthemed()
 			}
 			cfg.Strip.Row, cfg.Strip.Top = either.Strip.Row, either.Strip.Top
 			d := drive(t, cfg, shell(24+r.IntN(30), 3+r.IntN(9), all, runs), 0)

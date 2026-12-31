@@ -1055,7 +1055,7 @@ func TestTheWindowZoomsFillsTheScreenAndLeavesItsSessions(t *testing.T) {
 func TestAWindowAskedToEndLeavesItsTabs(t *testing.T) {
 	onEach(t, func(t *testing.T, on *stage) {
 		cfg, pid := programs(t)
-		for n, ends := range []struct {
+		for _, ends := range []struct {
 			how string
 			do  func(p *os.Process)
 		}{
@@ -1083,9 +1083,7 @@ func TestAWindowAskedToEndLeavesItsTabs(t *testing.T) {
 				}
 			}()
 			never := pid(1)
-			if n > 0 {
-				time.Sleep(500 * time.Millisecond) // for its key to be pressed over it
-			}
+			time.Sleep(500 * time.Millisecond) // for its tab to be named, and its key to be pressed over it
 			close(pressed)
 			ends.do(alterm.Process)
 			if err := alterm.Wait(); err != nil {

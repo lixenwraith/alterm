@@ -10,7 +10,6 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/lixenwraith/alterm/config"
 	"github.com/lixenwraith/alterm/core"
 	"github.com/lixenwraith/alterm/wire"
 	"github.com/lixenwraith/color"
@@ -375,7 +374,7 @@ func TestAClientTellsTheColorsItDrawsIn(t *testing.T) {
 			}
 			want := make([]uint32, 259)
 			if want[258] = cursor; window {
-				for i, of := range config.Default().Colors.Palette {
+				for i, of := range unthemed().Colors.Palette {
 					want[i] = 1<<24 | uint32(of.R)<<16 | uint32(of.G)<<8 | uint32(of.B)
 				}
 				want[256], want[257] = fg, 1<<24

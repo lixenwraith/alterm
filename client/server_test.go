@@ -71,7 +71,7 @@ func TestAClientTellsAnOlderServerFromANewer(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			serves(t, c.answers...)
-			conn, _, err := connect(false, config.Default())
+			conn, _, err := connect(false, unthemed())
 			if conn != nil {
 				conn.Close()
 			}
@@ -91,7 +91,7 @@ func TestAClientsServerLeavesTheSocketToAnother(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv(serverLeaves, path)
-	conn, _, err := connect(true, config.Default())
+	conn, _, err := connect(true, unthemed())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,16 +136,16 @@ func TestAServerAskedToBeReplacedIsBelieved(t *testing.T) {
 		nc.Write(wire.Append(nil, &wire.Hello{}))
 		nc.Read(make([]byte, 1))
 	})
-	if said, err := Replace(config.Default()); said != "2 sessions kept" || err != nil {
+	if said, err := Replace(unthemed()); said != "2 sessions kept" || err != nil {
 		t.Errorf("%q, %v", said, err)
 	}
 	if path := <-asked; !strings.HasPrefix(path, "/") {
 		t.Errorf("the server is asked to become %q", path)
 	}
-	if _, err := Replace(config.Default()); err == nil || !strings.Contains(err.Error(), "goes on as it was: no room") {
+	if _, err := Replace(unthemed()); err == nil || !strings.Contains(err.Error(), "goes on as it was: no room") {
 		t.Errorf("refused: %v", err)
 	}
-	if _, err := Replace(config.Default()); err == nil || !strings.Contains(err.Error(), "older than v0.21.0") {
+	if _, err := Replace(unthemed()); err == nil || !strings.Contains(err.Error(), "older than v0.21.0") {
 		t.Errorf("closed on: %v", err)
 	}
 }

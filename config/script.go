@@ -105,17 +105,27 @@ var settable = map[string]settableAt{
 	"on.ended":               {nil, func(cfg *Config, _ int) **Func { return &cfg.On.Ended.By }},
 }
 
+// beside is the script of a settings file, "" for that of none
+func beside(file string) string {
+	if file == "" {
+		return ""
+	}
+	return strings.TrimSuffix(file, filepath.Ext(file)) + ".lua"
+}
+
 // Scripted is cfg with the settings of the script beside its file over it, which has the file's name with .lua at its
 // end, or cfg itself where there is none. What is wrong is a *ScriptError.
 func (cfg *Config) Scripted() (Config, error) {
 	file := cmp.Or(cfg.File, Path())
-	path := strings.TrimSuffix(file, filepath.Ext(file)) + ".lua"
+	path := beside(file)
 	if file == "" || path == file {
 		return *cfg, nil
 	}
 	name := filepath.Base(path)
 	src, err := regular(path)
 	if errors.Is(err, fs.ErrNotExist) {
+		return *cfg, nil
+	} else if info, lost := os.Stat(path); cfg.Here && lost == nil && !trusted(info) {
 		return *cfg, nil
 	}
 	var data []byte
@@ -129,7 +139,7 @@ func (cfg *Config) Scripted() (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
-	over.File = cfg.File
+	over.File, over.Here = cfg.File, cfg.Here
 	return over, nil
 }
 
@@ -149,7 +159,7 @@ func regular(path string) ([]byte, error) {
 func scripted(data []byte, src, name string, windows bool) (cfg Config, err error) {
 	own, err := toml.NewParser([]byte(shipped(windows))).Parse()
 	if err != nil {
-		panic("config: alterm.toml is refused: " + err.Error())
+		panic("config: alterm.toml.default is refused: " + err.Error())
 	}
 	file, err := toml.NewParser(data).Parse()
 	if err != nil {

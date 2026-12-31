@@ -28,7 +28,7 @@ var update = flag.Bool("update", false, "write defaults.go anew, as alterm.toml 
 // defaults.go is what alterm.toml reads as
 func TestTheDefaultsAreTheSettingsFile(t *testing.T) {
 	f, l := spelledOut(false)
-	text := fmt.Sprintf("// Code generated from alterm.toml by TestTheDefaultsAreTheSettingsFile. DO NOT EDIT.\n\npackage config\n\n"+
+	text := fmt.Sprintf("// Code generated from alterm.toml.default by TestTheDefaultsAreTheSettingsFile. DO NOT EDIT.\n\npackage config\n\n"+
 		"func ownAs() (file, loose) {\nreturn %#v,\n%#v\n}\n", f, l)
 	for _, short := range [][2]string{{"github.com/lixenwraith/alterm/config.", ""}, {"config.", ""}, {"interface {}", "any"}, {"}, \"", "},\n\""}, {", Keys:", ",\nKeys:"}, {", Strip:", ",\nStrip:"}} {
 		text = strings.ReplaceAll(text, short[0], short[1])
@@ -43,11 +43,11 @@ func TestTheDefaultsAreTheSettingsFile(t *testing.T) {
 		}
 	}
 	if is, err := os.ReadFile("defaults.go"); err != nil || !bytes.Equal(is, want) {
-		t.Errorf("defaults.go is not what alterm.toml reads as, %v: go test ./config -update writes it", err)
+		t.Errorf("defaults.go is not what alterm.toml.default reads as, %v: go test ./config -update writes it", err)
 	}
 }
 
-// alterm.toml is the one source: it has every key alterm reads and no other, reads as the defaults
+// alterm.toml.default is the one source: it has every key alterm reads and no other, reads as the defaults
 // with nothing for the strip to say. A comment stands by
 // its key alone, above it or on its line, as an upgrade brings the two together.
 func TestTheSettingsFileIsTheDefaults(t *testing.T) {
@@ -111,13 +111,41 @@ func TestTheSettingsFileIsTheDefaults(t *testing.T) {
 		}
 		above = line
 	}
+}
+
+// The files beside the defaults, one with tmux's keys and one as its author has it, are taken as they stand and have every
+// setting there is, which -update adds with its default; and the colors of the first are those a window draws in by itself
+func TestTheFilesBesideTheDefaultsHaveEverySetting(t *testing.T) {
+	for _, name := range []string{"../alterm.toml", "../alterm.toml.tmux"} {
+		text, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tree, _ := toml.NewParser(text).Parse()
+		is, did, err := upgrade(text, tree, false)
+		if err != nil {
+			t.Errorf("%s is refused: %v", name, err)
+		} else if len(did) > 0 && *update {
+			err = os.WriteFile(name, is, 0o644)
+		} else if len(did) > 0 {
+			t.Errorf("%s: %v: go test ./config -update adds them", name, did)
+		}
+		if err != nil {
+			t.Error(err)
+		}
+	}
+	text, _ := os.ReadFile("../alterm.toml.tmux")
+	cfg, err := read(text, false)
+	if err != nil {
+		t.Fatal(err)
+	}
 	drawn := Colors{}
 	drawn.Foreground, drawn.Background = terminal.CellColors(terminal.Cell{Attrs: terminal.AttrFgDefault | terminal.AttrBgDefault})
 	for i := range drawn.Palette {
 		drawn.Palette[i], _ = terminal.CellColors(terminal.Cell{Fg: color.RGB{R: uint8(i)}, Attrs: terminal.AttrFg256})
 	}
-	if Default().Colors != drawn {
-		t.Error("[colors] are not those a window draws in by itself")
+	if cfg.Colors != drawn {
+		t.Error("its [colors] are not those a window draws in by itself")
 	}
 }
 
@@ -404,7 +432,7 @@ func TestAnUpgradeSaysWhatItDid(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, line := range []string{"\nrow = \"tabs\" # mine\n", "\nnext = \"ctrl_tab\"", "\nzoom_in = \"ctrl_+\"", "\nold = 3 # gone\n"} {
+	for _, line := range []string{"\nrow = \"tabs\" # mine\n", "\nnext = \"alt_right\"", "\nzoom_in = [\"prefix =\", \"ctrl_+\"]", "\nold = 3 # gone\n"} {
 		if !strings.Contains("\n"+string(is), line) {
 			t.Errorf("the file has no %q:\n%s", line, is)
 		}
@@ -473,7 +501,7 @@ func TestAnOlderFileIsWrittenAnew(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, line := range []string{"prefix = \"`\"  ", "fallback = [\n  \"/a.ttf\", # icons\n]", "nested = true  ", "\nrepeats = [\"layout.border_left\", \"program.lock\"]\n", "split_down = \"prefix -\"",
+	for _, line := range []string{"prefix = \"`\"  ", "fallback = [\n  \"/a.ttf\", # icons\n]", "nested = true  ", "\nrepeats = [\"layout.border_left\", \"program.lock\"] ", "split_down = \"prefix -\"",
 		"zoom_out = \"ctrl_-\"", "close = \"prefix x\"", "close = \"prefix &\"", "next = [\"prefix n\", \"alt_right\"]", "lock = [\"prefix X\", \"ctrl_x\"]", "line_up = [\"prefix up\", \"alt_up\"]", "\nup = [\"up\", \"alt_up\"]",
 		"back = \"alterm.cursor_find\"", "ended = \"program.lock\"", "leave = [\"q\", \"i\"]", "right = [\n  # the time\n  { time = \"%T\" },\n]"} {
 		if !strings.Contains(string(is), line) {
