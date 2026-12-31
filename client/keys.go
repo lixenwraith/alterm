@@ -2,6 +2,7 @@ package client
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -26,15 +27,7 @@ func (c *client) listKeys(*session) {
 	c.list, c.owed = &listing{sheet: s}, true
 	to := &view.Sheet{}
 	c.list.view.Title, c.list.view.Sheet = "keys", to
-	for _, k := range [...]struct {
-		does config.Command
-		says string
-	}{{config.CommandListChoose, "runs it"}, {config.CommandListLeave, "leaves"}} {
-		if by := c.untypedKey(k.does); by != "" {
-			hint := &c.list.view.Hint
-			*hint += strings.Repeat(", ", min(len(*hint), 1)) + by + " " + k.says
-		}
-	}
+	c.list.view.Hint = hint(does{c.untypedKey(config.CommandListChoose), "run"}, does{c.untypedKey(config.CommandListLeave), "close"})
 	if c.cfg.Prefix != (config.Chord{}) {
 		to.Notes = fmt.Sprintf("%s c: press %[1]s, let go, then c. The settings write %[1]s as prefix.", c.prefix)
 	}
@@ -44,13 +37,11 @@ func (c *client) listKeys(*session) {
 }
 
 // untypedKey is the first key that a command has over a list and that types nothing, as a sheet looks for what is typed
-func (c *client) untypedKey(cmd config.Command) string {
-	for _, k := range c.cfg.Keys[config.OverList][cmd] {
-		if !k.Types() {
-			return k.String()
-		}
+func (c *client) untypedKey(cmd config.Command) (k config.Chord) {
+	if keys := c.cfg.Keys[config.OverList][cmd]; slices.ContainsFunc(keys, func(k config.Chord) bool { return !k.Types() }) {
+		k = keys[slices.IndexFunc(keys, func(k config.Chord) bool { return !k.Types() })]
 	}
-	return ""
+	return k
 }
 
 // narrows has l show those that have each word typed, in what they do, their name, a key or their table, and the one

@@ -19,6 +19,8 @@ type tree struct {
 	Last              uint32 // the group a client showed last
 	Group, Tab, Split uint32 // the last number of each
 	Groups            []*group
+	Pins              [wire.MaxPins]uint32 // the pane pinned at each place, 0 for none
+	pinned            uint64               // the last change of those, which no hand-over nor a file has
 }
 
 type group struct {
@@ -104,6 +106,7 @@ var changes = [...]does{
 	wire.TabName: {tab: (*tree).nameTab}, wire.TabMove: {tab: (*tree).moveTab}, wire.TabShow: {tab: (*tree).showTab},
 	wire.TabClose: {tab: (*tree).closeTab}, wire.TabRotate: {tab: (*tree).rotate}, wire.TabLay: {tab: (*tree).layTab}, wire.TabSync: {tab: (*tree).syncTab},
 	wire.PaneFocus: {pane: (*tree).focusPane}, wire.PaneFill: {pane: (*tree).fill}, wire.PaneSwap: {pane: (*tree).swap}, wire.PaneSend: {pane: (*tree).send},
+	wire.PanePin:    {pane: (*tree).pin},
 	wire.SplitShare: {split: (*tree).share},
 }
 
@@ -128,12 +131,16 @@ func (t *tree) change(m *wire.Change) ([]uint32, error) {
 	switch does := &changes[m.Do]; {
 	case does.group != nil:
 		if i := t.group(m.ID); i >= 0 {
-			return does.group(t, i, m)
+			ends, err := does.group(t, i, m)
+			t.unpin(ends...)
+			return ends, err
 		}
 		return nil, gone("group", m.ID)
 	case does.tab != nil:
 		if g, i := t.tab(func(tb *tab) bool { return tb.ID == m.ID }); g != nil {
-			return does.tab(t, g, i, m)
+			ends, err := does.tab(t, g, i, m)
+			t.unpin(ends...)
+			return ends, err
 		}
 		return nil, gone("tab", m.ID)
 	case does.pane != nil:
@@ -335,6 +342,25 @@ func (t *tree) fill(tb *tab, _ int, m *wire.Change) error {
 	return nil
 }
 
+// pin has a pane be pinned at a place, and no more at the one it was, whatever was there, or at none
+func (t *tree) pin(_ *tab, _ int, m *wire.Change) error {
+	if m.At < 0 || m.At > len(t.Pins) {
+		return fmt.Errorf("no pane is pinned at %d", m.At)
+	}
+	if t.unpin(m.ID); m.At > 0 {
+		t.Pins[m.At-1], t.pinned = m.ID, t.Rev
+	}
+	return nil
+}
+
+func (t *tree) unpin(ids ...uint32) {
+	for i, id := range t.Pins {
+		if id != 0 && slices.Contains(ids, id) {
+			t.Pins[i], t.pinned = 0, t.Rev
+		}
+	}
+}
+
 // swap has two panes change places. In one tab the focus stays with its pane, and of two each
 // has its focus at the place it had it.
 func (t *tree) swap(tb *tab, i int, m *wire.Change) error {
@@ -482,6 +508,7 @@ func (t *tree) close(id uint32) *tab {
 	if tb != nil {
 		t.Rev++
 		t.leave(tb, i)
+		t.unpin(id)
 	}
 	return tb
 }

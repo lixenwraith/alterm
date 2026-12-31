@@ -61,7 +61,7 @@ const (
 const (
 	layoutMark             = "altk"
 	linesMark              = "altl"
-	keptVersion, keptLeast = 2, 1
+	keptVersion, keptLeast = 3, 1
 	linesVersion           = 1
 	numMost                = 1 << 31
 )
@@ -69,7 +69,7 @@ const (
 // layoutMost bounds the layout's file, by what the most sessions, a group and a tab for each, take
 // with every name at its longest, and linesMost one session's lines, of which the last are kept
 const (
-	layoutMost = 1<<10 + wire.MaxSessions*(6*8+wire.MaxName+wire.MaxDir+8+config.ArgCount*8+config.ArgsMost+6*8+wire.MaxName+7*8+wire.MaxName+2*4*8)
+	layoutMost = 1<<10 + wire.MaxSessions*(6*8+wire.MaxName+wire.MaxDir+8+config.ArgCount*8+config.ArgsMost+6*8+wire.MaxName+7*8+wire.MaxName+2*4*8) + wire.MaxPins*8
 	linesMost  = 256 << 20
 )
 
@@ -94,6 +94,9 @@ type placed struct {
 
 func (l *layout) bytes() []byte {
 	p, version := &pack{b: []byte(layoutMark)}, keptVersion
+	if !l.Tree.hasPins() {
+		version-- // which an alterm of before reads
+	}
 	num(p, &version)
 	l.walk(p, version)
 	return summed(p.b)
@@ -122,7 +125,7 @@ func (l *layout) walk(p *pack, version int) {
 			several(p, &at.Args, func(arg *string) { p.text(arg) })
 		}
 	})
-	l.Tree.walk(p)
+	l.Tree.walk(p, version > 2)
 }
 
 func summed(b []byte) []byte { return binary.LittleEndian.AppendUint32(b, crc32.ChecksumIEEE(b)) }
@@ -204,6 +207,11 @@ func (t *tree) holds(ids []uint32) error {
 	slices.Sort(names)
 	if slices.Sort(panes); len(slices.Compact(names)) != len(groups) || !slices.Equal(panes, slices.Sorted(slices.Values(ids))) {
 		return none
+	}
+	for i, id := range t.Pins {
+		if id != 0 && (!slices.Contains(ids, id) || slices.Contains(t.Pins[:i], id)) {
+			return none
+		}
 	}
 	all := t.since(0)
 	if m, err := wire.Parse(wire.TypeTree, wire.Append(nil, all)[5:]); err != nil || !reflect.DeepEqual(m, all) {

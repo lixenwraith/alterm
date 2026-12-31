@@ -540,13 +540,17 @@ func TestAProgramIsToldTheSelectionItAsksFor(t *testing.T) {
 func TestAnOlderServerIsNamedOnTheStrip(t *testing.T) {
 	defer func(is string) { core.Build = is }(core.Build)
 	core.Build = "v0.44.0"
-	hello := func(alterm string) *wire.Hello { return &wire.Hello{Alterm: alterm} }
 	key := terminal.Event{Type: terminal.EventKey, Key: terminal.KeyRune, Rune: 'x'}
 	const is, by, client = "the server is %s, this alterm v0.44.0: `alterm update", "`", " client`"
 	older := func(v string) string { return fmt.Sprintf(is, v) + by }
 	for alterm, says := range map[string]string{"v0.41.0": older("v0.41.0"), "v0.0.0-20261231054105-fd7b45465b7f": older("before v0.55.0"), "v0.45.0": fmt.Sprintf(is, "v0.45.0") + client, "v0.44.0": "", "?": ""} {
 		t.Run(alterm, func(t *testing.T) {
 			term := newFake(100, 3)
+			hello := func(s *script, alterm string) { // asked again for what is told, as another serves
+				t.Helper()
+				s.send(&wire.Hello{Alterm: alterm})
+				s.expect(&wire.Watch{Reports: true, Hellos: true, Follows: follows, Pins: true})
+			}
 			played := listen(t, func(s *script) {
 				s.greetsAs(alterm)
 				s.opens(100, 2, update(1, 0, 100, 2, make([]core.Cell, 200), 0))
@@ -560,18 +564,18 @@ func TestAnOlderServerIsNamedOnTheStrip(t *testing.T) {
 				term.shows(t, "", "", said)
 				s.send(&wire.Report{Session: 0, At: time.Now().UnixNano(), Text: "2 sessions are back"})
 				term.shows(t, "", "", said+"; 2 sessions are back")
-				s.send(hello("v0.42.0")) // another older one
+				hello(s, "v0.42.0") // another older one
 				term.shows(t, "", "", " 2 sessions are back; "+older("v0.42.0"))
-				s.send(hello("v0.44.0"))
+				hello(s, "v0.44.0")
 				term.shows(t, "", "", " 2 sessions are back")
-				s.send(hello("v0.43.0"))
+				hello(s, "v0.43.0")
 				term.shows(t, "", "", " 2 sessions are back; "+older("v0.43.0"))
 				term.events <- key
 				s.expect(&wire.Input{Session: 1, Event: key})
 				term.shows(t, "", "", " 1")
-				s.send(hello("v0.45.0"))
+				hello(s, "v0.45.0")
 				term.shows(t, "", "", " "+fmt.Sprintf(is, "v0.45.0")+client)
-				s.send(hello("v0.44.0"))
+				hello(s, "v0.44.0")
 				s.send(&wire.Report{Session: 0, At: time.Now().UnixNano(), Text: "a word"})
 				term.shows(t, "", "", " a word")
 			})
@@ -627,7 +631,7 @@ func (s *script) greetsAs(alterm string) {
 	s.t.Helper()
 	s.expect(&wire.Hello{Alterm: thisAlterm})
 	s.send(&wire.Hello{Alterm: alterm})
-	s.expect(&wire.Watch{Reports: true, Hellos: true, Follows: follows})
+	s.expect(&wire.Watch{Reports: true, Hellos: true, Follows: follows, Pins: true})
 	s.send(ofTabs(0, len(s.tabs)-1, s.tabs...))
 	s.conn.SetReadDeadline(time.Now().Add(5 * time.Second))
 	if m, err := s.r.next(); err != nil || m.Type() != wire.TypeColors {
@@ -907,7 +911,7 @@ func TestTheListIsWorkedByTheKeysBoundToIt(t *testing.T) {
 		list := func(keys ...terminal.Event) {
 			t.Helper()
 			term.events <- f2
-			term.await(t, "enter shows one, q leaves")
+			term.await(t, "groups, tabs and panes")
 			for _, ev := range keys {
 				term.events <- ev
 			}
@@ -1769,7 +1773,7 @@ func TestTheLastCopiesAreKept(t *testing.T) {
 				frame, _ := o.term.last()
 				rows := texts(frame, 81)
 				top := slices.IndexFunc(rows, func(row string) bool { return strings.Contains(row, " copies ") })
-				if foot := top + 1 + len(want); top < 0 || foot >= len(rows) || !strings.Contains(rows[foot], " enter pastes one, y puts it on the clipboard, escape leaves ") {
+				if foot := top + 1 + len(want); top < 0 || foot >= len(rows) || !strings.Contains(rows[foot], " Enter: paste, y: copy again, Esc: close ") {
 					t.Fatalf("seed %d: of %q the list is\n%s", seed, want, strings.Join(rows, "\n"))
 				}
 				rows = rows[top:]

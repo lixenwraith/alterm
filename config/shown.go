@@ -32,7 +32,7 @@ type Stroke struct {
 }
 
 // shownFirst are the tables of commands in the order that a user is shown them, those needed first ahead
-var shownFirst = [...]table{inTab, inPane, inGroup, inAlterm, inView, inClipboard, inWindow, inLayout, inShow, inSend, inShell, inProgram, inList, inText, inSelect}
+var shownFirst = [...]table{inTab, inPane, inPin, inGroup, inAlterm, inView, inClipboard, inWindow, inLayout, inShow, inSend, inShell, inProgram, inList, inText, inSelect}
 
 // Tables are the settings' tables of keys, with those pressed alone where chorded says that they count here, and those of a
 // shell's line where that is edited here

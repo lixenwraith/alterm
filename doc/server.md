@@ -295,7 +295,7 @@ bound of history it was made with. In order:
   terminal read again, and whoever asked is answered.
 
 Between versions hold the words, a saved core's form, the list, of which `testdata` keeps one
-of each version, and the leader's end. The list is of version 5:
+of each version, and the leader's end. The list is of version 6:
 
 - It has the tree, whose walk (`tree.walk`) hangs on nothing else of it, what that tells of each
   session, and beside those each one's program as it was started, its arguments and all, and
@@ -303,6 +303,9 @@ of each version, and the leader's end. The list is of version 5:
 - It has each session's commands' times, the colors its core was told, and what there was to tell of
   the sessions kept; and of a client the colors it draws in, that it answers for a selection, the
   questions it was asked and did not answer yet, and how much of what is to tell it heard.
+- It has the pins. With none it is written as of version 5, which is all else of it: so an update goes back to an alterm of
+  before v0.56.0 until a pane is pinned, and is refused from then on. A client is not said to have asked for them, but asks
+  again by a new `Watch`, as it is told that another alterm serves.
 - It has of a client the cursor's color and the count of an editor's lines it was told in each session, whether it
   hears which alterm serves and of such lines, and the cells it asked for that it was not told of yet. The lines
   themselves are in no saved core: those a client was still to be sent lie among its own bytes, and the next server
@@ -388,7 +391,7 @@ groups, of 70 panes, that is 9 KB.
 - It is no hand-over's list: that is descriptors, processes and clients' places, true for one process,
   read from memory that no other can write, and of another version as often as the messages are. The
   two share `tree.walk`, so that a change of the tree's fields makes the next version of both;
-  `testdata` keeps a layout of each version.
+  `testdata` keeps a layout of each version. The third has the pins, and one with none is written as the second.
 - It is taken for hostile. It is read as far as 4,096 sessions with every name at its longest take, by
   the version that this alterm writes, 2, or the one before, which had no arguments, and refused whole
   unless `tree.holds` finds it a tree that

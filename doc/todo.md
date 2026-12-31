@@ -14,14 +14,6 @@ A client reads the file as it starts and by `alterm.reload`, so one that was ope
 that brings the open window to the front makes that look like a setting that does nothing. Closes with a look at the
 file's time as the window gets the focus, no timer, and the strip saying that it is newer, with the key that reads it.
 
-## A tree's lines are mended here
-
-- Priority: P2
-- Affected files: `view/rows.go`
-
-`tui.Tree` of terminal v0.50.0 has a line go on past the end of its branch, and `View.ends` draws those again. Closes
-with the terminal that has it mended (v0.50.1) in `go.mod`, and `View.ends` gone.
-
 ## The list is long with many groups
 
 - Priority: P2
@@ -31,14 +23,31 @@ It has a line for each group, tab and pane: with four groups of seven tabs over 
 the groups alone at first and a key that opens one, or a text typed that leaves the lines that have it, or both; and the
 group and the tab shown told from the others.
 
+## Keys are looked up and not changed
+
+- Priority: P2
+- Affected files: `client/keys.go`, `config/upgrade.go`, `config/shown.go`
+
+The list of the keys (`alterm.keys`) has every command with its keys and runs one, and changing a key is an edit of the
+file by hand. Closes with a key over the list that takes the next chord pressed for the command chosen, says which command
+has that by now, adds it, puts it in the place of those there are or takes one away, and:
+
+- has it count at once, in every window, and be written to the settings file with its comments and its order kept, as
+  `alterm settings` writes what a file lacks
+- goes back to the default, and refuses what a file with it would be refused for, with the same words
+- says what it cannot change: a key that a Lua script has set over the file
+- has rows for what the list lacks: it has each command (`TestEveryCommandIsShown`), and nothing of `keys.prefix`,
+  `repeats`, `repeat_time`, `tap_time`, `nested` and `nested_form`, nor of what the pointer does and by which modifier
+
 ## What else tmux's keys do
 
 - Priority: P3
 - Affected files: `client/`, `config/`
 
-Each closes by itself: the pane that had the focus last (`;`), and the next one in order (`o`); the next layout (`space`)
-and even shares (`E`); a tab to a place by its number (`.`); a message that goes by itself after a time (`display-time`); the
-directory of a pane to the clipboard, as tmux-yank's `Y`.
+Each closes by itself: the pane that had the focus last (`;`), and the next one in order (`o`); the panes' numbers over
+them, to go to one (`q`); the next tab with output unseen (`M-n`); the next layout (`space`) and even shares (`E`); a
+tab to a place by its number (`.`); a message that goes by itself after a time (`display-time`); the directory of a pane
+to the clipboard, as tmux-yank's `Y`.
 
 ## Files from before v0.50.0 are still written anew
 

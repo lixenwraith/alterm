@@ -7,12 +7,15 @@ import (
 	"github.com/lixenwraith/terminal/tui"
 )
 
-// List is lines over the panes under a title, or Rows, or a Sheet's, Selected marked, and at their foot what its keys do
+// List is lines over the panes under a title, or Rows, a Sheet's or a menu's Items, Selected marked, and in the frame's foot
+// what its keys do
 type List struct {
 	Title, Hint string
 	Lines       []string
 	Rows        []Row  // nil for those
 	Sheet       *Sheet // nil for those
+	Items       []Item // nil for those
+	Opens       [2]int // the frame's cell that those open at
 	Selected    int
 
 	box   tui.Region // the frame's cells that it took as it was drawn last,
@@ -89,7 +92,7 @@ func (r *SheetRow) width() (n int) {
 // Size is how many there are to choose from
 func (l *List) Size() int {
 	if l.Sheet == nil {
-		return max(len(l.Lines), len(l.Rows))
+		return max(len(l.Lines), len(l.Rows), len(l.Items))
 	}
 	n := 0
 	for _, p := range l.Sheet.Parts {
@@ -196,24 +199,18 @@ func (v *View) list(l *List) {
 	}
 	th := v.Theme.Full()
 	th.Text = th.On(th.Raised) // as the box is drawn on
-	if l.Sheet != nil {
+	switch {
+	case l.Sheet != nil:
 		v.sheet(l, th)
-	} else {
-		w := columns(l.Title) + 2
+	case l.Items != nil:
+		v.menu(l, th)
+	default:
+		w := max(columns(l.Title)+2, columns(l.Hint)+1)
 		for _, line := range l.Lines {
 			w = max(w, columns(line)+2)
 		}
 		wide, needs := widthsOf(l.Rows)
-		w = max(w, needs)
-		foot := 0
-		if l.Hint != "" {
-			w, foot = max(w, columns(l.Hint)+6), 1
-		}
-		in, box := v.raise(w, l.Size()+foot, l.Title)
-		if in.H > 1 && foot > 0 {
-			in.Rule(in.H-1, "", l.Hint, th)
-			in.H--
-		}
+		in, box := v.raise(nil, max(w, needs), l.Size(), l.Title, l.Hint)
 		l.lines = l.lines[:0]
 		for i := range l.Size() {
 			l.lines = append(l.lines, i)
@@ -248,13 +245,13 @@ func (v *View) paintRaised() {
 }
 
 // sheet draws l's, in as many of the panes' rows as there are but one over it and one under: the text typed, a rule that
-// says how many rows that leaves of how many, the rows, and under a rule with what its keys do what the one chosen says
+// says how many rows that leaves of how many, the rows, and under a rule what the one chosen says
 func (v *View) sheet(l *List, th tui.Theme) {
 	s, h, head, foot := l.Sheet, max(v.room-2, 1), 2, 0
 	if v.room >= 20 {
 		h = v.room - 4
 	}
-	in, box := v.raise(min(v.W-6, sheetMost), h, l.Title)
+	in, box := v.raise(nil, min(v.W-6, sheetMost), h, l.Title, l.Hint)
 	if in.H < 1 || in.W < 1 {
 		return
 	}
@@ -262,7 +259,7 @@ func (v *View) sheet(l *List, th tui.Theme) {
 		if foot = 3; s.Notes != "" {
 			head = 3
 		}
-		in.Rule(in.H-foot, "", l.Hint, th)
+		in.Rule(in.H-foot, "", "", th)
 	} else if in.H < 5 {
 		head = 1
 	}

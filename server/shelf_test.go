@@ -78,6 +78,16 @@ func called(args []string) string {
 	return "ssh -- " + args[0] + "\r"
 }
 
+// pins has some of l's panes be pinned
+func (l *layout) pins(rng *rand.Rand) *layout {
+	for at := range l.Tree.Pins {
+		if len(l.Sessions) > 0 && rng.IntN(3) == 0 {
+			l.Tree.pin(nil, 0, &wire.Change{ID: l.Sessions[rng.IntN(len(l.Sessions))].ID, Place: wire.Place{At: at + 1}})
+		}
+	}
+	return l
+}
+
 func (l *layout) String() string {
 	return fmt.Sprintf("%v; %d last\n%+v", &l.Tree, l.Tree.Last, l.Sessions)
 }
@@ -96,6 +106,9 @@ func TestALayoutIsReadAsItWasKeptOrRefused(t *testing.T) {
 	for seed := range uint64(300) {
 		rng := rand.New(rand.NewPCG(seed, 29))
 		l := anyLayout(rng, int(seed)%60).calls(rng)
+		if seed%3 == 0 {
+			l.pins(rng)
+		}
 		b := l.bytes()
 		got, err := parseLayout(b)
 		if err != nil || got.String() != l.String() || got.At != l.At || got.Over != l.Over || got.Last != l.Last {
@@ -125,6 +138,22 @@ func TestALayoutIsReadAsItWasKeptOrRefused(t *testing.T) {
 	}
 }
 
+// A layout whose pins no server had is refused: of a pane that is not there, or of one at two places
+func TestALayoutOfOtherPinsIsRefused(t *testing.T) {
+	for _, c := range []struct {
+		pins [2]uint32
+		ok   bool
+	}{{[2]uint32{1, 2}, true}, {[2]uint32{0, 1}, true}, {[2]uint32{0, 3}, false}, {[2]uint32{2, 2}, false}} {
+		l := &layout{Last: 9, Sessions: []placed{{ID: 1, Cols: 9, Rows: 9}, {ID: 2, Cols: 9, Rows: 9}}}
+		l.Tree.plant(1, wire.Place{})
+		l.Tree.plant(2, wire.Place{})
+		copy(l.Tree.Pins[:], c.pins[:])
+		if _, err := parseLayout(l.bytes()); (err == nil) != c.ok {
+			t.Errorf("with the pins %v it is read with %v", c.pins, err)
+		}
+	}
+}
+
 // Every field of a layout is kept, and one kept by this version is read by the next, or refused
 // as a decision
 func TestAKeptLayoutHoldsBetweenVersions(t *testing.T) {
@@ -142,6 +171,11 @@ func TestAKeptLayoutHoldsBetweenVersions(t *testing.T) {
 		l := anyLayout(rand.New(rand.NewPCG(1, 29)), 40)
 		if l.At = 1; version > 1 {
 			l.calls(rand.New(rand.NewPCG(2, 29)))
+		}
+		if version > 2 {
+			l.pins(rand.New(rand.NewPCG(3, 29)))
+		} else if n := l.bytes()[len(layoutMark)]; n != 2 {
+			t.Errorf("with no pins a layout is of version %d, which an alterm of before does not read", n)
 		}
 		name := fmt.Sprintf("testdata/kept%d", version)
 		kept, err := os.ReadFile(name)
@@ -166,7 +200,7 @@ func TestAKeptLayoutHoldsBetweenVersions(t *testing.T) {
 		t.Errorf("a layout may have %d bytes, more than the %d that are read", n, layoutMost)
 	}
 	binary.LittleEndian.PutUint64(b[len(layoutMark):], keptVersion+1)
-	if _, err := parseLayout(summed(b[:len(b)-4])); err == nil || !strings.Contains(err.Error(), "of form 3, and this alterm reads 1 to 2") {
+	if _, err := parseLayout(summed(b[:len(b)-4])); err == nil || !strings.Contains(err.Error(), "of form 4, and this alterm reads 1 to 3") {
 		t.Errorf("one of the next version is refused with %v", err)
 	}
 }

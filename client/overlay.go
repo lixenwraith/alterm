@@ -3,6 +3,7 @@ package client
 import (
 	"github.com/lixenwraith/alterm/config"
 	"github.com/lixenwraith/alterm/view"
+	"github.com/lixenwraith/color"
 	"github.com/lixenwraith/terminal"
 	"github.com/lixenwraith/terminal/tui"
 )
@@ -16,7 +17,11 @@ func overlaid(cfg *config.Config, mode terminal.ColorMode, console bool) (th vie
 	switch {
 	case mode == terminal.ColorModeNone:
 		th.Theme = tui.MonoTheme
-	case !named || set.Text == config.Plain:
+	case !named: // whose dark gray is hardly read, and black in VGA's text mode
+		th.Theme = tui.Theme16
+		th.Text, th.Muted, th.Track = tui.ANSI(color.ANSIBrightWhite, terminal.AttrBgDefault), tui.Style{Attr: terminal.AttrFgDefault}, tui.ANSI(color.ANSICyan, 0)
+		th.Raised = th.Text
+	case set.Text == config.Plain:
 		th.Theme = tui.Theme16
 	}
 	type part struct {

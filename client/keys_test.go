@@ -64,7 +64,7 @@ func TestTheKeysAreLookedUpAndRun(t *testing.T) {
 		t.Error("and it goes on saying so")
 	}
 	c, _ = windowed(set(t, "[keys.list]\nleave = [\"q\", \"f2\"]\n"), 0)
-	if pressed(t, c, "ctrl_b ?"); c.list.view.Hint != "enter runs it, f2 leaves" {
+	if pressed(t, c, "ctrl_b ?"); c.list.view.Hint != "Enter: run, F2: close" {
 		t.Errorf("it says %q", c.list.view.Hint)
 	}
 	if c, _ := run("f1 r e v e r s e enter"); c.list == nil {
@@ -110,7 +110,7 @@ func TestThePointerGoesThroughAList(t *testing.T) {
 	press := func(y int, btn terminal.MouseButton) []wire.Message { return act(9, y, btn, goesDown, goesUp) }
 	line := func(l *view.List, i int) int { // the frame's row with that one
 		for y := range 25 {
-			if at, _ := l.At(14, y); at == i {
+			if at, _ := l.At(20, y); at == i {
 				return y
 			}
 		}
@@ -171,7 +171,7 @@ func TestThePointerGoesThroughAList(t *testing.T) {
 	o := ofPanes(t, set(t, "[pointer]\nnested = \"alterm\"\n"), 60, 12, "ctrl_b c ctrl_b s")
 	tab := line(&o.list.view, 1)
 	for _, want := range []bool{true, false} { // the first tab's line, and once more
-		o.button(14, tab, goesDown)
+		o.button(20, tab, goesDown)
 		if o.settles(); (o.list != nil) != want || want && o.list.view.Selected != 1 {
 			t.Errorf("a press on a line of the tree leaves it there: %v, want %v", o.list != nil, want)
 		}
@@ -181,7 +181,7 @@ func TestThePointerGoesThroughAList(t *testing.T) {
 	}
 	o = ofPanes(t, unthemed(), 60, 12, "ctrl_b c ctrl_b s") // where the pointer is the terminal's
 	was := o.list.view.Selected
-	if o.button(14, line(&o.list.view, 1), goesDown); was < 2 || o.list == nil || o.list.view.Selected != was {
+	if o.button(20, line(&o.list.view, 1), goesDown); was < 2 || o.list == nil || o.list.view.Selected != was {
 		t.Error("a press is taken that is the terminal's")
 	}
 }

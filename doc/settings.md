@@ -365,7 +365,9 @@ What a pane in the list is told apart by has the strip's colors: `unseen` for ou
 failed, and `ended` for a program that is no shell.
 
 What you leave empty is chosen for you: of the text's two colors, or with no `text` of the terminal's sixteen. Nested in
-a terminal of 16 colors those alone are drawn, and with `NO_COLOR` none.
+a terminal of 16 colors those alone are drawn, and with `NO_COLOR` none. There, as on a text console, a color of the
+settings or of a program is the one of the sixteen that has its hue, and a text that would not be read on what is under it
+is brighter, darker, black or white; one of the sixteen that a program names stays that.
 
 ## The strip
 
@@ -653,7 +655,15 @@ The keys are the defaults, ^ the prefix. Commands with none are yours to give on
                                    the one at that side
   fill         ^ z                 alone over its tab, and back
   sync         ^ a                 type into every pane of the tab, and no more
+  menu         ^ >                 its menu, as the right button of the pointer opens it
+  interrupt                        type Ctrl+C in it
+  respawn                          a new shell in its place, and the end of its session
   close        ^ x                 end its session
+
+[keys.pin]                         up to ten panes kept at hand
+  toggle       ^ M                 pin it at the first place that is free, and no more
+  pane_1 to pane_10                go to the one pinned there, in whichever group it is
+               ^ 1 to ^ 9, ^ 0
 
 [keys.layout]                      how the panes of a tab lie
   border_left, border_right, border_up, border_down
@@ -704,7 +714,7 @@ The keys are the defaults, ^ the prefix. Commands with none are yours to give on
 [keys.window]
   zoom_in      ^ =, ctrl_=, ctrl_+ text larger
   zoom_out     ctrl_-              and smaller
-  zoom_reset   ^ 0, ctrl_0         as it opened
+  zoom_reset   ctrl_0              as it opened
   fullscreen   ^ f                 full screen and back; on Windows f11 and alt_enter too
 
 [keys.alterm]
@@ -746,6 +756,8 @@ every setting, for you to go on from. Of its keys these are not as in tmux:
 - `x` ends the pane's session and does not ask, and `&` asks for a word typed.
 - Ctrl and Alt with an arrow both move a border by `panes.step` cells.
 - The mode that selects has vi's keys, as tmux's has where `EDITOR` is vi.
+- `m` pins a pane, which has a number, where tmux marks one, which has none. `pin.pane_1` and the like have no key, as
+  the numbers show tabs.
 - `f` is full screen, and `page_down`, `home`, `end`, `/` and `y` are alterm's own, as are the keys pressed alone.
 
 ### Keys pressed alone in a terminal

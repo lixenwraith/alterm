@@ -132,7 +132,9 @@ func TestWhatStandsOnTheStripHasItsPlace(t *testing.T) {
 		l, r := len(gotLeft), len(gotRight)
 		place := ""
 		if f.Mode != nil {
-			place = " select 7/9 1 "
+			if place = " select 7/9 "; w >= 3*len(" select: line 7 of 9, column 1 ") {
+				place = " select: line 7 of 9, column 1 "
+			}
 		} else if f.Screen.Back > 0 {
 			place = " 12/345 "
 		}

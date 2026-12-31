@@ -37,12 +37,13 @@ const (
 	MaxDir      = 1 << 10
 	MaxSessions = 1 << 12
 	MaxPanes    = 256 // a tab's
+	MaxPins     = 10  // the places at which panes are pinned
 	MaxAlterm   = 64  // an alterm's version, as its build names it
 )
 
 // treeMost is the longest Tree there can be, each session in a tab and a group of its own and
 // every text at its most, which a frame holds: this does not compile where one would not
-const treeMost = 17 + MaxSessions*(4+22+MaxName+24+MaxName+46+3*MaxName+MaxDir)
+const treeMost = 17 + 2 + 4*MaxPins + MaxSessions*(4+22+MaxName+24+MaxName+46+3*MaxName+MaxDir)
 const _ = uint(MaxFrame - treeMost)
 
 // Type is a message's kind, the byte after a frame's length
@@ -419,8 +420,8 @@ type (
 // Asked. A client that says neither is sent neither. One of a Script shows nothing: what it changes
 // makes it no client that typed last, whose sizes a tab takes. With Hellos a server that takes this
 // one's place says Hello to the client, which stays: the alterm it is may be another. With Lines it
-// is sent each Line of the sessions it is attached to. With Follows it takes a Become.
-type Watch struct{ Reports, Answers, Script, Hellos, Lines, Follows bool }
+// is sent each Line of the sessions it is attached to. With Follows it takes a Become, and with Pins its Trees have those.
+type Watch struct{ Reports, Answers, Script, Hellos, Lines, Follows, Pins bool }
 
 // Become asks a client to become the binary at Path, a whole one, which begins as the client was. The server
 // goes on, or is becoming that itself, of which the client's next Hello waits for the end.
@@ -491,6 +492,7 @@ const (
 	SplitShare // Shares, one for each of its parts, which come to Whole
 	TabLay     // At, one of the layouts below, and To the pane that LayMain gives its half
 	TabSync    // At, 1 for what is typed in one of its panes typed in each, or 0 for that no more
+	PanePin    // At, the place from 1 to MaxPins that it is pinned at, no other's from then on, or 0 for none
 )
 
 // The layouts of a tab: its panes side by side, or one below another, each of a like share; in rows
@@ -507,7 +509,8 @@ const Whole = 1 << 16
 
 // Tree is the groups, the tabs and the panes, as they are: in answer to a Watch all there
 // are, and after it those that changed since the last. One that nothing names any more is
-// gone. Apply brings a receiver's copy up to date.
+// gone. Apply brings a receiver's copy up to date. Pins is the pane pinned at each of MaxPins places, 0 for
+// none, and nil where the client did not ask for them.
 type Tree struct {
 	N      uint32   // the last of the client's own numbers that is done
 	Last   uint32   // the group a client showed last, 0 for none
@@ -515,6 +518,7 @@ type Tree struct {
 	Groups []Group
 	Tabs   []Tab
 	Panes  []Pane
+	Pins   []uint32
 }
 
 // Group is a group: its tabs in order, of them the one it shows and the one it showed
@@ -1061,11 +1065,11 @@ func (d *dec) color() uint32 {
 }
 
 func (m *Watch) put(b []byte) []byte {
-	return append(b, bitsOf(m.Reports, m.Script, m.Hellos, m.Lines, m.Follows), bitsOf(m.Answers))
+	return append(b, bitsOf(m.Reports, m.Script, m.Hellos, m.Lines, m.Follows, m.Pins), bitsOf(m.Answers))
 }
 func (m *Watch) get(d *dec) {
 	asks := d.u8()
-	m.Reports, m.Script, m.Hellos, m.Lines, m.Follows, m.Answers = asks&1 != 0, asks&2 != 0, asks&4 != 0, asks&8 != 0, asks&16 != 0, d.flag()
+	m.Reports, m.Script, m.Hellos, m.Lines, m.Follows, m.Pins, m.Answers = asks&1 != 0, asks&2 != 0, asks&4 != 0, asks&8 != 0, asks&16 != 0, asks&32 != 0, d.flag()
 }
 
 func (m *Become) put(b []byte) []byte { return str(b, m.Path) }
@@ -1174,10 +1178,13 @@ func (m *Tree) put(b []byte) []byte {
 	for i := range m.Panes {
 		b = pane(b, &m.Panes[i])
 	}
+	if m.Pins != nil { // last, as a client that did not ask knows of none
+		b = ids(b, m.Pins)
+	}
 	return b
 }
 
-// A Tree is refused where a tab's parts are not one whole or its focus is no pane of it
+// A Tree is refused where a tab's parts are not one whole or its focus is no pane of it, or with pins but not MaxPins
 func (m *Tree) get(d *dec) {
 	m.N, m.Last, m.Order = d.u32(), d.u32(), d.ids()
 	for n := d.u16(); n > 0 && d.err == nil; n-- {
@@ -1194,6 +1201,11 @@ func (m *Tree) get(d *dec) {
 	}
 	for n := d.u16(); n > 0 && d.err == nil; n-- {
 		m.Panes = append(m.Panes, d.pane())
+	}
+	if d.err == nil && len(d.p) > 0 {
+		if m.Pins = d.ids(); len(m.Pins) != MaxPins {
+			d.err = ErrPayload
+		}
 	}
 }
 
@@ -1234,6 +1246,9 @@ func (t *Tab) sound() bool {
 // ended with a selection just set, which m alone tells of. A copy has its groups in their
 // order, the tabs of each in theirs and the panes as those have them.
 func (m *Tree) Apply(t *Tree) {
+	if m.Pins != nil {
+		t.Pins = m.Pins
+	}
 	t.N, t.Last, t.Order = m.N, m.Last, m.Order
 	t.Groups = renewed(t.Order, t.Groups, m.Groups, func(g *Group) uint32 { return g.ID })
 	var named []uint32

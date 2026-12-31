@@ -196,6 +196,10 @@ keys.pane.focus_up = "alt_k"        -- go to the pane above
 keys.pane.focus_down = "alt_j"      -- go to the pane below
 keys.pane.fill = "prefix z"         -- have the pane fill its tab, and back
 keys.pane.sync = "prefix a"         -- type in every pane of the tab at once, and in one again
+keys.pane.menu = "prefix >"         -- open the menu of the pane, as the right button of the pointer does
+keys.pane.interrupt = ""            -- type ctrl_c in the pane
+-- start a shell in the place of the pane, in the same directory, and end the one there
+keys.pane.respawn = ""
 keys.pane.close = "prefix x"        -- end the session of the pane
 
 -- keys.layout: how the panes of a tab lie
@@ -229,6 +233,19 @@ keys.send.prev = "alt_shift_left"  -- send the pane to the tab before, and go th
 keys.send.new = "prefix !"         -- send the pane to a tab of its own
 keys.send.group = "prefix @"       -- send the pane to a tab of its own in the group typed, and stay here
 
+-- keys.pin: up to ten panes kept at hand, each by its number, in whichever group it is
+keys.pin.toggle = "prefix M"  -- pin the pane at the first place that is free, or no more
+keys.pin.pane_1 = "prefix 1"  -- go to the pane pinned at 1
+keys.pin.pane_2 = "prefix 2"  -- go to the pane pinned at 2
+keys.pin.pane_3 = "prefix 3"  -- go to the pane pinned at 3
+keys.pin.pane_4 = "prefix 4"  -- go to the pane pinned at 4
+keys.pin.pane_5 = "prefix 5"  -- go to the pane pinned at 5
+keys.pin.pane_6 = "prefix 6"  -- go to the pane pinned at 6
+keys.pin.pane_7 = "prefix 7"  -- go to the pane pinned at 7
+keys.pin.pane_8 = "prefix 8"  -- go to the pane pinned at 8
+keys.pin.pane_9 = "prefix 9"  -- go to the pane pinned at 9
+keys.pin.pane_10 = "prefix 0" -- go to the pane pinned at 10
+
 -- keys.view: the pane's history: scrolled, selected and searched
 keys.view.page_up = {"prefix page_up", "alt_page_up"}                -- scroll back a page
 keys.view.page_down = "prefix page_down"                             -- scroll forth a page
@@ -260,7 +277,7 @@ keys.clipboard.list = "prefix #"
 -- keys.window: alterm's own window
 keys.window.zoom_in = {"prefix =", "ctrl_=", "ctrl_+"} -- make the text larger
 keys.window.zoom_out = "ctrl_-"                        -- make the text smaller
-keys.window.zoom_reset = {"prefix 0", "ctrl_0"}        -- give the text the size it opened with
+keys.window.zoom_reset = "ctrl_0"                      -- give the text the size it opened with
 keys.window.fullscreen = "prefix f"                    -- fill the screen, and back
 
 -- keys.alterm: alterm as a whole

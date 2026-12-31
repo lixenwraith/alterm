@@ -382,6 +382,8 @@ type View struct {
 	Theme Theme
 	// Marked is the style of what is selected, nil for its own colors the other way about
 	Marked *terminal.Cell
+	// Console has every cell be in the sixteen colors of a text console, each text to be read there
+	Console bool
 	// Idle is the cursor of a pane without the focus, drawn in its cells: a block, or else a line
 	// under them; nil for none
 	Idle *Idle
@@ -483,6 +485,14 @@ func (v *View) under(c Cursor) (from, to int) {
 // they, their places, the focus or the rows they have are others than at the last, and else each
 // as it changed. What the cursors of other panes and the marks that find one are laid over is put back first.
 func (v *View) Draw(f *Frame) Cursor {
+	cursor := v.draw(f)
+	if v.Console {
+		legible(v.Cells)
+	}
+	return cursor
+}
+
+func (v *View) draw(f *Frame) Cursor {
 	if len(v.covered) > 0 {
 		v.uncover()
 	}

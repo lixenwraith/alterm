@@ -96,7 +96,7 @@ To the server:
 - `Watch`: the tree asked for whole, and each change of it from then on; and by a flag each what the
   server has to tell, by a `Report`, that the client answers an `Asked`, that it is a `Script`, which shows
   nothing, that it hears [which alterm serves](#which-alterm-it-is), each line that
-  [a shell's editor holds](#an-editors-line), and that it follows a `Become`.
+  [a shell's editor holds](#an-editors-line), that it follows a `Become`, and that its `Tree`s have the [pins](#pins).
 - `Colors`: the [colors](#colors-and-selections) the client draws in.
 - `Answer`: what a selection holds that an `Asked` was for.
 - `Change`: a change of the tree, one of [those there are](#a-change).
@@ -219,7 +219,7 @@ What a `Change` does (`Do`) to the group, tab, pane or split of its `ID`:
   [layouts](#a-layout) (`At`), have what is typed in one of its panes [typed in each](#by-a-script), or no
   more (`At`).
 - A pane: focus it, have it fill its tab or no more (`At`), swap it with another (`To`), send
-  it to a place.
+  it to a place, or [pin](#pins) it (`At`).
 - A split: set its shares (`Shares`).
 
 An `Attach` makes a group, a tab or a split with the session it starts there. A `Kill`
@@ -235,6 +235,16 @@ tab its group.
 - For a session started the `Attached` comes first, then the `Tree` that has its pane, then
   its first `Update`. For one that ended or was killed the `Tree` that has its pane no more
   comes ahead of its `Exited`, and rows of it may come between the two.
+
+### Pins
+
+`Pins` is the pane pinned at each of ten places (`MaxPins`), 0 for none. They are one for every client.
+
+- `PanePin` has a pane be pinned at the place `At`, from 1 on, and no more where it was; the pane that was pinned there is
+  no more. With 0 it is pinned nowhere. A pane that ends leaves its place.
+- They lie behind all else of a `Tree`, the ten whole each time, and only in those for a client whose `Watch` asked (`Pins`):
+  one of before v0.56.0 would refuse what it does not know. A server of before sends none, and refuses a `PanePin`.
+- A client asks again by its `Watch` once another alterm serves, as the one before may not have known what it asked for.
 
 ### A layout
 

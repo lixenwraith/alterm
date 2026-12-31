@@ -180,8 +180,8 @@ func (s *server) cut(short bool) {
 // have for it, up to 2 none had what a shell says, nor the cores beside it, up to 3 none when
 // the commands before the last began, what a client draws in and answers, nor what was told, and up
 // to 4 none the color of a cursor, whether a client hears of another alterm or of what an editor holds,
-// nor where it asked to be told a cell is.
-const listVersion, listLeast = 5, 1
+// nor where it asked to be told a cell is, and up to 5 no pins: one with none is of 5, which an alterm of before reads.
+const listVersion, listLeast = 6, 1
 
 // listFor is the version of list an alterm reads that speaks a version of the messages: up to
 // 6 those had no tree, up to 7 nothing of a shell's marks, at 8 no time in a Found, and at 9 no
@@ -464,7 +464,7 @@ func (l *list) walk(p *pack) {
 		}
 	})
 	if l.Version > 1 {
-		l.Tree.walk(p)
+		l.Tree.walk(p, l.Version > 5)
 	}
 	if l.Version > 3 {
 		several(p, &l.Says, func(r *wire.Report) {
@@ -476,8 +476,11 @@ func (l *list) walk(p *pack) {
 	}
 }
 
-// walk writes or reads all of t, which hangs on nothing else of a list
-func (t *tree) walk(p *pack) {
+// walk writes or reads all of t, which hangs on nothing else of a list, with its pins or without
+func (t *tree) walk(p *pack, pins bool) {
+	for i := range t.Pins[:map[bool]int{true: len(t.Pins)}[pins]] {
+		num(p, &t.Pins[i])
+	}
 	num(p, &t.Rev, &t.Order)
 	num(p, &t.Last, &t.Group, &t.Tab, &t.Split)
 	several(p, &t.Groups, func(at **group) {
@@ -505,6 +508,8 @@ func (t *tree) walk(p *pack) {
 		})
 	})
 }
+
+func (t *tree) hasPins() bool { return t.Pins != [wire.MaxPins]uint32{} }
 
 // descriptors are those a list names, in the order the stand-in is sent them
 func (l *list) descriptors() []*int {
@@ -553,7 +558,8 @@ func (k *chest) write(b []byte) (int64, error) {
 // core.PartLines down, which an alterm of before they were does not take
 func (k *chest) save(c core.Core, version int) (parts []int64, err error) {
 	buf := make([]byte, 4, 1<<20)
-	for i, n := range []int{0, -1, core.PartLate, core.PartLines}[:max(version-1, 1)] {
+	all := []int{0, -1, core.PartLate, core.PartLines}
+	for i, n := range all[:min(max(version-1, 1), len(all))] {
 		for step := []int{1, -1, -1, -1}[i]; ; n += step {
 			if buf = c.Save(buf[:4], n); len(buf) == 4 {
 				break
@@ -854,6 +860,9 @@ func (s *server) become(asker *conn, path string) error {
 	l := &list{Version: listFor(st.wire), Held: clock(), Pid: st.pid}
 	if !s.hold() {
 		return errors.New("the server is in the middle of what does not end")
+	}
+	if l.Version > 5 && !s.tree.hasPins() {
+		l.Version = 5 // which has all else
 	}
 	defer pty.Still()()
 	asker.nc.SetDeadline(time.Time{})

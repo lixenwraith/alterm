@@ -1,7 +1,6 @@
 package view
 
 import (
-	"slices"
 	"strings"
 
 	"github.com/lixenwraith/terminal/tui"
@@ -93,13 +92,11 @@ func (v *View) rows(l *List, in tui.Region, wide []widths, lacks int, th tui.The
 	}
 	lines := th
 	lines.Border = th.Track
-	tree := in.Sub(2, 0, in.W-2, in.H)
-	tree.Tree(nodes, l.Selected, l.from, tui.TreeOpts{IndentWidth: indent, IconWidth: 1, LineMode: tui.TreeLinesSimple, Theme: lines})
+	in.Sub(2, 0, in.W-2, in.H).Tree(nodes, l.Selected, l.from, tui.TreeOpts{IndentWidth: indent, IconWidth: 1, LineMode: tui.TreeLinesSimple, Theme: lines})
 	for y := range min(in.H, len(l.Rows)-l.from) {
 		r, surface := &l.Rows[l.from+y], on(l.from+y == l.Selected, th)
-		v.ends(tree, l.Rows, l.from+y, y, th.Ink(th.Track, surface))
 		of, end := wide[r.Depth], in.W
-		if n := sum(of.ends); n > 0 && r.begins()+n < in.W/2 {
+		if n := sum(of.ends); n > 0 && (lacks == 0 || r.begins()+n < in.W/2) {
 			end -= n - spaced
 			x := end
 			for i, f := range r.Ends {
@@ -132,18 +129,6 @@ func (v *View) rows(l *List, in tui.Region, wide []widths, lacks int, th tui.The
 				v.text(in, x, y, v.cut(f.Text, w), th.Ink(v.Theme.role(f.As), surface))
 			}
 			x += w + spaced
-		}
-	}
-}
-
-// ends has the lines of the rows that row i is below go on past it only where another of theirs comes, which tui's Tree up
-// to terminal v0.50.0 has by the row above those
-func (v *View) ends(tree tui.Region, rows []Row, i, y int, line tui.Style) {
-	for depth := 1; depth < rows[i].Depth; depth++ {
-		x := (depth - 1) * indent
-		tree.CellStyled(x, y, ' ', line)
-		if next := slices.IndexFunc(rows[i+1:], func(r Row) bool { return r.Depth <= depth }); next >= 0 && rows[i+1+next].Depth == depth {
-			tree.Sub(0, y, tree.W, 1).VLine(x, v.Theme.Full().Glyphs.Line, line)
 		}
 	}
 }

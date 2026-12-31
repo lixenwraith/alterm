@@ -131,7 +131,7 @@ func Run(open func() (terminal.Terminal, error), cfg config.Config, ask Ask) err
 
 // watch is what a client asks to be told of
 func watch(cfg config.Config) *wire.Watch {
-	return &wire.Watch{Reports: true, Answers: cfg.ProgramPaste, Hellos: true, Lines: cfg.Line.Vi, Follows: follows}
+	return &wire.Watch{Reports: true, Answers: cfg.ProgramPaste, Hellos: true, Lines: cfg.Line.Vi, Follows: follows, Pins: true}
 }
 
 // within is why a tree has not what is asked for, nil where it has
@@ -285,6 +285,7 @@ type client struct {
 	came    time.Time // when the client was started
 	list    *listing  // the tree, or the copies kept, listed for one to be chosen
 	mouse   terminal.MouseMode
+	hovered bool               // whether a menu is shown, which follows the pointer
 	asked   terminal.KeyReport // what the terminal was asked to report of each key
 	reports terminal.KeyReport // what it answered that it does
 	release bool               // the program shown asks for releases; else those there are the client's own
@@ -445,6 +446,7 @@ func (c *client) use(cfg config.Config) {
 	}
 	c.view.Lines = view.Lines{Kind: view.Kind(cfg.Panes.LineKind), Focused: view.Kind(kind), Mark: view.Mark(cfg.Panes.Mark),
 		Arrows: cfg.Panes.Arrows, Drawn: c.desktop != nil && cfg.Panes.Drawn, Whole: whole}
+	c.view.Console = c.term.ColorMode() == terminal.ColorMode16
 	c.view.Theme, c.view.Marked = overlaid(&cfg, c.term.ColorMode(), c.desktop == nil && os.Getenv("TERM") == "linux"), nil
 	if cfg.Panes.Selection != config.Plain && c.term.ColorMode() == terminal.ColorModeTrueColor { // which else may read as another's
 		c.view.Marked = &c.cfg.Panes.Selection
@@ -557,9 +559,11 @@ func (c *client) serves(alterm string) {
 	}
 }
 
-// greeted takes the Hello of an alterm that took the server's place
+// greeted takes the Hello of an alterm that took the server's place, and has it know all that this one watches, as the
+// one before may not have
 func (c *client) greeted(m wire.Message) error {
 	c.serves(m.(*wire.Hello).Alterm)
+	c.put(watch(c.cfg))
 	return nil
 }
 
@@ -751,6 +755,10 @@ func (c *client) draw() {
 	}
 	if c.untold {
 		c.retab()
+	}
+	if menu := c.list != nil && c.list.menu != nil; menu != c.hovered {
+		c.hovered = menu
+		c.follow()
 	}
 	if c.strip.told && c.focus != nil {
 		c.asksThere(c.focus)
@@ -1022,7 +1030,9 @@ func (c *client) follow() {
 		}
 	}
 	if c.pointing {
-		mode |= terminal.MouseModeClick | terminal.MouseModeDrag
+		if mode |= terminal.MouseModeClick | terminal.MouseModeDrag; c.hovered {
+			mode |= terminal.MouseModeMotion
+		}
 	}
 	c.release = c.focus != nil && c.focus.screen.State.Keys&keyReleases != 0
 	if c.release || c.tapped != 0 { // a tap is a key that comes up
@@ -1136,8 +1146,9 @@ func (c *client) update(m wire.Message) error {
 		s.fails.was = s.screen.State
 	}
 	cols, modes, lines := s.screen.State.Cols, s.screen.State.Modes, s.screen.State.Lines
-	c.untold = c.untold || (u.State.Modes^modes)&wire.ModeNoEcho != 0
+	hid := s.hidden() // which a pane that is come back to is not until its first update, whatever its modes were
 	s.screen.State, s.seq, s.owes, s.applied = u.State, u.Seq, true, true
+	c.untold = c.untold || s.hidden() != hid
 	if len(s.screen.Wraps) != len(u.Wraps) {
 		s.screen.Wraps = make([]uint64, len(u.Wraps))
 	}
@@ -1334,6 +1345,20 @@ var commands = [config.Commands]struct {
 	config.CommandLayoutTiled:  {run: lays(wire.LayTiled)},
 	config.CommandLayoutMain:   {run: lays(wire.LayMain)},
 	config.CommandSync:         {run: (*client).syncTab},
+	config.CommandMenu:         {run: (*client).menuOf, list: (*client).unlist},
+	config.CommandInterrupt:    {run: (*client).interrupt},
+	config.CommandRespawn:      {run: (*client).respawn},
+	config.CommandPin:          {run: (*client).pin},
+	config.CommandPin1:         {run: pinned(1)},
+	config.CommandPin2:         {run: pinned(2)},
+	config.CommandPin3:         {run: pinned(3)},
+	config.CommandPin4:         {run: pinned(4)},
+	config.CommandPin5:         {run: pinned(5)},
+	config.CommandPin6:         {run: pinned(6)},
+	config.CommandPin7:         {run: pinned(7)},
+	config.CommandPin8:         {run: pinned(8)},
+	config.CommandPin9:         {run: pinned(9)},
+	config.CommandPin10:        {run: pinned(10)},
 	config.CommandSend1:        {run: send(1)},
 	config.CommandSend2:        {run: send(2)},
 	config.CommandSend3:        {run: send(3)},
@@ -1607,7 +1632,7 @@ func (c *client) tired() {
 // lists are the commands that open a list, whose keys leave one too, and ofWindow those of the window, whose chords do over
 // a list what they do anywhere
 var (
-	lists    = [...]config.Command{config.CommandList, config.CommandCopyList, config.CommandKeys}
+	lists    = [...]config.Command{config.CommandList, config.CommandCopyList, config.CommandKeys, config.CommandMenu}
 	ofWindow = [...]config.Command{config.CommandZoomIn, config.CommandZoomOut, config.CommandZoomReset, config.CommandFullscreen}
 )
 
@@ -1618,7 +1643,7 @@ func (c *client) choose(ev terminal.Event) {
 		c.message, c.owed = "", true
 	}
 	cmd, bound := c.cfg.Keys[config.OverList].Command(ev)
-	if c.list.sheet != nil && c.list.sheet.pressed(c, c.list, ev, cmd, bound) {
+	if l := c.list; l.sheet != nil && l.sheet.pressed(c, l, ev, cmd, bound) || l.menu != nil && l.menu.pressed(c, l, ev, cmd, bound) {
 		return
 	}
 	for _, at := range [...]config.Place{config.AfterPrefix, config.Alone} {
@@ -1640,9 +1665,12 @@ func (c *client) choose(ev terminal.Event) {
 
 // enters shows or pastes what is chosen of a list, or runs it
 func (c *client) enters(l *listing) {
-	if l.sheet != nil {
+	switch {
+	case l.sheet != nil:
 		l.sheet.runs(c, l)
-	} else {
+	case l.menu != nil:
+		l.menu.runs(c, l)
+	default:
 		c.chosen(l)
 	}
 }
