@@ -362,7 +362,7 @@ func ownAs() (file, loose) {
 				Thumb    string "toml:\"thumb\""
 				Track    string "toml:\"track\""
 				Shadow   string "toml:\"shadow\""
-			}{Border: ruled{Kind: "rounded", Style: "#7aa2f7"}, Text: "#a9b1d6 on #1f2335", Muted: "#828bb8", Accent: "bold #7dcfff", Key: "bold #e0af68", Selected: "on #2e3c64", Input: "on #292e42", Thumb: "#7aa2f7", Track: "#3b4261", Shadow: "#414868 on #15161e"}, Cursor: struct {
+			}{Border: ruled{Kind: "rounded", Style: "#7aa2f7"}, Text: "#c0caf5 on #1f2335", Muted: "#9aa5ce", Accent: "bold #7dcfff", Key: "bold #e0af68", Selected: "on #2e3c64", Input: "on #292e42", Thumb: "#7aa2f7", Track: "#3b4261", Shadow: "#414868 on #15161e"}, Cursor: struct {
 				Color           string "toml:\"color\""
 				Block           drawn  "toml:\"block\""
 				Underline       drawn  "toml:\"underline\""
@@ -513,7 +513,7 @@ func ownAs() (file, loose) {
 				Thumb    string "toml:\"thumb\""
 				Track    string "toml:\"track\""
 				Shadow   string "toml:\"shadow\""
-			}{Border: ruled{Kind: "rounded", Style: "#7aa2f7"}, Text: "#a9b1d6 on #1f2335", Muted: "#828bb8", Accent: "bold #7dcfff", Key: "bold #e0af68", Selected: "on #2e3c64", Input: "on #292e42", Thumb: "#7aa2f7", Track: "#3b4261", Shadow: "#414868 on #15161e"}, Cursor: struct {
+			}{Border: ruled{Kind: "rounded", Style: "#7aa2f7"}, Text: "#c0caf5 on #1f2335", Muted: "#9aa5ce", Accent: "bold #7dcfff", Key: "bold #e0af68", Selected: "on #2e3c64", Input: "on #292e42", Thumb: "#7aa2f7", Track: "#3b4261", Shadow: "#414868 on #15161e"}, Cursor: struct {
 				Color           string "toml:\"color\""
 				Block           drawn  "toml:\"block\""
 				Underline       drawn  "toml:\"underline\""

@@ -729,7 +729,8 @@ func TestAnUpdateSaysWhatBecomesOfTheClients(t *testing.T) {
 	for _, of := range []struct {
 		build, is string // the server's, and what its clients said that they are
 		already   bool
-	}{{"v0.54.0", "v0.54.0", true}, {"v0.54.0", "v0.53.0", false}, {"v0.54.0", "", false}, {"", "", false}, {"v0.54.1-0.20270102030405-abcdefabcdef+dirty", "v0.54.1-0.20270102030405-abcdefabcdef+dirty", false}} {
+	}{{"v0.55.0+20270102030405.abcdefabcdef", "v0.55.0+20270102030405.abcdefabcdef", true}, {"v0.55.0+20270102030405.abcdefabcdef", "v0.53.0", false}, {"v0.55.0+20270102030405.abcdefabcdef", "", false},
+		{"v0.55.0", "v0.55.0", false}, {"v0.55.0+20270102030405.abcdefabcdef.dirty", "v0.55.0+20270102030405.abcdefabcdef.dirty", false}} {
 		core.Build = of.build
 		s := newServer(config.Default(), nil, nil)
 		if says := s.leads("/new"); says != "no client is here to start again" {
@@ -741,7 +742,7 @@ func TestAnUpdateSaysWhatBecomesOfTheClients(t *testing.T) {
 			c.watches, c.reports, c.follows, c.is = true, asks.Reports, asks.Follows, of.is
 			s.conns[c], all[name] = true, c
 		}
-		want := "2 clients start again as this alterm\n1 client is too old to start again by itself: leave it and start alterm again"
+		want := "2 clients start again as this alterm\n1 client is from before v0.54.0 and cannot start again by itself: close it, and start alterm again"
 		if of.already {
 			want = "3 clients are this alterm already"
 		}
@@ -770,7 +771,7 @@ func TestAClientOfBeforeStaysBehindAnUpdate(t *testing.T) {
 	id := s.updates(of0440, "new", "-d", "sh", "-c", `echo kept; while read x; do echo "<$x>"; done`)
 	old := s.nests(of0440)
 	old.until("kept")
-	if said := s.updates("alterm", "update"); !strings.HasSuffix(said, "\n1 client is too old to start again by itself: leave it and start alterm again") {
+	if said := s.updates("alterm", "update"); !strings.HasSuffix(said, "\n1 client is from before v0.54.0 and cannot start again by itself: close it, and start alterm again") {
 		t.Errorf("session %s's client: it says %q", id, said)
 	}
 	old.p.Write([]byte("typed\r"))

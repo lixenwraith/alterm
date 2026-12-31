@@ -542,7 +542,9 @@ func TestAnOlderServerIsNamedOnTheStrip(t *testing.T) {
 	core.Build = "v0.44.0"
 	hello := func(alterm string) *wire.Hello { return &wire.Hello{Alterm: alterm} }
 	key := terminal.Event{Type: terminal.EventKey, Key: terminal.KeyRune, Rune: 'x'}
-	for alterm, says := range map[string]string{"v0.41.0": olderServes, "v0.44.0-0.20270102030405-abcdefabcdef": olderServes, "v0.45.0": newerServes, "v0.44.0": "", "?": ""} {
+	const is, by, client = "the server is %s, this alterm v0.44.0: `alterm update", "`", " client`"
+	older := func(v string) string { return fmt.Sprintf(is, v) + by }
+	for alterm, says := range map[string]string{"v0.41.0": older("v0.41.0"), "v0.0.0-20261231054105-fd7b45465b7f": older("before v0.55.0"), "v0.45.0": fmt.Sprintf(is, "v0.45.0") + client, "v0.44.0": "", "?": ""} {
 		t.Run(alterm, func(t *testing.T) {
 			term := newFake(100, 3)
 			played := listen(t, func(s *script) {
@@ -559,16 +561,16 @@ func TestAnOlderServerIsNamedOnTheStrip(t *testing.T) {
 				s.send(&wire.Report{Session: 0, At: time.Now().UnixNano(), Text: "2 sessions are back"})
 				term.shows(t, "", "", said+"; 2 sessions are back")
 				s.send(hello("v0.42.0")) // another older one
-				term.shows(t, "", "", " 2 sessions are back; "+olderServes)
+				term.shows(t, "", "", " 2 sessions are back; "+older("v0.42.0"))
 				s.send(hello("v0.44.0"))
 				term.shows(t, "", "", " 2 sessions are back")
 				s.send(hello("v0.43.0"))
-				term.shows(t, "", "", " 2 sessions are back; "+olderServes)
+				term.shows(t, "", "", " 2 sessions are back; "+older("v0.43.0"))
 				term.events <- key
 				s.expect(&wire.Input{Session: 1, Event: key})
 				term.shows(t, "", "", " 1")
 				s.send(hello("v0.45.0"))
-				term.shows(t, "", "", " "+newerServes)
+				term.shows(t, "", "", " "+fmt.Sprintf(is, "v0.45.0")+client)
 				s.send(hello("v0.44.0"))
 				s.send(&wire.Report{Session: 0, At: time.Now().UnixNano(), Text: "a word"})
 				term.shows(t, "", "", " a word")
@@ -614,13 +616,16 @@ func TestWhatAStartBroughtBackIsSaidOnce(t *testing.T) {
 	}
 }
 
+// thisAlterm is what a Hello says that this one is, whatever a test has Build be
+var thisAlterm = core.Build
+
 // greets answers a client's Hello as the alterm that it is itself, or greetsAs another, tells it of the tabs
 // there are, the last shown, and is told the colors that it draws in
 func (s *script) greets() { s.greetsAs("") }
 
 func (s *script) greetsAs(alterm string) {
 	s.t.Helper()
-	s.expect(&wire.Hello{})
+	s.expect(&wire.Hello{Alterm: thisAlterm})
 	s.send(&wire.Hello{Alterm: alterm})
 	s.expect(&wire.Watch{Reports: true, Hellos: true, Follows: follows})
 	s.send(ofTabs(0, len(s.tabs)-1, s.tabs...))
@@ -848,7 +853,7 @@ func TestTheBindingsRunTheirCommands(t *testing.T) {
 		s.expect(&wire.Detach{Session: 1})
 		s.expect(&wire.Ack{Session: 2, Seq: 1})
 		post(prefix, char('s'))
-		term.await(t, "2: sh in ")
+		term.await(t, "2  sh")
 		post(keyOf(terminal.KeyLeftShift, 0), keyOf(terminal.KeyUp, 0), keyOf(terminal.KeyUp, 0), keyOf(terminal.KeyKPEnter, 0)) // the first tab's pane
 		s.n++
 		s.expect(&wire.Change{N: s.n, Do: wire.PaneFocus, ID: 1})
@@ -1006,7 +1011,7 @@ func TestKeyReleasesAreTheProgramsWhereItAsks(t *testing.T) {
 			term.events <- ev
 		}
 		s.expect(&wire.Input{Session: 1, Event: ctrl})
-		term.await(t, "\u25b8")
+		term.await(t, "\u258c")
 		for _, ev := range slices.Concat(acts(ctrl, release), acts(x, press, release), acts(keyOf(terminal.KeyEscape, 0), press, release)) {
 			term.events <- ev
 		}
@@ -4144,9 +4149,9 @@ func TestATitlesClustersAreNamedWhileTheyAreShown(t *testing.T) {
 	named.Tabs[0].Name = "a\u0301 e\u0301"
 	c.handle(named)
 	c.listed(c.focus)
-	c.list.view.Lines = c.list.view.Lines[1:] // the frame has room for a line but its title's
+	c.list.view.Rows = c.list.view.Rows[1:] // the frame has room for a line but its title's
 	c.list.view.Selected = 0
-	shows("a list", 1, "\u25b8   tab 1 a\u0301 e\u0301, shown", "a\u0301", "e\u0301", astronaut)
+	shows("a list", 1, "\u258c \u2514\u2500 tab 1  a\u0301 e\u0301                    shown", "a\u0301", "e\u0301", astronaut)
 	c.event(keyOf(terminal.KeyEscape, 0))
 	shows("the list left", 3, " 1 cafe\u0301 "+astronaut+"\x00", "e\u0301", astronaut)
 	c.handle(&wire.Title{Session: 1, Text: "u\u0308 plain"})

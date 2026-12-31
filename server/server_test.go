@@ -194,6 +194,8 @@ func (f *fake) Foreground() (name, dir string, group int, again time.Duration) {
 	return name, dir, f.Group(), again
 }
 
+func (f *fake) Begun() string { return "" }
+
 func (f *fake) Arguments() (string, []string) {
 	name, _, _, _ := f.Foreground()
 	f.mu.Lock()

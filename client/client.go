@@ -274,6 +274,7 @@ type client struct {
 
 	chorded bool      // the settings' chords count here: in the window, or nested as they ask
 	older   bool      // the server is a newer alterm than this
+	differs string    // and what the strip says of a server that is another
 	becomes *Becomes  // it ends for that binary to go on as it, nil else
 	folded  bool      // the terminal alterm is nested in, asked for its keys in full, sends them as bytes
 	warned  bool      // and the strip said which of the chords do not arrive so
@@ -444,7 +445,7 @@ func (c *client) use(cfg config.Config) {
 	}
 	c.view.Lines = view.Lines{Kind: view.Kind(cfg.Panes.LineKind), Focused: view.Kind(kind), Mark: view.Mark(cfg.Panes.Mark),
 		Arrows: cfg.Panes.Arrows, Drawn: c.desktop != nil && cfg.Panes.Drawn, Whole: whole}
-	c.view.Theme, c.view.Marked = overlaid(&cfg.Overlay, c.term.ColorMode()), nil
+	c.view.Theme, c.view.Marked = overlaid(&cfg, c.term.ColorMode(), c.desktop == nil && os.Getenv("TERM") == "linux"), nil
 	if cfg.Panes.Selection != config.Plain && c.term.ColorMode() == terminal.ColorModeTrueColor { // which else may read as another's
 		c.view.Marked = &c.cfg.Panes.Selection
 	}
@@ -478,7 +479,7 @@ func (c *client) reload() {
 		if c.message = refusedAs(err); !c.older {
 			return
 		}
-		c.message = newerServes + "; " + c.message
+		c.message = c.differs + "; " + c.message
 		rest, ok := c.cfg.Known(err)
 		if cfg = rest; !ok {
 			return
@@ -496,7 +497,7 @@ func (c *client) reload() {
 		}
 	}
 	if c.message = readAs(own, servers); err != nil {
-		c.message = newerServes + "; " + refusedAs(err) + "; the rest counts"
+		c.message = c.differs + "; " + refusedAs(err) + "; the rest counts"
 	}
 	if c.use(cfg); c.desktop != nil && cfg.TextSize != size { // a zoom stays else
 		c.desktop.SetCell(float64(cfg.TextSize))
@@ -523,24 +524,36 @@ func (c *client) adds(text string) {
 	c.message, c.owed = c.message+text, c.owed || c.focus != nil
 }
 
-// olderServes is what the strip says while the server is an older alterm than this
-const olderServes = "an older alterm serves: `alterm update` puts this one in its place"
+// differs is what the strip says while the server is an older alterm than this, or a newer, "" for neither: which they are,
+// and the command that has the two be one
+func differs(server string) string {
+	by := ""
+	switch {
+	case wire.Older(server, core.Build):
+		by = "alterm update"
+	case wire.Older(core.Build, server):
+		by = "alterm update client"
+	default:
+		return ""
+	}
+	are, is := core.Spoken(server), core.Spoken(core.Build)
+	if a, _, _ := strings.Cut(are, " ("); !strings.HasPrefix(is, a+" (") && a != is { // else the commits tell
+		are = a
+		is, _, _ = strings.Cut(is, " (")
+	}
+	return fmt.Sprintf("the server is %s, this alterm %s: `%s`", are, is, by)
+}
 
-// newerServes is that while it is a newer one, which `alterm update server` has put there alone
-const newerServes = "a newer alterm serves: `alterm update client` has this one be it"
-
-// serves takes which alterm the server is: of an older one or a newer the strip says what has the two be one, until a key
-// or until it is not that any more
+// serves takes which alterm the server is: where that is another the strip says so, until a key or until it is not that any
+// more
 func (c *client) serves(alterm string) {
-	of := func(s string) bool { return s == olderServes || s == newerServes }
-	if said := strings.Split(c.message, "; "); slices.ContainsFunc(said, of) {
-		c.message = strings.Join(slices.DeleteFunc(said, of), "; ")
+	if said := strings.Split(c.message, "; "); c.differs != "" && slices.Contains(said, c.differs) {
+		c.message = strings.Join(slices.DeleteFunc(said, func(s string) bool { return s == c.differs }), "; ")
 		c.owed = c.owed || c.focus != nil
 	}
-	if c.older = wire.Older(core.Build, alterm); c.older {
-		c.adds(newerServes)
-	} else if wire.Older(alterm, core.Build) {
-		c.adds(olderServes)
+	c.older = wire.Older(core.Build, alterm)
+	if c.differs = differs(alterm); c.differs != "" {
+		c.adds(c.differs)
 	}
 }
 
@@ -1375,10 +1388,10 @@ var commands = [config.Commands]struct {
 	config.CommandCopy:         {run: (*client).copied, list: (*client).copiesAgain, mode: (*client).copies},
 	config.CommandPaste:        {run: func(c *client, _ *session) { c.pasted(terminal.SelectionClipboard) }},
 	config.CommandPastePrimary: {run: func(c *client, _ *session) { c.pasted(c.primary()) }},
-	config.CommandZoomIn:       {run: func(c *client, _ *session) { c.zoom(1) }},
-	config.CommandZoomOut:      {run: func(c *client, _ *session) { c.zoom(-1) }},
-	config.CommandZoomReset:    {run: func(c *client, _ *session) { c.zoom(0) }},
-	config.CommandFullscreen:   {run: func(c *client, _ *session) { c.fullscreen() }},
+	config.CommandZoomIn:       {run: func(c *client, _ *session) { c.zoom(1) }, list: func(c *client, _ *listing) { c.zoom(1) }},
+	config.CommandZoomOut:      {run: func(c *client, _ *session) { c.zoom(-1) }, list: func(c *client, _ *listing) { c.zoom(-1) }},
+	config.CommandZoomReset:    {run: func(c *client, _ *session) { c.zoom(0) }, list: func(c *client, _ *listing) { c.zoom(0) }},
+	config.CommandFullscreen:   {run: func(c *client, _ *session) { c.fullscreen() }, list: func(c *client, _ *listing) { c.fullscreen() }},
 	config.CommandSelect:       {run: (*client).enter, mode: (*client).leaveMode},
 	config.CommandSearchBack:   {run: searches(true), mode: searches(true)},
 	config.CommandSearchForth:  {run: searches(false), mode: searches(false)},
@@ -1591,6 +1604,13 @@ func (c *client) tired() {
 	}
 }
 
+// lists are the commands that open a list, whose keys leave one too, and ofWindow those of the window, whose chords do over
+// a list what they do anywhere
+var (
+	lists    = [...]config.Command{config.CommandList, config.CommandCopyList, config.CommandKeys}
+	ofWindow = [...]config.Command{config.CommandZoomIn, config.CommandZoomOut, config.CommandZoomReset, config.CommandFullscreen}
+)
+
 // choose moves through the list, shows the one chosen or leaves, by the keys that are for that, or by one
 // that opens a list
 func (c *client) choose(ev terminal.Event) {
@@ -1604,7 +1624,7 @@ func (c *client) choose(ev terminal.Event) {
 	for _, at := range [...]config.Place{config.AfterPrefix, config.Alone} {
 		if !bound && (at == config.AfterPrefix || c.chorded) {
 			cmd, bound = c.cfg.Keys[at].Command(ev)
-			bound = bound && (cmd == config.CommandList || cmd == config.CommandCopyList || cmd == config.CommandKeys)
+			bound = bound && (slices.Contains(lists[:], cmd) || at == config.Alone && slices.Contains(ofWindow[:], cmd))
 		}
 	}
 	switch {

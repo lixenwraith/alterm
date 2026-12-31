@@ -14,6 +14,14 @@ A client reads the file as it starts and by `alterm.reload`, so one that was ope
 that brings the open window to the front makes that look like a setting that does nothing. Closes with a look at the
 file's time as the window gets the focus, no timer, and the strip saying that it is newer, with the key that reads it.
 
+## A tree's lines are mended here
+
+- Priority: P2
+- Affected files: `view/rows.go`
+
+`tui.Tree` of terminal v0.50.0 has a line go on past the end of its branch, and `View.ends` draws those again. Closes
+with the terminal that has it mended (v0.50.1) in `go.mod`, and `View.ends` gone.
+
 ## The list is long with many groups
 
 - Priority: P2

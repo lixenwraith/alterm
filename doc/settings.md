@@ -185,7 +185,9 @@ script in Lua it leaves to you.
 `[window]`:
 
 - `frontend`, `"auto"`: `"window"`, `"nested"` in the terminal alterm is started from, or by where that is. The switches
-  `-window` and `-nested` go before it.
+  `-window` and `-nested` go before it. With `"window"` here alterm is nested all the same where it is started from a
+  terminal and no display is there to open a window on, as over ssh, and on a text console always. Only `-window`
+  insists.
 - `maximized`, `false`: whether the window opens filling its screen. A compositor that tiles windows takes no word of
   it.
 - `text_size`, `24`: how many pixels tall a line is, from 7 to 96. A cell is half as wide: 24 gives 12 by 24, and 17
@@ -353,11 +355,14 @@ shadow = "" # none
 
 - `border`, `{ kind = "rounded", style = "#7aa2f7" }`: the line around it: `rounded`, `light`, `heavy`, `double` or
   `ascii`.
-- `text`, `"#a9b1d6 on #1f2335"`: what it says, and the ground of all of it.
-- `muted`, `"#828bb8"`: what is said beside; `accent`, `"bold #7dcfff"`: titles; `key`, `"bold #e0af68"`: a key.
+- `text`, `"#c0caf5 on #1f2335"`: what it says, and the ground of all of it.
+- `muted`, `"#9aa5ce"`: what is said beside; `accent`, `"bold #7dcfff"`: titles; `key`, `"bold #e0af68"`: a key.
 - `selected`, `"on #2e3c64"`: the row chosen; `input`, `"on #292e42"`: the text typed.
 - `thumb`, `"#7aa2f7"`, and `track`, `"#3b4261"`: the scroll bar's part in view, and the rest of it.
 - `shadow`, `"#414868 on #15161e"`: the cells that it shades below and at the right.
+
+What a pane in the list is told apart by has the strip's colors: `unseen` for output unseen, `failed` for a command that
+failed, and `ended` for a program that is no shell.
 
 What you leave empty is chosen for you: of the text's two colors, or with no `text` of the terminal's sixteen. Nested in
 a terminal of 16 colors those alone are drawn, and with `NO_COLOR` none.
@@ -526,7 +531,8 @@ shell:
 
 ```toml
 [restore.programs]
-nvim = [{ file = "Session.vim", run = ["nvim", "-S"] }, { run = ["nvim"] }]
+nvim = [{ file = "Session.vim", run = ["nvim", "-S"] }, { run = ["nvim", "{args}"] }]
+vim = { run = ["vim", "{args}"] }
 htop = { run = ["htop"] }
 ssh = [
   { args = ["[A-Za-z0-9_][A-Za-z0-9_.@-]*"], run = ["ssh", "{1}"] },
@@ -540,8 +546,13 @@ ssh = [
   only where there are as many and each is matched whole, and `{1}` to `{64}` in `run` stand for them.
 - With the lines above `ssh me@far.lan` and `ssh -p 2222 far` come back, and nothing is typed for `ssh far uptime`, for
   `ssh -oProxyCommand=…`, nor for any argument with a control character in it.
-- A program's arguments are kept only where a line has `args` that take them, so no password given to another on its
-  command line is.
+- `"{args}"`, a word of its own in a `run` without `args`, is every argument the program had. So `nvim -p a.txt b.txt`
+  comes back on its two files. With `run = ["nvim"]` it comes back empty. A file opened later in the editor is none of
+  its arguments: for those keep a session (`:mksession`), which the first line above takes.
+- The pane's new shell begins in the directory that the program was started from, by which its files are named, though the
+  program went to another since, as with `autochdir`.
+- A program's arguments are kept only where a line has `args` or `"{args}"` that take them, so no password given to
+  another on its command line is.
 
 ## Keys
 

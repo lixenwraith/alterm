@@ -185,3 +185,26 @@ func TestThePointerGoesThroughAList(t *testing.T) {
 		t.Error("a press is taken that is the terminal's")
 	}
 }
+
+// Over a list the chords of the window's own commands do what they do anywhere, and the list stays: its text larger and
+// smaller, and full screen. A key that they have behind the prefix alone is the list's, or typed
+func TestTheWindowsChordsCountOverAList(t *testing.T) {
+	for _, opens := range []string{"ctrl_b s", "f1"} {
+		c, d := windowed(set(t, "[keys.window]\nzoom_in = [\"prefix =\", \"ctrl_=\"]\nfullscreen = \"f11\"\n[keys.alterm]\nkeys = \"f1\"\n"), 0)
+		pressed(t, c, opens)
+		for _, of := range []struct {
+			key  string
+			cell float64
+		}{{"ctrl_=", 26}, {"ctrl_=", 28}, {"ctrl_-", 26}, {"ctrl_0", 24}, {"=", 24}} {
+			if pressed(t, c, of.key); d.Cell() != of.cell || c.list == nil {
+				t.Errorf("behind %s %s has a line be %v pixels, want %v, and the list is there: %v", opens, of.key, d.Cell(), of.cell, c.list != nil)
+			}
+		}
+		if typed := c.list.sheet != nil && c.list.sheet.typed == "="; typed != (opens == "f1") {
+			t.Errorf("behind %s = is typed: %v", opens, typed)
+		}
+		if pressed(t, c, "f11"); len(d.fills) != 1 || !d.fills[0] {
+			t.Errorf("behind %s it does not fill the screen", opens)
+		}
+	}
+}

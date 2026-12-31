@@ -5,7 +5,7 @@
 #
 # ============================================ THE LOOK ============================================
 [window] # the window alterm opens; nested in a terminal, frontend alone counts
-frontend = "auto"    # where alterm draws: window, nested in the terminal it is started from, or auto, by where that is
+frontend = "auto"    # where alterm draws: window, but nested where no display is; nested; or auto, by where it is started
 maximized = false    # whether the window opens filling its screen
 text_size = 24       # the pixels a line is tall as the window opens, from 7 to 96
 zoom_modifier = "ctrl" # held, the wheel zooms: ctrl, alt or shift; empty, never
@@ -64,8 +64,8 @@ step = 5              # the cells that keys.layout.border_left and its like move
 [overlay] # what stands over the panes, as the keys; a terminal of 16 colors draws it in those, one of none in its two
 # the line around it: rounded, light, heavy, double or ascii; and its style
 border = { kind = "rounded", style = "#7aa2f7" }
-text = "#a9b1d6 on #1f2335" # what it says, and the ground of all; empty, the sixteen and the terminal's own two
-muted = "#828bb8"           # what is said beside
+text = "#c0caf5 on #1f2335" # what it says, and the ground of all; empty, the sixteen and the terminal's own two
+muted = "#9aa5ce"           # what is said beside
 accent = "bold #7dcfff"     # its title and headings
 key = "bold #e0af68"        # a key
 selected = "on #2e3c64"     # the row chosen
@@ -134,8 +134,9 @@ every = 60           # the seconds from one save to the next, up to 86400; 0, no
 history = 0          # the last lines of each session kept with them, up to 1000000; 0, none
 
 # programs run again in their panes, by name: what is typed to the pane's new shell, or a list, of which the first
-# whose file is in the pane's directory, and whose args match those the program had, an expression for each:
-# nvim = [{ file = "Session.vim", run = ["nvim", "-S"] }, { run = ["nvim"] }]
+# whose file is in the pane's directory, and whose args match those the program had, an expression for each; "{args}" is
+# all that it had, as the files it was given:
+# nvim = [{ file = "Session.vim", run = ["nvim", "-S"] }, { run = ["nvim", "{args}"] }]
 # ssh = { args = ["[A-Za-z0-9_][A-Za-z0-9_.@-]*"], run = ["ssh", "{1}"] }
 [restore.programs]
 

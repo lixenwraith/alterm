@@ -40,6 +40,7 @@ _arguments -C \
 	'(-window)-nested[draw in the terminal alterm was started from]' \
 	'(-nested)-window[open a window]' \
 	'-server[be the server]' \
+	'-version[say which alterm this is, and which the server is]' \
 	'-anyway[be the server though the settings are refused]' \
 	'-again[be the client that an update starts again]:descriptor' \
 	'1:command:->verb' \

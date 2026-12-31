@@ -38,7 +38,11 @@ func aSheet() *Sheet {
 }
 
 // sixteens is a theme of the terminal's own colors and the sixteen
-var sixteens = Theme{Theme: tui.Theme16, Key: tui.ANSI(3, terminal.AttrBold)}
+var sixteens = func() Theme {
+	th := Theme{Theme: tui.Theme16, Key: tui.ANSI(3, terminal.AttrBold)}
+	th.Glyphs.Pointer = th.Glyphs.Focus
+	return th
+}()
 
 // A sheet stands over the panes with a border, its title and what its keys do on that. It has its parts under their headings,
 // what each key does beside it, its name at the right where there is room, and under them what the one chosen says; a key
@@ -62,7 +66,7 @@ func TestASheetIsLaidOutInColumns(t *testing.T) {
 		in("tab  it holds panes"),
 		named("  ctrl_b c · ctrl_shift_t   open a tab", "tab.new"), named("  -                         move it", "tab.move_next"),
 		named("  ctrl_b ctrl_left · ctrl_b alt_left   wider than the keys' columns", "tab.left"), in(""),
-		in("pane  one session"), named("▸ ctrl_b x                  end it", "pane.close"), named("  f1                        sync it", "pane.sync"), in(""), in(""), in(""),
+		in("pane  one session"), named("▌ ctrl_b x                  end it", "pane.close"), named("  f1                        sync it", "pane.sync"), in(""), in(""), in(""),
 		rule("enter runs it"), in("end it"), in("[keys.tab] new = \"prefix c\""),
 		x("└" + strings.Repeat("─", 96) + "┘"), strings.Repeat("x", 100),
 	}
@@ -178,8 +182,95 @@ func TestATextIsCutWhereItEnds(t *testing.T) {
 		n    int
 		want string
 	}{{"abc", 3, "abc"}, {"abcd", 3, "ab…"}, {"ab cd", 4, "ab…"}, {"漢字漢", 5, "漢字…"}, {"漢字漢", 4, "漢…"}, {"abc", 0, ""}, {"abc", -2, ""}, {"abc", 1, "…"}} {
-		if got := cut(c.s, c.n); got != c.want {
+		if got := new(View).cut(c.s, c.n); got != c.want {
 			t.Errorf("%q in %d columns is %q, want %q", c.s, c.n, got, c.want)
+		}
+	}
+}
+
+// aTree is two groups with a tab and two, and the panes of those
+func aTree() []Row {
+	f := func(text string, as Role) Field { return Field{Text: text, As: as} }
+	pane := func(id, dir, program, heard, focus string) Row {
+		return Row{Depth: 2, Cells: []Field{f(id, RoleMuted), {Text: dir, Path: true}, f(program, RoleGood)}, Ends: []Field{f("", RoleWrong), f(heard, RoleAlert), f(focus, RoleMuted)}}
+	}
+	return []Row{{Cells: []Field{f("main", RoleAccent)}, Ends: []Field{f("2 tabs, 3 panes", RoleMuted)}},
+		{Depth: 1, Cells: []Field{f("tab 1", RoleKey), f("", RoleText)}, Ends: []Field{f("shown", RoleGood)}}, pane(" 1", "~/git/of/terminal", "bash", "", "focus"), pane("12", "far:/", "ssh", "unseen", ""),
+		{Depth: 1, Cells: []Field{f("tab 2", RoleKey), f("notes", RoleText)}}, pane(" 3", "~", "bash", "bell", ""),
+		{Cells: []Field{f("work", RoleAccent)}, Ends: []Field{f("1 tab, 1 pane", RoleMuted)}}, {Depth: 1, Cells: []Field{f("tab 1", RoleKey)}, Ends: []Field{f("shown", RoleGood)}}, pane(" 4", "~/\u6f22/x", "nvim", "", "")}
+}
+
+// A tree has each of its columns below one another as deep as they are, what is said at the ends too, and lines that end
+// with their branch; a path gives way at its beginning where the rows have no room, and its last name stands out
+func TestATreesRowsHaveTheirColumns(t *testing.T) {
+	for w, want := range map[int][]string{
+		60: {
+			"  main                              2 tabs, 3 panes",
+			"  ├─ tab 1                                    shown",
+			"▌ │ ├─  1  ~/git/of/terminal  bash            focus",
+			"  │ └─ 12  far:/              ssh     unseen",
+			"  └─ tab 2  notes",
+			"    └─  3  ~                  bash    bell",
+			"  work                                1 tab, 1 pane",
+			"  └─ tab 1                                    shown",
+			"    └─  4  ~/漢/x             nvim"},
+		50: {
+			"  main                         2 tabs, 3 panes",
+			"  ├─ tab 1                               shown",
+			"▌ │ ├─  1  …of/terminal  bash            focus",
+			"  │ └─ 12  far:/         ssh     unseen",
+			"  └─ tab 2  notes",
+			"    └─  3  ~             bash    bell",
+			"  work                           1 tab, 1 pane",
+			"  └─ tab 1                               shown",
+			"    └─  4  ~/漢/x        nvim"},
+	} {
+		var v single
+		v.Theme = sixteens
+		v.Resize(w, 14)
+		l := &List{Title: "t", Rows: aTree(), Selected: 2}
+		v.Draw(&shot{Screen: screen(w, slices.Repeat([]string{""}, 13)...), List: l})
+		var got []string
+		for y := range l.body.H {
+			row := ""
+			for _, c := range v.Cells[(l.body.Y+y)*w+l.body.X:][:l.body.W] {
+				if c.Attrs&terminal.AttrSpacer == 0 {
+					row += string(max(c.Rune, ' '))
+				}
+			}
+			got = append(got, strings.TrimRight(row, " "))
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%d columns wide the tree is\n%s\nwant\n%s", w, strings.Join(got, "\n"), strings.Join(want, "\n"))
+		}
+	}
+}
+
+// At any size the row chosen is in view, and no wide rune is there by half
+func TestATreeFitsAnySize(t *testing.T) {
+	r := rand.New(rand.NewPCG(5, 5))
+	for range 3000 {
+		rows := aTree()
+		for i := range rows {
+			for c := range rows[i].Cells {
+				if r.IntN(4) == 0 {
+					rows[i].Cells[c].Text = strings.Repeat([]string{"漢", "/a", "x", "é/"}[r.IntN(4)], r.IntN(20))
+				}
+			}
+		}
+		var v single
+		v.Theme = sixteens
+		w, h := 1+r.IntN(90), 1+r.IntN(20)
+		v.Resize(w, h)
+		l := &List{Title: "t", Hint: "h", Rows: rows, Selected: r.IntN(len(rows))}
+		v.Draw(&shot{Screen: screen(w, make([]string, h)...), List: l})
+		for i, c := range v.Cells {
+			if lead, spacer := i%w+1 < w && v.Cells[i+1].Attrs&terminal.AttrSpacer != 0, i%w > 0 && v.Cells[i-1].Attrs&terminal.AttrWide != 0; (c.Attrs&terminal.AttrWide != 0) != lead || (c.Attrs&terminal.AttrSpacer != 0) != spacer {
+				t.Fatalf("%dx%d: cell %d,%d is half of a wide rune's", w, h, i%w, i/w)
+			}
+		}
+		if h > 2 && (l.Selected < l.from || l.Selected >= l.from+l.body.H) {
+			t.Fatalf("%dx%d: row %d is not among the %d from %d on", w, h, l.Selected, l.body.H, l.from)
 		}
 	}
 }

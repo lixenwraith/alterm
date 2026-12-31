@@ -83,6 +83,21 @@ func onSlowTTY(t *testing.T, cfg config.Config, late time.Duration, script strin
 
 func (o *tty) types(keys string) { o.sends <- []byte(keys) }
 
+// Settings that ask for a window have alterm be nested in a terminal where there is no display to open one on, as on a text
+// console, and where the one named is not there; but a flag that asks for one says why there is none
+func TestAWindowOfTheSettingsIsNestedWhereNoneOpens(t *testing.T) {
+	const run = `DISPLAY=%s WAYLAND_DISPLAY= TERMINAL_WINDOW= TERM=%s "$0" %s -config "$1"; echo "it ended with $?"`
+	cfg := own(t, "echo ready\nread -r _\n", "window.frontend = \"window\"\n")
+	for _, of := range [][2]string{{"", "xterm"}, {":9999", "xterm"}, {":9999", "linux"}} {
+		o := onTTY(t, cfg, fmt.Sprintf(run, of[0], of[1], ""))
+		o.says("ready")
+		client.Kill(cfg, client.Ask{Group: "main"})
+		o.says("it ended with 0")
+	}
+	o := onTTY(t, cfg, fmt.Sprintf(run, "", "linux", "-window"))
+	o.says("it ended with 1")
+}
+
 // goes closes the far end as a terminal that goes away does, and returns the status the
 // script ends with. PTY.Close may signal the client itself ahead of the hang-up, and a
 // second signal that finds the first one's event unread ends a client by itself.

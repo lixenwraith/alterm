@@ -834,20 +834,85 @@ func (c *client) relist() {
 	if len(l.to) > 0 {
 		was = l.to[l.view.Selected]
 	}
-	l.to, l.view.Lines, l.view.Title = nil, nil, "groups, tabs and panes"
+	l.to, l.view.Rows, l.view.Title = nil, nil, "groups, tabs and panes"
 	l.view.Hint = fmt.Sprintf("%v shows one, %v leaves", c.listKey(config.CommandListChoose), c.listKey(config.CommandListLeave))
-	lines(&c.tree, func(to target, line string) {
-		if to.tab == 0 {
-			line = "group " + line
-		} else if to.pane == 0 {
-			line = "  tab" + line[1:]
-		}
-		l.to, l.view.Lines = append(l.to, to), append(l.view.Lines, line)
-	}, func(p *wire.Pane) []string { return nil })
+	c.rowsOf(func(to target, row view.Row) { l.to, l.view.Rows = append(l.to, to), append(l.view.Rows, row) })
 	if i := slices.Index(l.to, was); i >= 0 {
 		l.view.Selected = i
 	}
 	l.view.Selected, c.owed = max(min(l.view.Selected, len(l.to)-1), 0), true
+}
+
+// shells are the programs that a pane has most often, whose name tells it from no other
+var shells = []string{"ash", "bash", "csh", "dash", "elvish", "fish", "ksh", "mksh", "nu", "sh", "tcsh", "zsh"}
+
+// rowsOf has do take a row for each group, each tab and each pane, in their order: of a pane its session's number, where
+// its program is and which that is, a shell's muted as most are one, and the title that another set; and at the end what
+// tells it from the others
+func (c *client) rowsOf(do func(to target, row view.Row)) {
+	tabs, panes := c.tree.Tabs, c.tree.Panes // as lines has them
+	digits := 1
+	for i := range panes {
+		digits = max(digits, len(strconv.Itoa(int(panes[i].ID))))
+	}
+	for _, g := range c.tree.Groups {
+		n := 0
+		for _, tab := range tabs[:len(g.Tabs)] {
+			for _, part := range tab.Parts {
+				n += min(1, max(1-int(part.Of), 0))
+			}
+		}
+		do(target{group: g.ID}, view.Row{Cells: []view.Field{{Text: g.Name, As: view.RoleAccent}}, Ends: []view.Field{{Text: counted(len(g.Tabs), "tab") + ", " + counted(n, "pane"), As: view.RoleMuted}}})
+		for i, tab := range tabs[:len(g.Tabs)] {
+			row := view.Row{Depth: 1, Cells: []view.Field{{Text: fmt.Sprintf("tab %d", i+1), As: view.RoleKey}, {Text: tab.Name}}}
+			if tab.ID == g.Shown {
+				row.Ends = []view.Field{{Text: "shown", As: view.RoleGood}}
+			}
+			do(target{group: g.ID, tab: tab.ID}, row)
+			for _, part := range tab.Parts {
+				if part.Of > 0 {
+					continue
+				}
+				p := &panes[0]
+				panes = panes[1:]
+				do(target{g.ID, tab.ID, p.ID}, c.rowOf(&tab, p, digits))
+			}
+		}
+		tabs = tabs[len(g.Tabs):]
+	}
+}
+
+func (c *client) rowOf(tab *wire.Tab, p *wire.Pane, digits int) view.Row {
+	program, title := view.Field{Text: p.Program, As: view.RoleGood}, view.Field{Text: p.Title, As: view.RoleMuted}
+	if slices.Contains(shells, p.Program) {
+		program.As, title.Text = view.RoleMuted, "" // its own says where it is once more
+	}
+	row := view.Row{Depth: 2, Cells: []view.Field{{Text: fmt.Sprintf("%*d", digits, p.ID), As: view.RoleMuted}, {Text: dirOf(p), Path: true}, program, title}}
+	heard, failed, focus := view.Field{As: view.RoleAlert}, view.Field{As: view.RoleWrong}, view.Field{As: view.RoleMuted}
+	switch {
+	case p.Rang:
+		heard.Text = "bell"
+	case p.Wrote:
+		heard.Text = "unseen"
+	}
+	if p.Command.Status > 0 && p.Command.Mark != core.MarkOutput {
+		failed.Text = fmt.Sprintf("exit %d", p.Command.Status)
+	}
+	switch {
+	case tab.Focus == p.ID && tab.Fill:
+		focus.Text = "fills"
+	case tab.Focus == p.ID && len(tab.Parts) > 1:
+		focus.Text = "focus"
+	}
+	row.Ends = []view.Field{failed, heard, focus}
+	return row
+}
+
+func counted(n int, of string) string {
+	if n == 1 {
+		return "1 " + of
+	}
+	return fmt.Sprintf("%d %ss", n, of)
 }
 
 // moves has the list's line d on from the one chosen be that, or the last there is that way

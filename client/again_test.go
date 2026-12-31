@@ -85,7 +85,7 @@ func TestAClientBeginsAgainAsItWas(t *testing.T) {
 	for group, want := range map[string]uint32{"beside": 2, "gone": 1} {
 		term, cfg := newFake(40, 3), set(t, "[clipboard]\nkept = 1\n")
 		played := listen(t, func(s *script) {
-			s.expect(&wire.Hello{})
+			s.expect(&wire.Hello{Alterm: thisAlterm})
 			s.send(&wire.Hello{})
 			s.expect(watch(cfg))
 			tree := ofTabs(0, 0, 1)

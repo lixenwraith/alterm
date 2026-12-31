@@ -941,7 +941,7 @@ func (s *server) save(l *list, k *chest) error {
 		group := ss.prog.Group()
 		ss.entitle(group) // so the title is that group's, as the next server takes it
 		ss.mu.Lock()
-		ss.tells("", nil, false, "", group) // what it did since it was looked at last
+		ss.tells("", leftBy{}, "", group) // what it did since it was looked at last
 		ss.mu.Unlock()
 		st, began := ss.prog.State(), int64(0)
 		if ss.command.Began != 0 {
@@ -1048,7 +1048,7 @@ func (s *server) leads(path string) string {
 	}{
 		{follow, "1 client starts again as this alterm", "%d clients start again as this alterm"},
 		{are, "1 client is this alterm already", "%d clients are this alterm already"},
-		{stay, "1 client is too old to start again by itself: leave it and start alterm again", "%d clients are too old to start again by themselves: leave them and start alterm again"},
+		{stay, "1 client is from before v0.54.0 and cannot start again by itself: close it, and start alterm again", "%d clients are from before v0.54.0 and cannot start again by themselves: close them, and start alterm again"},
 	} {
 		if of.n == 1 {
 			says = append(says, of.one)

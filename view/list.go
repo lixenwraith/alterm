@@ -7,10 +7,11 @@ import (
 	"github.com/lixenwraith/terminal/tui"
 )
 
-// List is lines over the panes under a title, or a Sheet's rows, Selected marked, and at their foot what its keys do
+// List is lines over the panes under a title, or Rows, or a Sheet's, Selected marked, and at their foot what its keys do
 type List struct {
 	Title, Hint string
 	Lines       []string
+	Rows        []Row  // nil for those
 	Sheet       *Sheet // nil for those
 	Selected    int
 
@@ -88,7 +89,7 @@ func (r *SheetRow) width() (n int) {
 // Size is how many there are to choose from
 func (l *List) Size() int {
 	if l.Sheet == nil {
-		return len(l.Lines)
+		return max(len(l.Lines), len(l.Rows))
 	}
 	n := 0
 	for _, p := range l.Sheet.Parts {
@@ -202,23 +203,29 @@ func (v *View) list(l *List) {
 		for _, line := range l.Lines {
 			w = max(w, columns(line)+2)
 		}
+		wide, needs := widthsOf(l.Rows)
+		w = max(w, needs)
 		foot := 0
 		if l.Hint != "" {
 			w, foot = max(w, columns(l.Hint)+6), 1
 		}
-		in, box := v.raise(w, len(l.Lines)+foot, l.Title)
+		in, box := v.raise(w, l.Size()+foot, l.Title)
 		if in.H > 1 && foot > 0 {
 			in.Rule(in.H-1, "", l.Hint, th)
 			in.H--
 		}
 		l.lines = l.lines[:0]
-		for i := range l.Lines {
+		for i := range l.Size() {
 			l.lines = append(l.lines, i)
 		}
 		l.lay(in, box, th)
-		for y := range min(in.H, len(l.lines)-l.from) {
-			i := l.from + y
-			v.text(in, 2, y, cut(l.Lines[i], in.W-2), th.On(on(i == l.Selected, th)))
+		if l.Rows != nil {
+			v.rows(l, in, wide, max(needs-in.W, 0), th)
+		} else {
+			for y := range min(in.H, len(l.lines)-l.from) {
+				i := l.from + y
+				v.text(in, 2, y, v.cut(l.Lines[i], in.W-2), th.On(on(i == l.Selected, th)))
+			}
 		}
 	}
 	v.paintRaised()
@@ -265,7 +272,7 @@ func (v *View) sheet(l *List, th tui.Theme) {
 	}
 	in.TextField(&s.search, tui.TextFieldOpts{Placeholder: seeks, Prefix: "/ ", Focused: true, Theme: th})
 	if head > 2 {
-		v.text(in, 0, 1, cut(s.Notes, in.W), th.Faint(th.Muted, th.Raised))
+		v.text(in, 0, 1, v.cut(s.Notes, in.W), th.Faint(th.Muted, th.Raised))
 	}
 	if head > 1 {
 		in.Rule(head-1, "", fmt.Sprintf("%d of %d", l.Size(), s.Of), th)
@@ -289,8 +296,8 @@ func (v *View) sheet(l *List, th tui.Theme) {
 		switch line := l.lines[l.from+y]; {
 		case line <= headed:
 			p := &s.Parts[headed-line]
-			to := v.text(body, 0, y, cut(p.Name, body.W), th.Ink(th.Accent, th.Raised)) + 2
-			v.text(body, to, y, cut(p.Says, body.W-to), th.Faint(th.Muted, th.Raised))
+			to := v.text(body, 0, y, v.cut(p.Name, body.W), th.Ink(th.Accent, th.Raised)) + 2
+			v.text(body, to, y, v.cut(p.Says, body.W-to), th.Faint(th.Muted, th.Raised))
 			marksIn(body, y, s.Words)
 		case line >= 0:
 			i := line
@@ -299,15 +306,15 @@ func (v *View) sheet(l *List, th tui.Theme) {
 			}
 			r := &s.Parts[at].Rows[i]
 			if v.sheetRow(s, r, body, y, line == l.Selected, th); foot > 0 && line == l.Selected {
-				v.text(in, 0, in.H-2, cut(r.Says, in.W), th.Text)
-				v.text(in, 0, in.H-1, cut(s.Foot, in.W), th.Faint(th.Muted, th.Raised))
+				v.text(in, 0, in.H-2, v.cut(r.Says, in.W), th.Text)
+				v.text(in, 0, in.H-1, v.cut(s.Foot, in.W), th.Faint(th.Muted, th.Raised))
 				marksIn(in, in.H-2, s.Words)
 				marksIn(in, in.H-1, s.Words)
 			}
 		}
 	}
 	if n == 0 {
-		v.text(body, 0, 0, cut("nothing here has all of that", body.W), th.Text)
+		v.text(body, 0, 0, v.cut("nothing here has all of that", body.W), th.Text)
 	}
 }
 
@@ -337,6 +344,6 @@ func (v *View) sheetRow(s *Sheet, r *SheetRow, in tui.Region, y int, chosen bool
 		v.text(in, last-columns(r.Name), y, r.Name, lead)
 		last -= columns(r.Name) + 2
 	}
-	v.text(in, end+3, y, cut(r.Says, last-end-3), says)
+	v.text(in, end+3, y, v.cut(r.Says, last-end-3), says)
 	marksIn(in, y, s.Words)
 }
