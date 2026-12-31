@@ -215,7 +215,7 @@ func TestAStartLeavesOutWhatIsRefused(t *testing.T) {
 		{good + "[strip]\nat = \"left\"\nalign = \"center\"\nright = [{ text = \"a\" }, { time = \"%Q\" }]\n", good + "[strip]\nalign = \"center\"\n", true, false, true},
 		{good + "[colors]\npalette = \"red\"\nforeground = \"#102030\"\nbackground = \"red\"\n", good + "[colors]\nforeground = \"#102030\"\n", true, false, true}, // of another type
 		{good + "[keys.tab]\nnew = \"prefix c\"\n[keys.pane]\nclose = \"prefix c\"\nfill = \"prefix z\"\n", good + "[keys.tab]\nnew = \"prefix c\"\n[keys.pane]\nfill = \"prefix z\"\n", true, false, true},
-		{good + "[keys]\nprefix = \"\"\nrepeats = [\"tab.next\"]\n", good + "[keys]\nrepeats = [\"tab.next\"]\n", true, false, true}, // for which the defaults type
+		{good + "[keys]\nprefix = \"\"\ntab.new = \"prefix e\"\n", good + "[keys]\nprefix = \"\"\n", true, false, true}, // for which that types
 		{good + "[programs]\n\"a b\" = { run = [] }\nc = { run = [\"d\"] }\n[keys.program]\n\"a b\" = \"f1\"\nc = \"f2\"\n", good + "[programs]\nc = { run = [\"d\"] }\n[keys.program]\nc = \"f2\"\n", true, false, true},
 		{good + "[foo]\nbar = { a = 1 }\n[[foo.b]]\nc = 1\n", good, true, false, true}, {good + "[clipboard]\nprogram_copy = \"no\"\nkept = 3\n", good + "[clipboard]\nkept = 3\n", true, false, false},
 		{"clipboard = 3\n" + good, good, true, false, false},
@@ -301,7 +301,7 @@ func TestAValueAltermCannotUseIsRefusedByItsKey(t *testing.T) {
 		"[keys]\npane.close = [\"prefix &\", \"prefix p\"]\ntab.prev = \"prefix p\"": "keys.pane.close: prefix p is tab.prev's key",
 		"[keys]\ntab.new = [\"prefix c\", 3]":                                        "keys.tab.new[1]: ",
 		"[keys]\ntab.new = \"prefix ctrl_b\"":                                        "keys.tab.new: ctrl_b is the prefix",
-		`keys.prefix = ""`:                                                           "keys.tab.new: c types",
+		"keys.prefix = \"\"\nkeys.tab.new = \"prefix c\"":                            "keys.tab.new: c types",
 		"[keys]\nalterm.list = 3":                                                    "keys.alterm.list: ",
 		"[links]\nmodifier = \"super\"":                                              "links.modifier: \"super\" is not ctrl, alt or shift",
 		"[links]\nschemes = [\"http://\"]":                                           "links.schemes: \"http://\" is no scheme",
@@ -425,8 +425,8 @@ func TestTheFileWinsOverADefault(t *testing.T) {
 		return keys
 	}
 	for text, set := range map[string]func(behind, alone Keys, cfg *Config){
-		"[keys.pane]\nsplit_down = \"prefix -\"": func(behind, alone Keys, cfg *Config) {
-			behind[CommandSplitDown], behind[CommandZoomOut] = is("-"), nil // which keeps the one pressed alone
+		"[keys.pane]\nsplit_down = \"prefix n\"": func(behind, alone Keys, cfg *Config) {
+			behind[CommandSplitDown], behind[CommandNext] = is("n"), nil // which keeps the one pressed alone
 		},
 		"[keys]\npane.close = [\"prefix shift_n\", \"prefix c\"]\nalterm.list = [\"f2\", \"ctrl_+\"]": func(behind, alone Keys, cfg *Config) {
 			behind[CommandKill], behind[CommandNew], behind[CommandList] = is("N", "c"), nil, nil
@@ -437,6 +437,10 @@ func TestTheFileWinsOverADefault(t *testing.T) {
 		},
 		"[keys.select]\ndrop = \"y\"": func(_, _ Keys, cfg *Config) {
 			cfg.Keys[InMode][CommandDrop], cfg.Keys[InMode][CommandCopy] = is("y"), is("enter")
+		},
+		"[keys]\nprefix = \"\"\npane.close = [\"prefix f5\", \"f6\"]": func(behind, alone Keys, cfg *Config) { // pressed alone a default takes no key from a program
+			clear(behind)
+			cfg.Prefix, behind[CommandKill], alone[CommandKill] = Chord{}, is("f5"), is("f6")
 		},
 		"keys.prefix = \"c\"": func(behind, _ Keys, cfg *Config) { cfg.Prefix, behind[CommandNew] = is("c")[0], nil },
 		"keys.prefix = \"k\"": func(_, _ Keys, cfg *Config) { cfg.Prefix, cfg.Keys[OverList][CommandLineUp] = is("k")[0], is("up") },
@@ -616,7 +620,7 @@ func TestEachKeyOfAListRunsItsCommand(t *testing.T) {
 		want Command // Commands for none
 	}{
 		{AfterPrefix, event(char, 'c', 0, 0, "c", 0), CommandNew}, {AfterPrefix, folded(terminal.KeyCtrlC, 0, 0), CommandNew},
-		{AfterPrefix, folded(char, 'с', 0), CommandNew}, {AfterPrefix, folded(char, '&', 0), Commands},
+		{AfterPrefix, folded(char, 'с', 0), CommandNew}, {AfterPrefix, folded(char, 'x', 0), Commands},
 		{Alone, event(char, '=', 0, 0, "", ctrl), CommandZoomIn}, {Alone, event(char, '=', '+', 0, "", ctrl|shift), CommandZoomIn},
 		{Alone, event(char, '+', 0, 0, "", ctrl), CommandZoomIn}, {Alone, event(char, '=', '+', 0, "+", shift), Commands},
 	} {

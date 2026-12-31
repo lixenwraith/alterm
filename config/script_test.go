@@ -236,7 +236,7 @@ on.back = function() alterm.run("no such") end`, "a.lua", false)
 		"strip.left = { { text = 'a', when = print } }":    "a.lua, line 1: print is not there for a script",
 		"programs.a = { run = { function() end } }":        "a.lua, line 1: programs.a.run[0]: it takes no function",
 		"\n\nstrip.left = { { text = 'a', style = 'x' } }": "a.lua, line 3: strip.left[0].style: \"x\" is no style as \"bold #rrggbb on #rrggbb\" is, or a part of that",
-		"\nkeys.prefix = ''\nlocal x = 1":                  "a.lua, line 2: keys.tab.new: c types, which a key pressed alone must not, and there is no prefix",
+		"\nkeys.prefix = ''\nkeys.tab.new = 'prefix c'":    "a.lua, line 3: keys.tab.new: c types, which a key pressed alone must not, and there is no prefix",
 		"session.history = 5":                              "a.lua, line 1: session.history: it is the server's, which reads the settings file alone",
 		"\nsession = { shell = 'sh' }":                     "a.lua, line 2: session.shell: it is the server's, which reads the settings file alone",
 		"cursor.colour = 1":                                "a.lua, line 1: unknown key \"cursor.colour\"",

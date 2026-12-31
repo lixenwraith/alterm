@@ -137,7 +137,8 @@ it always did.
   there does nothing but have the strip say so.
 - A password's prompt, a program that asks, a shell within the shell and one with no marks are typed to as always. But
   a prompt's marks are any program's to print: behind a file that holds them, shown by the same command, a line may be
-  edited where a program reads. What is typed there shows, and goes to it with Enter alone.
+  edited where a program reads. What is typed there shows, and goes to it with Enter alone. Where the terminal shows
+  nothing of what is typed, as for a password, no line is, and [the tab has a mark](settings.md#the-strip).
 - The shell has the line where the pane loses the focus or the client ends. Two clients on a pane have a line each: the
   one entered is what runs.
 - In a tab that is synced each key goes to the shells as it is pressed, as with the setting off, and the line is alterm's

@@ -1083,6 +1083,7 @@ func (c *client) update(m wire.Message) error {
 		s.fails.was = s.screen.State
 	}
 	cols, modes, lines := s.screen.State.Cols, s.screen.State.Modes, s.screen.State.Lines
+	c.untold = c.untold || (u.State.Modes^modes)&wire.ModeNoEcho != 0
 	s.screen.State, s.seq, s.owes, s.applied = u.State, u.Seq, true, true
 	if len(s.screen.Wraps) != len(u.Wraps) {
 		s.screen.Wraps = make([]uint64, len(u.Wraps))
@@ -1309,22 +1310,27 @@ var commands = [config.Commands]struct {
 		c.put(&wire.Kill{Session: s.id, N: c.numbers})
 	}},
 	config.CommandList:       {run: (*client).listed, list: (*client).unlist},
+	config.CommandKeys:       {run: (*client).listKeys, list: (*client).unlist},
 	config.CommandListChoose: {list: (*client).chosen},
 	config.CommandListLeave:  {list: (*client).unlist},
 	config.CommandCopyList:   {run: (*client).listCopies, list: (*client).unlist},
 	config.CommandPageUp: {run: func(c *client, s *session) { c.scroll(s, c.page(s)) }, back: true,
+		list: steps(func(l *listing) int { return -l.view.Page() }),
 		mode: down(func(c *client, s *session) int { return -c.page(s) }, true)},
 	config.CommandPageDown: {run: func(c *client, s *session) { c.scroll(s, -c.page(s)) }, back: true,
+		list: steps(func(l *listing) int { return l.view.Page() }),
 		mode: down((*client).page, true)},
 	config.CommandLineUp: {run: func(c *client, s *session) { c.scroll(s, 1) }, back: true,
-		list: func(_ *client, l *listing) { l.view.Selected = max(l.view.Selected-1, 0) },
+		list: steps(func(*listing) int { return -1 }),
 		mode: down(func(*client, *session) int { return -1 }, false)},
 	config.CommandLineDown: {run: func(c *client, s *session) { c.scroll(s, -1) }, back: true,
-		list: func(_ *client, l *listing) { l.view.Selected = min(l.view.Selected+1, len(l.view.Lines)-1) },
+		list: steps(func(*listing) int { return 1 }),
 		mode: down(func(*client, *session) int { return 1 }, false)},
 	config.CommandTop: {run: func(c *client, s *session) { c.scroll(s, held(s)) }, back: true,
+		list: steps(func(l *listing) int { return -l.view.Size() }),
 		mode: (*client).oldest},
 	config.CommandLive: {run: func(c *client, s *session) { c.scroll(s, -s.screen.Back) }, back: true,
+		list: steps(func(l *listing) int { return l.view.Size() }),
 		mode: (*client).newest},
 	config.CommandCopy:         {run: (*client).copied, list: (*client).copiesAgain, mode: (*client).copies},
 	config.CommandPaste:        {run: func(c *client, _ *session) { c.pasted(terminal.SelectionClipboard) }},
@@ -1548,16 +1554,36 @@ func (c *client) tired() {
 // choose moves through the list, shows the one chosen or leaves, by the keys that are for that, or by one
 // that opens a list
 func (c *client) choose(ev terminal.Event) {
+	if c.message != "" {
+		c.message, c.owed = "", true
+	}
 	cmd, bound := c.cfg.Keys[config.OverList].Command(ev)
+	if c.list.sheet != nil && c.list.sheet.pressed(c, c.list, ev, cmd, bound) {
+		return
+	}
 	for _, at := range [...]config.Place{config.AfterPrefix, config.Alone} {
 		if !bound && (at == config.AfterPrefix || c.chorded) {
 			cmd, bound = c.cfg.Keys[at].Command(ev)
-			bound = bound && (cmd == config.CommandList || cmd == config.CommandCopyList)
+			bound = bound && (cmd == config.CommandList || cmd == config.CommandCopyList || cmd == config.CommandKeys)
 		}
 	}
-	if bound && commands[cmd].list != nil {
+	switch {
+	case !bound || commands[cmd].list == nil:
+		return
+	case cmd == config.CommandListChoose:
+		c.enters(c.list)
+	default:
 		commands[cmd].list(c, c.list)
-		c.owed = true
+	}
+	c.owed = true
+}
+
+// enters shows or pastes what is chosen of a list, or runs it
+func (c *client) enters(l *listing) {
+	if l.sheet != nil {
+		l.sheet.runs(c, l)
+	} else {
+		c.chosen(l)
 	}
 }
 
@@ -1588,8 +1614,10 @@ func (c *client) paste(ev terminal.Event) error {
 	} else if c.list == nil && s != nil && s.mode != nil {
 		c.leaveMode(s)
 	}
-	if c.list == nil && c.pasteEdited(ev) {
-		return nil
+	if s := c.focus; c.list == nil && s != nil && s.line != nil {
+		if c.passes(s); c.pasteEdited(ev) {
+			return nil
+		}
 	}
 	c.pastesTo(ev.Text)
 	return nil

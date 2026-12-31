@@ -76,6 +76,8 @@ failed = { mark = "", style = "" } # over that, where one did that failed
 # over any tab's, the shown one's too, where what is typed in one of its panes is typed in each; the mark is among the
 # tab's, or behind its text where that has none
 synced = { mark = "=", style = "bold #ffffff on #cd0000" }
+# over the shown one's, where the terminal shows nothing of what is typed in the pane with the focus, as of a password
+hidden = { mark = "*", style = "bold #000000 on #d7af00" }
 
 # ==================================== PROGRAMS, AND WHAT THEY MAY ====================================
 [session] # a program and its screen, most often your shell: each pane has one
@@ -125,175 +127,181 @@ history = 0          # the last lines of each session kept with them, up to 1000
 # One with no "prefix" is pressed alone, in the window, and nested where [keys] nested has it so.
 # A key: ctrl_, alt_, shift_ or super_, then a character or a name, as enter, escape, space, up, page_up or f1.
 [keys]
-prefix = "ctrl_b"    # pressed twice it is sent to the program; empty, the keys behind it are pressed alone
+prefix = "ctrl_b"    # pressed twice it is sent to the program; empty, those of a file behind it are pressed alone
 nested = false       # whether the keys pressed alone count nested too; false, in the window alone
 nested_form = "full" # how the terminal alterm is nested in is asked for keys: full, or legacy, as bytes
-repeats = []         # the commands whose keys repeat behind one prefix, by name: ["layout.border_left", "tab.next"]
+# the commands whose keys repeat behind one prefix, by name
+repeats = ["layout.border_left", "layout.border_right", "layout.border_up", "layout.border_down"]
 repeat_time = 700    # the milliseconds the next press may take, from 100 to 5000
 tap_time = 500       # the milliseconds ctrl_ctrl, Ctrl tapped twice, and its like may take, from 100 to 2000
 
-[keys.group] # a group holds tabs, as a session of tmux's does, and has a name; a client shows one
-new = ""             # a new one, of the name typed
-name = ""            # another name for this one
-next = ""            # the one after, round the last
-prev = ""            # the one before
-last = ""            # the one shown before
-find = ""            # the one that has the text typed in its name
-close = ""           # end every session in it; asks first
+[keys.group] # a group holds tabs, as a session of tmux's does, and has a name
+new = "prefix C"  # start a group of the name typed
+name = "prefix $" # give the group another name
+next = "prefix )" # show the next group, the first behind the last
+prev = "prefix (" # show the group before
+last = "prefix L" # go back to the group shown before
+find = ""         # go to the group that has the text typed in its name
+close = ""        # end every session of the group; it asks first
 
 [keys.tab] # a tab holds panes, as a window of tmux's does
-new = ["prefix c", "ctrl_shift_t"]    # a new one, with a shell
-name = ""                             # name it; an empty name gives it its program's again
-next = ["prefix n", "ctrl_tab"]       # the one after, round the last
-prev = ["prefix p", "ctrl_shift_tab"] # the one before
-last = ""                             # the one shown before
-close = ""                            # end every session in it; asks first
-move_next = ""                        # move it a place on along the strip
-move_prev = ""                        # and back
-move_group = ""                       # move it to the group typed, made where there is none; this group is shown still
+new = ["prefix c", "ctrl_shift_t"]    # open a tab with a shell
+name = "prefix ,"                     # name the tab; an empty name gives it its program's again
+next = ["prefix n", "ctrl_tab"]       # show the next tab, the first behind the last
+prev = ["prefix p", "ctrl_shift_tab"] # show the tab before
+last = "prefix l"                     # go back to the tab shown before
+close = "prefix &"                    # end every session of the tab; it asks first
+move_next = ""                        # move the tab a place on along the strip
+move_prev = ""                        # move the tab a place back
+move_group = ""                       # move the tab to the group typed, made where there is none
 
-[keys.show] # the tab at a place on the strip; past the last, nothing
-tab_1 = ""
-tab_2 = ""
-tab_3 = ""
-tab_4 = ""
-tab_5 = ""
-tab_6 = ""
-tab_7 = ""
-tab_8 = ""
-tab_9 = ""
-tab_10 = ""
+[keys.show] # the tab at a place on the strip
+tab_1 = "prefix 1"  # show tab 1
+tab_2 = "prefix 2"  # show tab 2
+tab_3 = "prefix 3"  # show tab 3
+tab_4 = "prefix 4"  # show tab 4
+tab_5 = "prefix 5"  # show tab 5
+tab_6 = "prefix 6"  # show tab 6
+tab_7 = "prefix 7"  # show tab 7
+tab_8 = "prefix 8"  # show tab 8
+tab_9 = "prefix 9"  # show tab 9
+tab_10 = "prefix 0" # show tab 10
 
 [keys.pane] # a pane shows one session
-split_right = ""     # a new one at its right, in half its room and its directory
-split_down = ""      # and below it
-focus_left = ""      # the focus to the pane at its left, past the edge round to the other
-focus_right = ""
-focus_up = ""
-focus_down = ""
-fill = ""            # alone over its tab, and back
-sync = ""            # what is typed in one of the tab's panes typed in each, or no more
-close = "prefix &"   # end its session
+split_right = "prefix %"     # open a pane at the right, with a shell in the same directory
+split_down = "prefix \""     # open a pane below, with a shell in the same directory
+focus_left = "prefix left"   # go to the pane at the left, past the edge round to the other
+focus_right = "prefix right" # go to the pane at the right
+focus_up = "prefix up"       # go to the pane above
+focus_down = "prefix down"   # go to the pane below
+fill = "prefix z"            # have the pane fill its tab, and back
+sync = ""                    # type in every pane of the tab at once, and in one again
+close = "prefix x"           # end the session of the pane
 
 [keys.layout] # how the panes of a tab lie
-border_left = ""     # move the pane's border by panes.step cells
-border_right = ""
-border_up = ""
-border_down = ""
-swap_left = ""       # change places with the pane at the left
-swap_right = ""
-swap_up = ""
-swap_down = ""
-rotate = ""          # each pane to the place of the one before
-beside = ""          # side by side
-below = ""           # one below another
-tiled = ""           # in rows of as many
-main = ""            # the pane in the left half, and the rest one below another beside it
+border_left = ["prefix ctrl_left", "prefix alt_left"]    # move the border of the pane left, by panes.step cells
+border_right = ["prefix ctrl_right", "prefix alt_right"] # move the border of the pane right
+border_up = ["prefix ctrl_up", "prefix alt_up"]          # move the border of the pane up
+border_down = ["prefix ctrl_down", "prefix alt_down"]    # move the border of the pane down
+swap_left = "prefix {"                                   # change places with the pane at the left
+swap_right = "prefix }"                                  # change places with the pane at the right
+swap_up = ""                                             # change places with the pane above
+swap_down = ""                                           # change places with the pane below
+rotate = "prefix ctrl_o"                                 # move each pane to the place of the one before
+beside = "prefix alt_1"                                  # lay the panes side by side
+below = "prefix alt_2"                                   # lay the panes one below another
+tiled = "prefix alt_5"                                   # lay the panes in rows and columns
+main = "prefix alt_4"                                    # lay this pane in the left half, and the rest beside it
 
 [keys.send] # the pane to another tab
-tab_1 = ""           # to the first on the strip, and so on; this tab is shown still
-tab_2 = ""
-tab_3 = ""
-tab_4 = ""
-tab_5 = ""
-tab_6 = ""
-tab_7 = ""
-tab_8 = ""
-tab_9 = ""
-tab_10 = ""
-next = ""            # to the tab after, which is shown then
-prev = ""            # and to the one before
-new = ""             # to a tab of its own
-group = ""           # to a tab of its own in the group typed, made where there is none; this one is shown still
+tab_1 = ""       # send the pane to tab 1, and stay here
+tab_2 = ""       # send the pane to tab 2, and stay here
+tab_3 = ""       # send the pane to tab 3, and stay here
+tab_4 = ""       # send the pane to tab 4, and stay here
+tab_5 = ""       # send the pane to tab 5, and stay here
+tab_6 = ""       # send the pane to tab 6, and stay here
+tab_7 = ""       # send the pane to tab 7, and stay here
+tab_8 = ""       # send the pane to tab 8, and stay here
+tab_9 = ""       # send the pane to tab 9, and stay here
+tab_10 = ""      # send the pane to tab 10, and stay here
+next = ""        # send the pane to the next tab, and go there
+prev = ""        # send the pane to the tab before, and go there
+new = "prefix !" # send the pane to a tab of its own
+group = ""       # send the pane to a tab of its own in the group typed, and stay here
 
 [keys.view] # the pane's history: scrolled, selected and searched
-page_up = ["prefix page_up", "shift_page_up"]             # back a page
-page_down = ["prefix page_down", "shift_page_down"]       # and forth
-line_up = ["prefix up", "ctrl_shift_up"]                  # back a line
-line_down = ["prefix down", "ctrl_shift_down"]            # and forth
-top = ["prefix home", "shift_home"]                       # to the oldest line
-live = ["prefix end", "shift_end"]                        # back to the live screen
-select = ["prefix [", "prefix space", "ctrl_shift_space"] # the mode that selects by keys, [keys.select], or out of it
-search_back = ["prefix ?", "ctrl_shift_f"]                # search toward older lines
-search_forth = "prefix /"                                 # and toward newer
+page_up = ["prefix page_up", "shift_page_up"]             # scroll back a page
+page_down = ["prefix page_down", "shift_page_down"]       # scroll forth a page
+line_up = "ctrl_shift_up"                                 # scroll back a line
+line_down = "ctrl_shift_down"                             # scroll forth a line
+top = ["prefix home", "shift_home"]                       # scroll back to the oldest line
+live = ["prefix end", "shift_end"]                        # go back to the live screen
+select = ["prefix [", "prefix space", "ctrl_shift_space"] # select by the keys of [keys.select], or leave that
+search_back = "ctrl_shift_f"                              # search toward older lines
+search_forth = "prefix /"                                 # search toward newer lines
 
-[keys.shell] # the commands of a shell that marks its own, by the lines of doc/shell.md
-prompt_prev = ""     # to the prompt before
-prompt_next = ""     # and to the one after
-failed_prev = ""     # to the last command that failed, and then to the one before it
-output_select = ""   # select what the last command printed, or the one scrolled back to
-output_copy = ""     # copy that
-command_select = ""  # select its command line
-command_copy = ""    # copy that
+[keys.shell] # the commands of a shell that marks them, by the lines of doc/shell.md
+prompt_prev = ""    # go back to the prompt before
+prompt_next = ""    # go on to the next prompt
+failed_prev = ""    # go back to the last command that failed, then to the one before it
+output_select = ""  # select what the last command printed, or the one scrolled back to
+output_copy = ""    # copy what the last command printed
+command_select = "" # select the line of the last command
+command_copy = ""   # copy the line of the last command
 
-[keys.clipboard]
-copy = ["prefix y", "ctrl_shift_c"]          # the selection to the clipboard
-paste = ["prefix ]", "ctrl_shift_v"]         # the clipboard to the program
-paste_primary = ["prefix }", "shift_insert"] # the primary selection to it
-list = ""                                    # the last copies, clipboard.kept of them, to paste one
+[keys.clipboard] # what is copied and pasted
+copy = ["prefix y", "ctrl_shift_c"]  # copy the selection
+paste = ["prefix ]", "ctrl_shift_v"] # paste the clipboard
+paste_primary = "shift_insert"       # paste the primary selection
+list = ["prefix =", "prefix #"]      # list the last copies, clipboard.kept of them, to paste one
 
-[keys.window] # the window alone
-zoom_in = ["prefix =", "ctrl_=", "ctrl_+"] # its text larger
-zoom_out = ["prefix -", "ctrl_-"]          # and smaller
-zoom_reset = ["prefix 0", "ctrl_0"]        # as it opened
-fullscreen = "prefix f"                    # full screen, and back
+[keys.window] # alterm's own window
+zoom_in = ["ctrl_=", "ctrl_+"] # make the text larger
+zoom_out = "ctrl_-"            # make the text smaller
+zoom_reset = "ctrl_0"          # give the text the size it opened with
+fullscreen = "prefix f"        # fill the screen, and back
 
-[keys.alterm]
-list = "prefix s"    # all groups, tabs and panes, to go to one
-cursor_find = ""     # light up where the cursor is, as cursor.find has it
-reload = ""          # read this file again
-detach = "prefix d"  # leave; every session goes on
+[keys.alterm] # alterm as a whole
+list = ["prefix s", "prefix w"] # list all groups, tabs and panes, to go to one
+keys = ["prefix ?", "prefix :"] # list every command and its keys, to look one up or run it
+cursor_find = ""                # light up the cursor, as cursor.find has it
+reload = "prefix r"             # read this file again
+detach = "prefix d"             # leave alterm; every session goes on
 
 [keys.program] # [programs], each by its name: lock = "ctrl_x"
 
-[keys.list] # over a list of tabs or copies, with no prefix; the key that opened it leaves it too
-up = ["up", "k"]
-down = ["down", "j"]
-choose = "enter"     # go to what is chosen, or paste it
-copy = "y"           # a copy to the clipboard again
-leave = ["escape", "q"]
+[keys.list] # over a list, with no prefix; over that of the keys what types is searched for
+up = ["up", "k"]        # go up a line
+down = ["down", "j"]    # go down a line
+page_up = "page_up"     # go up a page
+page_down = "page_down" # go down a page
+top = "home"            # go to the first line
+bottom = "end"          # go to the last line
+choose = "enter"        # go to what is chosen, paste it or run it
+copy = "y"              # copy what is chosen of the copies again
+leave = ["escape", "q"] # leave the list
 
 [keys.text] # over a text typed on the strip, as a name or a search, with no prefix
-take = "enter"
-leave = "escape"
-erase = "backspace"
+take = "enter"      # take the text typed
+leave = "escape"    # leave with nothing taken
+erase = "backspace" # erase the last character
 
 [keys.select] # in the mode that selects by keys, with no prefix
-left = ["h", "left"]             # a cell
-right = ["l", "right"]
-line_up = ["k", "up"]            # a row
-line_down = ["j", "down"]
-word_forth = ["w", "ctrl_right"] # to the next word
-word_back = ["b", "ctrl_left"]   # to the one before
-word_end = "e"                   # to a word's end
-line_start = ["0", "home"]       # to the line's start
-line_first = ["^", "_"]          # to its first letter
-line_end = ["$", "end"]          # to its end
-half_page_up = "ctrl_u"
-half_page_down = "ctrl_d"
-page_up = ["ctrl_b", "page_up"]
-page_down = ["ctrl_f", "page_down"]
-view_top = "H"                   # to the first line in view
-view_middle = "M"
-view_bottom = "L"
-top = ["g", "ctrl_home"]         # to the oldest line
-live = ["G", "ctrl_end"]         # to the newest
-select_cells = ["v", "space"]    # begin a selection by cells, or drop one
-select_lines = "V"               # by lines
-copy = ["y", "enter"]            # copy it, and leave
-drop = "escape"                  # drop it, and with none leave
-leave = "q"
-search_back = "?"                # search toward older lines
-search_forth = "/"               # and toward newer
-search_next = ["n", "f3"]        # on the way it went
-search_prev = ["N", "shift_f3"]  # and the other
-prompt_prev = "["                # as [keys.shell] has these
-prompt_next = "]"
-failed_prev = ""
-output_select = ""
-output_copy = ""
-command_select = ""
-command_copy = ""
+left = ["h", "left"]                # go left a cell
+right = ["l", "right"]              # go right a cell
+line_up = ["k", "up"]               # go up a row
+line_down = ["j", "down"]           # go down a row
+word_forth = ["w", "ctrl_right"]    # go to the next word
+word_back = ["b", "ctrl_left"]      # go back a word
+word_end = "e"                      # go to the end of the word
+line_start = ["0", "home"]          # go to the start of the line
+line_first = ["^", "_"]             # go to the first letter of the line
+line_end = ["$", "end"]             # go to the end of the line
+half_page_up = "ctrl_u"             # go up half a page
+half_page_down = "ctrl_d"           # go down half a page
+page_up = ["ctrl_b", "page_up"]     # go up a page
+page_down = ["ctrl_f", "page_down"] # go down a page
+view_top = "H"                      # go to the first line in view
+view_middle = "M"                   # go to the middle line in view
+view_bottom = "L"                   # go to the last line in view
+top = ["g", "ctrl_home"]            # go to the oldest line
+live = ["G", "ctrl_end"]            # go to the newest line
+select_cells = ["v", "space"]       # begin a selection by cells, or drop one
+select_lines = "V"                  # begin a selection by lines, or drop one
+copy = ["y", "enter"]               # copy the selection, and leave
+drop = "escape"                     # drop the selection, and with none leave
+leave = "q"                         # leave the mode
+search_back = "?"                   # search toward older lines
+search_forth = "/"                  # search toward newer lines
+search_next = ["n", "f3"]           # go to the next match, the way the search went
+search_prev = ["N", "shift_f3"]     # go to the next match the other way
+prompt_prev = "["                   # go back to the prompt before
+prompt_next = "]"                   # go on to the next prompt
+failed_prev = ""                    # go back to the last command that failed
+output_select = ""                  # select what the command here printed
+output_copy = ""                    # copy what the command here printed
+command_select = ""                 # select the line of the command here
+command_copy = ""                   # copy the line of the command here
 
 # ========================================== THE SHELL'S LINE ==========================================
 # A shell's line at its prompt, edited here by vi's keys and sent whole, where the shell has the lines of doc/shell.md
@@ -305,139 +313,139 @@ clipboard = false    # whether what names no register goes by the clipboard
 # the cursor's shape in each mode, drawn as [cursor] has that shape: block, underline or bar
 cursor = { insert = "bar", command = "block", visual = "block", replace = "underline" }
 
-[line.insert] # keys ahead of [vi.insert]'s; one that neither has is the shell's
-enter = "enter"       # run it
-row_new = "alt_enter" # one more row
-complete = "tab"      # the shell completes, and the line is back with the next key that types
-history_prev = "up"   # a row up, and from the first one the line before in the shell's history
-history_next = "down"
-search = "ctrl_r"     # the shell's search: every key is its own until escape
-redraw = "ctrl_l"     # the shell's, and the line is back at once
-interrupt = "ctrl_c"
-eof = "ctrl_d"        # of an empty line alone
+[line.insert] # as it types, ahead of [vi.insert]; a key that neither has is the shell's
+enter = "enter"       # run the line
+row_new = "alt_enter" # begin one more row
+complete = "tab"      # have the shell complete; the next key that types is the line's again
+history_prev = "up"   # go up a row, and from the first to the line before in the shell's history
+history_next = "down" # go down a row, and from the last to the line after in the shell's history
+search = "ctrl_r"     # search the shell's history by the shell's own keys, until escape
+redraw = "ctrl_l"     # have the shell draw its prompt again
+interrupt = "ctrl_c"  # interrupt, as ctrl_c does
+eof = "ctrl_d"        # end the shell, with nothing on the line
 
-[line.command] # keys ahead of [vi.command]'s
-enter = "enter"
-row_new = ""
-complete = ""
-history_prev = ["k", "up"]
-history_next = ["j", "down"]
-search = ["/", "?"]
-redraw = "ctrl_l"
-interrupt = "ctrl_c"
-eof = "ctrl_d"
+[line.command] # in command mode, ahead of [vi.command]
+enter = "enter"              # run the line
+row_new = ""                 # begin one more row
+complete = ""                # have the shell complete; the next key that types is the line's again
+history_prev = ["k", "up"]   # go up a row, and from the first to the line before in the shell's history
+history_next = ["j", "down"] # go down a row, and from the last to the line after in the shell's history
+search = ["/", "?"]          # search the shell's history by the shell's own keys, until escape
+redraw = "ctrl_l"            # have the shell draw its prompt again
+interrupt = "ctrl_c"         # interrupt, as ctrl_c does
+eof = "ctrl_d"               # end the shell, with nothing on the line
 
-[vi.insert] # vi's keys, each one or several with a blank between, pressed one behind another
-command = "escape"
-erase = ["backspace", "ctrl_h"]
-erase_word = "ctrl_w"
-erase_line = "ctrl_u"
-delete = "delete"
-left = "left"
-right = "right"
-row_up = "up"
-row_down = "down"
-word_forth = "ctrl_right"
-word_back = "ctrl_left"
-line_start = "home"
-line_end = "end"
-literal = "ctrl_v"   # the next key as it types, a tab too
-register = ""        # puts the one named behind it; vi's own, ctrl_r, is the search above
+[vi.insert] # as it types; a key here is one or several with a blank between, pressed one behind another
+command = "escape"              # go to command mode
+erase = ["backspace", "ctrl_h"] # erase the character before
+erase_word = "ctrl_w"           # erase the word before
+erase_line = "ctrl_u"           # erase the line up to here
+delete = "delete"               # delete the character here
+left = "left"                   # go left a character
+right = "right"                 # go right a character
+row_up = "up"                   # go up a row
+row_down = "down"               # go down a row
+word_forth = "ctrl_right"       # go to the next word
+word_back = "ctrl_left"         # go back a word
+line_start = "home"             # go to the start of the row
+line_end = "end"                # go to the end of the row
+literal = "ctrl_v"              # type the next key as it is, a tab too
+register = ""                   # put the register named by the next key; vi's own key, ctrl_r, is the search above
 
-[vi.command] # motions count behind an operator and in visual mode too
+[vi.command] # in command mode; motions count behind an operator and in visual mode too
 # a count's digits in their order, the first of them line_start where no count is begun
 count = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"]
 # motions
-left = ["h", "left", "backspace"]
-right = ["l", "right", "space"]
-row_up = ["k", "up"]
-row_down = ["j", "down"]
-word_forth = ["w", "ctrl_right"]
-word_back = ["b", "ctrl_left"]
-word_end = "e"
-word_end_back = "g e"
-blank_word_forth = "W" # a word up to the next blank
-blank_word_back = "B"
-blank_word_end = "E"
-blank_word_end_back = "g E"
-line_start = "home"
-line_first = ["^", "_"]
-line_end = ["$", "end"]
-column = "|"
-top = "g g"
-bottom = "G"
-find_forth = "f"       # and a character, as the three below
-find_back = "F"
-till_forth = "t"
-till_back = "T"
-find_again = ";"
-find_other = ","
-pair = "%"
+left = ["h", "left", "backspace"] # go left a character
+right = ["l", "right", "space"]   # go right a character
+row_up = ["k", "up"]              # go up a row
+row_down = ["j", "down"]          # go down a row
+word_forth = ["w", "ctrl_right"]  # go to the next word
+word_back = ["b", "ctrl_left"]    # go back a word
+word_end = "e"                    # go to the end of the word
+word_end_back = "g e"             # go back to the end of the word before
+blank_word_forth = "W"            # go to the next word between blanks
+blank_word_back = "B"             # go back a word between blanks
+blank_word_end = "E"              # go to the end of the word between blanks
+blank_word_end_back = "g E"       # go back to the end of the word between blanks
+line_start = "home"               # go to the start of the row
+line_first = ["^", "_"]           # go to the first letter of the row
+line_end = ["$", "end"]           # go to the end of the row
+column = "|"                      # go to the column of the count
+top = "g g"                       # go to the first row, or to that of the count
+bottom = "G"                      # go to the last row, or to that of the count
+find_forth = "f"                  # go forth to the character typed next
+find_back = "F"                   # go back to the character typed next
+till_forth = "t"                  # go forth to right before the character typed next
+till_back = "T"                   # go back to right behind the character typed next
+find_again = ";"                  # find that character again
+find_other = ","                  # find that character the other way
+pair = "%"                        # go to the bracket that this one pairs with
 # operators: a motion or an object behind one, or its last key again for whole rows
-delete = "d"
-change = "c"
-copy = "y"
-lower = "g u"
-upper = "g U"
-swap_case = "g ~"
+delete = "d"      # delete what a motion or an object spans; twice, the row
+change = "c"      # delete that and type in its place; twice, the row
+copy = "y"        # copy that; twice, the row
+lower = "g u"     # turn that to lower case
+upper = "g U"     # turn that to upper case
+swap_case = "g ~" # turn lower case to upper and upper to lower
 # what changes the text at once
-delete_one = ["x", "delete"]
-delete_one_back = "X"
-delete_to_end = "D"
-change_to_end = "C"
-copy_to_end = "Y"      # as Neovim has it; vi's own is the row
-change_one = "s"
-change_row = "S"
-swap_case_one = "~"
-replace_one = "r"      # and a character
-put_behind = "p"
-put_ahead = "P"
-join = "J"
-undo = "u"
-redo = "ctrl_r"
-again = "."
-register = "\""        # and its name: a to z, A to Z, 0 to 9, -, _, + the clipboard, * the primary selection
+delete_one = ["x", "delete"] # delete the character here
+delete_one_back = "X"        # delete the character before
+delete_to_end = "D"          # delete to the end of the row
+change_to_end = "C"          # change to the end of the row
+copy_to_end = "Y"            # copy to the end of the row, as Neovim has it; vi's own is the whole row
+change_one = "s"             # change the character here
+change_row = "S"             # change the whole row
+swap_case_one = "~"          # swap the case of the character here
+replace_one = "r"            # replace the character here by the one typed next
+put_behind = "p"             # put a copy behind the cursor
+put_ahead = "P"              # put a copy ahead of the cursor
+join = "J"                   # join the next row to this one
+undo = "u"                   # undo the last change
+redo = "ctrl_r"              # do again what was undone
+again = "."                  # repeat the last change
+register = "\""              # use the register named next: a to z, A to Z, 0 to 9, -, _, + clipboard, * primary
 # to another mode
-insert = "i"
-insert_first = "I"
-append = "a"
-append_end = "A"
-open_below = "o"
-open_above = "O"
-replace = "R"
-visual = "v"
-visual_rows = "V"
-visual_again = "g v"
-leave = "escape"       # what was begun of a command
+insert = "i"         # type ahead of the cursor
+insert_first = "I"   # type ahead of the first letter of the row
+append = "a"         # type behind the cursor
+append_end = "A"     # type at the end of the row
+open_below = "o"     # open a row below, and type
+open_above = "O"     # open a row above, and type
+replace = "R"        # type over what is there
+visual = "v"         # select by characters
+visual_rows = "V"    # select by rows
+visual_again = "g v" # select again what was selected last
+leave = "escape"     # drop what was begun of a command
 
-[vi.visual] # keys ahead of [vi.command]'s
-other_end = "o"
-delete = ["d", "x", "delete"]
-delete_rows = ["D", "X"]
-change = ["c", "s"]
-change_rows = ["C", "S", "R"]
-copy_rows = "Y"
-lower = "u"
-upper = "U"
-swap_case = "~"
-leave = "escape"
+[vi.visual] # with a selection, ahead of [vi.command]
+other_end = "o"               # go to the other end of the selection
+delete = ["d", "x", "delete"] # delete the selection
+delete_rows = ["D", "X"]      # delete its whole rows
+change = ["c", "s"]           # change the selection
+change_rows = ["C", "S", "R"] # change its whole rows
+copy_rows = "Y"               # copy its whole rows
+lower = "u"                   # turn the selection to lower case
+upper = "U"                   # turn the selection to upper case
+swap_case = "~"               # swap the case of the selection
+leave = "escape"              # drop the selection
 
 [vi.object] # behind an operator and in visual mode
-inner_word = "i w"
-around_word = "a w"
-inner_blank_word = "i W"
-around_blank_word = "a W"
-inner_double_quotes = "i \""
-around_double_quotes = "a \""
-inner_single_quotes = "i '"
-around_single_quotes = "a '"
-inner_back_quotes = "i `"
-around_back_quotes = "a `"
-inner_parens = ["i (", "i )", "i b"] # those around the cursor, or else the next ones
-around_parens = ["a (", "a )", "a b"]
-inner_brackets = ["i [", "i ]"]
-around_brackets = ["a [", "a ]"]
-inner_braces = ["i {", "i }", "i B"]
-around_braces = ["a {", "a }", "a B"]
-inner_angles = ["i <", "i >"]
-around_angles = ["a <", "a >"]
+inner_word = "i w"                    # a word
+around_word = "a w"                   # a word, with the blanks beside it
+inner_blank_word = "i W"              # a word between blanks
+around_blank_word = "a W"             # a word between blanks, with the blanks beside it
+inner_double_quotes = "i \""          # the text in double quotes
+around_double_quotes = "a \""         # the text in double quotes, the quotes too
+inner_single_quotes = "i '"           # the text in single quotes
+around_single_quotes = "a '"          # the text in single quotes, the quotes too
+inner_back_quotes = "i `"             # the text in back quotes
+around_back_quotes = "a `"            # the text in back quotes, the quotes too
+inner_parens = ["i (", "i )", "i b"]  # the text in parentheses
+around_parens = ["a (", "a )", "a b"] # the text in parentheses, the parentheses too
+inner_brackets = ["i [", "i ]"]       # the text in brackets
+around_brackets = ["a [", "a ]"]      # the text in brackets, the brackets too
+inner_braces = ["i {", "i }", "i B"]  # the text in braces
+around_braces = ["a {", "a }", "a B"] # the text in braces, the braces too
+inner_angles = ["i <", "i >"]         # the text in angle brackets
+around_angles = ["a <", "a >"]        # the text in angle brackets, the brackets too

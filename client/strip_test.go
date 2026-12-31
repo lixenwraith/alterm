@@ -389,6 +389,38 @@ func TestATabTellsOfACommandThatEndedUnseen(t *testing.T) {
 	}
 }
 
+// The tab shown tells for as long as its pane with the focus shows nothing of what is typed, and no longer nor for another
+func TestATabWhereNothingTypedShowsIsTold(t *testing.T) {
+	o := ofPanes(t, set(t, "keys.nested = true\n"+paneKeys+"[strip]\nhidden = { mark = \"pw\", style = \"#010203\" }\n"), 60, 12, "f1 alt_d")
+	reads := func() string { frame, _ := o.term.last(); return texts(frame, 60)[11] }
+	for _, c := range []struct {
+		keys   string
+		hidden bool
+		want   string
+	}{{"", false, " 1-  2"}, {"", true, " 1-  2pw"}, {"alt_k", true, " 1-  2"}, {"alt_j", true, " 1-  2pw"}, {"alt_1", true, " 1  2-"}, {"alt_2", false, " 1-  2"}} {
+		o.press(c.keys)
+		o.settles()
+		s := o.focus
+		if c.keys == "" {
+			s.seq++
+			u := update(s.id, s.seq, int(s.screen.State.Cols), int(s.screen.State.Rows), s.screen.Cells, 0)
+			if u.State = s.screen.State; c.hidden {
+				u.State.Modes |= wire.ModeNoEcho
+			}
+			o.draw()
+			if err := o.handle(arrives(u)); err != nil {
+				t.Fatal(err)
+			}
+			o.draw()
+			o.asked()
+			o.settles()
+		}
+		if got := reads(); got != c.want {
+			t.Errorf("behind %q, hidden %v, the strip reads %q, want %q", c.keys, c.hidden, got, c.want)
+		}
+	}
+}
+
 // A synced tab has its mark among the others', or where the settings' text for it has none behind that, in the style that
 // lies over any other: shown or not, though its pieces wait for the prefix, and though the one tab there is has no row
 // of the strip's else. As each of its panes is lit, so is each line; with that off, and of one pane alone, there is none.

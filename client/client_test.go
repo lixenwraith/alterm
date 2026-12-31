@@ -841,7 +841,7 @@ func TestTheBindingsRunTheirCommands(t *testing.T) {
 		s.expect(&wire.Input{Session: 1, Event: char('a')})
 		post(prefix, prefix)
 		s.expect(&wire.Input{Session: 1, Event: prefix})
-		post(prefix, char('z'), prefix, char('c'))
+		post(prefix, char('o'), prefix, char('c'))
 		s.opens(cols, rows, blank(2, 1))
 		s.expect(&wire.Detach{Session: 1})
 		s.expect(&wire.Ack{Session: 2, Seq: 1})
@@ -870,7 +870,7 @@ func TestTheBindingsRunTheirCommands(t *testing.T) {
 		s.hangsUp()
 	})
 	select {
-	case err := <-running(t, term, played):
+	case err := <-runningOn(t, term, term.open, set(t, "[keys.pane]\nclose = \"prefix &\"\n"), played):
 		if err != nil {
 			t.Errorf("the client ended with %v, told to", err)
 		}
@@ -1173,7 +1173,7 @@ func FuzzAnyBytesFromAServer(f *testing.F) {
 		left(5, 1, terminal.MouseActionRelease), keyOf(terminal.KeyHome, 0), prefix, keyOf(terminal.KeyRune, 'y'),
 		pointer(3, 1, terminal.MouseBtnWheelDown, terminal.MouseActionPress, terminal.ModShift),
 		pointer(3, 1, terminal.MouseBtnWheelUp, terminal.MouseActionPress, terminal.ModCtrl|terminal.ModShift), {}, chord('0', terminal.ModCtrl)}
-	for _, k := range strings.Fields("ctrl_b [ V k . ctrl_u w $ . g . e page_down ctrl_b ? a . enter . n . N G v h . b y . ctrl_b / b backspace c enter . j escape ctrl_b [ L v 0 M ctrl_d q") {
+	for _, k := range strings.Fields("ctrl_b [ V k . ctrl_u w $ . g . e page_down ctrl_shift_f a . enter . n . N G v h . b y . ctrl_b / b backspace c enter . j escape ctrl_b [ L v 0 M ctrl_d q") {
 		if ev := (terminal.Event{}); k != "." { // for which a message comes alone
 			ev = stroke(f, k)
 			acts = append(acts, ev)
@@ -2497,6 +2497,8 @@ type driven struct {
 	wheres int                  // how often it was asked where a cell went,
 	lost   bool                 // which it does not answer
 	none   bool                 // or knows of none
+	hides  bool                 // the terminal shows nothing of what is typed,
+	hidden bool                 // as an update says once it was looked at
 	owed   bool                 // an update is
 	waits  bool                 // for the last one's Ack
 	seq    uint32               // the last one's
@@ -2621,6 +2623,9 @@ func (d *driven) update() {
 		}
 	}
 	u := update(1, d.seq, int(st.Cols), int(st.Rows), d.rows(0, int(st.Rows)), 0)
+	if d.hidden {
+		st.Modes |= wire.ModeNoEcho
+	}
 	u.State, u.Wraps = st, d.core.Wraps(nil, 0, int(st.Rows))
 	d.send(u)
 }
@@ -2671,7 +2676,8 @@ func (d *driven) settle(r *rand.Rand) {
 				d.marks = append(d.marks, m)
 				d.mark(m)
 			case *wire.Look:
-				d.send(&wire.Facts{Pane: wire.Pane{ID: 1, Command: d.last()}})
+				d.owed, d.hidden = d.owed || d.hidden != d.hides, d.hides
+				d.send(&wire.Facts{Pane: wire.Pane{ID: 1, Command: d.last(), NoEcho: d.hides}})
 			case *wire.Where:
 				if d.wheres++; !d.lost {
 					d.where(m)
@@ -2867,7 +2873,7 @@ func TestTheStripHasARowForTwoTabsAndIsOverOnesLastAsItSays(t *testing.T) {
 				}
 			}
 			b.serves(b.c, Ask{})
-			for step := range 80 {
+			for step := range 100 {
 				c := b.c
 				name := fmt.Sprintf("seed %d, step %d: ", seed, step)
 				switch n := r.IntN(12); {
@@ -2882,7 +2888,7 @@ func TestTheStripHasARowForTwoTabsAndIsOverOnesLastAsItSays(t *testing.T) {
 					id := b.groups[0].tabs[r.IntN(b.tabs())].focus
 					b.does(name+"a session's end", func() { b.hands(b.ends(0, id)) })
 				case n == 3 && b.tabs() > 1 && c.list == nil:
-					b.does(name+"a session killed", keys("ctrl_b &"))
+					b.does(name+"a session killed", keys("ctrl_b x"))
 				case n == 4:
 					b.d.w, b.d.h = 40+r.IntN(20), 1+r.IntN(10)
 					b.does(name+"a size", func() { c.event(terminal.Event{Type: terminal.EventResize, Width: b.d.w, Height: b.d.h}) })
@@ -2891,7 +2897,7 @@ func TestTheStripHasARowForTwoTabsAndIsOverOnesLastAsItSays(t *testing.T) {
 						c.event(pointer(r.IntN([]int{8, b.d.w}[r.IntN(2)]), []int{b.strips(), r.IntN(b.d.h)}[r.IntN(2)], terminal.MouseBtnNone, terminal.MouseActionMove, 0))
 					})
 				default:
-					said := []string{"ctrl_b", "ctrl_b [", "ctrl_b ? a b", "escape", "q", "x", "ctrl_b page_up", "shift_page_up", "ctrl_b end", "ctrl_b s", "ctrl_b n", "k", "ctrl_shift_f", "ctrl_b z"}
+					said := []string{"ctrl_b", "ctrl_b [", "ctrl_b / a b", "ctrl_b ?", "escape", "q", "o", "ctrl_b page_up", "shift_page_up", "ctrl_b end", "ctrl_b s", "ctrl_b n", "k", "ctrl_shift_f", "ctrl_b z"}
 					key := said[r.IntN(len(said))]
 					b.does(name+key, keys(key))
 				}
@@ -2937,7 +2943,7 @@ func TestTheStripHasARowForTwoTabsAndIsOverOnesLastAsItSays(t *testing.T) {
 				}
 				cells := make([]core.Cell, len(rows)*b.d.w)
 				k.Rows(cells, first, len(rows))
-				if lines := texts(cells, b.d.w); c.list == nil && !slices.Equal(rows, lines) || c.list != nil && len(rows) > 0 && !strings.HasPrefix(rows[0], " groups, tabs and panes: ") {
+				if lines := texts(cells, b.d.w); c.list == nil && !slices.Equal(rows, lines) || c.list != nil && len(rows) > 0 && !strings.HasPrefix(rows[0], map[bool]string{true: " groups, tabs and panes: ", false: "  KEYS "}[c.list.sheet == nil]) {
 					t.Fatalf("%swith %d tabs and %s, %d lines back, the rows shown are %q, want %q", name, b.tabs(), says, s.screen.Back, rows, lines)
 				}
 			}
@@ -3524,7 +3530,7 @@ func TestAKeyTheProgramReadsTakesTheViewLive(t *testing.T) {
 		s.expect(&wire.Input{Session: 1, Event: keyOf(terminal.KeyRune, 'c')})
 		term.shows(t, "line 6", "line 7", "line 8")
 	})
-	running(t, term, played)
+	runningOn(t, term, term.open, set(t, "[keys.view]\nline_up = \"prefix up\"\nline_down = \"prefix down\"\n"), played)
 }
 
 // Alterm takes the pointer in the window, and nested where the settings give
@@ -3778,7 +3784,7 @@ func TestTheZoomStepsThroughTheSizesTheFontDrawsWhole(t *testing.T) {
 		{24, 113. / 96, "==-", []float64{30, 32, 30}}, // where 30 pixels in dp come back as less than 30
 	} {
 		for _, alone := range []bool{false, true} {
-			cfg := config.Default()
+			cfg := set(t, "[keys.window]\nzoom_in = [\"prefix =\", \"ctrl_=\"]\nzoom_out = [\"prefix -\", \"ctrl_-\"]\nzoom_reset = [\"prefix 0\", \"ctrl_0\"]\n")
 			cfg.TextSize = c.opens
 			cl, d := windowed(cfg, core.ModeAltScreen) // which keeps no key of these for itself
 			d.density = c.density
@@ -3921,8 +3927,7 @@ func TestThePasteCommandsPasteTheWindowsSelections(t *testing.T) {
 			d.events <- prefix
 			d.events <- keyOf(terminal.KeyRune, ']')
 			s.expect(paste("clipped"))
-			d.events <- prefix
-			d.events <- keyOf(terminal.KeyRune, '}')
+			d.events <- terminal.Event{Type: terminal.EventKey, Key: terminal.KeyInsert, Modifiers: terminal.ModShift}
 			s.expect(paste("selected"))
 			d.events <- pointer(1, 1, terminal.MouseBtnMiddle, terminal.MouseActionPress, 0)
 			s.expect(paste("selected"))

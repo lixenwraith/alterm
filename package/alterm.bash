@@ -18,7 +18,7 @@ _alterm() {
 	split:*) mapfile -t COMPREPLY < <(compgen -W '-pane -d left right up down' -- "$cur"; [[ ! $prev =~ ^(left|right|up|down)$ ]] || compgen -c -- "$cur"); return ;;
 	type:*) mapfile -t COMPREPLY < <(compgen -W '-pane -wait -enter' -- "$cur"); return ;;
 	read:*) mapfile -t COMPREPLY < <(compgen -W '-pane -from -to -all -join -styles' -- "$cur"); return ;;
-	facts:*) mapfile -t COMPREPLY < <(compgen -W '-pane pane group tab tab_name shown focus fill sync cols rows clients program title dir host reads cursor_color command status began took line wrote rang' -- "$cur"); return ;;
+	facts:*) mapfile -t COMPREPLY < <(compgen -W '-pane pane group tab tab_name shown focus fill sync cols rows clients program title dir host reads hidden cursor_color command status began took line wrote rang' -- "$cur"); return ;;
 	press:*|focus:*|swap:*) mapfile -t COMPREPLY < <(compgen -W '-pane' -- "$cur"); return ;;
 	send:*) mapfile -t COMPREPLY < <(compgen -W '-pane -group -tab left right up down' -- "$cur"); return ;;
 	layout:*) mapfile -t COMPREPLY < <(compgen -W '-pane beside below tiled main' -- "$cur"); return ;;

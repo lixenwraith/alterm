@@ -39,6 +39,8 @@ type line struct {
 	ahead    string // what those since then typed
 	kept     bool   // the next line is this text undone, which was not entered as it stands
 	moved    bool   // it changed by itself under its user's keys: the first that would enter it does not
+	looks    bool   // it is asked whether the terminal shows what is typed, ahead of the first key here,
+	looked   bool   // and it does
 	deaf     bool   // the shell answers no question
 	commands uint32
 
@@ -214,13 +216,58 @@ func (l *line) hands() bool {
 
 // waits reports whether keys wait for the shell, or for the clipboard
 func (l *line) waits() bool {
-	return l.returning || l.interrupts || l.broken || l.pauses || l.pulls != nil
+	return l.returning || l.interrupts || l.broken || l.pauses || l.looks || l.pulls != nil
+}
+
+// hidden reports whether the session's terminal shows nothing of what is typed, as where a password is read
+func (s *session) hidden() bool { return s.applied && s.screen.State.Modes&wire.ModeNoEcho != 0 }
+
+// glances asks what the terminal of a session does by now: an update tells that it shows nothing of what is typed once
+// something was written, or typed there, and of a line that is edited here nothing is
+func (c *client) glances(s *session) {
+	s.of.looks++
+	c.put(&wire.Look{Session: s.id})
+}
+
+// looksFirst has the keys of a line wait for that, as its first is pressed
+func (c *client) looksFirst(s *session) {
+	s.line.looks, s.line.until = true, time.Now().Add(sayMost)
+	c.glances(s)
+	c.winds()
+}
+
+// lookedAt takes the answer to the last that was asked
+func (c *client) lookedAt(s *session, hidden bool) {
+	l := s.line
+	if l == nil || s.of.looks > 0 {
+		return
+	}
+	if hidden && (l.looks || len(l.queue) > 0) {
+		c.hides(s)
+	} else if !hidden && l.looks {
+		l.looks, l.looked, l.until = false, true, time.Time{}
+		c.replays(s)
+	}
+	c.winds()
+}
+
+// hides gives the program all keys, with those that waited as they were pressed, where its terminal shows nothing of
+// them: none is kept here. What was edited is back with the next line.
+func (c *client) hides(s *session) {
+	l := s.line
+	queue := l.queue
+	l.queue = nil
+	c.lineOver(s)
+	l.ahead, l.unknown, l.enters = "", true, true
+	for _, ev := range queue {
+		c.input(ev.Event)
+	}
 }
 
 // readsLine reports whether a shell reads a line, by the state it left its terminal in: its prompt is the last thing it
 // marked, and it takes a paste as one, which its editor asks for as it begins to read and takes back as it ends
 func readsLine(st *core.State) bool {
-	return prompted(st) && st.Mark == core.MarkLine && st.Modes&core.ModeBracketedPaste != 0
+	return prompted(st) && st.Mark == core.MarkLine && st.Modes&core.ModeBracketedPaste != 0 && st.Modes&wire.ModeNoEcho == 0
 }
 
 // prompted reports whether the prompt is, which a shell may just draw again, on the main screen
@@ -403,7 +450,13 @@ func (c *client) empties(s *session) {
 // leavesLine gives the shell the line where another may be typing in it from now on: the pane has the focus no more,
 // or the client ends
 func (c *client) leavesLine(s *session) {
-	if s != nil && s.line != nil && s.attached && s.line.whose == ours && !s.line.waits() && prompted(&s.screen.State) {
+	if s == nil || s.line == nil || !s.attached || s.line.whose != ours {
+		return
+	}
+	if l := s.line; l.looks { // nothing is here but what waits
+		l.looks, l.until = false, time.Time{}
+		c.releases(s)
+	} else if !l.waits() && prompted(&s.screen.State) {
 		c.handsOver(s, false)
 	}
 }
@@ -457,6 +510,9 @@ func (c *client) replays(s *session) {
 		if l.whose == ours && !readsLine(&s.screen.State) {
 			c.pauses(s)
 			return
+		} else if l.whose == ours && !l.looked {
+			c.looksFirst(s)
+			return
 		}
 		ev := l.queue[0]
 		if l.queue = l.queue[1:]; ev.Type == terminal.EventPaste {
@@ -476,6 +532,9 @@ func (c *client) keepsUp(s *session) {
 	if l.fresh || st.Commands != l.commands {
 		c.lineOver(s)
 		l.begins, l.fresh, l.commands = l.fresh && st.Mark != core.MarkOutput, false, st.Commands
+	}
+	if s.hidden() && (l.whose != nobodys || l.waits() || len(l.queue) > 0) {
+		c.hides(s)
 	}
 	if l.sure {
 		l.cursor, l.sure = s.at(), false
@@ -520,7 +579,7 @@ func (c *client) lineOver(s *session) {
 		l.kept, l.deaf, c.message = true, true, lineLost
 	}
 	l.moved = l.moved || l.whose != nobodys && !l.settles && text != ""
-	l.whose, l.out, l.returning, l.leaves, l.interrupts, l.broken, l.pauses, l.settles, l.pulls = nobodys, nil, false, false, false, false, false, false, nil
+	l.whose, l.out, l.returning, l.leaves, l.interrupts, l.broken, l.pauses, l.settles, l.pulls, l.looks = nobodys, nil, false, false, false, false, false, false, nil, false
 	l.step, l.due, l.until, l.lingers, l.placed, l.asks, c.owed = none, time.Time{}, time.Time{}, time.Time{}, false, 0, true
 	if !l.fresh { // else they are the next line's
 		c.releases(s)
@@ -554,6 +613,7 @@ func (c *client) lineBegins(s *session) {
 	if !l.moved {
 		l.unseen, l.seen = nil, 0
 	}
+	l.looked = false
 	l.kept, l.touched, l.sized, l.keys, l.pressed, l.literal, l.shell, l.x, l.cursor, l.mark = false, false, false, nil, "", false, "", 0, nowhereYet, nowhereYet
 	switch {
 	case l.deaf:
@@ -672,7 +732,9 @@ func (c *client) dues() {
 		}
 		if past(l.until) { // nothing took the interrupt
 			l.until = time.Time{}
-			if l.broken || l.pauses {
+			if l.looks { // as well be one that says nothing
+				c.hides(s)
+			} else if l.broken || l.pauses {
 				text, _ := l.is()
 				l.moved = l.moved || l.pauses && text != ""
 				l.whose, l.broken, l.returning, l.pauses = nobodys, false, false, false
@@ -777,7 +839,15 @@ func (c *client) edits(ev terminal.Event) bool {
 	if s == nil || s.line == nil || c.list != nil || c.modal() || terminal.LoneKey(ev.Key) || ev.Action == terminal.KeyRelease {
 		return false
 	}
+	c.passes(s)
 	return c.edited(s, ev, c.frames)
+}
+
+// passes gives the program the keys that waited for a line which has not begun, ahead of one that comes now
+func (c *client) passes(s *session) {
+	if s.line.whose == nobodys && !s.line.waits() {
+		c.releases(s)
+	}
 }
 
 // edited is that of a key which came as so many frames were flushed
@@ -786,14 +856,22 @@ func (c *client) edited(s *session, ev terminal.Event, frames int) bool {
 	if l.text != nil {
 		text, _ = l.is()
 	}
+	if s.hidden() {
+		l.ahead, l.unknown, l.enters = "", true, true
+		return false
+	}
 	switch l.asOf = frames; {
 	case l.waits():
-		if c.interrupts(ev) {
+		if c.interrupts(ev) && !l.looks {
 			l.queue = nil
 			c.interrupted(s)
 		} else if len(l.queue) < queueMost {
 			l.queue = append(l.queue, early{ev, c.frames})
 		}
+		return true
+	case l.whose == ours && reads && !l.looked:
+		l.queue = append(l.queue, early{ev, frames})
+		c.looksFirst(s)
 		return true
 	case l.whose == ours && reads:
 		c.lineKey(s, ev)
@@ -1205,10 +1283,16 @@ func (c *client) pasteEdited(ev terminal.Event) bool {
 		return false
 	}
 	switch l := s.line; {
+	case s.hidden():
+		l.ahead, l.unknown, l.enters = "", true, true
+		return false
 	case l.waits():
 		if len(l.queue) < queueMost {
 			l.queue = append(l.queue, early{ev, c.frames})
 		}
+	case l.whose == ours && readsLine(&s.screen.State) && !l.looked:
+		l.queue = append(l.queue, early{ev, c.frames})
+		c.looksFirst(s)
 	case l.whose == ours && readsLine(&s.screen.State):
 		c.pastesIn(s, ev.Text)
 	case l.whose == ours:

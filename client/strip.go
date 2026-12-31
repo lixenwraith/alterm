@@ -154,11 +154,11 @@ func (c *client) retab() bool {
 }
 
 // tells is the tab t of g, the one at a place, as the settings have it: its name, or its program's,
-// the title of that and its marks. What its panes shown here did is seen. That it is synced shows
-// whatever its text is and whenever that does, as who types there is to know.
+// the title of that and its marks. What its panes shown here did is seen. That it is synced, or that the pane with the
+// focus shows nothing of what is typed, shows whatever its text is and whenever that does, as who types there is to know.
 func (c *client) tells(g *wire.Group, t *wire.Tab, at int) view.Tab {
 	p, name, title, style, marks := &c.strip.tab, t.Name, "", c.strip.tab.style, ""
-	rang, wrote, ended, failed, copied, synced := false, false, false, false, false, false
+	rang, wrote, ended, failed, copied, synced, hidden := false, false, false, false, false, false, false
 	for _, part := range t.Parts {
 		if part.Of > 0 {
 			continue
@@ -170,6 +170,7 @@ func (c *client) tells(g *wire.Group, t *wire.Tab, at int) view.Tab {
 		}
 		copied = copied || c.setBy[0] == part.ID || c.setBy[1] == part.ID
 		if part.ID == t.Focus {
+			hidden = t.ID == g.Shown && s != nil && s.shown && s.hidden()
 			if name = cmp.Or(name, of.Program); s != nil && s.titled {
 				title = s.title
 			} else {
@@ -181,6 +182,9 @@ func (c *client) tells(g *wire.Group, t *wire.Tab, at int) view.Tab {
 	if synced {
 		syncs = set.Synced.Mark
 	}
+	if hidden {
+		syncs += set.Hidden.Mark
+	}
 	if ended {
 		ends = set.Ended.Mark
 	}
@@ -190,7 +194,7 @@ func (c *client) tells(g *wire.Group, t *wire.Tab, at int) view.Tab {
 	for _, m := range [...]struct {
 		is   bool
 		mark string
-	}{{rang, "!"}, {wrote, "#"}, {ended, ends}, {t.ID == g.Before, "-"}, {t.Fill || t.ID == g.Shown && c.alone, "Z"}, {synced, syncs}, {copied, "+"}} {
+	}{{rang, "!"}, {wrote, "#"}, {ended, ends}, {t.ID == g.Before, "-"}, {t.Fill || t.ID == g.Shown && c.alone, "Z"}, {synced || hidden, syncs}, {copied, "+"}} {
 		if m.is {
 			marks += m.mark
 		}
@@ -207,6 +211,9 @@ func (c *client) tells(g *wire.Group, t *wire.Tab, at int) view.Tab {
 			}
 		}
 	}
+	if hidden {
+		style = view.Over(set.Hidden.Style, style)
+	}
 	if synced {
 		style = view.Over(set.Synced.Style, style)
 	}
@@ -216,7 +223,7 @@ func (c *client) tells(g *wire.Group, t *wire.Tab, at int) view.Tab {
 	}
 	short := p.Text.Fill(&values) + syncs
 	values[config.NameTitle], values[config.NameProgram] = view.Cut(title, titleCells), view.Cut(name, titleCells)
-	return view.Tab{Piece: view.Piece{Text: p.Text.Fill(&values) + syncs, Style: style, Blank: p.When == config.WhenPrefix && !c.leading && !synced}, Short: short}
+	return view.Tab{Piece: view.Piece{Text: p.Text.Fill(&values) + syncs, Style: style, Blank: p.When == config.WhenPrefix && !c.leading && !synced && !hidden}, Short: short}
 }
 
 // retell has the pieces that tell of the last command of the pane with the focus, or of the one its view
@@ -365,7 +372,7 @@ func (c *client) looksUp(s *session, u *wire.Update) {
 	switch runs := p.Mark == core.MarkOutput; {
 	case st.Mark != core.MarkOutput:
 		if s.applied && endsOf(st) != endsOf(was) || !s.applied && runs {
-			c.put(&wire.Look{Session: s.id})
+			c.glances(s)
 		}
 	case !s.applied || st.Commands != was.Commands:
 		told := runs && (!s.applied || p.Began > s.began) // of this one, by a tree that came ahead of the update
@@ -391,6 +398,11 @@ func (c *client) facts(m wire.Message) error {
 	if p := c.paneOf(f.ID); p != nil && !c.isPast(f.ID, &f.Command) {
 		p.Command = f.Command
 		c.retold()
+	}
+	if r := c.records[f.ID]; r != nil && r.looks > 0 {
+		if r.looks--; c.find(f.ID) != nil {
+			c.lookedAt(c.find(f.ID), f.NoEcho)
+		}
 	}
 	return nil
 }

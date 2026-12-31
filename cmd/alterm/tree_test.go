@@ -135,7 +135,7 @@ func TestASplitsProgramIsToldOneSize(t *testing.T) {
 // the focus; a view scrolled back, the mode and the group shown are its own. As the last client is told
 // to end all stays, and the next one shows it as it was.
 func TestTwoClientsOnAGroupShowTheSame(t *testing.T) {
-	cfg := own(t, "stty -echo; i=0; while [ $i -lt 40 ]; do i=$((i+1)); echo $$ line $i; done; while read -r x; do echo $x $x; done\n", tabKeys)
+	cfg := own(t, "stty -echo; i=0; while [ $i -lt 40 ]; do i=$((i+1)); echo $$ line $i; done; while read -r x; do echo $x $x; done\n", tabKeys+"[strip]\nhidden = { mark = \"\" }\n")
 	a, _ := nest(cfg, client.Ask{New: true})
 	a.shows(t, "line 40")
 	b, left := nest(cfg, client.Ask{})
@@ -200,7 +200,7 @@ func TestTwoClientsOnAGroupShowTheSame(t *testing.T) {
 // A tab synced by a script is told of by each client on its group, whatever colors its terminal has: by the mark, and by
 // the whole of each line lit where it has any; and a key typed at either goes to every pane, until it is not
 func TestASyncedTabIsToldByEveryClient(t *testing.T) {
-	cfg := own(t, "stty -echo; echo here; while read -r x; do echo $x $x; done\n", tabKeys)
+	cfg := own(t, "stty -echo; echo here; while read -r x; do echo $x $x; done\n", tabKeys+"[strip]\nhidden = { mark = \"\" }\n")
 	var all []*outer
 	for i, colors := range []terminal.ColorMode{terminal.ColorModeTrueColor, terminal.ColorMode16, terminal.ColorModeNone} {
 		o, _ := nestIn(cfg, client.Ask{New: i == 0}, colors)

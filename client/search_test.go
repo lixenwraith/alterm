@@ -42,7 +42,7 @@ func TestASearchsTextIsTypedOnTheStrip(t *testing.T) {
 			t.Errorf("%s: the strip shows %q, the cursor at %d, of the text %q; want %q before it", what, text, cursor, c.typing.text, want)
 		}
 	}
-	pressed(t, c, "ctrl_b ?")
+	pressed(t, c, "ctrl_shift_f")
 	typed("begun", "search back: ")
 	pressed(t, c, "e r r O")
 	typed("typed", "search back: errO")
@@ -108,11 +108,11 @@ func TestASearchAsksFromWhereItIsBegun(t *testing.T) {
 	}
 	ends := &wire.Search{}
 	c.focus.screen.State.CursorY, c.focus.screen.State.CursorX = 20, 7
-	asked("ctrl_b ? enter")
+	asked("ctrl_shift_f enter")
 	if text, _ := stripOf(c.term.(*desk).fake); !strings.HasPrefix(text, " "+noSearch) {
 		t.Errorf("with no text yet the strip says %q", text)
 	}
-	asked("q ctrl_b ? a enter", &wire.Search{Back: true, From: wire.Spot{Row: 23, X: 80}, Text: "a"})
+	asked("q ctrl_shift_f a enter", &wire.Search{Back: true, From: wire.Spot{Row: 23, X: 80}, Text: "a"})
 	asked("q", ends)
 	asked("ctrl_b / a b enter", &wire.Search{From: wire.Spot{X: -1}, Text: "ab"})
 	asked("escape", ends)
@@ -198,6 +198,7 @@ func TestASearchShowsWhatAPlainScanFinds(t *testing.T) {
 		for seed := range uint64(120) {
 			r := rand.New(rand.NewPCG(seed, 8))
 			cfg := eitherStrip(seed)
+			cfg.Keys[config.AfterPrefix][config.CommandSearchBack], cfg.Keys[config.AfterPrefix][config.CommandKeys] = []config.Chord{{Key: terminal.KeyRune, Rune: '?'}}, nil
 			cols, high := 3+r.IntN(20), 1+r.IntN(9)+int(cfg.Strip.Row)
 			k := lettered(r, cols, high)
 			d := drive(t, cfg, k, r.IntN(int(k.State().History)+1))
@@ -342,7 +343,7 @@ func TestASearchsAnswerIsOfTheLinesThereAre(t *testing.T) {
 	at := func(row, first, last int) *wire.Found {
 		return &wire.Found{N: c.searches, Found: true, Lines: uint64(n.lines), First: wire.Spot{Row: row, X: first}, Last: wire.Spot{Row: row, X: last}}
 	}
-	pressed(t, c, "ctrl_b ? l enter")
+	pressed(t, c, "ctrl_shift_f l enter")
 	was := c.cursor(s)
 	old := at(3, 1, 2)
 	old.N--
@@ -365,7 +366,7 @@ func TestASearchsAnswerIsOfTheLinesThereAre(t *testing.T) {
 		t.Errorf("two cells on and a line up, the cursor is on %+v", c.cursor(s))
 	}
 	pressed(t, c, "0 j")
-	pressed(t, c, "ctrl_b ? l enter")
+	pressed(t, c, "ctrl_shift_f l enter")
 	answer(at(23, 1, 2))
 	if pressed(t, c, "k"); c.cursor(s) != (view.Spot{Line: 123, X: 1}) {
 		t.Errorf("a line up from a match the cursor is on %+v, want its column", c.cursor(s))

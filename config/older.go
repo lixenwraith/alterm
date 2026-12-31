@@ -82,6 +82,44 @@ list      choose:list_choose leave:list_leave
 text      take:text_take leave:text_leave erase:text_erase
 text      take:search_take leave:search_leave erase:search_erase`
 
+// stood are the default keys that those commands had then, each by its name now; any other had none
+const stood = `
+tab.new:                 prefix c, ctrl_shift_t
+tab.next:                prefix n, ctrl_tab
+tab.prev:                prefix p, ctrl_shift_tab
+pane.close:              prefix &
+view.page_up:            prefix page_up, shift_page_up
+view.page_down:          prefix page_down, shift_page_down
+view.line_up:            prefix up, ctrl_shift_up
+view.line_down:          prefix down, ctrl_shift_down
+view.top:                prefix home, shift_home
+view.live:               prefix end, shift_end
+view.select:             prefix [, prefix space, ctrl_shift_space
+view.search_back:        prefix ?, ctrl_shift_f
+view.search_forth:       prefix /
+clipboard.copy:          prefix y, ctrl_shift_c
+clipboard.paste:         prefix ], ctrl_shift_v
+clipboard.paste_primary: prefix }, shift_insert
+window.zoom_in:          prefix =, ctrl_=, ctrl_+
+window.zoom_out:         prefix -, ctrl_-
+window.zoom_reset:       prefix 0, ctrl_0
+alterm.list:             prefix s
+alterm.detach:           prefix d`
+
+// stands are the default keys that a command had then, where those are pressed behind the prefix or alone, or as own has
+// them: a list's, a text's, and the one that is another on Windows
+func stands(as named, own *file) []string {
+	if tables[as.in].at != AfterPrefix || as == commands[CommandFullscreen][0] {
+		return (*own.keys()[as.in])[as.name]
+	}
+	_, keys, had := strings.Cut(stood, "\n"+as.String()+":")
+	if !had {
+		return nil
+	}
+	keys, _, _ = strings.Cut(keys, "\n")
+	return strings.Split(strings.TrimSpace(keys), ", ")
+}
+
 // called is each of those by the name it had
 func called() map[string]named {
 	all := map[string]named{}
@@ -181,7 +219,7 @@ func newer(was map[string]any, windows bool) map[string]any {
 		if !ok {
 			continue
 		}
-		pressed, stands := tables[as.in].at == AfterPrefix, (*own.keys()[as.in])[as.name]
+		pressed, stands := tables[as.in].at == AfterPrefix, stands(as, &own)
 		keys, alone := []any{}, []any{}
 		for at := range by {
 			of, there := by[at][was].([]any)

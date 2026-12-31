@@ -24,6 +24,7 @@ type Strip struct {
 	Bell, Unseen Style // over a tab's, where a bell rang and where it has output unseen
 	Ended        Badge // over those of output unseen, where a command ended unseen,
 	Failed       Badge // and over that, where one did that failed
+	Hidden       Badge // over the shown one's, where its pane with the focus shows nothing of what is typed
 	Synced       Badge // over all of those, the shown one's too, where what is typed in one of its panes is typed in each
 }
 
@@ -247,6 +248,7 @@ type stripped[pieces any] struct {
 	Ended  marked `toml:"ended"`
 	Failed marked `toml:"failed"`
 	Synced marked `toml:"synced"`
+	Hidden marked `toml:"hidden"`
 	Right  pieces `toml:"right"`
 }
 
@@ -362,5 +364,5 @@ func readStrip(t *strip, refuse func(key, format string, v ...any), pick func(ke
 	}
 	return Strip{Row: Row(pick("strip.row", t.Row, stripRows[:])), Top: pick("strip.at", t.At, stripAts[:]) == 1, Center: pick("strip.align", t.Align, aligns[:]) == 1, Style: style("strip", t.Style),
 		Left: side("strip.left", t.Left), Right: side("strip.right", t.Right), Tab: tab("strip.tab", t.Tab), Shown: tab("strip.shown", t.Shown),
-		Bell: style("strip.bell", t.Bell.Style), Unseen: style("strip.unseen", t.Unseen.Style), Ended: badge("strip.ended", t.Ended), Failed: badge("strip.failed", t.Failed), Synced: badge("strip.synced", t.Synced)}
+		Bell: style("strip.bell", t.Bell.Style), Unseen: style("strip.unseen", t.Unseen.Style), Ended: badge("strip.ended", t.Ended), Failed: badge("strip.failed", t.Failed), Synced: badge("strip.synced", t.Synced), Hidden: badge("strip.hidden", t.Hidden)}
 }

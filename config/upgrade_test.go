@@ -399,12 +399,12 @@ func FuzzAnUpgradeAddsWhatIsLackingAndKeepsTheRest(f *testing.F) {
 // What a command has by default is added less the keys the file gives another, and what alterm has no setting for is
 // left, by its line
 func TestAnUpgradeSaysWhatItDid(t *testing.T) {
-	is, did, err := upgraded(t, "[strip]\nrow = \"tabs\" # mine\n[keys.pane]\nsplit_down = \"prefix -\"\n[keys.window]\n"+
+	is, did, err := upgraded(t, "[strip]\nrow = \"tabs\" # mine\n[keys.pane]\nsplit_down = \"prefix n\"\n[keys.window]\n"+
 		"zoom_reset = \"ctrl_=\"\n[links]\nold = 3 # gone\n")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, line := range []string{"\nrow = \"tabs\" # mine\n", "\nzoom_out = \"ctrl_-\"", "\nzoom_in = [\"prefix =\", \"ctrl_+\"]", "\nold = 3 # gone\n"} {
+	for _, line := range []string{"\nrow = \"tabs\" # mine\n", "\nnext = \"ctrl_tab\"", "\nzoom_in = \"ctrl_+\"", "\nold = 3 # gone\n"} {
 		if !strings.Contains("\n"+string(is), line) {
 			t.Errorf("the file has no %q:\n%s", line, is)
 		}
@@ -413,7 +413,7 @@ func TestAnUpgradeSaysWhatItDid(t *testing.T) {
 	for _, c := range did {
 		said.WriteString(c.String() + "\n")
 	}
-	for _, want := range []string{": keys.window.zoom_out added, less what the file gives another\n", ": keys.window.zoom_in added, less what the file gives another\n",
+	for _, want := range []string{": keys.tab.next added, less what the file gives another\n", ": keys.window.zoom_in added, less what the file gives another\n",
 		": links.old left, which alterm has no setting for and refuses\n", ": programs added\n", ": restore.programs added\n", ": keys.program added\n", ": session.history added\n"} {
 		if strings.Count(said.String(), want) != 1 {
 			t.Errorf("it does not say %q once:\n%s", want, said.String())
@@ -473,8 +473,8 @@ func TestAnOlderFileIsWrittenAnew(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, line := range []string{"prefix = \"`\"  ", "fallback = [\n  \"/a.ttf\", # icons\n]", "nested = true  ", "repeats = [\"layout.border_left\", \"program.lock\"] ", "split_down = \"prefix -\"",
-		"zoom_out = \"ctrl_-\"", "close = \"prefix x\"", "close = \"prefix &\"", "next = [\"prefix n\", \"alt_right\"]", "lock = [\"prefix X\", \"ctrl_x\"]", "line_up = [\"prefix up\", \"alt_up\"]", "\nup = [\"up\", \"alt_up\"]\n",
+	for _, line := range []string{"prefix = \"`\"  ", "fallback = [\n  \"/a.ttf\", # icons\n]", "nested = true  ", "\nrepeats = [\"layout.border_left\", \"program.lock\"]\n", "split_down = \"prefix -\"",
+		"zoom_out = \"ctrl_-\"", "close = \"prefix x\"", "close = \"prefix &\"", "next = [\"prefix n\", \"alt_right\"]", "lock = [\"prefix X\", \"ctrl_x\"]", "line_up = [\"prefix up\", \"alt_up\"]", "\nup = [\"up\", \"alt_up\"]",
 		"back = \"alterm.cursor_find\"", "ended = \"program.lock\"", "leave = [\"q\", \"i\"]", "right = [\n  # the time\n  { time = \"%T\" },\n]"} {
 		if !strings.Contains(string(is), line) {
 			t.Errorf("it has no %q:\n%s", line, is)
@@ -507,6 +507,7 @@ func TestAnOlderFilesKeysAreThoseItHad(t *testing.T) {
 		}
 	}
 	taken := 0
+	spelled, _ := defaults(false)
 	for seed := range uint64(300) {
 		r := rand.New(rand.NewPCG(seed, 9))
 		pool := strings.Fields("c n p x - = 0 f s d & [ up down end enter alt_a alt_b alt_c alt_h f1 f2 f3 f4 f5 ctrl_tab ctrl_= ctrl_+ ctrl_- ctrl_shift_t shift_end ctrl_shift_up")
@@ -514,7 +515,7 @@ func TestAnOlderFilesKeysAreThoseItHad(t *testing.T) {
 		own, want := Default(), Default()
 		text := "prefix = \"f1\"\n"
 		want.Prefix, _ = ParseChord("f1")
-		clash := false
+		clash, hads := false, [2]map[Chord]Command{}
 		for at, table := range pressedTables {
 			given[at] = map[Command][]Chord{}
 			text += "[" + table + "]\n"
@@ -537,6 +538,30 @@ func TestAnOlderFilesKeysAreThoseItHad(t *testing.T) {
 					given[at][c] = append(given[at][c], k)
 				}
 				text += old + " = [" + strings.Join(keys, ", ") + "]\n"
+			}
+			hads[at] = had
+		}
+		for at := range given {
+			had := hads[at]
+			for c := range want.Keys[at] { // one named in the other table alone has here what it had then
+				if _, there := given[at][Command(c)]; there {
+					continue
+				} else if _, named := given[1-at][Command(c)]; named {
+					var keys []Chord
+					for _, s := range stands(commands[c][0], &spelled) {
+						if k, place, _ := parsePressed(s, AfterPrefix); place == Place(at) {
+							if _, there := had[k]; !there {
+								keys = append(keys, k)
+							}
+						}
+					}
+					given[at][Command(c)] = keys
+				}
+			}
+			for _, keys := range given[at] {
+				for _, k := range keys {
+					had[k] = Commands
+				}
 			}
 			for c := range want.Keys[at] {
 				if of, there := given[at][Command(c)]; there {

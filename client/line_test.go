@@ -398,6 +398,7 @@ func TestALineIsEditedByVisKeys(t *testing.T) {
 			{"r\r", "echab\nne two", 6, "<command>", terminal.CursorBlock}, {"dd", "echab", 0, "<command>", terminal.CursorBlock}, {"A\x16\x1b", "echab\x1b", 6, "<insert>", terminal.CursorBar}, {"\x7f\x17", "", 0, "<insert>", terminal.CursorBar}, {"ab", "ab", 2, "<insert>", terminal.CursorBar},
 		} {
 			p.press(keys(c.keys)...)
+			p.goes() // as the first key waits to know that the terminal shows what is typed
 			if p.is(fmt.Sprintf("%q", c.keys), c.text, c.at, c.strip); p.term.placed.Shape != c.shape {
 				t.Errorf("%q has the cursor be of shape %v, not %v", c.keys, p.term.placed.Shape, c.shape)
 			}
@@ -430,7 +431,9 @@ func TestWhatIsTheShellsGoesThereWithTheLine(t *testing.T) {
 			p.ends()
 			p.goes()
 		}
-		p.press(keys("x\x1b3k")...)
+		p.press(keys("x")...)
+		p.goes()
+		p.press(keys("\x1b3k")...)
 		if gone, want := p.gone(), []string{"ctrl_alt_shift_f11", "paste : 0 1 x", "ctrl_alt_shift_f12", "up", "up", "up", "ctrl_alt_shift_f10"}; !slices.Equal(gone, want) && !slices.Equal(gone, append(want[:6:6], "ctrl_alt_shift_f9")) {
 			t.Errorf("3k goes by %q, not %q", gone, want)
 		}
@@ -462,7 +465,7 @@ func TestALinesRegistersAreTheClipboard(t *testing.T) {
 				q.take(mark{ok: true, at: c.focus.at()})
 			}
 			c.questions = nil
-			c.focus.line.returning, c.focus.line.out = false, nil
+			c.focus.line.returning, c.focus.line.out, c.focus.line.looked = false, nil, true
 			press := func(s string) {
 				for _, ev := range keys(s) {
 					c.event(ev)
@@ -512,6 +515,7 @@ func TestARegisterNestedIsPutAsTheLineIsTyped(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		p := atPrompt(t, 1, cfg)
 		p.press(keys("ab\x1b\"+yiwA \x07+")...)
+		p.goes()
 		if is, _ := p.client.focus.line.is(); is != "ab ab" {
 			t.Errorf("the line is %q, want %q", is, "ab ab")
 		}
@@ -702,6 +706,92 @@ func TestALineIsEditedAgainWhateverWentOn(t *testing.T) {
 	}
 }
 
+// Where a terminal shows nothing of what is typed each key is the program's, in the order they come, Enter and vi's among
+// them, whatever marks it printed: from the first on where a line begins as that turned, though none was told of it, and
+// else once an update says so. No frame has any of them, nor what is kept of a line, and the next one is edited here again.
+func TestWhatATerminalHidesIsTheProgramsAlone(t *testing.T) {
+	const secret = "hunter Two\x1b2!"
+	cfg := set(t, byVi)
+	lines := 0
+	for seed := range uint64(400) {
+		synctest.Test(t, func(t *testing.T) {
+			p := atPrompt(t, seed, cfg)
+			begun := []string{"", "", "", "ab c", "ab\x1b0", "x\t"}[p.r.IntN(6)]
+			p.press(keys(begun)...)
+			if begun != "" || p.r.IntN(2) == 0 {
+				p.goes()
+			}
+			var got []terminal.Event
+			p.input = func(ev terminal.Event) { got = append(got, ev) }
+			if p.hides = true; begun != "" || p.r.IntN(3) == 0 {
+				p.hidden, p.owed = true, true
+				if p.r.IntN(2) == 0 { // and a line begins by its marks
+					p.prints("\r\n" + ground)
+				}
+				p.goes()
+				if when, _ := p.client.lineTold(); when != config.Always || p.client.focus.pane.Edited != nil {
+					t.Fatalf("seed %d: behind %q a line is edited, by the strip in the mode %v", seed, begun, when)
+				}
+			}
+			got = nil // what the shell was handed ahead of it
+			for _, ev := range keys(secret + "\r") {
+				p.press(ev)
+				switch p.r.IntN(4) {
+				case 0:
+					p.goes()
+				case 1:
+					p.passes(time.Duration(p.r.IntN(150)) * time.Millisecond)
+				}
+			}
+			p.goes()
+			got = slices.DeleteFunc(got, func(ev terminal.Event) bool { return ev.Type != terminal.EventKey })
+			if want := keys(secret + "\r"); !slices.EqualFunc(got, want, func(a, b terminal.Event) bool { return a.Key == b.Key && a.Rune == b.Rune && a.Text == b.Text }) {
+				t.Fatalf("seed %d: behind %q the program is given %+v", seed, begun, got)
+			}
+			l := p.client.focus.line
+			held := fmt.Sprintf("%q %q %q", l.text.Buffer.String(), l.ahead, l.shell)
+			for _, of := range append(p.frames, held) {
+				if strings.Contains(of, "hu") || strings.Contains(of, "Two") || strings.Contains(of, "2!") {
+					t.Fatalf("seed %d: behind %q what was typed is there:\n%s", seed, begun, of)
+				}
+			}
+			if len(l.queue) > 0 || l.looks {
+				t.Fatalf("seed %d: behind %q %d keys wait", seed, begun, len(l.queue))
+			}
+			p.hides, p.hidden, p.input = false, false, p.key
+			p.line, p.at = nil, 0
+			p.prints("\r\n" + ground)
+			p.goes()
+			p.passes(time.Second)
+			p.press(keys("\x1bddiecho\r")...)
+			p.goes()
+			p.passes(time.Second)
+			if n := len(p.ours); n > 0 && p.ours[n-1] == "echo" {
+				lines++
+			}
+		})
+	}
+	if lines < 390 {
+		t.Errorf("behind it %d lines of 400 are edited and entered", lines)
+	}
+}
+
+// An interrupt that comes with the first keys of a line, which wait yet, waits for its turn: undo has the line that it ended
+func TestAnInterruptRightBehindALineLeavesItToUndo(t *testing.T) {
+	cfg := set(t, byVi)
+	synctest.Test(t, func(t *testing.T) {
+		p := atPrompt(t, 1, cfg)
+		p.press(keys("ab cd\x03")...)
+		p.goes()
+		p.passes(time.Second)
+		p.press(keys("\x1bu")...)
+		p.goes()
+		if is, _ := p.client.focus.line.is(); is != "ab cd" {
+			t.Errorf("undone the line is %q", is)
+		}
+	})
+}
+
 // While what is typed at a prompt is typed in other panes too each key goes as it is pressed, as with the setting off, and
 // what stood there by then is the shell's; and from when it is not the line is edited here again. Whenever that turns, by
 // whoever, the lines entered are those typed, and no pane but this is sent a word that no user typed.
@@ -784,6 +874,7 @@ func TestALineInASyncedTabIsTheShells(t *testing.T) {
 			}
 			p.passes(time.Second)
 			p.press(keys("\x1b0ib")...) // and vi's keys are here again
+			p.goes()
 			p.is(fmt.Sprintf("seed %d, at last", seed), "b"+line, 1, "")
 			pressed = append(pressed, keys("\x03")...)
 			p.press(keys("\x03")...)

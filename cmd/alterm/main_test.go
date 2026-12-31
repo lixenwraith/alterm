@@ -424,7 +424,7 @@ func TestAProgramIsToldItsSizeAsTabsComeAndGo(t *testing.T) {
 	if runtime.GOOS != "linux" && runtime.GOOS != "freebsd" {
 		t.Skip("the server runs on Linux and FreeBSD")
 	}
-	cfg := own(t, "stty -echo\ntrap 'stty size' WINCH\nstty size\nwhile :; do sleep 9 & wait; kill $!; done\n", "[strip]\nrow = \"tabs\"\n")
+	cfg := own(t, "stty -echo\ntrap 'stty size' WINCH\nstty size\nwhile :; do sleep 9 & wait; kill $!; done\n", "[strip]\nrow = \"tabs\"\nhidden = { mark = \"\" }\n")
 	o, ended := nest(cfg, client.Ask{New: true})
 	has := func(what, strip string, sizes ...string) { // each size the program shown was told, and the last row
 		t.Helper()
@@ -466,7 +466,7 @@ func TestAProgramIsToldItsSizeAsTabsComeAndGo(t *testing.T) {
 	has("another tab", " 1-  2", "23 80")
 	keys("\x02p")
 	has("the first beside it, told as it is shown", " 1  2-", "24 80", "23 80")
-	keys("\x02n\x02&")
+	keys("\x02n\x02x")
 	has("the first alone", "", "24 80", "23 80", "24 80")
 	keys("\x02d")
 	if err := <-ended; err != nil {
@@ -544,7 +544,7 @@ link) printf '\033]8;;https://example.org/\033\\a link\033]8;;\033\\ \033[4:3;58
 	}
 	var want []shown
 	run := func(t *testing.T, moves bool) {
-		cfg := own(t, script, "pointer.nested = \"alterm\"\n[keys.pane]\nsplit_right = \"prefix |\"\nfocus_right = \"prefix o\"\n")
+		cfg := own(t, script, "pointer.nested = \"alterm\"\n[keys.pane]\nsplit_right = \"prefix |\"\nfocus_right = \"prefix o\"\n[keys.view]\nsearch_back = \"prefix ?\"\nline_down = \"prefix down\"\n")
 		o, ended := nest(cfg, client.Ask{New: true})
 		last := o.shown()
 		o.shows(t, "ready") // from here on there is a server to replace
