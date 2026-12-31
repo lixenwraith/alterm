@@ -41,13 +41,14 @@ const (
 	edgeEvery  = 50 * time.Millisecond
 )
 
-// Whose a button held is, as its press was: none is held; the program's; alterm's; a border's, which it
-// moves; or no one's
+// Whose a button held is, as its press was: none is held; the program's; alterm's; a border's, or a tab's of
+// the strip, which it moves; or no one's
 const (
 	grabNone = iota
 	grabProgram
 	grabAlterm
 	grabBorder
+	grabTab
 	grabLost
 )
 
@@ -135,6 +136,9 @@ func (c *client) pointed(ev terminal.Event) error {
 	switch {
 	case c.grab == grabBorder:
 		c.drags(ev)
+	case c.grab == grabTab:
+		c.haul.at = ev.MouseX
+		c.hauls()
 	case s == nil || c.grab == grabLost:
 	case c.grab == grabAlterm || c.grab == grabNone && c.pointing && !c.programs(s, ev):
 		c.point(s, ev)
@@ -161,6 +165,7 @@ func (c *client) grabs(s *session, ev terminal.Event) {
 	case s == nil && left && c.onStrip(ev.MouseY):
 		if g, i := c.groupOf(c.group), c.view.Tab(ev.MouseX); i >= 0 && i < len(g.Tabs) {
 			c.showTab(g.Tabs[i])
+			c.grab, c.haul = grabTab, haul{tab: g.Tabs[i], from: ev.MouseX, at: ev.MouseX}
 		}
 	case s == nil && right && c.onStrip(ev.MouseY):
 		if g, i := c.groupOf(c.group), c.view.Tab(ev.MouseX); i >= 0 && i < len(g.Tabs) {
@@ -186,6 +191,34 @@ func (c *client) grabs(s *session, ev terminal.Event) {
 type border struct {
 	split  uint32
 	behind int
+}
+
+// haul is a tab of the strip for as long as the button that took it holds it: the strip's cell it was taken at, how far
+// into the tab that is, known once a frame has it as the one shown, which may be wider; and where the pointer is by now
+type haul struct {
+	tab          uint32
+	from, in, at int
+	known        bool
+}
+
+// hauls moves the tab held to where the pointer has it, as soon as its near end is past the middle of another. The strip as
+// it was drawn last tells where those are, which move by nothing but this one, and are in the order they have among
+// themselves whatever became of it since.
+func (c *client) hauls() {
+	h, g := &c.haul, c.groupOf(c.group)
+	i := slices.Index(c.laid, h.tab)
+	if i < 0 || g == nil || len(c.asks) > 0 {
+		return
+	}
+	if start := c.view.Start(i); !h.known && c.laidShown == h.tab && start >= 0 {
+		h.in, h.known = h.from-start, true
+	}
+	if !h.known {
+		return
+	}
+	if at := c.view.Slot(i, h.at-h.in); at != slices.Index(g.Tabs, h.tab) && slices.Contains(g.Tabs, h.tab) {
+		c.change(&wire.Change{Do: wire.TabMove, ID: h.tab, Place: wire.Place{To: c.group, At: at + 1}})
+	}
 }
 
 // drags moves the border held to the pointer, as far as the panes beside it each keep a cell

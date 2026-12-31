@@ -123,11 +123,16 @@ or the other, and `-config FILE` reads other settings. Those for a script are [b
 
 The strip has a tab each, by its place and the title its program set, the one shown lit. Behind them stand marks:
 
+- `@3` a pane of it is [pinned](#panes-pinned) at 3
 - `!` a bell rang there, and `#` it has output you have not seen
 - `-` the tab shown before this one
 - `Z` one pane fills the tab, over the others
 - `=` what is typed in one of its panes is typed in each; the tab is red for as long
 - `+` its program, and not you, made the last copy
+
+Where alterm has [the pointer](settings.md#the-pointer) a press on a tab shows it, and with the button held it goes along:
+take the fourth to between the first two and it is the second, and the rest go on by one. The right button opens
+[its menu](#a-panes-menu).
 
 The window, or the terminal, has the **title** of the program in the pane with the focus:
 
@@ -171,7 +176,7 @@ A command is called by the table of its key in the settings and its name there:
 
 - `new`, `next`, `prev`, `last`, `name` and `close` are the same for tabs, and `show.tab_1` to `show.tab_10` show the one
   at that place on the strip
-- `move_next` and `move_prev` move it along the strip, `move_group` to another group
+- `move_next` and `move_prev` move it along the strip, as the pointer does, and `move_group` to another group
 
 **A pane**, `pane.`:
 
@@ -179,7 +184,8 @@ A command is called by the table of its key in the settings and its name there:
 - `focus_left`, `focus_right`, `focus_up`, `focus_down`: the pane at that side, and past the tab's edge round to the
   other. Of several, the one that had the focus last
 - `fill`: it alone over its tab, and back
-- `sync`: what is typed in one of the tab's panes is typed in each, until it is given again or one pane is left
+- `sync`: what is typed in one of the tab's panes is typed in each, until it is given again or one pane is left. The strip
+  says so as it begins, and the tab is red until it ends
 - `menu` opens [its menu](#a-panes-menu), and `interrupt` types Ctrl+C in it
 - `respawn`: a new shell in its place and directory, and the end of what ran there. Where none starts it stays as it was
 - `close` ends its session. A tab goes with its last pane, and a group with its last tab
@@ -209,6 +215,7 @@ Ten panes can be kept at hand by a number, as Harpoon keeps files in Neovim. The
 at the first number that is free, and pressed there again takes the pin away. The prefix and `1` to `9`, or `0` for the
 tenth, goes to the one pinned there, in whichever group and tab it is.
 
+- The strip says which was given, and the tab has it among its marks: `@3`.
 - The menu of a pane has `Pin at`, which shows what is pinned where and gives the pane any number, another's too.
 - The list of all says of each pane its pin.
 - The server keeps them: every window has the same, and they are there after [a restart](#sessions-across-a-restart). A pin

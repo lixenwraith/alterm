@@ -355,6 +355,37 @@ func (v *View) Tab(x int) int {
 	return -1
 }
 
+// Start is the cell that tab i has first on the strip last drawn, -1 where it is not there
+func (v *View) Start(i int) int {
+	if i -= v.first; i < 0 || i >= len(v.tabbed)-1 {
+		return -1
+	}
+	return v.tabbed[i]
+}
+
+// Slot is the place that tab i has among the others with its first cell at x of the strip: behind each whose middle that is
+// past, where they lie side by side without it. It is so the same wherever the tab is by now. Before the first of those in
+// view it is one on toward those that are not.
+func (v *View) Slot(i, x int) int {
+	if len(v.tabbed) < 2 {
+		return i
+	} else if x < v.tabbed[0] && v.first > 0 {
+		return v.first - 1
+	}
+	at, slot := v.tabbed[0], v.first
+	for k := range len(v.tabbed) - 1 {
+		cols := v.tabbed[k+1] - v.tabbed[k]
+		if v.first+k == i {
+			continue
+		}
+		if 2*x <= 2*at+cols {
+			break
+		}
+		at, slot = at+cols, slot+1
+	}
+	return slot
+}
+
 // width is the cells pieces take
 func width(pieces []Piece) (n int) {
 	for i := range pieces {

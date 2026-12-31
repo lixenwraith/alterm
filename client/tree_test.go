@@ -354,7 +354,11 @@ func TestEachCommandOfAScriptsAsksForIt(t *testing.T) {
 			o.press(c.keys)
 		}
 		o.settles()
-		if got := o.hub.lettered(names); got != c.then || o.groupOf(o.group).Name != c.shows || o.message != "" {
+		says := ""
+		if c.keys == "alt_a" {
+			says = map[string]string{"": "typing goes to all 3 panes: alt_a ends that", "alt_a": "typing goes to one pane again"}[c.ahead]
+		}
+		if got := o.hub.lettered(names); got != c.then || o.groupOf(o.group).Name != c.shows || o.message != says {
 			t.Errorf("behind %q, %s has the tree be\n%s\nwant\n%s\nthe client showing %s and saying %q", c.ahead, c.keys, got, c.then, o.groupOf(o.group).Name, o.message)
 		}
 	}

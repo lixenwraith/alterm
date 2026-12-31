@@ -270,6 +270,9 @@ lays out its frames and `config` reads its settings.
   at a cell, or as near as there is room. It is of a pane, a tab or a group, and with the focus elsewhere by the time that a
   line is run nothing is.
 - While one is shown the terminal is asked for every move of the pointer (`client.hovered`), and no longer.
+- A tab that the left button holds (`client.hauls`) is sent on by a `TabMove` for each place that it comes to. `View.Slot`
+  tells the place by the others alone, as they lie side by side without it: it is the same wherever the tab is by then, so
+  one between two does not go to and fro, and a strip drawn before the last change tells it too.
 - `client.respawn` starts the new session in a split of its own with the old one, the way that the split they are in does not
   go, and kills that once it is there: the tree without it is then as it was, share for share.
 - Over the list of the keys (`client/keys.go`) one that types is of the text looked for, whatever a list binds it to, so

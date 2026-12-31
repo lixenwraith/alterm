@@ -324,16 +324,19 @@ type client struct {
 
 	// The pointer: what the window has beside, none nested; whether alterm takes it, in the window or
 	// nested as the settings ask; whose a button held is; the last press; and a drag held at an edge
-	desktop  Desktop
-	pointing bool
-	grab     int
-	held     *session // the pane that press was on
-	border   border   // or the line
-	lit      *session // the pane whose link the last frame shows
-	pressed  press
-	edge     *time.Timer
-	at       [2]int     // the cell it is at, nowhere from a key or its leave on until it moves
-	failed   chan error // why a program run with no terminal did
+	desktop   Desktop
+	pointing  bool
+	grab      int
+	held      *session // the pane that press was on
+	border    border   // or the line
+	haul      haul     // or the tab
+	laid      []uint32 // the tabs that the strip was drawn with last,
+	laidShown uint32   // and of them the one shown
+	lit       *session // the pane whose link the last frame shows
+	pressed   press
+	edge      *time.Timer
+	at        [2]int     // the cell it is at, nowhere from a key or its leave on until it moves
+	failed    chan error // why a program run with no terminal did
 
 	// A text as it is typed on the strip, nil while none is; the events that wait for what one
 	// before asked; and the searches: how many were asked for, and the last text
@@ -829,7 +832,13 @@ func (c *client) draw() {
 	} else {
 		c.term.Flush(c.view.Cells, c.view.W, c.view.H)
 	}
-	c.owed, c.frames = false, c.frames+1
+	c.owed, c.frames, c.laid, c.laidShown = false, c.frames+1, c.strip.ids, 0
+	if f.Current >= 0 && f.Current < len(c.laid) {
+		c.laidShown = c.laid[f.Current]
+	}
+	if c.grab == grabTab && !c.haul.known {
+		c.hauls()
+	}
 	for _, s := range c.panes {
 		if s.line != nil {
 			s.line.saw(c.frames)

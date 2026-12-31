@@ -37,6 +37,7 @@ type strip struct {
 	due     *time.Timer
 	prints  chan printed
 	execute func(argv []string, r *run, tell func(line []byte, err error))
+	ids     []uint32 // the tabs that the frame has
 }
 
 // part is a piece as the settings have it, its style over the strip's own, and what it shows
@@ -143,6 +144,7 @@ func (c *client) retab() bool {
 		c.lay()
 	}
 	tabs, f, was := make([]view.Tab, 0, len(g.Tabs)), &c.frame, c.frame.Current
+	c.strip.ids = g.Tabs
 	for i, id := range g.Tabs {
 		tabs = append(tabs, c.tells(g, c.tabOf(id), i+1))
 	}
@@ -157,13 +159,16 @@ func (c *client) retab() bool {
 // the title of that and its marks. What its panes shown here did is seen. That it is synced, or that the pane with the
 // focus shows nothing of what is typed, shows whatever its text is and whenever that does, as who types there is to know.
 func (c *client) tells(g *wire.Group, t *wire.Tab, at int) view.Tab {
-	p, name, title, style, marks := &c.strip.tab, t.Name, "", c.strip.tab.style, ""
+	p, name, title, style, marks, pins := &c.strip.tab, t.Name, "", c.strip.tab.style, "", ""
 	rang, wrote, ended, failed, copied, synced, hidden := false, false, false, false, false, false, false
 	for _, part := range t.Parts {
 		if part.Of > 0 {
 			continue
 		}
 		of, s := c.paneOf(part.ID), c.find(part.ID)
+		if at := c.pinOf(part.ID); at > 0 {
+			pins += "@" + strconv.Itoa(at)
+		}
 		synced = synced || of.Synced
 		if s == nil || !s.shown {
 			rang, wrote, ended, failed = rang || of.Rang, wrote || of.Wrote, ended || of.Ended, failed || of.Failed
@@ -194,7 +199,7 @@ func (c *client) tells(g *wire.Group, t *wire.Tab, at int) view.Tab {
 	for _, m := range [...]struct {
 		is   bool
 		mark string
-	}{{rang, "!"}, {wrote, "#"}, {ended, ends}, {t.ID == g.Before, "-"}, {t.Fill || t.ID == g.Shown && c.alone, "Z"}, {synced || hidden, syncs}, {copied, "+"}} {
+	}{{pins != "", pins}, {rang, "!"}, {wrote, "#"}, {ended, ends}, {t.ID == g.Before, "-"}, {t.Fill || t.ID == g.Shown && c.alone, "Z"}, {synced || hidden, syncs}, {copied, "+"}} {
 		if m.is {
 			marks += m.mark
 		}

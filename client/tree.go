@@ -586,14 +586,27 @@ func lays(layout int) func(*client, *session) {
 	}
 }
 
-// syncTab has what is typed in one of the tab's panes typed in each, or no more
+// syncTab has what is typed in one of the tab's panes typed in each, or no more, and says which, as a key pressed by
+// mistake does that too
 func (c *client) syncTab(*session) {
-	if m := (&wire.Change{Do: wire.TabSync, ID: c.tab.ID}); len(c.tab.Parts) > 1 {
-		if !c.synced {
-			m.At = 1
-		}
-		c.change(m)
+	m, says := &wire.Change{Do: wire.TabSync, ID: c.tab.ID}, "typing goes to one pane again"
+	if len(c.tab.Parts) < 2 {
+		return
 	}
+	if !c.synced {
+		n := 0
+		for _, p := range c.tab.Parts {
+			n += max(1-int(p.Of), 0)
+		}
+		if m.At, says = 1, "typing goes to both panes"; n > 2 {
+			says = fmt.Sprintf("typing goes to all %d panes", n)
+		}
+		if by := c.keyOf(config.CommandSync); by != [2]string{} {
+			says += fmt.Sprintf(": %s%s ends that", by[0], by[1])
+		}
+	}
+	c.change(m)
+	c.message, c.owed = says, true
 }
 
 // borders is the command that moves the pane's border a step to a side, where the borders show
