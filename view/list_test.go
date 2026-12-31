@@ -44,14 +44,14 @@ var sixteens = func() Theme {
 	return th
 }()
 
-// A sheet stands over the panes with a border, its title and what its keys do on that. It has its parts under their headings,
+// A sheet stands over the panes with a border, its title and in the foot what its keys do on that. It has its parts under their headings,
 // what each key does beside it, its name at the right where there is room, and under them what the one chosen says; a key
 // wider than the column goes on into the next, and each word stands marked
 func TestASheetIsLaidOutInColumns(t *testing.T) {
 	var v single
 	v.Theme = sixteens
 	v.Resize(100, 22)
-	l := &List{Sheet: aSheet(), Selected: 3, Title: "keys", Hint: "enter runs it"}
+	l := &List{Sheet: aSheet(), Selected: 3, Title: "keys", Hint: "Enter: run, Esc: close"}
 	l.Sheet.Typed, l.Sheet.Words = "End", []string{"end"}
 	v.Draw(&shot{Screen: screen(100, slices.Repeat([]string{strings.Repeat("x", 100)}, 22)...), List: l})
 	x, blank := func(s string) string { return "x" + s + "x" }, func(s string, n int) string { return s + strings.Repeat(" ", n-len([]rune(s))) }
@@ -60,6 +60,7 @@ func TestASheetIsLaidOutInColumns(t *testing.T) {
 	rule := func(hint string) string {
 		return x("│ " + strings.Repeat("─", 91-len(hint)) + " " + hint + " ─ │")
 	}
+	plain := in(strings.Repeat("─", 94))
 	want := []string{
 		strings.Repeat("x", 100), x("┌" + strings.Repeat("─", 45) + " keys " + strings.Repeat("─", 45) + "┐"),
 		in("/ End"), in("a note"), rule("5 of 5"),
@@ -67,8 +68,8 @@ func TestASheetIsLaidOutInColumns(t *testing.T) {
 		named("  ctrl_b c · ctrl_shift_t   open a tab", "tab.new"), named("  -                         move it", "tab.move_next"),
 		named("  ctrl_b ctrl_left · ctrl_b alt_left   wider than the keys' columns", "tab.left"), in(""),
 		in("pane  one session"), named("▌ ctrl_b x                  end it", "pane.close"), named("  f1                        sync it", "pane.sync"), in(""), in(""), in(""),
-		rule("enter runs it"), in("end it"), in("[keys.tab] new = \"prefix c\""),
-		x("└" + strings.Repeat("─", 96) + "┘"), strings.Repeat("x", 100),
+		plain, in("end it"), in("[keys.tab] new = \"prefix c\""),
+		x("└" + strings.Repeat("─", 36) + " Enter: run, Esc: close " + strings.Repeat("─", 36) + "┘"), strings.Repeat("x", 100),
 	}
 	if got := writtenOn(&v.View)[:21]; !slices.Equal(got, want) {
 		t.Errorf("the sheet is\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
@@ -243,6 +244,18 @@ func TestATreesRowsHaveTheirColumns(t *testing.T) {
 		if !slices.Equal(got, want) {
 			t.Errorf("%d columns wide the tree is\n%s\nwant\n%s", w, strings.Join(got, "\n"), strings.Join(want, "\n"))
 		}
+	}
+}
+
+// What is said at a row's end is there where all of the row has room, however little that is
+func TestAShortRowSaysItsEnd(t *testing.T) {
+	var v single
+	v.Theme = sixteens
+	v.Resize(60, 9)
+	rows := []Row{{Cells: []Field{{Text: "main"}}}, {Depth: 1, Cells: []Field{{Text: "tab"}}}, {Depth: 2, Cells: []Field{{Text: "1"}, {Text: "sh"}}, Ends: []Field{{Text: "pin 1"}}}}
+	v.Draw(&shot{Screen: screen(60, make([]string, 8)...), List: &List{Title: "t", Rows: rows}})
+	if all := strings.Join(writtenOn(&v.View), "\n"); !strings.Contains(all, " pin 1 ") {
+		t.Errorf("the list is\n%s", all)
 	}
 }
 

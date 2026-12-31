@@ -19,9 +19,10 @@ type Theme struct {
 // framedW and framedH are the least that has a frame
 const framedW, framedH = 24, 5
 
-// raise has w by h cells stand in the middle of the panes' rows, over them until the next Draw, in tui's frame with a title;
-// and returns those, with a blank at each side, and all it took. With no room for a frame that is all there is, under the title.
-func (v *View) raise(w, h int, title string) (in, box tui.Region) {
+// raise has w by h cells stand over the panes' rows until the next Draw, in the middle of them or with the corner of tui's
+// frame at a cell as near as that has room, a title on it and in its foot a hint; and returns those, with a blank at each
+// side, and all it took. With no room for a frame that is all there is, under the title.
+func (v *View) raise(at *[2]int, w, h int, title, hint string) (in, box tui.Region) {
 	rows, th := tui.NewRegion(v.Cells, v.W, 0, v.above, v.W, v.room), v.Theme.Full()
 	if rows.W < framedW || rows.H < framedH {
 		v.cover(rows)
@@ -31,7 +32,9 @@ func (v *View) raise(w, h int, title string) (in, box tui.Region) {
 		}
 		return rows.TitledPane(title, false, th), rows
 	}
-	box = tui.Center(rows, w+4, h+2)
+	if box = tui.Center(rows, w+4, h+2); at != nil {
+		box = rows.Sub(max(min(at[0], rows.W-box.W), 0), max(min(at[1]-v.above, rows.H-box.H), 0), box.W, box.H)
+	}
 	if at := (tui.Region{X: box.X - rows.X, Y: box.Y - rows.Y}); v.Theme.Shaded {
 		from := len(v.covered)
 		v.cover(rows.Sub(at.X, at.Y, box.W+1, box.H+1))
@@ -44,6 +47,9 @@ func (v *View) raise(w, h int, title string) (in, box tui.Region) {
 	}
 	v.severs(box)
 	in = box.Modal(tui.ModalOpts{Title: title, Theme: v.Theme.Theme})
+	if n := columns(hint); n > 0 && n+4 <= box.W {
+		v.text(box, (box.W-n-2)/2, box.H-1, " "+hint+" ", th.Faint(th.Muted, th.Raised))
+	}
 	return in.Sub(1, 0, in.W-2, in.H), box
 }
 

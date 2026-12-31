@@ -800,11 +800,12 @@ func (c *client) launch(p *config.Program, s *session) {
 // target is a line of the list: a group, or of that a tab, or of that a pane
 type target struct{ group, tab, pane uint32 }
 
-// listing is the groups, their tabs and their panes listed for the user to choose one, or the copies kept, or the keys
+// listing is the groups, their tabs and their panes listed for the user to choose one, or the copies kept, the keys or a menu
 type listing struct {
 	to    []target
 	texts []string // nil for the tree's
 	sheet *sheet   // nil for any but the keys'
+	menu  *menu    // nil for any but one
 	view  view.List
 }
 
@@ -825,17 +826,45 @@ func (c *client) listKey(cmd config.Command) (k config.Chord) {
 	return k
 }
 
+// does is what a key does, as a hint has it
+type does struct {
+	key  config.Chord
+	says string
+}
+
+// hint is what the foot of a list says of its keys, but those that nothing is bound to
+func hint(keys ...does) string {
+	var says []string
+	for _, k := range keys {
+		switch by := k.key.String(); k.key {
+		case config.Chord{}:
+		case config.Chord{Key: terminal.KeyEscape}:
+			says = append(says, "Esc: "+k.says)
+		default:
+			if !k.key.Types() {
+				by = strings.ToUpper(by[:1]) + by[1:]
+			}
+			says = append(says, by+": "+k.says)
+		}
+	}
+	return strings.Join(says, ", ")
+}
+
 // relist has a list of the tree be of that as it is by now, the same line of it chosen
 func (c *client) relist() {
 	l, was := c.list, target{}
-	if l.texts != nil || l.sheet != nil {
+	if l.menu != nil && l.menu.of.pane != 0 && c.paneOf(l.menu.of.pane) == nil {
+		c.list, c.owed = nil, true
+		return
+	}
+	if l.texts != nil || l.sheet != nil || l.menu != nil {
 		return
 	}
 	if len(l.to) > 0 {
 		was = l.to[l.view.Selected]
 	}
 	l.to, l.view.Rows, l.view.Title = nil, nil, "groups, tabs and panes"
-	l.view.Hint = fmt.Sprintf("%v shows one, %v leaves", c.listKey(config.CommandListChoose), c.listKey(config.CommandListLeave))
+	l.view.Hint = hint(does{c.listKey(config.CommandListChoose), "select"}, does{c.listKey(config.CommandListLeave), "close"})
 	c.rowsOf(func(to target, row view.Row) { l.to, l.view.Rows = append(l.to, to), append(l.view.Rows, row) })
 	if i := slices.Index(l.to, was); i >= 0 {
 		l.view.Selected = i
@@ -888,7 +917,10 @@ func (c *client) rowOf(tab *wire.Tab, p *wire.Pane, digits int) view.Row {
 		program.As, title.Text = view.RoleMuted, "" // its own says where it is once more
 	}
 	row := view.Row{Depth: 2, Cells: []view.Field{{Text: fmt.Sprintf("%*d", digits, p.ID), As: view.RoleMuted}, {Text: dirOf(p), Path: true}, program, title}}
-	heard, failed, focus := view.Field{As: view.RoleAlert}, view.Field{As: view.RoleWrong}, view.Field{As: view.RoleMuted}
+	pin, heard, failed, focus := view.Field{As: view.RoleKey}, view.Field{As: view.RoleAlert}, view.Field{As: view.RoleWrong}, view.Field{As: view.RoleMuted}
+	if at := c.pinOf(p.ID); at > 0 {
+		pin.Text = fmt.Sprintf("pin %d", at)
+	}
 	switch {
 	case p.Rang:
 		heard.Text = "bell"
@@ -904,7 +936,7 @@ func (c *client) rowOf(tab *wire.Tab, p *wire.Pane, digits int) view.Row {
 	case tab.Focus == p.ID && len(tab.Parts) > 1:
 		focus.Text = "focus"
 	}
-	row.Ends = []view.Field{failed, heard, focus}
+	row.Ends = []view.Field{pin, failed, heard, focus}
 	return row
 }
 
@@ -917,6 +949,10 @@ func counted(n int, of string) string {
 
 // moves has the list's line d on from the one chosen be that, or the last there is that way
 func (c *client) moves(l *listing, d int) {
+	if l.menu != nil {
+		l.menu.moves(&l.view, d)
+		return
+	}
 	if l.view.Selected = max(min(l.view.Selected+d, l.view.Size()-1), 0); l.sheet != nil {
 		l.sheet.tells(&l.view)
 	}

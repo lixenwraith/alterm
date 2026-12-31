@@ -22,7 +22,7 @@ import (
 // String is t as the tests below have it: each group by its name, its tabs by their numbers,
 // * behind the one shown and ' behind the one before, and in each its panes, the focus in < >
 // or, filling the tab, in << >>. A split's parts lie side by side at a |, one above another at
-// a /, each behind its share in 64ths but where they are halves.
+// a /, each behind its share in 64ths but where they are halves. Behind all are the pins, a pane at its place.
 func (t *tree) String() string {
 	var b strings.Builder
 	var write func(tb *tab, i int) int
@@ -61,6 +61,11 @@ func (t *tree) String() string {
 		for _, tb := range g.Tabs {
 			fmt.Fprintf(&b, " %d%s=", tb.ID, map[uint32]string{g.Shown: "*", g.Before: "'"}[tb.ID])
 			write(tb, 0)
+		}
+	}
+	for i, id := range t.Pins {
+		if id != 0 {
+			fmt.Fprintf(&b, " %d@%d", id, i+1)
 		}
 	}
 	return b.String()
@@ -139,6 +144,22 @@ func TestAChangeDoesWhatIsSaidOfIt(t *testing.T) {
 			{do: wire.Change{Do: wire.SplitShare, ID: 3, Shares: []uint16{65534, 1, 1}}},
 			{end: 2, want: "main: 1*=(1|(63.998046875:3|0.0009765625:4|0.0009765625:<5>))"},
 			{do: wire.Change{Do: wire.SplitShare, ID: 3, Shares: []uint16{1 << 14, 1 << 14, 1 << 15}}, want: "main: 1*=(1|(16:3|16:4|<5>))"}, // and keeps them once there is room
+		},
+		"a pane pinned": {
+			{put: 1}, {put: 2, at: by(right, 1)}, {put: 3}, {put: 4, at: in("dev")},
+			{do: to(wire.PanePin, 2, 0, 1), want: "main: 1'=(1|<2>) 2*=<3>; dev: 3*=<4> 2@1"},
+			{do: to(wire.PanePin, 4, 0, 10), want: "main: 1'=(1|<2>) 2*=<3>; dev: 3*=<4> 2@1 4@10"},
+			{do: to(wire.PanePin, 2, 0, 3), want: "main: 1'=(1|<2>) 2*=<3>; dev: 3*=<4> 2@3 4@10"}, // it has one place
+			{do: to(wire.PanePin, 3, 0, 3), want: "main: 1'=(1|<2>) 2*=<3>; dev: 3*=<4> 3@3 4@10"}, // and a place one
+			{do: to(wire.PanePin, 3, 0, 11), want: "no pane is pinned at 11"}, {do: to(wire.PanePin, 3, 0, -1), want: "no pane is pinned at -1"},
+			{do: to(wire.PanePin, 9, 0, 1), want: "no pane 9"},
+			{do: to(wire.PanePin, 1, 0, 0), want: "main: 1'=(1|<2>) 2*=<3>; dev: 3*=<4> 3@3 4@10"},
+			{do: to(wire.PanePin, 3, 0, 0), want: "main: 1'=(1|<2>) 2*=<3>; dev: 3*=<4> 4@10"},
+			{do: to(wire.PanePin, 1, 0, 1)}, {do: to(wire.PanePin, 2, 0, 2)}, {do: to(wire.PanePin, 3, 0, 3)},
+			{do: wire.Change{Do: wire.PaneSend, ID: 1, Place: in("dev")}, want: "main: 1'=<2> 2*=<3>; dev: 3'=<4> 4*=<1> 1@1 2@2 3@3 4@10"},
+			{end: 3, want: "main: 1*=<2>; dev: 3'=<4> 4*=<1> 1@1 2@2 4@10"},
+			{do: change(wire.TabClose, 4), want: "main: 1*=<2>; dev: 3*=<4> 2@2 4@10"},
+			{do: change(wire.GroupEnd, 2), want: "main: 1*=<2> 2@2"},
 		},
 		"the fill": {
 			{put: 1}, {put: 2, at: by(right, 1)}, {put: 3, at: by(right, 2)},
@@ -364,14 +385,16 @@ func (t *tree) sound(open []uint32) error {
 }
 
 // anyLay is a layout of a tab that t has, or now and then of what it has not, or what is typed there
-// typed in all of it, or in one pane again
+// typed in all of it, or in one pane again, or a pane of it pinned
 func (t *tree) anyLay(rng *rand.Rand) *wire.Change {
-	m := &wire.Change{Do: wire.TabLay + uint8(rng.IntN(2)), ID: t.anyID(rng), Place: wire.Place{At: rng.IntN(6), To: t.anyID(rng)}}
+	m := &wire.Change{Do: wire.TabLay + uint8(rng.IntN(3)), ID: t.anyID(rng), Place: wire.Place{At: rng.IntN(6), To: t.anyID(rng)}}
 	if len(t.Groups) > 0 && rng.IntN(4) > 0 {
 		g := t.Groups[rng.IntN(len(t.Groups))]
 		tb := g.Tabs[rng.IntN(len(g.Tabs))]
 		ids := tb.panes()
-		m.ID, m.To, m.At = tb.ID, ids[rng.IntN(len(ids))], 1+rng.IntN(len(layouts)-1)
+		if m.ID, m.To, m.At = tb.ID, ids[rng.IntN(len(ids))], 1+rng.IntN(len(layouts)-1); m.Do == wire.PanePin {
+			m.ID, m.At = m.To, rng.IntN(wire.MaxPins+2)
+		}
 	}
 	return m
 }
@@ -468,6 +491,7 @@ func (s *server) whole() (kept wire.Tree) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	m := s.tree.since(0)
+	m.Pins = s.tree.Pins[:]
 	for _, ss := range s.sessions {
 		m.Panes = append(m.Panes, ss.pane)
 	}
@@ -505,7 +529,7 @@ func TestClientsHoldOneTreeWhateverTheyChange(t *testing.T) {
 	for i := range held {
 		c := dial(t, path, true)
 		held[i] = c
-		c.send(&wire.Watch{})
+		c.send(&wire.Watch{Pins: true})
 		all.Go(func() {
 			rng, refused := rand.New(rand.NewPCG(uint64(i), 7)), map[uint32]bool{}
 			hear := func(wait time.Duration) bool {
@@ -589,7 +613,7 @@ func TestClientsHoldOneTreeWhateverTheyChange(t *testing.T) {
 	for _, p := range want.Panes {
 		open = append(open, p.ID)
 	}
-	if err := s.tree.sound(open); err != nil || len(open) < 10 || len(want.Groups) < 2 {
+	if err := s.tree.sound(open); err != nil || len(open) < 10 || len(want.Groups) < 2 || !s.tree.hasPins() {
 		t.Errorf("%d groups and %d panes are left; %v", len(want.Groups), len(open), err)
 	}
 }

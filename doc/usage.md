@@ -76,6 +76,17 @@ does, and its name in them. One with no key has a dash.
 The keys over a list, a text and in the mode that selects are there to be read: only a key pressed there does what they
 do. With `edit = "vi"` in [`[line]`](settings.md#the-shells-line) so are those of a shell's line.
 
+### A pane's menu
+
+The right button of the pointer, or the prefix and `>`, opens a menu of the pane: copy, paste, split, zoom, swap, send
+Ctrl+C, respawn, kill and [pin](#panes-pinned). On a tab, or on the strip beside them, it opens that of the tab, or of the
+group.
+
+- Each line has its key beside it. Over the menu that works without the prefix: `z` zooms.
+- `up`, `down` and `enter` choose too, and `escape` goes back or leaves. What does nothing by now is dim, and passed over.
+- A program that asked for the pointer, as nvim or htop, has the right button. With Shift held it is alterm's.
+- In a terminal of its own alterm has the pointer only where the [settings](settings.md#the-pointer) give it that.
+
 ### The list of all
 
 The prefix and `s` shows every group with its tabs and their panes. A pane has its number, by which `alterm attach` and
@@ -169,6 +180,8 @@ A command is called by the table of its key in the settings and its name there:
   other. Of several, the one that had the focus last
 - `fill`: it alone over its tab, and back
 - `sync`: what is typed in one of the tab's panes is typed in each, until it is given again or one pane is left
+- `menu` opens [its menu](#a-panes-menu), and `interrupt` types Ctrl+C in it
+- `respawn`: a new shell in its place and directory, and the end of what ran there. Where none starts it stays as it was
 - `close` ends its session. A tab goes with its last pane, and a group with its last tab
 
 **Where the panes lie**, `layout.`:
@@ -190,6 +203,17 @@ group that is in, `escape` leaves.
 A text is typed on the strip: `enter` takes it, `escape` leaves it. `tab.close` and `group.close` ask first, and `y` is
 yes.
 
+### Panes pinned
+
+Ten panes can be kept at hand by a number, as Harpoon keeps files in Neovim. The prefix and `M` pins the pane with the focus
+at the first number that is free, and pressed there again takes the pin away. The prefix and `1` to `9`, or `0` for the
+tenth, goes to the one pinned there, in whichever group and tab it is.
+
+- The menu of a pane has `Pin at`, which shows what is pinned where and gives the pane any number, another's too.
+- The list of all says of each pane its pin.
+- The server keeps them: every window has the same, and they are there after [a restart](#sessions-across-a-restart). A pin
+  goes with its pane, and one respawned keeps it.
+
 ### From tmux
 
 What tmux calls a session is a **group** here, its window a **tab**, and its pane a pane. A session, here, is what runs
@@ -208,6 +232,8 @@ rename-window, kill-window              tab.name, tab.close
 split-window -h, -v                     pane.split_right, pane.split_down
 select-pane -L                          pane.focus_left
 resize-pane -L, -Z                      layout.border_left, pane.fill
+respawn-pane -k, display-menu           pane.respawn, pane.menu
+select-pane -m                          pin.toggle, and then pin.pane_1
 swap-pane, rotate-window                layout.swap_left, layout.rotate
 break-pane, join-pane -t :3             send.new, send.tab_3
 select-layout tiled                     layout.tiled
@@ -235,7 +261,8 @@ view holds still while the program writes on, and these keys need no prefix:
 - `y` or `enter` copies and leaves; `escape` drops the selection, or else leaves; `q` leaves
 - `?` and `/` search back and forth; `n` or `f3` goes on that way, `N` or `shift_f3` the other
 
-The strip says where you are: ` select 8990/10023 17 `, the line of those there are, and the column.
+The strip says where you are: `select: line 8990 of 10023, column 17`, of the lines there are with those of history. A
+narrow one has `select 8990/10023`.
 
 - No key is the program's in the mode. The prefix leads commands as ever.
 - The view stays with its pane when the focus or the tab changes. A new size keeps the text the view begins with, and

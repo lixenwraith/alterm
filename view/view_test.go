@@ -157,8 +157,8 @@ func TestABareStripIsOverTheLastRowWhileItSaysSomething(t *testing.T) {
 		{"nothing again", 0, shot{}, "one|two|1", false},
 		{"a message, or a link's URI", 0, shot{Message: "no"}, "one|two| no", true},
 		{"the lines scrolled back", 1, shot{}, "above|one| 1 sh           1/1", true},
-		{"the mode's line", 0, shot{Mode: &Mode{Line: 2, Lines: 4}}, "one|two| 1 sh  select 2/4 1", true},
-		{"a text typed", 0, shot{Mode: &Mode{Line: 2, Lines: 4}, Asks: "a", Text: "b"}, "one|two| a: b  select 2/4 1", true},
+		{"the mode's line", 0, shot{Mode: &Mode{Line: 2, Lines: 4}}, "one|two| 1 sh    select 2/4", true},
+		{"a text typed", 0, shot{Mode: &Mode{Line: 2, Lines: 4}, Asks: "a", Text: "b"}, "one|two| a: b    select 2/4", true},
 		{"nothing, over a list", 1, shot{List: list}, "      sessions|  b|▌ c", false},
 		{"a message, over a list", 1, shot{List: list, Message: "no"}, "  b|▌ c| no", true},
 		{"the prefix waits, and a piece says so", 0, shot{Leads: true, Left: []Piece{{Text: "!", Style: Lit}}}, "one|two|! 1 sh", true},
@@ -230,7 +230,7 @@ func TestTheCursorIsWhereTheProgramLeftIt(t *testing.T) {
 	}
 }
 
-// Lines stand over the screen in a frame of their own size with their title, from one that keeps the
+// Lines stand over the screen in a frame of their own size with their title and a hint in its foot, from one that keeps the
 // selected in view, that marked; and with no room for the frame in all of the screen's rows
 func TestAListStandsOverTheScreen(t *testing.T) {
 	list := &List{Title: "list", Lines: []string{"a", "b", "c", "d", "e", "f"}, Selected: 3}
@@ -239,10 +239,9 @@ func TestAListStandsOverTheScreen(t *testing.T) {
 		hint string
 		want []string
 	}{
-		{30, 11, "leaves the list", []string{
-			"xx┌──────── list ─────────┐xxx", "xx│   a                   │xxx", "xx│   b                   │xxx",
-			"xx│   c                   │xxx", "xx│ ▌ d                   │xxx", "xx│   e                   │xxx",
-			"xx│   f                   │xxx", "xx│ ─── leaves the list ─ │xxx", "xx└───────────────────────┘xxx", strings.Repeat("x", 30)}},
+		{30, 10, "Enter: select, Esc: close", []string{
+			"┌─────────── list ───────────┐", "│   a                        │", "│   b                        │", "│   c                        │",
+			"│ ▌ d                        │", "│   e                        │", "│   f                        │", "└ Enter: select, Esc: close ─┘", strings.Repeat("x", 30)}},
 		{8, 4, "", []string{"  list", "  c", "▌ d"}},
 	} {
 		var v single
@@ -260,14 +259,15 @@ func TestAListStandsOverTheScreen(t *testing.T) {
 // too, whatever changes between: rows, scrolls, sizes, the session shown, a list, what is selected
 // or linked, colors, the screen reversed, the lines a view scrolled back keeps or holds, and what
 // the strip shows and whether it has a row of its own; in a window with colors of its own or none,
-// the strip at its foot or at its top
+// the strip at its foot or at its top; and on a text console
 func TestAFrameDrawnFromDamageIsTheFrameDrawnWhole(t *testing.T) {
 	first := slices.Repeat([]color.RGB{{R: 1, G: 2, B: 3}}, 16)
 	for _, own := range []*Palette{nil, Own(color.RGB{R: 200}, color.RGB{B: 60}, first)} {
 		for _, top := range []bool{false, true} {
-			drawnFromDamage(t, own, top)
+			drawnFromDamage(t, own, top, false)
 		}
 	}
+	drawnFromDamage(t, nil, false, true)
 }
 
 // raised is what a frame with the strip at its foot is with that at its top: the same rows below
@@ -313,7 +313,7 @@ func raised(t *testing.T, own *Palette, f *shot, w, h int) (cells []terminal.Cel
 	return cells, plane, at
 }
 
-func drawnFromDamage(t *testing.T, own *Palette, top bool) {
+func drawnFromDamage(t *testing.T, own *Palette, top, console bool) {
 	rng := rand.New(rand.NewPCG(5, 6))
 	cell := func() core.Cell {
 		return core.Cell{Rune: rune('a' + rng.IntN(26)), Bg: color.RGB{B: uint8(rng.IntN(256))}, Attrs: terminal.Attr(rng.IntN(1 << 10))}
@@ -340,7 +340,7 @@ func drawnFromDamage(t *testing.T, own *Palette, top bool) {
 	}
 	held(screens[0])
 	held(screens[1])
-	v := single{View: View{Own: own, Top: top}}
+	v := single{View: View{Own: own, Top: top, Console: console}}
 	v.Resize(9, 5)
 	shown, list, back, sel, prefix, message, bell, copied, bare := 0, (*List)(nil), 0, (*Selection)(nil), "", "", "", "", false
 	link, mode, asks, typed := uint32(0), (*Mode)(nil), "", ""
@@ -396,6 +396,9 @@ func drawnFromDamage(t *testing.T, own *Palette, top bool) {
 		case 6: // a list opens, changes or closes
 			if list = nil; rng.IntN(3) > 0 {
 				list = &List{Title: "t", Lines: []string{"a", "b", "c"}[:1+rng.IntN(3)], Selected: rng.IntN(3)}
+				if rng.IntN(2) == 0 {
+					list = &List{Title: "m", Items: []Item{{Says: "a", Key: [2]string{"b ", "c"}}, {}, {Says: "d", More: true}, {Says: "e", Off: true}}, Opens: [2]int{rng.IntN(40), rng.IntN(8)}, Selected: 2 * rng.IntN(2)}
+				}
 			}
 		case 7: // cells are selected, or none
 			if sel = nil; rng.IntN(3) > 0 {
@@ -447,7 +450,7 @@ func drawnFromDamage(t *testing.T, own *Palette, top bool) {
 		f := &shot{Screen: screens[shown], Selected: sel, Link: link, Left: sides[0], Right: sides[1],
 			Tabs: tabs[shown], Current: shown, List: list, Leads: prefix != "", Prefix: prefix, Message: message, Mode: mode, Asks: asks, Text: typed, Bare: bare}
 		cursor := v.Draw(f)
-		whole := single{View: View{Own: own, Top: top}}
+		whole := single{View: View{Own: own, Top: top, Console: console}}
 		whole.Resize(v.W, v.H)
 		if want := whole.Draw(f); !slices.Equal(v.Cells, whole.Cells) || cursor != want {
 			t.Fatalf("step %d, %dx%d: the frame drawn from damage is not the frame drawn whole", step, v.W, v.H)
@@ -539,7 +542,7 @@ func TestATextIsLaidInCellsAsACoreLaysIt(t *testing.T) {
 			}
 			want = want[from:]
 		}
-		shows("typed", len(" a: ")+room+1+len(" select 0/0 1 "), &shot{Screen: screen(1, ""), Mode: &Mode{}, Asks: "a", Text: text}, len(" a: "), want)
+		shows("typed", len(" a: ")+room+1+len(" select 0/0 "), &shot{Screen: screen(1, ""), Mode: &Mode{}, Asks: "a", Text: text}, len(" a: "), want)
 		if v.typed != len(" a: ")+len(want) {
 			t.Fatalf("%+q typed in %d cells: the next goes at %d, want it after %d", text, room, v.typed, len(want))
 		}

@@ -81,6 +81,9 @@ lays out its frames and `config` reads its settings.
 - The list of the groups is `view.Row`s: fields in roles of the theme, each column as wide as the widest of its depth
   (`view/rows.go`). Where all is too wide the path gives way first, at its beginning. tui's `Tree` has the lines and the
   row chosen. The mark of that is a bar at its side, `*` in ASCII: an arrow is of what opens and folds.
+- With 16 colors `view.legible` has each cell of a frame be in those, by `color.RGBTo16` and `color.Legible16`: a console
+  shows no bright background, and in VGA's text mode with a font of 512 glyphs no bright text. A cell once done is as it
+  was when done again, so a frame that keeps most of the last one's cells is right too.
 - On a text console (`TERM=linux`) the marks and the frame are tui's of code page 437, which its font has.
 - Each pane (`view.Pane`) has its own rows drawn, its view, its selection, its colors and its
   extras, and its cells are those of a frame of its own. A wide rune cut by its edge, as by a program
@@ -262,6 +265,13 @@ lays out its frames and `config` reads its settings.
 - Over a list the key that opens one leaves it too, though it is in no table of a list's (`client.choose`), and the
   chords of the window's own commands count (`client.ofWindow`): not their keys behind the prefix, which are the list's. No key is
   written in code: one with no binding at its place does nothing, or is the program's.
+- A menu (`client/menu.go`) is lines of commands, each with the key that `Config.Keys` has for it: no menu has a key of its
+  own. Over one a key counts without the prefix, that of a line in a menu that this opens too. It is a `view.List` of `Item`s
+  at a cell, or as near as there is room. It is of a pane, a tab or a group, and with the focus elsewhere by the time that a
+  line is run nothing is.
+- While one is shown the terminal is asked for every move of the pointer (`client.hovered`), and no longer.
+- `client.respawn` starts the new session in a split of its own with the old one, the way that the split they are in does not
+  go, and kills that once it is there: the tree without it is then as it was, share for share.
 - Over the list of the keys (`client/keys.go`) one that types is of the text looked for, whatever a list binds it to, so
   that list has the keys of `[keys.list]` that type nothing alone. What each command does is said once, by the comment of
   its line in `alterm.toml.default`, which `Config.Tables` reads as the list is opened: a command with none fails a test.

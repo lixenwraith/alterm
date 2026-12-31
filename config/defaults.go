@@ -38,6 +38,7 @@ func ownAs() (file, loose) {
 				Pane       spelled  "toml:\"pane\""
 				Layout     spelled  "toml:\"layout\""
 				Send       spelled  "toml:\"send\""
+				Pin        spelled  "toml:\"pin\""
 				View       spelled  "toml:\"view\""
 				Shell      spelled  "toml:\"shell\""
 				Clipboard  spelled  "toml:\"clipboard\""
@@ -76,6 +77,9 @@ func ownAs() (file, loose) {
 				"focus_left":  []string{"alt_h"},
 				"focus_right": []string{"alt_l"},
 				"focus_up":    []string{"alt_k"},
+				"interrupt":   []string{""},
+				"menu":        []string{"prefix >"},
+				"respawn":     []string{""},
 				"split_down":  []string{"prefix -"},
 				"split_right": []string{"prefix \\"},
 				"sync":        []string{"prefix a"}}, Layout: spelled{"below": []string{"prefix b"},
@@ -103,7 +107,17 @@ func ownAs() (file, loose) {
 				"tab_6":  []string{"alt_^"},
 				"tab_7":  []string{"alt_&"},
 				"tab_8":  []string{"alt_*"},
-				"tab_9":  []string{"alt_("}}, View: spelled{"line_down": []string{"prefix down", "ctrl_shift_down"},
+				"tab_9":  []string{"alt_("}}, Pin: spelled{"pane_1": []string{"prefix 1"},
+				"pane_10": []string{"prefix 0"},
+				"pane_2":  []string{"prefix 2"},
+				"pane_3":  []string{"prefix 3"},
+				"pane_4":  []string{"prefix 4"},
+				"pane_5":  []string{"prefix 5"},
+				"pane_6":  []string{"prefix 6"},
+				"pane_7":  []string{"prefix 7"},
+				"pane_8":  []string{"prefix 8"},
+				"pane_9":  []string{"prefix 9"},
+				"toggle":  []string{"prefix M"}}, View: spelled{"line_down": []string{"prefix down", "ctrl_shift_down"},
 				"line_up":      []string{"prefix up", "ctrl_shift_up"},
 				"live":         []string{"prefix end", "shift_end"},
 				"page_down":    []string{"prefix page_down"},
@@ -123,7 +137,7 @@ func ownAs() (file, loose) {
 				"paste_primary": []string{"prefix }", "shift_insert"}}, Window: spelled{"fullscreen": []string{"prefix f"},
 				"zoom_in":    []string{"prefix =", "ctrl_=", "ctrl_+"},
 				"zoom_out":   []string{"ctrl_-"},
-				"zoom_reset": []string{"prefix 0", "ctrl_0"}}, Alterm: spelled{"cursor_find": []string{"ctrl_ctrl"},
+				"zoom_reset": []string{"ctrl_0"}}, Alterm: spelled{"cursor_find": []string{"ctrl_ctrl"},
 				"detach": []string{"prefix d"},
 				"keys":   []string{"prefix ?", "prefix :", "f1"},
 				"list":   []string{"prefix s"},
@@ -427,6 +441,7 @@ func ownAs() (file, loose) {
 				Pane       any    "toml:\"pane\""
 				Layout     any    "toml:\"layout\""
 				Send       any    "toml:\"send\""
+				Pin        any    "toml:\"pin\""
 				View       any    "toml:\"view\""
 				Shell      any    "toml:\"shell\""
 				Clipboard  any    "toml:\"clipboard\""
@@ -436,7 +451,7 @@ func ownAs() (file, loose) {
 				List       any    "toml:\"list\""
 				Text       any    "toml:\"text\""
 				Select     any    "toml:\"select\""
-			}{Prefix: "`", Nested: true, NestedForm: "full", Repeats: []any{}, RepeatTime: 700, TapTime: 500, Group: any(nil), Tab: any(nil), Show: any(nil), Pane: any(nil), Layout: any(nil), Send: any(nil), View: any(nil), Shell: any(nil), Clipboard: any(nil), Window: any(nil), Alterm: any(nil), Program: any(nil), List: any(nil), Text: any(nil), Select: any(nil)}, Line: struct {
+			}{Prefix: "`", Nested: true, NestedForm: "full", Repeats: []any{}, RepeatTime: 700, TapTime: 500, Group: any(nil), Tab: any(nil), Show: any(nil), Pane: any(nil), Layout: any(nil), Send: any(nil), Pin: any(nil), View: any(nil), Shell: any(nil), Clipboard: any(nil), Window: any(nil), Alterm: any(nil), Program: any(nil), List: any(nil), Text: any(nil), Select: any(nil)}, Line: struct {
 				Edit      string "toml:\"edit\""
 				Begins    string "toml:\"begins\""
 				Clipboard bool   "toml:\"clipboard\""

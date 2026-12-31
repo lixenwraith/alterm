@@ -152,7 +152,7 @@ func (c *client) pointed(ev terminal.Event) error {
 func (c *client) grabs(s *session, ev terminal.Event) {
 	c.grab, c.held, c.look = grabLost, s, nil
 	c.unlift(s)
-	left := ev.MouseBtn == terminal.MouseBtnLeft && c.pointing
+	left, right := ev.MouseBtn == terminal.MouseBtnLeft && c.pointing, ev.MouseBtn == terminal.MouseBtnRight && c.pointing
 	switch {
 	case s != nil && c.pointing && !c.programs(s, ev):
 		c.grab = grabAlterm
@@ -161,6 +161,13 @@ func (c *client) grabs(s *session, ev terminal.Event) {
 	case s == nil && left && c.onStrip(ev.MouseY):
 		if g, i := c.groupOf(c.group), c.view.Tab(ev.MouseX); i >= 0 && i < len(g.Tabs) {
 			c.showTab(g.Tabs[i])
+		}
+	case s == nil && right && c.onStrip(ev.MouseY):
+		if g, i := c.groupOf(c.group), c.view.Tab(ev.MouseX); i >= 0 && i < len(g.Tabs) {
+			c.showTab(g.Tabs[i])
+			c.opensMenu(target{tab: g.Tabs[i]}, c.focus, ofTab, [2]int{ev.MouseX, ev.MouseY})
+		} else {
+			c.opensMenu(target{group: c.group}, c.focus, ofGroup, [2]int{ev.MouseX, ev.MouseY})
 		}
 	case s == nil && left:
 		if i := slices.IndexFunc(c.frame.Borders, func(b view.Border) bool {
@@ -242,6 +249,13 @@ func (c *client) wheel(s *session, ev terminal.Event, d int) {
 // pointsAt does what the pointer asks over a list where alterm takes it: the wheel goes through it, and the left button
 // takes its scroll bar along, chooses a line, or shows, pastes or runs the one that is, and beside the list leaves it
 func (c *client) pointsAt(l *listing, ev terminal.Event) {
+	if l.menu != nil && c.pointing && ev.MouseBtn != terminal.MouseBtnWheelUp && ev.MouseBtn != terminal.MouseBtnWheelDown {
+		if c.grab = grabLost; ev.MouseAction == terminal.MouseActionRelease {
+			c.grab, c.held = grabNone, nil
+		}
+		l.menu.points(c, l, ev)
+		return
+	}
 	switch ev.MouseAction {
 	case terminal.MouseActionRelease:
 		c.grab, c.held = grabNone, nil
@@ -291,6 +305,8 @@ func (c *client) point(s *session, ev terminal.Event) {
 		c.open(s.uris[s.pane.Link])
 	case press && ev.MouseBtn == terminal.MouseBtnLeft:
 		c.begin(s, ev.MouseX, ev.MouseY)
+	case press && ev.MouseBtn == terminal.MouseBtnRight:
+		c.opensMenu(target{pane: s.id}, s, ofPane, [2]int{ev.MouseX, ev.MouseY})
 	case press && ev.MouseBtn == terminal.MouseBtnMiddle && c.desktop != nil:
 		c.desktop.Paste(terminal.SelectionPrimary)
 	case ev.MouseAction == terminal.MouseActionDrag && s.sel != nil && s.sel.drag:
@@ -524,11 +540,8 @@ func (c *client) listCopies(*session) {
 	}
 	l := &listing{texts: slices.Clone(c.kept)}
 	slices.Reverse(l.texts)
-	l.view.Title, l.view.Hint = "copies", fmt.Sprintf("%v pastes one, ", c.listKey(config.CommandListChoose))
-	if k := c.listKey(config.CommandCopy); k != (config.Chord{}) {
-		l.view.Hint += fmt.Sprintf("%v puts it on the clipboard, ", k)
-	}
-	l.view.Hint += fmt.Sprintf("%v leaves", c.listKey(config.CommandListLeave))
+	l.view.Title = "copies"
+	l.view.Hint = hint(does{c.listKey(config.CommandListChoose), "paste"}, does{c.listKey(config.CommandCopy), "copy again"}, does{c.listKey(config.CommandListLeave), "close"})
 	for i, text := range l.texts {
 		says := lineOf(text)
 		if n := strings.Count(strings.TrimRight(text, "\n"), "\n"); n > 0 {

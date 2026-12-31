@@ -82,23 +82,25 @@ func faulty(more ...[2]string) [][2]string {
 
 // The binaries of the hand-over's tests, each alterm's own but for lines of its files: one whose
 // saved form or whose messages are of the next version; those of before a shell's marks, their
-// commands' times, their lines and the tree, whose core takes no part of what they had not; one that fails where
+// commands' times, their lines, the pins and the tree, whose core takes no part of what they had not; one that fails where
 // told to, and that with short bounds; and one that knows no word for what a server has to tell, and
 // one that ends as it brings back what was kept
 var variants = map[string]map[string][][2]string{
 	"alterm": nil,
 	"unmarked": {"wire/wire.go": {{"const Version = 10\n", "const Version = 7\n"}},
-		"server/handover.go": {{"const listVersion, listLeast = 5, 1\n", "const listVersion, listLeast = 2, 1\n"}},
+		"server/handover.go": {{"const listVersion, listLeast = 6, 1\n", "const listVersion, listLeast = 2, 1\n"}},
 		"core/vt/save.go":    {{"= core.Selections, l.shown+history, 1, 1, 1\n", "= core.Selections, l.shown+history, 0, 0, 0\n"}}},
 	"untimed": {"wire/wire.go": {{"const Version = 10\n", "const Version = 8\n"}},
-		"server/handover.go": {{"const listVersion, listLeast = 5, 1\n", "const listVersion, listLeast = 3, 1\n"}},
+		"server/handover.go": {{"const listVersion, listLeast = 6, 1\n", "const listVersion, listLeast = 3, 1\n"}},
 		"core/vt/save.go": {{"= core.Selections, l.shown+history, 1, 1, 1\n", "= core.Selections, l.shown+history, 1, 0, 0\n"},
 			{"		v.loading.count[listCommands] = of[0] + of[1]\n", ""}}},
 	"unlined": {"wire/wire.go": {{"const Version = 10\n", "const Version = 9\n"}},
-		"server/handover.go": {{"const listVersion, listLeast = 5, 1\n", "const listVersion, listLeast = 4, 1\n"}},
+		"server/handover.go": {{"const listVersion, listLeast = 6, 1\n", "const listVersion, listLeast = 4, 1\n"}},
 		"core/vt/save.go":    {{"= core.Selections, l.shown+history, 1, 1, 1\n", "= core.Selections, l.shown+history, 1, 1, 0\n"}}},
 	"before": {"wire/wire.go": {{"const Version = 10\n", "const Version = 6\n"}},
-		"server/handover.go": {{"const listVersion, listLeast = 5, 1\n", "const listVersion, listLeast = 1, 1\n"}}},
+		"server/handover.go": {{"const listVersion, listLeast = 6, 1\n", "const listVersion, listLeast = 1, 1\n"}}},
+	"unpinned": {"server/handover.go": {{"const listVersion, listLeast = 6, 1\n", "const listVersion, listLeast = 5, 1\n"}},
+		"server/server.go": {{"m.Follows, m.Pins\n", "m.Follows, false\n"}}},
 	"deaf":   {"server/handover.go": {{"	if err == nil && w == wire.WordReport {\n", "	if false {\n"}}},
 	"frail":  {"server/restore.go": {{"	makes := make([]making, len(l.Sessions))\n", "	panic(\"it was told to\")\n	makes := make([]making, len(l.Sessions))\n"}}},
 	"form":   {"core/core.go": {{"	Form      = 1\n	FormLeast = 1\n", "	Form      = 2\n	FormLeast = 2\n"}}},
@@ -1657,6 +1659,46 @@ func TestTheTreeIsHandedOn(t *testing.T) {
 	}
 }
 
+// Pins are handed on, and told to a client that asks for them, by a server that did not know of them too. An alterm of before
+// takes the server's place while there is none, and with one it is refused, the server going on
+func TestThePinsAreHandedOn(t *testing.T) {
+	t.Parallel()
+	s := onStage(t, "unpinned", "")
+	a := dial(t, s.socket(), true)
+	id := a.attach(0, 30, 6, "sh", "-c", "echo here; read x")
+	a.shows(id, "here")
+	pins := func(what string, want ...uint32) {
+		t.Helper()
+		a.send(&wire.Watch{Pins: true})
+		m := a.until("the tree", func(m wire.Message) bool { m2, ok := m.(*wire.Tree); return ok && len(m2.Panes) > 0 }).(*wire.Tree)
+		if want != nil {
+			want = append(want, make([]uint32, wire.MaxPins-len(want))...)
+		}
+		if !reflect.DeepEqual(m.Pins, want) {
+			t.Errorf("%s: the pins are %v, want %v", what, m.Pins, want)
+		}
+	}
+	pins("of a server of before")
+	s.replaced("alterm")
+	pins("of this one behind it", 0)
+	s.replaced("unpinned")
+	pins("of that again")
+	s.replaced("alterm")
+	pins("of this one behind it once more", 0)
+	b := dial(t, s.socket(), true)
+	b.send(&wire.Watch{Pins: true})
+	b.until("the tree", func(m wire.Message) bool { _, ok := m.(*wire.Tree); return ok })
+	a.send(&wire.Change{Do: wire.PanePin, ID: id, N: 9, Place: wire.Place{At: 2}})
+	if m := a.until("the pin", func(m wire.Message) bool { m2, ok := m.(*wire.Tree); return ok && m2.N == 9 }).(*wire.Tree); m.Pins[1] != id || len(m.Panes) > 0 {
+		t.Errorf("a pin is told by %+v", m)
+	}
+	b.until("another's pin", func(m wire.Message) bool { m2, ok := m.(*wire.Tree); return ok && m2.Pins[1] == id })
+	s.refused(build(t, "unpinned"), "listed in form 6, and this alterm reads 1 to 5")
+	pins("once that is refused", 0, id)
+	s.replaced("alterm")
+	pins("handed on", 0, id)
+}
+
 // What no message tells of a session is handed on too: its program as it was started, and
 // where; and of a client what it is owed of the tree, and the tabs that take its sizes. A list
 // whose panes are not its sessions is refused.
@@ -1894,6 +1936,10 @@ func every(v reflect.Value, n *int) {
 		v.Set(reflect.MakeSlice(v.Type(), 2, 2))
 		every(v.Index(0), n)
 		every(v.Index(1), n)
+	case v.Kind() == reflect.Array:
+		for i := range v.Len() {
+			every(v.Index(i), n)
+		}
 	case v.Kind() == reflect.Bool:
 		v.SetBool(true)
 	case v.Kind() == reflect.String:

@@ -439,6 +439,23 @@ func TestATabWhereNothingTypedShowsIsTold(t *testing.T) {
 			t.Errorf("behind %q, hidden %v, the strip reads %q, want %q", c.keys, c.hidden, got, c.want)
 		}
 	}
+
+	// and once one is come back to that the client kept what it had of, as its view is in the mode
+	first, hides := o.hub.first, o.focus.id
+	o.hub.first = func(id uint32, at size) *wire.Update {
+		u := first(id, at)
+		if id == hides {
+			u.State.Modes |= wire.ModeNoEcho
+		}
+		return u
+	}
+	for _, k := range []string{"alt_1", "alt_2", "ctrl_b [", "alt_1", "alt_2"} {
+		o.press(k)
+		o.settles()
+	}
+	if got := reads(); !strings.HasPrefix(got, " 1-  2pw") || o.focus.mode == nil {
+		t.Errorf("come back to in the mode, the strip reads %q", got)
+	}
 }
 
 // A synced tab has its mark among the others', or where the settings' text for it has none behind that, in the style that

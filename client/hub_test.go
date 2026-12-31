@@ -24,6 +24,7 @@ type hub struct {
 	program  map[uint32]string             // what the tree tells of each
 	marks    map[uint32]func(p *wire.Pane) // what else
 	first    func(id uint32, at size) *wire.Update
+	pins     []uint32                          // the pane pinned at each place, nil for a server that has none
 	refuses  string                            // each new session, "" for none
 	beside   func(m wire.Message) wire.Message // what it says to what is asked beside a session's updates, nil for nothing
 }
@@ -53,7 +54,7 @@ type hubPart struct {
 }
 
 func newHub() *hub {
-	h := &hub{attached: map[uint32]size{}, told: map[uint32][]size{}, program: map[uint32]string{}, marks: map[uint32]func(*wire.Pane){}}
+	h := &hub{attached: map[uint32]size{}, told: map[uint32][]size{}, program: map[uint32]string{}, marks: map[uint32]func(*wire.Pane){}, pins: make([]uint32, wire.MaxPins)}
 	h.first = func(id uint32, at size) *wire.Update {
 		return update(id, 1, at[0], at[1], text(at[0], append([]string{fmt.Sprintf("s%d", id)}, make([]string, at[1]-1)...)...), core.ModeCursorVisible)
 	}
@@ -256,7 +257,7 @@ func (h *hub) close(g *hubGroup, i int) {
 
 // told is the whole tree, n the client's number done last
 func (h *hub) tells(n uint32) *wire.Tree {
-	t := &wire.Tree{N: n}
+	t := &wire.Tree{N: n, Pins: slices.Clone(h.pins)}
 	for _, g := range h.groups {
 		of := g.Group
 		for _, tab := range g.tabs {
@@ -331,12 +332,19 @@ func (h *hub) takes(m wire.Message) []wire.Message {
 func (h *hub) ends(n uint32, ids ...uint32) (says []wire.Message) {
 	for _, id := range ids {
 		h.take(id)
+		h.unpin(id)
 		if h.attached[id] != (size{}) {
 			says = append(says, &wire.Exited{Session: id})
 		}
 		delete(h.attached, id)
 	}
 	return append([]wire.Message{h.tells(n)}, says...)
+}
+
+func (h *hub) unpin(id uint32) {
+	if at := slices.Index(h.pins, id); at >= 0 {
+		h.pins[at] = 0
+	}
 }
 
 func (h *hub) changes(m *wire.Change) []wire.Message {
@@ -429,6 +437,13 @@ func (h *hub) changes(m *wire.Change) []wire.Message {
 				return refuse()
 			}
 			a.parts[j].id, b.parts[k].id = m.To, m.ID
+		}
+	case wire.PanePin:
+		if g, _ := h.with(m.ID); g == nil {
+			return refuse()
+		}
+		if h.unpin(m.ID); m.At > 0 {
+			h.pins[m.At-1] = m.ID
 		}
 	case wire.SplitShare:
 		var set func(p *hubPart) bool

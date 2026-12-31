@@ -156,7 +156,7 @@ func TestTheDocumentsHaveEverySetting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	family := regexp.MustCompile(`^tab_[2-9]$`)
+	family := regexp.MustCompile(`^(tab|pane)_[2-9]$`)
 	var has func(at string, tree map[string]any)
 	has = func(at string, tree map[string]any) {
 		for name, v := range tree {
@@ -399,13 +399,13 @@ func upgradeHolds(t *testing.T, was []byte) bool {
 // An upgrade keeps all that a file has and adds all that it lacks, whatever its order and form
 func TestAnUpgradeAddsWhatIsLackingAndKeepsTheRest(t *testing.T) {
 	taken := 0
-	for seed := range uint64(500) {
+	for seed := range uint64(800) {
 		if upgradeHolds(t, []byte(some(seed))) {
 			taken++
 		}
 	}
 	if taken < 200 {
-		t.Errorf("of 500 files %d were taken", taken)
+		t.Errorf("of 800 files %d were taken", taken)
 	}
 }
 

@@ -113,7 +113,21 @@ const (
 	CommandLayoutTiled  // in rows of as many
 	CommandLayoutMain   // the one with the focus in the left half, the rest one below another beside it
 	CommandSync         // have what is typed in one of them typed in each, or no more
-	CommandSend1        // send the pane to the first tab, the view staying, and so on
+	CommandMenu         // open the menu of the pane with the focus
+	CommandInterrupt    // type Ctrl+C in it
+	CommandRespawn      // start a session in its place, and end its own
+	CommandPin          // pin it at the first place that is free, or no more
+	CommandPin1         // go to the pane pinned at the first place, and so on
+	CommandPin2
+	CommandPin3
+	CommandPin4
+	CommandPin5
+	CommandPin6
+	CommandPin7
+	CommandPin8
+	CommandPin9
+	CommandPin10
+	CommandSend1 // send the pane to the first tab, the view staying, and so on
 	CommandSend2
 	CommandSend3
 	CommandSend4
@@ -214,6 +228,7 @@ const (
 	inPane
 	inLayout
 	inSend
+	inPin
 	inView
 	inShell
 	inClipboard
@@ -233,7 +248,7 @@ type tabled struct {
 }
 
 var tables = [...]tabled{inGroup: {"group", AfterPrefix}, inTab: {"tab", AfterPrefix}, inShow: {"show", AfterPrefix}, inPane: {"pane", AfterPrefix}, inLayout: {"layout", AfterPrefix},
-	inSend: {"send", AfterPrefix}, inView: {"view", AfterPrefix}, inShell: {"shell", AfterPrefix}, inClipboard: {"clipboard", AfterPrefix}, inWindow: {"window", AfterPrefix},
+	inSend: {"send", AfterPrefix}, inPin: {"pin", AfterPrefix}, inView: {"view", AfterPrefix}, inShell: {"shell", AfterPrefix}, inClipboard: {"clipboard", AfterPrefix}, inWindow: {"window", AfterPrefix},
 	inAlterm: {"alterm", AfterPrefix}, inProgram: {"program", AfterPrefix}, inList: {"list", OverList}, inText: {"text", OverText}, inSelect: {"select", InMode}}
 
 // named is a command's name in a table of keys
@@ -286,6 +301,20 @@ var commands = [Commands][]named{
 	CommandLayoutTiled:  {{inLayout, "tiled"}},
 	CommandLayoutMain:   {{inLayout, "main"}},
 	CommandSync:         {{inPane, "sync"}},
+	CommandMenu:         {{inPane, "menu"}},
+	CommandInterrupt:    {{inPane, "interrupt"}},
+	CommandRespawn:      {{inPane, "respawn"}},
+	CommandPin:          {{inPin, "toggle"}},
+	CommandPin1:         {{inPin, "pane_1"}},
+	CommandPin2:         {{inPin, "pane_2"}},
+	CommandPin3:         {{inPin, "pane_3"}},
+	CommandPin4:         {{inPin, "pane_4"}},
+	CommandPin5:         {{inPin, "pane_5"}},
+	CommandPin6:         {{inPin, "pane_6"}},
+	CommandPin7:         {{inPin, "pane_7"}},
+	CommandPin8:         {{inPin, "pane_8"}},
+	CommandPin9:         {{inPin, "pane_9"}},
+	CommandPin10:        {{inPin, "pane_10"}},
 	CommandSend1:        {{inSend, "tab_1"}},
 	CommandSend2:        {{inSend, "tab_2"}},
 	CommandSend3:        {{inSend, "tab_3"}},
@@ -839,6 +868,7 @@ type document[list, keys, programs, lines, pieces any] struct {
 		Pane       keys   `toml:"pane"`
 		Layout     keys   `toml:"layout"`
 		Send       keys   `toml:"send"`
+		Pin        keys   `toml:"pin"`
 		View       keys   `toml:"view"`
 		Shell      keys   `toml:"shell"`
 		Clipboard  keys   `toml:"clipboard"`
@@ -990,7 +1020,7 @@ type spelled map[string][]string
 // keys are f's tables of keys, as tables names them and behind those lineTables
 func (f *file) keys() [allTables]*spelled {
 	k := &f.Keys
-	return [...]*spelled{&k.Group, &k.Tab, &k.Show, &k.Pane, &k.Layout, &k.Send, &k.View, &k.Shell, &k.Clipboard, &k.Window, &k.Alterm, &k.Program, &k.List, &k.Text, &k.Select,
+	return [...]*spelled{&k.Group, &k.Tab, &k.Show, &k.Pane, &k.Layout, &k.Send, &k.Pin, &k.View, &k.Shell, &k.Clipboard, &k.Window, &k.Alterm, &k.Program, &k.List, &k.Text, &k.Select,
 		&f.Line.Insert, &f.Line.Command, &f.Vi.Insert, &f.Vi.Command, &f.Vi.Visual, &f.Vi.Object}
 }
 
@@ -1034,7 +1064,7 @@ func spelledOut(windows bool) (f file, l loose) {
 		panic("config: alterm.toml.default is refused: " + err.Error())
 	}
 	k := &l.Keys
-	k.Group, k.Tab, k.Show, k.Pane, k.Layout, k.Send, k.View, k.Shell, k.Clipboard, k.Window, k.Alterm, k.Program, k.List, k.Text, k.Select = nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil
+	k.Group, k.Tab, k.Show, k.Pane, k.Layout, k.Send, k.Pin, k.View, k.Shell, k.Clipboard, k.Window, k.Alterm, k.Program, k.List, k.Text, k.Select = nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil
 	l.Programs, l.Restore.Programs = nil, nil
 	l.Line.Insert, l.Line.Command, l.Vi.Insert, l.Vi.Command, l.Vi.Visual, l.Vi.Object = nil, nil, nil, nil, nil, nil
 	return f, l

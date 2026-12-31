@@ -183,12 +183,15 @@ func same[T any](a, b []T) bool { return len(a) == len(b) && (len(a) == 0 || &a[
 // ModeName is what the strip calls the mode that selects by keys
 const ModeName = "select"
 
-// place is what the strip says of where the view stands: in the mode that selects its cursor's
-// line, of those there are, and column, and scrolled back the lines back, of those held
-func (s *stripped) place() string {
+// place is what a strip of w cells says of where the view stands: in the mode that selects its cursor's
+// line, of those there are, and column, in words where they take no third of it, and scrolled back the lines back, of those held
+func (s *stripped) place(w int) string {
 	switch {
 	case s.moded:
-		return fmt.Sprintf(" %s %d/%d %d ", ModeName, s.mode.Line, s.mode.Lines, s.mode.X+1)
+		if says := fmt.Sprintf(" %s: line %d of %d, column %d ", ModeName, s.mode.Line, s.mode.Lines, s.mode.X+1); 3*len(says) <= w {
+			return says
+		}
+		return fmt.Sprintf(" %s %d/%d ", ModeName, s.mode.Line, s.mode.Lines)
 	case s.back > 0:
 		return fmt.Sprintf(" %d/%d ", s.back, max(s.held, 0))
 	}
@@ -211,7 +214,7 @@ func (v *View) strip(row []terminal.Cell) {
 	blank.Rune = ' '
 	fill(row, blank)
 
-	place, prefix := s.place(), ""
+	place, prefix := s.place(len(row)), ""
 	if s.prefix != "" {
 		prefix = " " + s.prefix + " "
 	}

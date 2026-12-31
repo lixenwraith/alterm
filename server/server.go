@@ -328,6 +328,7 @@ type conn struct {
 	hellos, greets        bool        // it is told by a Hello that another alterm serves, and is owed that
 	is                    string      // the alterm it said that it is, "" where another server heard that
 	follows               bool        // it takes a Become
+	pins                  bool        // its Trees have the pins
 	becomes               string      // and is owed one, of this path
 	told                  uint64
 	did, said             uint32
@@ -597,7 +598,7 @@ func (c *conn) handle(kind wire.Type, payload []byte) bool {
 		})
 	case *wire.Watch:
 		c.s.mu.Lock()
-		c.watches, c.whole, c.told, c.reports, c.script, c.hellos, c.follows = true, true, 0, m.Reports, m.Script, m.Hellos, m.Follows
+		c.watches, c.whole, c.told, c.reports, c.script, c.hellos, c.follows, c.pins = true, true, 0, m.Reports, m.Script, m.Hellos, m.Follows, m.Pins
 		c.answers.Store(m.Answers)
 		c.lines.Store(m.Lines)
 		c.owed(c.did)
@@ -891,7 +892,10 @@ func (c *conn) tree(dst []byte) (_ []byte, told bool) {
 		}
 	}
 	slices.SortFunc(m.Panes, func(a, b wire.Pane) int { return cmp.Compare(a.ID, b.ID) })
-	due := c.whole || c.did != c.said || s.tree.Order > c.told || len(m.Groups)+len(m.Tabs)+len(m.Panes) > 0
+	if c.pins {
+		m.Pins = slices.Clone(s.tree.Pins[:])
+	}
+	due := c.whole || c.pins && s.tree.pinned > c.told || c.did != c.said || s.tree.Order > c.told || len(m.Groups)+len(m.Tabs)+len(m.Panes) > 0
 	c.whole, c.told, c.said, m.N = false, s.tree.Rev, c.did, c.did
 	if due {
 		dst = wire.Append(dst, m)

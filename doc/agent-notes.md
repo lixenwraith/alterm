@@ -615,6 +615,10 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   its descriptors 3 and 4, as the command that detaches it does, so the pid is known and its end waited for.
 - What a server keeps lies under `XDG_STATE_HOME`: a test or a script that names another `XDG_RUNTIME_DIR`
   names that too, or it leaves a directory with the user's own.
+- What a Linux console shows is seen on one, not in xterm under `TERM=linux`: qemu boots a kernel of `linux-image` with
+  `vga=791` and an initramfs of busybox, `setfont`, a font and alterm in half a minute without KVM, `sendkey` types and
+  `screendump` is the picture. Without `vga=` it is VGA's text mode, which with a font of 512 glyphs (`Uni2-Terminus16`)
+  has no bright text. `setfont` says nothing where it did not: look at the glyphs.
 - A shell hung up tells nothing by its status: bash ends by the signal, zsh exits with 1, fish and dash as they
   like. What a shutdown took is known by when alone.
 - Text that wraps at the screen's foot has the row it goes on to filled with the ground in force, and one that

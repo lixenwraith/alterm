@@ -199,6 +199,9 @@ focus_up = "prefix up"       # go to the pane above
 focus_down = "prefix down"   # go to the pane below
 fill = "prefix z"            # have the pane fill its tab, and back
 sync = ""                    # type in every pane of the tab at once, and in one again
+menu = "prefix >"            # open the menu of the pane, as the right button of the pointer does
+interrupt = ""               # type ctrl_c in the pane
+respawn = ""                 # start a shell in the place of the pane, in the same directory, and end the one there
 close = "prefix x"           # end the session of the pane
 
 [keys.layout] # how the panes of a tab lie
@@ -231,6 +234,19 @@ next = ""        # send the pane to the next tab, and go there
 prev = ""        # send the pane to the tab before, and go there
 new = "prefix !" # send the pane to a tab of its own
 group = ""       # send the pane to a tab of its own in the group typed, and stay here
+
+[keys.pin] # up to ten panes kept at hand, each by its number, in whichever group it is
+toggle = "prefix m" # pin the pane at the first place that is free, or no more
+pane_1 = ""         # go to the pane pinned at 1
+pane_2 = ""         # go to the pane pinned at 2
+pane_3 = ""         # go to the pane pinned at 3
+pane_4 = ""         # go to the pane pinned at 4
+pane_5 = ""         # go to the pane pinned at 5
+pane_6 = ""         # go to the pane pinned at 6
+pane_7 = ""         # go to the pane pinned at 7
+pane_8 = ""         # go to the pane pinned at 8
+pane_9 = ""         # go to the pane pinned at 9
+pane_10 = ""        # go to the pane pinned at 10
 
 [keys.view] # the pane's history: scrolled, selected and searched
 page_up = ["prefix page_up", "shift_page_up"]       # scroll back a page

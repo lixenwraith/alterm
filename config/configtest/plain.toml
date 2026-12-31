@@ -84,6 +84,9 @@ focus_up = "prefix up"
 focus_down = "prefix down"
 fill = "prefix z"
 sync = ""
+menu = ""
+interrupt = ""
+respawn = ""
 close = "prefix x"
 
 [keys.layout]
@@ -116,6 +119,19 @@ next = ""
 prev = ""
 new = "prefix !"
 group = ""
+
+[keys.pin]
+toggle = ""
+pane_1 = ""
+pane_2 = ""
+pane_3 = ""
+pane_4 = ""
+pane_5 = ""
+pane_6 = ""
+pane_7 = ""
+pane_8 = ""
+pane_9 = ""
+pane_10 = ""
 
 [keys.view]
 page_up = ["prefix page_up", "shift_page_up"]

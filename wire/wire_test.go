@@ -1,6 +1,7 @@
 package wire
 
 import (
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -77,7 +78,7 @@ func TestAMessageParsesBackAsItWasSent(t *testing.T) {
 		&Facts{Pane: Pane{ID: 9, Copies: 2, Rang: true, Program: "sh", Title: "t", Dir: "/", Host: "h", Command: Command{Mark: 3, Status: -1, Began: 5}},
 			CursorColor: 1<<24 | 0x102030, Line: strings.Repeat("\x1b", core.LineMost)},
 		&Facts{Pane: Pane{ID: 9, Synced: true, Reads: true}}, &Facts{Pane: Pane{ID: 9, Reads: true}}, &Facts{Pane: Pane{ID: 9, NoEcho: true}},
-		&Watch{}, &Watch{Reports: true}, &Watch{Answers: true}, &Watch{Script: true}, &Watch{Hellos: true}, &Watch{Lines: true}, &Watch{Follows: true}, &Watch{Reports: true, Script: true, Hellos: true, Lines: true, Follows: true}, &Become{}, &Become{Path: "/a b/é"}, &Line{Session: 1 << 31, N: -1}, &Line{Session: 2, N: 9, X: 1 << 16, Text: "a\x1b字"},
+		&Watch{}, &Watch{Reports: true}, &Watch{Answers: true}, &Watch{Script: true}, &Watch{Hellos: true}, &Watch{Lines: true}, &Watch{Follows: true}, &Watch{Pins: true}, &Watch{Reports: true, Script: true, Hellos: true, Lines: true, Follows: true, Pins: true}, &Become{}, &Become{Path: "/a b/é"}, &Line{Session: 1 << 31, N: -1}, &Line{Session: 2, N: 9, X: 1 << 16, Text: "a\x1b字"},
 		&Start{Attach: Attach{Cols: 1, Rows: 1, Dir: "/", Argv: []string{"sh"}, N: 3, Place: Place{Side: SideLeft, To: 9}}, Stay: true}, &Start{},
 		&Typed{Session: 9, Text: "a\x00\xff\n", Event: terminal.Event{Type: terminal.EventKey, Key: terminal.KeyEnter}}, &Typed{Session: 9},
 		&Typed{Session: 9, Event: terminal.Event{Type: terminal.EventPaste, Text: "a\nb"}},
@@ -85,7 +86,8 @@ func TestAMessageParsesBackAsItWasSent(t *testing.T) {
 		&Report{Session: 1 << 31, At: 1<<62 + 1, Text: "é"}, &Asked{Session: 9, N: 1 << 31, Sel: core.SelPrimary}, &Answer{Session: 9, N: 2, Data: "a\x00\xff"},
 		&Change{N: 1, Do: SplitShare, ID: 1 << 31, Shares: []uint16{Whole - 9, 9}},
 		&Change{N: 2, Do: PaneSend, ID: 4, Place: Place{Name: "new"}},
-		&Tree{}, tree,
+		&Tree{}, tree, &Tree{N: 1, Pins: make([]uint32, MaxPins)}, &Tree{Order: []uint32{1}, Pins: []uint32{9, 0, 1 << 31, 0, 0, 0, 0, 0, 0, 7}},
+		&Change{N: 3, Do: PanePin, ID: 4, Place: Place{At: MaxPins}},
 	} {
 		frame := Append(nil, m)
 		if got := parsed(t, frame); !reflect.DeepEqual(got, m) {
@@ -372,9 +374,35 @@ func TestAPeerOfBeforeMeetsNoLongerMessage(t *testing.T) {
 	}
 }
 
+// The pins lie behind all else of a Tree, for a client that asked, and are the places there are or none
+func TestATreeHasItsPinsWholeOrNone(t *testing.T) {
+	bare, pinned := &Tree{N: 1, Order: []uint32{}}, &Tree{N: 1, Order: []uint32{}, Pins: make([]uint32, MaxPins)}
+	b, all := Append(nil, bare)[5:], Append(nil, pinned)[5:]
+	if !bytes.HasPrefix(all, b) || len(all) != len(b)+2+4*MaxPins {
+		t.Errorf("with pins a tree of %d bytes is of %d", len(b), len(all))
+	}
+	for n := len(b) + 1; n < len(all); n++ {
+		if _, err := Parse(TypeTree, all[:n]); err != ErrPayload {
+			t.Errorf("with %d bytes of its pins it is taken, %v", n-len(b), err)
+		}
+	}
+	for _, n := range []int{0, 1, MaxPins - 1, MaxPins + 1} {
+		if _, err := Parse(TypeTree, ids(slices.Clone(b), make([]uint32, n))); err != ErrPayload {
+			t.Errorf("with %d pins it is taken, %v", n, err)
+		}
+	}
+	held := Tree{Pins: []uint32{5}}
+	if bare.Apply(&held); !slices.Equal(held.Pins, []uint32{5}) {
+		t.Errorf("one with none has a copy's be %v", held.Pins)
+	}
+	if pinned.Apply(&held); !slices.Equal(held.Pins, pinned.Pins) {
+		t.Errorf("one with pins has a copy's be %v", held.Pins)
+	}
+}
+
 // The longest Tree there can be is as long as treeMost says, which a frame holds
 func TestTheLongestTreeIsAFrame(t *testing.T) {
-	name, all := strings.Repeat("n", MaxName), &Tree{}
+	name, all := strings.Repeat("n", MaxName), &Tree{Pins: make([]uint32, MaxPins)}
 	for id := range uint32(MaxSessions) {
 		all.Order = append(all.Order, id)
 		all.Groups = append(all.Groups, Group{ID: id, Name: name, Tabs: []uint32{id}})
