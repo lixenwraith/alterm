@@ -376,7 +376,11 @@ lays out its frames and `config` reads its settings.
   through, of which there may be more than one yet from before (`client.remains`). `client.command` asks that, whoever
   runs it, and `config.Counted` leaves such a command no key, so that no other place has to know.
 - The prefix is the program's (`config.Plain`) only while a key pressed alone opens the list of the keys, one that every
-  terminal sends: so neither a setting nor a change of the keys leaves a user with no way to them.
+  terminal sends; and with the keys pressed alone turned off those that open it stay where nothing behind the prefix
+  does (`config.direct`). So neither a setting nor a change of the keys leaves a user with no way to them.
+- A key that is to pass (`client.passed`) is looked at ahead of every other use of it. What waits for it is no list, no
+  mode and no text typed: those are left. A line that is edited here is handed over first, as for any key that has no
+  command there. The key that asked for it is held off as one that is recorded is (`client.echo`).
 - With no groups a client looks for a group whose sessions no client is attached to (`ownGroup`), once its window is
   open, on a connection of its own; and makes one named by its pid where there is none. It shows no other, and ends with
   it.

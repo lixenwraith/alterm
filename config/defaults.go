@@ -4,13 +4,14 @@ package config
 
 func ownAs() (file, loose) {
 	return file{Features: struct {
-			Groups   bool "toml:\"groups\""
-			Tabs     bool "toml:\"tabs\""
-			Panes    bool "toml:\"panes\""
-			Strip    bool "toml:\"strip\""
-			Sessions bool "toml:\"sessions\""
+			Groups     bool "toml:\"groups\""
+			Tabs       bool "toml:\"tabs\""
+			Panes      bool "toml:\"panes\""
+			Strip      bool "toml:\"strip\""
+			Sessions   bool "toml:\"sessions\""
+			DirectKeys bool "toml:\"direct_keys\""
 		}{Groups: true, Tabs: true, Panes: true,
-			Strip: true, Sessions: true}, Window: struct {
+			Strip: true, Sessions: true, DirectKeys: true}, Window: struct {
 			Frontend     string "toml:\"frontend\""
 			Maximized    bool   "toml:\"maximized\""
 			TextSize     int    "toml:\"text_size\""
@@ -86,6 +87,7 @@ func ownAs() (file, loose) {
 				"focus_up":    []string{"alt_k"},
 				"interrupt":   []string{""},
 				"menu":        []string{"prefix >"},
+				"pass":        []string{"prefix i"},
 				"respawn":     []string{""},
 				"split_down":  []string{"prefix -"},
 				"split_right": []string{"prefix \\"},
@@ -146,7 +148,7 @@ func ownAs() (file, loose) {
 				"zoom_out":   []string{"ctrl_-"},
 				"zoom_reset": []string{"ctrl_0"}}, Alterm: spelled{"cursor_find": []string{"ctrl_ctrl"},
 				"detach": []string{"prefix d"},
-				"keys":   []string{"prefix ?", "prefix :", "f1", "ctrl_b"},
+				"keys":   []string{"prefix ?", "prefix :", "f1"},
 				"list":   []string{"prefix s"},
 				"reload": []string{"prefix r"}}, Program: spelled{}, List: spelled{"bottom": []string{"end"},
 				"change":    []string{"f2"},
@@ -415,13 +417,14 @@ func ownAs() (file, loose) {
 				Palette    []string "toml:\"palette\""
 			}{Foreground: "#a9b1d6", Background: "#1a1b26", Palette: []string{"#32344a", "#f7768e", "#9ece6a", "#e0af68", "#7aa2f7", "#ad8ee6", "#449dab", "#787c99", "#444b6a", "#ff7a93", "#b9f27c", "#ff9e64", "#7da6ff", "#bb9af7", "#0db9d7", "#acb0d0"}}},
 		loose{Features: struct {
-			Groups   bool "toml:\"groups\""
-			Tabs     bool "toml:\"tabs\""
-			Panes    bool "toml:\"panes\""
-			Strip    bool "toml:\"strip\""
-			Sessions bool "toml:\"sessions\""
+			Groups     bool "toml:\"groups\""
+			Tabs       bool "toml:\"tabs\""
+			Panes      bool "toml:\"panes\""
+			Strip      bool "toml:\"strip\""
+			Sessions   bool "toml:\"sessions\""
+			DirectKeys bool "toml:\"direct_keys\""
 		}{Groups: true, Tabs: true, Panes: true,
-			Strip: true, Sessions: true}, Window: struct {
+			Strip: true, Sessions: true, DirectKeys: true}, Window: struct {
 			Frontend     string "toml:\"frontend\""
 			Maximized    bool   "toml:\"maximized\""
 			TextSize     int    "toml:\"text_size\""

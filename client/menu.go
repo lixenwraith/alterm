@@ -3,6 +3,7 @@ package client
 import (
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/lixenwraith/alterm/config"
 	"github.com/lixenwraith/alterm/view"
@@ -270,6 +271,47 @@ func (c *client) interrupt(s *session) {
 		ev.Action = terminal.KeyRelease
 		c.input(ev)
 	}
+}
+
+// nextPasses is what the strip says until then
+const nextPasses = "the next key goes to the program"
+
+// passesNext has the next key be the program's, whatever is bound to it here, the prefix too, as one that another alterm in
+// the pane has as well. The key that asked for it is not that one, as long as it is held.
+func (c *client) passesNext(*session) {
+	c.passing, c.message, c.owed = true, nextPasses, true
+	c.echo.until = time.Now().Add(echoFor)
+}
+
+// passed gives the program a key where the last one asked for that, and reports whether it did: a modifier goes with the
+// next, or is the one itself once tapped twice, which the program saw. Its repeats and its release are the program's as well,
+// as those of any key are that is not among the client's. A line that is edited here is the shell's from there on.
+func (c *client) passed(ev terminal.Event) bool {
+	twice := config.IsTwice(ev)
+	if !c.passing || c.list != nil || ev.Action != terminal.KeyPress || terminal.LoneKey(ev.Key) && !twice {
+		return false
+	}
+	c.passing, c.message, c.owed, c.at = false, "", true, nowhere
+	s := c.focus
+	if twice || s == nil {
+		return true
+	}
+	if s.mode != nil {
+		c.leaveMode(s)
+	}
+	switch l := s.line; {
+	case l == nil:
+		c.input(ev)
+	case l.whose == ours && !l.waits() && l.looked && readsLine(&s.screen.State):
+		if !c.refuses(s) {
+			c.handsOver(s, true)
+			l.whose = given
+			c.input(ev)
+		}
+	case !c.edits(ev):
+		c.input(ev)
+	}
+	return true
 }
 
 // respawn starts a shell in the pane's place and directory, and once that is there ends the pane's session. The two share

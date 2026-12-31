@@ -2,6 +2,7 @@ package config
 
 import (
 	"errors"
+	"math/bits"
 	"reflect"
 	"slices"
 	"strings"
@@ -18,20 +19,24 @@ const (
 	FeaturePanes
 	FeatureStrip    // the strip has a row, and is not shown for what it has to say alone
 	FeatureSessions // programs go on with no window that shows them, and are brought back by the next server
+	FeatureDirect   // the keys pressed alone, with no prefix, count
 )
 
 // parted are those that part what alterm shows, which the prefix and the list of all of it are for
 const parted = FeatureGroups | FeatureTabs | FeaturePanes
 
 // features are each one's name in the settings file, in the order of their bits
-var features = [...]string{"groups", "tabs", "panes", "strip", "sessions"}
+var features = [...]string{"groups", "tabs", "panes", "strip", "sessions", "direct_keys"}
+
+// name is what the settings call f, one of them
+func (f Features) name() string { return features[bits.TrailingZeros8(uint8(f))] }
 
 // String is the names of those in f, as a sentence has them
 func (f Features) String() string {
 	var all []string
 	for i, name := range features {
 		if f&(1<<i) != 0 {
-			all = append(all, name)
+			all = append(all, strings.ReplaceAll(name, "_", " "))
 		}
 	}
 	if n := len(all); n > 1 {
@@ -51,7 +56,7 @@ func (f Features) IsOff() string {
 // off is the features that f turns off
 func (f *file) off() (off Features) {
 	is := &f.Features
-	for i, on := range [...]bool{is.Groups, is.Tabs, is.Panes, is.Strip, is.Sessions} {
+	for i, on := range [...]bool{is.Groups, is.Tabs, is.Panes, is.Strip, is.Sessions, is.DirectKeys} {
 		if !on {
 			off |= 1 << i
 		}
@@ -79,7 +84,7 @@ func (cfg *Config) needs(c Command) (makes, of Features, any bool) {
 		return FeatureGroups, FeaturePanes, false
 	case CommandMoveGroup:
 		return FeatureGroups, FeatureTabs, false
-	case CommandMenu, CommandInterrupt, CommandRespawn, CommandKill:
+	case CommandMenu, CommandInterrupt, CommandRespawn, CommandPass, CommandKill:
 		return 0, 0, false
 	case CommandList:
 		return 0, parted, true
@@ -112,14 +117,26 @@ func (cfg *Config) Lacks(c Command, left Features) Features {
 	return lost
 }
 
-// Plain reports whether the prefix, and the keys behind it, are the program's: where nothing is parted that they are for. It
-// is so only with a key pressed alone that opens the keys, and that every terminal sends, as there each command is run.
-func (cfg *Config) Plain(left Features, chorded bool) bool {
-	return cfg.Off&parted == parted && left == 0 && cfg.Prefix != Chord{} && chorded && slices.ContainsFunc(cfg.Keys[Alone][CommandKeys], arrives)
+// led reports whether the keys are opened behind the prefix, by what every terminal sends
+func (cfg *Config) led() bool {
+	return arrives(cfg.Prefix) && slices.ContainsFunc(cfg.Keys[AfterPrefix][CommandKeys], arrives)
 }
 
-// Counted is the keys and the prefix that a client goes by: none of a command that is not there, whose key is the program's,
-// and no prefix where that is
+// direct reports whether the keys that a command has with no prefix count. With those turned off it is the ones alone that
+// open the keys, and they where nothing else does.
+func (cfg *Config) direct(c Command) bool {
+	return cfg.Off&FeatureDirect == 0 || c == CommandKeys && !cfg.led()
+}
+
+// Plain reports whether the prefix, and the keys behind it, are the program's: where nothing is parted that they are for. It
+// is so only with a key pressed alone that opens the keys, and that every terminal sends, as there each command is run: with
+// none, or with those turned off, the prefix is alterm's.
+func (cfg *Config) Plain(left Features, chorded bool) bool {
+	return cfg.Off&(parted|FeatureDirect) == parted && left == 0 && cfg.Prefix != Chord{} && chorded && slices.ContainsFunc(cfg.Keys[Alone][CommandKeys], arrives)
+}
+
+// Counted is the keys and the prefix that a client goes by: none of a command that is not there, nor with no prefix where such
+// are turned off, whose key is the program's; and no prefix where that is
 func (cfg *Config) Counted(left Features, chorded bool) (keys [Places]Keys, prefix Chord) {
 	if keys, prefix = cfg.Keys, cfg.Prefix; cfg.Off == 0 {
 		return keys, prefix
@@ -127,7 +144,7 @@ func (cfg *Config) Counted(left Features, chorded bool) (keys [Places]Keys, pref
 	for _, at := range [...]Place{AfterPrefix, Alone} {
 		keys[at] = slices.Clone(keys[at])
 		for c := range keys[at] {
-			if cfg.Lacks(Command(c), left) != 0 {
+			if alone := at == Alone || cfg.Prefix == (Chord{}); cfg.Lacks(Command(c), left) != 0 || alone && !cfg.direct(Command(c)) {
 				keys[at][c] = nil
 			}
 		}
@@ -150,7 +167,7 @@ func (cfg *Config) Switch(f Features, on bool) (Rebound, error) {
 		if err != nil {
 			return nil, nil, err
 		}
-		key := toml.Key{"features", f.String()}
+		key := toml.Key{"features", f.name()}
 		if err = doc.Set(key, on); err != nil {
 			return nil, nil, err
 		}

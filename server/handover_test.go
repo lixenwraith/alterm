@@ -345,7 +345,7 @@ func (s *stage) ask(path string) (wire.Word, string) {
 func (c *client) lines(id uint32) (all []string) {
 	c.t.Helper()
 	st := c.states[id]
-	for row := -int(st.History); row < int(st.Rows); {
+	for row := -int(st.History) - int(st.Rows); row < int(st.Rows); { // from ahead of the first, as more may have scrolled since
 		c.send(&wire.History{Session: id, Row: row, N: 4096})
 		r := c.until("rows", func(m wire.Message) bool { _, ok := m.(*wire.Rows); return ok }).(*wire.Rows)
 		for y := range r.N() {

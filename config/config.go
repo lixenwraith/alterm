@@ -116,6 +116,7 @@ const (
 	CommandMenu         // open the menu of the pane with the focus
 	CommandInterrupt    // type Ctrl+C in it
 	CommandRespawn      // start a session in its place, and end its own
+	CommandPass         // give its program the next key, whatever that is here
 	CommandPin          // pin it at the first place that is free, or no more
 	CommandPin1         // go to the pane pinned at the first place, and so on
 	CommandPin2
@@ -305,6 +306,7 @@ var commands = [Commands][]named{
 	CommandMenu:         {{inPane, "menu"}},
 	CommandInterrupt:    {{inPane, "interrupt"}},
 	CommandRespawn:      {{inPane, "respawn"}},
+	CommandPass:         {{inPane, "pass"}},
 	CommandPin:          {{inPin, "toggle"}},
 	CommandPin1:         {{inPin, "pane_1"}},
 	CommandPin2:         {{inPin, "pane_2"}},
@@ -508,9 +510,9 @@ const None Command = -1
 // Set reports whether d is anything
 func (d Does) Set() bool { return d.Command != None || d.By != nil }
 
-// byHand are the commands that nothing but a key runs, as they put a text in a pane, have what is typed go to others
+// byHand are the commands that nothing but a key runs, as they put a text in a pane, have what is typed go elsewhere
 // or end something, and what happens in a pane is its program's to say
-var byHand = [...]Command{CommandPaste, CommandPastePrimary, CommandCopyList, CommandSync, CommandKill, CommandTabClose, CommandGroupEnd}
+var byHand = [...]Command{CommandPaste, CommandPastePrimary, CommandCopyList, CommandSync, CommandPass, CommandKill, CommandTabClose, CommandGroupEnd}
 
 // backMost bounds the seconds of On's After
 const backMost = 86400
@@ -836,6 +838,8 @@ type document[list, keys, programs, lines, pieces any] struct {
 		Panes    bool `toml:"panes"`
 		Strip    bool `toml:"strip"`
 		Sessions bool `toml:"sessions"`
+
+		DirectKeys bool `toml:"direct_keys"`
 	} `toml:"features"`
 	Window struct {
 		Frontend     string `toml:"frontend"`

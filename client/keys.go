@@ -35,16 +35,16 @@ func (c *client) listKeys(*session) {
 func (c *client) resheet(l *listing) {
 	s, to := l.sheet, l.view.Sheet
 	whole := c.whole()
-	s.tables, s.later, to.Notes, to.Of = whole.Tables(c.chorded, c.remains), c.unread != 0, "", 0
+	s.tables, s.later, to.Notes, to.Of = whole.Tables(c.chorded, c.remains), c.unread != 0, []string{c.wayPast()}, 0
 	for _, t := range s.tables {
 		to.Of += len(t.Rows)
 	}
 	choose, leave := c.untypedKey(config.CommandListChoose), does{c.untypedKey(config.CommandListLeave), "close"}
 	s.hints = [...]string{hint(does{choose, "run"}, does{c.untypedKey(config.CommandListChange), "change"}, leave), hint(does{choose, "turn on"}, leave), hint(does{choose, "turn off"}, leave)}
 	if c.plain {
-		to.Notes = fmt.Sprintf("%s, and the keys behind it, go to the program: groups, tabs and panes are off.", c.leads)
+		to.Notes = append(to.Notes, fmt.Sprintf("%s, and the keys behind it, go to the program: groups, tabs and panes are off.", c.leads))
 	} else if c.cfg.Prefix != (config.Chord{}) {
-		to.Notes = fmt.Sprintf("%s c: press %[1]s, let go, then c. The settings write %[1]s as prefix.", c.prefix)
+		to.Notes = append(to.Notes, fmt.Sprintf("%s c: press %[1]s, let go, then c. The settings write %[1]s as prefix.", c.prefix))
 	}
 	typed := s.typed
 	s.narrows(&l.view, "")
@@ -52,6 +52,20 @@ func (c *client) resheet(l *listing) {
 	if typed != "" {
 		s.narrows(&l.view, typed)
 	}
+}
+
+// wayPast says how a program gets a key that is alterm's: the one that opens this list, where one pressed alone does. With no
+// key for that, it is the row that the list opens at.
+func (c *client) wayPast() string {
+	which, more := "a key", "that key, whatever it does here"
+	if opens := c.cfg.Keys[config.Alone][config.CommandKeys]; len(opens) > 0 && c.chorded {
+		which = named(opens[0])
+		more = which + ", or whichever key you press"
+	}
+	if by := c.keyOf(config.CommandPass); by != [2]string{} {
+		return fmt.Sprintf("%s%s, then %s: the program gets %s.", by[0], by[1], which, more)
+	}
+	return fmt.Sprintf("%s here, then %s: the program gets %s.", named(c.untypedKey(config.CommandListChoose)), which, more)
 }
 
 // untypedKey is the first key that a command has over a list and that types nothing, as a sheet looks for what is typed

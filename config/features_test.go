@@ -49,8 +49,8 @@ func TestACommandIsThereWithWhatItNeeds(t *testing.T) {
 	}
 
 	is := func(name string) []Chord { c, _ := cfg.command(name); return cfg.Keys[Alone][c] }
-	if len(is("alterm.keys")) == 0 || is("alterm.keys")[1].String() != "ctrl_b" {
-		t.Errorf("the keys are opened by %v", is("alterm.keys"))
+	if by := is("alterm.keys"); len(by) != 1 || by[0].String() != "f1" { // and by no key that programs have for more
+		t.Errorf("the keys are opened by %v", by)
 	}
 	for off := range Features(1 << len(features)) {
 		for left := range Features(1 << len(features)) {
@@ -65,17 +65,19 @@ func TestACommandIsThereWithWhatItNeeds(t *testing.T) {
 						t.Fatalf("with %q off, and %q left, %s lacks %q", off, left, cfg.name(c), lacks)
 					}
 					for at := range keys {
-						if want := cfg.Keys[at][c]; lacks == 0 && !slices.Equal(keys[at][c], want) || lacks != 0 && len(keys[at][c]) > 0 {
+						gone := lacks != 0 || Place(at) == Alone && off&FeatureDirect != 0
+						if want := cfg.Keys[at][c]; !gone && !slices.Equal(keys[at][c], want) || gone && len(keys[at][c]) > 0 {
 							t.Fatalf("with %q off, and %q left, %s has %v at %d, of %v", off, left, cfg.name(c), keys[at][c], at, want)
 						}
 					}
 				}
-				if plain := prefix == (Chord{}); plain != cfg.Plain(left, chorded) || plain != (off&parted == parted && left == 0 && chorded) {
+				if plain := prefix == (Chord{}); plain != cfg.Plain(left, chorded) || plain != (off&(parted|FeatureDirect) == parted && left == 0 && chorded) {
 					t.Fatalf("with %q off, and %q left, the prefix is %s", off, left, prefix)
 				}
 				for _, tb := range cfg.Tables(chorded, left) {
 					for _, r := range tb.Rows {
-						if c, ok := cfg.command(r.Name); ok && cfg.Lacks(c, left) != 0 || prefix == (Chord{}) && slices.ContainsFunc(r.Keys, func(k Stroke) bool { return k.Led }) {
+						if c, ok := cfg.command(r.Name); ok && cfg.Lacks(c, left) != 0 || prefix == (Chord{}) && slices.ContainsFunc(r.Keys, func(k Stroke) bool { return k.Led }) ||
+							off&FeatureDirect != 0 && slices.ContainsFunc(r.Keys, func(k Stroke) bool { return k.At == Alone }) && r.Name != PrefixName {
 							t.Fatalf("with %q off, and %q left, %s is shown with %v", off, left, r.Name, r.Keys)
 						}
 						if r.Switch != 0 && (r.Does != None || r.On != (off&r.Switch == 0) || !strings.HasSuffix(r.Set, map[bool]string{true: " = true", false: " = false"}[r.On])) {
@@ -93,6 +95,27 @@ func TestACommandIsThereWithWhatItNeeds(t *testing.T) {
 		k, _ := ParseChord(keys)
 		if cfg.Keys[Alone][CommandKeys] = []Chord{k}; cfg.Plain(0, true) {
 			t.Errorf("with the keys opened by %q alone the prefix is the program's", keys)
+		}
+	}
+	// nor are the keys pressed alone the program's all of them where none behind the prefix opens the keys
+	cfg.Off = FeatureDirect | parted
+	f1, _ := ParseChord("f1")
+	question, _ := ParseChord("?")
+	for _, of := range []struct {
+		prefix, keys string
+		behind       []Chord
+		stays        bool
+	}{{"`", "f1", []Chord{question}, false}, {"`", "f1", nil, true}, {"ctrl_enter", "f1", []Chord{question}, true}, {"", "f1", []Chord{f1}, true}} {
+		cfg.Prefix, _ = ParseChord(of.prefix)
+		cfg.Keys[Alone][CommandKeys], cfg.Keys[AfterPrefix][CommandKeys] = []Chord{f1}, of.behind
+		keys, prefix := cfg.Counted(0, true)
+		for c := range Commands {
+			if n := len(keys[Alone][c]); n > 0 != (c == CommandKeys && of.stays) || of.prefix == "" && c != CommandKeys && len(keys[AfterPrefix][c]) > 0 {
+				t.Errorf("with direct keys off, and %q ahead of %v, %s has %v", of.prefix, of.behind, cfg.name(c), keys[Alone][c])
+			}
+		}
+		if prefix != cfg.Prefix {
+			t.Errorf("with direct keys off the prefix is %s", prefix)
 		}
 	}
 	if _, ok := cfg.command("features.tabs"); ok {

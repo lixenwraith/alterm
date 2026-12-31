@@ -10,6 +10,7 @@ tabs = true          # more than one tab in a window
 panes = true         # more than one pane in a tab
 strip = true         # the row of tabs and text at the foot
 sessions = true      # programs go on when the window closes
+direct_keys = true   # keys pressed with no prefix, as f1
 
 # ============================================ THE LOOK ============================================
 [window] # the window alterm opens; nested in a terminal, frontend alone counts
@@ -213,6 +214,7 @@ sync = ""                    # type in every pane of the tab at once, and in one
 menu = "prefix >"            # open the menu of the pane, as the right button of the pointer does
 interrupt = ""               # type ctrl_c in the pane
 respawn = ""                 # start a shell in the place of the pane, in the same directory, and end the one there
+pass = "prefix i"            # give the next key to the program, whatever it does here
 close = "prefix x"           # end the session of the pane
 
 [keys.layout] # how the panes of a tab lie

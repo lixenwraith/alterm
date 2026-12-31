@@ -44,7 +44,7 @@ func anySettings(r *rand.Rand) string {
 	color := func() string { return fmt.Sprintf("#%06x", r.IntN(1<<24)) }
 	style := func() string { return one("", "bold", color(), "on "+color(), "bold "+color()+" on "+color()) }
 
-	for _, of := range []string{"groups", "tabs", "panes", "strip", "sessions"} {
+	for _, of := range []string{"groups", "tabs", "panes", "strip", "sessions", "direct_keys"} {
 		if r.IntN(4) == 0 {
 			fmt.Fprintf(&b, "features.%s = %s\n", of, one("true", "false", "false"))
 		}

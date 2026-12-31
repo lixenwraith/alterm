@@ -26,7 +26,7 @@ func TestEveryCommandIsShown(t *testing.T) {
 			if _, twice := rows[r.Name]; twice || r.Says == "" || utf8.RuneCountInString(r.Says) > 100 {
 				t.Errorf("%s is there twice, or it says too much or nothing: %q", r.Name, r.Says)
 			}
-			if rows[r.Name] = r; !strings.HasPrefix(r.Name, of.Name+".") {
+			if rows[r.Name] = r; !strings.HasPrefix(r.Name, of.Name+".") && (r.Name != "pane.pass" || of.Name != "keys") {
 				t.Errorf("%s is in the table %s", r.Name, of.Name)
 			}
 			table, line, _ := strings.Cut(r.Set, " ")

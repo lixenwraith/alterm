@@ -851,18 +851,23 @@ type does struct {
 func hint(keys ...does) string {
 	var says []string
 	for _, k := range keys {
-		switch by := k.key.String(); k.key {
-		case config.Chord{}:
-		case config.Chord{Key: terminal.KeyEscape}:
-			says = append(says, "Esc: "+k.says)
-		default:
-			if !k.key.Types() {
-				by = strings.ToUpper(by[:1]) + by[1:]
-			}
-			says = append(says, by+": "+k.says)
+		if k.key != (config.Chord{}) {
+			says = append(says, named(k.key)+": "+k.says)
 		}
 	}
 	return strings.Join(says, ", ")
+}
+
+// named is a key as a sentence has it: Enter, F1, Esc, and one that types as it is
+func named(k config.Chord) string {
+	switch by := k.String(); {
+	case k == config.Chord{Key: terminal.KeyEscape}:
+		return "Esc"
+	case !k.Types() && by != "":
+		return strings.ToUpper(by[:1]) + by[1:]
+	default:
+		return by
+	}
 }
 
 // relist has a list of the tree be of that as it is by now, the same line of it chosen

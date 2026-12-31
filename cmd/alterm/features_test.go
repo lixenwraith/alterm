@@ -54,8 +54,10 @@ func TestTheMenuRestartsTheServerItself(t *testing.T) {
 	was, _ := serverOf(t, cfg)
 	o.types("\x1bOP") // f1
 	o.says("the row of tabs")
-	o.types("\x1b[A")
-	time.Sleep(50 * time.Millisecond)
+	for range 2 { // to the row of the sessions
+		o.types("\x1b[A")
+		time.Sleep(50 * time.Millisecond)
+	}
 	o.types("\r")
 	o.says("Restart the server now")
 	if text, _ := os.ReadFile(cfg.File); !strings.Contains(string(text), "sessions = false") {
