@@ -1,0 +1,185 @@
+package view
+
+import (
+	"fmt"
+	"math/rand/v2"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/lixenwraith/alterm/core"
+	"github.com/lixenwraith/terminal"
+	"github.com/lixenwraith/terminal/tui"
+)
+
+// writtenOn are a view's as text, a blank for a cell that holds nothing
+func writtenOn(v *View) (rows []string) {
+	for y := range v.H {
+		var b strings.Builder
+		for _, c := range v.Cells[y*v.W : (y+1)*v.W] {
+			b.WriteRune(max(c.Rune, ' '))
+		}
+		rows = append(rows, strings.TrimRight(b.String(), " "))
+	}
+	return rows
+}
+
+func aSheet() *Sheet {
+	s := &Sheet{Of: 5, Notes: "a note", Foot: "[keys.tab] new = \"prefix c\"", Parts: []Part{
+		{Name: "tab", Says: "it holds panes", Rows: []SheetRow{
+			{Keys: [][2]string{{"ctrl_b ", "c"}, {"", "ctrl_shift_t"}}, Says: "open a tab", Name: "tab.new"},
+			{Says: "move it", Name: "tab.move_next"},
+			{Keys: [][2]string{{"ctrl_b ", "ctrl_left"}, {"ctrl_b ", "alt_left"}}, Says: "wider than the keys' columns", Name: "tab.left"},
+		}},
+		{Name: "pane", Says: "one session", Rows: []SheetRow{{Keys: [][2]string{{"ctrl_b ", "x"}}, Says: "end it", Name: "pane.close"}, {Keys: [][2]string{{"", "f1"}}, Says: "sync it", Name: "pane.sync"}}},
+	}}
+	s.Fit()
+	return s
+}
+
+// sixteens is a theme of the terminal's own colors and the sixteen
+var sixteens = Theme{Theme: tui.Theme16, Key: tui.ANSI(3, terminal.AttrBold)}
+
+// A sheet stands over the panes with a border, its title and what its keys do on that. It has its parts under their headings,
+// what each key does beside it, its name at the right where there is room, and under them what the one chosen says; a key
+// wider than the column goes on into the next, and each word stands marked
+func TestASheetIsLaidOutInColumns(t *testing.T) {
+	var v single
+	v.Theme = sixteens
+	v.Resize(100, 22)
+	l := &List{Sheet: aSheet(), Selected: 3, Title: "keys", Hint: "enter runs it"}
+	l.Sheet.Typed, l.Sheet.Words = "End", []string{"end"}
+	v.Draw(&shot{Screen: screen(100, slices.Repeat([]string{strings.Repeat("x", 100)}, 22)...), List: l})
+	x, blank := func(s string) string { return "x" + s + "x" }, func(s string, n int) string { return s + strings.Repeat(" ", n-len([]rune(s))) }
+	in := func(s string) string { return x("│ " + blank(s, 94) + " │") }
+	named := func(s, name string) string { return in(blank(s, 93-len(name)) + name) }
+	rule := func(hint string) string {
+		return x("│ " + strings.Repeat("─", 91-len(hint)) + " " + hint + " ─ │")
+	}
+	want := []string{
+		strings.Repeat("x", 100), x("┌" + strings.Repeat("─", 45) + " keys " + strings.Repeat("─", 45) + "┐"),
+		in("/ End"), in("a note"), rule("5 of 5"),
+		in("tab  it holds panes"),
+		named("  ctrl_b c · ctrl_shift_t   open a tab", "tab.new"), named("  -                         move it", "tab.move_next"),
+		named("  ctrl_b ctrl_left · ctrl_b alt_left   wider than the keys' columns", "tab.left"), in(""),
+		in("pane  one session"), named("▸ ctrl_b x                  end it", "pane.close"), named("  f1                        sync it", "pane.sync"), in(""), in(""), in(""),
+		rule("enter runs it"), in("end it"), in("[keys.tab] new = \"prefix c\""),
+		x("└" + strings.Repeat("─", 96) + "┘"), strings.Repeat("x", 100),
+	}
+	if got := writtenOn(&v.View)[:21]; !slices.Equal(got, want) {
+		t.Errorf("the sheet is\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	for x, c := range v.Cells[11*100 : 12*100] {
+		in, marked := x >= 3 && x < 97, x >= 31 && x < 34
+		if (c.Attrs&terminal.AttrReverse != 0) != in || (c.Attrs&terminal.AttrUnderline != 0) != marked {
+			t.Errorf("of the row chosen, column %d is %+v", x, c)
+		}
+	}
+	v.Draw(&shot{Screen: v.pane.Screen})
+	if got := writtenOn(&v.View)[:21]; !slices.Equal(got, slices.Repeat([]string{strings.Repeat("x", 100)}, 21)) {
+		t.Errorf("once it is left the panes are\n%s", strings.Join(got, "\n"))
+	}
+}
+
+// At any size and with any row chosen a sheet has that row in view with its keys, marked, says by the cell which of them it
+// is, and draws in the panes' rows alone, a wide rune beside it never by half; taken by its scroll bar it goes from end to end
+func TestASheetKeepsTheRowChosenInView(t *testing.T) {
+	r := rand.New(rand.NewPCG(1, 2))
+	dragged := 0
+	for range 3000 {
+		l := &List{Sheet: &Sheet{Notes: "note", Foot: "foot"}, Title: "keys", Hint: "leaves"}
+		n := 0
+		for p := range r.IntN(5) {
+			part := Part{Name: fmt.Sprint("part", p), Says: "of rows"}
+			for range 1 + r.IntN(12) {
+				part.Rows = append(part.Rows, SheetRow{Keys: [][2]string{{"", fmt.Sprintf("k%d", n)}}, Says: "does", Name: fmt.Sprint("name", n)})
+				n++
+			}
+			l.Sheet.Parts = append(l.Sheet.Parts, part)
+		}
+		l.Sheet.Fit()
+		var v single
+		v.Theme, v.Top = sixteens, r.IntN(2) == 0
+		v.Theme.Shaded = r.IntN(2) == 0
+		w, h := 1+r.IntN(130), 1+r.IntN(30)
+		v.Resize(w, h)
+		wide := screen(w+w&1, make([]string, h)...) // all of it wide runes, that begin in a column or the next by the row
+		for i := range wide.Cells {
+			x, y := i%int(wide.State.Cols), i/int(wide.State.Cols)
+			switch at := x + y%2; {
+			case at%2 == 0 && x+1 < int(wide.State.Cols):
+				wide.Cells[i] = core.Cell{Rune: '\u6f22', Attrs: terminal.AttrWide}
+			case at%2 == 1 && x > 0:
+				wide.Cells[i].Attrs = terminal.AttrSpacer
+			}
+		}
+		f := &shot{Screen: wide, List: l, Tabs: []Tab{{Piece: Piece{Text: "tab"}}}}
+		draws := func() {
+			t.Helper()
+			v.Draw(f)
+			for i, c := range v.Cells {
+				if lead, spacer := i%w+1 < w && v.Cells[i+1].Attrs&terminal.AttrSpacer != 0, i%w > 0 && v.Cells[i-1].Attrs&terminal.AttrWide != 0; (c.Attrs&terminal.AttrWide != 0) != lead || (c.Attrs&terminal.AttrSpacer != 0) != spacer {
+					t.Fatalf("%dx%d: cell %d,%d is half of a wide rune's, and its other half is not there", w, h, i%w, i/w)
+				}
+			}
+		}
+		for range 4 {
+			if l.Selected = r.IntN(max(n, 1)); l.Size() != n {
+				t.Fatalf("it has %d rows, not %d", l.Size(), n)
+			}
+			draws()
+			seen, rows := 0, writtenOn(&v.View)
+			for y := range h {
+				i, in := l.At(l.body.X, y)
+				if i < 0 {
+					continue
+				}
+				if key := fmt.Sprintf("k%d", i); !in || w > 30 && !strings.HasPrefix(string([]rune(rows[y])[l.body.X+2:]), key) {
+					t.Fatalf("%dx%d: row %d says %q, not %s", w, h, y, rows[y], key)
+				}
+				if i == l.Selected {
+					seen++
+				}
+			}
+			at, by := slices.Index(l.lines, l.Selected), min(2, max(l.body.H-1, 0)/2) // its heading, or what is beside it
+			if first, last := max(at-by, 0), min(at+by, len(l.lines)-1); n > 0 && l.body.H > 0 && (l.from > first || l.from+l.body.H <= last) {
+				t.Fatalf("%dx%d: with line %d chosen those in view are %d from %d on", w, h, at, l.body.H, l.from)
+			}
+			if h > 8 && w > 4 && n > 0 && seen != 1 {
+				t.Fatalf("%dx%d: %d of %d is chosen, and in view %d times:\n%s", w, h, l.Selected, n, seen, strings.Join(rows, "\n"))
+			}
+		}
+		if l.bar.H < 3 {
+			continue
+		}
+		if !l.Grab(l.bar.X, l.bar.Y+l.bar.H/2) {
+			t.Fatalf("%dx%d: the scroll bar is not taken", w, h)
+		}
+		for _, end := range []struct{ to, chosen int }{{h + 9, n - 1}, {-9, 0}} {
+			l.Drag(end.to)
+			draws()
+			if !slices.Contains(l.lines[l.from:min(l.from+l.body.H, len(l.lines))], end.chosen) {
+				t.Fatalf("%dx%d: dragged to row %d the lines from %d on of %d are in view", w, h, end.to, l.from, len(l.lines))
+			}
+		}
+		if l.Drop(); l.Drag(0) {
+			t.Fatal("let go it is dragged on")
+		}
+		dragged++
+	}
+	if dragged < 300 {
+		t.Errorf("%d were dragged: too few to tell", dragged)
+	}
+}
+
+func TestATextIsCutWhereItEnds(t *testing.T) {
+	for _, c := range []struct {
+		s    string
+		n    int
+		want string
+	}{{"abc", 3, "abc"}, {"abcd", 3, "ab…"}, {"ab cd", 4, "ab…"}, {"漢字漢", 5, "漢字…"}, {"漢字漢", 4, "漢…"}, {"abc", 0, ""}, {"abc", -2, ""}, {"abc", 1, "…"}} {
+		if got := cut(c.s, c.n); got != c.want {
+			t.Errorf("%q in %d columns is %q, want %q", c.s, c.n, got, c.want)
+		}
+	}
+}

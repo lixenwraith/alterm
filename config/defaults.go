@@ -125,7 +125,7 @@ func ownAs() (file, loose) {
 				"zoom_out":   []string{"ctrl_-"},
 				"zoom_reset": []string{"prefix 0", "ctrl_0"}}, Alterm: spelled{"cursor_find": []string{"ctrl_ctrl"},
 				"detach": []string{"prefix d"},
-				"keys":   []string{"prefix ?", "prefix :"},
+				"keys":   []string{"prefix ?", "prefix :", "f1"},
 				"list":   []string{"prefix s"},
 				"reload": []string{"prefix r"}}, Program: spelled{}, List: spelled{"bottom": []string{"end"},
 				"choose":    []string{"enter"},
@@ -337,8 +337,9 @@ func ownAs() (file, loose) {
 				PromptFailed struct {
 					Ground string "toml:\"ground\""
 				} "toml:\"prompt_failed\""
-				Label []string "toml:\"label\""
-				Step  int      "toml:\"step\""
+				Selection string   "toml:\"selection\""
+				Label     []string "toml:\"label\""
+				Step      int      "toml:\"step\""
 			}{Line: ruled{Kind: "light", Style: "#444b6a"}, Focused: struct {
 				Kind   string "toml:\"kind\""
 				Nested string "toml:\"nested\""
@@ -350,7 +351,18 @@ func ownAs() (file, loose) {
 				Right string "toml:\"right\""
 			}{Up: "", Down: "", Left: "", Right: ""}, Dim: false, Ground: "#202030", Unfocused: "", PromptFailed: struct {
 				Ground string "toml:\"ground\""
-			}{Ground: "#3b1219"}, Label: []string{}, Step: 5}, Cursor: struct {
+			}{Ground: "#3b1219"}, Selection: "#1a1b26 on #f5c2e7", Label: []string{}, Step: 5}, Overlay: struct {
+				Border   ruled  "toml:\"border\""
+				Text     string "toml:\"text\""
+				Muted    string "toml:\"muted\""
+				Accent   string "toml:\"accent\""
+				Key      string "toml:\"key\""
+				Selected string "toml:\"selected\""
+				Input    string "toml:\"input\""
+				Thumb    string "toml:\"thumb\""
+				Track    string "toml:\"track\""
+				Shadow   string "toml:\"shadow\""
+			}{Border: ruled{Kind: "rounded", Style: "#7aa2f7"}, Text: "#a9b1d6 on #1f2335", Muted: "#828bb8", Accent: "bold #7dcfff", Key: "bold #e0af68", Selected: "on #2e3c64", Input: "on #292e42", Thumb: "#7aa2f7", Track: "#3b4261", Shadow: "#414868 on #15161e"}, Cursor: struct {
 				Color           string "toml:\"color\""
 				Block           drawn  "toml:\"block\""
 				Underline       drawn  "toml:\"underline\""
@@ -361,12 +373,13 @@ func ownAs() (file, loose) {
 				BlinkRest       int    "toml:\"blink_rest\""
 				PaneUnfocused   shaped "toml:\"pane_unfocused\""
 				WindowUnfocused shaped "toml:\"window_unfocused\""
+				Select          inked  "toml:\"select\""
 				Find            struct {
 					Pane  string "toml:\"pane\""
 					Lines string "toml:\"lines\""
 					Time  int    "toml:\"time\""
 				} "toml:\"find\""
-			}{Color: "", Block: drawn{Color: "#ff9e64", As: ""}, Underline: drawn{Color: "", As: ""}, Bar: drawn{Color: "#9ece6a", As: ""}, Shape: "", Blink: "program", BlinkTime: 530, BlinkRest: 15, PaneUnfocused: shaped{Shape: "none", Color: ""}, WindowUnfocused: shaped{Shape: "", Color: ""}, Find: struct {
+			}{Color: "", Block: drawn{Color: "#ff9e64", As: ""}, Underline: drawn{Color: "", As: ""}, Bar: drawn{Color: "#7dcfff", As: ""}, Shape: "", Blink: "program", BlinkTime: 530, BlinkRest: 15, PaneUnfocused: shaped{Shape: "none", Color: ""}, WindowUnfocused: shaped{Shape: "", Color: ""}, Select: inked{Color: "#bb9af7"}, Find: struct {
 				Pane  string "toml:\"pane\""
 				Lines string "toml:\"lines\""
 				Time  int    "toml:\"time\""
@@ -475,8 +488,9 @@ func ownAs() (file, loose) {
 				PromptFailed struct {
 					Ground string "toml:\"ground\""
 				} "toml:\"prompt_failed\""
-				Label any "toml:\"label\""
-				Step  int "toml:\"step\""
+				Selection string "toml:\"selection\""
+				Label     any    "toml:\"label\""
+				Step      int    "toml:\"step\""
 			}{Line: ruled{Kind: "light", Style: "#444b6a"}, Focused: struct {
 				Kind   string "toml:\"kind\""
 				Nested string "toml:\"nested\""
@@ -488,7 +502,18 @@ func ownAs() (file, loose) {
 				Right string "toml:\"right\""
 			}{Up: "", Down: "", Left: "", Right: ""}, Dim: false, Ground: "#202030", Unfocused: "", PromptFailed: struct {
 				Ground string "toml:\"ground\""
-			}{Ground: "#3b1219"}, Label: []any{}, Step: 5}, Cursor: struct {
+			}{Ground: "#3b1219"}, Selection: "#1a1b26 on #f5c2e7", Label: []any{}, Step: 5}, Overlay: struct {
+				Border   ruled  "toml:\"border\""
+				Text     string "toml:\"text\""
+				Muted    string "toml:\"muted\""
+				Accent   string "toml:\"accent\""
+				Key      string "toml:\"key\""
+				Selected string "toml:\"selected\""
+				Input    string "toml:\"input\""
+				Thumb    string "toml:\"thumb\""
+				Track    string "toml:\"track\""
+				Shadow   string "toml:\"shadow\""
+			}{Border: ruled{Kind: "rounded", Style: "#7aa2f7"}, Text: "#a9b1d6 on #1f2335", Muted: "#828bb8", Accent: "bold #7dcfff", Key: "bold #e0af68", Selected: "on #2e3c64", Input: "on #292e42", Thumb: "#7aa2f7", Track: "#3b4261", Shadow: "#414868 on #15161e"}, Cursor: struct {
 				Color           string "toml:\"color\""
 				Block           drawn  "toml:\"block\""
 				Underline       drawn  "toml:\"underline\""
@@ -499,12 +524,13 @@ func ownAs() (file, loose) {
 				BlinkRest       int    "toml:\"blink_rest\""
 				PaneUnfocused   shaped "toml:\"pane_unfocused\""
 				WindowUnfocused shaped "toml:\"window_unfocused\""
+				Select          inked  "toml:\"select\""
 				Find            struct {
 					Pane  string "toml:\"pane\""
 					Lines string "toml:\"lines\""
 					Time  int    "toml:\"time\""
 				} "toml:\"find\""
-			}{Color: "", Block: drawn{Color: "#ff9e64", As: ""}, Underline: drawn{Color: "", As: ""}, Bar: drawn{Color: "#9ece6a", As: ""}, Shape: "", Blink: "program", BlinkTime: 530, BlinkRest: 15, PaneUnfocused: shaped{Shape: "none", Color: ""}, WindowUnfocused: shaped{Shape: "", Color: ""}, Find: struct {
+			}{Color: "", Block: drawn{Color: "#ff9e64", As: ""}, Underline: drawn{Color: "", As: ""}, Bar: drawn{Color: "#7dcfff", As: ""}, Shape: "", Blink: "program", BlinkTime: 530, BlinkRest: 15, PaneUnfocused: shaped{Shape: "none", Color: ""}, WindowUnfocused: shaped{Shape: "", Color: ""}, Select: inked{Color: "#bb9af7"}, Find: struct {
 				Pane  string "toml:\"pane\""
 				Lines string "toml:\"lines\""
 				Time  int    "toml:\"time\""

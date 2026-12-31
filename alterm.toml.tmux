@@ -35,6 +35,7 @@ blink_time = 530     # in the window, the milliseconds it is shown, and then hid
 blink_rest = 15      # in the window, the seconds it blinks for once it last moved, up to 3600; 0, without end
 pane_unfocused = { shape = "none", color = "" } # in a pane without the focus: none, block or underline
 window_unfocused = { shape = "", color = "" } # in a window without it: those, bar or hollow; empty, as it is
+select = { color = "" } # in the mode that selects by keys; empty, as any other's
 # what keys.alterm.cursor_find lights: the pane, the cursor's row and column, and the milliseconds it does, 100 to 10000
 find = { pane = "#1c2630", lines = "#6b5300", time = 500 }
 
@@ -49,6 +50,8 @@ focused = { kind = "", nested = "", style = "#00cd00" }
 mark = "none"
 # an arrow's characters by where it points, up to 5 along the line; empty, alterm's own
 arrows = { up = "", down = "", left = "", right = "" }
+# what is selected, in a window and a terminal of true color; empty, and in any other terminal, its own colors swapped
+selection = ""
 label = []            # what that pane's line says of it: "program", "dir" or both
 ground = ""           # that pane's background, "#rrggbb"; empty, as any other's
 ground_unfocused = "" # and that of the others; empty, the window's or the terminal's own
@@ -56,6 +59,19 @@ dim = false           # whether the others are dimmed
 # the prompt of a command that failed, of a shell that marks its own: its lines' background, "#rrggbb"; empty, none
 prompt_failed = { ground = "" }
 step = 5              # the cells that keys.layout.border_left and its like move a border by, from 1 to 100
+
+[overlay] # what stands over the panes, as the keys; a terminal of 16 colors draws it in those, one of none in its two
+# the line around it: rounded, light, heavy, double or ascii; and its style
+border = { kind = "light", style = "" }
+text = ""            # what it says, and the ground of all; empty, the sixteen and the terminal's own two
+muted = ""           # what is said beside
+accent = ""          # its title and headings
+key = ""             # a key
+selected = ""        # the row chosen
+input = ""           # a text typed
+thumb = ""           # the scroll bar's part in view
+track = ""           # and the rest of it
+shadow = ""          # the cells beside that it shades; empty, none
 
 [strip] # the row of tabs, and pieces of text beside them
 row = "always"          # when there is one: always, or tabs, while there are two or more, or the one is synced
@@ -248,11 +264,11 @@ zoom_reset = "ctrl_0"          # give the text the size it opened with
 fullscreen = "prefix f"        # fill the screen, and back
 
 [keys.alterm] # alterm as a whole
-list = ["prefix s", "prefix w"] # list all groups, tabs and panes, to go to one
-keys = ["prefix ?", "prefix :"] # list every command and its keys, to look one up or run it
-cursor_find = ""                # light up the cursor, as cursor.find has it
-reload = "prefix r"             # read this file again; tmux has none, and many a tmux.conf this one
-detach = "prefix d"             # leave alterm; every session goes on
+list = ["prefix s", "prefix w"]       # list all groups, tabs and panes, to go to one
+keys = ["prefix ?", "prefix :", "f1"] # list every command and its keys, to look one up or run it
+cursor_find = ""                      # light up the cursor, as cursor.find has it
+reload = "prefix r"                   # read this file again; tmux has none, and many a tmux.conf this one
+detach = "prefix d"                   # leave alterm; every session goes on
 
 [keys.program] # [programs], each by its name: lock = "ctrl_x"
 

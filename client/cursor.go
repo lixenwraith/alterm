@@ -47,7 +47,7 @@ func idle(d config.Drawn) *view.Idle {
 func (c *client) styles() bool {
 	set := &c.cfg.Cursor
 	return c.desktop != nil || set.ColorBy != nil || set.Block.By != nil || set.Underline.By != nil || set.Bar.By != nil || set.Shape|set.Block.As|set.Underline.As|set.Bar.As != terminal.CursorDefault || set.Blink != config.BlinkProgram ||
-		set.Color.Set || set.Block.Color.Set || set.Underline.Color.Set || set.Bar.Color.Set
+		set.Color.Set || set.Block.Color.Set || set.Underline.Color.Set || set.Bar.Color.Set || set.Select.Set
 }
 
 // styled is the frame's cursor as the settings have that drawn and as it blinks now, the terminal's given
@@ -155,6 +155,9 @@ func (c *client) drawn(asked terminal.CursorShape) (shape terminal.CursorShape, 
 	}
 	if ink = c.script.ink(as); c.typing == nil && c.focus.mode == nil && c.focus.ink != 0 {
 		ink = config.Ink{RGB: color.RGB{R: uint8(c.focus.ink >> 16), G: uint8(c.focus.ink >> 8), B: uint8(c.focus.ink)}, Set: true}
+	}
+	if c.typing == nil && c.focus.mode != nil && set.Select.Set {
+		ink = set.Select
 	}
 	if c.desktop != nil && !c.focused {
 		if set.Window.As != terminal.CursorDefault {

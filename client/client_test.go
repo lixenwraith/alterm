@@ -534,15 +534,15 @@ func TestAProgramIsToldTheSelectionItAsksFor(t *testing.T) {
 	}
 }
 
-// Where the server is an older alterm than the client the strip says what puts this one in its place, until a key; and
+// Where the server is an older alterm than the client, or a newer, the strip says what has the two be one, until a key; and
 // no more once one that is not has taken that place, while what else it says stays. Which is older the builds' names
-// tell: of none, or of a newer one, nothing is said.
+// tell: of none nothing is said.
 func TestAnOlderServerIsNamedOnTheStrip(t *testing.T) {
 	defer func(is string) { core.Build = is }(core.Build)
 	core.Build = "v0.44.0"
 	hello := func(alterm string) *wire.Hello { return &wire.Hello{Alterm: alterm} }
 	key := terminal.Event{Type: terminal.EventKey, Key: terminal.KeyRune, Rune: 'x'}
-	for alterm, older := range map[string]bool{"v0.41.0": true, "v0.44.0-0.20270102030405-abcdefabcdef": true, "v0.44.0": false, "v0.45.0": false, "?": false} {
+	for alterm, says := range map[string]string{"v0.41.0": olderServes, "v0.44.0-0.20270102030405-abcdefabcdef": olderServes, "v0.45.0": newerServes, "v0.44.0": "", "?": ""} {
 		t.Run(alterm, func(t *testing.T) {
 			term := newFake(100, 3)
 			played := listen(t, func(s *script) {
@@ -550,8 +550,8 @@ func TestAnOlderServerIsNamedOnTheStrip(t *testing.T) {
 				s.opens(100, 2, update(1, 0, 100, 2, make([]core.Cell, 200), 0))
 				s.gains(1)
 				s.expect(&wire.Ack{Session: 1})
-				said := " " + olderServes
-				if !older {
+				said := " " + says
+				if says == "" {
 					term.shows(t, "", "", " 1")
 					return
 				}
@@ -568,6 +568,8 @@ func TestAnOlderServerIsNamedOnTheStrip(t *testing.T) {
 				s.expect(&wire.Input{Session: 1, Event: key})
 				term.shows(t, "", "", " 1")
 				s.send(hello("v0.45.0"))
+				term.shows(t, "", "", " "+newerServes)
+				s.send(hello("v0.44.0"))
 				s.send(&wire.Report{Session: 0, At: time.Now().UnixNano(), Text: "a word"})
 				term.shows(t, "", "", " a word")
 			})
@@ -900,7 +902,7 @@ func TestTheListIsWorkedByTheKeysBoundToIt(t *testing.T) {
 		list := func(keys ...terminal.Event) {
 			t.Helper()
 			term.events <- f2
-			term.await(t, " groups, tabs and panes: enter shows one, q leaves")
+			term.await(t, "enter shows one, q leaves")
 			for _, ev := range keys {
 				term.events <- ev
 			}
@@ -1004,7 +1006,7 @@ func TestKeyReleasesAreTheProgramsWhereItAsks(t *testing.T) {
 			term.events <- ev
 		}
 		s.expect(&wire.Input{Session: 1, Event: ctrl})
-		term.await(t, "gro")
+		term.await(t, "\u25b8")
 		for _, ev := range slices.Concat(acts(ctrl, release), acts(x, press, release), acts(keyOf(terminal.KeyEscape, 0), press, release)) {
 			term.events <- ev
 		}
@@ -1051,8 +1053,9 @@ type asked struct {
 	keys []terminal.KeyReport
 }
 
-func (h *asked) Size() (int, int)          { return 40, 2 }
-func (h *asked) SetPointerMode(bool, bool) {}
+func (h *asked) Size() (int, int)              { return 40, 2 }
+func (h *asked) ColorMode() terminal.ColorMode { return terminal.ColorModeTrueColor }
+func (h *asked) SetPointerMode(bool, bool)     {}
 func (h *asked) SetKeyReport(r terminal.KeyReport, _ terminal.KeySource) error {
 	h.keys = append(h.keys, r)
 	return nil
@@ -1760,9 +1763,11 @@ func TestTheLastCopiesAreKept(t *testing.T) {
 				o.settles()
 				frame, _ := o.term.last()
 				rows := texts(frame, 81)
-				if title := "copies: enter pastes one, y puts it on the clipboard, escape leaves"; strings.TrimSpace(rows[0]) != title || strings.TrimSpace(rows[len(want)]) == "" || strings.TrimSpace(rows[len(want)+1]) != "" {
+				top := slices.IndexFunc(rows, func(row string) bool { return strings.Contains(row, " copies ") })
+				if foot := top + 1 + len(want); top < 0 || foot >= len(rows) || !strings.Contains(rows[foot], " enter pastes one, y puts it on the clipboard, escape leaves ") {
 					t.Fatalf("seed %d: of %q the list is\n%s", seed, want, strings.Join(rows, "\n"))
 				}
+				rows = rows[top:]
 				i := rng.IntN(len(want))
 				for range i {
 					o.press("down")
@@ -2260,7 +2265,7 @@ func TestTheWindowsEdgeIsOfTheGroundBesideIt(t *testing.T) {
 	sets(1<<24 | 0x090909)
 	is("its program's", own)
 	c.list = &listing{}
-	is("a list", paper)
+	is("a list over it", own)
 	c.list = nil
 	is("the list gone", own)
 	sets(0)
@@ -2943,7 +2948,7 @@ func TestTheStripHasARowForTwoTabsAndIsOverOnesLastAsItSays(t *testing.T) {
 				}
 				cells := make([]core.Cell, len(rows)*b.d.w)
 				k.Rows(cells, first, len(rows))
-				if lines := texts(cells, b.d.w); c.list == nil && !slices.Equal(rows, lines) || c.list != nil && len(rows) > 0 && !strings.HasPrefix(rows[0], map[bool]string{true: " groups, tabs and panes: ", false: "  KEYS "}[c.list.sheet == nil]) {
+				if lines := texts(cells, b.d.w); c.list == nil && !slices.Equal(rows, lines) || c.list != nil && len(rows) > 2 && !strings.Contains(strings.Join(rows, "\n"), map[bool]string{true: "groups, tabs", false: "keys"}[c.list.sheet == nil]) {
 					t.Fatalf("%swith %d tabs and %s, %d lines back, the rows shown are %q, want %q", name, b.tabs(), says, s.screen.Back, rows, lines)
 				}
 			}
@@ -4141,7 +4146,7 @@ func TestATitlesClustersAreNamedWhileTheyAreShown(t *testing.T) {
 	c.listed(c.focus)
 	c.list.view.Lines = c.list.view.Lines[1:] // the frame has room for a line but its title's
 	c.list.view.Selected = 0
-	shows("a list", 1, "   tab 1 a\u0301 e\u0301, shown", "a\u0301", "e\u0301", astronaut)
+	shows("a list", 1, "\u25b8   tab 1 a\u0301 e\u0301, shown", "a\u0301", "e\u0301", astronaut)
 	c.event(keyOf(terminal.KeyEscape, 0))
 	shows("the list left", 3, " 1 cafe\u0301 "+astronaut+"\x00", "e\u0301", astronaut)
 	c.handle(&wire.Title{Session: 1, Text: "u\u0308 plain"})

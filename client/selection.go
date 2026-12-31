@@ -239,11 +239,18 @@ func (c *client) wheel(s *session, ev terminal.Event, d int) {
 	}
 }
 
-// pointsAt does what the pointer asks over a list where alterm takes it: the wheel goes through it, and a press of the left
-// button chooses a line, or shows, pastes or runs the one that is
+// pointsAt does what the pointer asks over a list where alterm takes it: the wheel goes through it, and the left button
+// takes its scroll bar along, chooses a line, or shows, pastes or runs the one that is, and beside the list leaves it
 func (c *client) pointsAt(l *listing, ev terminal.Event) {
-	if ev.MouseAction == terminal.MouseActionRelease {
+	switch ev.MouseAction {
+	case terminal.MouseActionRelease:
 		c.grab, c.held = grabNone, nil
+		l.view.Drop()
+	case terminal.MouseActionDrag:
+		if l.view.Drag(ev.MouseY) {
+			c.moves(l, 0)
+			c.owed = true
+		}
 	}
 	if ev.MouseAction != terminal.MouseActionPress || !c.pointing {
 		return
@@ -251,12 +258,17 @@ func (c *client) pointsAt(l *listing, ev terminal.Event) {
 	if c.message, c.owed = "", true; ev.MouseBtn == terminal.MouseBtnLeft {
 		c.grab = grabLost // its release is no program's, which the list left may show by then
 	}
-	switch at := l.view.At(ev.MouseY); {
+	switch at, in := l.view.At(ev.MouseX, ev.MouseY); {
 	case ev.MouseBtn == terminal.MouseBtnWheelUp:
 		c.moves(l, -wheelLines)
 	case ev.MouseBtn == terminal.MouseBtnWheelDown:
 		c.moves(l, wheelLines)
-	case ev.MouseBtn != terminal.MouseBtnLeft || at < 0:
+	case ev.MouseBtn != terminal.MouseBtnLeft:
+	case !in:
+		c.list = nil
+	case l.view.Grab(ev.MouseX, ev.MouseY):
+		c.moves(l, 0)
+	case at < 0:
 	case at == l.view.Selected:
 		c.enters(l)
 	default:
@@ -512,11 +524,11 @@ func (c *client) listCopies(*session) {
 	}
 	l := &listing{texts: slices.Clone(c.kept)}
 	slices.Reverse(l.texts)
-	l.view.Title = fmt.Sprintf("copies: %v pastes one, ", c.listKey(config.CommandListChoose))
+	l.view.Title, l.view.Hint = "copies", fmt.Sprintf("%v pastes one, ", c.listKey(config.CommandListChoose))
 	if k := c.listKey(config.CommandCopy); k != (config.Chord{}) {
-		l.view.Title += fmt.Sprintf("%v puts it on the clipboard, ", k)
+		l.view.Hint += fmt.Sprintf("%v puts it on the clipboard, ", k)
 	}
-	l.view.Title += fmt.Sprintf("%v leaves", c.listKey(config.CommandListLeave))
+	l.view.Hint += fmt.Sprintf("%v leaves", c.listKey(config.CommandListLeave))
 	for i, text := range l.texts {
 		says := lineOf(text)
 		if n := strings.Count(strings.TrimRight(text, "\n"), "\n"); n > 0 {

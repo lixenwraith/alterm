@@ -8,7 +8,8 @@ its look, and [alterm.toml](../alterm.toml), as alterm's author has it.
 - [How do I…](#how-do-i): short answers
 - [The file](#the-file): where it is, how it is read, what a mistake looks like
 - Look: `[window]` [window and text](#window-and-text), `[fonts]` [fonts](#fonts), `[colors]` [colors](#colors),
-  `[cursor]` [cursor](#the-cursor), `[panes]` [panes](#the-panes), `[strip]` [strip](#the-strip)
+  `[cursor]` [cursor](#the-cursor), `[panes]` [panes](#the-panes),
+  `[overlay]` [lists over them](#what-stands-over-the-panes), `[strip]` [strip](#the-strip)
 - Programs: `[session]` [programs in a pane](#programs-in-a-pane), `[clipboard]` [clipboard](#the-clipboard),
   `[pointer]` [pointer](#the-pointer), `[links]` [links](#links), `[programs]` [your own](#programs-that-keys-run),
   `[on]` [events](#what-happens), `[restore]` [sessions kept](#sessions-kept)
@@ -32,7 +33,7 @@ bell = false
 
 A tab whose bell rang is still marked with `!`. The `bell` in `[strip]` is another setting: it is only that tab's style.
 
-**Find the key of something, or what a key does?** The prefix and `?` [shows them all](usage.md#the-keys-looked-up).
+**Find the key of something, or what a key does?** `f1` [shows them all](usage.md#the-keys-looked-up).
 
 **Have several sets of tabs, as sessions of tmux's?** Those are [groups](usage.md#groups-tabs-and-panes): each has a name
 and tabs of its own. The prefix and `C` makes one, `alt_down` and `alt_up` go to the others.
@@ -121,7 +122,8 @@ names them all, and changes nothing.
 - **A mistake**: a key alterm does not know, or a value it cannot use, is refused by its name and line. alterm starts all
   the same, without that and with all else the file has, and the strip says the first line at fault, until a key:
   `settings refused, line 41: keys.pane.close: prefix c is tab.new's key; the rest counts`. `alterm settings -n` tells
-  each. A reload changes nothing then, and a command for a script, `alterm ls`, ends with the lines.
+  each. A reload changes nothing then, but [in an older window](#settings-read-again), and a command for a script,
+  `alterm ls`, ends with the lines.
 - Of a file that does not parse, as with a bracket left open, **none** counts, and alterm has its defaults. What a wrong
   guess could not take back is not done: where the settings of `[restore]` are among those refused, the sessions from
   before are [left for the next start](usage.md#sessions-across-a-restart), and with `program_copy` refused no program
@@ -132,7 +134,11 @@ names them all, and changes nothing.
 
 ### Settings read again
 
-An open window keeps the settings it began with. The command `alterm.reload` reads the file again, and this client is then
+An open window keeps the settings it began with, and stays the alterm it was started as: `alterm replace` changes the
+server alone. A setting that only the newer alterm has is unknown to that window, so its strip says that a newer one
+serves, and a reload takes what the older one knows. Close the window and start alterm again to have the new one.
+
+The command `alterm.reload` reads the file again, and this client is then
 as the file has it, at once, but for these:
 
 - at alterm's next start: `[window]` `frontend`, `maximized` and `vsync`, and `[fonts]`
@@ -253,7 +259,9 @@ window_unfocused = { shape = "hollow" }
 - `color`, `""`: for every shape that your file gives none of its own. Empty is the color of the text it is on, and nested the
   terminal's own. A color that the program sets (OSC 12) goes before these.
 - `block`, `underline`, `bar`, each `{ color = "", as = "" }`: that shape's color, and the shape it is drawn as instead.
-  By default a block is `"#ff9e64"` and a bar `"#9ece6a"`.
+  By default a block is `"#ff9e64"` and a bar `"#7dcfff"`.
+- `select`, `{ color = "#bb9af7" }`: the cursor's color in
+  [the mode that selects](usage.md#a-selection-by-keys-and-a-search); empty, as any other's.
 - `shape`, `""`: the shape where a program asks for none. Empty is a block in the window, and nested the terminal's own.
 - `blink`, `"program"`: as the program asks, `"always"` or `"never"`. Most programs, Neovim among them, ask for a steady
   cursor.
@@ -277,8 +285,7 @@ set vi-cmd-mode-string "\1\e[2 q\2"
 - Nested, the terminal blinks its cursor, at its own speed, and a color counts where it takes OSC 12, as xterm, kitty,
   Alacritty, tmux and those of VTE do.
 - A program that hides the cursor and draws its own is reached by none of this.
-- The cursor of the mode that selects, and of a text typed on the strip, has the colors and blinks as `blink` says, and
-  keeps its shape.
+- The cursor of the mode that selects, and of a text typed on the strip, blinks as `blink` says and keeps its shape.
 
 ## The panes
 
@@ -303,6 +310,8 @@ label = ["program", "dir"]
 - `ground`, `"#202030"`: the background of the pane with the focus, and `ground_unfocused`, `""`, of the others.
 - `prompt_failed`, `{ ground = "#3b1219" }`: a background for the prompt of each command that failed, of a shell that has
   [its lines](shell.md#a-shells-lines).
+- `selection`, `"#1a1b26 on #f5c2e7"`: the style of what is selected. It is drawn in a window, and nested where the
+  terminal has true color. Elsewhere, and empty, a selected cell has its own two colors swapped.
 - `label`, `[]`: `"program"`, `"dir"` or both, written on that pane's line.
 - `step`, `5`: how many cells `layout.border_left` and its like move a border by, from 1 to 100.
 
@@ -329,6 +338,29 @@ arrows = { up = "^", down = "v", left = "<", right = ">" }             # any ter
 # arrows = { up = "▲", down = "▼", left = "◄", right = "►" }           # larger, at the text's edge
 # arrows = { up = "◢◣", down = "◥◤", left = "\ue0b2", right = "\ue0b0" } # Powerline's at the sides, which Hack has
 ```
+
+## What stands over the panes
+
+The list of the keys, that of the groups, tabs and panes, and that of the last copies stand in a frame over the panes,
+which go on behind it. `[overlay]` has their colors, each a style as [everywhere](#colors):
+
+```toml
+[overlay]
+border = { kind = "double", style = "#87d787" }
+text = "#d0d0d0 on #1c1c1c"
+shadow = "" # none
+```
+
+- `border`, `{ kind = "rounded", style = "#7aa2f7" }`: the line around it: `rounded`, `light`, `heavy`, `double` or
+  `ascii`.
+- `text`, `"#a9b1d6 on #1f2335"`: what it says, and the ground of all of it.
+- `muted`, `"#828bb8"`: what is said beside; `accent`, `"bold #7dcfff"`: titles; `key`, `"bold #e0af68"`: a key.
+- `selected`, `"on #2e3c64"`: the row chosen; `input`, `"on #292e42"`: the text typed.
+- `thumb`, `"#7aa2f7"`, and `track`, `"#3b4261"`: the scroll bar's part in view, and the rest of it.
+- `shadow`, `"#414868 on #15161e"`: the cells that it shades below and at the right.
+
+What you leave empty is chosen for you: of the text's two colors, or with no `text` of the terminal's sixteen. Nested in
+a terminal of 16 colors those alone are drawn, and with `NO_COLOR` none.
 
 ## The strip
 
@@ -530,7 +562,8 @@ next = ["prefix n", "alt_right"] # or Alt+Right alone
 
 - `"prefix c"` is `c` pressed behind the prefix, as in tmux. `prefix`, `` "`" ``, is that key; pressed twice it is
   sent to the program. With `prefix = ""` those of your file are pressed alone, and no default behind it counts.
-- The prefix and `?` [show them all](usage.md#the-keys-looked-up), with the keys they have by now and what each does.
+- `f1` or the prefix and `?` [show them all](usage.md#the-keys-looked-up), with the keys they have by now and what each
+  does.
 - A key with no `prefix` ahead is pressed alone. It counts in the window, and nested only with
   [`nested`](#keys-pressed-alone-in-a-terminal).
 - `[keys.list]`, `[keys.text]` and `[keys.select]` have the keys over a list, over a text typed on the strip and in
@@ -665,7 +698,7 @@ The keys are the defaults, ^ the prefix. Commands with none are yours to give on
 
 [keys.alterm]
   list         ^ s                 groups, tabs and panes, to choose one
-  keys         ^ ?, ^ :            these, to look one up or run it
+  keys         ^ ?, ^ :, f1        these, to look one up or run it
   cursor_find  ctrl_ctrl           light up where the cursor is
   reload       ^ r                 read the settings again
   detach       ^ d                 leave; everything goes on
@@ -809,6 +842,9 @@ The settings may be a script in Lua too, `alterm.lua` beside `alterm.toml`, or b
 its name: `work.lua` for `work.toml`. It wins over that file where it sets a key, and neither needs the other. It is run
 by the Lua the machine has, 5.4 or later (`lua5.4` on Ubuntu, `lua` on Arch, `lua54` on FreeBSD), which alterm does not
 bring: where there is none the strip says that the script is there and not read, and the file stands.
+
+[alterm.lua.default](../alterm.lua.default) has every setting as a line of Lua, at its default and with what it is.
+Take the lines you change. Whole, it wins over all of your `alterm.toml`.
 
 Its globals are the settings, by the same names and in the same shapes, a list in braces as a table is:
 

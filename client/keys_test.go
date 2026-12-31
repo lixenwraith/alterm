@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/lixenwraith/alterm/core"
+	"github.com/lixenwraith/alterm/view"
 	"github.com/lixenwraith/alterm/wire"
 	"github.com/lixenwraith/terminal"
 )
@@ -63,8 +64,8 @@ func TestTheKeysAreLookedUpAndRun(t *testing.T) {
 		t.Error("and it goes on saying so")
 	}
 	c, _ = windowed(set(t, "[keys.list]\nleave = [\"q\", \"f2\"]\n"), 0)
-	if pressed(t, c, "ctrl_b ?"); c.list.view.Sheet.Hint != "enter runs it, f2 leaves" {
-		t.Errorf("it says %q", c.list.view.Sheet.Hint)
+	if pressed(t, c, "ctrl_b ?"); c.list.view.Hint != "enter runs it, f2 leaves" {
+		t.Errorf("it says %q", c.list.view.Hint)
 	}
 	if c, _ := run("f1 r e v e r s e enter"); c.list == nil {
 		t.Error("enter with nothing there leaves")
@@ -95,41 +96,82 @@ func TestTheKeysShownAreThoseThereAre(t *testing.T) {
 	}
 }
 
-// Over a list the wheel goes through it, a press of the left button chooses a row and one on that does what enter does; and
-// no program is told of any
+// Over a list the wheel goes through it, a press of the left button chooses a row and one on that does what enter does, on its
+// scroll bar it goes with the pointer, and beside the list leaves it; and no program is told of any
 func TestThePointerGoesThroughAList(t *testing.T) {
 	c, _ := windowed(unthemed(), 0)
-	press := func(y int, btn terminal.MouseButton) []wire.Message {
-		c.event(pointer(9, y, btn, terminal.MouseActionPress, 0))
-		ms := served(c)
-		c.event(pointer(9, y, btn, terminal.MouseActionRelease, 0))
-		return append(ms, served(c)...)
+	act := func(x, y int, btn terminal.MouseButton, acts ...terminal.MouseAction) (ms []wire.Message) {
+		for _, a := range acts {
+			c.event(pointer(x, y, btn, a, 0))
+			ms = append(ms, served(c)...)
+		}
+		return ms
+	}
+	press := func(y int, btn terminal.MouseButton) []wire.Message { return act(9, y, btn, goesDown, goesUp) }
+	line := func(l *view.List, i int) int { // the frame's row with that one
+		for y := range 25 {
+			if at, _ := l.At(14, y); at == i {
+				return y
+			}
+		}
+		t.Fatalf("%d is in no row", i)
+		return 0
 	}
 	pressed(t, c, "ctrl_b ? s p l i t")
-	if ms := press(5, terminal.MouseBtnLeft); sheeted(c) != "pane.split_right [pane.split_down]" || len(ms) > 0 {
+	first := line(&c.list.view, 0)
+	if ms := press(first+1, terminal.MouseBtnLeft); sheeted(c) != "pane.split_right [pane.split_down]" || len(ms) > 0 {
 		t.Errorf("a press has it be %q, %v", sheeted(c), ms)
 	}
-	if press(3, terminal.MouseBtnLeft); sheeted(c) != "pane.split_right [pane.split_down]" {
+	if press(first-1, terminal.MouseBtnLeft); sheeted(c) != "pane.split_right [pane.split_down]" {
 		t.Errorf("a press on a heading has it be %q", sheeted(c))
 	}
-	if press(9, terminal.MouseBtnWheelUp); sheeted(c) != "[pane.split_right] pane.split_down" {
+	if press(first+9, terminal.MouseBtnWheelUp); sheeted(c) != "[pane.split_right] pane.split_down" {
 		t.Errorf("the wheel has it be %q", sheeted(c))
 	}
-	press(9, terminal.MouseBtnWheelDown)
-	if ms := press(5, terminal.MouseBtnLeft); c.list != nil || len(ms) == 0 {
+	press(first+9, terminal.MouseBtnWheelDown)
+	if ms := press(first+1, terminal.MouseBtnLeft); c.list != nil || len(ms) == 0 {
 		t.Errorf("a press on the one chosen leaves %q, and the server is sent %v", sheeted(c), ms)
 	}
+
 	c, _ = windowed(unthemed(), core.ModeMouseClick)
 	pressed(t, c, "ctrl_b ? c u r s o r _ f i n d")
-	if ms := press(4, terminal.MouseBtnLeft); c.list != nil || c.caret.found.IsZero() || len(ms) > 0 {
+	if ms := press(line(&c.list.view, 0), terminal.MouseBtnLeft); c.list != nil || c.caret.found.IsZero() || len(ms) > 0 {
 		t.Errorf("a press that leaves the list has its release go to the program: %v", ms)
+	}
+	pressed(t, c, "ctrl_b ?")
+	bar := 0
+	for x := range 80 {
+		if c.list.view.Grab(x, 12) {
+			bar = x
+		}
+	}
+	c.list.view.Drop()
+	pressed(t, c, "home")
+	top := line(&c.list.view, 0) - 1 // where the first heading is
+	if ms := act(bar, top, terminal.MouseBtnLeft, goesDown, goesOn); c.list.view.Selected != 0 || len(ms) > 0 {
+		t.Errorf("the scroll bar taken at its top has row %d chosen, %v", c.list.view.Selected, ms)
+	}
+	act(bar, 24, terminal.MouseBtnLeft, goesOn)
+	line(&c.list.view, c.list.view.Size()-1)
+	is := c.list.view.Selected
+	if at := line(&c.list.view, is); is == 0 || at < top || !strings.HasSuffix(c.list.view.Sheet.Foot, c.list.sheet.rows[is].Set) {
+		t.Errorf("taken to its end it has row %d chosen, and says %q", is, c.list.view.Sheet.Foot)
+	}
+	act(bar, 24, terminal.MouseBtnLeft, goesUp)
+	if act(bar, top, terminal.MouseBtnLeft, goesOn); c.list.view.Selected != is {
+		t.Error("let go it goes on with the pointer")
+	}
+	if ms := act(0, 0, terminal.MouseBtnLeft, goesDown, goesUp); c.list != nil || len(ms) > 0 {
+		t.Errorf("a press beside the list leaves %q, and the server is sent %v", sheeted(c), ms)
 	}
 	if ms := press(4, terminal.MouseBtnLeft); len(ms) != 2 {
 		t.Errorf("and the next one there is told of by %v", ms)
 	}
+
 	o := ofPanes(t, set(t, "[pointer]\nnested = \"alterm\"\n"), 60, 12, "ctrl_b c ctrl_b s")
+	tab := line(&o.list.view, 1)
 	for _, want := range []bool{true, false} { // the first tab's line, and once more
-		o.button(5, 2, goesDown)
+		o.button(14, tab, goesDown)
 		if o.settles(); (o.list != nil) != want || want && o.list.view.Selected != 1 {
 			t.Errorf("a press on a line of the tree leaves it there: %v, want %v", o.list != nil, want)
 		}
@@ -138,9 +180,8 @@ func TestThePointerGoesThroughAList(t *testing.T) {
 		t.Error("and it does not show that tab")
 	}
 	o = ofPanes(t, unthemed(), 60, 12, "ctrl_b c ctrl_b s") // where the pointer is the terminal's
-	if was := o.list.view.Selected; was != 0 {
-		if o.button(5, 1, goesDown); o.list == nil || o.list.view.Selected != was {
-			t.Error("a press is taken that is the terminal's")
-		}
+	was := o.list.view.Selected
+	if o.button(14, line(&o.list.view, 1), goesDown); was < 2 || o.list == nil || o.list.view.Selected != was {
+		t.Error("a press is taken that is the terminal's")
 	}
 }

@@ -834,8 +834,8 @@ func (c *client) relist() {
 	if len(l.to) > 0 {
 		was = l.to[l.view.Selected]
 	}
-	l.to, l.view = nil, view.List{Selected: l.view.Selected, Title: fmt.Sprintf("groups, tabs and panes: %v shows one, %v leaves",
-		c.listKey(config.CommandListChoose), c.listKey(config.CommandListLeave))}
+	l.to, l.view.Lines, l.view.Title = nil, nil, "groups, tabs and panes"
+	l.view.Hint = fmt.Sprintf("%v shows one, %v leaves", c.listKey(config.CommandListChoose), c.listKey(config.CommandListLeave))
 	lines(&c.tree, func(to target, line string) {
 		if to.tab == 0 {
 			line = "group " + line

@@ -465,6 +465,43 @@ func TestTheStripSaysWhatWaitsAndWhatIsRefused(t *testing.T) {
 	reads("a file that is gone", "settings refused: open "+path+": no such file or directory")
 }
 
+// A file written for a newer alterm is read by a client that stayed as the server became that one as far as it knows it, and
+// the strip says why not all of it; with a script, which has all of the file or none, or with nothing left it changes nothing
+func TestSettingsOfANewerAltermAreReadAsFarAsTheyAreKnown(t *testing.T) {
+	defer func(is string) { core.Build = is }(core.Build)
+	core.Build = "v0.44.0"
+	const why, newer, some, none = "settings refused, line 2: unknown key \"strip.newer\"", newerServes + "; ", "window.text_size = 30\nstrip.newer = 1\n", "window.text_size = 30\nstrip.newer = \n"
+	for _, of := range []struct {
+		server, text, script string
+		want                 string
+		size                 int
+	}{
+		{"v0.45.0", some, "", newer + why + "; the rest counts", 30}, {"v0.44.0", some, "", why, 20},
+		{"v0.45.0", some, "alterm.window.zoom_modifier = ''", newer + why, 20}, {"v0.45.0", none, "", newer + "settings refused, line 2: unexpected value token Newline", 20},
+	} {
+		path := filepath.Join(t.TempDir(), "alterm.toml")
+		write := func(path, text string) {
+			if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		write(path, "window.text_size = 20\n[keys.alterm]\nreload = \"f12\"\n")
+		cfg, err := config.Load(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, _ := windowed(cfg, 0)
+		c.serves(of.server)
+		write(path, of.text)
+		if of.script != "" {
+			write(strings.TrimSuffix(path, "toml")+"lua", of.script)
+		}
+		if pressed(t, c, "f12"); c.message != of.want || c.cfg.TextSize != of.size {
+			t.Errorf("of %q, with the script %q and %s serving, the strip says %q and the text's size is %d; want %q and %d", of.text, of.script, of.server, c.message, c.cfg.TextSize, of.want, of.size)
+		}
+	}
+}
+
 // Nested with nested_chords, each chord does what it does in a window, wherever that is: over a
 // session, live and scrolled back, in the mode, over a search's text and over the list
 func TestChordsNestedDoAsInAWindow(t *testing.T) {

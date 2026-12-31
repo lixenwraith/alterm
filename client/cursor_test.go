@@ -601,6 +601,47 @@ func TestTheModesCursorKeepsItsShape(t *testing.T) {
 	}
 }
 
+// The cursor of that mode has a color of its own where the settings give it one, and a text typed there that of any other;
+// and in a style of its own, which true color alone draws, a cell selected leaves it a block
+func TestTheModeHasColorsOfItsOwn(t *testing.T) {
+	const text = "keys.nested = true\n[cursor]\ncolor = \"#ffb000\"\nselect = { color = \"#bb9af7\" }\n[panes]\nselection = \"#1a1b26 on #f5c2e7\"\n"
+	amber, purple, pink := color.RGB{R: 0xff, G: 0xb0}, color.RGB{R: 0xbb, G: 0x9a, B: 0xf7}, color.RGB{R: 0xf5, G: 0xc2, B: 0xe7}
+	for _, mode := range []terminal.ColorMode{terminal.ColorModeTrueColor, terminal.ColorMode256, terminal.ColorMode16, terminal.ColorModeNone} {
+		d := newFake(80, 25)
+		d.depth = mode
+		c := newClient(d, io.Discard, set(t, text))
+		joins(c, 1)
+		n := numbered{cols: 80, rows: 24, lines: 100, held: 100}
+		u := n.update(0, 0)
+		u.State.Modes = core.ModeCursorVisible
+		c.handle(arrives(u))
+		c.draw()
+		if d.cursor.Color != amber {
+			t.Errorf("colors %d: before the mode the cursor is %v", mode, d.cursor.Color)
+		}
+		pressed(t, c, "ctrl_shift_space V")
+		frame, _ := d.last()
+		at := frame[d.cursor.Y*80+1]
+		styled := at.Bg == pink && at.Attrs&terminal.AttrReverse == 0
+		if colored := mode == terminal.ColorModeTrueColor; d.cursor.Color != purple || styled != colored || (at.Attrs&terminal.AttrReverse != 0) == colored || (d.cursor.Shape == underline) == colored {
+			t.Errorf("colors %d: in the mode the cursor is %+v, a cell selected %+v", mode, d.cursor, at)
+		}
+		if pressed(t, c, "?"); c.typing == nil || d.cursor.Color != amber {
+			t.Errorf("colors %d: over a text typed the cursor is %v", mode, d.cursor.Color)
+		}
+	}
+	p := newPointed(t, "keys.nested = true\n[cursor]\nselect = { color = \"#bb9af7\" }\n", false, 1) // nested, with no color but that
+	for _, of := range []struct {
+		key     string
+		colored bool
+	}{{"ctrl_shift_space", true}, {"q", false}} {
+		p.event(stroke(t, of.key))
+		if p.draw(); p.term.cursor.Colored != of.colored || of.colored && p.term.cursor.Color != purple {
+			t.Errorf("behind %s the cursor is %+v", of.key, p.term.cursor)
+		}
+	}
+}
+
 // halves runs a client for a time as its loop does for the cursor alone, and returns when the cursor
 // was shown or hidden, from the first frame on, and how often that woke it
 func (p *pointed) halves(d time.Duration) (at []time.Duration, woke int) {

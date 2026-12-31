@@ -8,6 +8,7 @@ import (
 
 	"github.com/lixenwraith/alterm/core"
 	"github.com/lixenwraith/alterm/edit"
+	"github.com/lixenwraith/color"
 	"github.com/lixenwraith/terminal"
 )
 
@@ -81,6 +82,41 @@ func TestATextEditedLiesOverTheScreen(t *testing.T) {
 		cursor := v.Draw(&shot{Screen: s, Bare: true})
 		if got := rowsOf(&v.View); !slices.Equal(got, c.want) || cursor != (Cursor{X: c.cursor[0], Y: c.cursor[1], Visible: true, Shape: terminal.CursorBar}) {
 			t.Errorf("%s: %q with the cursor %+v, want %q at %v", name, got, cursor, c.want, c.cursor)
+		}
+	}
+}
+
+// What is selected of a text edited is as any selection is, what stands for a character with no look too, by vi's keys or by
+// the pointer, to the end of a row that is selected whole
+func TestATextsSelectionHasItsStyle(t *testing.T) {
+	style := terminal.Cell{Fg: color.RGB{R: 1}, Bg: color.RGB{R: 0xf5}}
+	for _, marked := range []*terminal.Cell{nil, &style} {
+		for by, want := range map[string]string{"vi": "  ####      \n#           ", "the pointer": "  ######    \n            "} {
+			v := single{View: View{Marked: marked}}
+			v.Resize(12, 3)
+			of, sel := edited("a\x1b\nbc", 0, 2, 0), (*Selection)(nil)
+			if by == "vi" {
+				for e, does := new(edit.Editor), []edit.Command{edit.Leave, edit.Visual, edit.Bottom}; len(does) > 0; does = does[1:] {
+					e.Do(of.Text, does[0])
+				}
+			} else {
+				sel = &Selection{Start: Spot{0, 2}, End: Spot{0, 7}}
+			}
+			v.pane.Edited = of
+			v.Draw(&shot{Screen: screen(12, "$ ", "", ""), Selected: sel, Bare: true})
+			got := ""
+			for i, c := range v.Cells[:24] {
+				instead := i == 3 || i == 4 // the two of ^[
+				_, bg := terminal.CellColors(c)
+				is := marked != nil && bg == style.Bg || marked == nil && (c.Attrs&terminal.AttrReverse != 0) != instead
+				got += map[bool]string{true: "#", false: " "}[is]
+				if i == 11 {
+					got += "\n"
+				}
+			}
+			if got != want {
+				t.Errorf("by %s, in a style %v, selected is\n%s\nwant\n%s", by, marked != nil, got, want)
+			}
 		}
 	}
 }

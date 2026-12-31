@@ -35,7 +35,7 @@ view scrolled back, selection and zoom. The panes take the size of the client th
 A command's key follows the prefix, the backtick unless you set another. So a new tab is `` ` ``, then `c`; pressed twice
 the prefix types a backtick.
 
-- `?` [every key and what it does](#the-keys-looked-up), to look one up or run it
+- `?`, or `F1` with no prefix, [every key and what it does](#the-keys-looked-up), to look one up or run it
 - `\` a pane at the right, `-` one below, `z` fills the tab with it and back, `x` ends its session
 - `c` a new tab, `n` the next, `p` the one before, `l` the last one, `,` names it, `&` ends it
 - `C` a new group, `)` the next, `(` the one before, `S` the last one, `g` finds one, `$` names it
@@ -62,14 +62,15 @@ Each is [yours to change](settings.md#keys), and for tmux's keys there is [a fil
 
 ### The keys looked up
 
-The prefix and `?`, or `:`, shows every command with the keys it has by now, those of your settings, what it does, and
-its name in them. One with no key has a dash.
+`F1`, or the prefix and `?` or `:`, shows every command with the keys it has by now, those of your settings, what it
+does, and its name in them. One with no key has a dash.
 
 - Type, and what has each of your words stays: `split`, `tab new`, `alt_h`. `escape` takes that away, and pressed again
   leaves.
-- `up`, `down`, `page_up`, `page_down`, `home` and `end` choose one, or the wheel and a press where alterm takes the
-  pointer.
+- `up`, `down`, `page_up`, `page_down`, `home` and `end` choose one. Where alterm takes the pointer so do the wheel, a
+  press and the scroll bar, and a press beside the frame leaves.
 - `enter`, or a press on the one chosen, runs it, one with no key too.
+- A program that wants `F1` for itself, as htop, gets it once `keys` in `[keys.alterm]` is without `"f1"`.
 - The last rows say what the one chosen does, and the line of the settings that gives it its keys.
 
 The keys over a list, a text and in the mode that selects are there to be read: only a key pressed there does what they
@@ -278,7 +279,8 @@ back then. `alterm replace` is refused meanwhile, as the next server would write
 
 The server is the alterm it was started as, whatever is installed since. `alterm replace` puts the one you run in its
 place, and its sessions go on: a program sees a pause and nothing else. Where the server is older than the client the
-strip says so and names that command.
+strip says so and names that command. A window that was open stays the older alterm, and its strip says that: close it
+and start alterm again.
 
 Where the two speak other versions of the messages the clients end, and `alterm` shows the sessions again.
 

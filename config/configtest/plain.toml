@@ -9,12 +9,26 @@ palette = ["#000000", "#cd0000", "#00cd00", "#cdcd00", "#0000ee", "#cd00cd", "#0
 [cursor]
 block = { color = "", as = "" }
 bar = { color = "", as = "" }
+select = { color = "" }
 
 [panes]
 line = { kind = "light", style = "" }
 focused = { kind = "", nested = "", style = "#00cd00" }
 ground = ""
 prompt_failed = { ground = "" }
+selection = ""
+
+[overlay]
+border = { kind = "light", style = "" }
+text = ""
+muted = ""
+accent = ""
+key = ""
+selected = ""
+input = ""
+thumb = ""
+track = ""
+shadow = ""
 
 [strip]
 style = ""

@@ -24,14 +24,15 @@ const itsPlaceAlone = "only a key pressed at its own place does that: "
 func (c *client) listKeys(*session) {
 	s := &sheet{tables: c.cfg.Tables(c.chorded)}
 	c.list, c.owed = &listing{sheet: s}, true
-	to := &view.Sheet{Name: "KEYS"}
-	c.list.view.Sheet = to
+	to := &view.Sheet{}
+	c.list.view.Title, c.list.view.Sheet = "keys", to
 	for _, k := range [...]struct {
 		does config.Command
 		says string
 	}{{config.CommandListChoose, "runs it"}, {config.CommandListLeave, "leaves"}} {
 		if by := c.untypedKey(k.does); by != "" {
-			to.Hint += strings.Repeat(", ", min(len(to.Hint), 1)) + by + " " + k.says
+			hint := &c.list.view.Hint
+			*hint += strings.Repeat(", ", min(len(*hint), 1)) + by + " " + k.says
 		}
 	}
 	if c.cfg.Prefix != (config.Chord{}) {
