@@ -474,7 +474,6 @@ func (c *client) use(cfg config.Config) {
 	}
 	c.view.Lines = view.Lines{Kind: view.Kind(cfg.Panes.LineKind), Focused: view.Kind(kind), Mark: view.Mark(cfg.Panes.Mark),
 		Arrows: cfg.Panes.Arrows, Drawn: c.desktop != nil && cfg.Panes.Drawn, Whole: whole}
-	c.view.Console = c.term.ColorMode() == terminal.ColorMode16
 	c.view.Theme, c.view.Marked = overlaid(&cfg, c.term.ColorMode(), c.desktop == nil && os.Getenv("TERM") == "linux"), nil
 	if cfg.Panes.Selection != config.Plain && c.term.ColorMode() == terminal.ColorModeTrueColor { // which else may read as another's
 		c.view.Marked = &c.cfg.Panes.Selection

@@ -259,15 +259,14 @@ func TestAListStandsOverTheScreen(t *testing.T) {
 // too, whatever changes between: rows, scrolls, sizes, the session shown, a list, what is selected
 // or linked, colors, the screen reversed, the lines a view scrolled back keeps or holds, and what
 // the strip shows and whether it has a row of its own; in a window with colors of its own or none,
-// the strip at its foot or at its top; and on a text console
+// the strip at its foot or at its top
 func TestAFrameDrawnFromDamageIsTheFrameDrawnWhole(t *testing.T) {
 	first := slices.Repeat([]color.RGB{{R: 1, G: 2, B: 3}}, 16)
 	for _, own := range []*Palette{nil, Own(color.RGB{R: 200}, color.RGB{B: 60}, first)} {
 		for _, top := range []bool{false, true} {
-			drawnFromDamage(t, own, top, false)
+			drawnFromDamage(t, own, top)
 		}
 	}
-	drawnFromDamage(t, nil, false, true)
 }
 
 // raised is what a frame with the strip at its foot is with that at its top: the same rows below
@@ -328,7 +327,7 @@ func raised(t *testing.T, own *Palette, f *shot, w, h int) (cells []terminal.Cel
 	return cells, plane, at
 }
 
-func drawnFromDamage(t *testing.T, own *Palette, top, console bool) {
+func drawnFromDamage(t *testing.T, own *Palette, top bool) {
 	rng := rand.New(rand.NewPCG(5, 6))
 	cell := func() core.Cell {
 		return core.Cell{Rune: rune('a' + rng.IntN(26)), Bg: color.RGB{B: uint8(rng.IntN(256))}, Attrs: terminal.Attr(rng.IntN(1 << 10))}
@@ -355,7 +354,7 @@ func drawnFromDamage(t *testing.T, own *Palette, top, console bool) {
 	}
 	held(screens[0])
 	held(screens[1])
-	v := single{View: View{Own: own, Top: top, Console: console}}
+	v := single{View: View{Own: own, Top: top}}
 	v.Resize(9, 5)
 	shown, list, back, sel, prefix, message, bell, copied, bare := 0, (*List)(nil), 0, (*Selection)(nil), "", "", "", "", false
 	link, mode, asks, typed := uint32(0), (*Mode)(nil), "", ""
@@ -468,7 +467,7 @@ func drawnFromDamage(t *testing.T, own *Palette, top, console bool) {
 		f := &shot{Screen: screens[shown], Selected: sel, Link: link, Left: sides[0], Right: sides[1],
 			Tabs: tabs[shown], Current: shown, List: list, Leads: prefix != "", Prefix: prefix, Message: message, Mode: mode, Asks: asks, Text: typed, Bare: bare}
 		cursor := v.Draw(f)
-		whole := single{View: View{Own: own, Top: top, Console: console}}
+		whole := single{View: View{Own: own, Top: top}}
 		whole.Resize(v.W, v.H)
 		if want := whole.Draw(f); !slices.Equal(v.Cells, whole.Cells) || cursor != want {
 			t.Fatalf("step %d, %dx%d: the frame drawn from damage is not the frame drawn whole", step, v.W, v.H)

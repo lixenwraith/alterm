@@ -11,7 +11,7 @@ import (
 
 // What stands over the panes is in the settings' styles where the terminal has the colors for them, black among them, in
 // tui's of the terminal's own where they name none, and with a text alone in its two; and in fewer colors in tui's for that,
-// of sixteen without the dark gray that a text console may show as black
+// of sixteen without the dark gray that a text console may show as black, and which is what is muted where there are more
 func TestAnOverlayIsInTheSettingsStyles(t *testing.T) {
 	const text = "[overlay]\nborder = { kind = \"heavy\", style = \"#0000ff\" }\n"
 	whole := set(t, text+"text = \"#ffffff on #000000\"\nkey = \"bold #ffff00\"\nselected = \"on #202020\"\nshadow = \"#404040\"\n")
@@ -22,7 +22,7 @@ func TestAnOverlayIsInTheSettingsStyles(t *testing.T) {
 		if th.Raised != (tui.Style{Fg: white}.Inked().Opaque()) || th.Border.Fg != blue || th.Selected.Bg != grey || !th.Shaded || th.Key != (tui.Style{Fg: color.RGB{R: 0xff, G: 0xff}, Attr: terminal.AttrBold}.Inked()) || th.Glyphs.Line != tui.LineHeavy {
 			t.Errorf("colors %d: the theme is %+v", mode, th)
 		}
-		if th := overlaid(&bare, mode, false); th.Border.Fg != blue || th.Text != tui.Theme16.Text || th.Selected != tui.Theme16.Selected || th.Key != tui.Theme16.Warning || th.Shaded {
+		if th := overlaid(&bare, mode, false); th.Border.Fg != blue || th.Text != tui.Theme16.Text || th.Muted != tui.ANSI(color.ANSIBrightBlack, 0) || th.Track != th.Muted || th.Selected != tui.Theme16.Selected || th.Key != tui.Theme16.Warning || th.Shaded {
 			t.Errorf("colors %d: with a border alone it is %+v", mode, th)
 		}
 		if th := overlaid(&two, mode, false); th.Selected.Attr&terminal.AttrReverse == 0 || th.Border.Fg != white || th.Accent.Fg != white || th.Glyphs.Cut != tui.GlyphsASCII.Cut || th.Glyphs.Line != tui.LineASCII || th.Glyphs.Pointer != '*' ||
@@ -33,7 +33,7 @@ func TestAnOverlayIsInTheSettingsStyles(t *testing.T) {
 	for mode, want := range map[terminal.ColorMode]tui.Theme{terminal.ColorMode16: tui.Theme16, terminal.ColorModeNone: tui.MonoTheme} {
 		if want.Glyphs.Line, want.Glyphs.Pointer = tui.LineHeavy, want.Glyphs.Focus; mode == terminal.ColorMode16 {
 			white := tui.ANSI(color.ANSIBrightWhite, terminal.AttrBgDefault)
-			want.Text, want.Raised, want.Muted, want.Track = white, white, tui.Style{Attr: terminal.AttrFgDefault}, tui.ANSI(color.ANSICyan, 0)
+			want.Text, want.Raised = white, white
 		}
 		if th := overlaid(&whole, mode, false); th != (view.Theme{Theme: want.Full(), Key: want.Warning, Shaded: true}) {
 			t.Errorf("colors %d: the theme is %+v, want tui's", mode, th)

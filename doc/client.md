@@ -81,9 +81,8 @@ lays out its frames and `config` reads its settings.
 - The list of the groups is `view.Row`s: fields in roles of the theme, each column as wide as the widest of its depth
   (`view/rows.go`). Where all is too wide the path gives way first, at its beginning. tui's `Tree` has the lines and the
   row chosen. The mark of that is a bar at its side, `*` in ASCII: an arrow is of what opens and folds.
-- With 16 colors `view.legible` has each cell of a frame be in those, by `color.RGBTo16` and `color.Legible16`: a console
-  shows no bright background, and in VGA's text mode with a font of 512 glyphs no bright text. A cell once done is as it
-  was when done again, so a frame that keeps most of the last one's cells is right too.
+- With 16 colors `terminal` has each cell of a frame be read on a text console, by the hue of its colors: a view draws as it
+  does with more. What is muted over the panes is in the terminal's own color there, beside a text in bright white.
 - On a text console (`TERM=linux`) the marks and the frame are tui's of code page 437, which its font has.
 - Each pane (`view.Pane`) has its own rows drawn, its view, its selection, its colors and its
   extras, and its cells are those of a frame of its own. A wide rune cut by its edge, as by a program
