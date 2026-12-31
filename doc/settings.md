@@ -152,7 +152,8 @@ knows. `alterm update client` has it be the new one, with the settings as they a
 
 As it gets the focus a window looks whether the file, or the [script](#settings-in-lua) beside it, is another than the one
 it read, and reads it then; so does a nested client whose terminal tells of the focus. Nothing looks at any other time. The
-command `alterm.reload` reads it at once. This client is then as the file has it, but for these:
+command `alterm.reload` reads it at once. Edited in a pane of the same window, the file waits for that command's key,
+`prefix r`, as the focus never left. This client is then as the file has it, but for these:
 
 - at alterm's next start: `[window]` `frontend`, `maximized` and `vsync`, and `[fonts]`
 - at the server's next start, or `alterm update`: `[session]` `shell` and `history`, `[clipboard]` `program_paste`,
