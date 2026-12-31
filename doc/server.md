@@ -245,9 +245,10 @@ That is 46 bytes a command, or 4.6 a line. A line of a session whose shell has n
 - What a client answers goes to the program while the process group that asked is still in front. Over
   SSH that is the `ssh`, whatever runs at its far end.
 
-## A server replaced
+## A server updated
 
-`alterm replace` has the server that runs become the alterm that asks, its sessions kept. It
+`alterm update server` has the server that runs become the alterm that asks, its sessions kept,
+and `alterm update` has its [clients](#its-clients-updated) follow. It
 is the same process with another binary in it, by exec(2): its programs stay its children,
 whose status it alone is told, and the socket and its lock are never let go of, so no other
 server can take them. Its environment is the one it had, of which every later program's is
@@ -277,11 +278,13 @@ bound of history it was made with. In order:
   client is told nothing of all this, and is not drawn anew.
 - The list has the title that is told and the group in front, and no other's: the new server takes that for the group's
   own. So the title goes with that program there too, and a shell's own from before is there again once it sets it.
-- Where the versions differ each client is told so and takes its leave, what it had typed
-  until then its program's. One whose connection the new server cannot have is told why.
-- So `alterm replace` leaves no client of another version at a server. One that is started then, or
-  before the server is replaced, finds a `Hello` of another version and ends: the newer of the two
-  names `alterm replace`, and the older says that the server is another version of alterm
+- Where the versions differ no client can stay. One that knows a `Become` is told to become the binary
+  too, `alterm update server` or not, and its next `Hello` waits until that serves; any other is told why
+  it is let go of. What either had typed until then is its program's. One whose connection the new server
+  cannot have is told why.
+- So an update leaves no client of another version at a server. One that is started then, or
+  before the server is updated, finds a `Hello` of another version and ends: the newer of the two
+  names `alterm update`, and the older says that the server is another version of alterm
   (`TestAnOlderAltermAndThisOneTakeEachOthersPlace`).
 - A client that stays may be of another build than the new server, or that be the one it was started
   with again: it is said to it by a [`Hello`](wire.md#which-alterm-it-is), where it asked.
@@ -313,7 +316,7 @@ of each version, and the leader's end. The list is of version 5:
   back to such a one, and on again, loses the times of all commands but the last.
 - Version 2, of an alterm of v0.26.0 to v0.31.0, had nothing of a shell's marks. It is written for
   an alterm whose messages are of version 7, and each core's parts below 0
-  ([core.md](core.md#a-saved-core)) are left out for it: so `alterm replace` goes back to such a
+  ([core.md](core.md#a-saved-core)) are left out for it: so an update goes back to such a
   one, its sessions kept, and only their marks, and the last command's status and time, are gone.
 - Version 1, of an alterm as far as v0.25.0, had none of this. It is read, each session then in
   a tab of its own in the group `main`, and written for an alterm whose messages are of version
@@ -324,7 +327,7 @@ What a failure leaves:
 - Up to the exec, whether the new binary ends, is silent, for 5 s as it starts and for 10 s
   and ten times what saving took as it loads, or refuses: the server, going on as it was.
 - An exec that fails: the server again, its clients gone where the versions differ, as they
-  were told by then.
+  were told by then, and one that became the binary ends at a server of other messages.
 - After it, where the new server ends before it serves, or in 10 s and ten times what the
   stand-in took to load does neither: the stand-in, which ends it and serves in its place,
   from the same memory, terminals and connections. The programs are not its children, so it
@@ -338,6 +341,21 @@ What a failure leaves:
 As the stand-in loads, two processes hold cores. Where memory runs out then Linux ends the
 stand-in and not the server, as it asked to be the one (`oom_score_adj`); FreeBSD takes no
 word of that and ends the largest.
+
+### Its clients updated
+
+`alterm update` asks twice: the server that runs to become the binary, and then the server that this made to have its
+clients become it too. `alterm update client` is the second alone, and asks it only of a server whose `Hello` names the
+very build that asks.
+
+- Each client that said by its `Watch` that it follows is sent a `Become` with the path, by its writer as a change of the
+  tree is, and [begins again](client.md#reaching-the-server). Two are not: one whose `Hello` to this server named this build
+  (`wire.Same`), which is that already, but where the build has no name or files changed since its commit; and one that
+  knows no `Become`, from before v0.54.0. The answer says how many there are of each.
+- A server knows which alterm a client is from its `Hello` alone, which another server heard of one that stayed: so that
+  one always begins again.
+- That a client follows goes along to the next server as a tab of number 0 among those it typed in last, as a list of
+  version 5 has no place for it: an alterm of before reads that and passes over it.
 
 ## Kept for the next server
 
@@ -558,7 +576,7 @@ reads forth alone, and what `^`, `$` and `\b` match hangs on what is beside, so 
 - The work a character may take is bounded by the expression's size, told before it is compiled (`size`): 1 KiB of text may
   ask for a million instructions. One of the 2,048 that are taken needs 0.8 s to go over a line of 65,536 cells once, a
   usual one 0.1 to 2 us for a row. One that reads on to the line's end behind each match, as `a.*z|a`, goes by the square
-  of its length: 4 to 15 s for 32,768 cells. A step is not broken off, so a later search, or `alterm replace`, waits that long.
+  of its length: 4 to 15 s for 32,768 cells. A step is not broken off, so a later search, or `alterm update`, waits that long.
 - A hand-over has it as the message that the client sent, ahead of those it sent since: the list is as it was, and an
   alterm of before looks for the text as it stands.
 
@@ -880,7 +898,7 @@ brought back, ms                  15        25        95       800
   `BenchmarkThroughput` reads 87.0 MB/s with no client and 71.5 with one, for 88.2 and 72.8, where a copy of
   the build before reads 82.2 and 72.6, medians of six rounds in turn.
 
-The server replaced by itself, whole, `bench -measure replace` ([bench.md](bench.md)): the
+The server updated to itself, whole, `bench -measure update` ([bench.md](bench.md)): the
 longest one of its programs waited for its terminal's answer, from the ask to the server's,
 and the memory. The build before (v0.28.0) and this one, medians of six rounds in turn with a
 copy of the one before, which is within 4 % of it:

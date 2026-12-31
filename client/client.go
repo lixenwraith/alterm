@@ -40,6 +40,7 @@ type Ask struct {
 	Group   string
 	New     bool
 	Argv    []string
+	Again   *Again // what this client was as another binary, nil for one that begins: its group goes before those
 }
 
 // The bounds a client keeps to: the server's answers as it starts, a write the
@@ -72,6 +73,9 @@ const guardsMost = 3
 func Run(open func() (terminal.Terminal, error), cfg config.Config, ask Ask) error {
 	came := time.Now()
 	conn, r, err := connect(true, cfg)
+	for n := 0; n < 5 && ask.Again != nil && errors.Is(err, os.ErrDeadlineExceeded); n++ { // the server becomes that binary too
+		conn, r, err = connect(true, cfg)
+	}
 	if err != nil {
 		return err
 	}
@@ -81,6 +85,11 @@ func Run(open func() (terminal.Terminal, error), cfg config.Config, ask Ask) err
 		return err
 	}
 	tree := first.(*wire.Tree)
+	if ask.Again != nil {
+		if ask.Group = ask.Again.Group; ask.within(tree) != nil { // it ended meanwhile
+			ask.Group = ""
+		}
+	}
 	if err := ask.within(tree); err != nil {
 		return err
 	}
@@ -95,6 +104,9 @@ func Run(open func() (terminal.Terminal, error), cfg config.Config, ask Ask) err
 	c := newClient(term, conn, cfg)
 	if c.came = came; lacks != nil {
 		c.message = lacks.Error()
+	}
+	if ask.Again != nil {
+		c.again(ask.Again)
 	}
 	if cfg.Refused != nil {
 		c.adds(refusedAs(cfg.Refused) + map[bool]string{true: "; the rest counts", false: "; none of them counts"}[cfg.Rest])
@@ -111,12 +123,15 @@ func Run(open func() (terminal.Terminal, error), cfg config.Config, ask Ask) err
 	}
 	defer c.strip.rest()
 	defer c.script.end()
-	return c.run(r)
+	if err := c.run(r); err != nil || c.becomes == nil {
+		return err
+	}
+	return c.becomes
 }
 
 // watch is what a client asks to be told of
 func watch(cfg config.Config) *wire.Watch {
-	return &wire.Watch{Reports: true, Answers: cfg.ProgramPaste, Hellos: true, Lines: cfg.Line.Vi}
+	return &wire.Watch{Reports: true, Answers: cfg.ProgramPaste, Hellos: true, Lines: cfg.Line.Vi, Follows: follows}
 }
 
 // within is why a tree has not what is asked for, nil where it has
@@ -259,6 +274,7 @@ type client struct {
 
 	chorded bool      // the settings' chords count here: in the window, or nested as they ask
 	older   bool      // the server is a newer alterm than this
+	becomes *Becomes  // it ends for that binary to go on as it, nil else
 	folded  bool      // the terminal alterm is nested in, asked for its keys in full, sends them as bytes
 	warned  bool      // and the strip said which of the chords do not arrive so
 	leading bool      // the prefix was pressed: a command's key is next
@@ -508,10 +524,10 @@ func (c *client) adds(text string) {
 }
 
 // olderServes is what the strip says while the server is an older alterm than this
-const olderServes = "an older alterm serves: `alterm replace` puts this one in its place"
+const olderServes = "an older alterm serves: `alterm update` puts this one in its place"
 
-// newerServes is that while it is a newer one, which `alterm replace` has put there alone
-const newerServes = "a newer alterm serves: leave this one and start alterm again"
+// newerServes is that while it is a newer one, which `alterm update server` has put there alone
+const newerServes = "a newer alterm serves: `alterm update client` has this one be it"
 
 // serves takes which alterm the server is: of an older one or a newer the strip says what has the two be one, until a key
 // or until it is not that any more
@@ -1035,7 +1051,7 @@ var handlers = [...]func(*client, wire.Message) error{
 	wire.TypeExited: (*client).exited, wire.TypeError: (*client).refused,
 	wire.TypeFetched: (*client).fetched, wire.TypeFound: (*client).found,
 	wire.TypeFacts: (*client).facts, wire.TypeReport: (*client).news, wire.TypeAsked: (*client).questioned,
-	wire.TypeLine: (*client).said,
+	wire.TypeLine: (*client).said, wire.TypeBecome: (*client).become,
 }
 
 func (c *client) handle(m wire.Message) error {

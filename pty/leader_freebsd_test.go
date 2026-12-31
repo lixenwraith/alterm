@@ -20,7 +20,7 @@ func TestALeaderOfAnotherFormRefuses(t *testing.T) {
 	cmd.Env, cmd.ExtraFiles = append(os.Environ(), leaderEnv+"=1"), []*os.File{w}
 	out, _ := cmd.CombinedOutput()
 	w.Close()
-	if said, _ := io.ReadAll(r); !strings.Contains(string(said), "`alterm replace`") || len(out) > 0 {
+	if said, _ := io.ReadAll(r); !strings.Contains(string(said), "`alterm update server`") || len(out) > 0 {
 		t.Errorf("it reports %q, and its program writes %q", said, out)
 	}
 }
@@ -30,7 +30,7 @@ func TestALeaderOfAnotherFormRefuses(t *testing.T) {
 func TestAFileThatIsNoLeaderStartsNoSession(t *testing.T) {
 	defer func(was string) { self = was }(self)
 	self = "/usr/bin/true"
-	if _, err := Start([]string{"sh"}, "/", 80, 24); err == nil || !strings.Contains(err.Error(), "`alterm replace`") {
+	if _, err := Start([]string{"sh"}, "/", 80, 24); err == nil || !strings.Contains(err.Error(), "`alterm update server`") {
 		t.Errorf("a session under %s: %v", self, err)
 	}
 }

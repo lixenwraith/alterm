@@ -82,7 +82,8 @@ const (
 	TypeStart  // to the server, as is the next, each of one that shows nothing
 	TypeTyped
 	TypeWhere // to the server
-	TypeLine  // to the client
+	TypeLine  // to the client, as is the next, each only once a Watch asked for it
+	TypeBecome
 )
 
 // Errors a frame or a payload is refused with
@@ -98,16 +99,16 @@ type PeerError struct{ Version int }
 func (PeerError) Error() string        { return ErrPeer.Error() }
 func (PeerError) Is(target error) bool { return target == ErrPeer }
 
-// TypeReplace is the type of a frame that is no message, whatever the version of those: a
+// TypeWord is the type of a frame that is no message, whatever the version of those: a
 // server is asked by one, in the place of a Hello, to become another binary, and answers by
 // one. The two may be of any versions, so its bytes hold still: a word and a text.
-const TypeReplace Type = 0xff
+const TypeWord Type = 0xff
 
-// Word is what a frame of TypeReplace says. One that a peer does not know it refuses.
+// Word is what a frame of TypeWord says. One that a peer does not know it refuses.
 type Word uint8
 
 const (
-	WordReplace Word = iota + 1 // to a server: become the binary at this path
+	WordBecome  Word = iota + 1 // to a server: become the binary at this path
 	WordRefused                 // why it did not
 	WordDone                    // what it did
 
@@ -118,16 +119,17 @@ const (
 	WordServing // the new server has it all too, and is to serve
 	WordServe   // it may: the stand-in leaves
 
-	WordReport // to a server: what it has to tell of the sessions kept across a start, once; a WordDone answers
+	WordReport  // to a server: what it has to tell of the sessions kept across a start, once; a WordDone answers
+	WordClients // to a server: have its clients become the binary at this path; a WordDone says how many do
 )
 
 // AppendWord appends to dst the frame that says w and text
 func AppendWord(dst []byte, w Word, text string) []byte {
 	dst = binary.LittleEndian.AppendUint32(dst, uint32(2+len(mark)+len(text)))
-	return append(append(append(append(dst, byte(TypeReplace)), mark...), byte(w)), text...)
+	return append(append(append(append(dst, byte(TypeWord)), mark...), byte(w)), text...)
 }
 
-// ParseWord is what a payload of TypeReplace says
+// ParseWord is what a payload of TypeWord says
 func ParseWord(payload []byte) (Word, string, error) {
 	if len(payload) <= len(mark) || string(payload[:len(mark)]) != mark {
 		return 0, "", ErrPayload
@@ -417,8 +419,12 @@ type (
 // Asked. A client that says neither is sent neither. One of a Script shows nothing: what it changes
 // makes it no client that typed last, whose sizes a tab takes. With Hellos a server that takes this
 // one's place says Hello to the client, which stays: the alterm it is may be another. With Lines it
-// is sent each Line of the sessions it is attached to.
-type Watch struct{ Reports, Answers, Script, Hellos, Lines bool }
+// is sent each Line of the sessions it is attached to. With Follows it takes a Become.
+type Watch struct{ Reports, Answers, Script, Hellos, Lines, Follows bool }
+
+// Become asks a client to become the binary at Path, a whole one, which begins as the client was. The server
+// goes on, or is becoming that itself, of which the client's next Hello waits for the end.
+type Become struct{ Path string }
 
 // Line is a line that a shell's editor said it holds, as core.Core.Edit has it: the question N, 0 to 9,
 // that it answers, -1 where a line begins, its cursor X in runes and its text. Each goes once, in order,
@@ -606,6 +612,7 @@ func (*Start) Type() Type    { return TypeStart }
 func (*Typed) Type() Type    { return TypeTyped }
 func (*Where) Type() Type    { return TypeWhere }
 func (*Line) Type() Type     { return TypeLine }
+func (*Become) Type() Type   { return TypeBecome }
 
 // news makes an empty message of each type
 var news = [...]func() Message{
@@ -626,6 +633,7 @@ var news = [...]func() Message{
 	TypeAsked: func() Message { return new(Asked) }, TypeAnswer: func() Message { return new(Answer) },
 	TypeStart: func() Message { return new(Start) }, TypeTyped: func() Message { return new(Typed) },
 	TypeWhere: func() Message { return new(Where) }, TypeLine: func() Message { return new(Line) },
+	TypeBecome: func() Message { return new(Become) },
 }
 
 // Append appends m's frame to dst
@@ -830,6 +838,10 @@ var alterm = func() string {
 	}
 	return core.Build
 }()
+
+// Same is whether alterms a and b are one, as far as their builds' names tell: one of no name, or of files changed
+// since its commit, may be another whatever that is
+func Same(a, b string) bool { return a == b && a != "" && !strings.HasSuffix(a, "+dirty") }
 
 // Older is whether alterm a was made before b, each by the version its build names: a tag's, one a
 // build behind a tag has for its commit's time, or where there is no tag for that time alone. They are
@@ -1040,12 +1052,15 @@ func (d *dec) color() uint32 {
 }
 
 func (m *Watch) put(b []byte) []byte {
-	return append(b, bitsOf(m.Reports, m.Script, m.Hellos, m.Lines), bitsOf(m.Answers))
+	return append(b, bitsOf(m.Reports, m.Script, m.Hellos, m.Lines, m.Follows), bitsOf(m.Answers))
 }
 func (m *Watch) get(d *dec) {
 	asks := d.u8()
-	m.Reports, m.Script, m.Hellos, m.Lines, m.Answers = asks&1 != 0, asks&2 != 0, asks&4 != 0, asks&8 != 0, d.flag()
+	m.Reports, m.Script, m.Hellos, m.Lines, m.Follows, m.Answers = asks&1 != 0, asks&2 != 0, asks&4 != 0, asks&8 != 0, asks&16 != 0, d.flag()
 }
+
+func (m *Become) put(b []byte) []byte { return str(b, m.Path) }
+func (m *Become) get(d *dec)          { m.Path = d.str() }
 
 func (m *Line) put(b []byte) []byte {
 	return str(u32(append(u32(b, m.Session), byte(m.N)), uint32(m.X)), m.Text)

@@ -43,7 +43,7 @@ server goes on as the one it was started as.
   after it and the commit's time (`v0.41.1-0.20270102030405-…`); and where there is no tag by that time alone
   (`v0.0.0-20270102030405-…`). So all are in the order of semantic versions. A file changed since its commit
   (`+dirty`) makes a build neither older nor newer than that, and one of no name is neither than any.
-- A client stays as `alterm replace` puts another in its server's place, and knows by its `Watch` (`Hellos`): that
+- A client stays as `alterm update server` puts another in its server's place, and knows by its `Watch` (`Hellos`): that
   one says `Hello` to it, once, ahead of anything it tells of the tree. One that did not ask is sent none.
 
 A frame of type 255 is no message, and none will be of that type: it asks a server, in the
@@ -55,7 +55,8 @@ its version. Words 4 to 8 pass between a server and its stand-in, and one that e
 know it refuses. 9 asks a server what it has to tell of the sessions it
 [brought back](server.md#kept-for-the-next-server) and of those it keeps, and is answered by a 3,
 each thing once. A server of before it, up to v0.34.0, refuses it as any word it does not know, and
-has nothing to tell.
+has nothing to tell. 10 asks it to have its clients become the binary at a path, each by a `Become`, and is answered by a 3
+that says how many do, how many are that alterm by their `Hello`, and how many know no `Become`.
 
 ## Messages
 
@@ -93,8 +94,8 @@ To the server:
 - `Look`: a pane's facts, as they are then.
 - `Watch`: the tree asked for whole, and each change of it from then on; and by a flag each what the
   server has to tell, by a `Report`, that the client answers an `Asked`, that it is a `Script`, which shows
-  nothing, that it hears [which alterm serves](#which-alterm-it-is), and each line that
-  [a shell's editor holds](#an-editors-line).
+  nothing, that it hears [which alterm serves](#which-alterm-it-is), each line that
+  [a shell's editor holds](#an-editors-line), and that it follows a `Become`.
 - `Colors`: the [colors](#colors-and-selections) the client draws in.
 - `Answer`: what a selection holds that an `Asked` was for.
 - `Change`: a change of the tree, one of [those there are](#a-change).
@@ -136,11 +137,13 @@ To the client:
 - `Asked`: a program's question for a selection, by its number in the session, to a client that said
   in its `Watch` that it answers one.
 - `Line`: [a line](#an-editors-line) that a shell's editor holds, to a client that asked by its `Watch`.
+- `Become`: the path of a binary, to a client that said by its `Watch` that it follows. It leaves, becomes that, and
+  comes again. One whose messages the next server speaks is sent it by that server, and any other by the one before.
 - `Title`: what a session is called from now on, "" for nothing: [whose title that is](server.md#what-it-tells-of-a-session).
 - `Sessions`, `Exited`, `Error`.
 
-A client ends where it is sent a message of a type it does not know, so `Report`, `Asked` and `Line` go to
-those alone that asked for them.
+A client ends where it is sent a message of a type it does not know, so `Report`, `Asked`, `Line` and
+`Become` go to those alone that asked for them.
 
 The state in an `Update` has what a shell said so far: the last mark's kind, the commands begun and
 the last one's status. So a client that shows a session knows with the rows whether its shell is
@@ -306,7 +309,7 @@ What the command line's commands ask (`client/script.go`), each on a connection 
   so does what the connection sent behind it.
 - With a tab synced (`TabSync`) the server types a client's key and its paste in each pane, as the modes of that
   one's program ask. The pointer and the focus are the one pane's. It holds for whichever client types, and is
-  off again with the tab's last pane but one, with `alterm replace` and with the server.
+  off again with the tab's last pane but one, with `alterm update` and with the server.
 
 ## Colors and selections
 
@@ -399,7 +402,7 @@ What the command line's commands ask (`client/script.go`), each on a connection 
 - Behind an attach's first `Update` goes the last one said, whatever that is, where no command began since: so a tab
   shown later has its line. That update counts all there were.
 - A client that did not ask is sent none, and no update for one.
-- A server that took another's place [counts from 0](server.md#a-server-replaced), as an update says, and has none to
+- A server that took another's place [counts from 0](server.md#a-server-updated), as an update says, and has none to
   send behind an attach until the shell says one. What a client was still to be told it is told.
 - Any program may print one, a file shown by `cat` too. The server says what came, and it is the client that judges
   whether it asked, and of whom: a pane's facts say what is in front. The text may hold any control character but NUL.

@@ -19,7 +19,7 @@ verbs=(
 	'new:show a new tab running a command, or the shell'
 	'ls:list the groups, their tabs and the sessions in those'
 	'kill:end every session of a group, by its name, or session id'
-	"replace:put this alterm in the running server's place, its sessions kept"
+	"update:put this alterm in the running one's place, its sessions kept"
 	'settings:make the settings file, or add to it the keys it lacks'
 	'split:start a command, or the shell, in a pane beside one'
 	'type:type a text into a pane'
@@ -41,6 +41,7 @@ _arguments -C \
 	'(-nested)-window[open a window]' \
 	'-server[be the server]' \
 	'-anyway[be the server though the settings are refused]' \
+	'-again[be the client that an update starts again]:descriptor' \
 	'1:command:->verb' \
 	'*::argument:->argument' && return
 
@@ -50,6 +51,7 @@ argument)
 	case $words[1] in
 	attach|kill) ((CURRENT != 2)) || _alterm_groups ;;
 	new) _arguments '-d[show nothing, and print its id]' '-group[the group it is in]:group:_alterm_groups' '*::command:_normal' ;;
+	update) _arguments '1:what alone:(server client)' ;;
 	settings) _arguments '-n[say what would be done, and write nothing]' ;;
 	split) _arguments $pane '-d[leave the focus, and the tab shown]' '1:side:(left right up down)' '*::command:_normal' ;;
 	type) _arguments $pane '-wait[once a shell reads a line there]' '-enter[and Enter behind it]' '1:text' ;;

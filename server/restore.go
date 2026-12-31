@@ -98,7 +98,7 @@ func reportOf(path string) string {
 	var buf []byte
 	for read := make([]byte, 4096); ; {
 		kind, payload, rest, err := wire.Next(buf)
-		if kind == wire.TypeReplace {
+		if kind == wire.TypeWord {
 			if w, text, err := wire.ParseWord(payload); err == nil && w == wire.WordDone {
 				return text
 			}

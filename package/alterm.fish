@@ -12,7 +12,7 @@ function __alterm_verb
     set -l words (commandline -opc)[2..]
     while set -q words[1]
         switch $words[1]
-            case -config
+            case -config -again
                 set -e words[1..2]
             case '-*'
                 set -e words[1]
@@ -34,7 +34,9 @@ complete -c alterm -n __alterm_verb -a attach -d 'show a group, by its name, or 
 complete -c alterm -n __alterm_verb -a new -d 'show a new tab running a command, or the shell'
 complete -c alterm -n __alterm_verb -a ls -d 'list the groups, their tabs and the sessions in those'
 complete -c alterm -n __alterm_verb -a kill -d 'end every session of a group, by its name, or session id'
-complete -c alterm -n __alterm_verb -a replace -d 'put this alterm in the running server\'s place, its sessions kept'
+complete -c alterm -n __alterm_verb -o again -x -d 'be the client that an update starts again'
+complete -c alterm -n __alterm_verb -a update -d 'put this alterm in the running one\'s place, its sessions kept'
+complete -c alterm -n '__alterm_verb update' -a 'server client' -d 'that one alone'
 complete -c alterm -n __alterm_verb -a settings -d 'make the settings file, or add to it the keys it lacks'
 complete -c alterm -n '__alterm_verb attach kill' -a '(__alterm_groups)'
 complete -c alterm -n '__alterm_verb new' -o group -x -a '(__alterm_groups)' -d 'the group it is in'

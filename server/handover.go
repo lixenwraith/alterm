@@ -3,6 +3,7 @@
 package server
 
 import (
+	"cmp"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -266,6 +267,10 @@ type joined struct {
 	c              *conn // in the server made of the list
 }
 
+// noTab is no tab's number. Among those a client typed in last it says that the client takes a Become, for which the list
+// has no place: an alterm of before that was reads the list by passing over it.
+const noTab = 0
+
 // seen is a client's place in a session, as view has it, or, Over, the end alone it is
 // still to be told of one let go of
 type seen struct {
@@ -525,7 +530,7 @@ type chest struct {
 const chestHead = 16
 
 func newChest() (*chest, error) {
-	f, err := memory()
+	f, err := pty.Memory()
 	if err != nil {
 		return nil, fmt.Errorf("memory for the sessions: %w", err)
 	}
@@ -696,7 +701,7 @@ func (l line) hear(want wire.Word, wait time.Duration) (string, error) {
 		if _, err = io.ReadFull(l, buf[4:]); err != nil {
 			return "", err
 		}
-		if kind, payload, _, _ := wire.Next(buf); kind == wire.TypeReplace {
+		if kind, payload, _, _ := wire.Next(buf); kind == wire.TypeWord {
 			switch w, text, err := wire.ParseWord(payload); {
 			case err != nil:
 				return "", err
@@ -788,15 +793,22 @@ func (st *standIn) dismiss() {
 	st.Close()
 }
 
-// replace answers a client that asks the server to become another binary. Where it does,
+// word answers who asks the server for what is no message's, as to become another binary: where it does,
 // the new one answers.
-func (c *conn) replace(payload []byte) {
+func (c *conn) word(payload []byte) {
 	w, path, err := wire.ParseWord(payload)
 	if err == nil && w == wire.WordReport {
 		c.report()
 		return
 	}
-	if err == nil && w != wire.WordReplace {
+	if err == nil && w == wire.WordClients && filepath.IsAbs(path) {
+		says := c.s.leads(path)
+		c.wmu.Lock()
+		defer c.wmu.Unlock()
+		c.put(wire.AppendWord(nil, wire.WordDone, says))
+		return
+	}
+	if err == nil && w != wire.WordBecome {
 		err = errors.New("the server does not know what it is asked")
 	}
 	if err == nil {
@@ -865,7 +877,7 @@ func (s *server) become(asker *conn, path string) error {
 		return errors.New("another file took its place meanwhile")
 	}
 	if !stay {
-		s.dismiss(asker, "another version of alterm serves now, its sessions kept: that one shows them")
+		s.dismiss(asker, path, "another version of alterm serves now, its sessions kept: that one shows them")
 	}
 	for i := range l.Sessions { // with what a client let go of had typed yet
 		l.Sessions[i].Input = l.Sessions[i].ss.in
@@ -974,6 +986,9 @@ func (s *server) staying(asker *conn) (all []joined) {
 		if m := c.colors.Load(); m != nil {
 			j.Draws, j.Colors = true, m.Colors
 		}
+		if c.follows {
+			j.Typed = append(j.Typed, noTab)
+		}
 		s.tree.tab(func(tb *tab) bool {
 			if tb.typist == c {
 				j.Typed = append(j.Typed, tb.ID)
@@ -1006,25 +1021,67 @@ func (s *server) staying(asker *conn) (all []joined) {
 	return all
 }
 
-// dismiss tells every client but asker why it is let go of, and takes what each had sent
-// until it ends: a key typed is its program's still
-func (s *server) dismiss(asker *conn, why string) {
+// leads has each client become the binary at path but one that said it is this alterm, and says how many do, and how many
+// know no such word
+func (s *server) leads(path string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	follow, are, stay := 0, 0, 0
+	for c := range s.conns {
+		switch {
+		case !c.watches || !c.reports: // a command's
+		case wire.Same(c.is, core.Build):
+			are++
+		case c.follows:
+			follow++
+			c.becomes = path
+			c.moved.Store(true)
+			c.wake()
+		default:
+			stay++
+		}
+	}
+	var says []string
+	for _, of := range [...]struct {
+		n         int
+		one, more string
+	}{
+		{follow, "1 client starts again as this alterm", "%d clients start again as this alterm"},
+		{are, "1 client is this alterm already", "%d clients are this alterm already"},
+		{stay, "1 client is too old to start again by itself: leave it and start alterm again", "%d clients are too old to start again by themselves: leave them and start alterm again"},
+	} {
+		if of.n == 1 {
+			says = append(says, of.one)
+		} else if of.n > 1 {
+			says = append(says, fmt.Sprintf(of.more, of.n))
+		}
+	}
+	return cmp.Or(strings.Join(says, "\n"), "no client is here to start again")
+}
+
+// dismiss has every client but asker become the binary at path, or tells one that knows no such word why it is let go of,
+// and takes what each had sent until it ends: a key typed is its program's still
+func (s *server) dismiss(asker *conn, path, why string) {
 	s.mu.Lock()
 	var all sync.WaitGroup
 	for c := range s.conns {
+		var last wire.Message = &wire.Error{Text: why}
+		if c.follows {
+			last = &wire.Become{Path: path}
+		}
 		if c != asker {
-			all.Go(func() { c.farewell(why) })
+			all.Go(func() { c.farewell(last) })
 		}
 	}
 	s.mu.Unlock()
 	all.Wait()
 }
 
-// farewell tells the client why, and hands its programs what it sent until it left
-func (c *conn) farewell(why string) {
+// farewell tells the client the last it is told, and hands its programs what it sent until it left
+func (c *conn) farewell(last wire.Message) {
 	c.nc.SetDeadline(time.Now().Add(leaveWait))
 	c.wmu.Lock()
-	c.put(wire.Append(nil, &wire.Error{Text: why}))
+	c.put(wire.Append(nil, last))
 	c.wmu.Unlock()
 	c.nc.CloseWrite()
 	for {
@@ -1204,7 +1261,7 @@ func rebuild(cfg config.Config, l *list, k *chest) (*server, error) {
 		j.c, c.hello, c.buf, c.kept = c, j.Hello, j.Read, j.Kept
 		c.watches, c.whole, c.told, c.did, c.said, c.group = j.Watches, j.Whole, j.Told, j.Did, j.Said, j.Group
 		c.reports, c.heard = j.Reports, min(j.Heard, len(s.says))
-		c.hellos, c.greets, c.wheres = j.Hellos, j.Hellos, j.Wheres
+		c.hellos, c.greets, c.wheres, c.follows = j.Hellos, j.Hellos, j.Wheres, slices.Contains(j.Typed, noTab)
 		c.answers.Store(j.Answers)
 		c.lines.Store(j.Lines)
 		c.colors.Store(colorsOf(j.Draws, j.Colors))

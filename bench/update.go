@@ -66,10 +66,10 @@ func serveMode() error {
 	return err
 }
 
-// replace has the server replaced by itself, on any of the run's cores, its sessions full
+// update has the server updated to itself, on any of the run's cores, its sessions full
 // and a client attached to them all that stays: how long a program waited at most for its
 // terminal's answer, how long it was from the ask to the answer, and the memory
-func (d *driver) replace(table string, row row, _ int) (map[string]float64, error) {
+func (d *driver) update(table string, row row, _ int) (map[string]float64, error) {
 	f := fills[0]
 	for _, g := range fills {
 		if g.name == table {
@@ -130,7 +130,7 @@ func (d *driver) replace(table string, row row, _ int) (map[string]float64, erro
 		}
 	}()
 	t0 := time.Now()
-	said, err := client.Replace(config.Default())
+	said, err := client.UpdateServer(config.Default())
 	fig["whole-ms"] = time.Since(t0).Seconds() * 1000
 	close(stop)
 	peak := <-most

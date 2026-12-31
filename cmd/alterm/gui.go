@@ -22,9 +22,10 @@ import (
 
 // The window is in every Linux, FreeBSD and Windows build but an alterm_nogui one, which
 // links neither it nor purego; it opens 80 by 24 cells, or as large as its screen. No key
-// is its own: it pastes, zooms and fills the screen as the client has it do alone.
+// is its own: it pastes, zooms and fills the screen as the client has it do alone. One that starts again is as it was,
+// but with the text of settings that have another size by now.
 func init() {
-	openWindow = func(cfg config.Config) (terminal.Terminal, error) {
+	openWindow = func(cfg config.Config, again *client.Again) (terminal.Terminal, error) {
 		hack, others, opened := atlas.HackFamily(), &fallback{}, make(chan error, 1)
 		if hack.Fallback = nil; cfg.Panes.Drawn {
 			hack.Fallback = []glyph.Face{&lineFace{lines: glyph.NewTextures(hack)}}
@@ -33,9 +34,16 @@ func init() {
 			hack.Fallback = append(hack.Fallback, others)
 		}
 		go func() { opened <- others.open(cfg) }() // beside the window, which takes longer
-		win, err := window.Open(window.Config{Title: "alterm", Class: "alterm", Font: hack, Cols: 80, Rows: 24,
+		as := window.Config{Title: "alterm", Class: "alterm", Font: hack, Cols: 80, Rows: 24,
 			Cell: float64(cfg.TextSize), Maximized: cfg.Maximized, Backdrop: cfg.Colors.Background,
-			NoRefreshWait: !cfg.VSync, NoPasteChords: true, NoFullscreenChords: true, OddLines: true})
+			NoRefreshWait: !cfg.VSync, NoPasteChords: true, NoFullscreenChords: true, OddLines: true}
+		if again != nil && again.Cols > 0 && again.Rows > 0 {
+			as.Cols, as.Rows, as.Fullscreen = again.Cols, again.Rows, again.Fullscreen
+			if again.TextSize == cfg.TextSize && again.Cell > 0 {
+				as.Cell = again.Cell
+			}
+		}
+		win, err := window.Open(as)
 		lacks := <-opened
 		if err != nil {
 			return nil, err

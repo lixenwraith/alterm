@@ -1220,7 +1220,7 @@ func TestWhatWasKeptWaitsForSettingsThatAreRead(t *testing.T) {
 		}
 		c.opens("/", wire.Place{Name: "new"})
 		os.WriteFile(s.settings, []byte(good), 0o600)
-		if out, err := s.run("alterm", "replace"); err == nil || !strings.Contains(out, "the sessions from before wait in "+s.shelf(keptNow)) {
+		if out, err := s.run("alterm", "update", "server"); err == nil || !strings.Contains(out, "the sessions from before wait in "+s.shelf(keptNow)) {
 			t.Errorf("another takes its place, %v: %s", err, out)
 		}
 		time.Sleep(1200 * time.Millisecond) // past a save, were there any

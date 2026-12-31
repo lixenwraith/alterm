@@ -299,11 +299,11 @@ func (s *stage) socket() string { return filepath.Join(s.dir, "alterm", "server.
 // replaced has the server become the binary named so, and returns what that says
 func (s *stage) replaced(name string) string {
 	s.t.Helper()
-	out, err := s.run(name, "replace")
-	if err != nil {
-		s.t.Fatalf("replacing the server by %s: %v: %s", name, err, out)
+	verb := []string{"update", "server"}
+	if name == of0440 {
+		verb = []string{"replace"}
 	}
-	return out
+	return s.updates(name, verb...)
 }
 
 // refused has the server asked to become the binary at path, and not become it: it says
@@ -324,14 +324,14 @@ func (s *stage) ask(path string) (wire.Word, string) {
 		s.t.Fatal(err)
 	}
 	defer nc.Close()
-	nc.Write(wire.AppendWord(nil, wire.WordReplace, path))
+	nc.Write(wire.AppendWord(nil, wire.WordBecome, path))
 	b, _ := io.ReadAll(nc)
 	for {
 		kind, payload, rest, err := wire.Next(b)
 		if err != nil || kind == 0 {
 			return 0, fmt.Sprintf("no answer, %v", err)
 		}
-		if kind == wire.TypeReplace {
+		if kind == wire.TypeWord {
 			w, text, _ := wire.ParseWord(payload)
 			return w, text
 		}
@@ -561,7 +561,7 @@ func TestABinaryOfAnotherVersionTakesTheServersPlaceOrIsRefused(t *testing.T) {
 		t.Errorf("a client older than the server says %q, %v", out, err)
 	}
 	s.replaced("alterm")
-	if out, err := s.run("wire", "ls"); err == nil || !strings.Contains(out, "`alterm replace`") {
+	if out, err := s.run("wire", "ls"); err == nil || !strings.Contains(out, "`alterm update`") {
 		t.Errorf("a client newer than the server says %q, %v; want the command to give", out, err)
 	}
 	b := dial(t, s.socket(), true)
@@ -569,16 +569,28 @@ func TestABinaryOfAnotherVersionTakesTheServersPlaceOrIsRefused(t *testing.T) {
 	b.shows(id, "still")
 }
 
-// shows runs a client of the binary named so on a terminal of its own until that shows want, and returns
-// what gives all that is on the terminal once the client has ended
-func (s *stage) shows(name, want string) (ended func() string) {
+// nested is a client on a terminal of its own
+type nested struct {
+	*stage
+	name string
+	p    *pty.PTY
+	text func() string
+	wake chan struct{}
+	done chan struct{}
+}
+
+// nests starts a client of the binary named so with args
+func (s *stage) nests(name string, args ...string) *nested {
 	s.t.Helper()
-	p, err := pty.Start([]string{build(s.t, name), "-config", s.settings}, "/", 80, 10, s.env[len(os.Environ()):]...)
+	p, err := pty.Start(append([]string{build(s.t, name), "-config", s.settings}, args...), "/", 80, 10, s.env[len(os.Environ()):]...)
 	if err != nil {
 		s.t.Fatal(err)
 	}
-	k, seen, done := vt.New(80, 10, 100), make(chan struct{}, 1), make(chan struct{})
-	text := func() string {
+	k, mu := vt.New(80, 10, 100), sync.Mutex{}
+	n := &nested{stage: s, name: name, p: p, wake: make(chan struct{}, 1), done: make(chan struct{})}
+	n.text = func() string {
+		mu.Lock()
+		defer mu.Unlock()
 		cells := make([]core.Cell, 800)
 		k.Rows(cells, 0, 10)
 		return string(slices.Collect(func(yield func(rune) bool) {
@@ -590,41 +602,199 @@ func (s *stage) shows(name, want string) (ended func() string) {
 		}))
 	}
 	go func() {
-		defer close(done)
+		defer close(n.done)
 		for b := make([]byte, 4096); ; {
-			n, err := p.Read(b)
-			if k.Feed(b[:n]); strings.Contains(text(), want) {
-				select {
-				case seen <- struct{}{}:
-				default:
-				}
+			got, err := p.Read(b)
+			mu.Lock()
+			k.Feed(b[:got])
+			replies := k.Replies(nil)
+			mu.Unlock()
+			select {
+			case n.wake <- struct{}{}:
+			default:
 			}
-			if p.Write(k.Replies(nil)); err != nil {
+			if p.Write(replies); err != nil {
 				return
 			}
 		}
 	}()
-	select {
-	case <-seen:
-	case <-time.After(10 * time.Second):
-		s.t.Fatalf("a client %s does not show %q", name, want)
-	}
-	return func() string {
+	return n
+}
+
+// until waits for the client to show want
+func (n *nested) until(want string) {
+	n.t.Helper()
+	for end := time.After(10 * time.Second); !strings.Contains(n.text(), want); {
 		select {
-		case <-done:
-		case <-time.After(10 * time.Second):
-			s.t.Fatalf("a client %s does not end, and shows %q", name, text())
+		case <-n.wake:
+		case <-end:
+			n.t.Fatalf("a client %s does not show %q, but %q", n.name, want, n.text())
 		}
-		return text()
 	}
 }
 
+// ended is all that is on the terminal once the client has ended
+func (n *nested) ended() string {
+	n.t.Helper()
+	select {
+	case <-n.done:
+	case <-time.After(10 * time.Second):
+		n.t.Fatalf("a client %s does not end, and shows %q", n.name, n.text())
+	}
+	return n.text()
+}
+
+// runs waits for the client's process to be the binary named so, begun again or not
+func (n *nested) runs(name string, again bool) {
+	n.t.Helper()
+	pid, is := strconv.Itoa(n.p.State().Pid), ""
+	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		out, _ := exec.Command("ps", "-ww", "-o", "args=", "-p", pid).Output()
+		if is = string(out); strings.HasPrefix(is, build(n.t, name)+" ") && strings.Contains(is, " -again ") == again {
+			return
+		}
+	}
+	n.t.Fatalf("the client %s is %q, want %s, begun again %v", n.name, is, name, again)
+}
+
+// An update has the server become the binary that asks and then each client, in the process it was and at the group it
+// showed, its settings read anew: with a server of other messages, which can have none of the clients there were, too. The
+// server alone leaves them as they are; and the clients alone become that only of a server which is that alterm.
+func TestAnUpdateHasTheServerAndItsClientsBeThisAlterm(t *testing.T) {
+	t.Parallel()
+	s := onStageWith(t, "alterm", "session.history = 1000000\nkeys.prefix = \"ctrl_b\"\n", "")
+	a := dial(t, s.socket(), true)
+	id := a.attach(0, 80, 9, "sh", "-c", `echo kept; while read x; do echo "<$x>"; done`)
+	a.shows(id, "kept")
+	s.updates("alterm", "new", "-d", "-group", "beside", "sh", "-c", "echo another; read x")
+	one, two := s.nests("alterm", "attach", "beside"), s.nests("alterm", "attach", "main")
+	one.until("another")
+	two.until("kept")
+
+	if said := s.updates("alterm", "update", "client"); said != "2 clients start again as this alterm" {
+		t.Errorf("of the clients alone it says %q", said)
+	}
+	for _, n := range []*nested{one, two} {
+		n.runs("alterm", true)
+	}
+	one.until("another")
+	two.until("kept")
+	two.p.Write([]byte("typed\r"))
+	two.until("<typed>")
+
+	if err := os.WriteFile(s.settings, []byte("strip.left = [{ text = \"anew \" }]\nstrip.row = \"always\"\nkeys.prefix = \"ctrl_b\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.replaced("deaf")
+	one.runs("alterm", true) // the server alone
+	if two.p.Write([]byte("still\r")); strings.Contains(two.text(), "anew") {
+		t.Error("a client is another as the server alone is updated")
+	}
+	two.until("<still>")
+	for _, name := range []string{"alterm", "wire"} { // of the messages there were, and of others
+		said := s.updates(name, "update")
+		if want := " sessions kept, held "; !strings.Contains(said, want) || name == "alterm" && !strings.HasSuffix(said, "\n2 clients start again as this alterm") {
+			t.Errorf("updated to %s it says %q", name, said)
+		}
+		for _, n := range []*nested{one, two} {
+			n.runs(name, true)
+			n.until("anew")
+			all, _ := exec.Command("ps", "-ax", "-o", "ppid=", "-o", "stat=").Output()
+			for line := range strings.Lines(string(all)) {
+				if of := strings.Fields(line); len(of) == 2 && of[0] == strconv.Itoa(n.p.State().Pid) && strings.HasPrefix(of[1], "Z") {
+					t.Errorf("updated to %s a client has a process that ended for it yet", name)
+				}
+			}
+		}
+		one.until("another")
+		two.until("<still>")
+		two.p.Write([]byte("by " + name + "\r"))
+		two.until("<by " + name + ">")
+	}
+	if out, err := s.run("alterm", "update", "client"); err == nil || !strings.Contains(out, "`alterm update` has both be this one") {
+		t.Errorf("a server of another alterm has its clients be this one: %q, %v", out, err)
+	}
+	two.runs("wire", true)
+	s.run("wire", "kill", "beside")
+	one.until("<by wire>") // the other group
+	s.run("wire", "kill", "main")
+	one.ended()
+	two.ended()
+}
+
+// Of the clients there are an update has those become the binary that know how, but for one that is it already, as far as
+// what the two are named tells, and tells how many are left as they are; a command's connection is none
+func TestAnUpdateSaysWhatBecomesOfTheClients(t *testing.T) {
+	defer func(is string) { core.Build = is }(core.Build)
+	for _, of := range []struct {
+		build, is string // the server's, and what its clients said that they are
+		already   bool
+	}{{"v0.54.0", "v0.54.0", true}, {"v0.54.0", "v0.53.0", false}, {"v0.54.0", "", false}, {"", "", false}, {"v0.54.1-0.20270102030405-abcdefabcdef+dirty", "v0.54.1-0.20270102030405-abcdefabcdef+dirty", false}} {
+		core.Build = of.build
+		s := newServer(config.Default(), nil, nil)
+		if says := s.leads("/new"); says != "no client is here to start again" {
+			t.Errorf("of no client it says %q", says)
+		}
+		all := map[string]*conn{}
+		for name, asks := range map[string]wire.Watch{"one": {Reports: true, Follows: true}, "two": {Reports: true, Follows: true}, "old": {Reports: true}, "a command": {}} {
+			c := s.newConn(nil)
+			c.watches, c.reports, c.follows, c.is = true, asks.Reports, asks.Follows, of.is
+			s.conns[c], all[name] = true, c
+		}
+		want := "2 clients start again as this alterm\n1 client is too old to start again by itself: leave it and start alterm again"
+		if of.already {
+			want = "3 clients are this alterm already"
+		}
+		if says := s.leads("/new"); says != want {
+			t.Errorf("of %+v it says %q, want %q", of, says, want)
+		}
+		for name, c := range all {
+			dst, _ := c.tree(nil)
+			got := ""
+			for kind, payload, rest, _ := wire.Next(dst); kind != 0; kind, payload, rest, _ = wire.Next(rest) {
+				if m, _ := wire.Parse(kind, payload); kind == wire.TypeBecome {
+					got += m.(*wire.Become).Path
+				}
+			}
+			if want := map[bool]string{true: "/new"}[!of.already && (name == "one" || name == "two")]; got != want {
+				t.Errorf("of %+v the client %s is told to become %q, want %q", of, name, got, want)
+			}
+		}
+	}
+}
+
+// A client of before there was that is left as it is by an update, which says so
+func TestAClientOfBeforeStaysBehindAnUpdate(t *testing.T) {
+	t.Parallel()
+	s := onStageWith(t, of0440, "", "")
+	id := s.updates(of0440, "new", "-d", "sh", "-c", `echo kept; while read x; do echo "<$x>"; done`)
+	old := s.nests(of0440)
+	old.until("kept")
+	if said := s.updates("alterm", "update"); !strings.HasSuffix(said, "\n1 client is too old to start again by itself: leave it and start alterm again") {
+		t.Errorf("session %s's client: it says %q", id, said)
+	}
+	old.p.Write([]byte("typed\r"))
+	old.until("<typed>")
+	old.runs(of0440, false)
+}
+
+// updates runs the binary named so, which has to do what it is asked, and returns what it says
+func (s *stage) updates(name string, args ...string) string {
+	s.t.Helper()
+	out, err := s.run(name, args...)
+	if err != nil {
+		s.t.Fatalf("%s %q: %v: %s", name, args, err, out)
+	}
+	return out
+}
+
 // Between an alterm of the messages before these and this one either's server is replaced by the other,
-// its sessions kept and their clients let go of, told why. A client that is started then, or before,
-// is told of a server that is the older by the command that mends it, and of a newer by what it is.
+// its sessions kept, a client that knows how becomes that one too, whichever it is, and one that does not is let go of,
+// told why. A client that is started then, or before, is told of a server that is the older by the command that mends
+// it, and of a newer by what it is.
 func TestAnOlderAltermAndThisOneTakeEachOthersPlace(t *testing.T) {
 	t.Parallel()
-	for _, way := range [][3]string{{"unlined", "alterm", "`alterm replace`"}, {"alterm", "unlined", "another version of alterm"}} {
+	for _, way := range [][3]string{{"unlined", "alterm", "`alterm update`"}, {"alterm", "unlined", "another version of alterm"}} {
 		s := onStage(t, way[0], "")
 		if out, err := s.run(way[0], "new", "-d", "sh", "-c", `printf '\033]12;#102030\007kept'; exec sleep 600`); err != nil {
 			t.Fatalf("%s starts no session: %v: %s", way[0], err, out)
@@ -632,12 +802,23 @@ func TestAnOlderAltermAndThisOneTakeEachOthersPlace(t *testing.T) {
 		if out, err := s.run(way[1], "ls"); err == nil || !strings.Contains(out, way[2]) {
 			t.Errorf("a client %s at the server %s says %q, %v; want %s", way[1], way[0], out, err, way[2])
 		}
-		shown := s.shows(way[0], "kept")
+		shown := s.nests(way[0])
+		shown.until("kept")
+		var other *client
+		if way[0] == "alterm" { // whose messages these tests speak
+			other = dial(t, s.socket(), false)
+			other.attach(1, 30, 6)
+		}
 		if said := s.replaced(way[1]); !strings.Contains(said, "1 session kept") {
 			t.Errorf("replaced by %s: %q", way[1], said)
 		}
-		if said := shown(); !strings.Contains(said, "another version of alterm serves now, its sessions kept") {
-			t.Errorf("the client %s is let go of, and says %q", way[0], said)
+		shown.runs(way[1], true)
+		shown.until("kept")
+		if other != nil {
+			why := other.until("why it is let go of", func(m wire.Message) bool { _, ok := m.(*wire.Error); return ok }).(*wire.Error)
+			if !strings.Contains(why.Text, "another version of alterm serves now, its sessions kept") {
+				t.Errorf("a client that does not follow is told %q", why.Text)
+			}
 		}
 		for i, name := range way[:2] {
 			if out, err := s.run(name, "read", "-pane", "1"); (err == nil) != (i == 1) || i == 1 && !strings.HasPrefix(out, "kept") {
@@ -645,6 +826,7 @@ func TestAnOlderAltermAndThisOneTakeEachOthersPlace(t *testing.T) {
 			}
 		}
 		s.run(way[1], "kill", "1")
+		shown.ended()
 	}
 }
 

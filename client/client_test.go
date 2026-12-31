@@ -622,7 +622,7 @@ func (s *script) greetsAs(alterm string) {
 	s.t.Helper()
 	s.expect(&wire.Hello{})
 	s.send(&wire.Hello{Alterm: alterm})
-	s.expect(&wire.Watch{Reports: true, Hellos: true})
+	s.expect(&wire.Watch{Reports: true, Hellos: true, Follows: follows})
 	s.send(ofTabs(0, len(s.tabs)-1, s.tabs...))
 	s.conn.SetReadDeadline(time.Now().Add(5 * time.Second))
 	if m, err := s.r.next(); err != nil || m.Type() != wire.TypeColors {
@@ -682,11 +682,11 @@ func running(t *testing.T, term *fake, played <-chan struct{}) <-chan error {
 }
 
 // runningOn is the client of a test on what open gives, with cfg
-func runningOn(t *testing.T, term *fake, open func() (terminal.Terminal, error), cfg config.Config, played <-chan struct{}) <-chan error {
+func runningOn(t *testing.T, term *fake, open func() (terminal.Terminal, error), cfg config.Config, played <-chan struct{}, asks ...Ask) <-chan error {
 	ended, result := make(chan struct{}), make(chan error, 1)
 	go func() {
 		defer close(ended)
-		result <- Run(open, cfg, Ask{})
+		result <- Run(open, cfg, append(asks, Ask{})[0])
 	}()
 	t.Cleanup(func() {
 		select {

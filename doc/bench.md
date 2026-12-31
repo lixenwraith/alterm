@@ -50,8 +50,8 @@ The measures:
 - `idle`: the server's and the client's wakeups (the times a thread slept) and
   CPU a second over 20 s with the program waiting for a key, 11 s after the
   server started: past its wait for a first client and a terminal's probes.
-- `replace`, where it is asked for, its figures in [server.md](server.md#measured):
-  alterm's server replaced by itself, on any of the four cores, with a client that
+- `update`, where it is asked for, its figures in [server.md](server.md#measured):
+  alterm's server updated to itself, on any of the four cores, with a client that
   stays. `ten` is ten sessions of 10,000 lines at 240 columns and `million` one of a
   million at 80, of `styled`'s words, no line as wide as its terminal. Each program asks
   its terminal for a status each millisecond: the longest an answer takes is how long
@@ -71,7 +71,7 @@ profile of each of alterm's processes over each timed window.
 CGO_ENABLED=0 GOEXPERIMENT=simd go build -trimpath -o /tmp/bench ./bench
 /tmp/bench -o /tmp/runs.txt                     every row, measure and workload
 /tmp/bench -rows alterm -measure path -rounds 3 -profile /tmp/prof
-/tmp/bench -rows alterm,control -measure replace
+/tmp/bench -rows alterm,control -measure update
 ```
 
 lixenwraith/scratch's `alterm-eval/bench.sh` builds it at refs of a checkout and

@@ -41,8 +41,15 @@ could not.
 End every session of a group, by its name, or the session of an id, or with neither
 the one it is run in.
 .TP
-.B alterm replace
-Put this alterm in the running server's place, its sessions kept.
+.BR "alterm update " [ server " | " client ]
+Put this alterm in the running server's place, its sessions kept, and then have every window and every client nested in a
+terminal start again as this alterm, each on the group it showed.
+With
+.B server
+the server alone: a client goes on as it was, but one that this server's messages are strange to starts again too.
+With
+.B client
+the clients alone, of a server that is this very alterm already.
 .TP
 .BR "alterm settings " [ \-n ]
 Make the settings file where there is none, with every setting and what it is, and else add to it the
@@ -127,6 +134,11 @@ Be the server, which a client starts where none runs.
 With
 .BR \-server ,
 go on without what the settings are refused for, as the client that started it does.
+.TP
+.BI "\-again " descriptor
+Be the client that
+.B alterm update
+starts again, which was as the file open at this descriptor says.
 .PP
 With neither
 .B \-window

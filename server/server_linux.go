@@ -1,7 +1,6 @@
 package server
 
 import (
-	"errors"
 	"os"
 
 	"golang.org/x/sys/unix"
@@ -14,18 +13,6 @@ func peer(fd int) (int, error) {
 		return -1, err
 	}
 	return int(cred.Uid), nil
-}
-
-// memory is a file of memory alone, of no name and of no program's to run
-func memory() (*os.File, error) {
-	fd, err := unix.MemfdCreate("alterm", unix.MFD_CLOEXEC|unix.MFD_NOEXEC_SEAL)
-	if errors.Is(err, unix.EINVAL) { // a kernel before 6.3 seals none so
-		fd, err = unix.MemfdCreate("alterm", unix.MFD_CLOEXEC)
-	}
-	if err != nil {
-		return nil, err
-	}
-	return os.NewFile(uintptr(fd), "memory"), nil
 }
 
 // expendable has the kernel end this process ahead of any other where memory runs out,

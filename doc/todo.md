@@ -14,15 +14,6 @@ A client reads the file as it starts and by `alterm.reload`, so one that was ope
 that brings the open window to the front makes that look like a setting that does nothing. Closes with a look at the
 file's time as the window gets the focus, no timer, and the strip saying that it is newer, with the key that reads it.
 
-## An open window stays the older alterm behind `alterm replace`
-
-- Priority: P2
-- Affected files: `client/client.go`, `cmd/alterm/main.go`
-
-The server is another program then, and the window the one it was started as until it is closed and opened again, which
-its strip asks for. Closes with a window that a key has start the newer alterm in its place, at the same group, tab and
-size, and end once that one shows.
-
 ## The list is long with many groups
 
 - Priority: P2
@@ -99,9 +90,9 @@ The server takes a regular expression ([wire.md](wire.md#by-an-expression)) and 
 
 - a key that types one, bound as `?` and `/` are, and `n` and `N` that go on by it
 - on the strip why one was refused (`Found.Why`), that a line was read in parts (`Found.Cut`), and, of an answer that does
-  not say `Expr`, that the server is an older alterm and `alterm replace` what mends it
+  not say `Expr`, that the server is an older alterm and `alterm update` what mends it
 - a line's worst bounded first: `a.*z|a` in a line of 32,768 cells took 4 to 15 s, by the square of its length, and a step is
-  not broken off, so what is searched next and `alterm replace` wait for it
+  not broken off, so what is searched next and `alterm update` wait for it
 
 ## A selection turned to lines takes one row of its first line
 
