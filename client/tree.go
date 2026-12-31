@@ -819,6 +819,7 @@ type listing struct {
 	texts []string // nil for the tree's
 	sheet *sheet   // nil for any but the keys'
 	menu  *menu    // nil for any but one
+	asks  *change  // the one that a key is pressed for, nil for any but that
 	view  view.List
 }
 

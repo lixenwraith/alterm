@@ -138,8 +138,9 @@ An open window keeps the settings it began with. After [`alterm update server`](
 than the server, to which a setting that only the newer one has is unknown: its strip says so, and a reload takes what it
 knows. `alterm update client` has it be the new one, with the settings as they are by then.
 
-The command `alterm.reload` reads the file again, and this client is then
-as the file has it, at once, but for these:
+As it gets the focus a window looks whether the file, or the [script](#settings-in-lua) beside it, is another than the one
+it read, and reads it then; so does a nested client whose terminal tells of the focus. Nothing looks at any other time. The
+command `alterm.reload` reads it at once. This client is then as the file has it, but for these:
 
 - at alterm's next start: `[window]` `frontend`, `maximized` and `vsync`, and `[fonts]`
 - at the server's next start, or `alterm update`: `[session]` `shell` and `history`, `[clipboard]` `program_paste`,
@@ -153,8 +154,7 @@ settings read; at alterm's next start: fonts.fallback; at the server's: session.
 settings refused, line 41: keys.pane.close: prefix c is tab.new's key
 ```
 
-A `text_size` that did not change leaves a zoom as it is. A desktop that shows the window there is, as GNOME does for a
-second click, starts no client: that window has its old settings until you reload them.
+A `text_size` that did not change leaves a zoom as it is.
 
 ### A settings file brought up to date
 
@@ -576,7 +576,7 @@ next = ["prefix n", "alt_right"] # or Alt+Right alone
 - `"prefix c"` is `c` pressed behind the prefix, as in tmux. `prefix`, `` "`" ``, is that key; pressed twice it is
   sent to the program. With `prefix = ""` those of your file are pressed alone, and no default behind it counts.
 - `f1` or the prefix and `?` [show them all](usage.md#the-keys-looked-up), with the keys they have by now and what each
-  does.
+  does, and `f2` there [changes them](usage.md#a-key-changed).
 - A key with no `prefix` ahead is pressed alone. It counts in the window, and nested only with
   [`nested`](#keys-pressed-alone-in-a-terminal).
 - `[keys.list]`, `[keys.text]` and `[keys.select]` have the keys over a list, over a text typed on the strip and in
@@ -733,6 +733,7 @@ The keys are the defaults, ^ the prefix. Commands with none are yours to give on
   choose       enter               go to it, paste it or run it
   copy         y                   a copy to the clipboard again
   leave        escape, q           and so does the key that opened the list
+  change       f2                  over the keys, change those of the one chosen
 
 [keys.text]                        over a text typed on the strip
   take         enter

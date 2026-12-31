@@ -5,15 +5,6 @@ an item when it lands; this file is not a changelog.
 
 Priorities: P1 is wanted next, P2 is convenient follow-up, P3 is an idea.
 
-## An open window does not know that its settings file changed
-
-- Priority: P2
-- Affected files: `client/client.go`
-
-A client reads the file as it starts and by `alterm.reload`, so one that was open goes on with what it had, and a desktop
-that brings the open window to the front makes that look like a setting that does nothing. Closes with a look at the
-file's time as the window gets the focus, no timer, and the strip saying that it is newer, with the key that reads it.
-
 ## The list is long with many groups
 
 - Priority: P2
@@ -22,22 +13,6 @@ file's time as the window gets the focus, no timer, and the strip saying that it
 It has a line for each group, tab and pane: with four groups of seven tabs over a hundred, past any screen. Closes with
 the groups alone at first and a key that opens one, or a text typed that leaves the lines that have it, or both; and the
 group and the tab shown told from the others.
-
-## Keys are looked up and not changed
-
-- Priority: P2
-- Affected files: `client/keys.go`, `config/upgrade.go`, `config/shown.go`
-
-The list of the keys (`alterm.keys`) has every command with its keys and runs one, and changing a key is an edit of the
-file by hand. Closes with a key over the list that takes the next chord pressed for the command chosen, says which command
-has that by now, adds it, puts it in the place of those there are or takes one away, and:
-
-- has it count at once, in every window, and be written to the settings file with its comments and its order kept, as
-  `alterm settings` writes what a file lacks
-- goes back to the default, and refuses what a file with it would be refused for, with the same words
-- says what it cannot change: a key that a Lua script has set over the file
-- has rows for what the list lacks: it has each command (`TestEveryCommandIsShown`), and nothing of `keys.prefix`,
-  `repeats`, `repeat_time`, `tap_time`, `nested` and `nested_form`, nor of what the pointer does and by which modifier
 
 ## What else tmux's keys do
 

@@ -144,6 +144,8 @@ history = 0          # the last lines of each session kept with them, up to 1000
 # A command has a key, "ctrl_tab", a list of them, or none, "". One behind the prefix is "prefix c": the prefix, then c.
 # One with no "prefix" is pressed alone, in the window, and nested where [keys] nested has it so.
 # A key: ctrl_, alt_, shift_ or super_, then a character or a name, as enter, escape, space, up, page_up or f1.
+# the help (F1) changes the prefix and every key of [keys.*] too, by F2; the rest of [keys] here, and [line] and
+# [vi], are changed in this file alone
 [keys]
 prefix = "`"         # pressed twice it is sent to the program; empty, those of a file behind it are pressed alone
 nested = true        # whether the keys pressed alone count nested too; false, in the window alone
@@ -293,6 +295,7 @@ bottom = "end"          # go to the last line
 choose = "enter"        # go to what is chosen, paste it or run it
 copy = "y"              # copy what is chosen of the copies again
 leave = ["escape", "q"] # leave the list
+change = "f2"           # over the keys, change those of the one chosen
 
 [keys.text] # over a text typed on the strip, as a name or a search, with no prefix
 take = "enter"      # take the text typed

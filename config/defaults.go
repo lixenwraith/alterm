@@ -142,6 +142,7 @@ func ownAs() (file, loose) {
 				"keys":   []string{"prefix ?", "prefix :", "f1"},
 				"list":   []string{"prefix s"},
 				"reload": []string{"prefix r"}}, Program: spelled{}, List: spelled{"bottom": []string{"end"},
+				"change":    []string{"f2"},
 				"choose":    []string{"enter"},
 				"copy":      []string{"y"},
 				"down":      []string{"down", "j"},

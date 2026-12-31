@@ -14,6 +14,7 @@ import (
 // sheet is every command listed with its keys, for the user to look one up or run it
 type sheet struct {
 	tables []config.Table
+	undo   []config.Rebound // what was changed since it was opened, the last at the end
 	typed  string           // what they are narrowed to
 	rows   []config.Binding // those shown
 }
@@ -23,17 +24,28 @@ const itsPlaceAlone = "only a key pressed at its own place does that: "
 
 // listKeys lists the keys, the first of them chosen
 func (c *client) listKeys(*session) {
-	s := &sheet{tables: c.cfg.Tables(c.chorded)}
-	c.list, c.owed = &listing{sheet: s}, true
-	to := &view.Sheet{}
-	c.list.view.Title, c.list.view.Sheet = "keys", to
-	c.list.view.Hint = hint(does{c.untypedKey(config.CommandListChoose), "run"}, does{c.untypedKey(config.CommandListLeave), "close"})
+	c.list, c.owed = &listing{sheet: &sheet{}}, true
+	c.list.view.Title, c.list.view.Sheet = "keys", &view.Sheet{}
+	c.resheet(c.list)
+}
+
+// resheet has the list of the keys be of those there are by now, narrowed as it was and with the same one chosen
+func (c *client) resheet(l *listing) {
+	s, to := l.sheet, l.view.Sheet
+	s.tables, to.Notes, to.Of = c.cfg.Tables(c.chorded), "", 0
+	for _, t := range s.tables {
+		to.Of += len(t.Rows)
+	}
+	l.view.Hint = hint(does{c.untypedKey(config.CommandListChoose), "run"}, does{c.untypedKey(config.CommandListChange), "change"}, does{c.untypedKey(config.CommandListLeave), "close"})
 	if c.cfg.Prefix != (config.Chord{}) {
 		to.Notes = fmt.Sprintf("%s c: press %[1]s, let go, then c. The settings write %[1]s as prefix.", c.prefix)
 	}
-	s.narrows(&c.list.view, "")
+	typed := s.typed
+	s.narrows(&l.view, "")
 	to.Fit()
-	to.Of = c.list.view.Size()
+	if typed != "" {
+		s.narrows(&l.view, typed)
+	}
 }
 
 // untypedKey is the first key that a command has over a list and that types nothing, as a sheet looks for what is typed
@@ -127,7 +139,10 @@ func (s *sheet) runs(c *client, l *listing) {
 		return
 	}
 	b := s.rows[l.view.Selected]
-	if b.Does == config.None {
+	if b.Name == config.PrefixName { // which does nothing but lead
+		c.changes(l)
+		return
+	} else if b.Does == config.None {
 		c.message = itsPlaceAlone + b.Name
 		return
 	}

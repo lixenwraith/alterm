@@ -275,6 +275,13 @@ lays out its frames and `config` reads its settings.
   one between two does not go to and fro, and a strip drawn before the last change tells it too.
 - `client.respawn` starts the new session in a split of its own with the old one, the way that the split they are in does not
   go, and kills that once it is there: the tree without it is then as it was, share for share.
+- A key is changed over the list of the keys by menus that stand over that (`client/rebind.go`, `view.List.Under`), and in the
+  file by `Config.Rebind`: it sets the lines of those commands alone, reads the outcome with the script beside it, and writes
+  nothing where any other setting would be another, or where `Config.lacks` finds no key that every terminal sends for a
+  command of `needed`. So a new command that a user must have to get out of somewhere goes in there.
+- While a key is asked for (`listing.asks`) `client.heard` has every one ahead of all else, and each modifier is told as it is
+  tapped. `config.NameOf` is the name it is written by. A key that is held is told once (`client.echo`): with no terminal that
+  says so, one that comes again in 700 ms, and each 150 ms from then on, is the same press.
 - Over the list of the keys (`client/keys.go`) one that types is of the text looked for, whatever a list binds it to, so
   that list has the keys of `[keys.list]` that type nothing alone. What each command does is said once, by the comment of
   its line in `alterm.toml.default`, which `Config.Tables` reads as the list is opened: a command with none fails a test.
