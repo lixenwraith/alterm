@@ -3,6 +3,7 @@ package view
 import (
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/lixenwraith/terminal/tui"
 )
@@ -51,6 +52,7 @@ type Part struct {
 type SheetRow struct {
 	Keys       [][2]string
 	Says, Name string
+	Switch, On bool // it has no key, but is turned on and off, and which it is
 }
 
 // sheetMost is the columns a sheet takes at most, keysMost those of its keys, where a row with more of them has what it
@@ -60,6 +62,9 @@ const (
 	keysMost  = 26
 	saysLeast = 40
 )
+
+// switched is the columns that a switch takes, ahead of the name of what it turns on and off
+const switched = 7
 
 // between and noKey are what stands between two keys, and in the place of any; and seeks what the text typed is for
 const between, noKey, seeks = " \u00b7 ", "-", "type what to look for"
@@ -81,6 +86,9 @@ func (s *Sheet) Fit() {
 }
 
 func (r *SheetRow) width() (n int) {
+	if r.Switch {
+		return switched + columns(r.switches())
+	}
 	for i, k := range r.Keys {
 		if i > 0 {
 			n += columns(between)
@@ -88,6 +96,12 @@ func (r *SheetRow) width() (n int) {
 		n += columns(k[0] + k[1])
 	}
 	return n
+}
+
+// switches is the name of what a switch turns on and off, less that of its table
+func (r *SheetRow) switches() string {
+	_, name, _ := strings.Cut(r.Name, ".")
+	return name
 }
 
 // Size is how many there are to choose from
@@ -333,12 +347,18 @@ func (v *View) sheet(l *List, th tui.Theme) {
 func (v *View) sheetRow(s *Sheet, r *SheetRow, in tui.Region, y int, chosen bool, th tui.Theme) {
 	surface := on(chosen, th)
 	lead, key, says := th.Faint(th.Muted, surface), th.Ink(v.Theme.Key, surface), th.On(surface)
-	if len(r.Keys) == 0 && !chosen {
+	if len(r.Keys) == 0 && !chosen && !r.Switch {
 		says = lead
 	}
 	at, wide, last := min(2, in.W), r.width(), in.W-1
 	end := min(at+min(max(s.keys, wide), in.W/2), in.W)
-	if len(r.Keys) == 0 {
+	if r.Switch {
+		is := th
+		is.Accent, is.Muted = th.Ink(th.Accent, surface), lead
+		of := in.Sub(0, y, end, 1)
+		of.Toggle(at, 0, r.On, is)
+		v.text(of, at+switched, 0, r.switches(), says)
+	} else if len(r.Keys) == 0 {
 		v.text(in, at, y, noKey, lead)
 	}
 	left := in.Sub(0, y, end, 1)

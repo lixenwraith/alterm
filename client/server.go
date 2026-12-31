@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
@@ -309,16 +310,30 @@ func (r *reader) next() (wire.Message, error) {
 // set and none answers
 func reach(start bool, cfg config.Config) (net.Conn, error) {
 	path := config.Socket()
-	conn, err := net.Dial("unix", path)
+	conn, err := dial(path)
 	switch {
 	case err == nil:
 		return conn, nil
+	case errors.Is(err, errShared):
+		return nil, err
 	case errors.Is(err, fs.ErrPermission):
 		return nil, fmt.Errorf("the server's socket: %w", err)
 	case !start:
 		return nil, fmt.Errorf("no sessions: no server answers at %s", path)
 	}
 	return serve(cfg, path)
+}
+
+// errShared is of a directory of the socket's that is not the user's alone: under the system's temporary one another user may
+// have made it first, whose server would be told all that is typed
+var errShared = errors.New("is not the user's alone")
+
+// dial connects to the server at path, in a directory that is the user's alone
+func dial(path string) (net.Conn, error) {
+	if err := owned(filepath.Dir(path)); err != nil {
+		return nil, err
+	}
+	return net.Dial("unix", path)
 }
 
 // errLeft is of a server that left the socket to another, whose lock it found and which
@@ -356,12 +371,12 @@ func serve(cfg config.Config, path string) (net.Conn, error) {
 	tick, deadline := time.NewTicker(10*time.Millisecond), time.After(startWait)
 	defer tick.Stop()
 	for {
-		if conn, err := net.Dial("unix", path); err == nil {
+		if conn, err := dial(path); err == nil {
 			return conn, nil
 		}
 		select {
 		case err := <-ended:
-			if conn, derr := net.Dial("unix", path); derr == nil {
+			if conn, derr := dial(path); derr == nil {
 				return conn, nil // another client's server took the socket
 			}
 			if err == nil {

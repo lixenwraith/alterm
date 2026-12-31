@@ -17,6 +17,8 @@ type sheet struct {
 	undo   []config.Rebound // what was changed since it was opened, the last at the end
 	typed  string           // what they are narrowed to
 	rows   []config.Binding // those shown
+	hints  [3]string        // what the foot says of the keys over a command, and over a feature that is off and on
+	later  bool             // what the settings have of sessions is not read by the server yet
 }
 
 // What the strip says as a line is chosen that no command is run by from there
@@ -32,12 +34,16 @@ func (c *client) listKeys(*session) {
 // resheet has the list of the keys be of those there are by now, narrowed as it was and with the same one chosen
 func (c *client) resheet(l *listing) {
 	s, to := l.sheet, l.view.Sheet
-	s.tables, to.Notes, to.Of = c.cfg.Tables(c.chorded), "", 0
+	whole := c.whole()
+	s.tables, s.later, to.Notes, to.Of = whole.Tables(c.chorded, c.remains), c.unread != 0, "", 0
 	for _, t := range s.tables {
 		to.Of += len(t.Rows)
 	}
-	l.view.Hint = hint(does{c.untypedKey(config.CommandListChoose), "run"}, does{c.untypedKey(config.CommandListChange), "change"}, does{c.untypedKey(config.CommandListLeave), "close"})
-	if c.cfg.Prefix != (config.Chord{}) {
+	choose, leave := c.untypedKey(config.CommandListChoose), does{c.untypedKey(config.CommandListLeave), "close"}
+	s.hints = [...]string{hint(does{choose, "run"}, does{c.untypedKey(config.CommandListChange), "change"}, leave), hint(does{choose, "turn on"}, leave), hint(does{choose, "turn off"}, leave)}
+	if c.plain {
+		to.Notes = fmt.Sprintf("%s, and the keys behind it, go to the program: groups, tabs and panes are off.", c.leads)
+	} else if c.cfg.Prefix != (config.Chord{}) {
 		to.Notes = fmt.Sprintf("%s c: press %[1]s, let go, then c. The settings write %[1]s as prefix.", c.prefix)
 	}
 	typed := s.typed
@@ -57,19 +63,20 @@ func (c *client) untypedKey(cmd config.Command) (k config.Chord) {
 }
 
 // narrows has l show those that have each word typed, in what they do, their name, a key or their table, and the one
-// chosen stay so where it is among them
+// chosen stay so where it is among them, or else be the first command: a feature is turned off by who goes to it alone
 func (s *sheet) narrows(l *view.List, typed string) {
 	was := ""
 	if l.Selected < len(s.rows) {
 		was = s.rows[l.Selected].Name
 	}
 	to := l.Sheet
-	s.typed, s.rows, l.Selected = typed, nil, 0
+	s.typed, s.rows, l.Selected = typed, nil, -1
+	first := 0
 	to.Typed, to.Words, to.Parts = typed, strings.Fields(strings.ToLower(typed)), nil
 	for _, t := range s.tables {
 		part := view.Part{Name: t.Name, Says: t.Says}
 		for _, b := range t.Rows {
-			row, has := view.SheetRow{Says: b.Says, Name: b.Name}, t.Name+" "+t.Says+" "+b.Says+" "+b.Name
+			row, has := view.SheetRow{Says: b.Says, Name: b.Name, Switch: b.Switch != 0, On: b.On}, t.Name+" "+t.Says+" "+b.Says+" "+b.Name
 			for _, k := range b.Keys {
 				of := shownKey(k)
 				row.Keys, has = append(row.Keys, of), has+" "+of[0]+of[1]
@@ -85,19 +92,36 @@ func (s *sheet) narrows(l *view.List, typed string) {
 			if b.Name == was {
 				l.Selected = len(s.rows)
 			}
+			if b.Switch != 0 {
+				first = len(s.rows) + 1
+			}
 			part.Rows, s.rows = append(part.Rows, row), append(s.rows, b)
 		}
 		if len(part.Rows) > 0 {
 			to.Parts = append(to.Parts, part)
 		}
 	}
+	if l.Selected < 0 && first < len(s.rows) {
+		l.Selected = first
+	}
+	l.Selected = max(l.Selected, 0)
 	s.tells(l)
 }
 
-// tells has the last row say what the settings have for the one chosen
+// tells has the last row say what the settings have for the one chosen, and the foot what the keys do to that
 func (s *sheet) tells(l *view.List) {
-	if l.Sheet.Foot = ""; l.Selected < len(s.rows) {
-		l.Sheet.Foot = "in the settings: " + s.rows[l.Selected].Set
+	l.Sheet.Foot, l.Hint = "", s.hints[0]
+	if l.Selected >= len(s.rows) {
+		return
+	}
+	b := &s.rows[l.Selected]
+	if l.Sheet.Foot = "in the settings: " + b.Set; b.Switch != 0 {
+		if l.Hint = s.hints[1]; b.On {
+			l.Hint = s.hints[2]
+		}
+		if s.later && b.Switch == config.FeatureSessions {
+			l.Sheet.Foot += ", at the server's next start"
+		}
 	}
 }
 
@@ -139,7 +163,7 @@ func (s *sheet) runs(c *client, l *listing) {
 		return
 	}
 	b := s.rows[l.view.Selected]
-	if b.Name == config.PrefixName { // which does nothing but lead
+	if b.Name == config.PrefixName || b.Switch != 0 { // which does nothing but lead, and is turned on or off
 		c.changes(l)
 		return
 	} else if b.Does == config.None {

@@ -15,3 +15,6 @@ func detached() *syscall.SysProcAttr {
 
 // kill ends a program that detached started, and nothing that started
 func kill(program *os.Process) { program.Kill() }
+
+// owned is nil: the socket is in the user's own temporary directory
+func owned(string) error { return nil }

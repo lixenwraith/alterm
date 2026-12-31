@@ -402,7 +402,7 @@ func (c *client) press(s *session, ev terminal.Event) {
 		at = config.OverText
 	}
 	cmd, bound := keys[at].Command(ev)
-	if !bound && c.cfg.Prefix == (config.Chord{}) {
+	if !bound && c.cfg.Prefix == (config.Chord{}) && !c.plain {
 		cmd, bound = keys[config.AfterPrefix].Command(ev)
 	}
 	if !bound && c.chorded {

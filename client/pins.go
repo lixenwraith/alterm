@@ -25,7 +25,10 @@ func pinned(at int) func(*client, *session) {
 		if !c.pins() {
 			return
 		}
-		if g, tab := placeOf(&c.tree, c.tree.Pins[at-1]); tab != nil {
+		if g, tab := placeOf(&c.tree, c.tree.Pins[at-1]); tab != nil && g.ID != c.group && c.cfg.Off&config.FeatureGroups != 0 {
+			c.message, c.owed = fmt.Sprintf("the pane pinned at %d is in another window", at), true
+			return
+		} else if tab != nil {
 			c.goTo(g.ID, tab.ID, c.tree.Pins[at-1])
 			return
 		}
@@ -74,8 +77,11 @@ func (c *client) pinsAt(id uint32, at int) {
 
 // pinsOf is the menu of the places, each with what is pinned there
 func pinsOf(c *client, s *session) (items []item) {
-	for i, id := range c.tree.Pins {
-		at, says := i+1, "free"
+	for i := range wire.MaxPins {
+		at, says, id := i+1, "free", uint32(0)
+		if i < len(c.tree.Pins) {
+			id = c.tree.Pins[i]
+		}
 		switch p := c.paneOf(id); {
 		case id == s.id:
 			at, says = 0, "this pane, unpin it"

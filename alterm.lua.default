@@ -2,6 +2,15 @@
 -- which needs no more than the lines you change, and wins over the alterm.toml beside it where both have a setting.
 -- The server's settings are comments here, as it reads alterm.toml alone. doc/settings.md has what a script can do beyond.
 --
+-- ======================================== WHAT ALTERM DOES ========================================
+-- The help (F1) turns each on and off too, over its keys.
+-- features: what alterm does beside being a terminal; with none, it is a plain one
+features.groups = true        -- groups of tabs, as tmux's sessions
+features.tabs = true          -- more than one tab in a window
+features.panes = true         -- more than one pane in a tab
+features.strip = true         -- the row of tabs and text at the foot
+-- features.sessions = true      -- programs go on when the window closes
+
 -- ============================================ THE LOOK ============================================
 -- window: the window alterm opens; nested in a terminal, frontend alone counts
 -- where alterm draws: window, but nested where no display is; nested; or auto, by where it is started
@@ -283,11 +292,11 @@ keys.window.zoom_reset = "ctrl_0"                      -- give the text the size
 keys.window.fullscreen = "prefix f"                    -- fill the screen, and back
 
 -- keys.alterm: alterm as a whole
-keys.alterm.list = "prefix s"                     -- list all groups, tabs and panes, to go to one
-keys.alterm.keys = {"prefix ?", "prefix :", "f1"} -- list every command and its keys, to look one up or run it
-keys.alterm.cursor_find = "ctrl_ctrl"             -- light up the cursor, as cursor.find has it
-keys.alterm.reload = "prefix r"                   -- read this file again
-keys.alterm.detach = "prefix d"                   -- leave alterm; every session goes on
+keys.alterm.list = "prefix s"                               -- list all groups, tabs and panes, to go to one
+keys.alterm.keys = {"prefix ?", "prefix :", "f1", "ctrl_b"} -- list every command and its keys, to look one up or run it
+keys.alterm.cursor_find = "ctrl_ctrl"                       -- light up the cursor, as cursor.find has it
+keys.alterm.reload = "prefix r"                             -- read this file again
+keys.alterm.detach = "prefix d"                             -- leave alterm; every session goes on
 
 -- keys.program: [programs], each by its name: lock = "ctrl_x"
 

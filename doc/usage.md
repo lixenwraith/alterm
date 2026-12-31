@@ -35,7 +35,7 @@ view scrolled back, selection and zoom. The panes take the size of the client th
 A command's key follows the prefix, the backtick unless you set another. So a new tab is `` ` ``, then `c`; pressed twice
 the prefix types a backtick.
 
-- `?`, or `F1` with no prefix, [every key and what it does](#the-keys-looked-up), to look one up or run it
+- `?`, or `F1` or `Ctrl+B` with no prefix, [every key and what it does](#the-keys-looked-up), to look one up or run it
 - `\` a pane at the right, `-` one below, `z` fills the tab with it and back, `x` ends its session
 - `c` a new tab, `n` the next, `p` the one before, `l` the last one, `,` names it, `&` ends it
 - `C` a new group, `)` the next, `(` the one before, `S` the last one, `g` finds one, `$` names it
@@ -62,15 +62,18 @@ Each is [yours to change](settings.md#keys), and for tmux's keys there is [a fil
 
 ### The keys looked up
 
-`F1`, or the prefix and `?` or `:`, shows every command with the keys it has by now, those of your settings, what it
-does, and its name in them. One with no key has a dash.
+`F1`, `Ctrl+B`, or the prefix and `?` or `:`, shows every command with the keys it has by now, those of your settings,
+what it does, and its name in them. One with no key has a dash.
 
 - Type, and what has each of your words stays: `split`, `tab new`, `alt_h`. `escape` takes that away, and pressed again
   leaves.
 - `up`, `down`, `page_up`, `page_down`, `home` and `end` choose one. Where alterm takes the pointer so do the wheel, a
   press and the scroll bar, and a press beside the frame leaves.
 - `enter`, or a press on the one chosen, runs it, one with no key too.
-- A program that wants `F1` for itself, as htop, gets it once `keys` in `[keys.alterm]` is without `"f1"`.
+- At the top is what alterm [does beside being a terminal](#alterm-as-a-plain-terminal), a line each. `enter` turns the
+  one chosen on or off. The list opens with a command chosen, so no `enter` pressed too soon does.
+- A program that wants `F1` or `Ctrl+B` for itself, as htop, or a tmux in the pane and a shell's line, gets it once
+  `keys` in `[keys.alterm]` is without that. The list [changes it](#a-key-changed) itself.
 - The last rows say what the one chosen does, and the line of the settings that gives it its keys.
 - Only a key pressed there does what those over a list, over a text and in the mode that selects do.
 
@@ -275,6 +278,23 @@ For tmux's own keys and its look copy [alterm.toml.tmux](settings.md#tmuxs-keys)
 `tmux-continuum` do alterm does [by itself](#sessions-across-a-restart), and a script has [commands
 too](#panes-by-a-script). Not there: a command for the pane that had the focus last, and a message that goes by itself
 ([todo.md](todo.md)).
+
+## Alterm as a plain terminal
+
+Groups, tabs, panes, the strip and sessions are each [turned off](settings.md#what-alterm-does) by themselves, in
+`[features]` or at the top of the [list of the keys](#the-keys-looked-up). What is left goes on as it was.
+
+- **A key of what is off goes to the program**, and no menu and no list has the command any more.
+- **Without groups** each window has tabs of its own, and closes with its last. A window that opens takes tabs that no
+  window shows, where there are any, and else starts a shell.
+- **Without groups, tabs and panes** the prefix goes to the program too, so a tmux in the window has the backtick. What
+  is run by a key behind the prefix alone, as `alterm.reload`, is run from the list of the keys. The prefix stays
+  alterm's while no key pressed alone opens that list.
+- **Tabs and panes there are more than one of** as they are turned off stay, and so do their keys, but for those that
+  make another, until one is left.
+- **Without sessions** closing a window ends its programs, at once and unasked, and the last window the server. It
+  counts once the server restarts: the list says so, and `Restart the server now` does what `alterm update server` does.
+  No program ends by that. A program started by `alterm new -d` with no window open is refused.
 
 ## A selection by keys, and a search
 

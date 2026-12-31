@@ -131,7 +131,7 @@ func TestAKeyIsGivenInTheFile(t *testing.T) {
 		{PrefixName, "", "ctrl_shift_t", false, "prefix = \"ctrl_shift_t\" # a backtick|new = \"prefix c\"                   # one more", "tab.new", ""},
 		{PrefixName, "", "ctrl_a", false, "prefix = \"ctrl_a\" # a backtick", "", ""},
 		{PrefixName, "", ";", false, "prefix = \";\"      # a backtick", "", ""},
-		{"alterm.keys", "f1", "", false, "[keys.alterm]|keys = [\"prefix ?\", \"prefix :\"]", "", ""},
+		{"alterm.keys", "f1", "", false, "[keys.alterm]|keys = [\"prefix ?\", \"prefix :\", \"ctrl_b\"]", "", ""},
 		{"list.leave", "escape", "", false, "", "", "list.leave needs a key that every terminal sends"}, // q is of what is looked for
 		{"list.choose", "enter", "ctrl_enter", false, "", "", "list.choose needs a key that every terminal sends"},
 		{"list.leave", "escape", "f3", false, "[keys.list]|leave = [\"f3\", \"q\"]", "", ""},
@@ -285,7 +285,23 @@ func TestNoKeysLockAUserOut(t *testing.T) {
 		}
 		cfg := first
 		for step := range 40 {
-			tables := cfg.Tables(true)
+			if f := Features(1) << rng.IntN(len(features)); rng.IntN(3) == 0 { // and what is on as it comes
+				if _, err := cfg.Switch(f, rng.IntN(4) == 0); err != nil {
+					t.Fatal(err)
+				}
+				if cfg, err = Load(path); err != nil {
+					t.Fatal(err)
+				}
+				for _, chorded := range []bool{true, cfg.Nested} { // in the window, and nested
+					keys, prefix := cfg.Counted(0, chorded)
+					if !(chorded && slices.ContainsFunc(keys[Alone][CommandKeys], arrives)) && !(arrives(prefix) && slices.ContainsFunc(keys[AfterPrefix][CommandKeys], arrives)) {
+						t.Fatalf("seed %d, step %d: with %q off nothing opens the keys", seed, step, cfg.Off)
+					}
+				}
+			}
+			whole := cfg
+			whole.Off = 0
+			tables := whole.Tables(true, 0)
 			tb := tables[rng.IntN(len(tables))]
 			if rng.IntN(3) == 0 { // those that matter most
 				name := []string{"keys", "list", "text", "alterm"}[rng.IntN(4)]
@@ -323,16 +339,17 @@ func TestNoKeysLockAUserOut(t *testing.T) {
 				t.Fatalf("seed %d, step %d: with %+v the file is refused: %v", seed, step, b, err)
 			}
 			taken++
-			spells := func(cfg *Config) map[string]string {
+			spells := func(cfg Config) map[string]string {
 				all := map[string]string{}
-				for _, of := range cfg.Tables(true) {
+				cfg.Off = 0
+				for _, of := range cfg.Tables(true, 0) {
 					for _, r := range of.Rows {
 						all[r.Name] = r.Set
 					}
 				}
 				return all
 			}
-			was, is := spells(&cfg), spells(&now)
+			was, is := spells(cfg), spells(now)
 			for name := range maps.Keys(is) {
 				if name != b.Name && !slices.Contains(r.Takes, name) && was[name] != is[name] && len(is[name]) < len(was[name]) {
 					t.Fatalf("seed %d, step %d: %+v, which takes from %v, has %s be %s of %s", seed, step, b, r.Takes, name, is[name], was[name])

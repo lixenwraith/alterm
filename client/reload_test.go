@@ -44,6 +44,11 @@ func anySettings(r *rand.Rand) string {
 	color := func() string { return fmt.Sprintf("#%06x", r.IntN(1<<24)) }
 	style := func() string { return one("", "bold", color(), "on "+color(), "bold "+color()+" on "+color()) }
 
+	for _, of := range []string{"groups", "tabs", "panes", "strip", "sessions"} {
+		if r.IntN(4) == 0 {
+			fmt.Fprintf(&b, "features.%s = %s\n", of, one("true", "false", "false"))
+		}
+	}
 	set("window.frontend", `"auto"`, `"nested"`)
 	set("window.maximized", "true", "false")
 	set("window.vsync", "true", "false")
@@ -321,7 +326,7 @@ func TestSettingsReadAgainAreAsTheLastFileHasThem(t *testing.T) {
 				want = first
 				want.File = path
 			}
-			drawn := want.Panes.Drawn
+			drawn, unread := want.Panes.Drawn, (want.Off^first.Off)&config.FeatureSessions
 			own, servers := want.Keep(&first)
 
 			window := r.IntN(2) == 0
@@ -334,6 +339,7 @@ func TestSettingsReadAgainAreAsTheLastFileHasThem(t *testing.T) {
 				}
 			}
 			p, q := play(first, window), play(want, window)
+			q.unread = unread // which the list of the keys says
 			tabs, shown, title, split := 1+r.IntN(3), r.IntN(3), r.IntN(2) == 0, r.IntN(2) == 0
 			for _, c := range []*played{p, q} {
 				c.opens(tabs - 1)

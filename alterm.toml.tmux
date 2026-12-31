@@ -2,6 +2,15 @@
 # tmux's session is a group here, and its window a tab. A key that tmux has not is alterm's own, and [keys.select] has
 # vi's, as tmux does where EDITOR is vi. Every setting is here; doc/settings.md explains each.
 #
+# ======================================== WHAT ALTERM DOES ========================================
+# The help (F1) turns each on and off too, over its keys.
+[features] # what alterm does beside being a terminal; with none, it is a plain one
+groups = true        # groups of tabs, as tmux's sessions
+tabs = true          # more than one tab in a window
+panes = true         # more than one pane in a tab
+strip = true         # the row of tabs and text at the foot
+sessions = true      # programs go on when the window closes
+
 # ============================================ THE LOOK ============================================
 [window] # the window alterm opens; nested in a terminal, frontend alone counts
 frontend = "auto"    # where alterm draws: window, but nested where no display is; nested; or auto, by where it is started

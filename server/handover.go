@@ -1079,6 +1079,7 @@ func (s *server) dismiss(asker *conn, path, why string) {
 			last = &wire.Become{Path: path}
 		}
 		if c != asker {
+			c.led = time.Now()
 			all.Go(func() { c.farewell(last) })
 		}
 	}

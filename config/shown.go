@@ -23,6 +23,9 @@ type Binding struct {
 	Keys []Stroke // each of its keys, as they are pressed
 	Does Command  // what it runs, None for one that is pressed at its place alone
 	Set  string   // the line of the settings that has it so
+
+	Switch Features // the feature that it is in the place of a command, which Switch turns on and off, 0 for none,
+	On     bool     // and whether that is on
 }
 
 // Stroke is a key as it is pressed: its chords one behind another, the first of them the prefix where Led; and of a table of
@@ -36,21 +39,30 @@ type Stroke struct {
 // shownFirst are the tables of commands in the order that a user is shown them, those needed first ahead
 var shownFirst = [...]table{inTab, inPane, inPin, inGroup, inAlterm, inView, inClipboard, inWindow, inLayout, inShow, inSend, inShell, inProgram, inList, inText, inSelect}
 
-// Tables are the settings' tables of keys, with those pressed alone where chorded says that they count here, and those of a
-// shell's line where that is edited here
-func (cfg *Config) Tables(chorded bool) (all []Table) {
-	says := said()
+// Tables are the features and the settings' tables of keys, with those pressed alone where chorded says that they count here,
+// and those of a shell's line where that is edited here. A command that Lacks says is not there with left is not among them.
+func (cfg *Config) Tables(chorded bool, left Features) (all []Table) {
+	says, plain := said(), cfg.Plain(left, chorded)
+	switches := Table{Name: "features", Says: says.of["features"]}
+	for i, name := range features {
+		b := Binding{Name: "features." + name, Says: says.of["features."+name], Does: None, Switch: 1 << i, On: cfg.Off&(1<<i) == 0}
+		b.Set = fmt.Sprintf("[features] %s = %t", name, b.On)
+		switches.Rows = append(switches.Rows, b)
+	}
+	all = append(all, switches)
 	lead := Binding{Name: PrefixName, Says: "what leads the keys behind it; pressed twice it is sent to the program", Does: None, Set: setting("keys", "prefix", []string{cfg.Prefix.String()})}
 	if cfg.Prefix != (Chord{}) {
 		lead.Keys = []Stroke{{Chords: []Chord{cfg.Prefix}, Bound: Bound{cfg.Prefix, Alone}}}
 	}
-	all = append(all, Table{Name: "keys", Says: "what they are led by", Rows: []Binding{lead}})
+	if !plain {
+		all = append(all, Table{Name: "keys", Says: "what they are led by", Rows: []Binding{lead}})
+	}
 	for _, in := range shownFirst {
 		at := tables[in].at
 		t := Table{Name: tables[in].name, Says: says.of["keys."+tables[in].name]}
 		for c := range Commands + Command(len(cfg.Programs)) {
 			for _, as := range cfg.names(c) {
-				if as.in != in {
+				if as.in != in || cfg.Lacks(c, left) != 0 {
 					continue
 				}
 				r, set := Binding{Name: as.String(), Says: says.of["keys."+as.String()], Does: None}, []string{}
@@ -65,8 +77,9 @@ func (cfg *Config) Tables(chorded bool) (all []Table) {
 					if at == AfterPrefix && cfg.Prefix != (Chord{}) {
 						by.Chords, by.Led = []Chord{cfg.Prefix, k}, true
 					}
-					r.Keys = append(r.Keys, by)
-					set = append(set, spelledPressed(k.String(), at))
+					if set = append(set, spelledPressed(k.String(), at)); !plain || at != AfterPrefix {
+						r.Keys = append(r.Keys, by)
+					}
 				}
 				if at == AfterPrefix {
 					for _, k := range cfg.Keys[Alone][c] {

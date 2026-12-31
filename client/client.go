@@ -93,6 +93,9 @@ func Run(open func() (terminal.Terminal, error), cfg config.Config, ask Ask) err
 	if err := ask.within(tree); err != nil {
 		return err
 	}
+	if err := ask.lacks(&cfg, tree); err != nil {
+		return err
+	}
 	term, lacks := open()
 	if term == nil {
 		return lacks
@@ -118,6 +121,9 @@ func Run(open func() (terminal.Terminal, error), cfg config.Config, ask Ask) err
 	}
 	c.warn()
 	c.serves(r.alterm)
+	if cfg.Off&config.FeatureGroups != 0 && ask.Session == 0 && ask.Group == "" { // looked at now, as a window took its time to open
+		ask.Group = ownGroup(cfg, ask.New)
+	}
 	if err := c.enlist(tree, ask); err != nil {
 		return err
 	}
@@ -272,6 +278,18 @@ type client struct {
 	numbers       uint32
 	untold        bool // what the tabs tell changed since the last frame
 
+	// What the settings have turned off: what of that there is more than one of yet, and what the server is to read
+	// again first, as features have both; every key they have, and the prefix, of which cfg has those that count; and
+	// whether the prefix, and what is behind it, is the program's. And what has the server start anew, while it does,
+	// and why it did not
+	remains, unread config.Features
+	given           [config.Places]config.Keys
+	leads           config.Chord
+	plain           bool
+	restart         func(config.Config) (string, error)
+	restarting      bool
+	restarted       chan error
+
 	chorded bool      // the settings' chords count here: in the window, or nested as they ask
 	older   bool      // the server is a newer alterm than this
 	differs string    // and what the strip says of a server that is another
@@ -394,6 +412,7 @@ func newClient(term terminal.Terminal, w io.Writer, cfg config.Config) *client {
 	c := &client{term: term, w: w, retry: time.NewTimer(time.Hour), focused: true, strip: newStrip(), records: make(map[uint32]*record),
 		edge: time.NewTimer(time.Hour), at: nowhere, failed: make(chan error, 1), caret: caret{due: time.NewTimer(time.Hour)}}
 	c.lines, c.tires = time.NewTimer(time.Hour), time.NewTimer(time.Hour)
+	c.restart, c.restarted = UpdateServer, make(chan error, 1)
 	c.lines.Stop()
 	c.tires.Stop()
 	c.script.due = time.NewTimer(time.Hour)
@@ -427,7 +446,9 @@ func (c *client) use(cfg config.Config) {
 			s.line, s.pane.Edited = nil, nil
 		}
 	}
-	c.cfg, c.prefix, c.chorded, c.warned = cfg, cfg.Prefix.String(), c.desktop != nil || cfg.Nested, false
+	c.cfg, c.chorded, c.warned = cfg, c.desktop != nil || cfg.Nested, false
+	c.given, c.leads = cfg.Keys, cfg.Prefix
+	c.counts()
 	if c.pointing = c.desktop != nil || cfg.Pointer == config.PointerAlterm; !c.pointing { // it is the terminal's
 		c.at, c.grab, c.held = nowhere, grabNone, nil
 		for _, s := range c.panes {
@@ -439,7 +460,6 @@ func (c *client) use(cfg config.Config) {
 	if c.desktop != nil { // nested, the terminal has colors of its own
 		c.view.Own = view.Own(cfg.Colors.Foreground, cfg.Colors.Background, cfg.Colors.Palette[:])
 	}
-	c.tapped, c.tap = cfg.Taps(c.chorded), tap{}
 	c.strip.set(&c.cfg, &c.view)
 	line := view.Over(cfg.Panes.Line, config.Plain)
 	focused := view.Over(cfg.Panes.Focused, line)
@@ -499,6 +519,7 @@ func (c *client) rereads() bool {
 	}
 	size := c.cfg.TextSize
 	drawn := cfg.Panes.Drawn
+	c.unread = (cfg.Off ^ c.cfg.Off) & config.FeatureSessions
 	own, servers := cfg.Keep(&c.cfg)
 	if c.desktop != nil && drawn && !cfg.Panes.Drawn { // characters until then
 		if cfg.Panes.Mark == config.MarkWedge {
@@ -576,6 +597,7 @@ func (c *client) serves(alterm string) {
 // one before may not have
 func (c *client) greeted(m wire.Message) error {
 	c.serves(m.(*wire.Hello).Alterm)
+	c.servesAnew()
 	c.put(watch(c.cfg))
 	return nil
 }
@@ -698,6 +720,8 @@ func (c *client) run(r *reader) error {
 			c.takes(m)
 		case err := <-c.failed:
 			c.message, c.owed = err.Error(), true
+		case err := <-c.restarted:
+			c.anew(err)
 		case <-interrupt:
 			c.done = true
 		}
@@ -924,8 +948,10 @@ func (c *client) find(id uint32) *session {
 }
 
 // bare reports whether the strip has no row of its own over so many tabs: the settings give it
-// one for two or more alone
-func (c *client) bare(tabs int) bool { return c.cfg.Strip.Row == config.RowTabs && tabs < 2 }
+// one for two or more alone, or none
+func (c *client) bare(tabs int) bool {
+	return c.cfg.Off&config.FeatureStrip != 0 || c.cfg.Strip.Row == config.RowTabs && tabs < 2
+}
 
 // bared is that of the tab shown, over which it has one while that is synced too: a pane that fills it
 // tells of it in no other way
@@ -1479,8 +1505,13 @@ var commands = [config.Commands]struct {
 func scrolls(cmd config.Command) bool { return cmd < config.Commands && commands[cmd].back }
 
 // command does what cmd asks of the pane with the focus: in the mode what it does there. A text
-// typed for what is no search's is left for anything but its own keys.
+// typed for what is no search's is left for anything but its own keys. One that needs a feature that is off is not
+// there, whoever asks: a key, a menu or a script.
 func (c *client) command(s *session, cmd config.Command) {
+	if off := c.cfg.Lacks(cmd, c.remains); off != 0 {
+		c.message, c.owed = off.IsOff(), true
+		return
+	}
 	c.look = nil
 	c.unlift(s)
 	if cmd >= config.Commands {
@@ -1602,7 +1633,7 @@ func (c *client) claim(ev terminal.Event) bool {
 		c.message, c.owed = "", true
 	}
 	c.at = nowhere
-	lead, alone := c.leading, c.cfg.Prefix == (config.Chord{})
+	lead, alone := c.leading, c.cfg.Prefix == (config.Chord{}) && !c.plain
 	c.leading, c.owed = false, c.owed || lead
 	cmd, bound := config.Command(0), false
 	if lead || alone || c.scrolled() { // for any other key it is no matter
