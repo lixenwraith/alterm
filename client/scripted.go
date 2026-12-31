@@ -207,12 +207,42 @@ func (st *scripted) ink(as config.Drawn) config.Ink {
 	return as.Color
 }
 
-// on is the view's colors on a ground, nil for none
+// fits reports whether there is a ground, and it suits the colors that a pane is drawn in: the settings' in a window, and
+// nested the terminal's, as far as that told them
+func (c *client) fits(ground config.Ink) bool {
+	text, behind := c.cfg.Colors.Foreground, c.cfg.Colors.Background
+	if c.desktop == nil {
+		var a, b bool
+		text, a = c.term.Color(terminal.ColorForeground)
+		if behind, b = c.term.Color(terminal.ColorBackground); !a || !b {
+			return ground.Set
+		}
+	}
+	return ground.Set && config.Fits(ground, text, behind)
+}
+
+// on is the view's colors on a ground, nil for none and for one that does not fit
 func (c *client) on(ground config.Ink) *view.Palette {
-	if !ground.Set {
+	if !c.fits(ground) {
 		return nil
 	}
 	return c.view.Own.On(ground.RGB)
+}
+
+// grounded takes the settings' grounds that fit
+func (c *client) grounded() {
+	set := &c.cfg.Panes
+	for i, is := range [...]*view.Palette{c.on(set.Unfocused), c.on(set.Ground)} {
+		if was := c.grounds[i]; was == nil || is == nil || *was != *is { // else no pane is drawn for it
+			c.grounds[i] = is
+		}
+	}
+	c.fails = c.fits(set.PromptFailed)
+	for _, s := range c.sessions {
+		if !c.fails && s.fails != nil {
+			s.fails, s.pane.Failed, c.owed = nil, nil, true
+		}
+	}
 }
 
 // ground has each pane shown be on the ground that the settings have for it, or their function gave

@@ -246,12 +246,12 @@ lays out its frames and `config` reads its settings.
   written in code: one with no binding at its place does nothing, or is the program's.
 - Over the list of the keys (`client/keys.go`) one that types is of the text looked for, whatever a list binds it to, so
   that list has the keys of `[keys.list]` that type nothing alone. What each command does is said once, by the comment of
-  its line in `config/alterm.toml`, which `Config.Tables` reads as the list is opened: a command with none fails a test.
+  its line in `alterm.toml.default`, which `Config.Tables` reads as the list is opened: a command with none fails a test.
   The list is a `view.Sheet`, in the palette's colors, laid out anew for each frame that has it.
 - The file's keys are bound first and then the defaults, a command at a time, each but where its key
   is taken by then: so the file wins, and what a default lost is not told of. A default
   pressed alone would be one that a program had, so a command new to alterm has none such, and with `prefix = ""` those
-  behind the prefix are nobody's. Behind it they are tmux's.
+  behind the prefix are nobody's.
 - Behind a command that repeats the prefix leads on (`client.repeats`) for the keys of such commands alone, till a timer
   of the client's goes off (`client.tired`). That counts from when the step was done: while the client waits for the
   server's word it begins again, so a slow server ends none, and the keys that wait are done as they would have been. A
@@ -297,7 +297,7 @@ lays out its frames and `config` reads its settings.
 
 ## The settings
 
-- `config/alterm.toml` is every key at its default and what each is: the one source of the defaults, of
+- `alterm.toml.default` is every key at its default and what each is: the one source of the defaults, of
   the file `alterm settings` makes. `config/defaults.go` is what it reads as,
   written by `go test ./config -update`, so that a start does not read it first (0.13 ms). Tests hold the
   defaults and the keys alterm reads to it, and [settings.md](settings.md) to have each of them and only settings that are taken.
@@ -305,6 +305,16 @@ lays out its frames and `config` reads its settings.
   path for and refuses a value of another type. A key is a path of its own. A list or a table of names is
   one path of any value: toml reads that as its type and names the element it refuses, which config does
   not, and the tables of `[keys]` and `[programs]` are laid over the defaults key by key.
+- That file is at the root of the repository, beside the two that a user may copy: a package embeds from its own
+  directory alone, so the one there (`embed.go`) has it and `config` imports that. The two are held to have every
+  setting too, which `-update` adds. The tests that press keys or look at colors run with settings of their own
+  (`config/configtest`), so that another default changes none.
+- The defaults are a dark theme's and are laid under what a file has, so they give way where that would show: a shape's
+  color to `cursor.color` (`reading.yields`), and a ground that is nearer to the text's color than to what lies behind
+  that is not drawn (`config.Fits`), by the colors of the settings or nested by those the terminal tells.
+- The directory alterm is started in is looked at last (`config.found`), and by a start alone: a reload reads the file it
+  began with, the server is told its whole path, and `alterm settings` writes the user's own. Its file names programs to
+  run, so one that another user may have written is passed over, and the strip tells of any that is read.
 - No setting is in no table: one at the top of a file would belong to the table above it as soon as it is written
   further down.
 - It is read as alterm starts and by `reload`, and nothing watches it. The environment is no source of it:
@@ -317,7 +327,7 @@ lays out its frames and `config` reads its settings.
   other command took. The text is read before it is written, and one that is not the settings the file
   was, `Config` for `Config`, is not written.
 - A file from before v0.50.0 had its keys in two tables and some settings in none (`config/older.go`). It is read as it
-  meant, and each value of it laid over `alterm.toml`'s own text, a list's as it was written, so that the file made is in
+  meant, and each value of it laid over the text of `alterm.toml.default`, a list's as it was written, so that the file made is in
   order and has today's comments; it was no use to move 200 keys one by one, each behind the last of a table that was not
   there. The two are compared as above, `Config` for `Config`, and a test holds each command to the keys that the older
   rules gave it. A start reads that form too, and says by its first line what writes it anew; a reload and a script's
@@ -325,7 +335,7 @@ lays out its frames and `config` reads its settings.
 
 ## The settings' script
 
-- `Config.Scripted` runs the script beside the file and lays what it sets over that. `alterm.toml`'s own text is read
+- `Config.Scripted` runs the script beside the file and lays what it sets over that. The text of `alterm.toml.default` is read
   first and is refused as with none. The two are then written as one file and read as any is (`config.scripted`), so
   that a key means the same from either, which a test holds every key to; of the keys of commands the script's are
   bound first, then the file's, then the defaults (`file.config`). A client alone runs one: not the server, nor

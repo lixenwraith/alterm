@@ -13,6 +13,7 @@ import (
 	"math/bits"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -100,6 +101,8 @@ func Run(open func() (terminal.Terminal, error), cfg config.Config, ask Ask) err
 	}
 	if cfg.Says != "" {
 		c.adds(cfg.Says)
+	} else if cfg.Here && cfg.Refused == nil {
+		c.adds("settings of this directory: ./" + filepath.Base(cfg.File))
 	}
 	c.warn()
 	c.serves(r.alterm)
@@ -333,6 +336,7 @@ type client struct {
 	tires   *time.Timer
 	script  scripted         // the functions of the settings' script
 	grounds [2]*view.Palette // the colors of a pane without the focus and of the one with it, nil for the view's own
+	fails   bool             // the prompt of a command that failed has a ground
 
 	guards int // those asked for past the first
 	caret  caret
@@ -423,7 +427,7 @@ func (c *client) use(cfg config.Config) {
 	}
 	c.view.Lines = view.Lines{Kind: view.Kind(cfg.Panes.LineKind), Focused: view.Kind(kind), Mark: view.Mark(cfg.Panes.Mark),
 		Arrows: cfg.Panes.Arrows, Drawn: c.desktop != nil && cfg.Panes.Drawn, Whole: whole}
-	c.grounds = [2]*view.Palette{c.on(cfg.Panes.Unfocused), c.on(cfg.Panes.Ground)}
+	c.grounded()
 	c.scripts(cfg.Script)
 	c.caret.set = c.styles() || c.caret.color.Set || slices.ContainsFunc(c.sessions, func(s *session) bool { return s.ink != 0 }) // which the next frame gives back
 	if c.desktop == nil {
@@ -790,7 +794,7 @@ func (c *client) draw() {
 	if c.look != nil {
 		c.looksAgain()
 	}
-	if c.cfg.Panes.PromptFailed.Set {
+	if c.fails {
 		for _, s := range c.panes {
 			c.asksFailed(s)
 		}

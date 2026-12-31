@@ -472,7 +472,7 @@ func TestAProgramIsToldTheSelectionItAsksFor(t *testing.T) {
 		{what: "with the setting off", steps: "?1 p", off: true, want: "1: pasted"},
 		{what: "nested", steps: "?1", nested: true, want: "1:"},
 	} {
-		cfg := config.Default()
+		cfg := unthemed()
 		cfg.ProgramPaste = !c.off
 		d := newDesk(40, 13)
 		d.boards, d.holds = [2]string{"pasted", "pasted"}, true
@@ -676,7 +676,7 @@ func update(id, seq uint32, cols, rows int, cells []core.Cell, modes core.Mode) 
 
 // running is the client of a test, which ends it once played is closed
 func running(t *testing.T, term *fake, played <-chan struct{}) <-chan error {
-	return runningOn(t, term, term.open, config.Default(), played)
+	return runningOn(t, term, term.open, unthemed(), played)
 }
 
 // runningOn is the client of a test on what open gives, with cfg
@@ -888,7 +888,7 @@ func TestTheListIsWorkedByTheKeysBoundToIt(t *testing.T) {
 	f2, enter, escape, q := keyOf(terminal.KeyF2, 0), keyOf(terminal.KeyEnter, 0), keyOf(terminal.KeyEscape, 0), keyOf(terminal.KeyRune, 'q')
 	down := keyOf(terminal.KeyDown, 0)
 	down.Modifiers = terminal.ModShift
-	cfg := config.Default()
+	cfg := unthemed()
 	cfg.Prefix, cfg.Keys[config.AfterPrefix] = config.Chord{}, config.Keys{config.CommandList: {{Key: terminal.KeyF2}}}
 	cfg.Keys[config.OverList] = config.Keys{config.CommandLineDown: {{Key: terminal.KeyDown, Mods: terminal.ModShift}}, config.CommandListChoose: {{Key: terminal.KeyEnter}},
 		config.CommandListLeave: {{Key: terminal.KeyRune, Rune: 'q'}, {Key: terminal.KeyF3}}}
@@ -1022,7 +1022,7 @@ func TestKeyReleasesAreTheProgramsWhereItAsks(t *testing.T) {
 // whatever the program shown asks, and the bytes a layout that is not Latin sends lead
 // and run a command; a window's keys come in full all the same
 func TestTheLegacyFormAsksNothingOfTheOuterTerminalsKeys(t *testing.T) {
-	cfg := config.Default()
+	cfg := unthemed()
 	cfg.KeyForm = config.KeysLegacy
 	cfg.Keys[config.AfterPrefix][config.CommandNew] = []config.Chord{{Key: terminal.KeyRune, Rune: 'c'}, {Key: terminal.KeyRune, Rune: 'с'}} // then Cyrillic
 	term := newFake(4, 3)
@@ -1062,7 +1062,7 @@ func (h *asked) SetKeyReport(r terminal.KeyReport, _ terminal.KeySource) error {
 // reports under one alone; past the last, neither, and the strip is to say why that ended
 func TestAnotherGuardIsAskedForToABound(t *testing.T) {
 	h := &asked{}
-	c := newClient(terminal.NewWithHost(h), io.Discard, config.Default())
+	c := newClient(terminal.NewWithHost(h), io.Discard, unthemed())
 	for n := 1; n <= guardsMost+2; n++ {
 		c.event(terminal.Event{Type: terminal.EventGuardLost, Err: errors.New("terminal: the guard ended: killed")})
 		says := ""
@@ -1085,7 +1085,7 @@ func TestAServerThatEndsAsItStartsIsSaidWhy(t *testing.T) {
 	defer os.RemoveAll(dir)
 	t.Setenv("XDG_RUNTIME_DIR", dir)
 	t.Setenv(serverSays, "the port is taken")
-	err = Run(newFake(4, 2).open, config.Default(), Ask{})
+	err = Run(newFake(4, 2).open, unthemed(), Ask{})
 	if err == nil || !strings.HasSuffix(err.Error(), ": the port is taken") {
 		t.Errorf("the client ended with %v", err)
 	}
@@ -1325,7 +1325,7 @@ func BenchmarkFrame(b *testing.B) {
 		{"every row, dimmed, of another of four panes", h / 2, false, nil},
 	} {
 		b.Run(c.name, func(b *testing.B) {
-			term, cfg := newDesk(w, h), config.Default()
+			term, cfg := newDesk(w, h), unthemed()
 			term.keep = false
 			var on terminal.Terminal = term.fake
 			if strings.Contains(c.name, "the settings'") { // in the window, a theme's
@@ -1675,10 +1675,10 @@ func TestASelectionAProgramSetsIsCopiedOnce(t *testing.T) {
 			default:
 			}
 		})
-		runningOn(t, d.fake, d.open, config.Default(), played)
+		runningOn(t, d.fake, d.open, unthemed(), played)
 	})
 	t.Run("not allowed", func(t *testing.T) {
-		cfg := config.Default()
+		cfg := unthemed()
 		cfg.ProgramCopy = false
 		term := newFake(cols, rows+1)
 		played := listen(t, func(s *script) {
@@ -1810,7 +1810,7 @@ func TestTheLastCopiesAreKept(t *testing.T) {
 	if made < 1000 || pasted < 150 || let < 300 {
 		t.Errorf("%d copies were made, %d pasted and %d let go of: too few to tell", made, pasted, let)
 	}
-	if o := overHub(t, config.Default(), 81, 20); o.copy(terminal.SelectionClipboard, "a password") && o.kept != nil {
+	if o := overHub(t, unthemed(), 81, 20); o.copy(terminal.SelectionClipboard, "a password") && o.kept != nil {
 		t.Errorf("with nothing set %q is kept", o.kept)
 	}
 }
@@ -1838,7 +1838,7 @@ func TestTheLinkUnderThePointerIsShownAndOpened(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg := config.Default()
+	cfg := unthemed()
 	cfg.Links.Opener = []string{self, "-opens", "an argument"}
 	d := newDesk(cols, rows+1)
 	at := func(x, y int, action terminal.MouseAction, mods terminal.Modifier) terminal.Event {
@@ -1960,7 +1960,7 @@ func TestTheLinkUnderThePointerIsShownAndOpened(t *testing.T) {
 // not there, or what its strip says
 func opening(t *testing.T, windows bool, uri string) string {
 	t.Helper()
-	cfg := config.Default()
+	cfg := unthemed()
 	cfg.Links.Opener = []string{filepath.Join(t.TempDir(), "no opener")}
 	c := newClient(newFake(4, 2), io.Discard, cfg)
 	c.windows = windows
@@ -2044,7 +2044,7 @@ func TestALinkIsFoundInHistory(t *testing.T) {
 		}
 		s.expect(&wire.Fetch{Session: 1, Kind: wire.FetchLink, N: 111})
 	})
-	runningOn(t, d.fake, d.open, config.Default(), played)
+	runningOn(t, d.fake, d.open, unthemed(), played)
 }
 
 // The extras a client keeps only while a row may hold one are those of a client
@@ -2172,7 +2172,7 @@ func TestAProgramsColorsAreDrawnWithTheUpdateThatSetThem(t *testing.T) {
 // terminal has its own, a cell of none goes as it is
 func TestTheSettingsColorsAreTheWindowsOwn(t *testing.T) {
 	const cols, rows = 4, 2
-	cfg := config.Default()
+	cfg := unthemed()
 	cfg.Colors.Foreground, cfg.Colors.Background, cfg.Colors.Palette[4] = color.RGB{R: 1, G: 1, B: 1}, color.RGB{R: 2, G: 2, B: 2}, color.RGB{R: 3, G: 3, B: 3}
 	own, four, nine := terminal.Cell{Rune: 'x', Attrs: terminal.AttrFgDefault | terminal.AttrBgDefault}, terminal.Cell{Rune: 'x', Fg: color.RGB{R: 4}, Attrs: terminal.AttrFg256}, color.RGB{R: 9, G: 9, B: 9}
 	cells := slices.Repeat([]core.Cell{own, four}, cols*rows/2)
@@ -2296,7 +2296,7 @@ func TestTheWindowsEdgeIsOfTheGroundBesideIt(t *testing.T) {
 func TestAnUnderlinesIndexIsTheSessionsColor(t *testing.T) {
 	const cols, rows = 12, 1
 	term := newFake(cols, rows+1)
-	c := newClient(term, io.Discard, config.Default())
+	c := newClient(term, io.Discard, unthemed())
 	by := func(index uint8) core.Extra { return core.Extra{Under: color.RGB{R: index}, Kind: core.UnderIndex} }
 	attach := func(ids ...uint32) {
 		id := ids[len(ids)-1]
@@ -2342,7 +2342,7 @@ func TestAnUnderlinesIndexIsTheSessionsColor(t *testing.T) {
 // A copy of the user's takes the place of a program's the terminal is not given yet
 func TestTheUsersCopyComesAfterAProgramsHeldBack(t *testing.T) {
 	term := newFake(12, 3)
-	c := newClient(term, io.Discard, config.Default())
+	c := newClient(term, io.Discard, unthemed())
 	joins(c, 1)
 	c.handle(arrives(update(1, 0, 12, 2, make([]core.Cell, 24), 0)))
 	c.records[1].asks = 1
@@ -2370,7 +2370,7 @@ func TestWhatAScreenOpenedWithoutIsSaidUntilAKey(t *testing.T) {
 		s.expect(&wire.Input{Session: 1, Event: keyOf(terminal.KeyRune, 'x')})
 		term.shows(t, "a shell", "", " 1")
 	})
-	runningOn(t, term, func() (terminal.Terminal, error) { return term, errors.New("it opened without a font") }, config.Default(), played)
+	runningOn(t, term, func() (terminal.Terminal, error) { return term, errors.New("it opened without a font") }, unthemed(), played)
 }
 
 // Of a copy the terminal takes none of, the strip says so where its user asked for it, and
@@ -2380,7 +2380,7 @@ func TestACopyNotTakenIsSaidToTheUserWhoAskedForIt(t *testing.T) {
 	const cols = 40
 	d := newDesk(cols, 2)
 	d.refuses = [core.Selections]bool{true, true}
-	c := newClient(d, io.Discard, config.Default())
+	c := newClient(d, io.Discard, unthemed())
 	joins(c, 1)
 	c.handle(arrives(update(1, 0, cols, 1, text(cols, "a word"), 0)))
 	strip := func(after, want string) {
@@ -2509,7 +2509,7 @@ type driven struct {
 // eitherStrip is the defaults, by turns with a row of the strip's own and with none, and that
 // two and two at the foot and at the top
 func eitherStrip(seed uint64) config.Config {
-	cfg := config.Default()
+	cfg := unthemed()
 	cfg.Strip.Row, cfg.Strip.Top = [...]config.Row{config.RowAlways, config.RowTabs}[seed%2], seed/2%2 == 1
 	return cfg
 }
@@ -2858,7 +2858,7 @@ func TestTheStripHasARowForTwoTabsAndIsOverOnesLastAsItSays(t *testing.T) {
 			r := rand.New(rand.NewPCG(seed, 12))
 			b := &tabbed{hub: newHub(), t: t, d: newDesk(40+r.IntN(20), 1+r.IntN(10)), cores: map[uint32]*vt.VT{}, seqs: map[uint32]uint32{}}
 			b.first = b.update
-			cfg := config.Default()
+			cfg := unthemed()
 			cfg.Strip.Row, cfg.Strip.Top = config.RowTabs, seed%2 == 1
 			b.c = newClient(b.d, io.Discard, cfg)
 			reads := seed%4 > 1
@@ -3051,7 +3051,7 @@ func TestTheRowTheStripComesOverIsThePointersButBeneathWhatIsSaid(t *testing.T) 
 	}
 
 	// With a row of its own at the top it is no program's, and the rows under it are the screen's
-	cfg := config.Default()
+	cfg := unthemed()
 	cfg.Strip.Top = true
 	c, d := windowed(cfg, asks)
 	c.draw()
@@ -3340,7 +3340,7 @@ func TestAViewIsWhereItsFirstCellWent(t *testing.T) {
 		for range 2000 {
 			k.Feed([]byte("the same\r\n"))
 		}
-		d := drive(t, config.Default(), k, 1500)
+		d := drive(t, unthemed(), k, 1500)
 		rows := 0
 		d.took = func() { rows++ }
 		d.sizes = [][2]int{{4, 6}}
@@ -3359,7 +3359,7 @@ func TestAViewFoundAgainAsksForTheRowsItShows(t *testing.T) {
 		for i := range 60 {
 			k.Feed(fmt.Appendf(nil, "line %d\r\n", i))
 		}
-		d := drive(t, config.Default(), k, 20)
+		d := drive(t, unthemed(), k, 20)
 		first := d.shown()[0]
 		d.term.w, d.term.h = cols, high+1
 		d.draw(d.client.event(terminal.Event{Type: terminal.EventResize, Width: cols, Height: high + 1}))
@@ -3392,7 +3392,7 @@ func TestAViewsTextIsLookedForAsFarIntoTheRows(t *testing.T) {
 		for i := range 2000 {
 			k.Feed(fmt.Appendf(nil, "%04dtext\r\n", i))
 		}
-		d := drive(t, config.Default(), k, 1500)
+		d := drive(t, unthemed(), k, 1500)
 		first := d.shown()[0]
 		d.term.w = 4
 		d.draw(d.client.event(terminal.Event{Type: terminal.EventResize, Width: 4, Height: 7}))
@@ -3422,7 +3422,7 @@ func TestAViewsTextIsLookedForAsFarIntoTheRows(t *testing.T) {
 // A view the alternate screen takes live as a new width cuts its lines stays live once that
 // is left: what it showed is looked for no more
 func TestAViewTakenLiveStaysLive(t *testing.T) {
-	c, _ := windowed(config.Default(), 0)
+	c, _ := windowed(unthemed(), 0)
 	s := c.focus
 	c.scroll(s, 5)
 	n := numbered{cols: 40, rows: 12, lines: 1<<32 + 111, held: 111}
@@ -3448,7 +3448,7 @@ func TestALineWrittenOnSinceItsAnswerIsShownAsItReads(t *testing.T) {
 		asks := func(back, high int) *driven { // for all it shows in high rows
 			k := vt.New(8, 4, 100)
 			k.Feed([]byte("1\r\n2\r\n3\r\n4\r\n5\r\n6\r\n7\r\n8"))
-			d := drive(t, config.Default(), k, back)
+			d := drive(t, unthemed(), k, back)
 			d.term.h = high + 1
 			d.client.view.Resize(8, high+1)
 			d.client.focus.screen.History, d.client.owed = view.History{}, true
@@ -3538,14 +3538,14 @@ func TestAKeyTheProgramReadsTakesTheViewLive(t *testing.T) {
 // the wheel scrolls history there, and else a press and its release are the program's
 func TestAltermTakesThePointerWhereTheProgramDoesNot(t *testing.T) {
 	const shift, alt = terminal.ModShift, terminal.ModAlt
-	given := config.Default()
+	given := unthemed()
 	given.Pointer, given.PointerModifier = config.PointerAlterm, alt
 	for _, c := range []struct {
 		name        string
 		window      bool
 		cfg         config.Config
 		held, other terminal.Modifier
-	}{{"in the window", true, config.Default(), shift, alt}, {"nested, given it", false, given, alt, shift}} {
+	}{{"in the window", true, unthemed(), shift, alt}, {"nested, given it", false, given, alt, shift}} {
 		t.Run(c.name, func(t *testing.T) {
 			n := numbered{cols: 12, rows: 3, lines: 6, held: 6}
 			d := newDesk(n.cols, n.rows+1)
@@ -3635,7 +3635,7 @@ func TestThePointerSelectsForThePrimarySelection(t *testing.T) {
 		post(prefix, keyOf(terminal.KeyRune, 'y'))
 		d.awaitCopy(t, terminal.SelectionClipboard, "h0\nh1\na b\nhello")
 	})
-	runningOn(t, d.fake, d.open, config.Default(), played)
+	runningOn(t, d.fake, d.open, unthemed(), played)
 }
 
 // The window's chords run their commands with no prefix, but one that scrolls is
@@ -3646,7 +3646,7 @@ func TestTheWindowsChordsRunTheirCommands(t *testing.T) {
 	for _, where := range []string{"in the window", "nested, where the settings have it so"} {
 		t.Run(where, func(t *testing.T) {
 			n := numbered{cols: 12, rows: 3, lines: 6, held: 6}
-			d, cfg := newDesk(n.cols, n.rows+1), config.Default()
+			d, cfg := newDesk(n.cols, n.rows+1), unthemed()
 			open := d.open
 			if cfg.Nested = where != "in the window"; cfg.Nested {
 				open = d.fake.open
@@ -3820,7 +3820,7 @@ func TestTheWheelZoomsWithItsModifierHeld(t *testing.T) {
 		{0, ctrl, 0, "scrolls"}, {0, 0, 0, "scrolls"},
 		{ctrl, ctrl, core.ModeMouseClick, "is the program's"}, {ctrl, ctrl | shift, core.ModeMouseClick, "zooms"},
 	} {
-		cfg := config.Default()
+		cfg := unthemed()
 		cfg.ZoomModifier = c.zooms
 		cl, d := windowed(cfg, c.modes)
 		wheel := func(btn terminal.MouseButton) { cl.event(pointer(5, 5, btn, terminal.MouseActionPress, c.held)) }
@@ -3845,7 +3845,7 @@ func TestTheWheelZoomsWithItsModifierHeld(t *testing.T) {
 // Full screen is asked for by its binding and its chord, the state the window's manager
 // does not say it is in however often it is asked before that answers
 func TestFullScreenIsAskedForAgainstWhatTheManagerSays(t *testing.T) {
-	cfg := config.Default()
+	cfg := unthemed()
 	cfg.Keys[config.Alone][config.CommandFullscreen] = []config.Chord{{Key: terminal.KeyF11}}
 	c, d := windowed(cfg, core.ModeAltScreen)
 	for _, full := range []bool{false, true} {
@@ -3862,7 +3862,7 @@ func TestFullScreenIsAskedForAgainstWhatTheManagerSays(t *testing.T) {
 // Nested, the window's commands do nothing after the prefix, their chords are the
 // program's, and the wheel scrolls with their modifier held
 func TestNestedTheOuterTerminalZooms(t *testing.T) {
-	cfg := config.Default()
+	cfg := unthemed()
 	cfg.Pointer = config.PointerAlterm
 	term := newFake(30, 4)
 	c := newClient(term, io.Discard, cfg)
@@ -3910,7 +3910,7 @@ func TestAZoomIsOneResizeOfTheSessionShown(t *testing.T) {
 			t.Errorf("the frame after the zoom is %d cells, want 36 by 11", len(frame))
 		}
 	})
-	runningOn(t, d.fake, d.open, config.Default(), played)
+	runningOn(t, d.fake, d.open, unthemed(), played)
 }
 
 // The paste commands and a middle press paste the window's selections to the
@@ -3932,7 +3932,7 @@ func TestThePasteCommandsPasteTheWindowsSelections(t *testing.T) {
 			d.events <- pointer(1, 1, terminal.MouseBtnMiddle, terminal.MouseActionPress, 0)
 			s.expect(paste("selected"))
 		})
-		runningOn(t, d.fake, d.open, config.Default(), played)
+		runningOn(t, d.fake, d.open, unthemed(), played)
 	})
 	t.Run("nested", func(t *testing.T) {
 		term := newFake(50, 3)
@@ -3954,7 +3954,7 @@ func TestShiftInsertPastesTheClipboardOnWindows(t *testing.T) {
 	for windows, want := range map[bool]string{true: "clipped", false: "selected"} {
 		d := newDesk(30, 3)
 		d.boards = [2]string{terminal.SelectionClipboard: "clipped", terminal.SelectionPrimary: "selected"}
-		c := newClient(d, io.Discard, config.Default())
+		c := newClient(d, io.Discard, unthemed())
 		c.windows = windows
 		joins(c, 1)
 		c.event(shift)
@@ -4099,7 +4099,7 @@ func TestTheTerminalNamesTheShownSessionsClustersAndLinks(t *testing.T) {
 func TestATitlesClustersAreNamedWhileTheyAreShown(t *testing.T) {
 	const astronaut, own = "\U0001f469\u200d\U0001f680", core.ClusterFirst + core.ClusterMost
 	term := newFake(40, 4)
-	c := newClient(term, io.Discard, config.Default())
+	c := newClient(term, io.Discard, unthemed())
 	cells := make([]core.Cell, 40*3)
 	cells[0].Rune = core.ClusterFirst
 	u := update(1, 0, 40, 3, cells, 0)
@@ -4168,7 +4168,7 @@ func TestAWindowNamesNoLink(t *testing.T) {
 			t.Errorf("the window was given the links %v beside the plane %v", d.linked, plane)
 		}
 	})
-	runningOn(t, d.fake, d.open, config.Default(), played)
+	runningOn(t, d.fake, d.open, unthemed(), played)
 }
 
 // A bell in the shown session rings the terminal, no sooner than bellEvery after
@@ -4177,7 +4177,7 @@ func TestAWindowNamesNoLink(t *testing.T) {
 func TestABellRingsTheTerminalNoMoreOftenThanItsBound(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		term := newFake(12, 3)
-		c := newClient(term, io.Discard, config.Default())
+		c := newClient(term, io.Discard, unthemed())
 		rings := func(id, bells uint32) {
 			u := update(id, bells, 12, 2, make([]core.Cell, 24), 0)
 			u.State.Bells = bells
@@ -4216,7 +4216,7 @@ func TestABellRingsTheTerminalNoMoreOftenThanItsBound(t *testing.T) {
 		}
 		rung := len(term.rung)
 		for _, on := range []bool{false, true} { // by the settings read again, none of before to come late
-			cfg := config.Default()
+			cfg := unthemed()
 			cfg.Bell = on
 			c.use(cfg)
 			if time.Sleep(bellEvery); len(term.rung) != rung {
@@ -4252,7 +4252,7 @@ func TestACopyNoTerminalIsSentSaysSo(t *testing.T) {
 	if err := term.Init(); err != nil {
 		t.Fatal(err)
 	}
-	c := newClient(term, io.Discard, config.Default())
+	c := newClient(term, io.Discard, unthemed())
 	most := strings.Repeat("a", 512<<10)
 	if c.clip(&selection{text: most}); c.message != "" {
 		t.Errorf("a copy of %d bytes: the strip says %q", len(most), c.message)
@@ -4269,7 +4269,7 @@ func TestACopyNoTerminalIsSentSaysSo(t *testing.T) {
 // A session is told the size that the screen came to have while the server was asked for it, as
 // a window has whose manager is slow to maximize it, and none that it has been told
 func TestASizeThatComesAheadOfItsSessionIsToldIt(t *testing.T) {
-	c := newClient(newFake(4, 3), io.Discard, config.Default())
+	c := newClient(newFake(4, 3), io.Discard, unthemed())
 	resizes := func(what string, want ...wire.Message) {
 		t.Helper()
 		ms := slices.DeleteFunc(said(c), func(m wire.Message) bool { return m.Type() != wire.TypeResize })

@@ -1,0 +1,143 @@
+# The look and the keys that the tests run with: the terminal's own colors, and tmux's keys.
+# They stay as they are whatever the defaults come to be.
+
+[colors]
+foreground = "#c0c0c0"
+background = "#000000"
+palette = ["#000000", "#cd0000", "#00cd00", "#cdcd00", "#0000ee", "#cd00cd", "#00cdcd", "#e5e5e5", "#7f7f7f", "#ff0000", "#00ff00", "#ffff00", "#5c5cff", "#ff00ff", "#00ffff", "#ffffff"]
+
+[cursor]
+block = { color = "", as = "" }
+bar = { color = "", as = "" }
+
+[panes]
+line = { kind = "light", style = "" }
+focused = { kind = "", nested = "", style = "#00cd00" }
+ground = ""
+prompt_failed = { ground = "" }
+
+[strip]
+style = ""
+tab = { text = " {number}{ title}{marks} ", style = "" }
+shown = { text = "", style = "" }
+unseen = { style = "" }
+ended = { mark = "", style = "" }
+failed = { mark = "", style = "" }
+
+[keys]
+prefix = "ctrl_b"
+nested = false
+repeats = ["layout.border_left", "layout.border_right", "layout.border_up", "layout.border_down"]
+
+[keys.group]
+new = "prefix C"
+name = "prefix $"
+next = "prefix )"
+prev = "prefix ("
+last = "prefix L"
+find = ""
+close = ""
+
+[keys.tab]
+new = ["prefix c", "ctrl_shift_t"]
+name = "prefix ,"
+next = ["prefix n", "ctrl_tab"]
+prev = ["prefix p", "ctrl_shift_tab"]
+last = "prefix l"
+close = "prefix &"
+move_next = ""
+move_prev = ""
+move_group = ""
+
+[keys.show]
+tab_1 = "prefix 1"
+tab_2 = "prefix 2"
+tab_3 = "prefix 3"
+tab_4 = "prefix 4"
+tab_5 = "prefix 5"
+tab_6 = "prefix 6"
+tab_7 = "prefix 7"
+tab_8 = "prefix 8"
+tab_9 = "prefix 9"
+tab_10 = "prefix 0"
+
+[keys.pane]
+split_right = "prefix %"
+split_down = "prefix \""
+focus_left = "prefix left"
+focus_right = "prefix right"
+focus_up = "prefix up"
+focus_down = "prefix down"
+fill = "prefix z"
+sync = ""
+close = "prefix x"
+
+[keys.layout]
+border_left = ["prefix ctrl_left", "prefix alt_left"]
+border_right = ["prefix ctrl_right", "prefix alt_right"]
+border_up = ["prefix ctrl_up", "prefix alt_up"]
+border_down = ["prefix ctrl_down", "prefix alt_down"]
+swap_left = "prefix {"
+swap_right = "prefix }"
+swap_up = ""
+swap_down = ""
+rotate = "prefix ctrl_o"
+beside = "prefix alt_1"
+below = "prefix alt_2"
+tiled = "prefix alt_5"
+main = "prefix alt_4"
+
+[keys.send]
+tab_1 = ""
+tab_2 = ""
+tab_3 = ""
+tab_4 = ""
+tab_5 = ""
+tab_6 = ""
+tab_7 = ""
+tab_8 = ""
+tab_9 = ""
+tab_10 = ""
+next = ""
+prev = ""
+new = "prefix !"
+group = ""
+
+[keys.view]
+page_up = ["prefix page_up", "shift_page_up"]
+page_down = ["prefix page_down", "shift_page_down"]
+line_up = "ctrl_shift_up"
+line_down = "ctrl_shift_down"
+top = ["prefix home", "shift_home"]
+live = ["prefix end", "shift_end"]
+select = ["prefix [", "prefix space", "ctrl_shift_space"]
+search_back = "ctrl_shift_f"
+search_forth = "prefix /"
+
+[keys.shell]
+prompt_prev = ""
+prompt_next = ""
+failed_prev = ""
+output_select = ""
+output_copy = ""
+command_select = ""
+command_copy = ""
+
+[keys.clipboard]
+copy = ["prefix y", "ctrl_shift_c"]
+paste = ["prefix ]", "ctrl_shift_v"]
+paste_primary = "shift_insert"
+list = ["prefix =", "prefix #"]
+
+[keys.window]
+zoom_in = ["ctrl_=", "ctrl_+"]
+zoom_out = "ctrl_-"
+zoom_reset = "ctrl_0"
+fullscreen = "prefix f"
+
+[keys.alterm]
+list = ["prefix s", "prefix w"]
+keys = ["prefix ?", "prefix :"]
+cursor_find = ""
+reload = "prefix r"
+detach = "prefix d"

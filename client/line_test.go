@@ -527,7 +527,7 @@ func TestARegisterNestedIsPutAsTheLineIsTyped(t *testing.T) {
 func TestALineIsTheShellsWithTheSettingOff(t *testing.T) {
 	cfg := set(t, byVi)
 	synctest.Test(t, func(t *testing.T) {
-		p := atPrompt(t, 1, config.Default())
+		p := atPrompt(t, 1, unthemed())
 		if watch(p.client.cfg).Lines || p.client.focus.line != nil {
 			t.Error("with nothing set lines are asked for, or taken")
 		}
@@ -554,7 +554,7 @@ func TestALineIsTheShellsWithTheSettingOff(t *testing.T) {
 		p.press(keys(" b")...)
 		p.goes()
 		p.is("with the focus back", "one two b", 9, "")
-		p.client.use(config.Default())
+		p.client.use(unthemed())
 		p.draw(nil)
 		if p.goes(); string(p.line) != "one two b" || p.client.focus.line != nil {
 			t.Errorf("with the setting off the shell has %q", string(p.line))

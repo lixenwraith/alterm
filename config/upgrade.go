@@ -154,7 +154,7 @@ func upgrade(was []byte, tree map[string]any, windows bool) (is []byte, did []Ch
 }
 
 // lessen has doc, alterm's own file, give each command that the one read does not name what it keeps of its default keys,
-// and no more, where err is nil, and says which have less
+// and no more, and each default that yields to one of its values as none, where err is nil, and says which have less
 func (r *reading) lessen(doc *toml.Document, err error) (less map[string]bool, _ error) {
 	less = make(map[string]bool)
 	bound := func(keys []string) int {
@@ -175,6 +175,11 @@ func (r *reading) lessen(doc *toml.Document, err error) (less map[string]bool, _
 			}
 			key := append(tableOf(i), name)
 			err, less[key.String()] = doc.Set(key, v), true
+		}
+	}
+	for _, key := range r.yields {
+		if err == nil {
+			err = doc.Set(key, "")
 		}
 	}
 	return less, err

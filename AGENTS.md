@@ -36,7 +36,8 @@ and a window or the terminal alterm was started from is its client.
 - Packages import downward: `cmd/alterm` over `client` and `server`, those over
   `view`, `wire` and `pty`, those over `core`. `server` and `client` never
   import each other, and `core` and `wire` import nothing above them. `lua`, which `config`
-  is over, imports nothing of alterm's and no module: it is to be one of its own.
+  is over, imports nothing of alterm's and no module: it is to be one of its own. The
+  package at the root is the settings' text alone, for `config` to read.
 - The CPU draws: a GPU is used only where one is there already, never required.
 - terminal must not get slower for alterm. A change to a hot path, here a core's
   `Feed` and `Damage`, an update's bytes and a client's frame, there the ones

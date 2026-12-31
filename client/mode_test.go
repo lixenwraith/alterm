@@ -138,7 +138,7 @@ func TestTheCursorGoesWhereEachKeyTakesIt(t *testing.T) {
 		keys += len(strings.Fields(k))
 	}
 	slices.Sort(spelled)
-	for i, bound := range config.Default().Keys[config.InMode] {
+	for i, bound := range unthemed().Keys[config.InMode] {
 		if cmd := config.Command(i); cmd >= config.CommandLeft && cmd <= config.CommandViewBottom || commands[cmd].back && cmd < config.CommandPromptPrev {
 			keys -= len(bound)
 		}
@@ -278,7 +278,7 @@ func TestALineComeBackToIsShownAsItIs(t *testing.T) {
 			r := rand.New(rand.NewPCG(1, 1))
 			k := vt.New(8, 3, 100)
 			k.Feed([]byte("1\r\n2\r\n3\r\n4\r\n5\r\n6\r\n7\r\n8\r\n9"))
-			d := drive(t, config.Default(), k, 0)
+			d := drive(t, unthemed(), k, 0)
 			d.keys(r, "ctrl_b [")
 			d.writes = []string{"\x1b[2;1HX", "\x1b[3;1H\r\n10\r\n11\r\n12"}[:1+strings.Count(keys, "j j j")]
 			d.settle(r)
@@ -428,7 +428,7 @@ func TestALongSelectionIsCopiedWhole(t *testing.T) {
 			k.Feed([]byte(line))
 			want.WriteString(strings.TrimPrefix(line, "\r"))
 		}
-		d := drive(t, config.Default(), k, 0)
+		d := drive(t, unthemed(), k, 0)
 		d.keys(r, "ctrl_b [ V g")
 		if n := len(d.client.focus.screen.History.Lines); n > 100 {
 			t.Errorf("%d lines are kept, of a selection of %d", n, k.State().History)
@@ -462,7 +462,7 @@ func TestASelectionHoldsTheLineItWasBegunOn(t *testing.T) {
 		k.Feed([]byte(first + strings.Repeat("\r\nx", 2*seekRows)))
 		within := "ctrl_b [ g" + strings.Repeat(" page_down", 8)
 		for i, keys := range [][]string{{within, "V G"}, {within + " V", "G"}, {within, "V", "G"}} {
-			d := drive(t, config.Default(), k, 0)
+			d := drive(t, unthemed(), k, 0)
 			d.keys(r, keys[0])
 			time.Sleep(time.Second)
 			slow := len(keys) > 2
@@ -485,7 +485,7 @@ func TestASelectionHoldsTheLineItWasBegunOn(t *testing.T) {
 			}
 		}
 
-		cfg := config.Default() // and by a drag, outside the mode, over a line of more rows than an answer brings
+		cfg := unthemed() // and by a drag, outside the mode, over a line of more rows than an answer brings
 		cfg.Pointer = config.PointerAlterm
 		k = vt.New(4, 4, 4*seekRows)
 		k.Feed([]byte(strings.Repeat("abcd", 3*askRows) + strings.Repeat("\r\nx", 2*seekRows)))
@@ -516,7 +516,7 @@ func TestACopyOfLinesGoneIsOfThoseLeft(t *testing.T) {
 		for i := range 3 * askRows {
 			k.Feed(fmt.Appendf(nil, "\r\n%d", i))
 		}
-		d := drive(t, config.Default(), k, 0)
+		d := drive(t, unthemed(), k, 0)
 		d.keys(r, "ctrl_b [ g V G")
 		d.writes = []string{strings.Repeat("\r\nnew", 10)}
 		d.settle(r)
@@ -531,7 +531,7 @@ func TestACopyOfLinesGoneIsOfThoseLeft(t *testing.T) {
 // A copy asked for as the button is held is made as it is let go, and outside the mode there
 // is none to leave
 func TestACopyAskedForInADragIsMadeAsItEnds(t *testing.T) {
-	c, d := windowed(config.Default(), 0)
+	c, d := windowed(unthemed(), 0)
 	c.event(pointer(0, 0, terminal.MouseBtnLeft, terminal.MouseActionPress, 0))
 	c.event(pointer(3, 0, terminal.MouseBtnLeft, terminal.MouseActionDrag, 0))
 	if c.event(chord('c', terminal.ModCtrl|terminal.ModShift)); len(d.copied) > 0 {
@@ -579,7 +579,7 @@ func served(c *client) (rest []wire.Message) {
 // chords do there what the mode's own of that name do. No key bound to nothing, and no
 // modifier alone, is any program's.
 func TestTheModesKeysComeInTheirOrder(t *testing.T) {
-	cfg := config.Default()
+	cfg := unthemed()
 	cfg.Keys[config.InMode][config.CommandSelectLines] = append(cfg.Keys[config.InMode][config.CommandSelectLines], config.Chord{Key: terminal.KeyRune, Rune: 't', Mods: terminal.ModCtrl | terminal.ModShift})
 	const lines, page = 100 + 24, 23
 	for _, c := range []struct {
@@ -626,7 +626,7 @@ func TestTheModesKeysComeInTheirOrder(t *testing.T) {
 
 // With no prefix set the bindings are pressed alone in the mode too, after the mode's own
 func TestWithNoPrefixTheBindingsComeAfterTheModes(t *testing.T) {
-	cfg := config.Default()
+	cfg := unthemed()
 	cfg.Prefix = config.Chord{}
 	f9, f3 := config.Chord{Key: terminal.KeyF9}, config.Chord{Key: terminal.KeyF3}
 	bound := cfg.Keys[config.AfterPrefix]
@@ -664,7 +664,7 @@ func TestDropAndLeavePartWays(t *testing.T) {
 			c.event(pointer(6, 3, 1, terminal.MouseActionRelease, 0))
 		},
 	} {
-		c, _ := windowed(config.Default(), 0)
+		c, _ := windowed(unthemed(), 0)
 		s := c.focus
 		pressed(t, c, "ctrl_b [ ctrl_u")
 		if begin(c); c.focus.sel == nil && c.focus.mode.out == 0 {
@@ -714,7 +714,7 @@ func TestTheModeStaysWithItsPane(t *testing.T) {
 		{"its end as it is searched", "ctrl_b [ ? l enter", func(c *client) { joins(c, 2); c.handle(&wire.Exited{Session: 1}) }, false},
 		{"its end while another is shown", "ctrl_b [", func(c *client) { joins(c, 1, 2); joins(c, 3, 2) }, false},
 	} {
-		cl, d := windowed(config.Default(), 0)
+		cl, d := windowed(unthemed(), 0)
 		s := cl.focus
 		pressed(t, cl, c.keys)
 		frame, _ := d.last()
@@ -749,7 +749,7 @@ func TestASelectionStaysWhileItsLinesDo(t *testing.T) {
 		text  string
 		stays bool
 	}{"nothing written": {0, "", true}, "lines come": {3, "", true}, "one selected written on": {0, "x", false}, "one of the rest": {0, "y", true}} {
-		cl, _ := windowed(config.Default(), 0)
+		cl, _ := windowed(unthemed(), 0)
 		for _, ev := range []terminal.MouseAction{terminal.MouseActionPress, terminal.MouseActionDrag, terminal.MouseActionRelease} {
 			cl.event(pointer(3+int(ev), 5, terminal.MouseBtnLeft, ev, 0))
 		}
@@ -779,7 +779,7 @@ func TestASelectionStaysWhileItsLinesDo(t *testing.T) {
 // that is shown. Nested, the outer terminal is asked for none, so its own selection works.
 func TestInTheModeThePointerIsNoPrograms(t *testing.T) {
 	const asks = core.ModeMouseClick | core.ModeMouseDrag | core.ModeMouseMotion
-	c, d := windowed(config.Default(), asks)
+	c, d := windowed(unthemed(), asks)
 	s := c.focus
 	left := func(x, y int, a terminal.MouseAction) { c.event(pointer(x, y, terminal.MouseBtnLeft, a, 0)) }
 	click := func(x, y int) { left(x, y, terminal.MouseActionPress); left(x, y, terminal.MouseActionRelease) }
@@ -850,7 +850,7 @@ func TestInTheModeThePointerIsNoPrograms(t *testing.T) {
 	d.awaitCopy(t, terminal.SelectionPrimary, "ne 98\nline ")
 
 	term := newFake(30, 4)
-	nested := newClient(term, io.Discard, config.Default())
+	nested := newClient(term, io.Discard, unthemed())
 	joins(nested, 1)
 	nested.handle(arrives(update(1, 0, 30, 3, make([]core.Cell, 90), asks)))
 	nested.event(prefix)
@@ -867,7 +867,7 @@ func TestInTheModeThePointerIsNoPrograms(t *testing.T) {
 
 // The program is told of the focus its terminal gains and loses in the mode and over the list
 func TestTheProgramIsToldOfTheFocusInTheMode(t *testing.T) {
-	c, _ := windowed(config.Default(), 0)
+	c, _ := windowed(unthemed(), 0)
 	for what, keys := range map[string]string{"in the mode": "ctrl_b [", "over the list": "ctrl_b s"} {
 		pressed(t, c, keys)
 		for _, on := range []bool{false, true} {
@@ -884,7 +884,7 @@ func TestTheProgramIsToldOfTheFocusInTheMode(t *testing.T) {
 // A paste leaves the mode and is the program's; a key held repeats what it does there though
 // the program asked for releases, and its release is not told that
 func TestAPasteAndAHeldKeyInTheMode(t *testing.T) {
-	c, _ := windowed(config.Default(), 0)
+	c, _ := windowed(unthemed(), 0)
 	c.reports, c.focus.screen.State.Keys = terminal.KeyReportFull|terminal.KeyReportReleases, keyReleases|1
 	c.follow()
 	pressed(t, c, "ctrl_b [")
@@ -1005,7 +1005,7 @@ func TestTheModeKeepsItsPlaceOnANewWidth(t *testing.T) {
 // first letter, with nothing selected
 func TestTheModeBeginsWhereTheProgramsCursorIsShown(t *testing.T) {
 	for back, want := range map[int]view.Spot{0: {Line: 107, X: 3}, 5: {Line: 107, X: 3}, 16: {Line: 107, X: 3}, 17: {Line: 106}, 50: {Line: 73}} {
-		c, _ := windowed(config.Default(), 0)
+		c, _ := windowed(unthemed(), 0)
 		s := c.focus
 		s.screen.State.CursorX, s.screen.State.CursorY = 3, 7
 		c.scroll(s, back)
@@ -1015,7 +1015,7 @@ func TestTheModeBeginsWhereTheProgramsCursorIsShown(t *testing.T) {
 			t.Errorf("%d lines back the mode begins on %+v with %+v selected, want %+v and nothing", back, c.cursor(s), c.focus.sel, want)
 		}
 	}
-	c, _ := windowed(config.Default(), 0)
+	c, _ := windowed(unthemed(), 0)
 	joins(c, 1, 2)
 	if pressed(t, c, "ctrl_b [ ctrl_shift_f"); c.focus.mode != nil {
 		t.Error("the mode begins over a session whose rows are still to come")
@@ -1025,7 +1025,7 @@ func TestTheModeBeginsWhereTheProgramsCursorIsShown(t *testing.T) {
 // In a window made smaller the cursor is on the last row there is, and as it is made as tall
 // again on the one it was on; and over a session made narrower in its last column
 func TestTheModesCursorIsInASmallerWindow(t *testing.T) {
-	c, d := windowed(config.Default(), 0)
+	c, d := windowed(unthemed(), 0)
 	s := c.focus
 	pressed(t, c, "ctrl_b [ L k")
 	for _, high := range []struct{ window, row int }{{10, 8}, {2, 0}, {24, 22}, {25, 22}} {
@@ -1052,7 +1052,7 @@ func TestWhatIsSelectedIsCopiedAsItWas(t *testing.T) {
 		r := rand.New(rand.NewPCG(1, 1))
 		k := vt.New(8, 3, 100)
 		k.Feed([]byte("1\r\n2\r\n3\r\n4\r\n5\r\n6\r\n7\r\n8\r\n9"))
-		d := drive(t, config.Default(), k, 0)
+		d := drive(t, unthemed(), k, 0)
 		d.keys(r, "ctrl_b [ V k k k k k k")
 		d.writes = []string{"\x1b[2;1HX", "\x1b[3;1H\r\n10"}
 		d.settle(r)
@@ -1093,7 +1093,7 @@ func TestTheModesViewHasNoRowOfALineGone(t *testing.T) {
 
 // A search may be long, and what its user presses meanwhile waits for it, but only so much
 func TestTheKeysThatWaitAreBounded(t *testing.T) {
-	c, _ := windowed(config.Default(), 0)
+	c, _ := windowed(unthemed(), 0)
 	pressed(t, c, "ctrl_shift_f a enter")
 	for range 3 * queueMost {
 		c.event(stroke(t, "k"))
@@ -1111,7 +1111,7 @@ func TestTheKeysThatWaitAreBounded(t *testing.T) {
 // a link it was over then is not shown once that is answered
 func TestThePointersLeaveWaitsBehindItsMoves(t *testing.T) {
 	for _, leaves := range []bool{false, true} {
-		c, d := windowed(config.Default(), 0)
+		c, d := windowed(unthemed(), 0)
 		s := c.focus
 		s.linked, s.screen.Extras, s.uris = true, slices.Repeat([]core.Extra{{Link: 1}}, len(s.screen.Cells)), map[uint32]string{1: "x://1"}
 		pressed(t, c, "ctrl_shift_f a enter")
@@ -1130,7 +1130,7 @@ func TestThePointersLeaveWaitsBehindItsMoves(t *testing.T) {
 // A motion over lines that do not come waits for them no longer than a frame does, and goes
 // as far as the lines there are tell; a key pressed meanwhile comes after it
 func TestAMotionWaitsForItsLinesNoLongerThanAFrame(t *testing.T) {
-	c, _ := windowed(config.Default(), 0)
+	c, _ := windowed(unthemed(), 0)
 	s := c.focus
 	pressed(t, c, "ctrl_b [")
 	c.event(stroke(t, "g"))
@@ -1204,7 +1204,7 @@ func TestTheCursorGoesOverLinesHistoryLetGoOf(t *testing.T) {
 			return s
 		}
 		k.Feed([]byte(write(1, 60)))
-		d := drive(t, config.Default(), k, 0)
+		d := drive(t, unthemed(), k, 0)
 		on := func() string {
 			row, _, _ := d.client.focus.screen.Row(d.client.cursor(d.client.focus).Line)
 			return texts(row, 8)[0]
@@ -1243,7 +1243,7 @@ func TestTheCursorGoesOverLinesHistoryLetGoOf(t *testing.T) {
 // Scrolled off its line the cursor goes to the nearest one shown, in the column it keeps to
 // from line to line
 func TestTheWheelKeepsTheCursorsColumn(t *testing.T) {
-	cfg := config.Default()
+	cfg := unthemed()
 	cfg.Pointer = config.PointerAlterm
 	synctest.Test(t, func(t *testing.T) {
 		r := rand.New(rand.NewPCG(1, 1))
@@ -1283,7 +1283,7 @@ func TestTheKeysThatSelectBeginTurnAndDrop(t *testing.T) {
 		"? l enter FOUND": cells(105, 0, 105, 3), "? l enter FOUND v": cells(105, 0, 105, 0), "? l enter FOUND V k": cells(104, 0, 105, 79),
 		"? l enter FOUND l": nil, "v ? l enter FOUND": cells(105, 0, 110, 2), "V ? l enter FOUND n FOUND": cells(105, 0, 110, 79),
 	} {
-		c, _ := windowed(config.Default(), 0)
+		c, _ := windowed(unthemed(), 0)
 		c.focus.screen.State.CursorX, c.focus.screen.State.CursorY = 2, 10
 		pressed(t, c, "ctrl_b [")
 		for part := range strings.SplitSeq(keys, "FOUND") {
@@ -1367,7 +1367,7 @@ func TestLinesUnderATallerViewDoNotMoveIt(t *testing.T) {
 		r := rand.New(rand.NewPCG(1, 1))
 		k := vt.New(8, 3, 100)
 		k.Feed([]byte("1\r\n2\r\n3\r\n4\r\n5\r\n6\r\n7\r\n8\r\n9"))
-		d := drive(t, config.Default(), k, 0)
+		d := drive(t, unthemed(), k, 0)
 		d.keys(r, "ctrl_b [ k")
 		is := func(what string, row int, want ...string) {
 			t.Helper()
@@ -1391,7 +1391,7 @@ func TestLinesUnderATallerViewDoNotMoveIt(t *testing.T) {
 // that brings none of those asked for is asked for no more, and what goes on over them, a
 // line selected or a copy of it, is as far as those there tell.
 func TestLinesThatComeLateOrNever(t *testing.T) {
-	c, d := windowed(config.Default(), 0)
+	c, d := windowed(unthemed(), 0)
 	s := c.focus
 	pressed(t, c, "ctrl_b [")
 	c.event(stroke(t, "g"))
@@ -1408,7 +1408,7 @@ func TestLinesThatComeLateOrNever(t *testing.T) {
 		t.Errorf("come late, they are shown as %q", texts(frame, 80)[:2])
 	}
 
-	c, d = windowed(config.Default(), 0)
+	c, d = windowed(unthemed(), 0)
 	s = c.focus
 	cells := make([]core.Cell, 80*24)
 	copy(cells, text(80, "the end of a line"))
@@ -1441,7 +1441,7 @@ func TestLinesThatComeLateOrNever(t *testing.T) {
 		r := rand.New(rand.NewPCG(1, 1))
 		k := vt.New(4, 4, 3*askRows)
 		k.Feed([]byte(strings.Repeat("x\r\n", 2*askRows)))
-		d := drive(t, config.Default(), k, 0)
+		d := drive(t, unthemed(), k, 0)
 		d.keys(r, "ctrl_b [ G V g") // more lines than are kept for a selection
 		c := d.client
 		for _, key := range []string{"L", "page_down", "y"} {
@@ -1472,7 +1472,7 @@ func TestAMotionGoesOnlySoFarOverALine(t *testing.T) {
 		r := rand.New(rand.NewPCG(1, 1))
 		k := vt.New(4, 4, 2*seekRows)
 		k.Feed([]byte("top\r\n" + strings.Repeat("abcd", seekRows+2*askRows) + "\r\nend"))
-		d := drive(t, config.Default(), k, 0)
+		d := drive(t, unthemed(), k, 0)
 		c, s := d.client, d.client.focus
 		d.keys(r, "ctrl_b [ k")
 		from := c.cursor(s).Line

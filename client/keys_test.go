@@ -5,7 +5,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lixenwraith/alterm/config"
 	"github.com/lixenwraith/alterm/core"
 	"github.com/lixenwraith/alterm/wire"
 	"github.com/lixenwraith/terminal"
@@ -99,7 +98,7 @@ func TestTheKeysShownAreThoseThereAre(t *testing.T) {
 // Over a list the wheel goes through it, a press of the left button chooses a row and one on that does what enter does; and
 // no program is told of any
 func TestThePointerGoesThroughAList(t *testing.T) {
-	c, _ := windowed(config.Default(), 0)
+	c, _ := windowed(unthemed(), 0)
 	press := func(y int, btn terminal.MouseButton) []wire.Message {
 		c.event(pointer(9, y, btn, terminal.MouseActionPress, 0))
 		ms := served(c)
@@ -120,7 +119,7 @@ func TestThePointerGoesThroughAList(t *testing.T) {
 	if ms := press(5, terminal.MouseBtnLeft); c.list != nil || len(ms) == 0 {
 		t.Errorf("a press on the one chosen leaves %q, and the server is sent %v", sheeted(c), ms)
 	}
-	c, _ = windowed(config.Default(), core.ModeMouseClick)
+	c, _ = windowed(unthemed(), core.ModeMouseClick)
 	pressed(t, c, "ctrl_b ? c u r s o r _ f i n d")
 	if ms := press(4, terminal.MouseBtnLeft); c.list != nil || c.caret.found.IsZero() || len(ms) > 0 {
 		t.Errorf("a press that leaves the list has its release go to the program: %v", ms)
@@ -138,7 +137,7 @@ func TestThePointerGoesThroughAList(t *testing.T) {
 	if o.tab.ID != o.tree.Tabs[0].ID {
 		t.Error("and it does not show that tab")
 	}
-	o = ofPanes(t, config.Default(), 60, 12, "ctrl_b c ctrl_b s") // where the pointer is the terminal's
+	o = ofPanes(t, unthemed(), 60, 12, "ctrl_b c ctrl_b s") // where the pointer is the terminal's
 	if was := o.list.view.Selected; was != 0 {
 		if o.button(5, 1, goesDown); o.list == nil || o.list.view.Selected != was {
 			t.Error("a press is taken that is the terminal's")

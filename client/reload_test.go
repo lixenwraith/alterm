@@ -424,7 +424,7 @@ func TestSettingsReadAgainAreAsTheLastFileHasThem(t *testing.T) {
 func TestTheStripSaysWhatWaitsAndWhatIsRefused(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "alterm.toml")
 	write := func(text string) {
-		if err := os.WriteFile(path, []byte(text+"[keys.alterm]\nreload = \"prefix r\"\n"), 0o600); err != nil {
+		if err := os.WriteFile(path, []byte(text+"[keys.alterm]\nreload = \"f12\"\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -437,7 +437,7 @@ func TestTheStripSaysWhatWaitsAndWhatIsRefused(t *testing.T) {
 	reads := func(what, says string, sizes ...float64) {
 		t.Helper()
 		d.sizes = nil
-		if pressed(t, c, "ctrl_b r"); c.message != says || !slices.Equal(d.sizes, sizes) {
+		if pressed(t, c, "f12"); c.message != says || !slices.Equal(d.sizes, sizes) {
 			t.Errorf("%q read again: the strip says %q, and the text is given the sizes %v; want %q and %v", what, c.message, d.sizes, says, sizes)
 		}
 	}
@@ -607,12 +607,12 @@ func TestAChordThatDoesNotArriveIsSaidOnce(t *testing.T) {
 // A drag held as the settings give the pointer back to the terminal, which tells of no more of
 // it, ends there with what it selected, and the next press is no part of it
 func TestADragEndsAsThePointerIsTheTerminalsAgain(t *testing.T) {
-	cfg := config.Default()
+	cfg := unthemed()
 	cfg.Pointer = config.PointerAlterm
 	p := play(cfg, false)
 	p.event(pointer(0, 1, terminal.MouseBtnLeft, terminal.MouseActionPress, 0))
 	p.event(pointer(6, 1, terminal.MouseBtnLeft, terminal.MouseActionDrag, 0))
-	p.use(config.Default())
+	p.use(unthemed())
 	p.term.awaitCopy(t, terminal.SelectionPrimary, "line 10")
 	if p.focus.sel.drag || p.grab != grabNone || p.term.mouse != terminal.MouseModeNone {
 		t.Errorf("the drag goes on %v, the pointer is held by %d and reported as %v", p.focus.sel.drag, p.grab, p.term.mouse)

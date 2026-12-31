@@ -29,7 +29,7 @@ func stripOf(f *fake) (text string, cursor int) {
 // terminal reports a key; a paste adds its first line, and neither goes past what a Search
 // takes. The keys bound to erase, leave and take it do that, and no other key does anything.
 func TestASearchsTextIsTypedOnTheStrip(t *testing.T) {
-	cfg := config.Default()
+	cfg := unthemed()
 	cfg.Keys[config.OverText][config.CommandTextErase] = []config.Chord{{Key: terminal.KeyBackspace}, {Key: terminal.KeyRune, Rune: 'h', Mods: terminal.ModCtrl}}
 	c, d := windowed(cfg, 0)
 	typed := func(what, want string) {
@@ -87,7 +87,7 @@ func TestASearchsTextIsTypedOnTheStrip(t *testing.T) {
 // prev go on from the cursor, the way the search went and the other, and a text taken empty
 // is the last again. One not answered is ended as the mode is.
 func TestASearchAsksFromWhereItIsBegun(t *testing.T) {
-	c, _ := windowed(config.Default(), 0)
+	c, _ := windowed(unthemed(), 0)
 	asked := func(keys string, want ...*wire.Search) {
 		t.Helper()
 		var got []*wire.Search
@@ -333,7 +333,7 @@ func TestASearchShowsWhatAPlainScanFinds(t *testing.T) {
 // none back, and forth is asked for again from the cursor; and one of lines numbered anew is
 // asked for again as they come.
 func TestASearchsAnswerIsOfTheLinesThereAre(t *testing.T) {
-	c, _ := windowed(config.Default(), 0)
+	c, _ := windowed(unthemed(), 0)
 	s, n := c.focus, numbered{cols: 80, rows: 24, lines: 100, held: 100}
 	answer := func(m *wire.Found) []wire.Message {
 		m.Session = 1

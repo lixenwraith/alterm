@@ -55,25 +55,26 @@ runs no session yet ([doc/todo.md](doc/todo.md)).
 alterm
 ```
 
-shows a shell: in a window from a desktop, or in the terminal you typed it in. A command's key follows the prefix,
-Ctrl+B:
+shows a shell: in a window from a desktop, or in the terminal you typed it in. A command's key follows the prefix, the
+backtick, which pressed twice is typed:
 
 - `?` every key there is and what it does. Type to look for one, Enter runs it
-- `%` and `"` a pane at the right and below, the arrows go to another, `x` ends it
-- `c` a new tab, `n` and `p` the next and the one before
-- `C` a new group of tabs, as a second session of tmux's, `(` and `)` go to another
+- `\` and `-` a pane at the right and below, `x` ends it; Alt with `h`, `j`, `k`, `l` goes to another
+- `c` a new tab, `n` and `p` the next and the one before, and so Alt with the right and the left arrow
+- `C` a new group of tabs, as a second session of tmux's; Alt with the arrows down and up goes to another
 - `s` a list of all there is, to go to
 - `[` select by keys, `/` search, `y` copy, `]` paste
 - `d` leave. `alterm` brings you back
 
-They are tmux's where tmux has one. Yours go in `~/.config/alterm/alterm.toml`, which `alterm settings` makes with every
-setting there is:
+Your settings go in `~/.config/alterm/alterm.toml`, which `alterm settings` makes. Three files here have every one:
 
-```toml
-[keys.pane]
-split_right = "prefix \\" # Ctrl+B, then a backslash
-focus_left = "alt_h"      # Alt+H alone
-```
+- [alterm.toml.default](alterm.toml.default): what alterm does by itself, and what that command writes
+- [alterm.toml.tmux](alterm.toml.tmux): tmux's keys, Ctrl+B ahead of them, and its look
+- [alterm.toml](alterm.toml): the author's own
+
+To keep one, copy it there. With none there alterm takes the `alterm.toml` of the directory it is started in, so a build
+is tried from a checkout with no install: `make release && bin/alterm`, for the author's, or with
+`-config alterm.toml.tmux`.
 
 ## Documents
 
@@ -117,7 +118,7 @@ make verify    the gates: every build, vet, the tests, what each build links,
 - `view`: the screens of a tab's panes and the strip of tabs, laid out in cells
 - `edit`: texts, and vi's commands on them
 - `lua`: a script of settings, run by the machine's Lua
-- `config`: the settings, `alterm.toml` with every one at its default, and the paths
+- `config`: the settings and the paths. It reads `alterm.toml.default`, which `embed.go` beside that puts into alterm
 - `cmd/alterm`: the command
 - `bench`: the whole path's measurements
 - `package`: what an install puts beside the binary

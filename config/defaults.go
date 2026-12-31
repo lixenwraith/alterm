@@ -1,4 +1,4 @@
-// Code generated from alterm.toml by TestTheDefaultsAreTheSettingsFile. DO NOT EDIT.
+// Code generated from alterm.toml.default by TestTheDefaultsAreTheSettingsFile. DO NOT EDIT.
 
 package config
 
@@ -47,86 +47,86 @@ func ownAs() (file, loose) {
 				List       spelled  "toml:\"list\""
 				Text       spelled  "toml:\"text\""
 				Select     spelled  "toml:\"select\""
-			}{Prefix: "ctrl_b", Nested: false, NestedForm: "full", Repeats: []string{"layout.border_left", "layout.border_right", "layout.border_up", "layout.border_down"}, RepeatTime: 700, TapTime: 500, Group: spelled{"close": []string{""},
-				"find": []string{""},
-				"last": []string{"prefix L"},
+			}{Prefix: "`", Nested: true, NestedForm: "full", Repeats: []string{}, RepeatTime: 700, TapTime: 500, Group: spelled{"close": []string{"prefix X"},
+				"find": []string{"prefix g"},
+				"last": []string{"prefix S"},
 				"name": []string{"prefix $"},
 				"new":  []string{"prefix C"},
-				"next": []string{"prefix )"},
-				"prev": []string{"prefix ("}}, Tab: spelled{"close": []string{"prefix &"},
+				"next": []string{"alt_down", "prefix )"},
+				"prev": []string{"alt_up", "prefix ("}}, Tab: spelled{"close": []string{"prefix &"},
 				"last":       []string{"prefix l"},
-				"move_group": []string{""},
+				"move_group": []string{"prefix G"},
 				"move_next":  []string{""},
 				"move_prev":  []string{""},
 				"name":       []string{"prefix ,"},
 				"new":        []string{"prefix c", "ctrl_shift_t"},
-				"next":       []string{"prefix n", "ctrl_tab"},
-				"prev":       []string{"prefix p", "ctrl_shift_tab"}}, Show: spelled{"tab_1": []string{"prefix 1"},
-				"tab_10": []string{"prefix 0"},
-				"tab_2":  []string{"prefix 2"},
-				"tab_3":  []string{"prefix 3"},
-				"tab_4":  []string{"prefix 4"},
-				"tab_5":  []string{"prefix 5"},
-				"tab_6":  []string{"prefix 6"},
-				"tab_7":  []string{"prefix 7"},
-				"tab_8":  []string{"prefix 8"},
-				"tab_9":  []string{"prefix 9"}}, Pane: spelled{"close": []string{"prefix x"},
+				"next":       []string{"prefix n", "alt_right"},
+				"prev":       []string{"prefix p", "alt_left"}}, Show: spelled{"tab_1": []string{"alt_1"},
+				"tab_10": []string{"alt_0"},
+				"tab_2":  []string{"alt_2"},
+				"tab_3":  []string{"alt_3"},
+				"tab_4":  []string{"alt_4"},
+				"tab_5":  []string{"alt_5"},
+				"tab_6":  []string{"alt_6"},
+				"tab_7":  []string{"alt_7"},
+				"tab_8":  []string{"alt_8"},
+				"tab_9":  []string{"alt_9"}}, Pane: spelled{"close": []string{"prefix x"},
 				"fill":        []string{"prefix z"},
-				"focus_down":  []string{"prefix down"},
-				"focus_left":  []string{"prefix left"},
-				"focus_right": []string{"prefix right"},
-				"focus_up":    []string{"prefix up"},
-				"split_down":  []string{"prefix \""},
-				"split_right": []string{"prefix %"},
-				"sync":        []string{""}}, Layout: spelled{"below": []string{"prefix alt_2"},
-				"beside":       []string{"prefix alt_1"},
-				"border_down":  []string{"prefix ctrl_down", "prefix alt_down"},
-				"border_left":  []string{"prefix ctrl_left", "prefix alt_left"},
-				"border_right": []string{"prefix ctrl_right", "prefix alt_right"},
-				"border_up":    []string{"prefix ctrl_up", "prefix alt_up"},
-				"main":         []string{"prefix alt_4"},
-				"rotate":       []string{"prefix ctrl_o"},
-				"swap_down":    []string{""},
-				"swap_left":    []string{"prefix {"},
-				"swap_right":   []string{"prefix }"},
-				"swap_up":      []string{""},
-				"tiled":        []string{"prefix alt_5"}}, Send: spelled{"group": []string{""},
+				"focus_down":  []string{"alt_j"},
+				"focus_left":  []string{"alt_h"},
+				"focus_right": []string{"alt_l"},
+				"focus_up":    []string{"alt_k"},
+				"split_down":  []string{"prefix -"},
+				"split_right": []string{"prefix \\"},
+				"sync":        []string{"prefix a"}}, Layout: spelled{"below": []string{"prefix b"},
+				"beside":       []string{"prefix v"},
+				"border_down":  []string{"ctrl_alt_j"},
+				"border_left":  []string{"ctrl_alt_h"},
+				"border_right": []string{"ctrl_alt_l"},
+				"border_up":    []string{"ctrl_alt_k"},
+				"main":         []string{"prefix m"},
+				"rotate":       []string{"alt_r"},
+				"swap_down":    []string{"prefix J"},
+				"swap_left":    []string{"prefix H"},
+				"swap_right":   []string{"prefix L"},
+				"swap_up":      []string{"prefix K"},
+				"tiled":        []string{"prefix t"}}, Send: spelled{"group": []string{"prefix @"},
 				"new":    []string{"prefix !"},
-				"next":   []string{""},
-				"prev":   []string{""},
-				"tab_1":  []string{""},
-				"tab_10": []string{""},
-				"tab_2":  []string{""},
-				"tab_3":  []string{""},
-				"tab_4":  []string{""},
-				"tab_5":  []string{""},
-				"tab_6":  []string{""},
-				"tab_7":  []string{""},
-				"tab_8":  []string{""},
-				"tab_9":  []string{""}}, View: spelled{"line_down": []string{"ctrl_shift_down"},
-				"line_up":      []string{"ctrl_shift_up"},
+				"next":   []string{"alt_shift_right"},
+				"prev":   []string{"alt_shift_left"},
+				"tab_1":  []string{"alt_!"},
+				"tab_10": []string{"alt_)"},
+				"tab_2":  []string{"alt_@"},
+				"tab_3":  []string{"alt_#"},
+				"tab_4":  []string{"alt_$"},
+				"tab_5":  []string{"alt_%"},
+				"tab_6":  []string{"alt_^"},
+				"tab_7":  []string{"alt_&"},
+				"tab_8":  []string{"alt_*"},
+				"tab_9":  []string{"alt_("}}, View: spelled{"line_down": []string{"prefix down", "ctrl_shift_down"},
+				"line_up":      []string{"prefix up", "ctrl_shift_up"},
 				"live":         []string{"prefix end", "shift_end"},
-				"page_down":    []string{"prefix page_down", "shift_page_down"},
-				"page_up":      []string{"prefix page_up", "shift_page_up"},
+				"page_down":    []string{"prefix page_down"},
+				"page_up":      []string{"prefix page_up", "alt_page_up"},
 				"search_back":  []string{"ctrl_shift_f"},
 				"search_forth": []string{"prefix /"},
-				"select":       []string{"prefix [", "prefix space", "ctrl_shift_space"},
+				"select":       []string{"prefix [", "ctrl_shift_space", "alt_page_down"},
 				"top":          []string{"prefix home", "shift_home"}}, Shell: spelled{"command_copy": []string{""},
 				"command_select": []string{""},
-				"failed_prev":    []string{""},
-				"output_copy":    []string{""},
+				"failed_prev":    []string{"prefix e"},
+				"output_copy":    []string{"prefix o"},
 				"output_select":  []string{""},
-				"prompt_next":    []string{""},
-				"prompt_prev":    []string{""}}, Clipboard: spelled{"copy": []string{"prefix y", "ctrl_shift_c"},
-				"list":          []string{"prefix =", "prefix #"},
+				"prompt_next":    []string{"ctrl_shift_page_down"},
+				"prompt_prev":    []string{"ctrl_shift_page_up"}}, Clipboard: spelled{"copy": []string{"prefix y", "ctrl_shift_c"},
+				"list":          []string{"prefix #"},
 				"paste":         []string{"prefix ]", "ctrl_shift_v"},
-				"paste_primary": []string{"shift_insert"}}, Window: spelled{"fullscreen": []string{"prefix f"},
-				"zoom_in":    []string{"ctrl_=", "ctrl_+"},
+				"paste_primary": []string{"prefix }", "shift_insert"}}, Window: spelled{"fullscreen": []string{"prefix f"},
+				"zoom_in":    []string{"prefix =", "ctrl_=", "ctrl_+"},
 				"zoom_out":   []string{"ctrl_-"},
-				"zoom_reset": []string{"ctrl_0"}}, Alterm: spelled{"cursor_find": []string{""},
+				"zoom_reset": []string{"prefix 0", "ctrl_0"}}, Alterm: spelled{"cursor_find": []string{"ctrl_ctrl"},
 				"detach": []string{"prefix d"},
 				"keys":   []string{"prefix ?", "prefix :"},
-				"list":   []string{"prefix s", "prefix w"},
+				"list":   []string{"prefix s"},
 				"reload": []string{"prefix r"}}, Program: spelled{}, List: spelled{"bottom": []string{"end"},
 				"choose":    []string{"enter"},
 				"copy":      []string{"y"},
@@ -317,7 +317,7 @@ func ownAs() (file, loose) {
 				History  int                "toml:\"history\""
 				Programs map[string][]Again "toml:\"programs\""
 			}{Every: 60, History: 0, Programs: map[string][]Again{}},
-			Strip: stripped[[]piece]{Row: "always", At: "foot", Align: "left", Style: "", Left: []piece{}, Tab: texted{Text: " {number}{ title}{marks} ", Style: "", When: ""}, Shown: texted{Text: "", Style: "", When: ""}, Bell: styled{Style: ""}, Unseen: styled{Style: ""}, Ended: marked{Mark: "", Style: ""}, Failed: marked{Mark: "", Style: ""}, Synced: marked{Mark: "=", Style: "bold #ffffff on #cd0000"}, Hidden: marked{Mark: "*", Style: "bold #000000 on #d7af00"}, Right: []piece{}}, Panes: struct {
+			Strip: stripped[[]piece]{Row: "always", At: "foot", Align: "left", Style: "#a9b1d6 on #262626", Left: []piece{}, Tab: texted{Text: " {number}{ title}{marks} ", Style: "#87d7d7", When: ""}, Shown: texted{Text: "", Style: "#000000 on #87d787", When: ""}, Bell: styled{Style: ""}, Unseen: styled{Style: "bold #ff8787"}, Ended: marked{Mark: "*", Style: "#9ece6a"}, Failed: marked{Mark: "x", Style: "#f7768e"}, Synced: marked{Mark: "=", Style: "bold #ffffff on #cd0000"}, Hidden: marked{Mark: "*", Style: "bold #000000 on #d7af00"}, Right: []piece{}}, Panes: struct {
 				Line    ruled "toml:\"line\""
 				Focused struct {
 					Kind   string "toml:\"kind\""
@@ -339,18 +339,18 @@ func ownAs() (file, loose) {
 				} "toml:\"prompt_failed\""
 				Label []string "toml:\"label\""
 				Step  int      "toml:\"step\""
-			}{Line: ruled{Kind: "light", Style: ""}, Focused: struct {
+			}{Line: ruled{Kind: "light", Style: "#444b6a"}, Focused: struct {
 				Kind   string "toml:\"kind\""
 				Nested string "toml:\"nested\""
 				Style  string "toml:\"style\""
-			}{Kind: "", Nested: "", Style: "#00cd00"}, Mark: "none", Arrows: struct {
+			}{Kind: "band", Nested: "", Style: "bold #00ffff"}, Mark: "none", Arrows: struct {
 				Up    string "toml:\"up\""
 				Down  string "toml:\"down\""
 				Left  string "toml:\"left\""
 				Right string "toml:\"right\""
-			}{Up: "", Down: "", Left: "", Right: ""}, Dim: false, Ground: "", Unfocused: "", PromptFailed: struct {
+			}{Up: "", Down: "", Left: "", Right: ""}, Dim: false, Ground: "#202030", Unfocused: "", PromptFailed: struct {
 				Ground string "toml:\"ground\""
-			}{Ground: ""}, Label: []string{}, Step: 5}, Cursor: struct {
+			}{Ground: "#3b1219"}, Label: []string{}, Step: 5}, Cursor: struct {
 				Color           string "toml:\"color\""
 				Block           drawn  "toml:\"block\""
 				Underline       drawn  "toml:\"underline\""
@@ -366,7 +366,7 @@ func ownAs() (file, loose) {
 					Lines string "toml:\"lines\""
 					Time  int    "toml:\"time\""
 				} "toml:\"find\""
-			}{Color: "", Block: drawn{Color: "", As: ""}, Underline: drawn{Color: "", As: ""}, Bar: drawn{Color: "", As: ""}, Shape: "", Blink: "program", BlinkTime: 530, BlinkRest: 15, PaneUnfocused: shaped{Shape: "none", Color: ""}, WindowUnfocused: shaped{Shape: "", Color: ""}, Find: struct {
+			}{Color: "", Block: drawn{Color: "#ff9e64", As: ""}, Underline: drawn{Color: "", As: ""}, Bar: drawn{Color: "#9ece6a", As: ""}, Shape: "", Blink: "program", BlinkTime: 530, BlinkRest: 15, PaneUnfocused: shaped{Shape: "none", Color: ""}, WindowUnfocused: shaped{Shape: "", Color: ""}, Find: struct {
 				Pane  string "toml:\"pane\""
 				Lines string "toml:\"lines\""
 				Time  int    "toml:\"time\""
@@ -378,7 +378,7 @@ func ownAs() (file, loose) {
 				Foreground string   "toml:\"foreground\""
 				Background string   "toml:\"background\""
 				Palette    []string "toml:\"palette\""
-			}{Foreground: "#c0c0c0", Background: "#000000", Palette: []string{"#000000", "#cd0000", "#00cd00", "#cdcd00", "#0000ee", "#cd00cd", "#00cdcd", "#e5e5e5", "#7f7f7f", "#ff0000", "#00ff00", "#ffff00", "#5c5cff", "#ff00ff", "#00ffff", "#ffffff"}}},
+			}{Foreground: "#a9b1d6", Background: "#1a1b26", Palette: []string{"#32344a", "#f7768e", "#9ece6a", "#e0af68", "#7aa2f7", "#ad8ee6", "#449dab", "#787c99", "#444b6a", "#ff7a93", "#b9f27c", "#ff9e64", "#7da6ff", "#bb9af7", "#0db9d7", "#acb0d0"}}},
 		loose{Window: struct {
 			Frontend     string "toml:\"frontend\""
 			Maximized    bool   "toml:\"maximized\""
@@ -423,7 +423,7 @@ func ownAs() (file, loose) {
 				List       any    "toml:\"list\""
 				Text       any    "toml:\"text\""
 				Select     any    "toml:\"select\""
-			}{Prefix: "ctrl_b", Nested: false, NestedForm: "full", Repeats: []any{"layout.border_left", "layout.border_right", "layout.border_up", "layout.border_down"}, RepeatTime: 700, TapTime: 500, Group: any(nil), Tab: any(nil), Show: any(nil), Pane: any(nil), Layout: any(nil), Send: any(nil), View: any(nil), Shell: any(nil), Clipboard: any(nil), Window: any(nil), Alterm: any(nil), Program: any(nil), List: any(nil), Text: any(nil), Select: any(nil)}, Line: struct {
+			}{Prefix: "`", Nested: true, NestedForm: "full", Repeats: []any{}, RepeatTime: 700, TapTime: 500, Group: any(nil), Tab: any(nil), Show: any(nil), Pane: any(nil), Layout: any(nil), Send: any(nil), View: any(nil), Shell: any(nil), Clipboard: any(nil), Window: any(nil), Alterm: any(nil), Program: any(nil), List: any(nil), Text: any(nil), Select: any(nil)}, Line: struct {
 				Edit      string "toml:\"edit\""
 				Begins    string "toml:\"begins\""
 				Clipboard bool   "toml:\"clipboard\""
@@ -455,7 +455,7 @@ func ownAs() (file, loose) {
 				History  int "toml:\"history\""
 				Programs any "toml:\"programs\""
 			}{Every: 60, History: 0, Programs: any(nil)},
-			Strip: stripped[any]{Row: "always", At: "foot", Align: "left", Style: "", Left: []any{}, Tab: texted{Text: " {number}{ title}{marks} ", Style: "", When: ""}, Shown: texted{Text: "", Style: "", When: ""}, Bell: styled{Style: ""}, Unseen: styled{Style: ""}, Ended: marked{Mark: "", Style: ""}, Failed: marked{Mark: "", Style: ""}, Synced: marked{Mark: "=", Style: "bold #ffffff on #cd0000"}, Hidden: marked{Mark: "*", Style: "bold #000000 on #d7af00"}, Right: []any{}}, Panes: struct {
+			Strip: stripped[any]{Row: "always", At: "foot", Align: "left", Style: "#a9b1d6 on #262626", Left: []any{}, Tab: texted{Text: " {number}{ title}{marks} ", Style: "#87d7d7", When: ""}, Shown: texted{Text: "", Style: "#000000 on #87d787", When: ""}, Bell: styled{Style: ""}, Unseen: styled{Style: "bold #ff8787"}, Ended: marked{Mark: "*", Style: "#9ece6a"}, Failed: marked{Mark: "x", Style: "#f7768e"}, Synced: marked{Mark: "=", Style: "bold #ffffff on #cd0000"}, Hidden: marked{Mark: "*", Style: "bold #000000 on #d7af00"}, Right: []any{}}, Panes: struct {
 				Line    ruled "toml:\"line\""
 				Focused struct {
 					Kind   string "toml:\"kind\""
@@ -477,18 +477,18 @@ func ownAs() (file, loose) {
 				} "toml:\"prompt_failed\""
 				Label any "toml:\"label\""
 				Step  int "toml:\"step\""
-			}{Line: ruled{Kind: "light", Style: ""}, Focused: struct {
+			}{Line: ruled{Kind: "light", Style: "#444b6a"}, Focused: struct {
 				Kind   string "toml:\"kind\""
 				Nested string "toml:\"nested\""
 				Style  string "toml:\"style\""
-			}{Kind: "", Nested: "", Style: "#00cd00"}, Mark: "none", Arrows: struct {
+			}{Kind: "band", Nested: "", Style: "bold #00ffff"}, Mark: "none", Arrows: struct {
 				Up    string "toml:\"up\""
 				Down  string "toml:\"down\""
 				Left  string "toml:\"left\""
 				Right string "toml:\"right\""
-			}{Up: "", Down: "", Left: "", Right: ""}, Dim: false, Ground: "", Unfocused: "", PromptFailed: struct {
+			}{Up: "", Down: "", Left: "", Right: ""}, Dim: false, Ground: "#202030", Unfocused: "", PromptFailed: struct {
 				Ground string "toml:\"ground\""
-			}{Ground: ""}, Label: []any{}, Step: 5}, Cursor: struct {
+			}{Ground: "#3b1219"}, Label: []any{}, Step: 5}, Cursor: struct {
 				Color           string "toml:\"color\""
 				Block           drawn  "toml:\"block\""
 				Underline       drawn  "toml:\"underline\""
@@ -504,7 +504,7 @@ func ownAs() (file, loose) {
 					Lines string "toml:\"lines\""
 					Time  int    "toml:\"time\""
 				} "toml:\"find\""
-			}{Color: "", Block: drawn{Color: "", As: ""}, Underline: drawn{Color: "", As: ""}, Bar: drawn{Color: "", As: ""}, Shape: "", Blink: "program", BlinkTime: 530, BlinkRest: 15, PaneUnfocused: shaped{Shape: "none", Color: ""}, WindowUnfocused: shaped{Shape: "", Color: ""}, Find: struct {
+			}{Color: "", Block: drawn{Color: "#ff9e64", As: ""}, Underline: drawn{Color: "", As: ""}, Bar: drawn{Color: "#9ece6a", As: ""}, Shape: "", Blink: "program", BlinkTime: 530, BlinkRest: 15, PaneUnfocused: shaped{Shape: "none", Color: ""}, WindowUnfocused: shaped{Shape: "", Color: ""}, Find: struct {
 				Pane  string "toml:\"pane\""
 				Lines string "toml:\"lines\""
 				Time  int    "toml:\"time\""
@@ -516,5 +516,5 @@ func ownAs() (file, loose) {
 				Foreground string "toml:\"foreground\""
 				Background string "toml:\"background\""
 				Palette    any    "toml:\"palette\""
-			}{Foreground: "#c0c0c0", Background: "#000000", Palette: []any{"#000000", "#cd0000", "#00cd00", "#cdcd00", "#0000ee", "#cd00cd", "#00cdcd", "#e5e5e5", "#7f7f7f", "#ff0000", "#00ff00", "#ffff00", "#5c5cff", "#ff00ff", "#00ffff", "#ffffff"}}}
+			}{Foreground: "#a9b1d6", Background: "#1a1b26", Palette: []any{"#32344a", "#f7768e", "#9ece6a", "#e0af68", "#7aa2f7", "#ad8ee6", "#449dab", "#787c99", "#444b6a", "#ff7a93", "#b9f27c", "#ff9e64", "#7da6ff", "#bb9af7", "#0db9d7", "#acb0d0"}}}
 }
