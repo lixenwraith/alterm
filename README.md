@@ -41,10 +41,10 @@ alterm settings
 makes your settings file, with every setting and what it is, or adds what the new alterm brings, and
 
 ```bash
-alterm replace
+alterm update
 ```
 
-puts the new alterm in the place of a server that runs, its sessions kept.
+puts the new alterm in the place of the one that runs, the server and then every window, with all that runs in them kept.
 
 [Settings in Lua](doc/settings.md#settings-in-lua) need Lua 5.4 or later, installed apart. On Windows alterm builds, and
 runs no session yet ([doc/todo.md](doc/todo.md)).
@@ -114,7 +114,7 @@ make verify    the gates: every build, vet, the tests, what each build links,
 - `core`: the boundary; `core/coretest`: its suite; `core/vt`: the core in Go; `core/clib`: a core from a C library;
   `core/capi`: the core in Go as one
 - `wire`: the protocol's messages and their bytes
-- `pty`: a program on a pseudo-terminal
+- `pty`: a program on a pseudo-terminal, and a file of memory for one to be handed
 - `server`: the sessions and the socket
 - `client`: a connection, the tree of groups, tabs and panes, and its copy of each screen shown
 - `view`: the screens of a tab's panes and the strip of tabs, laid out in cells

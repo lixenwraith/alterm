@@ -1,6 +1,7 @@
 package client
 
 import (
+	"cmp"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -102,9 +103,30 @@ func Kill(cfg config.Config, a Ask) error {
 	return err
 }
 
-// Replace has the server that runs become this binary, its sessions kept, and returns what
+// UpdateServer has the server that runs become this binary, its sessions kept, and returns what
 // it says of that
-func Replace(cfg config.Config) (string, error) {
+func UpdateServer(cfg config.Config) (string, error) {
+	return says(cfg, wire.WordBecome, func(wire.Message, error) error { return nil })
+}
+
+// UpdateClients has every client of the server that runs become this binary, and returns what it says of that. A server
+// that is another alterm than this keeps its clients: they would be none of its own.
+func UpdateClients(cfg config.Config) (string, error) {
+	return says(cfg, wire.WordClients, func(m wire.Message, err error) error {
+		is := "of another version"
+		if hello, ok := m.(*wire.Hello); ok && err == nil {
+			if hello.Alterm == core.Build {
+				return nil
+			}
+			is = cmp.Or(hello.Alterm, "of no version")
+		}
+		return fmt.Errorf("the server is an alterm %s, and this one %s: `alterm update` has both be this one", is, cmp.Or(core.Build, "of no version"))
+	})
+}
+
+// says asks the server that runs for what w has it do with this binary, once its Hello, of whatever version, is taken, and
+// returns what it answers
+func says(cfg config.Config, w wire.Word, takes func(hello wire.Message, err error) error) (string, error) {
 	self, err := os.Executable()
 	if err != nil {
 		return "", err
@@ -114,18 +136,23 @@ func Replace(cfg config.Config) (string, error) {
 		return "", err
 	}
 	defer conn.Close()
-	if _, err = conn.Write(wire.AppendWord(nil, wire.WordReplace, self)); err != nil {
-		return "", err
-	}
-	// It answers once it is this binary, or says why it is not: each thing it waits for
-	// has its bound. Its Hello, of whatever version, comes first.
+	// It answers once it did that, or says why it did not: each thing it waits for has its bound
 	var buf []byte
-	for {
+	for asked := false; ; {
 		kind, payload, rest, err := wire.Next(buf)
 		switch {
 		case err != nil:
 			return "", err
-		case kind == wire.TypeReplace:
+		case kind == wire.TypeHello && !asked:
+			if err := takes(wire.Parse(kind, payload)); err != nil {
+				return "", err
+			}
+			if _, err := conn.Write(wire.AppendWord(nil, w, self)); err != nil {
+				return "", err
+			}
+			asked, buf = true, rest
+			continue
+		case kind == wire.TypeWord:
 			w, text, err := wire.ParseWord(payload)
 			if err == nil && w != wire.WordDone {
 				err = fmt.Errorf("the server goes on as it was: %s", text)
@@ -167,7 +194,7 @@ func connect(start bool, cfg config.Config) (net.Conn, *reader, error) {
 		peer, other := errors.AsType[wire.PeerError](err)
 		switch {
 		case other && peer.Version > 0 && peer.Version < wire.Version:
-			return nil, nil, errors.New("the server is an older alterm: `alterm replace` puts this one in its place, its sessions kept")
+			return nil, nil, errors.New("the server is an older alterm: `alterm update` puts this one in its place, its sessions kept")
 		case other:
 			return nil, nil, errors.New("the server is another version of alterm: leave its sessions or use that version")
 		case more == 0 || !errors.Is(err, io.EOF) && !errors.Is(err, syscall.ECONNRESET) && !errors.Is(err, syscall.EPIPE):

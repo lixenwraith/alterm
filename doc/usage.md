@@ -89,7 +89,9 @@ alterm ls                            list the groups, their tabs and the session
                                      last command, and say once what a start brought back
 alterm kill [group | id]             end every session of a group, by its name, or session id, or the one it
                                      is run in
-alterm replace                       put this alterm in the running server's place, its sessions kept
+alterm update [server | client]      put this alterm in the running server's place, its sessions kept, and then
+                                     have every window and nested client start again as it; or the server alone,
+                                     or the clients of a server that is this alterm already
 alterm settings [-n]                 make the settings file, or add to it the keys it lacks, and say what was
                                      done; with -n say it alone
 ```
@@ -273,16 +275,33 @@ A file that alterm cannot use is left there as `sessions.last` and not tried aga
 
 Where your settings for this, `[restore]`, are [refused](settings.md#the-file) as the server starts, it leaves what was
 kept as it is, brings nothing back and keeps nothing. Mend them, end the shells you have, and start alterm again: all is
-back then. `alterm replace` is refused meanwhile, as the next server would write over it.
+back then. `alterm update` is refused meanwhile, as the next server would write over it.
 
 ## An update
 
-The server is the alterm it was started as, whatever is installed since. `alterm replace` puts the one you run in its
-place, and its sessions go on: a program sees a pause and nothing else. Where the server is older than the client the
-strip says so and names that command. A window that was open stays the older alterm, and its strip says that: close it
-and start alterm again.
+The server is the alterm it was started as, and so is each window, whatever is installed since. `alterm update`, run from
+anywhere, a pane of alterm's among them, puts the one you run in their place:
 
-Where the two speak other versions of the messages the clients end, and `alterm` shows the sessions again.
+```
+$ alterm update
+this alterm serves now: 5 sessions kept, held 6ms
+2 clients start again as this alterm
+```
+
+- **The server first.** Its sessions go on: a program sees a pause and nothing else. `alterm update server` ends there.
+- **Then each client**, a window or one nested in a terminal, over ssh too. It closes and opens again, the same process,
+  as large as it was, with its zoom, in full screen if it was, on its group, and with the
+  [last copies](settings.md#the-clipboard). What was scrolled back is at the live screen again, a selection is gone, and
+  what a window alone held for the clipboard goes with it, as when you close one. The settings are read anew.
+- `alterm update client` does that alone. The server has to be the very alterm you run, or it is refused:
+  `the server is an alterm v0.54.0, and this one v0.55.0`. A client that is that one already is left as it is.
+- A client from before v0.54.0 cannot start again by itself. The update says how many there are: leave each, and start
+  alterm again.
+
+Where the server is older than a client, or newer, the strip of that says so and names the command.
+
+Where the two speak other versions of the messages no client can stay as it is at the new server: each starts again as
+the new one, after `alterm update server` too. One from before v0.54.0 ends, and `alterm` shows the sessions again.
 
 ## Panes by a script
 

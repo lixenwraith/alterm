@@ -27,7 +27,7 @@ const (
 const leaderForm = "2"
 
 // another is why a server starts no session with a file that is no longer its own
-const another = "alterm's file is another version now: `alterm replace` makes the server that one, its sessions kept"
+const another = "alterm's file is another version now: `alterm update server` makes the server that one, its sessions kept"
 
 // self is this binary's path, read as the process starts: once another file has taken
 // its place the system has no name for it

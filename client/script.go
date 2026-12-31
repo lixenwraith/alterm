@@ -46,7 +46,7 @@ const (
 var unsized = size{80, 24}
 
 // errOlder is of a server from before there was what a script asks
-var errOlder = errors.New("the server is an older alterm: `alterm replace` puts this one in its place, its sessions kept")
+var errOlder = errors.New("the server is an older alterm: `alterm update` puts this one in its place, its sessions kept")
 
 // enter connects a script to the server, one started where start is set and none runs
 func enter(cfg config.Config, start bool) (*errand, error) {

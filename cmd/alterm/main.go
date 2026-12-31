@@ -25,7 +25,7 @@ import (
 // what of them it opened without; and whether that build opens it wherever it is started
 // (gui_default.go)
 var (
-	openWindow      func(cfg config.Config) (terminal.Terminal, error)
+	openWindow      func(cfg config.Config, again *client.Again) (terminal.Terminal, error)
 	windowByDefault bool
 )
 
@@ -64,13 +64,7 @@ var verbs = [...]verb{
 		return err
 	}},
 	{"kill", "[group | id]", "end every session of a group, by its name, or session id, or the one it is run in", killed, end},
-	{"replace", "", "put this alterm in the running server's place, its sessions kept", none, func(cfg config.Config, _ client.Ask) error {
-		said, err := client.Replace(cfg)
-		if err == nil {
-			fmt.Println(said)
-		}
-		return err
-	}},
+	{"update", "[server | client]", "put this alterm in the running server's place, its sessions kept, and then have every window and nested client start again as it; or the server alone, or the clients of a server that is this alterm already", updated, acts},
 	{"settings", "[-n]", "make the settings file, or add to it the keys it lacks, and say what was done; with -n say it alone", func(_ *client.Ask, args []string) error {
 		if dry = len(args) > 0 && args[0] == "-n"; dry {
 			args = args[1:]
@@ -96,6 +90,7 @@ func main() {
 	nested := flag.Bool("nested", false, "draw in the terminal alterm was started from")
 	serve := flag.Bool("server", false, "be the server: a client starts one where none runs")
 	anyway := flag.Bool("anyway", false, "with -server, go on without what the settings are refused for, as the client that started it does")
+	again := flag.Int("again", 0, "be the client that an update starts again, which was as the file at this `descriptor` says")
 	file := flag.String("config", "", "read the settings from `file`, not "+config.Path()+", nor where there is none ./alterm.toml")
 	flag.Usage = usage
 	flag.Parse()
@@ -138,7 +133,20 @@ func main() {
 	case *nested:
 		asked = config.FrontendNested
 	}
-	if err := run(cfg, ask); err != nil {
+	if *again > 0 {
+		if ask.Again, err = client.ReadAgain(os.NewFile(uintptr(*again), "again")); err != nil {
+			ask.Again, cfg.Says = new(client.Again), err.Error()
+		}
+	}
+	err = run(cfg, ask)
+	if as, ok := errors.AsType[*client.Becomes](err); ok {
+		args := []string{map[bool]string{true: "-window", false: "-nested"}[as.Window]}
+		if *file != "" {
+			args = append(args, "-config", *file)
+		}
+		err = as.Exec(args...)
+	}
+	if err != nil {
 		fail(err)
 	}
 }
@@ -200,6 +208,31 @@ func named(ask *client.Ask, args []string) error {
 	id, err := numbered(args[0])
 	ask.Session = id
 	return err
+}
+
+// updated takes what of alterm is updated, the server and then its clients where nothing is named
+func updated(_ *client.Ask, args []string) error {
+	steps := []func(config.Config) (string, error){client.UpdateServer, client.UpdateClients}
+	switch what := strings.Join(args, " "); {
+	case len(args) == 0:
+	case what == "server":
+		steps = steps[:1]
+	case what == "client":
+		steps = steps[1:]
+	default:
+		return errors.New("it takes server, client or nothing")
+	}
+	act = func(cfg config.Config) error {
+		for _, step := range steps {
+			said, err := step(cfg)
+			if err != nil {
+				return err
+			}
+			fmt.Println(said)
+		}
+		return nil
+	}
+	return nil
 }
 
 // killed is named, or with nothing named the session it is run in
@@ -284,7 +317,7 @@ func show(cfg config.Config, ask client.Ask) error {
 		return err
 	}
 	if front == config.FrontendWindow {
-		return client.Run(func() (terminal.Terminal, error) { return openWindow(cfg) }, cfg, ask)
+		return client.Run(func() (terminal.Terminal, error) { return openWindow(cfg, ask.Again) }, cfg, ask)
 	}
 	// A terminal that goes is a read or a write that fails, and a signal, in any order. The
 	// signal is held: one that comes last would end alterm ahead of its words.

@@ -2,7 +2,7 @@
 
 // Command bench measures alterm end to end: a program's bytes through its pseudo-terminal,
 // the server, the socket and a client nested on a terminal that counts what it is sent and
-// drops it; a key from that terminal to the screen; an idle session; the server replaced.
+// drops it; a key from that terminal to the screen; an idle session; the server updated.
 // tmux nested alike is the reference, and the program alone on that terminal the floor.
 // doc/bench.md holds what it measured.
 package main
@@ -48,7 +48,7 @@ func main() {
 	flag.IntVar(&d.rounds, "rounds", 6, "the `rounds`, each running every row in turn, one row later than the last")
 	rowNames := flag.String("rows", "pty,alterm,control,search,tmux", "the rows, of "+names(rows[:], func(r row) string { return r.name }))
 	loads := flag.String("workloads", names(workloads[:], func(w workload) string { return w.name }), "the workloads")
-	measures := flag.String("measure", "path,key,idle", "what to measure: the path's throughput, a key to the screen, an idle session; and replace, the server replaced")
+	measures := flag.String("measure", "path,key,idle", "what to measure: the path's throughput, a key to the screen, an idle session; and update, the server updated to itself")
 	size := flag.String("size", "240x66", "the screen's `columns x rows`")
 	flag.IntVar(&d.mib, "mib", 128, "each workload's size, in MiB")
 	flag.IntVar(&d.keys, "keys", 200, "the keys timed a run")
@@ -241,10 +241,10 @@ var measures = [...]measure{
 	{"idle", func(*driver) []string { return []string{"idle"} }, (*driver).idleRun, []unit{
 		{"server-wakeups/s", "server wakeups/s"}, {"client-wakeups/s", "client wakeups/s"},
 		{"server-us/s", "server CPU µs/s"}, {"client-us/s", "client CPU µs/s"}}},
-	{"replace", func(*driver) []string {
+	{"update", func(*driver) []string {
 		return strings.Split(names(fills[:], func(f filled) string { return f.name }), ",")
 	},
-		(*driver).replace, []unit{{"waits-ms", "a program waits, ms"}, {"whole-ms", "asked to done, ms"},
+		(*driver).update, []unit{{"waits-ms", "a program waits, ms"}, {"whole-ms", "asked to done, ms"},
 			{"server-MiB", "server, MiB"}, {"peak-MiB", "both at the peak"}, {"crossed-MiB", "crossed, MiB"}}},
 }
 
@@ -281,7 +281,7 @@ func (d *driver) drive() error {
 					if m.name == "idle" && (row.name == "pty" || row.name == "search") {
 						continue // no server and no client to idle, or none that does
 					}
-					if m.name == "replace" && row.name != "alterm" && row.name != "control" {
+					if m.name == "update" && row.name != "alterm" && row.name != "control" {
 						continue
 					}
 					fig, err := m.run(d, table, row, round)

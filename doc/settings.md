@@ -134,15 +134,15 @@ names them all, and changes nothing.
 
 ### Settings read again
 
-An open window keeps the settings it began with, and stays the alterm it was started as: `alterm replace` changes the
-server alone. A setting that only the newer alterm has is unknown to that window, so its strip says that a newer one
-serves, and a reload takes what the older one knows. Close the window and start alterm again to have the new one.
+An open window keeps the settings it began with. After [`alterm update server`](usage.md#an-update) it is an older alterm
+than the server, to which a setting that only the newer one has is unknown: its strip says so, and a reload takes what it
+knows. `alterm update client` has it be the new one, with the settings as they are by then.
 
 The command `alterm.reload` reads the file again, and this client is then
 as the file has it, at once, but for these:
 
 - at alterm's next start: `[window]` `frontend`, `maximized` and `vsync`, and `[fonts]`
-- at the server's next start, or `alterm replace`: `[session]` `shell` and `history`, `[clipboard]` `program_paste`,
+- at the server's next start, or `alterm update`: `[session]` `shell` and `history`, `[clipboard]` `program_paste`,
   and `[restore]`
 
 The strip says what came of it, until a key:
@@ -487,7 +487,7 @@ kept = 20
 ```
 
 **A copy may be a password**, one that a password manager made too. So none is kept until you say so. They are in this
-client's memory alone, in no file, and go as it ends.
+client's memory alone, in no file, and go as it ends. [`alterm update`](usage.md#an-update) hands them on in memory.
 
 ## Links
 

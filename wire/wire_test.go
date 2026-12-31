@@ -77,7 +77,7 @@ func TestAMessageParsesBackAsItWasSent(t *testing.T) {
 		&Facts{Pane: Pane{ID: 9, Copies: 2, Rang: true, Program: "sh", Title: "t", Dir: "/", Host: "h", Command: Command{Mark: 3, Status: -1, Began: 5}},
 			CursorColor: 1<<24 | 0x102030, Line: strings.Repeat("\x1b", core.LineMost)},
 		&Facts{Pane: Pane{ID: 9, Synced: true, Reads: true}}, &Facts{Pane: Pane{ID: 9, Reads: true}}, &Facts{Pane: Pane{ID: 9, NoEcho: true}},
-		&Watch{}, &Watch{Reports: true}, &Watch{Answers: true}, &Watch{Script: true}, &Watch{Hellos: true}, &Watch{Lines: true}, &Watch{Reports: true, Script: true, Hellos: true, Lines: true}, &Line{Session: 1 << 31, N: -1}, &Line{Session: 2, N: 9, X: 1 << 16, Text: "a\x1b字"},
+		&Watch{}, &Watch{Reports: true}, &Watch{Answers: true}, &Watch{Script: true}, &Watch{Hellos: true}, &Watch{Lines: true}, &Watch{Follows: true}, &Watch{Reports: true, Script: true, Hellos: true, Lines: true, Follows: true}, &Become{}, &Become{Path: "/a b/é"}, &Line{Session: 1 << 31, N: -1}, &Line{Session: 2, N: 9, X: 1 << 16, Text: "a\x1b字"},
 		&Start{Attach: Attach{Cols: 1, Rows: 1, Dir: "/", Argv: []string{"sh"}, N: 3, Place: Place{Side: SideLeft, To: 9}}, Stay: true}, &Start{},
 		&Typed{Session: 9, Text: "a\x00\xff\n", Event: terminal.Event{Type: terminal.EventKey, Key: terminal.KeyEnter}}, &Typed{Session: 9},
 		&Typed{Session: 9, Event: terminal.Event{Type: terminal.EventPaste, Text: "a\nb"}},
@@ -124,15 +124,15 @@ func TestAFrameOrAPeerOfAnotherKindIsRefused(t *testing.T) {
 
 // The words of a hand-over are no message, and their bytes are those every version reads
 func TestTheWordsOfAHandOverHoldStill(t *testing.T) {
-	frame := AppendWord(nil, WordReplace, "/bin/alterm")
+	frame := AppendWord(nil, WordBecome, "/bin/alterm")
 	if want := "\x11\x00\x00\x00\xffaltm\x01/bin/alterm"; string(frame) != want {
 		t.Errorf("the ask is %q, want %q", frame, want)
 	}
 	kind, payload, rest, err := Next(frame)
-	if _, perr := Parse(kind, payload); kind != TypeReplace || err != nil || len(rest) != 0 || perr == nil {
+	if _, perr := Parse(kind, payload); kind != TypeWord || err != nil || len(rest) != 0 || perr == nil {
 		t.Errorf("it splits into type %d, %v, %d bytes left, a message: %v", kind, err, len(rest), perr == nil)
 	}
-	if w, text, err := ParseWord(payload); w != WordReplace || text != "/bin/alterm" || err != nil {
+	if w, text, err := ParseWord(payload); w != WordBecome || text != "/bin/alterm" || err != nil {
 		t.Errorf("it says %d and %q, %v", w, text, err)
 	}
 	for _, payload := range []string{"", "alt", "altm", "blah\x01x"} {
@@ -209,6 +209,14 @@ func TestATabThatIsNoWholeIsRefused(t *testing.T) {
 // ahead of by their time, of those behind a tag, or at one, and of one changed since as of its commit.
 // One whose build names none is neither.
 func TestAnAltermIsOlderAsItsBuildWasMade(t *testing.T) {
+	for _, of := range []struct {
+		a, b string
+		same bool
+	}{{"v0.54.0", "v0.54.0", true}, {"v0.54.0", "v0.54.1", false}, {"", "", false}, {"v0.0.0-20270102030405-abcdefabcdef+dirty", "v0.0.0-20270102030405-abcdefabcdef+dirty", false}} {
+		if Same(of.a, of.b) != of.same {
+			t.Errorf("%q and %q are the same: %v", of.a, of.b, !of.same)
+		}
+	}
 	for _, tool := range []string{"go", "git"} {
 		if _, err := exec.LookPath(tool); err != nil {
 			t.Skip(err)

@@ -64,7 +64,7 @@ func TestAClientTellsAnOlderServerFromANewer(t *testing.T) {
 		answers []func(net.Conn)
 		want    string
 	}{
-		{"older", []func(net.Conn){hello(wire.Version - 1)}, "`alterm replace`"},
+		{"older", []func(net.Conn){hello(wire.Version - 1)}, "`alterm update`"},
 		{"newer", []func(net.Conn){hello(wire.Version + 1)}, "leave its sessions or use that version"},
 		{"closed on, then there", []func(net.Conn){closes, hello(wire.Version)}, ""},
 		{"closed on for ever", []func(net.Conn){closes, closes, closes}, "the server's hello: "},
@@ -126,7 +126,7 @@ func TestAServerAskedToBeReplacedIsBelieved(t *testing.T) {
 			b := make([]byte, 4096)
 			n, _ := nc.Read(b)
 			kind, payload, _, _ := wire.Next(b[:n])
-			if w, text, _ := wire.ParseWord(payload); kind == wire.TypeReplace && w == wire.WordReplace {
+			if w, text, _ := wire.ParseWord(payload); kind == wire.TypeWord && w == wire.WordBecome {
 				asked <- text
 			}
 			nc.Write(wire.AppendWord(nil, w, text))
@@ -136,17 +136,50 @@ func TestAServerAskedToBeReplacedIsBelieved(t *testing.T) {
 		nc.Write(wire.Append(nil, &wire.Hello{}))
 		nc.Read(make([]byte, 1))
 	})
-	if said, err := Replace(unthemed()); said != "2 sessions kept" || err != nil {
+	if said, err := UpdateServer(unthemed()); said != "2 sessions kept" || err != nil {
 		t.Errorf("%q, %v", said, err)
 	}
 	if path := <-asked; !strings.HasPrefix(path, "/") {
 		t.Errorf("the server is asked to become %q", path)
 	}
-	if _, err := Replace(unthemed()); err == nil || !strings.Contains(err.Error(), "goes on as it was: no room") {
+	if _, err := UpdateServer(unthemed()); err == nil || !strings.Contains(err.Error(), "goes on as it was: no room") {
 		t.Errorf("refused: %v", err)
 	}
-	if _, err := Replace(unthemed()); err == nil || !strings.Contains(err.Error(), "older than v0.21.0") {
+	if _, err := UpdateServer(unthemed()); err == nil || !strings.Contains(err.Error(), "older than v0.21.0") {
 		t.Errorf("closed on: %v", err)
+	}
+}
+
+// The clients alone are updated of a server that says it is this very alterm: any other is asked nothing, and what to do
+// is said
+func TestTheClientsAreUpdatedOfTheSameAltermAlone(t *testing.T) {
+	defer func(is string) { core.Build = is }(core.Build)
+	for _, of := range []struct {
+		build, server string
+		version       byte
+		want          string // of the refusal, "" for none
+	}{
+		{"v0.54.0", "v0.54.0", wire.Version, ""}, {"", "", wire.Version, ""},
+		{"v0.54.0", "v0.53.1", wire.Version, "the server is an alterm v0.53.1, and this one v0.54.0: `alterm update` has both be this one"},
+		{"", "v0.54.0", wire.Version, "an alterm v0.54.0, and this one of no version"},
+		{"v0.54.0", "v0.54.0", wire.Version + 1, "an alterm of another version, and this one v0.54.0"},
+	} {
+		hello := wire.Append(nil, &wire.Hello{Alterm: of.server})
+		hello[9], core.Build = of.version, of.build
+		asked := make(chan wire.Word, 1)
+		serves(t, func(nc net.Conn) {
+			nc.Write(hello)
+			b := make([]byte, 4096)
+			n, _ := nc.Read(b)
+			_, payload, _, _ := wire.Next(b[:n])
+			w, _, _ := wire.ParseWord(payload)
+			asked <- w
+			nc.Write(wire.AppendWord(nil, wire.WordDone, "1 client"))
+		})
+		said, err := UpdateClients(unthemed())
+		if w := <-asked; of.want == "" && (err != nil || said != "1 client" || w != wire.WordClients) || of.want != "" && (err == nil || !strings.Contains(err.Error(), of.want) || w != 0) {
+			t.Errorf("%+v: %q, %v, asked the word %d", of, said, err, w)
+		}
 	}
 }
 

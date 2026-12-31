@@ -271,7 +271,7 @@ func windowsOf(t *testing.T, cfg config.Config, n int) (terms []terminal.Termina
 	for range n {
 		go func() {
 			ends <- client.Run(func() (terminal.Terminal, error) {
-				term, err := openWindow(cfg)
+				term, err := openWindow(cfg, nil)
 				opened <- term
 				return term, err
 			}, cfg, client.Ask{New: true})
@@ -604,7 +604,7 @@ func TestTheWindowDrawsWhatHackLacksWithTheFacesThatOpen(t *testing.T) {
 		} {
 			cfg := config.Default()
 			cfg.FallbackFonts, cfg.SystemFonts = c.fonts, c.system
-			term, _ := openWindow(cfg)
+			term, _ := openWindow(cfg, nil)
 			if term == nil {
 				t.Skip("no window opens")
 			}
@@ -638,7 +638,7 @@ func TestTheWindowOpensWithoutAFontThatDoesNot(t *testing.T) {
 	onEach(t, func(t *testing.T, on *stage) {
 		cfg := config.Default()
 		cfg.FallbackFonts = []string{"/nowhere.ttf"}
-		term, err := openWindow(cfg)
+		term, err := openWindow(cfg, nil)
 		if term == nil {
 			t.Skip("no window opens")
 		}
@@ -669,8 +669,8 @@ func TestAWindowHasNoGuard(t *testing.T) {
 	onEach(t, func(t *testing.T, on *stage) {
 		open, opened, drawn := openWindow, false, make(chan []terminal.Cell, 1)
 		defer func() { openWindow = open }()
-		openWindow = func(cfg config.Config) (terminal.Terminal, error) {
-			term, err := open(cfg)
+		openWindow = func(cfg config.Config, _ *client.Again) (terminal.Terminal, error) {
+			term, err := open(cfg, nil)
 			if opened = term != nil; !opened {
 				return nil, err
 			}
@@ -725,7 +725,7 @@ func TestAWindowAndATerminalShowOneGroup(t *testing.T) {
 		o.shows(t, "ready")
 		drawn, opened := make(chan []terminal.Cell, 1), make(chan terminal.Terminal, 1)
 		go client.Run(func() (terminal.Terminal, error) {
-			term, err := openWindow(cfg)
+			term, err := openWindow(cfg, nil)
 			if err != nil {
 				opened <- nil
 				return nil, err
@@ -1092,6 +1092,61 @@ func TestAWindowAskedToEndLeavesItsTabs(t *testing.T) {
 			if left := sessions(cfg); len(left) != 2 || syscall.Kill(never, 0) != nil {
 				t.Fatalf("alterm asked to end by %s, there is %q", ends.how, left)
 			}
+		}
+	}, "xdotool")
+}
+
+// An update has the window that is open begin again in the process it was, on its group, with its zoom and its grid, so that
+// the program there is told no other size, and the next key typed is that one's
+func TestAnUpdateOpensTheWindowAsItWas(t *testing.T) {
+	onEach(t, func(t *testing.T, on *stage) {
+		told := filepath.Join(t.TempDir(), "told")
+		cfg := own(t, fmt.Sprintf("trap 'stty size >>\"%[1]s\"' WINCH\nstty size >>\"%[1]s\"\nwhile :; do read -r x && echo \"read $x\" >>\"%[1]s\"; done\n", told), "")
+		alterm := exec.Command(os.Args[0], "-window", "-config", cfg.File)
+		if err := alterm.Start(); err != nil {
+			t.Fatal(err)
+		}
+		defer alterm.Process.Kill()
+		says := func() []string {
+			text, _ := os.ReadFile(told)
+			return strings.Split(strings.TrimSpace(string(text)), "\n")
+		}
+		until := func(line string, x11, wayland []string) { // a window just mapped loses the first keys
+			t.Helper()
+			key := map[bool][]string{false: append([]string{"xdotool", "key"}, x11...), true: append([]string{"wtype"}, wayland...)}[on.wayland]
+			for end := time.Now().Add(20 * time.Second); !slices.Contains(says(), line); time.Sleep(200 * time.Millisecond) {
+				if time.Now().After(end) {
+					t.Fatalf("the program was told %q, want %q", says(), line)
+				}
+				if len(says()) > 0 && says()[0] != "" {
+					exec.Command(key[0], key[1:]...).Run()
+				}
+			}
+		}
+		until("25 87", []string{"ctrl+minus"}, []string{"-M", "ctrl", "-k", "minus"}) // a line of 22 pixels
+		time.Sleep(500 * time.Millisecond)                                            // for one more that was pressed
+		sizes := says()
+		out, err := exec.Command(os.Args[0], "-config", cfg.File, "update").CombinedOutput()
+		if err != nil || !strings.HasSuffix(strings.TrimSpace(string(out)), "\n1 client starts again as this alterm") {
+			t.Fatalf("the update says %q, %v", out, err)
+		}
+		for end := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+			is, _ := exec.Command("ps", "-ww", "-o", "args=", "-p", strconv.Itoa(alterm.Process.Pid)).Output()
+			if strings.Contains(string(is), " -window -config "+cfg.File+" -again ") {
+				break
+			}
+			if time.Now().After(end) {
+				t.Fatalf("the window's process is %q", is)
+			}
+		}
+		until("read ", []string{"Return"}, []string{"-k", "Return"})
+		if after := slices.DeleteFunc(says(), func(l string) bool { return strings.HasPrefix(l, "read") }); !slices.Equal(after, sizes) {
+			t.Errorf("the program was told the sizes %q as it began again, and %q before", after, sizes)
+		}
+		until("27 95", []string{"ctrl+minus"}, []string{"-M", "ctrl", "-k", "minus"}) // a line of 20 pixels, in as many as 87 by 26 of 22 took
+		alterm.Process.Signal(syscall.SIGTERM)
+		if err := alterm.Wait(); err != nil {
+			t.Errorf("begun again and asked to end it ends with %v", err)
 		}
 	}, "xdotool")
 }

@@ -389,7 +389,7 @@ func TestRowsAreReadThoughLinesComeBetweenAnswers(t *testing.T) {
 // is told of in its time, and either is no hang: status 1
 func TestAServerThatDoesNotKnowAScriptIsToldOf(t *testing.T) {
 	t.Setenv("ALTERM_SESSION", "1")
-	const older = "the server is an older alterm: `alterm replace` puts this one in its place, its sessions kept"
+	const older = "the server is an older alterm: `alterm update` puts this one in its place, its sessions kept"
 	for _, of := range []struct{ name, args, says string }{
 		{"older", "split right", "the server closed the connection: it ended, or " + older},
 		{"older", "new -d", "the server closed the connection: it ended, or " + older},

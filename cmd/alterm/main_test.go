@@ -86,12 +86,13 @@ func TestTheArgumentsNameACommand(t *testing.T) {
 		{[]string{"ls"}, "ls", client.Ask{}},
 		{[]string{"kill", "3"}, "kill", client.Ask{Session: 3}},
 		{[]string{"kill", "dev"}, "kill", client.Ask{Group: "dev"}},
+		{[]string{"update"}, "update", client.Ask{}}, {[]string{"update", "server"}, "update", client.Ask{}}, {[]string{"update", "client"}, "update", client.Ask{}},
 	} {
 		if v, ask, err := parse(c.args); err != nil || v.name != c.verb || !reflect.DeepEqual(ask, c.ask) {
 			t.Errorf("%q: %q, %+v, %v; want %q, %+v", c.args, v.name, ask, err, c.verb, c.ask)
 		}
 	}
-	for _, args := range [][]string{{"attach"}, {"attach", ""}, {"attach", "0"}, {"kill", "4294967296"}, {"kill", "1", "2"}, {"new", "-group"}, {"new", "-group", "a\n"}, {"ls", "-l"}, {"run"}} {
+	for _, args := range [][]string{{"attach"}, {"attach", ""}, {"attach", "0"}, {"kill", "4294967296"}, {"kill", "1", "2"}, {"new", "-group"}, {"new", "-group", "a\n"}, {"ls", "-l"}, {"run"}, {"update", "all"}, {"update", ""}, {"update", "server", "client"}, {"replace"}} {
 		if v, _, err := parse(args); err == nil {
 			t.Errorf("%q: read as %q", args, v.name)
 		}
@@ -548,13 +549,13 @@ link) printf '\033]8;;https://example.org/\033\\a link\033]8;;\033\\ \033[4:3;58
 		cfg := own(t, script, "pointer.nested = \"alterm\"\n[keys.pane]\nsplit_right = \"prefix |\"\nfocus_right = \"prefix o\"\n[keys.view]\nsearch_back = \"prefix ?\"\nline_down = \"prefix down\"\n")
 		o, ended := nest(cfg, client.Ask{New: true})
 		last := o.shown()
-		o.shows(t, "ready") // from here on there is a server to replace
+		o.shows(t, "ready") // from here on there is a server to update
 		for i, s := range steps {
 			replaced := make(chan error, 1)
 			if after := time.Duration(rand.IntN(12000)) * time.Microsecond; moves {
 				go func() {
 					time.Sleep(after)
-					_, err := client.Replace(cfg)
+					_, err := client.UpdateServer(cfg)
 					replaced <- err
 				}()
 			}

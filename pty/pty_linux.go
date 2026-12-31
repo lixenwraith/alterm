@@ -173,3 +173,15 @@ func holds(pid int, tty string) bool {
 		return (of == tty || of == "/dev/tty") && f.Name() != "1" && f.Name() != "2"
 	})
 }
+
+// Memory is a file of memory alone, of no name and of no program's to run
+func Memory() (*os.File, error) {
+	fd, err := unix.MemfdCreate("alterm", unix.MFD_CLOEXEC|unix.MFD_NOEXEC_SEAL)
+	if errors.Is(err, unix.EINVAL) { // a kernel before 6.3 seals none so
+		fd, err = unix.MemfdCreate("alterm", unix.MFD_CLOEXEC)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return os.NewFile(uintptr(fd), "memory"), nil
+}

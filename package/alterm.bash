@@ -4,14 +4,15 @@ _alterm() {
 	COMPREPLY=()
 	for ((at = 1; at < COMP_CWORD; at++)); do
 		case ${COMP_WORDS[at]} in
-		-config) ((at++)) ;;
+		-config|-again) ((at++)) ;;
 		-*) ;;
 		*) verb=${COMP_WORDS[at]}; break ;;
 		esac
 	done
 	case $verb:$prev in
 	:-config) compopt -o default; return ;;
-	:*) mapfile -t COMPREPLY < <(compgen -W '-anyway -config -nested -server -window attach new ls kill replace settings split type press read facts focus swap send layout sync' -- "$cur"); return ;;
+	:-again) return ;;
+	:*) mapfile -t COMPREPLY < <(compgen -W '-again -anyway -config -nested -server -window attach new ls kill update settings split type press read facts focus swap send layout sync' -- "$cur"); return ;;
 	attach:attach|kill:kill|new:-group|send:-group) ;;
 	split:-pane|type:-pane|press:-pane|read:-pane|facts:-pane|focus:-pane|swap:-pane|send:-pane|layout:-pane|sync:-pane)
 		mapfile -t COMPREPLY < <(compgen -W "$(alterm ls 2>/dev/null | sed -n 's/^    \([0-9]*\):.*/\1/p')" -- "$cur"); return ;;
@@ -23,6 +24,7 @@ _alterm() {
 	send:*) mapfile -t COMPREPLY < <(compgen -W '-pane -group -tab left right up down' -- "$cur"); return ;;
 	layout:*) mapfile -t COMPREPLY < <(compgen -W '-pane beside below tiled main' -- "$cur"); return ;;
 	sync:*) mapfile -t COMPREPLY < <(compgen -W '-pane on off' -- "$cur"); return ;;
+	update:update) mapfile -t COMPREPLY < <(compgen -W 'server client' -- "$cur"); return ;;
 	settings:settings) mapfile -t COMPREPLY < <(compgen -W '-n' -- "$cur"); return ;;
 	new:*)
 		((at++))

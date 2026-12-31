@@ -15,8 +15,13 @@ lays out its frames and `config` reads its settings.
   that has its lock a moment before it listens.
 - The server's `Hello` says which alterm it is. Of an older one than this (`wire.Older`) the strip names what puts this
   one in its place, until a key, or until another that takes the place says a `Hello` of its own (`client.serves`). Of a
-  newer one, which `alterm replace` leaves an open window with, it says to start this one again; a file that is refused
-  is read by that window as far as it knows it (`Config.Known`), as what it does not know may be the newer one's.
+  newer one, which `alterm update server` leaves an open window with, it names `alterm update client`; a file that is
+  refused is read by that window as far as it knows it (`Config.Known`), as what it does not know may be the newer one's.
+- Told to `Become` a binary (`client/again.go`) a client ends as by `alterm.detach`, its terminal given back, and becomes
+  that by exec(2) (`Becomes.Exec`): the process a shell waits for, or a desktop started, is the same. What it was goes
+  along in a file of memory (`pty.Memory`), as the copies kept are in memory alone, whose descriptor `-again` names. That
+  is TOML, of which a binary takes the keys it knows, so that the two may be of any versions. A path with no program there
+  is said on the strip, and the client goes on.
 - `Hello` each way, then a `Watch`, whose first `Tree` has every group. `alterm` shows the
   `Last`, or starts a session in `main` where there is none, and `attach` the group asked for,
   its tab and its pane where that is a session's; `new` starts one, whose group it shows once

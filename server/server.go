@@ -326,6 +326,9 @@ type conn struct {
 	heard                 int
 	lines                 atomic.Bool // it is told of what an editor said it holds
 	hellos, greets        bool        // it is told by a Hello that another alterm serves, and is owed that
+	is                    string      // the alterm it said that it is, "" where another server heard that
+	follows               bool        // it takes a Become
+	becomes               string      // and is owed one, of this path
 	told                  uint64
 	did, said             uint32
 	group                 uint32
@@ -556,8 +559,8 @@ func (c *conn) frame() (wire.Type, []byte, error) {
 // message only a server sends, or none before a Hello, ends it, and so does the
 // ask to become another binary, which stands in a Hello's place
 func (c *conn) handle(kind wire.Type, payload []byte) bool {
-	if kind == wire.TypeReplace && !c.hello {
-		c.replace(payload)
+	if kind == wire.TypeWord && !c.hello {
+		c.word(payload)
 		return false
 	}
 	m, err := wire.Parse(kind, payload)
@@ -565,7 +568,12 @@ func (c *conn) handle(kind wire.Type, payload []byte) bool {
 		return false
 	}
 	if !c.hello {
-		_, c.hello = m.(*wire.Hello)
+		var hello *wire.Hello
+		if hello, c.hello = m.(*wire.Hello); c.hello {
+			c.s.mu.Lock()
+			c.is = hello.Alterm
+			c.s.mu.Unlock()
+		}
 		return c.hello
 	}
 	switch m := m.(type) {
@@ -589,7 +597,7 @@ func (c *conn) handle(kind wire.Type, payload []byte) bool {
 		})
 	case *wire.Watch:
 		c.s.mu.Lock()
-		c.watches, c.whole, c.told, c.reports, c.script, c.hellos = true, true, 0, m.Reports, m.Script, m.Hellos
+		c.watches, c.whole, c.told, c.reports, c.script, c.hellos, c.follows = true, true, 0, m.Reports, m.Script, m.Hellos, m.Follows
 		c.answers.Store(m.Answers)
 		c.lines.Store(m.Lines)
 		c.owed(c.did)
@@ -870,6 +878,9 @@ func (c *conn) tree(dst []byte) (_ []byte, told bool) {
 	}
 	if c.greets {
 		c.greets, dst = false, wire.Append(dst, &wire.Hello{})
+	}
+	if c.becomes != "" {
+		c.becomes, dst = "", wire.Append(dst, &wire.Become{Path: c.becomes})
 	}
 	m := s.tree.since(c.told)
 	for _, all := range [...]map[uint32]*session{s.sessions, s.past} {
