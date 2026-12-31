@@ -17,12 +17,13 @@ func overlaid(cfg *config.Config, mode terminal.ColorMode, console bool) (th vie
 	switch {
 	case mode == terminal.ColorModeNone:
 		th.Theme = tui.MonoTheme
-	case !named: // whose dark gray is hardly read, and black in VGA's text mode
+	case !named: // the text told from what is muted, which is in the terminal's own color
 		th.Theme = tui.Theme16
-		th.Text, th.Muted, th.Track = tui.ANSI(color.ANSIBrightWhite, terminal.AttrBgDefault), tui.Style{Attr: terminal.AttrFgDefault}, tui.ANSI(color.ANSICyan, 0)
+		th.Text = tui.ANSI(color.ANSIBrightWhite, terminal.AttrBgDefault)
 		th.Raised = th.Text
-	case set.Text == config.Plain:
+	case set.Text == config.Plain: // where a dark gray is read, as it may not be in 16 colors, and tells the same
 		th.Theme = tui.Theme16
+		th.Muted, th.Track = tui.ANSI(color.ANSIBrightBlack, 0), tui.ANSI(color.ANSIBrightBlack, 0)
 	}
 	type part struct {
 		role *tui.Style

@@ -37,9 +37,10 @@ func aSheet() *Sheet {
 	return s
 }
 
-// sixteens is a theme of the terminal's own colors and the sixteen
+// sixteens is a theme of the terminal's own colors and the sixteen, with what is muted told from the text, as a client's is
 var sixteens = func() Theme {
 	th := Theme{Theme: tui.Theme16, Key: tui.ANSI(3, terminal.AttrBold)}
+	th.Muted = tui.ANSI(8, 0)
 	th.Glyphs.Pointer = th.Glyphs.Focus
 	return th
 }()

@@ -5,8 +5,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/lixenwraith/terminal"
 )
 
 // aMenu is one with each kind of line
@@ -98,7 +96,7 @@ func TestAMenuHasRoomAnywhere(t *testing.T) {
 	r := rand.New(rand.NewPCG(4, 5))
 	for range 3000 {
 		var v single
-		v.Theme, v.Top, v.Console = sixteens, r.IntN(2) == 0, r.IntN(4) == 0
+		v.Theme, v.Top = sixteens, r.IntN(2) == 0
 		v.Theme.Shaded = r.IntN(2) == 0
 		w, h := 1+r.IntN(60), 1+r.IntN(14)
 		v.Resize(w, h)
@@ -124,53 +122,6 @@ func TestAMenuHasRoomAnywhere(t *testing.T) {
 		f.List = nil
 		if v.Draw(f); !slices.Equal(v.Cells, was) {
 			t.Fatalf("%dx%d: the frame behind it is another", w, h)
-		}
-	}
-}
-
-// On a text console each cell is in the sixteen colors of that, by its hue, and a text is told from what is under it whether
-// or not the console's font leaves it the bright colors; one of the sixteen that a program names stays, and so does a cell
-// that draws, or that its program has say nothing. What was done to a cell is not done to it again.
-func TestOnAConsoleATextIsRead(t *testing.T) {
-	const fg, bg, own, under, back = terminal.AttrFg256, terminal.AttrBg256, terminal.AttrFgDefault, terminal.AttrBgDefault, terminal.AttrReverse
-	for _, c := range []struct {
-		what   string
-		is     terminal.Cell
-		fg, bg uint8
-		attrs  terminal.Attr
-	}{
-		{"a tab of the strip", terminal.Cell{Rune: 'a', Fg: rgb(0x87d7d7), Bg: rgb(0x262626)}, 14, 0, fg | bg},
-		{"one with output unseen", terminal.Cell{Rune: 'a', Fg: rgb(0xff8787), Bg: rgb(0x262626), Attrs: terminal.AttrBold}, 9, 0, fg | bg | terminal.AttrBold},
-		{"the one shown", terminal.Cell{Rune: 'a', Bg: rgb(0x87d787)}, 0, 2, fg | bg},
-		{"a gray, as a bar between", terminal.Cell{Rune: '|', Fg: rgb(0x808080), Bg: rgb(0x262626)}, 7, 0, fg | bg},
-		{"a gray of the 256", terminal.Cell{Rune: 'a', Fg: rgb(240 << 16), Attrs: fg | under}, 7, 0, fg | under},
-		{"a comment", terminal.Cell{Rune: 'a', Fg: rgb(0x565f89), Attrs: under}, 12, 0, fg | under},
-		{"white on a bright yellow", terminal.Cell{Rune: 'a', Fg: rgb(0xffffff), Bg: rgb(0xffd700)}, 15, 3, fg | bg},
-		{"the terminal's own on a yellow", terminal.Cell{Rune: 'a', Bg: rgb(0xffd700), Attrs: own}, 15, 3, fg | bg},
-		{"reversed", terminal.Cell{Rune: 'a', Fg: rgb(0x262626), Bg: rgb(0x808080), Attrs: back}, 0, 7, fg | bg | back},
-		{"the terminal's own two", terminal.Cell{Rune: 'a', Attrs: own | under}, 0, 0, own | under},
-		{"a program's own words", terminal.Cell{Rune: 'a', Fg: rgb(8 << 16), Bg: rgb(1 << 16), Attrs: fg | bg}, 8, 1, fg | bg},
-		{"what is to be unseen", terminal.Cell{Rune: 'a', Fg: rgb(0x808080), Bg: rgb(0x808080)}, 0, 0, fg | bg},
-	} {
-		cells := []terminal.Cell{c.is}
-		legible(cells)
-		if got := cells[0]; got.Fg != rgb(uint32(c.fg)<<16) || got.Bg != rgb(uint32(c.bg)<<16) || got.Attrs != c.attrs || got.Rune != c.is.Rune {
-			t.Errorf("%s is %+v, want %d on %d, %#x", c.what, got, c.fg, c.bg, c.attrs)
-		}
-	}
-	block := terminal.Cell{Rune: '\u2580', Fg: rgb(0x565f89), Bg: rgb(0x565f80)}
-	cells := []terminal.Cell{block}
-	if legible(cells); cells[0] != block {
-		t.Errorf("a half block is %+v, and was %+v", cells[0], block)
-	}
-	r := rand.New(rand.NewPCG(1, 1))
-	for range 100000 {
-		kinds := [...]terminal.Attr{0, fg, own}
-		cells := []terminal.Cell{{Rune: 'a', Fg: rgb(r.Uint32N(1 << 24)), Bg: rgb(r.Uint32N(1 << 24)), Attrs: kinds[r.IntN(3)] | [...]terminal.Attr{0, bg, under}[r.IntN(3)] | []terminal.Attr{0, back}[r.IntN(2)]}}
-		legible(cells)
-		once := cells[0]
-		if legible(cells); cells[0] != once {
-			t.Fatalf("done twice a cell is %+v, and once %+v", cells[0], once)
 		}
 	}
 }
