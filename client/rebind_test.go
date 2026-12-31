@@ -261,7 +261,8 @@ func TestPressingAnythingLocksNoUserOut(t *testing.T) {
 			t.Fatalf("seed %d: no key %s, of %v", seed, what, now.Keys[at][cmd])
 		}
 		by("opens the list", config.AfterPrefix, config.CommandKeys, func() bool { return c.list != nil && c.list.sheet != nil })
-		by("goes down it", config.OverList, config.CommandLineDown, func() bool { return c.list.view.Selected == 1 })
+		at0 := c.list.view.Selected // the first command
+		by("goes down it", config.OverList, config.CommandLineDown, func() bool { return c.list.view.Selected == at0+1 })
 		by("changes a row", config.OverList, config.CommandListChange, func() bool { return c.list.menu != nil })
 		by("leaves the menu", config.OverList, config.CommandListLeave, func() bool { return c.list != nil && c.list.sheet != nil })
 		by("leaves the list", config.OverList, config.CommandListLeave, func() bool { return c.list == nil })

@@ -447,6 +447,7 @@ func TextSizes(density float64) (sizes []int) {
 
 // Config is every setting
 type Config struct {
+	Off             Features // of what alterm does beside being a terminal, what is turned off
 	Frontend        Frontend
 	Maximized       bool              // the window opens filling its screen
 	VSync           bool              // each frame of the window's waits for the screen's refresh
@@ -829,6 +830,13 @@ type Keys [][]Chord
 // document is the settings file's keys as it spells them, its lists and its tables of names as
 // file has them, for which toml names the element it refuses, or as loose does
 type document[list, keys, programs, lines, pieces any] struct {
+	Features struct {
+		Groups   bool `toml:"groups"`
+		Tabs     bool `toml:"tabs"`
+		Panes    bool `toml:"panes"`
+		Strip    bool `toml:"strip"`
+		Sessions bool `toml:"sessions"`
+	} `toml:"features"`
 	Window struct {
 		Frontend     string `toml:"frontend"`
 		Maximized    bool   `toml:"maximized"`
@@ -1296,6 +1304,7 @@ func (cfg *Config) Keep(was *Config) (own, servers []string) {
 		{"session.shell", cfg.Shell == was.Shell, &servers}, {"session.history", cfg.History == was.History, &servers},
 		{"clipboard.program_paste", cfg.ProgramPaste == was.ProgramPaste, &servers},
 		{"restore", reflect.DeepEqual(cfg.Restore, was.Restore), &servers},
+		{"features.sessions", (cfg.Off^was.Off)&FeatureSessions == 0, &servers},
 	} {
 		if !s.same {
 			*s.of = append(*s.of, s.name)
@@ -1303,6 +1312,7 @@ func (cfg *Config) Keep(was *Config) (own, servers []string) {
 	}
 	cfg.Frontend, cfg.Maximized, cfg.VSync, cfg.FallbackFonts, cfg.SystemFonts = was.Frontend, was.Maximized, was.VSync, was.FallbackFonts, was.SystemFonts
 	cfg.Shell, cfg.History, cfg.Restore, cfg.ProgramPaste = was.Shell, was.History, was.Restore, was.ProgramPaste
+	cfg.Off = cfg.Off&^FeatureSessions | was.Off&FeatureSessions
 	cfg.Panes.Drawn = was.Panes.Drawn // by the face its window opened with
 	return own, servers
 }
@@ -1600,7 +1610,7 @@ func (f file) config(given ...[allTables]spelled) (Config, faults) {
 			refuse(key, "%d is not from %d to %d", v, least, most)
 		}
 	}
-	cfg := Config{Shell: f.Session.Shell, History: f.Session.History, Bell: f.Session.Bell, ProgramCopy: f.Clipboard.ProgramCopy, ProgramPaste: f.Clipboard.ProgramPaste,
+	cfg := Config{Off: f.off(), Shell: f.Session.Shell, History: f.Session.History, Bell: f.Session.Bell, ProgramCopy: f.Clipboard.ProgramCopy, ProgramPaste: f.Clipboard.ProgramPaste,
 		Maximized: f.Window.Maximized, VSync: f.Window.VSync, TextSize: f.Window.TextSize, FallbackFonts: f.Fonts.Fallback, SystemFonts: f.Fonts.System, Nested: f.Keys.Nested,
 		Frontend: Frontend(pick("window.frontend", f.Window.Frontend, frontends[:])), Pointer: Pointer(pick("pointer.nested", f.Pointer.Nested, pointers[:])),
 		KeyForm: KeyForm(pick("keys.nested_form", f.Keys.NestedForm, keyForms[:])), Strip: readStrip(&f.Strip, refuse, pick, within)}

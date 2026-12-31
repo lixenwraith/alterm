@@ -59,7 +59,7 @@ func (e *ScriptError) Error() string {
 }
 
 // servers are the settings that the server goes by, which reads no script
-var servers = [...]toml.Key{{"session", "shell"}, {"session", "history"}, {"clipboard", "program_copy"}, {"clipboard", "program_paste"}, {"restore"}}
+var servers = [...]toml.Key{{"session", "shell"}, {"session", "history"}, {"clipboard", "program_copy"}, {"clipboard", "program_paste"}, {"restore"}, {"features", "sessions"}}
 
 // serversIn is the first of those that is in what a script gives a key, "" for none
 func serversIn(key toml.Key, is any) string {

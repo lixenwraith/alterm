@@ -7,6 +7,7 @@ its look, and [alterm.toml](../alterm.toml), as alterm's author has it.
 
 - [How do I…](#how-do-i): short answers
 - [The file](#the-file): where it is, how it is read, what a mistake looks like
+- `[features]` [what alterm does](#what-alterm-does) beside being a terminal, each turned off by itself
 - Look: `[window]` [window and text](#window-and-text), `[fonts]` [fonts](#fonts), `[colors]` [colors](#colors),
   `[cursor]` [cursor](#the-cursor), `[panes]` [panes](#the-panes),
   `[overlay]` [lists over them](#what-stands-over-the-panes), `[strip]` [strip](#the-strip)
@@ -33,7 +34,18 @@ bell = false
 
 A tab whose bell rang is still marked with `!`. The `bell` in `[strip]` is another setting: it is only that tab's style.
 
-**Find the key of something, or what a key does?** `f1` [shows them all](usage.md#the-keys-looked-up).
+**Find the key of something, or what a key does?** `f1` or `ctrl_b` [shows them all](usage.md#the-keys-looked-up).
+
+**Have a plain terminal, for a tmux of my own say?** Turn off [what alterm does](#what-alterm-does) beside that:
+
+```toml
+[features]
+groups = false
+tabs = false
+panes = false
+strip = false
+sessions = false
+```
 
 **Have several sets of tabs, as sessions of tmux's?** Those are [groups](usage.md#groups-tabs-and-panes): each has a name
 and tabs of its own. The prefix and `C` makes one, `alt_down` and `alt_up` go to the others.
@@ -140,11 +152,12 @@ knows. `alterm update client` has it be the new one, with the settings as they a
 
 As it gets the focus a window looks whether the file, or the [script](#settings-in-lua) beside it, is another than the one
 it read, and reads it then; so does a nested client whose terminal tells of the focus. Nothing looks at any other time. The
-command `alterm.reload` reads it at once. This client is then as the file has it, but for these:
+command `alterm.reload` reads it at once. Edited in a pane of the same window, the file waits for that command's key,
+`prefix r`, as the focus never left. This client is then as the file has it, but for these:
 
 - at alterm's next start: `[window]` `frontend`, `maximized` and `vsync`, and `[fonts]`
 - at the server's next start, or `alterm update`: `[session]` `shell` and `history`, `[clipboard]` `program_paste`,
-  and `[restore]`
+  `[restore]`, and `[features]` `sessions`
 
 The strip says what came of it, until a key:
 
@@ -179,6 +192,24 @@ It says what it did by line; `-n` says it and writes nothing:
 and the strip says so until you run `alterm settings`, which writes it anew: alterm's own file, in its order and with its
 comments, with every value yours had. The file as it was is kept beside, as `alterm.toml.old`, with your comments. A
 script in Lua it leaves to you.
+
+## What alterm does
+
+`[features]` has what alterm does beside being a terminal, each on by default. The
+[list of the keys](usage.md#the-keys-looked-up) turns them on and off too, and
+[usage.md](usage.md#alterm-as-a-plain-terminal) says how what is left goes on.
+
+- `groups`: groups of tabs, as tmux's sessions. Without them each window has tabs of its own.
+- `tabs`: more than one tab in a window.
+- `panes`: more than one pane in a tab.
+- `strip`: the row of tabs and text. Without it a message, or a text that is typed, stands over the last row until it is
+  done with.
+- `sessions`: programs go on when the window closes, and a server that starts [brings back](#sessions-kept) what the
+  last one had. Without it closing a window ends its programs, and `[restore]` does nothing.
+
+A command that needs what is off has no key: that goes to the program. It is in no menu and not in the list of the keys,
+and a script that runs it is told `panes are off`. The commands of the shell, as `alterm split`, go by `alterm.toml`
+alone, and not by the script beside it.
 
 ## Window and text
 
@@ -575,8 +606,8 @@ next = ["prefix n", "alt_right"] # or Alt+Right alone
 
 - `"prefix c"` is `c` pressed behind the prefix, as in tmux. `prefix`, `` "`" ``, is that key; pressed twice it is
   sent to the program. With `prefix = ""` those of your file are pressed alone, and no default behind it counts.
-- `f1` or the prefix and `?` [show them all](usage.md#the-keys-looked-up), with the keys they have by now and what each
-  does, and `f2` there [changes them](usage.md#a-key-changed).
+- `f1`, `ctrl_b` or the prefix and `?` [show them all](usage.md#the-keys-looked-up), with the keys they have by now and
+  what each does, and `f2` there [changes them](usage.md#a-key-changed).
 - A key with no `prefix` ahead is pressed alone. It counts in the window, and nested only with
   [`nested`](#keys-pressed-alone-in-a-terminal).
 - `[keys.list]`, `[keys.text]` and `[keys.select]` have the keys over a list, over a text typed on the strip and in
@@ -719,7 +750,7 @@ The keys are the defaults, ^ the prefix. Commands with none are yours to give on
 
 [keys.alterm]
   list         ^ s                 groups, tabs and panes, to choose one
-  keys         ^ ?, ^ :, f1        these, to look one up or run it
+  keys         ^ ?, ^ :, f1, ctrl_b  these, to look one up or run it
   cursor_find  ctrl_ctrl           light up where the cursor is
   reload       ^ r                 read the settings again
   detach       ^ d                 leave; everything goes on

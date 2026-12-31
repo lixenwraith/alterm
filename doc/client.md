@@ -372,6 +372,20 @@ lays out its frames and `config` reads its settings.
   rules gave it. A start reads that form too, and says by its first line what writes it anew; a reload and a script's
   commands refuse it.
 
+- What is turned off (`Config.Off`) is a command's to need (`config.Lacks`): what it makes one more of, and what it goes
+  through, of which there may be more than one yet from before (`client.remains`). `client.command` asks that, whoever
+  runs it, and `config.Counted` leaves such a command no key, so that no other place has to know.
+- The prefix is the program's (`config.Plain`) only while a key pressed alone opens the list of the keys, one that every
+  terminal sends: so neither a setting nor a change of the keys leaves a user with no way to them.
+- With no groups a client looks for a group whose sessions no client is attached to (`ownGroup`), once its window is
+  open, on a connection of its own; and makes one named by its pid where there is none. It shows no other, and ends with
+  it.
+- The switches write the file as a key's change does (`config.Switch`): the line, compared `Config` for `Config`.
+- `Restart the server now` (`client.restarts`) calls what `alterm update server` calls, `UpdateServer`: a word on the
+  server's socket with the path this process was started from, as the kernel has it. There is no shell and no program
+  run on the way, and nothing that a pane, a title, a script or the settings say is in it. It is a menu's line and no
+  command: no key and no script has a name for it. One is asked for at a time, by the client and by the server.
+
 ## The settings' script
 
 - `Config.Scripted` runs the script beside the file and lays what it sets over that. The text of `alterm.toml.default` is read

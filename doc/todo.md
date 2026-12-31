@@ -24,6 +24,14 @@ them, to go to one (`q`); the next tab with output unseen (`M-n`); the next layo
 tab to a place by its number (`.`); a message that goes by itself after a time (`display-time`); the directory of a pane
 to the clipboard, as tmux-yank's `Y`.
 
+## A window that closes does not ask
+
+- Priority: P3
+- Affected files: `terminal/window`, `client/`
+
+With `[features]` `sessions` off closing a window ends what runs in it, unasked. Closes with a window of terminal's that
+tells of the ask to close and stays, and a question on the strip where a pane's shell is not at its prompt.
+
 ## Files from before v0.50.0 are still written anew
 
 - Priority: P3

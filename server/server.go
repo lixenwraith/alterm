@@ -211,6 +211,9 @@ type server struct {
 }
 
 func newServer(cfg config.Config, ln *net.UnixListener, lock *os.File) *server {
+	if cfg.Off&config.FeatureSessions != 0 { // what ends with its window is not brought back
+		cfg.Restore.Every = 0
+	}
 	s := &server{cfg: cfg, uid: os.Getuid(), grace: endGrace, ln: ln, lock: lock, start: startProgram, ends: ends(), collect: debug.FreeOSMemory,
 		sessions: make(map[uint32]*session), past: make(map[uint32]*session), conns: make(map[*conn]bool), colors: make([]uint32, core.PaletteLen)}
 	own := func(i int, c color.RGB) { s.colors[i] = 1<<24 | uint32(c.R)<<16 | uint32(c.G)<<8 | uint32(c.B) }
@@ -330,6 +333,7 @@ type conn struct {
 	follows               bool        // it takes a Become
 	pins                  bool        // its Trees have the pins
 	becomes               string      // and is owed one, of this path
+	led                   time.Time   // and was told one then, or to come back to another server
 	told                  uint64
 	did, said             uint32
 	group                 uint32
@@ -396,10 +400,43 @@ func (s *server) attend(c *conn, read func()) {
 	go c.write()
 	read()
 	c.close()
+	c.leaves()
 	s.mu.Lock()
 	delete(s.conns, c)
 	s.mu.Unlock()
 	s.idle()
+}
+
+// backWait is how long a client told to become another binary has to be back as that
+const backWait = 10 * time.Second
+
+// leaves ends, where the settings have no session outlast the window that shows it, the sessions of the group that the
+// client showed and no other does, and with the last client all there are. A command of the command line's shows none, and
+// one told to come back as another binary is to find its own.
+func (c *conn) leaves() {
+	s := c.s
+	if s.cfg.Off&config.FeatureSessions == 0 {
+		return
+	}
+	c.alter(0, func(t *tree) (ends []uint32, _ []*tab, _ error) {
+		if !c.watches || !c.reports || time.Since(c.led) < backWait {
+			return nil, nil, nil
+		}
+		last, shown := true, false
+		for o := range s.conns {
+			if o != c && o.watches && o.reports {
+				last, shown = false, shown || o.group == c.group
+			}
+		}
+		c.watches = false // for one that leaves beside it to be the last
+		for _, g := range slices.Clone(t.Groups) {
+			if last || g.ID == c.group && !shown {
+				of, _ := t.change(&wire.Change{Do: wire.GroupEnd, ID: g.ID})
+				ends = append(ends, of...)
+			}
+		}
+		return ends, nil, nil
+	})
 }
 
 // wake tells the writer something may be owed
@@ -881,7 +918,7 @@ func (c *conn) tree(dst []byte) (_ []byte, told bool) {
 		c.greets, dst = false, wire.Append(dst, &wire.Hello{})
 	}
 	if c.becomes != "" {
-		c.becomes, dst = "", wire.Append(dst, &wire.Become{Path: c.becomes})
+		c.becomes, c.led, dst = "", time.Now(), wire.Append(dst, &wire.Become{Path: c.becomes})
 	}
 	m := s.tree.since(c.told)
 	for _, all := range [...]map[uint32]*session{s.sessions, s.past} {

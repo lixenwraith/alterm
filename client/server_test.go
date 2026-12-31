@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -79,6 +80,32 @@ func TestAClientTellsAnOlderServerFromANewer(t *testing.T) {
 				t.Errorf("%v, want %q", err, c.want)
 			}
 		})
+	}
+}
+
+// A client says nothing to a server whose directory is not the user's alone, nor starts one there: another user may have made
+// it, under a name that anybody can tell
+func TestASocketInAnothersDirectoryIsNotUsed(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("there the directory is in the user's own")
+	}
+	for name, theirs := range map[string]func(dir string) error{
+		"open to others": func(dir string) error { return os.Chmod(dir, 0o755) },
+		"a link":         func(dir string) error { return errors.Join(os.Rename(dir, dir+".2"), os.Symlink(dir+".2", dir)) },
+	} {
+		came := make(chan struct{}, 1)
+		serves(t, func(net.Conn) { came <- struct{}{} })
+		if err := theirs(filepath.Dir(config.Socket())); err != nil {
+			t.Fatal(err)
+		}
+		for _, start := range []bool{false, true} {
+			if _, _, err := connect(start, unthemed()); !errors.Is(err, errShared) {
+				t.Errorf("%s: the client goes on with %v", name, err)
+			}
+		}
+		if len(came) > 0 {
+			t.Errorf("%s: the server there was reached", name)
+		}
 	}
 }
 

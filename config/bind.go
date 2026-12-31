@@ -60,7 +60,13 @@ type Rebound struct {
 // Rebind changes the keys of a command in the settings file that cfg is of, or makes that where there is none: its line and
 // the lines of those that it takes a key from, and nothing else of it. With dry nothing is written. It is refused where the
 // file is, where anything but those keys would be another, and where it would leave no way back to the keys.
-func (cfg *Config) Rebind(b Rebinding, dry bool) (r Rebound, err error) {
+func (cfg *Config) Rebind(b Rebinding, dry bool) (Rebound, error) {
+	return cfg.edits(dry, func(now *Config, was []byte) ([]byte, []string, error) { return now.rebound(b, was) })
+}
+
+// edits has by change the text of the settings file that cfg is of, none where there is no file, now being what that comes to
+// with the script beside it; with dry nothing is written
+func (cfg *Config) edits(dry bool, by func(now *Config, was []byte) (is []byte, takes []string, err error)) (r Rebound, err error) {
 	now, err := cfg.Again()
 	if err != nil {
 		return r, fmt.Errorf("the settings file is refused as it is: %w", err)
@@ -70,7 +76,7 @@ func (cfg *Config) Rebind(b Rebinding, dry bool) (r Rebound, err error) {
 		return r, errors.New("there is no directory for a settings file")
 	}
 	edit := func(was []byte) (is []byte, err error) {
-		is, r.Takes, err = now.rebound(b, was)
+		is, r.Takes, err = by(&now, was)
 		r.was, r.is = was, is
 		return is, err
 	}
@@ -166,8 +172,8 @@ func (r *reading) spells(c Command, as named) (keys []string) {
 // rebound is the text of a settings file with b done, cfg being what that and the script beside it come to by now, and the
 // names it takes a key from
 func (cfg *Config) rebound(b Rebinding, was []byte) (is []byte, takes []string, err error) {
-	before, err := take(was, onWindows)
-	if err = before.refused(err); err != nil {
+	before, err := taken(was)
+	if err != nil {
 		return nil, nil, fmt.Errorf("the settings file is refused as it is: %w", err)
 	}
 	set := map[string][]string{} // each command's by its name
@@ -316,13 +322,12 @@ func (cfg *Config) rebound(b Rebinding, was []byte) (is []byte, takes []string, 
 	if lined := realigned(was, is, at); sameTOML(lined, is) {
 		is = lined
 	}
-	after, err := take(is, onWindows)
-	if err = after.refused(err); err != nil {
+	after, err := taken(is)
+	if err != nil {
 		return nil, nil, err
 	}
-	other := errors.New("other settings would change by it: change it in the file")
 	if !before.onlyKeys(&after, set, gone) {
-		return nil, nil, other
+		return nil, nil, errOthers
 	}
 	then, err := cfg.with(is)
 	if err != nil {
@@ -330,13 +335,22 @@ func (cfg *Config) rebound(b Rebinding, was []byte) (is []byte, takes []string, 
 	}
 	then.closes()
 	if !wants(&then) {
-		return nil, nil, other
+		return nil, nil, errOthers
 	}
 	if lost := then.lacks(cfg); lost != "" {
 		return nil, nil, fmt.Errorf("%s needs a key that every terminal sends", lost)
 	}
 	slices.Sort(takes)
 	return is, slices.Compact(takes), nil
+}
+
+// errOthers is of a change that the settings file would read as more than
+var errOthers = errors.New("other settings would change by it: change it in the file")
+
+// taken is take of this system's, with why it cannot be used
+func taken(data []byte) (r reading, err error) {
+	r, err = take(data, onWindows)
+	return r, r.refused(err)
 }
 
 // with is what a settings file of data is with the script beside cfg's
@@ -386,10 +400,12 @@ var needed = [...]struct {
 }{{CommandKeys, AfterPrefix}, {CommandLineUp, OverList}, {CommandLineDown, OverList}, {CommandListChoose, OverList}, {CommandListLeave, OverList}, {CommandListChange, OverList},
 	{CommandTextTake, OverText}, {CommandTextLeave, OverText}, {CommandLeave, InMode}}
 
+// arrives is whether a key comes from every terminal, a window and one that sends bytes alike
+func arrives(k Chord) bool { return k != Chord{} && k.InBytes(KeysLegacy) == "" }
+
 // lacks is the first of those that has no key any more which arrives from every terminal, a window and one that sends bytes
 // alike, and in the help types nothing, where it had one in was; "" for none
 func (cfg *Config) lacks(was *Config) string {
-	arrives := func(k Chord) bool { return k != Chord{} && k.InBytes(KeysLegacy) == "" }
 	has := func(cfg *Config, c Command, at Place) bool {
 		ok := func(at Place) bool {
 			return slices.ContainsFunc(cfg.Keys[at][c], func(k Chord) bool { return arrives(k) && (at != OverList || !k.Types()) })

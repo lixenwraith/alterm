@@ -253,14 +253,14 @@ func (c *client) record(id uint32) *record {
 
 // heed has the client show its group as the tree has that, once all that it asked for is done or
 // refused: with the group gone, the one it showed before, or else the one that takes its place, and
-// with the last it ends.
+// with the last, or its own where there are no groups, it ends.
 func (c *client) heed() {
 	if len(c.asks) > 0 || !c.begun {
 		return
 	}
 	g := c.groupOf(c.group)
 	if g == nil {
-		if len(c.tree.Groups) == 0 {
+		if len(c.tree.Groups) == 0 || c.cfg.Off&config.FeatureGroups != 0 { // the others are other clients'
 			c.done = true
 			return
 		}
@@ -272,6 +272,7 @@ func (c *client) heed() {
 	}
 	c.order = slices.Index(c.tree.Order, g.ID)
 	c.tab, c.tabs, c.untold = *c.tabOf(g.Shown), len(g.Tabs), true
+	c.recounts()
 	if synced := c.paneOf(c.tab.Focus).Synced; synced != c.synced {
 		c.synced, c.frame.Synced, c.owed = synced, synced, true
 	}
@@ -878,6 +879,13 @@ func (c *client) relist() {
 		was = l.to[l.view.Selected]
 	}
 	l.to, l.view.Rows, l.view.Title = nil, nil, "groups, tabs and panes"
+	if groups, tabs := !c.isOff(config.FeatureGroups), !c.isOff(config.FeatureTabs); !groups && !tabs {
+		l.view.Title = "panes"
+	} else if !groups {
+		l.view.Title = "tabs and panes"
+	} else if !tabs {
+		l.view.Title = "groups and panes"
+	}
 	l.view.Hint = hint(does{c.listKey(config.CommandListChoose), "select"}, does{c.listKey(config.CommandListLeave), "close"})
 	c.rowsOf(func(to target, row view.Row) { l.to, l.view.Rows = append(l.to, to), append(l.view.Rows, row) })
 	if i := slices.Index(l.to, was); i >= 0 {
@@ -898,8 +906,21 @@ func (c *client) rowsOf(do func(to target, row view.Row)) {
 	for i := range panes {
 		digits = max(digits, len(strconv.Itoa(int(panes[i].ID))))
 	}
+	each := do // of what is on, and with no groups of this client's alone
 	for _, g := range c.tree.Groups {
 		n := 0
+		do = func(to target, row view.Row) {
+			up := 0
+			for i, f := range [...]config.Features{config.FeatureGroups, config.FeatureTabs} {
+				if off := c.isOff(f); off && (row.Depth == i || i == 0 && g.ID != c.group) {
+					return
+				} else if off && row.Depth > i {
+					up++
+				}
+			}
+			row.Depth -= up
+			each(to, row)
+		}
 		for _, tab := range tabs[:len(g.Tabs)] {
 			for _, part := range tab.Parts {
 				n += min(1, max(1-int(part.Of), 0))

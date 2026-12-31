@@ -288,11 +288,21 @@ func (s *errand) starts(argv []string, p wire.Place, is size, stay bool) (id uin
 // returns its session's number: in the group named, made where there is none, or with "" in that of
 // pane near, or where there is none in the one shown last. It starts the server where none runs.
 func New(cfg config.Config, group string, near uint32, argv []string) (uint32, error) {
+	if group != "" {
+		if err := lacks(&cfg, config.FeatureGroups); err != nil {
+			return 0, err
+		}
+	}
 	s, err := enter(cfg, true)
 	if err != nil {
 		return 0, err
 	}
 	defer s.conn.Close()
+	if len(s.tree.Groups) == 0 { // and no window, whose programs end with it
+		if err = lacks(&cfg, config.FeatureSessions); err != nil {
+			return 0, err
+		}
+	}
 	p, g := wire.Place{Name: group}, (*wire.Group)(nil)
 	i := slices.IndexFunc(s.tree.Groups, func(g wire.Group) bool { return g.Name == group })
 	if group == "" && len(s.tree.Groups) > 0 {
@@ -300,6 +310,9 @@ func New(cfg config.Config, group string, near uint32, argv []string) (uint32, e
 		i = max(slices.IndexFunc(s.tree.Groups, func(g wire.Group) bool { return in != nil && g.ID == in.ID || in == nil && g.ID == s.tree.Last }), 0)
 	}
 	if i >= 0 {
+		if err = lacks(&cfg, config.FeatureTabs); err != nil {
+			return 0, err
+		}
 		g = &s.tree.Groups[i]
 		p = wire.Place{To: g.ID}
 	}
@@ -309,6 +322,9 @@ func New(cfg config.Config, group string, near uint32, argv []string) (uint32, e
 // Split starts argv in a pane on a side of another, with half its room, and returns its session's
 // number. The tab is shown and the pane has the focus, unless they are to stay as they are.
 func Split(cfg config.Config, pane uint32, side uint8, stay bool, argv []string) (uint32, error) {
+	if err := lacks(&cfg, config.FeaturePanes); err != nil {
+		return 0, err
+	}
 	s, g, tab, err := errandAt(cfg, pane)
 	if err != nil {
 		return 0, err
@@ -441,6 +457,16 @@ func tabs(cfg config.Config, pane uint32, do uint8, p wire.Place) error {
 // Send sends a pane to a side of another, or with no side to the group named, its own with "", and there
 // below the pane with the focus in its nth tab, or with 0 to a tab of its own, the last
 func Send(cfg config.Config, pane uint32, side uint8, to uint32, group string, nth int) error {
+	makes := config.FeatureTabs
+	if side != 0 || nth != 0 {
+		makes = config.FeaturePanes
+	}
+	if group != "" {
+		makes = makes&^config.FeatureTabs | config.FeatureGroups
+	}
+	if err := lacks(&cfg, makes); err != nil {
+		return err
+	}
 	return changes(cfg, pane, func(s *errand, g *wire.Group, tab *wire.Tab) ([]*wire.Change, error) {
 		p := wire.Place{Side: side, To: to}
 		if group != "" {

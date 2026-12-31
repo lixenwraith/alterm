@@ -57,6 +57,10 @@ func (c *client) changesAt(l *listing, at [2]int) {
 	if l.sheet == nil || l.view.Selected >= len(l.sheet.rows) {
 		return
 	}
+	if b := l.sheet.rows[l.view.Selected]; b.Switch != 0 {
+		c.switches(l, b)
+		return
+	}
 	ch := &change{of: l, row: l.sheet.rows[l.view.Selected], at: at}
 	var items []item
 	does := func(says string, by func(c *client)) {
@@ -87,7 +91,7 @@ func (c *client) changesAt(l *listing, at [2]int) {
 		items = append(items, item{})
 		does("Undo the last change", func(c *client) { c.undoes(l) })
 	}
-	c.opensOver(ch, ch.row.Name, items)
+	c.opensOver(l, at, ch.row.Name, items)
 }
 
 // note is a line of a menu that says something and does nothing
@@ -96,8 +100,8 @@ func note(says string) item {
 }
 
 // opensOver opens a menu over the list of the keys, which is there again as it is left
-func (c *client) opensOver(ch *change, title string, items []item) *listing {
-	l := &listing{menu: &menu{items: items, up: ch.of, apart: true}, view: view.List{Title: title, Opens: ch.at, Under: &ch.of.view}}
+func (c *client) opensOver(of *listing, at [2]int, title string, items []item) *listing {
+	l := &listing{menu: &menu{items: items, up: of, apart: true}, view: view.List{Title: title, Opens: at, Under: &of.view}}
 	l.menu.shows(c, c.focus, l)
 	c.list, c.owed = l, true
 	return l
@@ -116,7 +120,7 @@ func (c *client) asksKey(ch *change) {
 	for _, s := range says {
 		items = append(items, note(s))
 	}
-	l := c.opensOver(ch, "a key for "+ch.row.Name, items)
+	l := c.opensOver(ch.of, ch.at, "a key for "+ch.row.Name, items)
 	l.asks, l.view.Hint = ch, "nothing is saved yet"
 	c.listens(true)
 }
@@ -220,7 +224,7 @@ func (c *client) confirms(ch *change, b config.Rebinding, r config.Rebound) {
 		items = append(items, item{says: "Press another", does: config.None, by: func(c *client, _ *session) { c.asksKey(ch) }})
 	}
 	items = append(items, item{says: "Cancel", does: config.None, by: func(c *client, _ *session) { c.list = ch.of }})
-	c.opensOver(ch, title+" for "+ch.row.Name, items)
+	c.opensOver(ch.of, ch.at, title+" for "+ch.row.Name, items)
 }
 
 // settles makes a change that no key is pressed for, once it is confirmed where it takes one from another command

@@ -367,6 +367,9 @@ func joins(c *client, ids ...uint32) {
 
 // shows has it show what a tree has it show, and answers what it asks for that
 func shows(c *client, t *wire.Tree) {
+	if c.group == 0 && len(t.Groups) > 0 { // as it has one to begin with
+		c.group = t.Groups[0].ID
+	}
 	c.handle(t)
 	for id, r := range c.records {
 		for r.joins > 0 {

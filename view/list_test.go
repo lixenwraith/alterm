@@ -86,6 +86,32 @@ func TestASheetIsLaidOutInColumns(t *testing.T) {
 	}
 }
 
+// A row that turns something on and off says which it is and what it turns, ahead of what that is, as wide as the keys' columns
+// or not; and a menu's line that warns has the mark of that
+func TestASwitchSaysWhichItIs(t *testing.T) {
+	var v single
+	v.Theme = sixteens
+	v.Resize(60, 14)
+	l := &List{Sheet: &Sheet{Parts: []Part{{Name: "features", Rows: []SheetRow{{Says: "tabs of tabs", Name: "features.groups", Switch: true, On: true}, {Says: "go on", Name: "features.sessions", Switch: true}}},
+		{Name: "tab", Rows: []SheetRow{{Says: "open", Name: "tab.new", Keys: [][2]string{{"", "c"}}}}}}}, Title: "keys", Selected: 1}
+	l.Sheet.Fit()
+	v.Draw(&shot{Screen: screen(60, slices.Repeat([]string{""}, 14)...), List: l})
+	mark := func(on bool) string {
+		g := v.Theme.Full().Glyphs
+		return string(map[bool]rune{true: g.On, false: g.Off}[on])
+	}
+	got := strings.Join(writtenOn(&v.View), "\n")
+	for _, want := range []string{"  " + mark(true) + " on   groups     tabs of tabs", "\u258c " + mark(false) + " off  sessions   go on", "  c                 open"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("no row is %q:\n%s", want, got)
+		}
+	}
+	v.Draw(&shot{Screen: screen(60, slices.Repeat([]string{""}, 14)...), List: &List{Title: "on", Items: []Item{{Says: "mind it", Off: true, Warns: true}, {Says: "do it"}}, Selected: 1}})
+	if got = strings.Join(writtenOn(&v.View), "\n"); !strings.Contains(got, "\u2502 "+string(v.Theme.Full().Glyphs.Warning)+" mind it") {
+		t.Errorf("no line warns:\n%s", got)
+	}
+}
+
 // At any size and with any row chosen a sheet has that row in view with its keys, marked, says by the cell which of them it
 // is, and draws in the panes' rows alone, a wide rune beside it never by half; taken by its scroll bar it goes from end to end
 func TestASheetKeepsTheRowChosenInView(t *testing.T) {

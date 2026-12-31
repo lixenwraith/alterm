@@ -17,7 +17,7 @@ func TestEveryCommandIsShown(t *testing.T) {
 		t.Fatal(err)
 	}
 	rows, heads := map[string]Binding{}, map[string]bool{}
-	for _, of := range cfg.Tables(true) {
+	for _, of := range cfg.Tables(true, 0) {
 		if heads[of.Name] || of.Says == "" {
 			t.Errorf("the table %s is there twice, or of nothing: %q", of.Name, of.Says)
 		}
@@ -72,7 +72,7 @@ func TestEveryCommandIsShown(t *testing.T) {
 	}
 	// nested, a chord that does not count is no key; and with the shell's own keys none of a line's is there
 	plain := Default()
-	for _, of := range plain.Tables(false) {
+	for _, of := range plain.Tables(false, 0) {
 		if strings.HasPrefix(of.Name, "vi.") || strings.HasPrefix(of.Name, "line.") {
 			t.Errorf("%s is shown, with no line edited here", of.Name)
 		}

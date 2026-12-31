@@ -9,7 +9,8 @@ says.
 - The socket's directory is made the user's alone, mode 0700; one that exists
   owned by another user, or that its group or others can reach, is refused. The
   server holds the directory open and locked (`flock`) while it runs, so a second
-  server finds it and leaves.
+  server finds it and leaves. A client says nothing to a server in any other: under
+  `/tmp`, where there is no `XDG_RUNTIME_DIR`, another user may have made it first.
 - Each peer's user is read from the kernel (`SO_PEERCRED` on Linux,
   `LOCAL_PEERCRED` on FreeBSD) and any other user's is closed before a Hello.
 - `alterm -server` makes the socket, then starts itself again in a session of its
@@ -21,6 +22,9 @@ says.
   where no client came; where the last session ended by itself, five seconds after that
   ([below](#as-a-server-ends)). SIGTERM, and SIGHUP where it was not started ignoring that, end it
   in order: what it holds is [kept](#kept-for-the-next-server) first.
+- With `[features]` `sessions` off a client that leaves takes along the group it showed, where no other shows that, and
+  the last one all there are (`conn.leaves`); and nothing is kept. A command of the command line's is no such client,
+  nor is one told to become another binary, which has ten seconds to be back.
 
 ## Sessions
 

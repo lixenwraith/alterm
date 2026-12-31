@@ -18,6 +18,8 @@ type item struct {
 	by   func(c *client, s *session)        // what it does in the place of that, under that one's key
 	more func(c *client, s *session) []item // the menu that it opens
 	off  func(c *client, s *session) bool   // whether it does nothing for that pane by now, nil for never
+
+	warns bool // it says what is to be minded
 }
 
 // menu is what a list of commands is of, a pane, a tab or a group, and the one that opened it
@@ -100,6 +102,9 @@ func (c *client) menuOf(s *session) {
 
 // opensMenu opens a menu of what of names at a cell of the frame, as it is for s
 func (c *client) opensMenu(of target, s *session, items []item, at [2]int) {
+	if items = c.has(items, s); len(items) == 0 {
+		return
+	}
 	l := &listing{menu: &menu{of: of, items: items}, view: view.List{Opens: at}}
 	switch {
 	case of.pane != 0:
@@ -119,7 +124,7 @@ func (m *menu) shows(c *client, s *session, l *listing) {
 	l.view.Items, l.view.Selected = make([]view.Item, len(m.items)), -1
 	for i := range m.items {
 		it, to := &m.items[i], &l.view.Items[i]
-		*to = view.Item{Says: it.says, More: it.more != nil, Off: it.off != nil && it.off(c, s)}
+		*to = view.Item{Says: it.says, More: it.more != nil, Off: it.off != nil && it.off(c, s), Warns: it.warns}
 		if it.does == config.CommandFill && c.tab.Fill {
 			to.Says = "Unzoom"
 		}
@@ -134,7 +139,7 @@ func (m *menu) shows(c *client, s *session, l *listing) {
 
 // keyOf is the first key that a command has by the settings, and ahead of it what leads that, both empty for none
 func (c *client) keyOf(cmd config.Command) (by [2]string) {
-	if behind, alone := c.cfg.Keys[config.AfterPrefix][cmd], c.cfg.Keys[config.Alone][cmd]; len(behind) > 0 {
+	if behind, alone := c.cfg.Keys[config.AfterPrefix][cmd], c.cfg.Keys[config.Alone][cmd]; len(behind) > 0 && !c.plain {
 		if by[1] = typedAs(behind[0]); c.prefix != "" {
 			by[0] = c.prefix + " "
 		}

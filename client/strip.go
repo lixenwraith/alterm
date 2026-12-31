@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/lixenwraith/alterm/config"
 	"github.com/lixenwraith/alterm/core"
@@ -105,7 +106,16 @@ func (c *client) lay() {
 	c.strip.leading = c.leading
 	for i, shows := range [...]*[]view.Piece{&c.frame.Left, &c.frame.Right} {
 		*shows = nil // the view has the last to compare
+		named := false
 		for _, p := range c.strip.sides[i] {
+			if c.cfg.Off&config.FeatureGroups != 0 { // a group's name has no place, nor has what parts it from the next piece
+				of := p.Text.Has(config.NameGroup, config.NameGroup)
+				if parts := (of || named && p.When == config.Always && !p.isTimed() && !p.tells && !p.lines) && !saysAny(p.Text.Fill(&c.strip.values)); parts {
+					named = of
+					continue
+				}
+				named = false
+			}
 			if p.When.OfLine() && p.When != c.strip.line {
 				continue
 			}
@@ -115,6 +125,11 @@ func (c *client) lay() {
 			}
 		}
 	}
+}
+
+// saysAny reports whether a text says anything, and does not but part two others
+func saysAny(text string) bool {
+	return strings.ContainsFunc(text, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) })
 }
 
 // grouped has the texts at the sides be of a group of this name
@@ -137,18 +152,25 @@ func (c *client) retab() bool {
 		return false
 	}
 	c.untold = false
-	named := g.Name != c.strip.values[config.NameGroup]
+	name, ids := g.Name, g.Tabs
+	if c.cfg.Off&config.FeatureGroups != 0 {
+		name = ""
+	}
+	if c.isOff(config.FeatureTabs) && !c.synced && (c.focus == nil || !c.focus.hidden()) { // the one there is, but as who types there is to know of it
+		ids = nil
+	}
+	named := name != c.strip.values[config.NameGroup]
 	if named {
-		c.strip.grouped(g.Name)
+		c.strip.grouped(name)
 		c.retell(time.Now())
 		c.lay()
 	}
-	tabs, f, was := make([]view.Tab, 0, len(g.Tabs)), &c.frame, c.frame.Current
-	c.strip.ids = g.Tabs
-	for i, id := range g.Tabs {
+	tabs, f, was := make([]view.Tab, 0, len(ids)), &c.frame, c.frame.Current
+	c.strip.ids = ids
+	for i, id := range ids {
 		tabs = append(tabs, c.tells(g, c.tabOf(id), i+1))
 	}
-	if f.Current = slices.Index(g.Tabs, g.Shown); slices.Equal(tabs, f.Tabs) {
+	if f.Current = slices.Index(ids, g.Shown); slices.Equal(tabs, f.Tabs) {
 		return named || f.Current != was
 	}
 	f.Tabs = tabs

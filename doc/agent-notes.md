@@ -470,6 +470,12 @@ techniques, a bullet each. Delete a note the code has since made impossible.
 - What a Wayland window hands on is read from `WAYLAND_DEBUG=client`, frame by frame with its rows, and what GNOME then
   shows from `org.gnome.Shell.Screenshot`, 30 pictures a second under `gnome-shell --headless --unsafe-mode`: a cursor's
   blink is told so to the 30 ms. GL's cells are had with no GPU where `software` of `ximage.go` says false.
+- A GNOME newer than the machine's is run from a root of its own: `debootstrap` of that Ubuntu (resolute has GNOME Shell
+  50), `gnome-shell` put in by `chroot`, `/proc`, `/dev`, `/dev/pts` and `/sys` bound there, and a `dbus-daemon
+  --system` inside. `/run/systemd` is moved away in it, as the shell else asks for logind and ends.
+  `org.gnome.Shell.Eval` clicks the launcher by `Shell.AppSystem.get_default().lookup_app('alterm.desktop').activate()`,
+  which shows the window there is and starts no second alterm; a played keyboard's backend is
+  `global.stage.context.get_backend()` there. Unmount all four before the root is removed.
 - A title that sticks behind an `ssh` is tried with an `sshd` of one's own on a high port (`-f /dev/null -h key -o
   AuthorizedKeysFile=...`) and `bash --rcfile` with a title in its `PS1`; `xdotool getwindowname` reads it.
 - What the window shows is read as text through a second client of the same
