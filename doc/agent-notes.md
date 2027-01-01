@@ -360,7 +360,10 @@ techniques, a bullet each. Delete a note the code has since made impossible.
 - `terminal.EventKey` is 0. `hub` took a key for an event whose type is not that and so noted none, and a property that
   compared what two of them had been typed held on two empty lists: count what was noted, and not what was pressed.
 - What a client hands a shell, or asks of it, is tried with a second client on the same pane, whose own line is empty: it
-  undid what the first had handed over.
+  undid what the first had handed over, and its question ended a search of the first's. Both have the focus in the tests, as
+  two windows on two machines do.
+- The properties of a line run over 700 seeds (`client/line_test.go`), and what is left is one in 10,000 or rarer: after a
+  change of `client/line.go` they are run once over 100,000 others.
 - That keys typed behind a focus wait is found with the server stopped as they come (SIGSTOP), a hundred
   times: one that answers at once hides it.
 - A program's name follows its shell's by a moment, `shell` and then `sh`: two clients are compared once

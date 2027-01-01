@@ -665,6 +665,11 @@ what it was asked.
   handed what is here (`client.sharesLines`), and as it is no more the line begins as one does behind an attach.
 - fish 4 takes bracketed paste back for a moment as it runs what a key is bound to: a key that comes then waits for it,
   100 ms at most.
+- Another client's at the same prompt, where no key is pressed here: the shell is asked nothing, as a question ends a search
+  there. A line with nothing in it lies where the shell's cursor is, any other shows as the shell has it, and the next key
+  waits until the shell has said what that is (`line.astray`).
+- Over with the shell's, whoever entered that, where it is the shell's alone (`line.theirs`): one that the focus left behind,
+  or that a client found as it came. One of this client's whose place another's took is back at the next prompt (`line.own`).
 
 ### How it is handed over
 
@@ -679,10 +684,11 @@ what it was asked.
   what is entered is `: 12 27 git%20commit...`, which does nothing in any of the three. The shell's word is held to what
   was sent, the strip says where they differ, and undo has the line.
 - As soon as the line here is another than the shell has its own is emptied, so that no more of it is drawn beneath.
-- `ctrl_c` goes once the shell has the line: sent with it the system lets go of both. bash and fish may see to it with
-  the next key alone, or let go of it as they run a function, so the question goes 100 ms on, and it once more where the
-  line is there still. What is typed meanwhile waits for the next line, until its prompt is drawn: bash says that it
-  begins ahead of that, and fish says of none, so there the answer is where it begins.
+- `ctrl_c` goes once the shell has the line, or as a command or a line begins there first: sent with it the system
+  lets go of both. bash and fish may see to it with the next key alone, or let go of it as they run a function, so the
+  question goes 100 ms on, and it once more where the line is there still. What is typed meanwhile waits for the next
+  line, until its prompt is drawn: bash says that it begins ahead of that, and fish says of none, so there the answer
+  is where it begins.
 - A search of bash's or zsh's ends with a question. fzf takes none, and takes Escape with a key right behind it for
   another key: where the program asks for the pointer, or nothing answers in 150 ms, Escape goes alone and the question
   as fzf is gone.
@@ -709,7 +715,7 @@ Marks, a line that begins, answers: a client cannot tell who did.
   user typed is none.
 - A prompt, a command or an answer that came by itself while a line is edited leaves the text (`line.moved`), and the
   first key that would enter it does not. Else a program that prints a prompt as `echo rm x` is typed would have `rm x`
-  entered.
+  entered. So it is with an answer that does not hold, ahead of the cursor, what was typed to the shell before it.
 - Enter goes only for a key pressed. So a program that prints all of a shell's marks has what its user typed, saw and
   entered.
 - Where the terminal [shows nothing of what is typed](server.md#what-is-typed-and-not-shown) no line is edited: one begun

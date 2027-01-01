@@ -414,6 +414,52 @@ func TestALineLeftIsFoundInTheShell(t *testing.T) {
 	}
 }
 
+// Of two clients at a prompt, both with the focus by what their terminals say, the one with no key there shows what the
+// shell has and asks it nothing: a search of the other's goes on. What either enters is over in both, a line that the focus
+// left behind too, and a key goes to what the other left there.
+func TestALineEnteredByAnotherClientIsOver(t *testing.T) {
+	for _, sh := range prompted {
+		t.Run(sh.name, func(t *testing.T) {
+			a := editsIn(t, sh.name, "", "", "vi")
+			o, ended := nest(a.cfg, client.Ask{})
+			b := &editedIn{outer: o, t: t, home: a.home, cfg: a.cfg, ended: ended}
+			b.is("insert", "$ ")
+			both := func(rows ...string) {
+				t.Helper()
+				a.is("insert", rows...)
+				b.is("insert", rows...)
+			}
+			a.types("echo half a line")
+			a.is("insert", "$ echo half a line")
+			a.types("\x1b[O")
+			both("$ echo half a line")
+			b.types("!")
+			b.is("insert", "$ echo half a line!")
+			b.types("\r")
+			b.has("press again to run it")
+			b.types("\r")
+			both("$ echo half a line!", "half a line!", "two", "$ ")
+			a.types("\x1b[I")
+			b.types("\x12")
+			time.Sleep(200 * time.Millisecond) // in which the other would have asked
+			b.types("half")
+			b.has("echo half a line!")
+			time.Sleep(200 * time.Millisecond)
+			if b.types("\r"); sh.name == "fish" { // which has what it found on its line first
+				both("$ echo half a line!")
+				b.types("\r")
+			}
+			both("$ echo half a line!", "half a line!", "two", "$ ")
+			b.types("zzz")
+			b.is("insert", "$ zzz")
+			b.types("\x01") // which does nothing here, so the shell has it, and the line
+			a.is("insert", "$ zzz")
+			a.types("y")
+			a.is("insert", "$ yzzz")
+		})
+	}
+}
+
 // What a program prints of a shell's marks, of lines that begin and of answers changes no line that is edited, and
 // enters none; and what no frame showed whole is not entered by the first key that would
 func TestWhatAProgramPrintsEntersNoLine(t *testing.T) {

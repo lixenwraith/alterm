@@ -36,12 +36,16 @@ type line struct {
 	fresh    bool   // it said so since the last update
 	unknown  bool   // what it holds then is to be asked for: keys went there ahead of it, or the client came later
 	enters   bool   // and one among those may have entered a line
-	ahead    string // what those since then typed
+	ahead    string // what those since then typed, or since a paste among them
 	kept     bool   // the next line is this text undone, which was not entered as it stands
 	moved    bool   // it changed by itself under its user's keys: the first that would enter it does not
-	looks    bool   // it is asked whether the terminal shows what is typed, ahead of the first key here,
-	looked   bool   // and it does
-	deaf     bool   // the shell answers no question
+	theirs   bool   // it is the shell's alone, with no key of this client's in it,
+	own      string // and stands in the place of this, whose cursor is behind so many bytes
+	ownAt    int
+	astray   bool // the shell's cursor left it with no key here, as for another client's text: the next one has the shell asked
+	looks    bool // it is asked whether the terminal shows what is typed, ahead of the first key here,
+	looked   bool // and it does
+	deaf     bool // the shell answers no question
 	commands uint32
 
 	view   view.Edited
@@ -246,6 +250,10 @@ func (c *client) lookedAt(s *session, hidden bool) {
 		c.hides(s)
 	} else if !hidden && l.looks {
 		l.looks, l.looked, l.until = false, true, time.Time{}
+		if l.astray {
+			l.returning = true
+			c.asksShell(s, looksAt, l.shell)
+		}
 		c.replays(s)
 	}
 	c.winds()
@@ -319,6 +327,7 @@ func (c *client) said(m wire.Message) error {
 	if l.fresh = true; came {
 		l.unknown = true
 		c.keepsUp(s)
+		l.theirs = true // no key of this client's went there
 	}
 	return nil
 }
@@ -326,8 +335,8 @@ func (c *client) said(m wire.Message) error {
 // answersOf takes the answer to one of the questions: what the shell's editor holds
 func (c *client) answersOf(s *session, a query, text string, at int) {
 	l := s.line
-	was, deaf := l.shell, l.deaf
-	l.took, l.deaf = time.Since(a.since), false
+	was, deaf, waited := l.shell, l.deaf, a.why == looksAt && l.returning && len(l.out) == 0
+	l.took, l.deaf, l.returning = time.Since(a.since), false, l.returning && !waited
 	if !l.hands() { // else that is what it has by now
 		l.shell, l.x, l.sure = text, at, true
 	}
@@ -351,10 +360,10 @@ func (c *client) answersOf(s *session, a query, text string, at int) {
 		l.step, l.due = none, time.Time{} // what was drawn since has the line asked for again, in the place of what is typed by then
 		c.lineBegins(s)                   // which it says of none, as it goes on with the one it has
 		l.queue = queue
-		c.comes(s, text, at)
+		c.comes(s, text, at, was)
 	case a.why == comesBack:
 		l.returning, l.step, l.due = false, none, time.Time{}
-		c.comes(s, text, at)
+		c.comes(s, text, at, was)
 	case l.whose == nobodys && deaf:
 		if l.unknown {
 			c.asksShell(s, looksAt, "")
@@ -362,23 +371,38 @@ func (c *client) answersOf(s *session, a query, text string, at int) {
 			return
 		}
 		l.whose = ours
-		c.comes(s, text, at)
+		c.comes(s, text, at, was)
 	case l.whose == ours && !l.hands() && text != a.text:
-		if is, _ := l.is(); is != was {
+		is, x := l.is()
+		if is != was {
 			c.message = another
 		}
-		c.comes(s, text, at)
+		if !l.theirs {
+			l.own, l.ownAt, l.theirs = is, x, true
+		}
+		c.comes(s, text, at, was)
 		l.moved = true
+	case waited:
+		l.astray = false
+		c.replays(s)
 	}
 	c.empties(s)
 }
 
-// comes has the line be what the shell has
-func (c *client) comes(s *session, text string, at int) {
+// comes has the line be what the shell has, and keeps what it takes the place of where that is another than the shell had
+func (c *client) comes(s *session, text string, at int, had string) {
 	l := s.line
+	if l.astray && text != "" { // it begins where the shell's does
+		l.past, l.placed = view.Spot{}, false
+		c.places(s)
+	}
+	l.astray = false
 	if was, x := l.is(); text == "" && l.moved {
 		// which is what the shell of any new prompt has, and the text here goes on
 	} else if text != was {
+		if l.moved = l.moved || !strings.HasSuffix(text[:at], l.ahead); was != had {
+			l.own, l.ownAt, l.theirs = was, x, true
+		}
 		l.text.Take(text, at)
 		if l.unseen = nil; text != l.ahead { // else it is what the user typed
 			l.unseen = slices.Repeat([]bool{true}, len(text)) // and parts of it that the one before had
@@ -386,7 +410,7 @@ func (c *client) comes(s *session, text string, at int) {
 	} else if x != at {
 		l.text.SetCursor(l.text.Buffer.At(at))
 	}
-	if l.whose, l.ahead, c.owed = ours, "", true; l.leaves {
+	if l.whose, l.settles, l.ahead, c.owed = ours, false, "", true; l.leaves {
 		l.leaves = false
 		if at := l.text.Place(); at == edit.AtText || at == edit.AtCharacter {
 			c.vi.Do(l.text, edit.Leave)
@@ -459,6 +483,7 @@ func (c *client) leavesLine(s *session) {
 		c.releases(s)
 	} else if !l.waits() && prompted(&s.screen.State) {
 		c.handsOver(s, false)
+		l.theirs = true
 	}
 }
 
@@ -497,8 +522,11 @@ func (c *client) releases(s *session) {
 	queue := l.queue
 	l.queue = nil
 	for _, ev := range queue {
-		if ev.Type == terminal.EventPaste || typesOf(ev.Event) != "" {
-			l.unknown, l.ahead = true, l.ahead+typesOf(ev.Event)
+		if typed := typesOf(ev.Event); ev.Type == terminal.EventPaste {
+			l.unknown, l.ahead = true, ""
+			c.input(ev.Event)
+		} else if typed != "" {
+			l.unknown, l.ahead = true, l.ahead+typed
 			c.input(ev.Event)
 		}
 	}
@@ -569,7 +597,8 @@ func (c *client) keepsUp(s *session) {
 }
 
 // lineOver ends the line, as a command began or another line does. One that no key here ended goes on at the next prompt,
-// since what is typed yet is the rest of it: a program may print a shell's marks, and so have a line's beginning go.
+// since what is typed yet is the rest of it: a program may print a shell's marks, and so have a line's beginning go. But one
+// that is the shell's alone is over with it, whoever entered that, and what it took the place of is back.
 func (c *client) lineOver(s *session) {
 	l := s.line
 	if l.text == nil {
@@ -579,7 +608,21 @@ func (c *client) lineOver(s *session) {
 	if l.hands() && text != "" {
 		l.kept, l.deaf, c.message = true, true, lineLost
 	}
-	l.moved = l.moved || l.whose != nobodys && !l.settles && text != ""
+	if l.interrupts { // the shell has the line for that alone
+		c.shells(s, config.LineInterrupt)
+	}
+	if on := l.whose != nobodys && !l.settles && text != ""; on && l.theirs && text == l.shell {
+		if l.moved, l.kept = l.own != "", l.own == ""; l.moved {
+			l.text.Take(l.own, l.ownAt)
+			l.marks(text, false)
+		}
+		if c.message == another {
+			c.message = ""
+		}
+	} else {
+		l.moved = l.moved || on
+	}
+	l.theirs = false
 	l.whose, l.out, l.returning, l.leaves, l.interrupts, l.pauses, l.settles, l.pulls, l.looks = nobodys, nil, false, false, false, false, false, nil, false
 	l.step, l.due, l.lingers, l.placed, l.asks, c.owed = none, time.Time{}, time.Time{}, false, 0, true
 	if l.broken = l.broken && l.fresh && s.screen.State.Mark != core.MarkOutput; !l.broken { // else what waits behind the interrupt does until the prompt is there
@@ -614,10 +657,10 @@ func (c *client) lineBegins(s *session) {
 			c.vi.Insert(l.text)
 		}
 	}
-	if !l.moved {
+	if l.text.Buffer.String() == "" { // else what is left of it was shown, or not, as before
 		l.unseen, l.seen = nil, 0
 	}
-	l.looked = false
+	l.looked, l.astray, l.own = false, false, ""
 	l.kept, l.touched, l.sized, l.keys, l.pressed, l.literal, l.shell, l.x, l.cursor, l.mark = false, false, false, nil, "", false, "", 0, nowhereYet, nowhereYet
 	switch {
 	case l.deaf:
@@ -659,7 +702,8 @@ func (c *client) places(s *session) {
 }
 
 // lies has the line begin at a mark. Where the shell's cursor is not where its line has it, it is asked for that; and
-// where it has the one it is known to have, the line lies as far on as the cursor does: a job wrote over the prompt.
+// where it has the one it is known to have, the line lies as far on as the cursor does: a job wrote over the prompt. One
+// with nothing in it lies where that cursor is.
 func (c *client) lies(s *session, m mark) {
 	l, st := s.line, &s.screen.State
 	at, cols, is := m.at, int(st.Cols), s.at()
@@ -670,6 +714,12 @@ func (c *client) lies(s *session, m mark) {
 	}
 	if at != l.mark {
 		l.mark, l.past = at, view.Spot{}
+	}
+	if l.whose == ours && !l.waits() && len(l.out) == 0 && l.shell == "" && l.text.Buffer.String() == "" {
+		row, _, _ := s.screen.Row(is.Line)
+		l.past = view.Spot{Line: is.Line - at.Line, X: is.X - at.X}
+		l.astray = l.past != view.Spot{} || is.X < len(row) && row[is.X].Rune > ' ' // or the cursor is ahead of something
+		l.looked = l.looked && !l.astray
 	}
 	at.Line, at.X = at.Line+l.past.Line, min(max(at.X+l.past.X, 0), cols-1)
 	row, x := view.Behind(l.shell[:l.x], at.X, cols)
@@ -769,8 +819,10 @@ func (c *client) dues() {
 		case do == strays && is && l.whose == ours && !l.waits() && len(l.out) == 0 && s == c.focus:
 			if l.stays = l.cursor == s.at(); l.stays { // the shell said what it has with it there: it is the line that lies elsewhere
 				c.places(s)
-			} else {
+			} else if l.touched && !l.theirs {
 				c.asksShell(s, looksAt, l.shell)
+			} else { // maybe for another client's search, which a question ends
+				l.astray, l.looked = true, false
 			}
 		case do == leavesIt:
 			l.out = nil
@@ -1042,7 +1094,7 @@ func (l *line) marks(was string, typed bool) {
 // lineKey does what a key asks of the line
 func (c *client) lineKey(s *session, ev terminal.Event) {
 	l, e := s.line, &c.vi
-	c.look, l.touched = nil, true
+	c.look, l.touched, l.theirs = nil, true, false
 	c.scroll(s, -s.screen.Back)
 	if l.view.Shows, c.owed = -1, true; !l.sized {
 		if l.sized = true; s.told != (size{int(s.screen.State.Cols), int(s.screen.State.Rows)}) {
@@ -1253,7 +1305,7 @@ func (c *client) pastesIn(s *session, text string) {
 	l := s.line
 	text = strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n")
 	was := l.text.Buffer.String()
-	c.look, l.touched = nil, true
+	c.look, l.touched, l.theirs = nil, true, false
 	c.scroll(s, -s.screen.Back)
 	if l.view.Shows, c.owed = -1, true; len(was)+len(text) > lineMost {
 		if !c.refuses(s) {
@@ -1306,7 +1358,7 @@ func (c *client) pasteEdited(ev terminal.Event) bool {
 		c.pastesTo(ev.Text)
 		c.asksBack(s)
 	default:
-		l.unknown = true
+		l.unknown, l.ahead = true, ""
 		return false
 	}
 	return true
@@ -1339,6 +1391,8 @@ func (c *client) overlays(s *session) {
 	l := s.line
 	s.pane.Edited, l.view.From, l.view.To = nil, 0, 0
 	if l.text == nil || !l.placed || !prompted(&s.screen.State) && l.lingers.IsZero() || l.lingers.IsZero() && (l.whose != ours || s != c.focus) {
+		return
+	} else if l.astray && l.shell != "" && l.shell == l.text.Buffer.String() { // what the shell has by now shows
 		return
 	}
 	l.view.Text, l.view.Shape, l.view.Under = l.text, c.cfg.Line.Shapes[l.text.Mode()], l.shell

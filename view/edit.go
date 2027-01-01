@@ -274,7 +274,9 @@ func (v *View) edits(p *Pane) {
 		if at == cursor {
 			puts(row, x)
 		}
-		o.clears(row, x, met == row || !last)
+		if line != "" || i > 0 || e.Under != "" { // else all that is there is the program's
+			o.clears(row, x, met == row || !last)
+		}
 		if off = at + 1; o.is(row, x) {
 			if last {
 				shows(at, at)

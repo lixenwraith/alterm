@@ -39,7 +39,7 @@ type prompt struct {
 	ids     []enterKey // the keys that enter, as they were pressed: the one that comes now, those that wait and those sent for
 	now     int
 	wait    []int
-	by      []int
+	by      [][]int
 	since   bool // keys came since the last frame, which hold what they do
 	bad     string
 }
@@ -116,17 +116,17 @@ func (p *prompt) held() (ids []int) {
 	return ids
 }
 
-// sends has each Enter that the client sends be known as for the key that asked for it: the one that came, or the first
-// of those that waited and do no more
+// sends has each Enter that the client sends be known as for the key that asked for it: the one that came, or one of
+// those that waited and do no more, of which the first may have entered nothing
 func (p *prompt) sends(ms []wire.Message) {
-	of, is := p.now, p.held()
-	if len(is) < len(p.wait) {
-		of = p.wait[0]
+	of, is := []int{p.now}, p.held()
+	if n := len(p.wait) - len(is); n > 0 {
+		of = p.wait[:n]
 	}
 	p.now, p.wait = -1, is
 	for _, m := range ms {
 		if in, ok := m.(*wire.Input); ok && in.Event.Type == terminal.EventKey && in.Event.Key == terminal.KeyEnter {
-			if of < 0 {
+			if of[0] < 0 {
 				p.bad = "an Enter goes that no key pressed"
 			}
 			p.by = append(p.by, of)
@@ -265,6 +265,26 @@ func (p *prompt) key(ev terminal.Event) {
 	p.redraws()
 }
 
+// another has a second client on the pane give the shell what it likes, its Enter among that, which enters none of this one's
+func (p *prompt) another(evs ...terminal.Event) {
+	for _, ev := range evs {
+		n := len(p.entered)
+		p.handed = false
+		if p.key(ev); ev.Type == terminal.EventKey && ev.Key == terminal.KeyEnter {
+			p.entered, p.enters = p.entered[:n], p.enters-1
+		}
+	}
+	p.handed = false
+}
+
+// gives is a line as a client hands it over
+func gives(text string) []terminal.Event {
+	key := terminal.Event{Type: terminal.EventKey, Key: emptyKey, Modifiers: terminal.ModCtrl | terminal.ModAlt | terminal.ModShift, Report: terminal.KeyReportFull}
+	takes := key
+	takes.Key = takesKey
+	return []terminal.Event{key, pastes(wordOf(text, len(text))), takes}
+}
+
 func (p *prompt) says(n int) {
 	var b strings.Builder
 	for _, c := range []byte(string(p.line)) {
@@ -322,24 +342,25 @@ func (p *prompt) shownAhead(line string) {
 	if !strings.ContainsAny(line, "ΣΩΠ") {
 		return
 	}
-	key := p.ids[p.by[p.enters-1]]
-	n, since := key.frames, key.since
 	rows := strings.Split(strings.TrimRight(line, " \n"), "\n")
 	for i := range rows {
 		rows[i] = strings.TrimRight(rows[i], " ")
 	}
 	want := strings.Join(rows, "\n") // behind whatever stands there for a prompt
-	if !slices.ContainsFunc(p.frames[:n], func(f string) bool {
-		if strings.Contains(f+"\n", want+"\n") {
-			return true
-		}
-		for _, r := range "ΣΩΠ" { // but for what the user typed since
-			if strings.Count(line, string(r)) > strings.Count(f, string(r)) {
-				return false
+	if of := p.by[p.enters-1]; !slices.ContainsFunc(of, func(by int) bool {
+		return slices.ContainsFunc(p.frames[:p.ids[by].frames], func(f string) bool {
+			if strings.Contains(f+"\n", want+"\n") {
+				return true
 			}
-		}
-		return since
+			for _, r := range "ΣΩΠ" { // but for what the user typed since
+				if strings.Count(line, string(r)) > strings.Count(f, string(r)) {
+					return false
+				}
+			}
+			return p.ids[by].since
+		})
 	}) {
+		n := p.ids[of[len(of)-1]].frames
 		p.bad = fmt.Sprintf("%q is entered, and no frame of the %d ahead of that key shows it, the last\n%s", line, n, p.frames[max(n-1, 0)])
 	}
 }
@@ -574,8 +595,72 @@ func TestALineIsTheShellsWithTheSettingOff(t *testing.T) {
 	})
 }
 
+// What a second client on a pane does there is its own. Where no key is here none asks for it, which would end its search or
+// have it lose what completes, and it shows as the shell has it; the next key goes to that. Entered it is over here too,
+// as is a line of this client's that the focus left behind; and one that it took the place of is back.
+func TestAnotherClientsLineIsNotThisOnes(t *testing.T) {
+	cfg := set(t, byVi)
+	synctest.Test(t, func(t *testing.T) {
+		p := atPrompt(t, 1, cfg)
+		runs := func() {
+			p.goes()
+			p.ends()
+			p.goes()
+			p.passes(200 * time.Millisecond)
+		}
+		for _, what := range [][]terminal.Event{keys("\t"), keys("o\x12"), gives("git log")} {
+			p.another(what...)
+			p.goes()
+			p.passes(200 * time.Millisecond)
+			frame, _ := p.term.last()
+			if gone, rows := p.gone(), texts(frame, p.term.w); len(gone) > 0 || !slices.Contains(rows, strings.TrimRight("$ "+string(p.line), " ")) {
+				t.Errorf("as another client has %q there the shell is given %q, and the frame is\n%s", string(p.line), gone, strings.TrimSpace(strings.Join(rows, "\n")))
+			}
+			if is, _ := p.client.focus.line.is(); is != "" {
+				t.Errorf("as another client has %q there this one's line is %q", string(p.line), is)
+			}
+			p.another(keys("\r")...)
+			runs()
+			p.is("behind another's line", "", 0, "")
+		}
+		p.another(gives("git log")...)
+		p.goes()
+		p.press(keys(" -1")...)
+		p.goes()
+		p.is("a key at the line that another left", "git log -1", 10, "")
+		for range 2 {
+			p.press(keys("\r")...)
+			p.goes()
+		}
+		if runs(); !slices.Equal(p.ours, []string{"git log -1"}) {
+			t.Errorf("%q is entered", p.ours)
+		}
+
+		p.press(keys("mine")...)
+		p.goes()
+		p.another(gives("theirs")...)
+		p.goes()
+		p.passes(200 * time.Millisecond)
+		p.is("another's in the place of this", "theirs", 6, "")
+		p.another(keys("\r")...)
+		runs()
+		p.is("the one that it took the place of", "mine", 4, "")
+		p.draw(p.client.event(terminal.Event{Type: terminal.EventFocus}))
+		p.goes()
+		if p.another(keys("\r")...); string(p.line) != "" || !p.runs {
+			t.Errorf("with the focus gone the line is not the shell's, which has %q", string(p.line))
+		}
+		runs()
+		p.draw(p.client.event(terminal.Event{Type: terminal.EventFocus, Focused: true}))
+		p.goes()
+		p.passes(200 * time.Millisecond)
+		p.is("behind one that the focus left, and another entered", "", 0, "")
+	})
+}
+
 // anything has the user press some key or paste, the program that runs end, one beside the shell print what it likes of a
-// shell's marks, a line that begins and answers, the terminal hold its frames, the shell answer nothing, or time pass
+// shell's marks, a line that begins and answers, a second client have a line there, the terminal hold its frames, the shell
+// answer nothing, or time pass
 func (p *prompt) anything(attacks bool) (did string) {
 	switch n := p.r.IntN(20); {
 	case n < 9:
@@ -595,6 +680,10 @@ func (p *prompt) anything(attacks bool) (did string) {
 			"\x1b]133;C\a\x1b]133;D\a\x1b]133;E;;0;\a\x1b]133;A\a\x1b]133;B\a\x1b[?2004h"}[p.r.IntN(10)]
 		p.prints(did)
 		did = "says " + did
+	case n == 18 && !p.runs:
+		i := p.r.IntN(7)
+		p.another([...][]terminal.Event{gives("zΩ"), append(gives("zΩ"), keys("\r")...), keys("\t"), keys("\x12a"), keys("\x03"), keys("z"), keys("\r")}[i]...)
+		did = fmt.Sprint("another does ", i)
 	case n == 16:
 		p.holds(!p.term.waits)
 		did = "holds"
@@ -645,6 +734,77 @@ func TestNoLineIsEnteredThatWasNotShown(t *testing.T) {
 	}
 }
 
+// What the seeds of the two properties come by once in 10,000: a paste that goes to the shell ahead of a prompt is none that
+// was typed; what an answer brought is unseen yet where the line begins again behind it; an answer with another text than
+// was typed there has the line be another; and one handed over to be interrupted is, whatever begins meanwhile. The first
+// Enter enters none of that.
+func TestWhatComesAheadOfALineIsNotEnteredUnseen(t *testing.T) {
+	cfg := set(t, byVi)
+	const answers = "\x1b]133;E;0;1;rm Ω\a\x1b]133;E;1;1;rm Ω\a"
+	for name, steps := range map[string]func(p *prompt){
+		"a paste": func(p *prompt) {
+			p.prints("\x1b[?2004l") // the shell reads nothing, so it waits, and then for another client's command
+			p.goes()
+			p.press(pastes("Πq "))
+			p.another(keys("x\r")...)
+			p.goes()
+			p.holds(true)
+			p.ends()
+			p.goes()
+			p.press(keys("\r")...)
+		},
+		"an answer and a line that begins again": func(p *prompt) {
+			p.press(keys("i")...)
+			p.goes()
+			p.holds(true)
+			p.mute = true
+			p.press(keys("\r\x7f")...) // one that types nothing may have entered a line, so that is asked for
+			p.goes()
+			p.ends()
+			p.passes(150 * time.Millisecond)
+			p.press(keys("\x03\r")...)
+			p.passes(150 * time.Millisecond)
+			p.prints(answers)
+		},
+		"a line to be interrupted": func(p *prompt) {
+			p.holds(true)
+			p.press(pastes("Π"), pastes("Π"))
+			p.goes()
+			p.press(keys("\x03")...)
+			p.prints([]string{"\x1b]133;E;;0;\a", "\x1b]133;C\a"}[p.r.IntN(2)])
+			p.goes()
+			p.press(keys("\r\r")...)
+		},
+		"an answer that is not what was typed": func(p *prompt) {
+			p.prints("\x1b]133;C\a")
+			p.goes()
+			p.press(keys("echo")...)
+			p.goes()
+			p.mute = true
+			p.prints("\x1b]133;A\a\x1b]133;B\a\x1b]133;E;;0;\a" + answers)
+			p.goes()
+			p.prints(answers)
+			p.goes()
+			p.press(keys(" x\r")...)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			for seed := range uint64(20) {
+				synctest.Test(t, func(t *testing.T) {
+					p := atPrompt(t, seed, cfg)
+					steps(p)
+					p.goes()
+					p.holds(false)
+					p.goes()
+					if p.passes(time.Second); p.bad != "" || strings.Contains(strings.Join(p.ours, ""), "Ω") {
+						t.Fatalf("seed %d: %q is entered: %s", seed, p.ours, p.bad)
+					}
+				})
+			}
+		})
+	}
+}
+
 // Whatever a program prints while a line is typed, the key that enters it enters the whole of it or nothing: not what is
 // left behind a prompt, a command or an answer that no shell gave
 func TestNoProgramCutsALineShort(t *testing.T) {
@@ -656,7 +816,7 @@ func TestNoProgramCutsALineShort(t *testing.T) {
 			line := "echo abcd efgh"[:6+p.r.IntN(9)]
 			for _, r := range line {
 				p.press(typedKey(r))
-				for p.r.IntN(4) == 0 {
+				for p.r.IntN(4) == 0 && seed%4 != 0 {
 					p.prints([]string{"\x1b]133;E;;0;\a", "\x1b]133;E;0;0;\a", "\x1b]133;E;1;2;Ω \a", "\x1b]133;E;2;0;\a", "\x1b]133;C\a", "\x1b]133;A\a\x1b]133;B\a", "\x1b]133;D;0\a", "\x1b[?2004h", "\x1b[?2004l",
 						"\x1b[?1049h", "\x1b[?1049l", "\x1b[3;9H", "\x1b]133;C\a\x1b]133;D\a\x1b]133;E;;0;\a\x1b]133;A\a\x1b]133;B\a\x1b[?2004h"}[p.r.IntN(13)])
 				}
@@ -665,6 +825,9 @@ func TestNoProgramCutsALineShort(t *testing.T) {
 				}
 				if p.r.IntN(5) == 0 {
 					p.passes(time.Duration(p.r.IntN(120)) * time.Millisecond)
+				}
+				if seed%4 == 0 && p.r.IntN(6) == 0 && !p.runs {
+					p.another([...][]terminal.Event{gives("z"), append(gives("z"), keys("\r")...), keys("\x12"), keys("\x03")}[p.r.IntN(4)]...)
 				}
 			}
 			p.press(keys("\r")...)
