@@ -34,7 +34,7 @@ type Sheet struct {
 	Typed  string
 	Words  []string // what the rows were looked for by, in lower case, for each to be marked where it stands
 	Of     int      // how many rows there are with nothing typed
-	Notes  string   // a line over the rows
+	Notes  []string // lines over the rows
 	Foot   string   // and under them what the one chosen says, and this
 	Parts  []Part
 	keys   int // the columns that its rows' keys take,
@@ -237,6 +237,9 @@ func (v *View) list(l *List) {
 		for _, line := range l.Lines {
 			w = max(w, columns(line)+2)
 		}
+		if l.Selected < 0 { // with none to mark there is as much at the right
+			w += 2
+		}
 		wide, needs := widthsOf(l.Rows)
 		in, box := v.raise(nil, max(w, needs), l.Size(), l.Title, l.Hint)
 		l.lines = l.lines[:0]
@@ -284,9 +287,7 @@ func (v *View) sheet(l *List, th tui.Theme) {
 		return
 	}
 	if in.H >= 12 {
-		if foot = 3; s.Notes != "" {
-			head = 3
-		}
+		foot, head = 3, 2+min(len(s.Notes), in.H-11)
 		in.Rule(in.H-foot, "", "", th)
 	} else if in.H < 5 {
 		head = 1
@@ -296,8 +297,8 @@ func (v *View) sheet(l *List, th tui.Theme) {
 		s.search.MoveToEnd()
 	}
 	in.TextField(&s.search, tui.TextFieldOpts{Placeholder: seeks, Prefix: "/ ", Focused: true, Theme: th})
-	if head > 2 {
-		v.text(in, 0, 1, v.cut(s.Notes, in.W), th.Faint(th.Muted, th.Raised))
+	for i := range head - 2 {
+		v.text(in, 0, 1+i, v.cut(s.Notes[i], in.W), th.Faint(th.Muted, th.Raised))
 	}
 	if head > 1 {
 		in.Rule(head-1, "", fmt.Sprintf("%d of %d", l.Size(), s.Of), th)

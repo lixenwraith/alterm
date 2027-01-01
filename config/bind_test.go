@@ -131,7 +131,7 @@ func TestAKeyIsGivenInTheFile(t *testing.T) {
 		{PrefixName, "", "ctrl_shift_t", false, "prefix = \"ctrl_shift_t\" # a backtick|new = \"prefix c\"                   # one more", "tab.new", ""},
 		{PrefixName, "", "ctrl_a", false, "prefix = \"ctrl_a\" # a backtick", "", ""},
 		{PrefixName, "", ";", false, "prefix = \";\"      # a backtick", "", ""},
-		{"alterm.keys", "f1", "", false, "[keys.alterm]|keys = [\"prefix ?\", \"prefix :\", \"ctrl_b\"]", "", ""},
+		{"alterm.keys", "f1", "", false, "[keys.alterm]|keys = [\"prefix ?\", \"prefix :\"]", "", ""},
 		{"list.leave", "escape", "", false, "", "", "list.leave needs a key that every terminal sends"}, // q is of what is looked for
 		{"list.choose", "enter", "ctrl_enter", false, "", "", "list.choose needs a key that every terminal sends"},
 		{"list.leave", "escape", "f3", false, "[keys.list]|leave = [\"f3\", \"q\"]", "", ""},

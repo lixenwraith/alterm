@@ -202,7 +202,9 @@ func (c *client) confirms(ch *change, b config.Rebinding, r config.Rebound) {
 	}
 	if place, _ := c.cfg.PlaceOf(b.Name); !b.Default {
 		alone := place == config.AfterPrefix && b.In.At == config.Alone
-		if alone && len(r.Takes) == 0 {
+		if alone && c.cfg.Off&config.FeaturePassthrough == 0 {
+			items = append(items, note(config.FeaturePassthrough.Is(true)+": it counts once that is off"))
+		} else if alone && len(r.Takes) == 0 {
 			items = append(items, note("programs get it no more"))
 		}
 		if alone && !c.chorded {

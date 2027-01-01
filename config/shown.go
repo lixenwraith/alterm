@@ -54,9 +54,11 @@ func (cfg *Config) Tables(chorded bool, left Features) (all []Table) {
 	if cfg.Prefix != (Chord{}) {
 		lead.Keys = []Stroke{{Chords: []Chord{cfg.Prefix}, Bound: Bound{cfg.Prefix, Alone}}}
 	}
+	keys := Table{Name: "keys", Says: "the prefix, and how a key goes to the program", Rows: []Binding{{}}} // the first is a command's of below
 	if !plain {
-		all = append(all, Table{Name: "keys", Says: "what they are led by", Rows: []Binding{lead}})
+		keys.Rows = append(keys.Rows, lead)
 	}
+	all = append(all, keys)
 	for _, in := range shownFirst {
 		at := tables[in].at
 		t := Table{Name: tables[in].name, Says: says.of["keys."+tables[in].name]}
@@ -83,13 +85,16 @@ func (cfg *Config) Tables(chorded bool, left Features) (all []Table) {
 				}
 				if at == AfterPrefix {
 					for _, k := range cfg.Keys[Alone][c] {
-						if set = append(set, k.String()); chorded {
+						if set = append(set, k.String()); chorded && cfg.direct(c) {
 							r.Keys = append(r.Keys, Stroke{Chords: []Chord{k}, Bound: Bound{k, Alone}})
 						}
 					}
 				}
-				r.Set = setting("keys."+t.Name, as.name, set)
-				t.Rows = append(t.Rows, r)
+				if r.Set = setting("keys."+t.Name, as.name, set); c == CommandPass { // looked for first
+					keys.Rows[0] = r
+				} else {
+					t.Rows = append(t.Rows, r)
+				}
 			}
 		}
 		slices.SortStableFunc(t.Rows, func(a, b Binding) int { return says.at[a.Name] - says.at[b.Name] })

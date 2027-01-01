@@ -2,6 +2,9 @@ package config
 
 import (
 	"errors"
+	"math/bits"
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -18,13 +21,21 @@ const (
 	FeaturePanes
 	FeatureStrip    // the strip has a row, and is not shown for what it has to say alone
 	FeatureSessions // programs go on with no window that shows them, and are brought back by the next server
+
+	FeaturePassthrough // the keys pressed alone, with no prefix, are the program's: the one that is off by default
 )
 
 // parted are those that part what alterm shows, which the prefix and the list of all of it are for
 const parted = FeatureGroups | FeatureTabs | FeaturePanes
 
 // features are each one's name in the settings file, in the order of their bits
-var features = [...]string{"groups", "tabs", "panes", "strip", "sessions"}
+var features = [...]string{"groups", "tabs", "panes", "strip", "sessions", "passthrough"}
+
+// Usual reports whether f, as what is off, leaves every command and key there
+func (f Features) Usual() bool { return f == FeaturePassthrough }
+
+// name is what the settings call f, one of them
+func (f Features) name() string { return features[bits.TrailingZeros8(uint8(f))] }
 
 // String is the names of those in f, as a sentence has them
 func (f Features) String() string {
@@ -40,18 +51,22 @@ func (f Features) String() string {
 	return strings.Join(all, "")
 }
 
-// IsOff is what is said of what needs f
-func (f Features) IsOff() string {
-	if f == FeatureStrip {
-		return "the strip is off"
+// Is says that those in f are on, or off
+func (f Features) Is(on bool) string {
+	is := map[bool]string{true: "on", false: "off"}[on]
+	switch f {
+	case FeatureStrip:
+		return "the strip is " + is
+	case FeaturePassthrough:
+		return "passthrough is " + is
 	}
-	return f.String() + " are off"
+	return f.String() + " are " + is
 }
 
 // off is the features that f turns off
 func (f *file) off() (off Features) {
 	is := &f.Features
-	for i, on := range [...]bool{is.Groups, is.Tabs, is.Panes, is.Strip, is.Sessions} {
+	for i, on := range [...]bool{is.Groups, is.Tabs, is.Panes, is.Strip, is.Sessions, is.Passthrough} {
 		if !on {
 			off |= 1 << i
 		}
@@ -79,7 +94,7 @@ func (cfg *Config) needs(c Command) (makes, of Features, any bool) {
 		return FeatureGroups, FeaturePanes, false
 	case CommandMoveGroup:
 		return FeatureGroups, FeatureTabs, false
-	case CommandMenu, CommandInterrupt, CommandRespawn, CommandKill:
+	case CommandMenu, CommandInterrupt, CommandRespawn, CommandPass, CommandKill:
 		return 0, 0, false
 	case CommandList:
 		return 0, parted, true
@@ -112,22 +127,34 @@ func (cfg *Config) Lacks(c Command, left Features) Features {
 	return lost
 }
 
-// Plain reports whether the prefix, and the keys behind it, are the program's: where nothing is parted that they are for. It
-// is so only with a key pressed alone that opens the keys, and that every terminal sends, as there each command is run.
-func (cfg *Config) Plain(left Features, chorded bool) bool {
-	return cfg.Off&parted == parted && left == 0 && cfg.Prefix != Chord{} && chorded && slices.ContainsFunc(cfg.Keys[Alone][CommandKeys], arrives)
+// led reports whether the keys are opened behind the prefix, by what every terminal sends
+func (cfg *Config) led() bool {
+	return arrives(cfg.Prefix) && slices.ContainsFunc(cfg.Keys[AfterPrefix][CommandKeys], arrives)
 }
 
-// Counted is the keys and the prefix that a client goes by: none of a command that is not there, whose key is the program's,
-// and no prefix where that is
+// direct reports whether the keys that a command has with no prefix count. Where they pass through it is the ones alone that
+// open the keys, and they where nothing else does.
+func (cfg *Config) direct(c Command) bool {
+	return cfg.Off&FeaturePassthrough != 0 || c == CommandKeys && !cfg.led()
+}
+
+// Plain reports whether the prefix, and the keys behind it, are the program's: where nothing is parted that they are for. It
+// is so only with a key pressed alone that opens the keys, and that every terminal sends, as there each command is run: with
+// none, or where those pass through, the prefix is alterm's.
+func (cfg *Config) Plain(left Features, chorded bool) bool {
+	return cfg.Off&(parted|FeaturePassthrough) == parted|FeaturePassthrough && left == 0 && cfg.Prefix != Chord{} && chorded && slices.ContainsFunc(cfg.Keys[Alone][CommandKeys], arrives)
+}
+
+// Counted is the keys and the prefix that a client goes by: none of a command that is not there, nor with no prefix where such
+// pass through, whose key is the program's; and no prefix where that is
 func (cfg *Config) Counted(left Features, chorded bool) (keys [Places]Keys, prefix Chord) {
-	if keys, prefix = cfg.Keys, cfg.Prefix; cfg.Off == 0 {
+	if keys, prefix = cfg.Keys, cfg.Prefix; cfg.Off.Usual() {
 		return keys, prefix
 	}
 	for _, at := range [...]Place{AfterPrefix, Alone} {
 		keys[at] = slices.Clone(keys[at])
 		for c := range keys[at] {
-			if cfg.Lacks(Command(c), left) != 0 {
+			if alone := at == Alone || cfg.Prefix == (Chord{}); cfg.Lacks(Command(c), left) != 0 || alone && !cfg.direct(Command(c)) {
 				keys[at][c] = nil
 			}
 		}
@@ -136,6 +163,21 @@ func (cfg *Config) Counted(left Features, chorded bool) (keys [Places]Keys, pref
 		prefix = Chord{}
 	}
 	return keys, prefix
+}
+
+// First reports whether alterm starts for the first time for this user, who has no settings yet, and notes that it did: in a
+// file of the user's state, as no start writes the settings. Of two at once it is the one, and where nothing can be noted none.
+func (cfg *Config) First() bool {
+	dir := State(Socket())
+	if cfg.File != "" && !cfg.Here || cfg.Script != nil || dir == "" {
+		return false
+	}
+	dir = filepath.Dir(dir)
+	if os.MkdirAll(dir, 0o700) != nil {
+		return false
+	}
+	f, err := os.OpenFile(filepath.Join(dir, "started"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	return err == nil && f.Close() == nil
 }
 
 // Switch turns a feature on or off in the settings file that cfg is of, or makes that where there is none: its line, and
@@ -150,7 +192,7 @@ func (cfg *Config) Switch(f Features, on bool) (Rebound, error) {
 		if err != nil {
 			return nil, nil, err
 		}
-		key := toml.Key{"features", f.String()}
+		key := toml.Key{"features", f.name()}
 		if err = doc.Set(key, on); err != nil {
 			return nil, nil, err
 		}

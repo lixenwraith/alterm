@@ -444,6 +444,14 @@ func TestWhatIsTheShellsGoesThereWithTheLine(t *testing.T) {
 		if string(p.line) != "one ab" || p.client.focus.line.whose != given {
 			t.Errorf("behind a chord with no command the shell has %q, and the keys are %d's", string(p.line), p.client.focus.line.whose)
 		}
+
+		p = atPrompt(t, 1, cfg) // and so is any that is to pass alterm by
+		p.press(keys("x")...)
+		p.goes()
+		p.press(chord('b', terminal.ModCtrl), typedKey('i'), typedKey('j'))
+		if gone, want := p.gone(), []string{"ctrl_alt_shift_f11", "paste : 1 1 x", "ctrl_alt_shift_f12", "j"}; !slices.Equal(gone, want) || p.client.focus.line.whose != given {
+			t.Errorf("a key to pass goes by %q, not %q", gone, want)
+		}
 	})
 }
 

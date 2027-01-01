@@ -33,9 +33,10 @@ view scrolled back, selection and zoom. The panes take the size of the client th
 ## The first keys
 
 A command's key follows the prefix, the backtick unless you set another. So a new tab is `` ` ``, then `c`; pressed twice
-the prefix types a backtick.
+the prefix types a backtick. alterm says so itself the first time that you start it, with no settings of yours, until
+any key.
 
-- `?`, or `F1` or `Ctrl+B` with no prefix, [every key and what it does](#the-keys-looked-up), to look one up or run it
+- `?`, or `F1` with no prefix, [every key and what it does](#the-keys-looked-up), to look one up or run it
 - `\` a pane at the right, `-` one below, `z` fills the tab with it and back, `x` ends its session
 - `c` a new tab, `n` the next, `p` the one before, `l` the last one, `,` names it, `&` ends it
 - `C` a new group, `)` the next, `(` the one before, `S` the last one, `g` finds one, `$` names it
@@ -62,8 +63,8 @@ Each is [yours to change](settings.md#keys), and for tmux's keys there is [a fil
 
 ### The keys looked up
 
-`F1`, `Ctrl+B`, or the prefix and `?` or `:`, shows every command with the keys it has by now, those of your settings,
-what it does, and its name in them. One with no key has a dash.
+`F1`, or the prefix and `?` or `:`, shows every command with the keys it has by now, those of your settings, what it
+does, and its name in them. One with no key has a dash.
 
 - Type, and what has each of your words stays: `split`, `tab new`, `alt_h`. `escape` takes that away, and pressed again
   leaves.
@@ -72,10 +73,19 @@ what it does, and its name in them. One with no key has a dash.
 - `enter`, or a press on the one chosen, runs it, one with no key too.
 - At the top is what alterm [does beside being a terminal](#alterm-as-a-plain-terminal), a line each. `enter` turns the
   one chosen on or off. The list opens with a command chosen, so no `enter` pressed too soon does.
-- A program that wants `F1` or `Ctrl+B` for itself, as htop, or a tmux in the pane and a shell's line, gets it once
-  `keys` in `[keys.alterm]` is without that. The list [changes it](#a-key-changed) itself.
+- A program that wants `F1` for itself, as htop, [gets it](#a-key-for-the-program).
 - The last rows say what the one chosen does, and the line of the settings that gives it its keys.
 - Only a key pressed there does what those over a list, over a text and in the mode that selects do.
+
+### A key for the program
+
+The prefix and `i`, and the next key is the program's, whatever alterm does by it: `F1` is htop's then, and the prefix,
+or any key, that of another alterm or a tmux in the pane.
+
+- The strip says so until that key comes, however long you take. The one after it is alterm's again.
+- The [list of the keys](#the-keys-looked-up) says it in its first line, and opens at the command for it, `pane.pass`:
+  so `F1`, `enter` and `F1` does the same, with no prefix to know.
+- To give programs every key that has no prefix, for good, turn on `passthrough` at the top of that list.
 
 ### A key changed
 
@@ -212,6 +222,7 @@ A command is called by the table of its key in the settings and its name there:
   says so as it begins, and the tab is red until it ends
 - `menu` opens [its menu](#a-panes-menu), and `interrupt` types Ctrl+C in it
 - `respawn`: a new shell in its place and directory, and the end of what ran there. Where none starts it stays as it was
+- `pass`: the next key goes to its program, [whatever it does here](#a-key-for-the-program)
 - `close` ends its session. A tab goes with its last pane, and a group with its last tab
 
 **Where the panes lie**, `layout.`:
@@ -288,8 +299,10 @@ Groups, tabs, panes, the strip and sessions are each [turned off](settings.md#wh
 - **Without groups** each window has tabs of its own, and closes with its last. A window that opens takes tabs that no
   window shows, where there are any, and else starts a shell.
 - **Without groups, tabs and panes** the prefix goes to the program too, so a tmux in the window has the backtick. What
-  is run by a key behind the prefix alone, as `alterm.reload`, is run from the list of the keys. The prefix stays
-  alterm's while no key pressed alone opens that list.
+  is run by a key behind the prefix alone, as `alterm.reload`, is run from the list of the keys, which `F1` opens.
+- **With `passthrough` on** each key pressed with no prefix goes to the program, `F1` and Ctrl+Shift+C among them. A
+  command that has no other key is run from the list of the keys, or [given one](#a-key-changed) behind the prefix,
+  which is alterm's then whatever else is off.
 - **Tabs and panes there are more than one of** as they are turned off stay, and so do their keys, but for those that
   make another, until one is left.
 - **Without sessions** closing a window ends its programs, at once and unasked, and the last window the server. It

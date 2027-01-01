@@ -25,7 +25,7 @@ func writtenOn(v *View) (rows []string) {
 }
 
 func aSheet() *Sheet {
-	s := &Sheet{Of: 5, Notes: "a note", Foot: "[keys.tab] new = \"prefix c\"", Parts: []Part{
+	s := &Sheet{Of: 5, Notes: []string{"a note"}, Foot: "[keys.tab] new = \"prefix c\"", Parts: []Part{
 		{Name: "tab", Says: "it holds panes", Rows: []SheetRow{
 			{Keys: [][2]string{{"ctrl_b ", "c"}, {"", "ctrl_shift_t"}}, Says: "open a tab", Name: "tab.new"},
 			{Says: "move it", Name: "tab.move_next"},
@@ -119,7 +119,7 @@ func TestASheetKeepsTheRowChosenInView(t *testing.T) {
 	r := rand.New(rand.NewPCG(1, 2))
 	dragged := 0
 	for range 3000 {
-		l := &List{Sheet: &Sheet{Notes: "note", Foot: "foot"}, Title: "keys", Hint: "leaves"}
+		l := &List{Sheet: &Sheet{Notes: []string{"note", "more"}, Foot: "foot"}, Title: "keys", Hint: "leaves"}
 		n := 0
 		for p := range r.IntN(5) {
 			part := Part{Name: fmt.Sprint("part", p), Says: "of rows"}

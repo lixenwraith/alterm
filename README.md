@@ -58,8 +58,10 @@ alterm
 shows a shell: in a window from a desktop, or in the terminal you typed it in. A command's key follows the prefix, the
 backtick, which pressed twice is typed:
 
-- `?`, or `F1` or `Ctrl+B` alone, every key there is and what it does. Type to look for one, Enter runs it. Over them
-  groups, tabs, panes, the strip and sessions are [turned off](doc/usage.md#alterm-as-a-plain-terminal), each by itself
+- `?`, or `F1` alone, every key there is and what it does. Type to look for one, Enter runs it. Over them groups, tabs,
+  panes, the strip and sessions are [turned off](doc/usage.md#alterm-as-a-plain-terminal), each by itself, and every key
+  with no prefix is given to the programs
+- `i`, and the next key is the program's, whatever it does here: so `F1` is
 - `\` and `-` a pane at the right and below, `x` ends it; Alt with `h`, `j`, `k`, `l` goes to another
 - `c` a new tab, `n` and `p` the next and the one before, and so Alt with the right and the left arrow
 - `C` a new group of tabs, as a second session of tmux's; Alt with the arrows down and up goes to another

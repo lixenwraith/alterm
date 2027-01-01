@@ -375,7 +375,11 @@ lays out its frames and `config` reads its settings.
   through, of which there may be more than one yet from before (`client.remains`). `client.command` asks that, whoever
   runs it, and `config.Counted` leaves such a command no key, so that no other place has to know.
 - The prefix is the program's (`config.Plain`) only while a key pressed alone opens the list of the keys, one that every
-  terminal sends: so neither a setting nor a change of the keys leaves a user with no way to them.
+  terminal sends; and with `passthrough` on those pressed alone that open it stay where nothing behind the prefix does
+  (`config.direct`). So neither a setting nor a change of the keys leaves a user with no way to them.
+- A key that is to pass (`client.passed`) is looked at ahead of every other use of it. What waits for it is no list, no
+  mode and no text typed: those are left. A line that is edited here is handed over first, as for any key that has no
+  command there. The key that asked for it is held off as one that is recorded is (`client.echo`).
 - With no groups a client looks for a group whose sessions no client is attached to (`ownGroup`), once its window is
   open, on a connection of its own; and makes one named by its pid where there is none. It shows no other, and ends with
   it.
@@ -436,6 +440,10 @@ lays out its frames and `config` reads its settings.
   A session is told its new size where the strip's row comes or goes. The strip's commands are ended
   and run again, their places empty until each has printed; and a drag held as the pointer is the
   terminal's again ends there, as nothing more is told of it.
+
+- The words over a user's first start (`client.welcomes`) are a list that any key takes away ahead of whatever that key
+  does (`client.welcomed`), so that none is lost. That it was is noted by an empty file, `started` in alterm's directory
+  of the user's state (`Config.First`), and never in the settings, which alterm writes only as it is asked to.
 
 ## How a client ends
 

@@ -604,7 +604,17 @@ func TestAKeysProgramIsToldWhatItsKeyWasPressedOver(t *testing.T) {
 		t.Errorf("by the key %s the programs were told %q, want %q last", key, lines, want)
 	}
 	told("t", "tab 2 over 1")
-	o.shows(t, "session 1")
+	o.keys <- []byte("\x02s") // the list of all, which waits for that tab, and is left once it has ended
+	o.await(t, "the first tab alone in the list", func(c *vt.VT) bool {
+		cells := make([]core.Cell, 80*24)
+		c.Rows(cells, 0, 24)
+		var b strings.Builder
+		for _, c := range cells {
+			b.WriteRune(max(c.Rune, ' '))
+		}
+		return strings.Contains(b.String(), "tab 1") && !strings.Contains(b.String(), "tab 2")
+	})
+	o.keys <- []byte("q")
 	told("b", "back 1 over 1")
 	o.keys <- []byte("\x02r")
 	o.shows(t, "session 3 over none")

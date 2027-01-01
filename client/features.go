@@ -13,7 +13,7 @@ import (
 // lacks is why a command of the command line's is not done, where it needs a feature that is off
 func lacks(cfg *config.Config, f config.Features) error {
 	if off := cfg.Off & f; off != 0 {
-		return errors.New(off.IsOff())
+		return errors.New(off.Is(false))
 	}
 	return nil
 }
@@ -114,7 +114,7 @@ func (c *client) recounts() {
 
 // has is a menu less what needs a feature that is off, and what parted that from the rest
 func (c *client) has(items []item, s *session) (all []item) {
-	if c.cfg.Off == 0 {
+	if c.cfg.Off.Usual() {
 		return items
 	}
 	for _, it := range items {
@@ -149,7 +149,7 @@ func (c *client) switches(l *listing, b config.Binding) {
 	if !c.rereads() {
 		return
 	}
-	is := onOrOff(b.Switch, !b.On)
+	is := b.Switch.Is(!b.On)
 	if c.message = is; b.Switch != config.FeatureSessions || c.unread == 0 {
 		return
 	}
@@ -159,17 +159,6 @@ func (c *client) switches(l *listing, b config.Binding) {
 	c.opensOver(l, at, is, []item{warns, says, {},
 		{says: "Restart the server now", does: config.None, by: func(c *client, _ *session) { c.list = l; c.restarts() }},
 		{says: "Later", does: config.None, by: func(c *client, _ *session) { c.list, c.message = l, is+" at the server's next start" }}})
-}
-
-// onOrOff says that a feature is on, or off
-func onOrOff(f config.Features, on bool) string {
-	switch {
-	case !on:
-		return f.IsOff()
-	case f == config.FeatureStrip:
-		return "the strip is on"
-	}
-	return f.String() + " are on"
 }
 
 // restarts has the server read its settings again, by becoming the alterm that this one is, its sessions kept, as `alterm
@@ -195,7 +184,7 @@ func (c *client) anew(err error) {
 		return
 	}
 	c.servesAnew()
-	c.message = "the server restarted: " + onOrOff(config.FeatureSessions, c.cfg.Off&config.FeatureSessions == 0)
+	c.message = "the server restarted: " + config.FeatureSessions.Is(c.cfg.Off&config.FeatureSessions == 0)
 }
 
 // servesAnew has the client go by the features as a server that started just now has read them

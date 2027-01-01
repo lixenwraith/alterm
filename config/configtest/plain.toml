@@ -87,6 +87,7 @@ sync = ""
 menu = ""
 interrupt = ""
 respawn = ""
+pass = "prefix i"
 close = "prefix x"
 
 [keys.layout]
