@@ -109,6 +109,7 @@ var variants = map[string]map[string][][2]string{
 	"hasty": {"server/handover.go": faulty([2]string{"	hereWait  = 5 * time.Second\n", "	hereWait  = 2 * time.Second\n"},
 		[2]string{"	loadWait  = 10 * time.Second\n", "	loadWait  = time.Second\n"}),
 		"server/session.go": {{"	endGrace = 10 * time.Second ", "	endGrace = 100 * time.Millisecond "}}},
+	"brief": {"server/server.go": {{"const backWait = 10 * time.Second\n", "const backWait = 4 * time.Second\n"}}},
 }
 
 // builds are the variants made, each once by the go command, in a directory that goes with
@@ -790,6 +791,37 @@ func (s *stage) updates(name string, args ...string) string {
 		s.t.Fatalf("%s %q: %v: %s", name, args, err, out)
 	}
 	return out
+}
+
+// With sessions off a server of other messages, which has none of the clients there were, keeps what it is handed for the
+// windows to come back to, and where none did in the time that they have it ends
+func TestAServerOfOtherMessagesWaitsForItsWindows(t *testing.T) {
+	for name, comes := range map[string]bool{"a window that comes back": true, "one that does not": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := onStageWith(t, "unlined", "[features]\nsessions = false\n", "")
+			w := s.nests("unlined", "new", "sh", "-c", "echo kept; read x")
+			if w.until("kept"); !comes {
+				unix.Kill(w.p.State().Pid, unix.SIGSTOP)
+			}
+			if s.replaced("brief"); comes {
+				w.runs("brief", true)
+			} else {
+				unix.Kill(w.p.State().Pid, unix.SIGKILL)
+			}
+			left := len(s.sessions("brief"))
+			if left != 1 {
+				t.Errorf("it is waited for with %d sessions", left)
+			}
+			wait := map[bool]time.Duration{true: 5 * time.Second, false: 20 * time.Second}[comes]
+			for end := time.Now().Add(wait); time.Now().Before(end) && (comes || left > 0); time.Sleep(50 * time.Millisecond) {
+				left = len(s.sessions("brief"))
+			}
+			if comes != (left == 1) {
+				t.Errorf("%d sessions are left behind it", left)
+			}
+		})
+	}
 }
 
 // Between an alterm of the messages before these and this one either's server is replaced by the other,

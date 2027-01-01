@@ -1376,7 +1376,13 @@ func (s *server) goOn(path string, l *list, what string) error {
 		go s.attend(c, c.serve)
 		c.wake()
 	}
+	alone := len(s.conns) == 0
 	s.mu.Unlock()
+	if alone { // those of other messages were told to come back as this alterm: one stands for them for as long as they have
+		c := s.newConn(nil)
+		c.watches, c.reports, c.led = true, true, time.Now()
+		c.leaves()
+	}
 	if asker, err := newLine(l.Asker); err == nil {
 		asker.say(wire.WordDone, fmt.Sprintf("%s, held %v", said, held))
 		asker.Close()
