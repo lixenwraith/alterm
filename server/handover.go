@@ -175,12 +175,10 @@ func (s *server) cut(short bool) {
 	}
 }
 
-// listVersion is the version of list, which another version of the server reads, and
-// listLeast the oldest this one does. Version 1 had no tree, nor what a session and a client
-// have for it, up to 2 none had what a shell says, nor the cores beside it, up to 3 none when
-// the commands before the last began, what a client draws in and answers, nor what was told, and up
-// to 4 none the color of a cursor, whether a client hears of another alterm or of what an editor holds,
-// nor where it asked to be told a cell is, and up to 5 no pins: one with none is of 5, which an alterm of before reads.
+// listVersion is the version of list, which another version of the server reads, and listLeast the oldest this one does.
+// Each lacks what the next one brought: 2 the tree, 3 what a shell says and the cores beside it, 4 when the commands before
+// the last began, what a client draws in and answers, and what was told, 5 a cursor's color, and what a client hears of
+// another alterm, of an editor's line and of where a cell went, and 6 the pins: with none of those it is a 5.
 const listVersion, listLeast = 6, 1
 
 // listFor is the version of list an alterm reads that speaks a version of the messages: up to
@@ -1378,7 +1376,13 @@ func (s *server) goOn(path string, l *list, what string) error {
 		go s.attend(c, c.serve)
 		c.wake()
 	}
+	alone := len(s.conns) == 0
 	s.mu.Unlock()
+	if alone { // those of other messages were told to come back as this alterm: one stands for them for as long as they have
+		c := s.newConn(nil)
+		c.watches, c.reports, c.led = true, true, time.Now()
+		c.leaves()
+	}
 	if asker, err := newLine(l.Asker); err == nil {
 		asker.say(wire.WordDone, fmt.Sprintf("%s, held %v", said, held))
 		asker.Close()

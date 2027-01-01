@@ -28,6 +28,7 @@ import (
 
 	"github.com/lixenwraith/alterm/config"
 	"github.com/lixenwraith/alterm/core"
+	"github.com/lixenwraith/alterm/core/vt"
 	"github.com/lixenwraith/alterm/wire"
 	"github.com/lixenwraith/color"
 	conf "github.com/lixenwraith/config"
@@ -744,28 +745,9 @@ func unfill(out []byte, k core.Core) []byte {
 	return out
 }
 
-// sgrs are the attributes SGR sets, each where its bits under mask are its own
-var sgrs = [...]struct {
-	attr, mask terminal.Attr
-	sgr        string
-}{
-	{terminal.AttrBold, terminal.AttrBold, ";1"}, {terminal.AttrDim, terminal.AttrDim, ";2"}, {terminal.AttrItalic, terminal.AttrItalic, ";3"},
-	{terminal.AttrUnderline, terminal.AttrUnderline | terminal.AttrUnderlineShape, ";4"},
-	{terminal.AttrUnderlineDouble, terminal.AttrUnderline | terminal.AttrUnderlineShape, ";21"},
-	{terminal.AttrUnderlineCurly, terminal.AttrUnderline | terminal.AttrUnderlineShape, ";4:3"},
-	{terminal.AttrUnderlineDotted, terminal.AttrUnderline | terminal.AttrUnderlineShape, ";4:4"},
-	{terminal.AttrBlink, terminal.AttrBlink, ";5"}, {terminal.AttrReverse, terminal.AttrReverse, ";7"},
-	{terminal.AttrStrikethrough, terminal.AttrStrikethrough, ";9"},
-}
-
 // appendSGR appends the sequence that has what follows look so
 func (st style) appendSGR(b []byte) []byte {
-	b = append(b, "\x1b[0"...)
-	for _, s := range sgrs {
-		if st.attrs&s.mask == s.attr {
-			b = append(b, s.sgr...)
-		}
-	}
+	b = vt.AppendAttrs(append(b, "\x1b[0"...), st.attrs)
 	for i, c := range [...]color.RGB{st.fg, st.bg} {
 		base := 38 + 10*i
 		switch {

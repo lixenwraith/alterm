@@ -15,21 +15,16 @@ import (
 	"github.com/lixenwraith/terminal"
 )
 
-// Desktop is what a window has beside its terminal, as window.Window has it: a paste of
-// what the system keeps in sel, posted as the terminal's EventPaste, or its text for who asked,
-// by a channel that is closed with none where it is not to be had; the size of its text,
-// a line's height in dp, Density of the display's pixels each, whose grid comes as a resize; full
-// screen, as its manager says it is; and the color of its pixels past the last cell, which goes with
-// the next frame. Nested, the terminal open gives has none.
+// Desktop is what a window has beside its terminal, as window.Window has it. Nested, the terminal open gives has none.
 type Desktop interface {
-	Paste(sel terminal.Selection)
-	AskSelection(sel terminal.Selection, most int) <-chan string
-	Cell() float64
-	SetCell(dp float64)
-	Density() float64
-	Fullscreen() bool
+	Paste(sel terminal.Selection)                                // of what the system keeps, posted as the terminal's EventPaste
+	AskSelection(sel terminal.Selection, most int) <-chan string // or for who asks: closed with none where it is not to be had
+	Cell() float64                                               // the text's size, a line's height in dp
+	SetCell(dp float64)                                          // whose grid comes as a resize
+	Density() float64                                            // the display's pixels to a dp
+	Fullscreen() bool                                            // as its manager says it is
 	SetFullscreen(on bool)
-	SetBackdrop(c color.RGB)
+	SetBackdrop(c color.RGB) // of its pixels past the last cell, which goes with the next frame
 }
 
 // The pointer alterm takes: how soon a press after another at its cell counts

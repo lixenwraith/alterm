@@ -59,6 +59,9 @@ type part struct {
 	text, look function // what a function gives of it
 }
 
+// isText reports whether p shows a text that nothing but the group's name changes
+func (p *part) isText() bool { return !p.isTimed() && !p.tells && !p.lines }
+
 // newStrip is a strip of no settings yet
 func newStrip() strip {
 	st := strip{due: time.NewTimer(time.Hour), prints: make(chan printed, 16), execute: execute}
@@ -91,13 +94,11 @@ func (st *strip) set(cfg *config.Config, v *view.View) {
 			p := part{Piece: &side[j], style: view.Over(side[j].Style, own), key: fmt.Sprintf("strip.%s[%d]", [...]string{"left", "right"}[i], j), text: function{by: side[j].TextBy}, look: function{by: side[j].StyleBy}}
 			p.lines = p.Text.Has(config.NameMode, config.NameKeys)
 			p.tells = p.When.OfLast() || p.Began.Format != "" || p.Text.Has(config.NameStatus, config.NameTook)
-			if !p.isTimed() && !p.tells && !p.lines {
-				p.shows = []view.Piece{{Text: p.Text.Fill(&st.values), Style: p.style}}
-			}
 			st.sides[i], st.marked = append(st.sides[i], p), st.marked || p.When == config.WhenPrefix
 			st.told, st.lines = st.told || p.tells, st.lines || p.lines || p.When.OfLine()
 		}
 	}
+	st.grouped(st.values[config.NameGroup])
 }
 
 // lay gives the frame what each side shows, a piece that waits for the prefix blank but while
@@ -110,7 +111,7 @@ func (c *client) lay() {
 		for _, p := range c.strip.sides[i] {
 			if c.cfg.Off&config.FeatureGroups != 0 { // a group's name has no place, nor has what parts it from the next piece
 				of := p.Text.Has(config.NameGroup, config.NameGroup)
-				if parts := (of || named && p.When == config.Always && !p.isTimed() && !p.tells && !p.lines) && !saysAny(p.Text.Fill(&c.strip.values)); parts {
+				if parts := (of || named && p.When == config.Always && p.isText()) && !saysAny(p.Text.Fill(&c.strip.values)); parts {
 					named = of
 					continue
 				}
@@ -137,7 +138,7 @@ func (st *strip) grouped(name string) {
 	st.values[config.NameGroup] = name
 	for i := range st.sides {
 		for j := range st.sides[i] {
-			if p := &st.sides[i][j]; !p.isTimed() && !p.tells && !p.lines {
+			if p := &st.sides[i][j]; p.isText() {
 				p.shows = []view.Piece{{Text: p.Text.Fill(&st.values), Style: p.style}}
 			}
 		}

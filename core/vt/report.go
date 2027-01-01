@@ -558,15 +558,20 @@ var sgrNames = [...]struct {
 	{terminal.AttrStrikethrough, terminal.AttrStrikethrough, ";9"},
 }
 
-// sgrOf appends the style of pen and ink's underline color as SGR's parameters
-func sgrOf(b []byte, pen core.Cell, ink core.Extra) []byte {
-	b = append(b, '0')
-	a := pen.Attrs
+// AppendAttrs appends what SGR sets for a style to have these attributes, a ; ahead of each
+func AppendAttrs(b []byte, a terminal.Attr) []byte {
 	for _, s := range sgrNames {
 		if a&s.mask == s.attr {
 			b = append(b, s.sgr...)
 		}
 	}
+	return b
+}
+
+// sgrOf appends the style of pen and ink's underline color as SGR's parameters
+func sgrOf(b []byte, pen core.Cell, ink core.Extra) []byte {
+	a := pen.Attrs
+	b = AppendAttrs(append(b, '0'), a)
 	if pen.Rune != 0 {
 		b = append(b, ";8"...)
 	}

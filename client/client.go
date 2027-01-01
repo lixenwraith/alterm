@@ -1644,12 +1644,10 @@ func (c *client) key(ev terminal.Event) error {
 // modal reports whether every key is alterm's: in the mode, and to a text as it is typed
 func (c *client) modal() bool { return c.typing != nil || c.focus != nil && c.focus.mode != nil }
 
-// claim runs the command a key is bound to: over the list, after the prefix, in the mode, or
-// alone, with no prefix, with the view scrolled back and the command a scroll, or by its
-// chord where those count. It reports whether the key was the client's: every key is over the
-// list, in the mode and to a text typed, and else none unbound, nor the prefix pressed twice, nor a chord
-// that scrolls the alternate screen, which has no history. A modifier goes with the next. Behind a command
-// that repeats the prefix leads those alone, and any other key is as with none pressed.
+// claim runs the command a key is bound to, and reports whether the key was the client's: each is over a list, in the mode
+// and to a text typed. Else none is unbound, nor the prefix pressed twice, nor a chord that scrolls the alternate screen,
+// which has no history. A modifier goes with the next. Behind a command that repeats the prefix leads those alone, and any
+// other key is as with none pressed.
 func (c *client) claim(ev terminal.Event) bool {
 	if terminal.LoneKey(ev.Key) && !config.IsTwice(ev) {
 		return c.list != nil || c.modal()
@@ -1733,7 +1731,7 @@ func (c *client) choose(ev terminal.Event) {
 	}
 	cmd, bound := c.cfg.Keys[config.OverList].Command(ev)
 	bound = bound && (cmd != config.CommandListChange || c.list.sheet != nil) // whose alone it is
-	if l := c.list; l.sheet != nil && l.sheet.pressed(c, l, ev, cmd, bound) || l.menu != nil && l.menu.pressed(c, l, ev, cmd, bound) {
+	if l := c.list; l.sheet != nil && l.sheet.pressed(c, l, ev, cmd, bound) || l.menu != nil && l.menu.pressed(c, ev, cmd, bound) {
 		return
 	}
 	for _, at := range [...]config.Place{config.AfterPrefix, config.Alone} {

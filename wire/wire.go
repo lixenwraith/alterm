@@ -252,18 +252,15 @@ type Attached struct {
 // terminal reads by the line and shows nothing of what is typed, as where a password is read
 const ModeNoEcho core.Mode = 1 << 31
 
-// Update is what changed on a session's screen: the lines it scrolled by, then
-// the rows Dirty marks, with its state and the rows that wrap, and the extras
-// of those of them Planes marks. Row and Extra give a sender each marked row's
-// cells and extras; a receiver calls Apply, and ApplyExtras to keep the extras. State's
-// CursorColor is told where Recolored is set, and its Edits, to a client that asked for each Line, where
-// Edited is: else either is the one told last, none yet behind an Attached.
+// Update is what changed on a session's screen: the lines it scrolled by, then the rows Dirty marks, with its state and
+// the rows that wrap. Row and Extra give a sender each marked row's cells and extras; a receiver calls Apply, and
+// ApplyExtras to keep the extras.
 type Update struct {
 	Session, Seq  uint32
 	Scrolled      int
 	State         core.State
-	Recolored     bool
-	Edited        bool
+	Recolored     bool // State's CursorColor is told, else it is the one told last, none yet behind an Attached
+	Edited        bool // so are its Edits, to a client that asked for each Line
 	Wraps, Dirty  []uint64
 	Planes        []uint64 // rows of Dirty that may hold an extra
 	Row           func(y int) []core.Cell
@@ -362,24 +359,20 @@ type Search struct {
 	Text       string
 }
 
-// Found answers the Search N that no later one ended, a Where, and a Mark: where Found is set, with the
-// first cell and the last of the match, their rows numbered as with Lines sent to history, or
-// with a mark's cell as both and the Status a core.MarkEnd gave, -1 for any other. Where that
-// numbers the lines anew since the Search, none was looked for to the end. Began and Took are of
-// the command that a mark began or ended, as Command has them, 0 where the server knows of none,
-// and Command is that one's number, as FetchLine takes it, 0 for none. Expr says that the text was read as an
-// expression, which a server that knows of none never says; Cut that a line too long to be read as one was read in
-// parts, a match over a cut in it not found; and Why, "" for none, why the expression was refused.
+// Found answers the Search N that no later one ended, a Where, and a Mark: where Found is set, with the first cell and the
+// last of the match, or a mark's as both, their rows numbered as with Lines sent to history. Where that numbers the lines
+// anew since the Search, none was looked for to the end.
 type Found struct {
 	Session, N  uint32
 	Found       bool
-	Expr, Cut   bool
+	Expr        bool // the text was read as an expression, which a server that knows of none never says
+	Cut         bool // a line too long to be read as one was read in parts: a match over a cut in it is not found
 	Lines       uint64
 	First, Last Spot
-	Status      int
-	Began, Took int64
-	Command     uint32
-	Why         string
+	Status      int    // that a core.MarkEnd gave, -1 for any other
+	Began, Took int64  // of the command that a mark began or ended, as Command has them, 0 where the server knows of none
+	Command     uint32 // and its number, as FetchLine takes it, 0 for none
+	Why         string // why the expression was refused, "" for none
 }
 
 // Mark asks for the mark of Kind, as core numbers them, that a shell printed nearest to From: the
@@ -415,13 +408,16 @@ type (
 	}
 )
 
-// Watch asks for the tree whole, and for each change of it from then on; with Reports for each
-// thing the server has to tell, by a Report; and with Answers the client says that it answers an
-// Asked. A client that says neither is sent neither. One of a Script shows nothing: what it changes
-// makes it no client that typed last, whose sizes a tab takes. With Hellos a server that takes this
-// one's place says Hello to the client, which stays: the alterm it is may be another. With Lines it
-// is sent each Line of the sessions it is attached to. With Follows it takes a Become, and with Pins its Trees have those.
-type Watch struct{ Reports, Answers, Script, Hellos, Lines, Follows, Pins bool }
+// Watch asks for the tree whole, and for each change of it from then on, and says what else the client takes
+type Watch struct {
+	Reports bool // each thing the server has to tell, by a Report
+	Answers bool // an Asked, which it answers
+	Script  bool // it shows nothing: what it changes makes it no client that typed last, whose sizes a tab takes
+	Hellos  bool // a Hello of the server that takes this one's place, which may be another alterm
+	Lines   bool // each Line of the sessions it is attached to
+	Follows bool // a Become
+	Pins    bool // those of the Trees
+}
 
 // Become asks a client to become the binary at Path, a whole one, which begins as the client was. The server
 // goes on, or is becoming that itself, of which the client's next Hello waits for the end.
@@ -548,17 +544,31 @@ type Part struct {
 	Down      bool
 }
 
-// Pane is what the server knows of a session: the program in its foreground, the title that
-// set, the directory it is in, and the machine that is on where a shell says that it is
-// another than the server's; how many selections were set, and whether with no client attached
-// it changed a row, rang, or its shell's command ended, and one of those with a status but 0;
-// whether what is typed in its tab's other panes is typed there; and, in Facts alone, whether a
-// shell reads a line there, and whether the terminal shows nothing of what is typed, as ModeNoEcho says
+// Past is where the parts of a tab go on behind the one at i and all that is in it
+func Past(parts []Part, i int) int {
+	for left := 1; left > 0; i++ {
+		left += int(parts[i].Of) - 1
+	}
+	return i
+}
+
+// Above is where the split is that the part at i is one of, below 0 for a tab's first
+func Above(parts []Part, i int) int {
+	up := i - 1
+	for up >= 0 && Past(parts, up) <= i {
+		up--
+	}
+	return up
+}
+
+// Pane is what the server knows of a session: the program in its foreground, the title that set, the directory it is in,
+// and the machine that is on where a shell says that it is another than the server's
 type Pane struct {
-	ID, Copies                uint32
-	Wrote, Rang               bool
-	Ended, Failed             bool
-	Synced, Reads, NoEcho     bool
+	ID, Copies                uint32 // and how many selections were set
+	Wrote, Rang               bool   // with no client attached it changed a row, or rang
+	Ended, Failed             bool   // or its shell's command ended, or did with a status but 0
+	Synced                    bool   // what is typed in its tab's other panes is typed there
+	Reads, NoEcho             bool   // in Facts alone: a shell reads a line there, and the terminal shows nothing of it (ModeNoEcho)
 	Program, Title, Dir, Host string
 	Command
 }

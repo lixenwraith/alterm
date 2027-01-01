@@ -61,7 +61,7 @@ func (c *conn) typed(m *wire.Typed, n int) {
 	ss := c.s.sessions[m.Session]
 	c.s.mu.Unlock()
 	if ss == nil {
-		c.refuse("no session %s", m.Session)
+		c.lacks(m.Session)
 		return
 	}
 	enc := ss.encoded(&m.Event, append(c.enc[:0], m.Text...))
@@ -78,7 +78,7 @@ func (c *conn) typed(m *wire.Typed, n int) {
 	for end := time.Now().Add(typedMost); !ss.queue(enc); time.Sleep(againStep) {
 		select {
 		case <-ss.done:
-			c.refuse("no session %s", m.Session)
+			c.lacks(m.Session)
 			return
 		default:
 		}

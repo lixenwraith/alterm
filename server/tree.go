@@ -431,7 +431,7 @@ func (t *tree) share(tb *tab, i int, m *wire.Change) error {
 	j := i + 1
 	for _, s := range m.Shares {
 		tb.Parts[j].Share = s
-		j = past(tb.Parts, j)
+		j = wire.Past(tb.Parts, j)
 	}
 	tb.Rev = t.Rev
 	return nil
@@ -604,23 +604,6 @@ func (tb *tab) panes() (ids []uint32) {
 	return ids
 }
 
-// past is where the parts go on behind the one at i and all that is in it
-func past(parts []wire.Part, i int) int {
-	for left := 1; left > 0; i++ {
-		left += int(parts[i].Of) - 1
-	}
-	return i
-}
-
-// above is where the split is that the part at i is one of, -1 for a tab's first
-func above(parts []wire.Part, i int) int {
-	up := i - 1
-	for up >= 0 && past(parts, up) <= i {
-		up--
-	}
-	return up
-}
-
 // beside is parts with pane id on a side of the one at i, with half its share: in the split
 // that one is in where it goes that way, else in one of the two, numbered split
 func beside(parts []wire.Part, i int, side uint8, id, split uint32) ([]wire.Part, error) {
@@ -633,7 +616,7 @@ func beside(parts []wire.Part, i int, side uint8, id, split uint32) ([]wire.Part
 			panes++
 		}
 	}
-	down, first, up, p := side >= wire.SideAbove, side == wire.SideLeft || side == wire.SideAbove, above(parts, i), parts[i]
+	down, first, up, p := side >= wire.SideAbove, side == wire.SideLeft || side == wire.SideAbove, wire.Above(parts, i), parts[i]
 	along := up >= 0 && parts[up].Down == down
 	if panes >= wire.MaxPanes || along && p.Share < 2 {
 		return nil, errors.New("there is no room for another pane beside it")
@@ -658,8 +641,8 @@ func beside(parts []wire.Part, i int, side uint8, id, split uint32) ([]wire.Part
 // one after, and the pane beside it there. A split left with one part is that part.
 func without(parts []wire.Part, i int) (_ []wire.Part, heir uint32) {
 	parts = slices.Clone(parts)
-	up, to, next := above(parts, i), i+1, i+1
-	for j := up + 1; j < i; j = past(parts, j) {
+	up, to, next := wire.Above(parts, i), i+1, i+1
+	for j := up + 1; j < i; j = wire.Past(parts, j) {
 		to, next = j, i-1 // a part ends in a pane
 	}
 	for parts[next].Of > 0 {
@@ -678,7 +661,7 @@ func without(parts []wire.Part, i int) (_ []wire.Part, heir uint32) {
 // lifted is parts with those of the split at i in the split that it is in, where both go the
 // same way and each is left a share
 func lifted(parts []wire.Part, i int) []wire.Part {
-	up, of := above(parts, i), parts[i]
+	up, of := wire.Above(parts, i), parts[i]
 	if up < 0 || of.Of == 0 || parts[up].Down != of.Down {
 		return parts
 	}
@@ -691,7 +674,7 @@ func lifted(parts []wire.Part, i int) []wire.Part {
 			return parts
 		}
 		out[j].Share, was = uint16(at-was), at
-		j = past(parts, j)
+		j = wire.Past(parts, j)
 	}
 	out[up].Of += of.Of - 1
 	return slices.Delete(out, i, i+1)

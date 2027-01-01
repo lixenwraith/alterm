@@ -36,19 +36,11 @@ func (s size) along(down bool) int {
 	return s[0]
 }
 
-// past is where the parts go on behind the one at i and all that is in it
-func past(parts []wire.Part, i int) int {
-	for left := 1; left > 0; i++ {
-		left += int(parts[i].Of) - 1
-	}
-	return i
-}
-
 // within is where each part of the split at i is
 func within(parts []wire.Part, i int) (at []int) {
 	for j, n := i+1, parts[i].Of; n > 0; n-- {
 		at = append(at, j)
-		j = past(parts, j)
+		j = wire.Past(parts, j)
 	}
 	return at
 }
@@ -191,7 +183,7 @@ func moved(parts []wire.Part, at view.Rect, id uint32, side, by int) (split uint
 			along = 1
 		}
 		n := slices.IndexFunc(of, func(p int) bool {
-			return slices.ContainsFunc(parts[p:past(parts, p)], func(p wire.Part) bool { return p.Of == 0 && p.ID == id })
+			return slices.ContainsFunc(parts[p:wire.Past(parts, p)], func(p wire.Part) bool { return p.Of == 0 && p.ID == id })
 		})
 		if n < 0 {
 			return 0, nil
@@ -254,11 +246,7 @@ func split(parts []wire.Part, id uint32, below bool) []wire.Part {
 		return parts
 	}
 	parts = slices.Clone(parts)
-	in := i - 1
-	for in >= 0 && past(parts, in) <= i {
-		in--
-	}
-	if in >= 0 && parts[in].Down == below {
+	if in := wire.Above(parts, i); in >= 0 && parts[in].Down == below {
 		half := parts[i].Share / 2
 		parts[in].Of++
 		parts[i].Share -= half

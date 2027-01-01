@@ -199,36 +199,16 @@ func (cfg *Config) Switch(f Features, on bool) (Rebound, error) {
 		if err != nil {
 			return nil, nil, err
 		}
-		doc, err := toml.ParseDocument(was)
-		if err != nil {
-			return nil, nil, err
-		}
-		key := toml.Key{"features", f.name()}
-		if err = doc.Set(key, on); err != nil {
-			return nil, nil, err
-		}
-		is = doc.Bytes()
-		if lined := realigned(was, is, []string{key.String()}); sameTOML(lined, is) {
-			is = lined
-		}
-		after, err := taken(is)
-		if err != nil {
-			return nil, nil, err
-		}
 		want := before.cfg
 		if want.Off |= f; on {
 			want.Off &^= f
 		}
-		if !reflect.DeepEqual(want, after.cfg) || !slices.Equal(before.unknown, after.unknown) {
-			return nil, nil, errOthers
+		is, then, err := now.rewritten(was, []value{{toml.Key{"features", f.name()}, on}}, func(after *reading) bool {
+			return reflect.DeepEqual(want, after.cfg) && slices.Equal(before.unknown, after.unknown)
+		})
+		if err == nil && then.Off&f != want.Off&f {
+			err = errors.New("alterm.lua sets it")
 		}
-		then, err := now.with(is)
-		if err != nil {
-			return nil, nil, err
-		}
-		if then.closes(); then.Off&f != want.Off&f {
-			return nil, nil, errors.New("alterm.lua sets it")
-		}
-		return is, nil, nil
+		return is, nil, err
 	})
 }

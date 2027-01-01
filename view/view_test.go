@@ -37,9 +37,8 @@ func row(w int, rest terminal.Cell, segs ...seg) []terminal.Cell {
 
 // The cells a frame is blank in: past the screen, on the strip and in a list
 var (
-	none   = terminal.Cell{Attrs: plain}
-	onBar  = terminal.Cell{Rune: ' ', Attrs: bar}
-	inList = terminal.Cell{Rune: ' ', Attrs: plain}
+	none  = terminal.Cell{Attrs: plain}
+	onBar = terminal.Cell{Rune: ' ', Attrs: bar}
 )
 
 // screen is a session's screen holding rows, each cell in a color of its own

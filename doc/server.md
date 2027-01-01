@@ -26,7 +26,8 @@ says.
   the last one all there are (`conn.leaves`); and nothing is kept. Which one it shows is where the panes are that it is
   attached to (`conn.shows`): sent to another group, they have it go along with no `Attach`. A command of the command
   line's is no such client. One told to become another binary counts as there for ten seconds more, in which it is back
-  once a window shows its group: then it is as gone as any.
+  once a window shows its group: then it is as gone as any. A server of other messages, which is handed none of the
+  clients, waits as long for one to come.
 - What a server read of its settings it goes by until it starts again. It tells that to each window that asks for reports
   (`config.Served`): their file, whether sessions are off, and what the file has otherwise by then, which it reads again
   only where that is another by its time or size.
