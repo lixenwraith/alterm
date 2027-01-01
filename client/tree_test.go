@@ -1348,3 +1348,47 @@ func TestAKeyRepeatsBehindOnePrefix(t *testing.T) {
 		}
 	})
 }
+
+// A pane that is not shown changes, among so many: its tree is taken, the strip has it, and a frame is drawn
+func BenchmarkTree(b *testing.B) {
+	for _, tabs := range []int{1, 25, 250} {
+		b.Run(fmt.Sprint(4*tabs, " panes"), func(b *testing.B) {
+			all := &wire.Tree{Order: []uint32{1}, Groups: []wire.Group{{ID: 1, Shown: 1, Name: "main"}}}
+			for n := uint32(1); n <= uint32(tabs); n++ { // each side by side, as a split numbered past any pane
+				tab := wire.Tab{ID: n, Focus: 4 * n, Parts: []wire.Part{{ID: 1<<20 + n, Of: 4}}}
+				for id := 4*n - 3; id <= 4*n; id++ {
+					tab.Parts = append(tab.Parts, wire.Part{ID: id, Share: wire.Whole / 4})
+					all.Panes = append(all.Panes, wire.Pane{ID: id, Program: "bash", Title: fmt.Sprint("title ", id)})
+				}
+				all.Tabs, all.Groups[0].Tabs = append(all.Tabs, tab), append(all.Groups[0].Tabs, n)
+			}
+			term := newFake(240, 66)
+			term.keep = false
+			c := newClient(term, io.Discard, unthemed())
+			if err := c.handle(arrives(all)); err != nil {
+				b.Fatal(err)
+			}
+			for _, s := range c.panes {
+				at := s.pane.Place
+				c.handle(arrives(update(s.id, 0, at.W, at.H, make([]core.Cell, at.W*at.H), 0)))
+			}
+			c.draw()
+			var told [2][]byte
+			for i := range told {
+				_, told[i], _, _ = wire.Next(wire.Append(nil, &wire.Tree{Order: all.Order, Panes: []wire.Pane{{ID: 4 * uint32(tabs), Program: "bash", Title: fmt.Sprint("another ", i), Wrote: true}}}))
+			}
+			b.ReportAllocs()
+			for i := 0; b.Loop(); i++ {
+				m, err := wire.Parse(wire.TypeTree, told[i&1])
+				if err == nil {
+					err = c.handle(m)
+				}
+				if err != nil {
+					b.Fatal(err)
+				}
+				c.draw()
+				c.out = c.out[:0]
+			}
+		})
+	}
+}

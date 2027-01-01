@@ -149,6 +149,7 @@ func spotOf(s *view.Screen, text string) (view.Spot, bool) {
 // time the strip says; and the last command's text, or the one's scrolled back to. Where there is none nothing
 // moves, and the strip says so.
 func TestAShellsMarksAreGoneTo(t *testing.T) {
+	t.Parallel()
 	did := map[string]int{}
 	for seed := range uint64(400) {
 		synctest.Test(t, func(t *testing.T) {
@@ -600,6 +601,7 @@ func TestACommandLineCopiedIsSaid(t *testing.T) {
 // commands end, as the screen is cleared, on new sizes, over the alternate screen and in the mode. A cell
 // that has a ground of its own keeps that. Unset, no mark is asked for.
 func TestTheCommandsThatFailedHaveAGround(t *testing.T) {
+	t.Parallel()
 	of, own, grounds, asked := color.RGB{R: 0x4a, G: 0x12, B: 0x12}, "\x1b[48;5;4m", 0, 0
 	for seed := range uint64(400) {
 		synctest.Test(t, func(t *testing.T) {
@@ -726,6 +728,7 @@ func TestTheCommandsThatFailedHaveAGround(t *testing.T) {
 // meanwhile, and a view that stands still asks for nothing more. With no piece that tells of a command no
 // mark is asked for.
 func TestTheStripTellsOfTheCommandTheViewStandsAt(t *testing.T) {
+	t.Parallel()
 	did, none := map[string]int{}, 0
 	for seed := range uint64(400) {
 		synctest.Test(t, func(t *testing.T) {

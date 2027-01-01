@@ -40,6 +40,10 @@ DEST = stage='$(DESTDIR)'; stage="$${stage%/}"; prefix='$(PREFIX)'; prefix="$${p
 ICON_CACHE = icons="$$dest/share/icons/hicolor"; [ -n '$(DESTDIR)' ] || [ ! -f "$$icons/icon-theme.cache" ] || \
 	gtk-update-icon-cache -q -t -f "$$icons" 2>/dev/null || touch "$$icons"
 
+# Most tests wait for a program, so more of them go at once than there are processors, and the longest suites begin ahead of
+# the rest. With more room from one collection to the next they take a third less of the processors.
+TEST := GOGC=400 $(GO) test -parallel 8 ./server ./core/clib ./client ./cmd/alterm ./...
+
 .DEFAULT_GOAL := help
 .NOTPARALLEL:
 
@@ -134,10 +138,16 @@ uninstall:
 	echo "keep    every settings file, alterm/alterm.toml in its user's configuration directory"
 
 test:
-	$(GO) test ./...
+	$(TEST)
 
 # verify covers the build-tag and target matrix a single build would miss
-verify: test
+verify:
+	@if [ "$$($(GO) env CGO_ENABLED)" = 1 ]; then \
+		$(MAKE) core && $(GO) vet -tags alterm_capi ./core/capi && \
+		ALTERM_TEST_CORE="$$PWD/$(BIN_DIR)/libaltcore.so" $(TEST); \
+	else \
+		echo "No C compiler: the core in Go is not built as a C library, nor the suite run on it"; $(TEST); \
+	fi
 	$(GO) build ./...
 	$(GO) build -tags alterm_nogui ./...
 	$(GO) build -tags alterm_gui ./...
@@ -164,12 +174,6 @@ verify: test
 	fi
 	$(GO) vet ./...
 	GOOS=windows GOARCH=amd64 $(GO) vet ./...
-	@if [ "$$($(GO) env CGO_ENABLED)" = 1 ]; then \
-		$(MAKE) core && $(GO) vet -tags alterm_capi ./core/capi && \
-		ALTERM_TEST_CORE="$$PWD/$(BIN_DIR)/libaltcore.so" $(GO) test -count=1 ./core/clib; \
-	else \
-		echo "No C compiler: the core in Go is not built as a C library, nor the suite run on it"; \
-	fi
 
 clean:
 	rm -rf $(BIN_DIR)

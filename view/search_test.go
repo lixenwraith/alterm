@@ -207,6 +207,7 @@ func (f feeder) Write(p []byte) (int, error) { f.k.Feed(p); return len(p), nil }
 // and nothing where there is none: a letter whatever its marks, and one typed with some
 // where they are among them, whether either was written as one rune or as several
 func TestASearchFindsWhatAPlainScanFinds(t *testing.T) {
+	t.Parallel()
 	found, across, marked, without, long, other := 0, 0, 0, 0, 0, 0
 	for seed := range uint64(60000) {
 		r := rand.New(rand.NewPCG(seed, 1))
@@ -431,6 +432,7 @@ func (h *held) matched(re *regexp.Regexp, from Spot, back bool, most int, base i
 // joined, back and forth, however many rows it is handed at a time and however they wrap; a line longer than it
 // reads as one it reads in parts, the same ones each way, and says so
 func TestAnExpressionFindsWhatRegexpDoes(t *testing.T) {
+	t.Parallel()
 	found, across, none, cut := 0, 0, 0, 0
 	for seed := range uint64(40000) {
 		r := rand.New(rand.NewPCG(seed, 2))

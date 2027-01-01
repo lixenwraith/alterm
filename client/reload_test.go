@@ -302,6 +302,7 @@ func (p *played) like(q *played) string {
 // told and what each key and the pointer then do. What waits for a start stays as it was, and the
 // strip names it; a file refused leaves all of it as it was.
 func TestSettingsReadAgainAreAsTheLastFileHasThem(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "alterm.toml")
 	read, refused, waited := 0, 0, 0
 	for seed := range uint64(400) {

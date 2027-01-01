@@ -193,6 +193,7 @@ func piece(r *rand.Rand, all []glyph) string {
 // its cells lit, the mode's cursor on the first, and the view moved only to show it. With
 // none the strip says so and nothing moves; on a new width it is asked for again.
 func TestASearchShowsWhatAPlainScanFinds(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		found, none, again := 0, 0, 0
 		for seed := range uint64(120) {

@@ -1532,3 +1532,6 @@ the system's, found among 402                87.0             37.1
 ```
 
 - What a search keeps is 0.8 MB of that: the rest is room that the heap grew to for it.
+
+A change of a pane that is not shown, as another title: its tree taken, the strip's tabs made anew and a frame drawn
+(`BenchmarkTree`), with 4 panes, 100 and 1,000 in tabs of four: 3.6 µs, 48 and 950.

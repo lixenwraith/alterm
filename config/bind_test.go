@@ -265,6 +265,7 @@ func TestAKeyGivenWhereTheFileIsAnother(t *testing.T) {
 // always a way to the keys and out of each place where every key is alterm's, by keys that every terminal sends; and what is
 // typed goes to the program. Undone, the file is the one before.
 func TestNoKeysLockAUserOut(t *testing.T) {
+	t.Parallel()
 	var pool []Chord
 	for _, s := range strings.Fields("a c x Z 1 ; ` ? : space enter tab escape backspace up down left home f1 f2 f3 f9 f13 menu kp_enter kp_5 kp_up ctrl_a ctrl_b ctrl_c ctrl_enter ctrl_space ctrl_ctrl alt_alt shift_shift alt_x alt_enter shift_enter shift_tab shift_up super_a ctrl_shift_c ctrl_up delete") {
 		k, err := ParseChord(s)

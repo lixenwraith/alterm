@@ -46,6 +46,7 @@ func read(cells []terminal.Cell) string {
 // synced, where the view stands and the prefix's name, and the right. As it narrows the tabs but the one shown lose their names,
 // then the right its first cells, then the tabs go but the one shown, and then the left its last.
 func TestWhatStandsOnTheStripHasItsPlace(t *testing.T) {
+	t.Parallel()
 	rng := rand.New(rand.NewPCG(21, 22))
 	counts := map[string]int{}
 	owner := func(of uint8) terminal.Cell { return terminal.Cell{Fg: color.RGB{R: of}, Bg: color.RGB{B: 1}} }
@@ -472,7 +473,7 @@ func TestALineIsReadAsATerminalReadsIt(t *testing.T) {
 // and styles they have there over the strip's own, and nothing of them is outside those
 func FuzzAnyBytesLieInTheirCells(f *testing.F) {
 	for _, line := range []string{"plain", "\x1b[38;5;252;48;5;238m RAM 41% \x1b[0m ", "\x1b[1;4:3;58;2;1;2;3mu\x1b[m中\x1b[2Dé\u0301\t|", "\x1bc\x1b[3;4H\x1b[2J\x1b[?1049h\x1b(0qqq\x0e",
-		"👩\u200d🚀🏽\ufe0f\x1b[1G👩\x1b[3G🏽", "\x1b[7m\x1b[K\x1b[5b\x1b[2@\x1b[P\x1b[1\"q", "a\x1b[;Hb\x1bM\x1bD\x85", "\x1b[?7hx\x1b[2000bend", "\x1b]8;;x\a\x1bP$qm\x1b\\\xf0\x9f", "e\u0082\u0301"} {
+		"👩\u200d🚀🏽\ufe0f\x1b[1G👩\x1b[3G🏽", "\x1b[7m\x1b[K\x1b[5b\x1b[2@\x1b[P\x1b[1\"q", "a\x1b[;Hb\x1bM\x1bD\x85", "\x1b[8;4mno\x1b[28m, \x1b[8m中é\x1b[m", "\x1b[?7hx\x1b[2000bend", "\x1b]8;;x\a\x1bP$qm\x1b\\\xf0\x9f", "e\u0082\u0301"} {
 		f.Add([]byte(line), uint8(60))
 	}
 	f.Fuzz(func(t *testing.T, line []byte, wide uint8) {
@@ -492,8 +493,15 @@ func FuzzAnyBytesLieInTheirCells(f *testing.F) {
 				}
 				break
 			}
-			c := cells[x]
-			want := drawn{runes: string(max(c.Rune, ' ')), under: core.Extra{Under: extras[x].Under, Kind: extras[x].Kind}}
+			at := x
+			if cells[x].Attrs&terminal.AttrSpacer != 0 && extras[max(x-1, 0)].Kind&core.Concealed != 0 { // of a pair that is two blanks
+				at--
+			}
+			c := cells[at]
+			if extras[at].Kind&core.Concealed != 0 {
+				conceal(&c)
+			}
+			want := drawn{runes: string(max(c.Rune, ' ')), under: core.Extra{Under: extras[at].Under, Kind: extras[at].Kind &^ core.Concealed}}
 			if c.Rune >= core.ClusterFirst {
 				want.runes = strings.Map(func(r rune) rune {
 					if unicode.IsControl(r) {

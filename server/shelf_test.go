@@ -1128,7 +1128,6 @@ func TestASaveWithNoRoomKeepsTheFileBefore(t *testing.T) {
 	c := s.watcher()
 	c.opens("/", wire.Place{})
 	s.keeps("a session", func(l *layout) bool { return len(l.Sessions) == 1 })
-	before, _ := os.ReadFile(s.shelf(keptNow))
 	for i := range 40 {
 		c.opens("/", wire.Place{Name: strings.Repeat("n", 250) + strconv.Itoa(i%5)})
 	}
@@ -1141,6 +1140,10 @@ func TestASaveWithNoRoomKeepsTheFileBefore(t *testing.T) {
 	}
 	if !strings.Contains(said, "the sessions are not kept, and the file from before is as it was: ") {
 		t.Errorf("the server tells %q", said)
+	}
+	before, _ := os.ReadFile(s.shelf(keptNow)) // of as many as there were the last time that there was room for them
+	if l := s.kept(); l == nil || len(l.Sessions) > 40 {
+		t.Errorf("the file from before holds\n%v", l)
 	}
 	c.send(&wire.Change{Do: wire.TabName, ID: 1, Place: wire.Place{Name: "a"}})
 	time.Sleep(2500 * time.Millisecond)

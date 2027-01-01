@@ -1,6 +1,9 @@
 package main
 
 import (
+	"bytes"
+	"cmp"
+	"flag"
 	"fmt"
 	"io"
 	"math/rand/v2"
@@ -35,7 +38,83 @@ func TestMain(m *testing.M) {
 		main()
 		os.Exit(0)
 	}
-	os.Exit(m.Run())
+	if flag.Parse(); os.Getenv(beside) != "" {
+		os.Exit(m.Run())
+	}
+	os.Exit(sideBySide(m))
+}
+
+// beside is set for a process that runs one test beside the others
+const beside = "ALTERM_TEST_BESIDE"
+
+// sideBySide runs each test in a process of its own, as many at once as -parallel has: most wait for programs, and have
+// the settings, the socket and the terminal that a process has one of. One alone, a benchmark and what is measured of a
+// run are run here.
+func sideBySide(m *testing.M) int {
+	is := func(name string) string { return flag.Lookup("test." + name).Value.String() }
+	for _, of := range []string{"list", "bench", "fuzz", "coverprofile", "cpuprofile", "memprofile", "blockprofile", "mutexprofile", "trace"} {
+		if is(of) != "" {
+			return m.Run()
+		}
+	}
+	top, rest, _ := strings.Cut(is("run"), "/")
+	out, err := exec.Command(os.Args[0], "-test.list="+cmp.Or(top, ".")).Output()
+	names := regexp.MustCompile(`(?m)^(Test|Example|Fuzz)\S*$`).FindAllString(string(out), -1)
+	if err != nil || len(names) < 2 {
+		return m.Run()
+	}
+	log := is("testlogfile") // what go test goes by to run them again: the files and the variables that a test asked for
+	var args []string
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name != "test.run" && f.Name != "test.testlogfile" {
+			args = append(args, "-"+f.Name+"="+f.Value.String())
+		}
+	})
+	os.Setenv(beside, "1")
+	most, err := strconv.Atoi(is("parallel"))
+	if err != nil {
+		panic(err)
+	}
+	dir, err := os.Getwd()
+	if err != nil {
+		panic(err)
+	}
+	status, logs := 0, []byte("# test log\n")
+	var all sync.WaitGroup
+	var mu sync.Mutex
+	room := make(chan bool, most)
+	for _, name := range names {
+		room <- true
+		all.Go(func() {
+			defer func() { <-room }()
+			run := "^" + name + "$"
+			if rest != "" {
+				run += "/" + rest
+			}
+			own := append(slices.Clone(args), "-test.run="+run)
+			if log != "" {
+				own = append(own, "-test.testlogfile="+log+"."+name)
+			}
+			out, err := exec.Command(os.Args[0], own...).CombinedOutput()
+			mu.Lock()
+			defer mu.Unlock()
+			said, _ := os.ReadFile(log + "." + name)
+			_, said, _ = bytes.Cut(said, []byte("\n"))
+			logs = append(append(logs, "chdir "+dir+"\n"...), said...) // each from where it began
+			if os.Stdout.Write(bytes.TrimSuffix(out, []byte("PASS\n"))); err != nil {
+				fmt.Printf("%s in a process of its own: %v\n", name, err)
+				status = 1
+			}
+		})
+	}
+	all.Wait()
+	if log != "" {
+		os.WriteFile(log, logs, 0o600)
+	}
+	if status == 0 {
+		fmt.Println("PASS")
+	}
+	return status
 }
 
 // The front end is the one asked for, where the build and the start have it;
@@ -586,15 +665,16 @@ link) printf '\033]8;;https://example.org/\033\\a link\033]8;;\033\\ \033[4:3;58
 				want = append(want, last)
 				continue
 			}
-			same := func() bool { return reflect.DeepEqual(o.shown(), want[i]) }
-			for end := time.Now().Add(10 * time.Second); !same() && time.Now().Before(end); {
-				time.Sleep(time.Millisecond)
-			}
 			if err := <-replaced; err != nil {
 				t.Fatalf("%s: the server is not replaced: %v", s.name, err)
 			}
-			if time.Sleep(20 * time.Millisecond); !same() {
-				t.Fatalf("%s: across a hand-over it shows\n%v\nand else\n%v", s.name, o.shown(), want[i])
+			for end, still := time.Now().Add(10*time.Second), 0; still < 20; still++ { // what it is to show, and goes on showing
+				if time.Sleep(time.Millisecond); reflect.DeepEqual(o.shown(), want[i]) {
+					continue
+				}
+				if still = 0; time.Now().After(end) {
+					t.Fatalf("%s: across a hand-over it shows\n%v\nand else\n%v", s.name, o.shown(), want[i])
+				}
 			}
 		}
 		select {

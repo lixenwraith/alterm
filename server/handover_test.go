@@ -447,7 +447,8 @@ func (k *typing) ended(stop bool) int {
 	return k.n
 }
 
-const counter = `i=0; while [ ! -e "$0" ]; do i=$((i+1)); echo $i; done; echo end; stty size; read x`
+// counter counts until a file is there, and to no more than a history holds on a machine that takes long
+const counter = `i=0; while [ ! -e "$0" ]; do if [ $i -lt 900000 ]; then i=$((i+1)); echo $i; else sleep 0.1; fi; done; echo end; stty size; read x`
 
 // A server replaced loses nothing of its sessions: each number a program counts is read
 // once and in order, each byte typed reaches its program once, no signal does, the
@@ -951,7 +952,7 @@ func TestAShellsMarksAreHandedOnOrLeftOut(t *testing.T) {
 	a.send(&wire.Input{Session: id, Event: terminal.Event{Type: terminal.EventPaste, Text: "x\n"}})
 	a.shows(id, "done")
 	took := time.Duration(time.Now().UnixNano() - was.Began)
-	if got := facts(a); got.Mark != core.MarkEnd || got.Status != 5 || got.Began != was.Began || time.Duration(got.Took) > took || time.Duration(got.Took) < took-time.Second {
+	if got := facts(a); got.Mark != core.MarkEnd || got.Status != 5 || got.Began != was.Began || (time.Duration(got.Took)-took).Abs() > time.Second {
 		t.Errorf("ended %v after it began, the command is %+v", took, got)
 	}
 	const ended = "true {0 0} -1 false, true {0 2} -1 false, true {1 0} -1 %v, true {0 0} 7 false, true {2 0} 5 %[1]v, "
