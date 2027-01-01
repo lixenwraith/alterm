@@ -145,6 +145,14 @@ func (cfg *Config) Plain(left Features, chorded bool) bool {
 	return cfg.Off&(parted|FeaturePassthrough) == parted|FeaturePassthrough && left == 0 && cfg.Prefix != Chord{} && chorded && slices.ContainsFunc(cfg.Keys[Alone][CommandKeys], arrives)
 }
 
+// Opens reports whether a key opens the keys for a client that goes by cfg, whose keys are as Counted has them: one that
+// arrives there, in bytes or not, behind the prefix, or alone where such count
+func (cfg *Config) Opens(chorded, bytes bool) bool {
+	comes := func(k Chord) bool { return !bytes || k.InBytes(cfg.KeyForm) == "" }
+	return chorded && slices.ContainsFunc(cfg.Keys[Alone][CommandKeys], comes) ||
+		(cfg.Prefix == Chord{} || comes(cfg.Prefix)) && slices.ContainsFunc(cfg.Keys[AfterPrefix][CommandKeys], comes)
+}
+
 // Counted is the keys and the prefix that a client goes by: none of a command that is not there, nor with no prefix where such
 // pass through, whose key is the program's; and no prefix where that is
 func (cfg *Config) Counted(left Features, chorded bool) (keys [Places]Keys, prefix Chord) {

@@ -72,11 +72,13 @@ func (p *PTY) Foreground() (name, dir string, group int, again time.Duration) {
 		return "", "", 0, 0
 	}
 	pid, arg := group, ""
-	if group == j.group {
-		pid = j.pid
+	reads := func(of int) {
+		if is, err := unix.Getpgid(of); err == nil && is == group && of != p.leader() {
+			pid, arg = of, argument(of)
+		}
 	}
-	if of, err := unix.Getpgid(pid); err == nil && of == group && pid != p.leader() {
-		arg = argument(pid)
+	if reads(group); arg == "" && j.pid != group { // found while the first had no arguments yet, or since that ended
+		reads(j.pid)
 	}
 	if arg == "" {
 		at := time.Now()

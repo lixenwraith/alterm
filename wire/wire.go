@@ -444,7 +444,8 @@ type Colors struct{ Colors []uint32 }
 
 // Report is a thing the server has to tell, of a session or of none, 0, and when it came to be
 // so, in nanoseconds since 1970: what a start brought back and what it could not, and since when
-// nothing is kept. A client is told each once.
+// nothing is kept. A client is told each once. One of no time, 0, answers each Watch that asks for
+// any with what the server read of its settings (config.Served), and is for no strip to show.
 type Report struct {
 	Session uint32
 	At      int64

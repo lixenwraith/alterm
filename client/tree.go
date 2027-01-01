@@ -220,6 +220,7 @@ func (c *client) refused(m wire.Message) error {
 // or of one there was, whose first update is to come
 func (c *client) attached(m wire.Message) error {
 	id := m.(*wire.Attached).Session
+	c.looking.Close() // the server lists it there by now
 	if r := c.records[id]; r != nil && r.joins > 0 {
 		r.joins--
 		return nil

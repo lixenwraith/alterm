@@ -903,7 +903,7 @@ func TestTheListIsWorkedByTheKeysBoundToIt(t *testing.T) {
 	down := keyOf(terminal.KeyDown, 0)
 	down.Modifiers = terminal.ModShift
 	cfg := unthemed()
-	cfg.Prefix, cfg.Keys[config.AfterPrefix] = config.Chord{}, config.Keys{config.CommandList: {{Key: terminal.KeyF2}}}
+	cfg.Prefix, cfg.Keys[config.AfterPrefix] = config.Chord{}, config.Keys{config.CommandList: {{Key: terminal.KeyF2}}, config.CommandKeys: {{Key: terminal.KeyF9}}}
 	cfg.Keys[config.OverList] = config.Keys{config.CommandLineDown: {{Key: terminal.KeyDown, Mods: terminal.ModShift}}, config.CommandListChoose: {{Key: terminal.KeyEnter}},
 		config.CommandListLeave: {{Key: terminal.KeyRune, Rune: 'q'}, {Key: terminal.KeyF3}}}
 	cells := make([]core.Cell, cols*rows)
@@ -1030,6 +1030,29 @@ func TestKeyReleasesAreTheProgramsWhereItAsks(t *testing.T) {
 		}
 	})
 	running(t, term, played)
+}
+
+// While a tab is synced the terminal tells of each release, as a program in another pane than that with the focus may ask for
+// them, and it goes where the press did
+func TestKeyReleasesAreAskedForWhileATabIsSynced(t *testing.T) {
+	c, d := windowed(unthemed(), 0)
+	for i, synced := range []bool{false, true, false} {
+		tree := ofFour(uint32(i), 1, false)
+		for j := range tree.Panes {
+			tree.Panes[j].Synced = synced
+		}
+		c.handle(arrives(tree))
+		said(c)
+		for _, act := range []terminal.KeyAction{terminal.KeyPress, terminal.KeyRelease} {
+			ev := keyOf(terminal.KeyRune, 'x')
+			ev.Action = act
+			c.event(ev)
+		}
+		told := len(said(c))
+		if asked := strings.HasPrefix(d.reports[len(d.reports)-1], "Releases"); asked != synced || told != map[bool]int{false: 1, true: 2}[synced] {
+			t.Errorf("with the tab synced %v the terminal is asked for %q, and the server told of %d of a press and a release", synced, d.reports[len(d.reports)-1], told)
+		}
+	}
 }
 
 // In the legacy form a terminal alterm is nested in is asked nothing of its keys,

@@ -505,6 +505,8 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   `replace github.com/lixenwraith/terminal vX.Y.Z => <its checkout>`: without
   the replace every build fails on `unknown revision`. font, and `terminal/window` at a version of its own to
   come, take a `use` and a `replace` each likewise.
+- Run the gates on the commit: a build of a tree with nothing edited names that, and an update takes two such for one alterm;
+  of any other tree it says `dirty`, and is the same as none. A test that passed while it was edited may fail from then on.
 - No BSD make is installed in a cloud session: the Makefile's `!=` lines are
   written as vif's, which runs under both. FreeBSD's own make runs `make verify`
   in the machine terminal's notes describe, given `GO=` for Go's release
@@ -617,6 +619,10 @@ techniques, a bullet each. Delete a note the code has since made impossible.
 - A job of an interactive shell outlives the shell where nothing ends it: one that reads the
   terminal in the background stops, and a stopped job is hung up as its shell goes.
 
+- What becomes of a window between a `Become` and its next Hello is tried by a binary that is slow to start, a script of `sleep
+  2; exec alterm "$@"`, and by one that cannot be run, a text file made executable, each named to the server by `WordClients`.
+- What two windows do that start at once shows in one try of twenty by real binaries, and in each where the server is slow to
+  attach them (`plays` in cmd/alterm).
 - A test that ends a server has it as its own child: `serves` hands `alterm -server` a socket and a lock as
   its descriptors 3 and 4, as the command that detaches it does, so the pid is known and its end waited for.
 - What a server keeps lies under `XDG_STATE_HOME`: a test or a script that names another `XDG_RUNTIME_DIR`

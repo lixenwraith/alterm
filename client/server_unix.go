@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"syscall"
+	"time"
 )
 
 // detached starts the server leading a session of its own, with no controlling
@@ -26,4 +27,20 @@ func owned(dir string) error {
 		return fmt.Errorf("the socket's directory %s %w", dir, errShared)
 	}
 	return nil
+}
+
+// locked is the file at path, made where there is none and held against any other that is to be locked until it is closed;
+// nil where that is not had in so long, as one that was stopped may hold it for good
+func locked(path string, most time.Duration) *os.File {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDONLY, 0o600)
+	if err != nil {
+		return nil
+	}
+	for end := time.Now().Add(most); syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil; time.Sleep(time.Millisecond) {
+		if time.Now().After(end) {
+			f.Close()
+			return nil
+		}
+	}
+	return f
 }

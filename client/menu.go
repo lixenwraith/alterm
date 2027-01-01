@@ -30,6 +30,7 @@ type menu struct {
 	up    *listing
 	apart bool // it is of no pane, tab or group, and runs whatever has the focus
 	armed bool // the pointer chose a line of it, for a button that comes up to run
+	led   bool // the prefix was pressed: the next key is a line's ahead of a list's
 }
 
 // The menus of a pane, of a tab and of a group
@@ -168,26 +169,35 @@ func (m *menu) moves(l *view.List, d int) {
 	l.Selected = can[max(min(at, len(can)-1), 0)]
 }
 
-// pressed takes a key over the menu that a command of it has, with the prefix or without, and the one that leaves for the
-// menu that opened this, and reports whether it was one of those: any other is a list's
+// pressed takes a key over the menu that a command of it has, as its line shows it, or that of one behind the prefix without,
+// where no list has it, and the one that leaves for the menu that opened this, and reports whether it was one of those: any
+// other is a list's
 func (m *menu) pressed(c *client, l *listing, ev terminal.Event, cmd config.Command, bound bool) bool {
-	if bound && cmd == config.CommandListLeave && m.up != nil {
-		c.list, c.owed = m.up, true
-		return true
-	} else if bound && cmd != config.CommandCopy {
-		return false
-	}
-	for _, at := range [...]config.Place{config.AfterPrefix, config.Alone} {
-		if cmd, ok := c.cfg.Keys[at].Command(ev); ok && (at == config.AfterPrefix || c.chorded) {
-			if it := c.among(m.items, cmd); it != nil {
-				if s := c.menuFor(m); s == nil || it.off == nil || !it.off(c, s) {
-					m.does(c, it)
-				}
-				return true
-			}
+	runs := func(at config.Place) bool {
+		cmd, ok := c.cfg.Keys[at].Command(ev)
+		if !ok {
+			return false
 		}
+		it := c.among(m.items, cmd)
+		if s := c.menuFor(m); it != nil && (s == nil || it.off == nil || !it.off(c, s)) {
+			m.does(c, it)
+		}
+		return it != nil
 	}
-	return false
+	led := m.led
+	m.led = !led && !bound && c.cfg.Prefix.Is(ev)
+	switch {
+	case m.led:
+		return true
+	case led:
+		return runs(config.AfterPrefix)
+	case bound && cmd == config.CommandListLeave:
+		if m.up != nil {
+			c.list, c.owed = m.up, true
+		}
+		return m.up != nil
+	}
+	return c.chorded && runs(config.Alone) || (!bound || cmd == config.CommandCopy) && runs(config.AfterPrefix)
 }
 
 // among is the item of a menu, or of one that it opens, that has a command, nil for none. One that does another thing under

@@ -134,7 +134,8 @@ To the client:
 - `Report`: a thing the server has to tell, in a line, the session it is of, or 0, and when it came
   to be so: what a start [brought back](server.md#as-one-starts) and what it could not, and since when
   the sessions are not kept. A client that asked by its `Watch` is told each once, those from before
-  it came too, behind the first `Tree`; so it may pass over one by its time.
+  it came too, behind the first `Tree`; so it may pass over one by its time. One of no time, 0, is an answer to each
+  such `Watch`: what the server read of its settings, as `config.Served` has it. A client of before v0.60.1 passes it over.
 - `Asked`: a program's question for a selection, by its number in the session, to a client that said
   in its `Watch` that it answers one.
 - `Line`: [a line](#an-editors-line) that a shell's editor holds, to a client that asked by its `Watch`.

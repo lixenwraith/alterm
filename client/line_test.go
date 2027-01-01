@@ -800,6 +800,55 @@ func TestAnInterruptRightBehindALineLeavesItToUndo(t *testing.T) {
 	})
 }
 
+// What is typed behind an interrupt is the next line's, whenever it comes: a shell may say that one begins ahead of drawing its
+// prompt, as bash, or draw it with the next key alone and answer behind that, and say of none, as fish
+func TestWhatIsTypedBehindAnInterruptIsTheNextLines(t *testing.T) {
+	const sign = "\x1b]133;A\a$ \x1b]133;B\a\x1b[?2004h\x1b7"
+	cfg := set(t, byVi)
+	for _, shell := range []string{"bash", "fish"} {
+		for at := range 7 {
+			for typed, want := range map[string]string{"ls": "ls", "\x1bu": "ab cd", "\x1buA!": "ab cd!"} {
+				t.Run(fmt.Sprintf("%s, %q at %d", shell, typed, at), func(t *testing.T) {
+					synctest.Test(t, func(t *testing.T) {
+						p := atPrompt(t, 1, cfg)
+						broke, says := false, []func(){}
+						p.input = func(ev terminal.Event) {
+							switch c := ev.Modifiers == terminal.ModCtrl && ev.Rune == 'c'; {
+							case c && shell == "bash":
+								p.line, p.at = nil, 0
+								says = append(says, func() { p.prints("^C\r\n\x1b]133;D;130\a\x1b]133;E;;0;\a") }, func() { p.prints(sign) })
+							case c:
+								broke = true
+							case broke && (ev.Key == terminal.KeyF9 || ev.Key == terminal.KeyF10):
+								broke, p.line, p.at = false, nil, 0
+								says = append(says, func() { p.prints("^C\r\n" + sign) }, func() { p.says(int(ev.Key - terminal.KeyF9)) })
+							default:
+								p.key(ev)
+							}
+						}
+						p.press(keys("ab cd\x03")...)
+						p.goes()
+						for i := range 8 { // 40 ms apart, as the shell says one thing after another
+							if i == at {
+								p.press(keys(typed)...)
+							}
+							if len(says) > 0 {
+								says[0]()
+								says = says[1:]
+							}
+							p.passes(40 * time.Millisecond)
+						}
+						p.passes(time.Second)
+						if is, _ := p.client.focus.line.is(); is != want {
+							t.Errorf("the line is %q, and the shell was given %q", is, p.gone())
+						}
+					})
+				})
+			}
+		}
+	}
+}
+
 // While what is typed at a prompt is typed in other panes too each key goes as it is pressed, as with the setting off, and
 // what stood there by then is the shell's; and from when it is not the line is edited here again. Whenever that turns, by
 // whoever, the lines entered are those typed, and no pane but this is sent a word that no user typed.

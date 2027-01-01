@@ -348,7 +348,8 @@ func (c *client) answersOf(s *session, a query, text string, at int) {
 		}
 		queue := l.queue
 		l.returning, l.broken, l.settles, l.unknown, l.until, l.queue = false, false, false, false, time.Time{}, nil
-		c.lineBegins(s) // which it says of none, as it goes on with the one it has
+		l.step, l.due = none, time.Time{} // what was drawn since has the line asked for again, in the place of what is typed by then
+		c.lineBegins(s)                   // which it says of none, as it goes on with the one it has
 		l.queue = queue
 		c.comes(s, text, at)
 	case a.why == comesBack:
@@ -579,8 +580,11 @@ func (c *client) lineOver(s *session) {
 		l.kept, l.deaf, c.message = true, true, lineLost
 	}
 	l.moved = l.moved || l.whose != nobodys && !l.settles && text != ""
-	l.whose, l.out, l.returning, l.leaves, l.interrupts, l.broken, l.pauses, l.settles, l.pulls, l.looks = nobodys, nil, false, false, false, false, false, false, nil, false
-	l.step, l.due, l.until, l.lingers, l.placed, l.asks, c.owed = none, time.Time{}, time.Time{}, time.Time{}, false, 0, true
+	l.whose, l.out, l.returning, l.leaves, l.interrupts, l.pauses, l.settles, l.pulls, l.looks = nobodys, nil, false, false, false, false, false, nil, false
+	l.step, l.due, l.lingers, l.placed, l.asks, c.owed = none, time.Time{}, time.Time{}, false, 0, true
+	if l.broken = l.broken && l.fresh && s.screen.State.Mark != core.MarkOutput; !l.broken { // else what waits behind the interrupt does until the prompt is there
+		l.until = time.Time{}
+	}
 	if !l.fresh { // else they are the next line's
 		c.releases(s)
 	}
@@ -589,7 +593,7 @@ func (c *client) lineOver(s *session) {
 // lineBegins begins to edit the line that the shell began to read
 func (c *client) lineBegins(s *session) {
 	l := s.line
-	l.begins = false
+	l.begins, l.broken, l.until = false, false, time.Time{}
 	if l.moved {
 		text, _ := l.is()
 		l.moved = text != ""

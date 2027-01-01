@@ -262,7 +262,7 @@ func (p *played) serve() {
 				p.handle(&wire.Found{Session: m.Session, N: m.N, Lines: m.Lines})
 			case *wire.Kill:
 				p.told = append(p.told, fmt.Sprintf("session %d ended", m.Session))
-			case *wire.Ack, *wire.Resize, *wire.Colors: // which one read again tells where they are others
+			case *wire.Ack, *wire.Resize, *wire.Colors, *wire.Watch: // which one read again tells, or asks for
 			default:
 				p.told = append(p.told, fmt.Sprintf("%T %+v", m, m))
 			}
@@ -327,7 +327,7 @@ func TestSettingsReadAgainAreAsTheLastFileHasThem(t *testing.T) {
 				want.File = path
 			}
 			drawn, unread := want.Panes.Drawn, (want.Off^first.Off)&config.FeatureSessions
-			own, servers := want.Keep(&first)
+			own := want.Keep(&first)
 
 			window := r.IntN(2) == 0
 			if window && drawn && !want.Panes.Drawn {
@@ -373,11 +373,11 @@ func TestSettingsReadAgainAreAsTheLastFileHasThem(t *testing.T) {
 				if !strings.HasPrefix(says, "settings refused, line ") || !strings.HasSuffix(says, refusedAs(err)) {
 					fails("the strip says", says)
 				}
-			case !strings.HasPrefix(says, readAs(own, servers)):
+			case !strings.HasPrefix(says, readAs(own)):
 				fails("the strip says", says)
 			default:
 				read++
-				if len(own)+len(servers) > 0 {
+				if len(own) > 0 {
 					waited++
 				}
 			}
@@ -426,7 +426,7 @@ func TestSettingsReadAgainAreAsTheLastFileHasThem(t *testing.T) {
 
 // Settings read again have the strip say what of them waits for a start, for as long as the file
 // has it otherwise than what runs, or why they are refused and at what line; and a zoom stays but
-// where the file has the text another size
+// where the file has the text another size. What waits for the server's start is as that tells it.
 func TestTheStripSaysWhatWaitsAndWhatIsRefused(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "alterm.toml")
 	write := func(text string) {
@@ -435,24 +435,23 @@ func TestTheStripSaysWhatWaitsAndWhatIsRefused(t *testing.T) {
 		}
 	}
 	write("window.text_size = 20\n")
-	cfg, err := config.Load(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	c, d := windowed(cfg, 0)
+	var by started
+	by.read(t, path)
+	c, d := windowed(by.cfg, 0)
 	reads := func(what, says string, sizes ...float64) {
 		t.Helper()
 		d.sizes = nil
-		if pressed(t, c, "f12"); c.message != says || !slices.Equal(d.sizes, sizes) {
+		by.answers(c, pressed(t, c, "f12"))
+		if c.message != says || !slices.Equal(d.sizes, sizes) {
 			t.Errorf("%q read again: the strip says %q, and the text is given the sizes %v; want %q and %v", what, c.message, d.sizes, says, sizes)
 		}
 	}
 	pressed(t, c, "ctrl_=")
 	for _, of := range []struct{ text, says string }{
 		{"window.text_size = 20\nwindow.zoom_modifier = \"\"\n", "settings read"},
-		{"window.text_size = 20\nfonts.fallback = [\"/a.ttf\"]\nsession.history = 5\n", "settings read; at alterm's next start: fonts.fallback; at the server's: session.history"},
+		{"window.text_size = 20\nfonts.fallback = [\"/a.ttf\"]\nsession.history = 5\n", "settings read; at alterm's next start: fonts.fallback; the server has not read these yet: session.history; it does when it restarts"},
 		{"window.text_size = 20\nwindow.frontend = \"window\"\nwindow.maximized = true\nwindow.vsync = false\n", "settings read; at alterm's next start: window.frontend, window.maximized, window.vsync"},
-		{"window.text_size = 20\nsession.history = 5\nsession.shell = \"/bin/sh\"\n", "settings read; at the server's next start: session.shell, session.history"},
+		{"window.text_size = 20\nsession.history = 5\nsession.shell = \"/bin/sh\"\n", "settings read; the server has not read these yet: session.shell, session.history; it does when it restarts"},
 		{"window.text_size = 20\n\n[keys.tab]\nnew = \"ctrl_tab\"\nnwe = \"x\"\n", "settings refused, line 5: unknown key \"keys.tab.nwe\""},
 		{"window.text_size = 20\n\n[keys.alterm]\nlist = \"ctrl_tab\"\n[keys.clipboard]\ncopy = \"prefix x\"\n[keys.tab]\nnext = \"ctrl_tab\"\n", "settings refused, line 4: keys.alterm.list: ctrl_tab is tab.next's key"},
 		{"window.text_size = 20\nwindow.text_size = 20\n", "settings refused, line 2: duplicate key \"text_size\""},
@@ -551,6 +550,43 @@ func TestChordsNestedDoAsInAWindow(t *testing.T) {
 	for _, what := range []string{"the list", "a text", "the mode", "history", "a live screen"} {
 		if over[what] < 100 {
 			t.Errorf("%d keys were pressed over %s, too few to tell", over[what], what)
+		}
+	}
+}
+
+// Where no key opens the list of the keys the strip says so as alterm starts, and each time that the settings are read: with
+// none set, with one alone where such do not count, and behind a prefix that a terminal of bytes sends as another key
+func TestTheStripSaysThatNoKeyOpensTheKeys(t *testing.T) {
+	const reload = "reload = \"f12\"\n"
+	for _, of := range []struct {
+		text string
+		from terminal.KeySource // the terminal's keys, 0 where it sends bytes, and a window's
+		says bool
+	}{
+		{"[keys.alterm]\nkeys = [\"prefix ?\", \"f1\"]\n", 0, false},
+		{"[keys.alterm]\nkeys = \"\"\n", terminal.KeySourceHost, true},
+		{"[keys.alterm]\nkeys = \"\"\n", terminal.KeySourceProtocol, true},
+		{"keys.nested = false\n[keys.alterm]\nkeys = \"f1\"\n", 0, true},
+		{"keys.nested = false\n[keys.alterm]\nkeys = \"f1\"\n", terminal.KeySourceHost, false},
+		{"keys.nested = true\n[keys.alterm]\nkeys = \"f1\"\n", 0, false},
+		{"keys.nested = false\nkeys.prefix = \"ctrl_enter\"\n[keys.alterm]\nkeys = [\"prefix ?\", \"f1\"]\n", 0, true},
+		{"keys.nested = false\nkeys.prefix = \"ctrl_enter\"\n[keys.alterm]\nkeys = [\"prefix ?\", \"f1\"]\n", terminal.KeySourceProtocol, false},
+		{"keys.nested = true\nkeys.prefix = \"ctrl_enter\"\n[keys.alterm]\nkeys = [\"prefix ?\", \"f1\"]\n", 0, false},
+		{"features.passthrough = true\nkeys.nested = true\n[keys.alterm]\nkeys = \"f1\"\n", 0, false}, // which counts there, as none is behind the prefix
+	} {
+		cfg := set(t, of.text+reload)
+		c := newClient(newFake(80, 4), io.Discard, cfg)
+		if of.from == terminal.KeySourceHost {
+			c = newClient(newDesk(80, 4), io.Discard, cfg)
+		}
+		c.warn()
+		c.event(terminal.Event{Type: terminal.EventKeyReport, Report: terminal.KeyReportFull, Source: of.from})
+		if strings.Contains(c.message, noKeyOpens) != of.says {
+			t.Errorf("%q, its keys from %v: as it starts it says %q", of.text, of.from, c.message)
+		}
+		joins(c, 1)
+		if c.reload(); strings.HasPrefix(c.message, "settings read; "+noKeyOpens) != of.says {
+			t.Errorf("%q, its keys from %v: read again it says %q", of.text, of.from, c.message)
 		}
 	}
 }

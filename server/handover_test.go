@@ -186,7 +186,8 @@ func released(root, dir string) error {
 	return nil
 }
 
-// compile builds the variant named so into dir, its lines put in by an overlay
+// compile builds the variant named so into dir, its lines put in by an overlay. None names the commit that it is of: of a tree
+// with nothing changed they would all be one alterm, which an update passes over.
 func compile(dir, name string) error {
 	root, err := filepath.Abs("..")
 	if err != nil {
@@ -219,7 +220,7 @@ func compile(dir, name string) error {
 	if err := os.WriteFile(over, overlay, 0o600); err != nil {
 		return err
 	}
-	cmd := exec.Command("go", "build", "-tags", "alterm_nogui", "-overlay", over, "-o", filepath.Join(dir, name), "./cmd/alterm")
+	cmd := exec.Command("go", "build", "-buildvcs=false", "-tags", "alterm_nogui", "-overlay", over, "-o", filepath.Join(dir, name), "./cmd/alterm")
 	cmd.Dir = root
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("%w\n%s", err, out)

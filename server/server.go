@@ -179,12 +179,14 @@ type server struct {
 	cfg   config.Config
 	uid   int           // the user served: a peer of any other is refused
 	grace time.Duration // endGrace
+	backs time.Duration // backWait
 	ln    *net.UnixListener
 	lock  *os.File // the socket's directory
 	start func(id, over uint32, argv []string, dir string, cols, rows int) (program, error)
 
-	colors []uint32 // the settings', as wire.Colors has a client's
-	may    uint8    // what the settings let a program do with the system's selections
+	served func() string // what a window is told of the settings as they were read (config.Served)
+	colors []uint32      // the settings', as wire.Colors has a client's
+	may    uint8         // what the settings let a program do with the system's selections
 
 	gate      gate        // which a hand-over shuts
 	replacing atomic.Bool // one is under way
@@ -205,17 +207,20 @@ type server struct {
 	sessions map[uint32]*session // that of each of its panes
 	past     map[uint32]*session // ended, with a selection set, while a client may yet fetch that
 	conns    map[*conn]bool
-	last     uint32 // the last session's number
+	awaited  map[*conn]bool // those that left to come back as another binary (conn.leaves)
+	last     uint32         // the last session's number
 	closing  bool
 	synced   atomic.Bool // a tab has what is typed in one of its panes typed in each: set under mu
 }
 
 func newServer(cfg config.Config, ln *net.UnixListener, lock *os.File) *server {
+	read, stamp := cfg, cfg.Stamp()
 	if cfg.Off&config.FeatureSessions != 0 { // what ends with its window is not brought back
 		cfg.Restore.Every = 0
 	}
-	s := &server{cfg: cfg, uid: os.Getuid(), grace: endGrace, ln: ln, lock: lock, start: startProgram, ends: ends(), collect: debug.FreeOSMemory,
-		sessions: make(map[uint32]*session), past: make(map[uint32]*session), conns: make(map[*conn]bool), colors: make([]uint32, core.PaletteLen)}
+	s := &server{cfg: cfg, uid: os.Getuid(), grace: endGrace, backs: backWait, ln: ln, lock: lock, start: startProgram, ends: ends(), collect: debug.FreeOSMemory,
+		sessions: make(map[uint32]*session), past: make(map[uint32]*session), conns: make(map[*conn]bool), awaited: make(map[*conn]bool), colors: make([]uint32, core.PaletteLen),
+		served: func() string { return read.Served(stamp).String() }}
 	own := func(i int, c color.RGB) { s.colors[i] = 1<<24 | uint32(c.R)<<16 | uint32(c.G)<<8 | uint32(c.B) }
 	for i, c := range cfg.Colors.Palette {
 		own(i, c)
@@ -327,6 +332,7 @@ type conn struct {
 	watches, whole, hears bool
 	reports               bool // it is told what the server says too, of which it heard so much
 	heard                 int
+	served                string      // and is owed what the server read of its settings (server.served), "" for nothing
 	lines                 atomic.Bool // it is told of what an editor said it holds
 	hellos, greets        bool        // it is told by a Hello that another alterm serves, and is owed that
 	is                    string      // the alterm it said that it is, "" where another server heard that
@@ -411,32 +417,61 @@ func (s *server) attend(c *conn, read func()) {
 const backWait = 10 * time.Second
 
 // leaves ends, where the settings have no session outlast the window that shows it, the sessions of the group that the
-// client showed and no other does, and with the last client all there are. A command of the command line's shows none, and
-// one told to come back as another binary is to find its own.
+// client showed and no other does, and with the last client all there are. A command of the command line's shows none. One
+// told to come back as another binary counts as there until a window shows its group (session.shown), or for so long.
 func (c *conn) leaves() {
 	s := c.s
 	if s.cfg.Off&config.FeatureSessions == 0 {
 		return
 	}
 	c.alter(0, func(t *tree) (ends []uint32, _ []*tab, _ error) {
-		if !c.watches || !c.reports || time.Since(c.led) < backWait {
+		if !c.watches || !c.reports {
 			return nil, nil, nil
 		}
-		last, shown := true, false
-		for o := range s.conns {
-			if o != c && o.watches && o.reports {
-				last, shown = false, shown || o.group == c.group
+		if d := s.backs - time.Since(c.led); d > 0 {
+			s.awaited[c] = true
+			time.AfterFunc(d, func() {
+				s.gate.enter()
+				defer s.gate.leave()
+				c.leaves()
+				s.idle()
+			})
+			return nil, nil, nil
+		}
+		last, shown, group := true, false, c.shows()
+		for _, all := range [...]map[*conn]bool{s.conns, s.awaited} {
+			for o := range all {
+				if o != c && o.watches && o.reports {
+					last, shown = false, shown || o.shows() == group
+				}
 			}
 		}
 		c.watches = false // for one that leaves beside it to be the last
+		delete(s.awaited, c)
 		for _, g := range slices.Clone(t.Groups) {
-			if last || g.ID == c.group && !shown {
+			if last || g.ID == group && !shown {
 				of, _ := t.change(&wire.Change{Do: wire.GroupEnd, ID: g.ID})
 				ends = append(ends, of...)
 			}
 		}
 		return ends, nil, nil
 	})
+}
+
+// shows is the group that the client shows: that of the session it attached to last, or the one that those it is attached to
+// were sent to since, as it goes along and attaches to none anew; under the server's mu
+func (c *conn) shows() (group uint32) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	group = c.group
+	for id := range c.views {
+		if g, _ := c.s.tree.pane(id); g != nil && g.ID == c.group {
+			return g.ID
+		} else if g != nil {
+			group = g.ID
+		}
+	}
+	return group
 }
 
 // wake tells the writer something may be owed
@@ -484,7 +519,7 @@ func (c *conn) close() {
 	c.asked.Store(nil)
 	close(c.done)
 	c.s.mu.Lock()
-	if c.s.tree.group(c.group) >= 0 {
+	if c.group = c.shows(); c.s.tree.group(c.group) >= 0 {
 		c.s.tree.Last = c.group
 		c.s.kept.moved()
 	}
@@ -634,7 +669,12 @@ func (c *conn) handle(kind wire.Type, payload []byte) bool {
 			return []uint32{m.Session}, []*tab{t.close(m.Session)}, nil
 		})
 	case *wire.Watch:
+		served := ""
+		if m.Reports {
+			served = clean(c.s.served(), wire.MaxReport)
+		}
 		c.s.mu.Lock()
+		c.served = served
 		c.watches, c.whole, c.told, c.reports, c.script, c.hellos, c.follows, c.pins = true, true, 0, m.Reports, m.Script, m.Hellos, m.Follows, m.Pins
 		c.answers.Store(m.Answers)
 		c.lines.Store(m.Lines)
@@ -936,6 +976,9 @@ func (c *conn) tree(dst []byte) (_ []byte, told bool) {
 	c.whole, c.told, c.said, m.N = false, s.tree.Rev, c.did, c.did
 	if due {
 		dst = wire.Append(dst, m)
+	}
+	if c.served != "" { // behind the tree, which a client that starts waits for; and of no time, as it is no news
+		c.served, dst = "", wire.Append(dst, &wire.Report{Text: c.served})
 	}
 	for ; c.reports && c.heard < len(s.says); c.heard++ {
 		dst = wire.Append(dst, &s.says[c.heard])

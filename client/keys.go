@@ -18,7 +18,7 @@ type sheet struct {
 	typed  string           // what they are narrowed to
 	rows   []config.Binding // those shown
 	hints  [3]string        // what the foot says of the keys over a command, and over a feature that is off and on
-	later  bool             // what the settings have of sessions is not read by the server yet
+	later  string           // why what the settings have of sessions does not count, "" where it does
 }
 
 // What the strip says as a line is chosen that no command is run by from there
@@ -61,7 +61,7 @@ func (c *client) welcomed(ev terminal.Event) {
 func (c *client) resheet(l *listing) {
 	s, to := l.sheet, l.view.Sheet
 	whole := c.whole()
-	s.tables, s.later, to.Notes, to.Of = whole.Tables(c.chorded, c.remains), c.unread != 0, []string{c.wayPast()}, 0
+	s.tables, s.later, to.Notes, to.Of = whole.Tables(c.chorded, c.remains), c.notYet(), []string{c.wayPast()}, 0
 	for _, t := range s.tables {
 		to.Of += len(t.Rows)
 	}
@@ -159,8 +159,8 @@ func (s *sheet) tells(l *view.List) {
 		if l.Hint = s.hints[1]; b.On {
 			l.Hint = s.hints[2]
 		}
-		if s.later && b.Switch == config.FeatureSessions {
-			l.Sheet.Foot += ", at the server's next start"
+		if b.Switch == config.FeatureSessions {
+			l.Sheet.Foot += s.later
 		}
 	}
 }
