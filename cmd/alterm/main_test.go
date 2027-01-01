@@ -119,7 +119,7 @@ func TestLsPrintsTheTree(t *testing.T) {
 		out, _ := exec.Command(self, append([]string{"-config", cfg.File}, args...)...).CombinedOutput()
 		return strings.TrimSpace(string(out))
 	}
-	if got := run("ls"); !strings.HasPrefix(got, "alterm: no sessions: no server answers at ") {
+	if got := run("ls"); !strings.HasPrefix(got, "alterm: not running (no server at ") {
 		t.Errorf("with no server ls says %q", got)
 	}
 	if got := run("-server"); got != "" {
@@ -467,7 +467,7 @@ func TestAProgramIsToldItsSizeAsTabsComeAndGo(t *testing.T) {
 	keys("[")
 	has("the mode", lit(" 1", "select 2/24"), "24 80")
 	keys("?abc")
-	has("a text typed", lit(" search back: abc", "select 2/24"), "24 80")
+	has("a text typed", lit(" search older lines: abc", "select 2/24"), "24 80")
 	keys("\x1b")
 	has("that left", lit(" 1", "select 2/24"), "24 80")
 	keys("q")

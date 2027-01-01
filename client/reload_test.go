@@ -339,7 +339,7 @@ func TestSettingsReadAgainAreAsTheLastFileHasThem(t *testing.T) {
 				}
 			}
 			p, q := play(first, window), play(want, window)
-			q.unread = unread // which the list of the keys says
+			q.unread = unread // which the keys window says
 			tabs, shown, title, split := 1+r.IntN(3), r.IntN(3), r.IntN(2) == 0, r.IntN(2) == 0
 			for _, c := range []*played{p, q} {
 				c.opens(tabs - 1)
@@ -370,7 +370,7 @@ func TestSettingsReadAgainAreAsTheLastFileHasThem(t *testing.T) {
 			switch {
 			case err != nil:
 				refused++
-				if !strings.HasPrefix(says, "settings refused, line ") || !strings.HasSuffix(says, refusedAs(err)) {
+				if !strings.HasPrefix(says, "settings refused, line ") || !strings.HasSuffix(says, refusedAs(err, "settings refused")) {
 					fails("the strip says", says)
 				}
 			case !strings.HasPrefix(says, readAs(own)):
@@ -449,11 +449,11 @@ func TestTheStripSaysWhatWaitsAndWhatIsRefused(t *testing.T) {
 	pressed(t, c, "ctrl_=")
 	for _, of := range []struct{ text, says string }{
 		{"window.text_size = 20\nwindow.zoom_modifier = \"\"\n", "settings read"},
-		{"window.text_size = 20\nfonts.fallback = [\"/a.ttf\"]\nsession.history = 5\n", "settings read; at alterm's next start: fonts.fallback; the server has not read these yet: session.history; it does when it restarts"},
-		{"window.text_size = 20\nwindow.frontend = \"window\"\nwindow.maximized = true\nwindow.vsync = false\n", "settings read; at alterm's next start: window.frontend, window.maximized, window.vsync"},
+		{"window.text_size = 20\nfonts.fallback = [\"/a.ttf\"]\nsession.history = 5\n", "settings read; after a restart of alterm: fonts.fallback; the server has not read these yet: session.history; it does when it restarts"},
+		{"window.text_size = 20\nwindow.frontend = \"window\"\nwindow.maximized = true\nwindow.vsync = false\n", "settings read; after a restart of alterm: window.frontend, window.maximized, window.vsync"},
 		{"window.text_size = 20\nsession.history = 5\nsession.shell = \"/bin/sh\"\n", "settings read; the server has not read these yet: session.shell, session.history; it does when it restarts"},
 		{"window.text_size = 20\n\n[keys.tab]\nnew = \"ctrl_tab\"\nnwe = \"x\"\n", "settings refused, line 5: unknown key \"keys.tab.nwe\""},
-		{"window.text_size = 20\n\n[keys.alterm]\nlist = \"ctrl_tab\"\n[keys.clipboard]\ncopy = \"prefix x\"\n[keys.tab]\nnext = \"ctrl_tab\"\n", "settings refused, line 4: keys.alterm.list: ctrl_tab is tab.next's key"},
+		{"window.text_size = 20\n\n[keys.alterm]\nlist = \"ctrl_tab\"\n[keys.clipboard]\ncopy = \"prefix x\"\n[keys.tab]\nnext = \"ctrl_tab\"\n", "settings refused, line 4: keys.alterm.list: ctrl_tab is already tab.next's"},
 		{"window.text_size = 20\nwindow.text_size = 20\n", "settings refused, line 2: duplicate key \"text_size\""},
 	} {
 		write(of.text)
@@ -475,14 +475,14 @@ func TestTheStripSaysWhatWaitsAndWhatIsRefused(t *testing.T) {
 func TestSettingsOfANewerAltermAreReadAsFarAsTheyAreKnown(t *testing.T) {
 	defer func(is string) { core.Build = is }(core.Build)
 	core.Build = "v0.44.0"
-	const why, newer, some, none = "settings refused, line 2: unknown key \"strip.newer\"", "the server is v0.45.0, this alterm v0.44.0: `alterm update client`; ", "window.text_size = 30\nstrip.newer = 1\n", "window.text_size = 30\nstrip.newer = \n"
+	const at, newer, some, none = ", line 2: unknown key \"strip.newer\"", "the server is v0.45.0, this alterm v0.44.0: `alterm update client`; ", "window.text_size = 30\nstrip.newer = 1\n", "window.text_size = 30\nstrip.newer = \n"
 	for _, of := range []struct {
 		server, text, script string
 		want                 string
 		size                 int
 	}{
-		{"v0.45.0", some, "", newer + why + "; the rest counts", 30}, {"v0.44.0", some, "", why, 20},
-		{"v0.45.0", some, "alterm.window.zoom_modifier = ''", newer + why, 20}, {"v0.45.0", none, "", newer + "settings refused, line 2: unexpected value token Newline", 20},
+		{"v0.45.0", some, "", newer + "settings" + at + "; the rest is used", 30}, {"v0.44.0", some, "", "settings refused" + at, 20},
+		{"v0.45.0", some, "alterm.window.zoom_modifier = ''", newer + "settings refused" + at, 20}, {"v0.45.0", none, "", newer + "settings refused, line 2: unexpected value token Newline", 20},
 	} {
 		path := filepath.Join(t.TempDir(), "alterm.toml")
 		write := func(path, text string) {
@@ -554,7 +554,7 @@ func TestChordsNestedDoAsInAWindow(t *testing.T) {
 	}
 }
 
-// Where no key opens the list of the keys the strip says so as alterm starts, and each time that the settings are read: with
+// Where no key opens the keys window the strip says so as alterm starts, and each time that the settings are read: with
 // none set, with one alone where such do not count, and behind a prefix that a terminal of bytes sends as another key
 func TestTheStripSaysThatNoKeyOpensTheKeys(t *testing.T) {
 	const reload = "reload = \"f12\"\n"

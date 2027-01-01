@@ -251,7 +251,7 @@ func (f *file) lineKeys(refuse func(key, format string, v ...any), given ...[all
 					refuse(key, "%s types, which in a mode that types is that text", keys[0])
 				case taken >= 0 && !first: // the file has it for something else
 				case taken >= 0 && len(all[i][taken].Keys) == len(keys):
-					refuse(key, "%s is %s's key", spelledKeys(keys), names[all[i][taken].Does])
+					refuse(key, "%s is already %s's", spelledKeys(keys), names[all[i][taken].Does])
 				case taken >= 0:
 					refuse(key, "%s begins as %s's key does, %s", spelledKeys(keys), names[all[i][taken].Does], spelledKeys(all[i][taken].Keys))
 				default:

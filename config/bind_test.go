@@ -132,21 +132,21 @@ func TestAKeyIsGivenInTheFile(t *testing.T) {
 		{PrefixName, "", "ctrl_a", false, "prefix = \"ctrl_a\" # a backtick", "", ""},
 		{PrefixName, "", ";", false, "prefix = \";\"      # a backtick", "", ""},
 		{"alterm.keys", "f1", "", false, "[keys.alterm]|keys = [\"prefix ?\", \"prefix :\"]", "", ""},
-		{"list.leave", "escape", "", false, "", "", "list.leave needs a key that every terminal sends"}, // q is of what is looked for
-		{"list.choose", "enter", "ctrl_enter", false, "", "", "list.choose needs a key that every terminal sends"},
+		{"list.leave", "escape", "", false, "", "", "list.leave would have no key that works in every terminal"}, // q is of what is looked for
+		{"list.choose", "enter", "ctrl_enter", false, "", "", "list.choose would have no key that works in every terminal"},
 		{"list.leave", "escape", "f3", false, "[keys.list]|leave = [\"f3\", \"q\"]", "", ""},
-		{"list.choose", "", "escape", false, "", "", "list.leave needs a key that every terminal sends"},
-		{"tab.new", "", "enter", false, "", "", "enter alone is for programs"},
-		{"tab.new", "", "x", false, "", "", "x alone is for programs"},
-		{"tab.new", "", "shift_space", false, "", "", "shift_space alone is for programs"},
-		{"tab.new", "", "up", false, "", "", "up alone is for programs"},
+		{"list.choose", "", "escape", false, "", "", "list.leave would have no key that works in every terminal"},
+		{"tab.new", "", "enter", false, "", "", "programs need enter; use it with the prefix or a modifier"},
+		{"tab.new", "", "x", false, "", "", "programs need x; use it with the prefix or a modifier"},
+		{"tab.new", "", "shift_space", false, "", "", "programs need shift_space; use it with the prefix or a modifier"},
+		{"tab.new", "", "up", false, "", "", "programs need up; use it with the prefix or a modifier"},
 		{"tab.new", "", "f6", false, "new = [\"prefix c\", \"ctrl_shift_t\", \"f6\"] # one more", "", ""},
-		{"tab.new", "", "prefix c", false, "", "", "it has prefix c"},
-		{"tab.new", "", "`", false, "", "", "` alone is for programs"},
-		{PrefixName, "", "e", false, "", "", "e is typed too often to lead the others"},
-		{PrefixName, "", "enter", false, "", "", "enter is typed too often to lead the others"},
+		{"tab.new", "", "prefix c", false, "", "", "it has that key already"},
+		{"tab.new", "", "`", false, "", "", "programs need `; use it with the prefix or a modifier"},
+		{PrefixName, "", "e", false, "", "", "e is typed too often to be the prefix"},
+		{PrefixName, "", "enter", false, "", "", "enter is typed too often to be the prefix"},
 		{PrefixName, "", "`", false, "", "", "it is `"},
-		{"vi.command.undo", "", "x", false, "", "", "vi.command.undo is changed in the file alone"},
+		{"vi.command.undo", "", "x", false, "", "", "change vi.command.undo in the file"},
 	} {
 		dir := t.TempDir()
 		path := filepath.Join(dir, "alterm.toml")
@@ -239,11 +239,11 @@ func TestAKeyGivenWhereTheFileIsAnother(t *testing.T) {
 		t.Errorf("a file written since is not the one that is changed: %+v", now.Keys[Alone][CommandNew])
 	}
 	write("alterm.toml", "panes.step = 4\n")
-	if err = r.Undo(); err == nil || err.Error() != "the settings file changed since" {
+	if err = r.Undo(); err == nil || err.Error() != "not undone: the file was changed since" {
 		t.Errorf("changed since it is undone with %v", err)
 	}
 	write("alterm.toml", "panes.step = \"no\"\n")
-	if _, err = cfg.Rebind(b, false); err == nil || !strings.HasPrefix(err.Error(), "the settings file is refused as it is") {
+	if _, err = cfg.Rebind(b, false); err == nil || !strings.HasPrefix(err.Error(), "the settings file has a mistake, and is not changed") {
 		t.Errorf("a file that is refused is changed: %v", err)
 	}
 
@@ -251,7 +251,7 @@ func TestAKeyGivenWhereTheFileIsAnother(t *testing.T) {
 	write("alterm.toml", "panes.step = 4\n")
 	write("alterm.lua", "keys.tab.next = \"prefix f6\"\n")
 	for name, in := range map[string]string{"tab.next": "f7", "tab.new": "prefix f6"} {
-		if _, err = cfg.Rebind(Rebinding{Name: name, In: bound(t, in, AfterPrefix)}, false); err == nil || !strings.Contains(err.Error(), "the script") {
+		if _, err = cfg.Rebind(Rebinding{Name: name, In: bound(t, in, AfterPrefix)}, false); err == nil || !strings.Contains(err.Error(), "alterm.lua") {
 			t.Errorf("%s, of the script's or for a key of that, is changed: %v", name, err)
 		}
 	}

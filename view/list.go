@@ -340,7 +340,7 @@ func (v *View) sheet(l *List, th tui.Theme) {
 		}
 	}
 	if n == 0 {
-		v.text(body, 0, 0, v.cut("nothing here has all of that", body.W), th.Text)
+		v.text(body, 0, 0, v.cut("nothing found", body.W), th.Text)
 	}
 }
 

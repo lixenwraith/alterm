@@ -51,21 +51,21 @@ func TestAPlainTerminalIsWhatIsLeft(t *testing.T) {
 			t.Errorf("%s has a key behind the prefix: %v", r.Name, r.Keys)
 		}
 	}
-	if says := c.list.view.Sheet.Notes; !slices.Equal(says, []string{"Enter here, then F1: the program gets F1, or whichever key you press.", "ctrl_b, and the keys behind it, go to the program: groups, tabs and panes are off."}) {
+	if says := c.list.view.Sheet.Notes; !slices.Equal(says, []string{"To send a program F1, or any key: Enter here, then the key.", "ctrl_b goes to the program, as groups, tabs and panes are off."}) {
 		t.Errorf("it says %q", says)
 	}
 	if ms := beside(pressed(t, c, "r e l o a d enter")); c.message != "settings read" || len(ms) > 0 {
 		t.Errorf("a command with no key left is not run from there: %q, %v", c.message, ms)
 	}
 	c.menuOf(c.focus)
-	if got := menued(c); got != "sh: (Copy) [Paste] Select_by_keys Search | Send_Ctrl+C Respawn Kill" {
+	if got := menued(c); got != "sh: (Copy) [Paste] Select_with_keys Search | Send_Ctrl+C Restart_with_a_new_shell Close" {
 		t.Errorf("the pane's menu has %s", got)
 	}
 	c.list = nil
 	if c.opensMenu(target{group: c.group}, c.focus, ofGroup, [2]int{}); c.list != nil {
 		t.Errorf("the group's menu has %s", menued(c))
 	}
-	for name, says := range map[string]string{"tab.new": "tabs are off", "group.new": "groups are off", "pane.split_right": "panes are off", "alterm.detach": "sessions are off", "alterm.list": "groups, tabs and panes are off"} {
+	for name, says := range map[string]string{"tab.new": "tabs are turned off", "group.new": "groups are turned off", "pane.split_right": "panes are turned off", "alterm.detach": "sessions are turned off", "alterm.list": "groups, tabs and panes are turned off"} {
 		cmd := config.Command(0)
 		for cmd.String() != name {
 			cmd++
@@ -82,11 +82,11 @@ func TestAPlainTerminalIsWhatIsLeft(t *testing.T) {
 func TestWhatIsOnGoesOnWithoutTheRest(t *testing.T) {
 	const strip = "\n[strip]\nleft = [{ text = \" {group}\" }, { text = \" | \" }, { text = \"here\" }, { text = \" | \" }]\n"
 	for _, of := range []struct{ off, menu, tabs, left, title string }{
-		{"", "sh: (Copy) [Paste] Select_by_keys Search | Split_right Split_down (Zoom) (Swap_with>) Move_to> (Pin_at>) | Send_Ctrl+C Respawn Kill", " 1 ", " main| | |here| | ", "groups, tabs and panes"},
-		{"groups", "sh: (Copy) [Paste] Select_by_keys Search | Split_right Split_down (Zoom) (Swap_with>) Move_to> (Pin_at>) | Send_Ctrl+C Respawn Kill", " 1 ", "here| | ", "tabs and panes"},
-		{"tabs", "sh: (Copy) [Paste] Select_by_keys Search | Split_right Split_down (Zoom) (Swap_with>) Move_to> (Pin_at>) | Send_Ctrl+C Respawn Kill", "", " main| | |here| | ", "groups and panes"},
-		{"panes", "sh: (Copy) [Paste] Select_by_keys Search | (Pin_at>) | Send_Ctrl+C Respawn Kill", " 1 ", " main| | |here| | ", "groups, tabs and panes"},
-		{"groups tabs", "sh: (Copy) [Paste] Select_by_keys Search | Split_right Split_down (Zoom) (Swap_with>) (Pin_at>) | Send_Ctrl+C Respawn Kill", "", "here| | ", "panes"},
+		{"", "sh: (Copy) [Paste] Select_with_keys Search | Split_right Split_down (Fill_the_tab) (Swap_with>) Send_to> (Pin_at>) | Send_Ctrl+C Restart_with_a_new_shell Close", " 1 ", " main| | |here| | ", "groups, tabs and panes"},
+		{"groups", "sh: (Copy) [Paste] Select_with_keys Search | Split_right Split_down (Fill_the_tab) (Swap_with>) Send_to> (Pin_at>) | Send_Ctrl+C Restart_with_a_new_shell Close", " 1 ", "here| | ", "tabs and panes"},
+		{"tabs", "sh: (Copy) [Paste] Select_with_keys Search | Split_right Split_down (Fill_the_tab) (Swap_with>) Send_to> (Pin_at>) | Send_Ctrl+C Restart_with_a_new_shell Close", "", " main| | |here| | ", "groups and panes"},
+		{"panes", "sh: (Copy) [Paste] Select_with_keys Search | (Pin_at>) | Send_Ctrl+C Restart_with_a_new_shell Close", " 1 ", " main| | |here| | ", "groups, tabs and panes"},
+		{"groups tabs", "sh: (Copy) [Paste] Select_with_keys Search | Split_right Split_down (Fill_the_tab) (Swap_with>) (Pin_at>) | Send_Ctrl+C Restart_with_a_new_shell Close", "", "here| | ", "panes"},
 	} {
 		c, _ := windowed(set(t, off(of.off)+strip), 0)
 		served(c)
@@ -193,7 +193,7 @@ func TestAFeatureIsTurnedOffOverTheKeys(t *testing.T) {
 		{"f1 f e a t u r e s", "tabs", "tabs = true", "", "features.groups"},
 		{"f1 m o r e space t h a n space p a n e enter", "panes", "panes = false", "panes are off", "features.panes"},
 		{"f1 home enter down enter down enter", "panes", "panes = false", "panes are off", "features.panes"},
-		{"f1 home down enter down down down down down down f2 up enter", "tabs", "tabs = true", "undone", "keys.prefix"},
+		{"f1 home down enter down down down down down down f2 up enter", "tabs", "tabs = true", "the last change is undone", "keys.prefix"},
 	} {
 		c, _ := windowed(set(t, opened+"[features]\ngroups = true\ntabs = true\npanes = true\nstrip = true\nsessions = true\n"), 0)
 		served(c)
@@ -271,7 +271,7 @@ func rewrites(t *testing.T, path, old, now string) {
 // Sessions are the server's, which has read the file: a menu says so, and has it start again if the user wants that, once,
 // whatever is pressed. Nothing else does: no key, no script and no program has a name for it.
 func TestTheServerIsRestartedByTheMenuAlone(t *testing.T) {
-	const menu = "sessions are off: (this_counts_once_alterm's_server_restarts) (no_program_ends_by_that) | [Restart_the_server_now] Later"
+	const menu = "sessions are off: (takes_effect_when_alterm's_server_restarts) (your_programs_keep_running) | [Restart_the_server_now] Later"
 	begin := func(keys string) (*client, *started, chan error, *int) {
 		c, _ := windowed(set(t, opened+"[features]\nsessions = true\n"), 0)
 		by, ends, asked := new(started), make(chan error), new(int)
@@ -303,14 +303,14 @@ func TestTheServerIsRestartedByTheMenuAlone(t *testing.T) {
 		t.Errorf("before it restarts the client goes by %q off", c.cfg.Off)
 	}
 	pressed(t, c, "enter")
-	if c.message != "the server restarts" || c.list == nil || c.list.sheet == nil || !strings.HasSuffix(c.list.view.Sheet.Foot, "sessions = false, at the server's next start") {
+	if c.message != "restarting the server \u2026" || c.list == nil || c.list.sheet == nil || !strings.HasSuffix(c.list.view.Sheet.Foot, "sessions = false, after the server restarts") {
 		t.Errorf("it says %q, and %q", c.message, c.list.view.Sheet.Foot)
 	}
 	c.restarts() // asked for again meanwhile
 	ends <- nil
 	comes(c)
 	by.read(t, c.cfg.File)
-	if by.answers(c, said(c)); *asked != 1 || c.restarting || c.message != "the server restarted: sessions are off" || c.cfg.Off != config.FeatureSessions|config.FeaturePassthrough || c.unread != 0 {
+	if by.answers(c, said(c)); *asked != 1 || c.restarting || c.message != "the server has restarted: sessions are off" || c.cfg.Off != config.FeatureSessions|config.FeaturePassthrough || c.unread != 0 {
 		t.Errorf("asked %d times, it says %q, with %q off", *asked, c.message, c.cfg.Off)
 	}
 	if foot := c.list.view.Sheet.Foot; !strings.HasSuffix(foot, "sessions = false") {
@@ -318,13 +318,13 @@ func TestTheServerIsRestartedByTheMenuAlone(t *testing.T) {
 	}
 
 	c, _, ends, _ = begin("f1 up up enter enter")
-	ends <- errors.New("the server goes on as it was: another alterm is taking the server's place")
-	if comes(c); c.message != "the server goes on as it was: another alterm is taking the server's place" || !c.cfg.Off.Usual() || c.unread == 0 {
+	ends <- errors.New("not updated: another alterm is taking the server's place")
+	if comes(c); c.message != "not updated: another alterm is taking the server's place" || !c.cfg.Off.Usual() || c.unread == 0 {
 		t.Errorf("where it does not restart it says %q, with %q off", c.message, c.cfg.Off)
 	}
 
 	c, _, _, asked = begin("f1 up up enter down enter")
-	if *asked != 0 || c.message != "sessions are off at the server's next start" {
+	if *asked != 0 || c.message != "sessions will be off after the server restarts" {
 		t.Errorf("left for later it says %q, asked %d times", c.message, *asked)
 	}
 	if pressed(t, c, "enter"); menued(c) != "none" || c.unread != 0 || c.message != "sessions are on" {
@@ -357,8 +357,8 @@ func TestSessionsAreAsTheServerReadThem(t *testing.T) {
 		says, foot    string
 	}{
 		{"the same", "true", "true", false, "", "sessions = true"},
-		{"another by now", "true", "false", false, "the server has not read these yet: features.sessions; it does when it restarts", "sessions = false, at the server's next start"},
-		{"and the other way", "false", "true", false, "the server has not read these yet: features.sessions; it does when it restarts", "sessions = true, at the server's next start"},
+		{"another by now", "true", "false", false, "the server has not read these yet: features.sessions; it does when it restarts", "sessions = false, after the server restarts"},
+		{"and the other way", "false", "true", false, "the server has not read these yet: features.sessions; it does when it restarts", "sessions = true, after the server restarts"},
 		{"another file", "true", "false", true, "the server reads another settings file: ", "sessions = false, but the server reads another settings file"},
 		{"another that has the same", "true", "true", true, "the server reads another settings file: ", "sessions = true"},
 		{"no file", "", "false", true, "the server reads no settings file", "sessions = false, but the server reads another settings file"},
@@ -441,6 +441,15 @@ func TestTheNextKeyIsTheProgramsWhateverItIsHere(t *testing.T) {
 		t.Error("and the next is none any more")
 	}
 
+	// a key that asks for it with no prefix is the program's once it is pressed again, however soon and with no release told
+	c, _ = windowed(set(t, opened+"[keys.pane]\npass = \"ctrl_v\"\n"), 0)
+	served(c)
+	for range 2 {
+		if ms := pressed(t, c, "ctrl_v ctrl_v"); len(ms) != 1 || ms[0].Type() != wire.TypeInput || ms[0].(*wire.Input).Event.Rune != 'v' || c.passing {
+			t.Errorf("a key of its own pressed twice has the program given %v, and waits for the next: %v", ms, c.passing)
+		}
+	}
+
 	// over a menu that the pointer opened meanwhile the keys are that one's, and the next one behind it is the program's
 	c = begin(0)
 	pressed(t, c, "ctrl_b i")
@@ -483,12 +492,12 @@ func TestTheNextKeyIsTheProgramsWhateverItIsHere(t *testing.T) {
 }
 
 // With passthrough on each key pressed alone goes to the program, a modifier tapped twice too, and those behind the prefix
-// are as they were; the list of the keys shows none of them, says how a program gets a key, and warns who gives a command one
+// are as they were; the keys window shows none of them, says how a program gets a key, and warns who gives a command one
 func TestKeysWithNoPrefixPassThrough(t *testing.T) {
 	const keys = "[keys.tab]\nnew = [\"prefix c\", \"ctrl_shift_t\"]\n[keys.alterm]\nkeys = [\"prefix ?\", \"f1\"]\ncursor_find = \"ctrl_ctrl\"\n"
 	c, _ := windowed(set(t, keys), 0)
 	served(c)
-	if pressed(t, c, "f1"); !slices.Equal(c.list.view.Sheet.Notes, []string{"ctrl_b i, then F1: the program gets F1, or whichever key you press.", "ctrl_b c: press ctrl_b, let go, then c. The settings write ctrl_b as prefix."}) {
+	if pressed(t, c, "f1"); !slices.Equal(c.list.view.Sheet.Notes, []string{"To send a program F1, or any key: ctrl_b i, then the key.", "ctrl_b c means: press ctrl_b, let go, then c. In the settings: \"prefix c\"."}) {
 		t.Errorf("it says %q", c.list.view.Sheet.Notes)
 	}
 	if c.list.sheet.rows[c.list.view.Selected].Name != "pane.pass" || c.tapped == 0 {
@@ -497,7 +506,7 @@ func TestKeysWithNoPrefixPassThrough(t *testing.T) {
 	if pressed(t, c, "up enter"); c.message != "passthrough is on" || lineOfKey(t, c, "features", "passthrough") == "passthrough = false" {
 		t.Errorf("it says %q", c.message)
 	}
-	if c.list.view.Sheet.Notes[0] != "ctrl_b i, then a key: the program gets that key, whatever it does here." || c.tapped != 0 {
+	if c.list.view.Sheet.Notes[0] != "To send a program a key that alterm uses: ctrl_b i, then the key." || c.tapped != 0 {
 		t.Errorf("it says %q", c.list.view.Sheet.Notes)
 	}
 	for _, r := range c.list.sheet.rows {
@@ -506,7 +515,7 @@ func TestKeysWithNoPrefixPassThrough(t *testing.T) {
 		}
 	}
 	pressed(t, c, "t a b . n e w f2 down enter alt_x")
-	if got := menued(c); !strings.HasPrefix(got, "alt_x for tab.new: (passthrough_is_on:_it_counts_once_that_is_off) ") {
+	if got := menued(c); !strings.HasPrefix(got, "alt_x for tab.new: (it_works_once_passthrough_is_off) ") {
 		t.Errorf("a key pressed alone given there has %s", got)
 	}
 	pressed(t, c, "escape escape escape")
@@ -530,7 +539,7 @@ func TestTheFirstStartSaysHowAltermIsControlled(t *testing.T) {
 		return c
 	}
 	c := begin(opened)
-	if want := []string{"Most controls are [prefix] + <key>, pressed in sequence.", "The prefix is the ctrl_b key.", "Full list of keys and controls: press and release ctrl_b, then press ?"}; c.list == nil || c.list.view.Title != "alterm" || !slices.Equal(c.list.view.Lines, want) {
+	if want := []string{"Most commands take two keys, one after the other: the prefix, then a key.", "The prefix is ctrl_b", "All keys: press ctrl_b, let go, then press ?"}; c.list == nil || c.list.view.Title != "alterm" || !slices.Equal(c.list.view.Lines, want) {
 		t.Errorf("it says %+v", c.list)
 	}
 	c.event(keyOf(terminal.KeyLeftShift, 0))
@@ -557,7 +566,7 @@ func TestTheFirstStartSaysHowAltermIsControlled(t *testing.T) {
 	if c.event(pointer(3, 3, terminal.MouseBtnLeft, goesDown, 0)); c.list != nil {
 		t.Error("a press of the pointer leaves it there")
 	}
-	if c = begin(off("groups tabs panes")); c.list == nil || !slices.Equal(c.list.view.Lines, []string{"Full list of keys and controls: press F1."}) {
+	if c = begin(off("groups tabs panes")); c.list == nil || !slices.Equal(c.list.view.Lines, []string{"All keys: press F1"}) {
 		t.Errorf("with no prefix it says %+v", c.list)
 	}
 }

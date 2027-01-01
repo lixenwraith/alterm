@@ -36,7 +36,7 @@ func (b *Becomes) Error() string { return "this alterm is to become " + b.Path }
 func (c *client) become(m wire.Message) error {
 	path := m.(*wire.Become).Path
 	if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() || info.Mode()&0o111 == 0 {
-		c.message, c.owed = "no alterm to run is at "+path+": this one goes on", true
+		c.message, c.owed = path+" is no alterm that can be run; this window goes on as it is", true
 		return nil
 	}
 	again := Again{Cols: c.view.W, Rows: c.view.H, TextSize: c.cfg.TextSize}

@@ -10,7 +10,7 @@ import (
 )
 
 // A user is shown every command there is, each in its table and once for each name it has, with words of its own that fit
-// a line of the help, the keys it has by now and the line of the settings that gives it those
+// a line of the keys window, the keys it has by now and the line of the settings that gives it those
 func TestEveryCommandIsShown(t *testing.T) {
 	cfg, err := Load(settings(t, "keys.prefix = \"ctrl_b\"\n[line]\nedit = \"vi\"\n[programs]\nlock = { run = [\"a\", \"b\"], place = \"background\" }\n[keys.program]\nlock = \"prefix X\"\n[keys.pane]\nsplit_down = [\"prefix -\", \"alt_enter\"]\n"))
 	if err != nil {

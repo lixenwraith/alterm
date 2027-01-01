@@ -169,7 +169,7 @@ func TestEachCommandForAScriptDoesWhatItSays(t *testing.T) {
 			t.Errorf("%q ends with %d and says %q, %q; want %d and %q", args, is, got, out, status, says)
 		}
 	}
-	no(1, "no sessions: no server answers at", "facts", "-pane", "1")
+	no(1, "not running (no server at", "facts", "-pane", "1")
 	waited := make(chan string, 1)
 	for i, s := range []struct {
 		in   uint32 // the session it is run in
@@ -267,7 +267,7 @@ func TestEachCommandForAScriptDoesWhatItSays(t *testing.T) {
 	no(1, "session 1 is in tab 1", "send", "-pane", "1", "-tab", "1")
 	no(1, "no group x", "send", "-pane", "1", "-group", "x", "-tab", "1")
 	no(1, "tab 1 has one pane, and no other to type in", "sync", "-pane", "1", "on")
-	if says := <-waited; says != "1 alterm: no shell came to read a line in session 1 in 10s" {
+	if says := <-waited; says != "1 alterm: no shell was at its prompt in session 1 within 10s" {
 		t.Errorf("what waits for a shell where none reads a line says %q", says)
 	}
 	for says, all := range map[string][]string{
@@ -389,7 +389,7 @@ func TestRowsAreReadThoughLinesComeBetweenAnswers(t *testing.T) {
 // is told of in its time, and either is no hang: status 1
 func TestAServerThatDoesNotKnowAScriptIsToldOf(t *testing.T) {
 	t.Setenv("ALTERM_SESSION", "1")
-	const older = "the server is an older alterm: `alterm update` puts this one in its place, its sessions kept"
+	const older = "the server is an older alterm: `alterm update` replaces it and keeps the sessions"
 	for _, of := range []struct{ name, args, says string }{
 		{"older", "split right", "the server closed the connection: it ended, or " + older},
 		{"older", "new -d", "the server closed the connection: it ended, or " + older},

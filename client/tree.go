@@ -122,7 +122,7 @@ func (c *client) keep(t *wire.Tree) error {
 		}
 	}
 	if t.Apply(&c.tree); !sound(&c.tree) {
-		return fmt.Errorf("the server sent what no alterm server sends: %w", wire.ErrPayload)
+		return fmt.Errorf("alterm's server sent something wrong: %w", wire.ErrPayload)
 	}
 	c.begun, c.untold = true, true
 	c.sessions = slices.DeleteFunc(c.sessions, func(s *session) bool { return !s.attached && !s.shown && c.paneOf(s.id) == nil })
@@ -591,7 +591,7 @@ func lays(layout int) func(*client, *session) {
 // syncTab has what is typed in one of the tab's panes typed in each, or no more, and says which, as a key pressed by
 // mistake does that too
 func (c *client) syncTab(*session) {
-	m, says := &wire.Change{Do: wire.TabSync, ID: c.tab.ID}, "typing goes to one pane again"
+	m, says := &wire.Change{Do: wire.TabSync, ID: c.tab.ID}, "you type into one pane again"
 	if len(c.tab.Parts) < 2 {
 		return
 	}
@@ -600,11 +600,11 @@ func (c *client) syncTab(*session) {
 		for _, p := range c.tab.Parts {
 			n += max(1-int(p.Of), 0)
 		}
-		if m.At, says = 1, "typing goes to both panes"; n > 2 {
-			says = fmt.Sprintf("typing goes to all %d panes", n)
+		if m.At, says = 1, "you type into both panes now"; n > 2 {
+			says = fmt.Sprintf("you type into all %d panes now", n)
 		}
 		if by := c.keyOf(config.CommandSync); by != [2]string{} {
-			says += fmt.Sprintf(": %s%s ends that", by[0], by[1])
+			says += fmt.Sprintf(": %s%s stops it", by[0], by[1])
 		}
 	}
 	c.change(m)
@@ -648,7 +648,7 @@ func (c *client) stepGroup(d int) {
 		} else if len(alone) > 0 && c.chorded {
 			how = typedAs(alone[0])
 		}
-		c.message, c.owed = fmt.Sprintf("%s is the only group: %s makes another", c.groupOf(c.group).Name, how), true
+		c.message, c.owed = fmt.Sprintf("%s is the only group; %s makes another", c.groupOf(c.group).Name, how), true
 		return
 	}
 	c.showGroup(c.tree.Order[(slices.Index(c.tree.Order, c.group)+d+n)%n])

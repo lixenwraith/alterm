@@ -239,7 +239,7 @@ func (v *View) strip(row []terminal.Cell) {
 		}
 		least = min(wants, room/2)
 	case s.message != "":
-		wants = led + 1 + columns(s.message)
+		wants = led + 1 + columns(s.message) + 1 // and a blank ahead of what is at the right
 		least = min(wants, room/2)
 	default:
 		named := 0

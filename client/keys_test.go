@@ -1,10 +1,15 @@
 package client
 
 import (
+	"bytes"
+	"os"
+	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/lixenwraith/alterm/config"
 	"github.com/lixenwraith/alterm/core"
 	"github.com/lixenwraith/alterm/view"
 	"github.com/lixenwraith/alterm/wire"
@@ -57,7 +62,7 @@ func TestTheKeysAreLookedUpAndRun(t *testing.T) {
 		t.Error("a command that asks for a name does not ask for it")
 	}
 	c, ms := run("f1 w o r d _ e n d enter")
-	if text, _ := stripOf(c.term.(*desk).fake); !strings.HasPrefix(text, " "+itsPlaceAlone+"select.word_end") || c.list == nil || len(ms) > 0 {
+	if text, _ := stripOf(c.term.(*desk).fake); !strings.HasPrefix(text, " select.word_end works only while you select with the keys") || c.list == nil || len(ms) > 0 {
 		t.Errorf("a key of the mode's is run, or the strip says %q", text)
 	}
 	if pressed(t, c, "backspace"); c.message != "" {
@@ -69,6 +74,49 @@ func TestTheKeysAreLookedUpAndRun(t *testing.T) {
 	}
 	if c, _ := run("f1 r e v e r s e enter"); c.list == nil {
 		t.Error("enter with nothing there leaves")
+	}
+}
+
+// In 80 columns what the keys window says of each command, of each table and over its first row is shown whole, with the keys of
+// each settings file there is here, and those of a line edited by vi's too
+func TestTheKeysWindowFitsIn80Columns(t *testing.T) {
+	for _, name := range []string{"alterm.toml.default", "alterm.toml.tmux", "alterm.toml"} {
+		text, err := os.ReadFile("../" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(t.TempDir(), "alterm.toml")
+		if err = os.WriteFile(path, bytes.Replace(text, []byte(`edit = "shell"`), []byte(`edit = "vi"`), 1), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := config.Load(path)
+		if err != nil || !cfg.Line.Vi {
+			t.Fatal(cfg.Line.Vi, err)
+		}
+		c, d := windowed(cfg, 0)
+		c.listKeys(nil)
+		pressed(t, c, "home")
+		var shown strings.Builder // all but the foot, which has the row chosen once more
+		for _, row := range c.list.sheet.rows {
+			served(c)
+			frame, _ := d.last()
+			rows := texts(frame, 80)
+			rows = rows[:slices.IndexFunc(rows, func(s string) bool { return strings.Contains(s, "Enter: ") })-3]
+			if at := slices.IndexFunc(rows, func(s string) bool { return strings.Contains(s, "▌") }); at < 0 || !strings.Contains(rows[at], row.Says) {
+				t.Errorf("with %s the row of %s does not show the whole of %q", name, row.Name, row.Says)
+			}
+			shown.WriteString(strings.Join(rows, "\n"))
+			pressed(t, c, "down")
+		}
+		says := slices.Clone(c.list.view.Sheet.Notes)
+		for _, table := range c.list.sheet.tables {
+			says = append(says, table.Says)
+		}
+		for _, text := range says {
+			if !strings.Contains(shown.String(), text) {
+				t.Errorf("with %s it does not show the whole of %q", name, text)
+			}
+		}
 	}
 }
 

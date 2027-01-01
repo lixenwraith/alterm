@@ -1,6 +1,7 @@
 package client
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strings"
@@ -21,8 +22,9 @@ type sheet struct {
 	later  string           // why what the settings have of sessions does not count, "" where it does
 }
 
-// What the strip says as a line is chosen that no command is run by from there
-const itsPlaceAlone = "only a key pressed at its own place does that: "
+// worksIn is what the strip says behind the name of a command that is run by no line, by where its keys are pressed
+var worksIn = map[config.Place]string{config.OverList: " works only in a list", config.OverText: " works only while you type a name or a search",
+	config.InMode: " works only while you select with the keys"}
 
 // listKeys lists the keys, the first of them chosen
 func (c *client) listKeys(*session) {
@@ -33,17 +35,17 @@ func (c *client) listKeys(*session) {
 
 // welcomes says over the first start how alterm is controlled, until a key, which does what it does ever, or a press
 func (c *client) welcomes() {
-	lines := []string{"Most controls are [prefix] + <key>, pressed in sequence.", "The prefix is the " + c.prefix + " key.",
-		"Full list of keys and controls: press and release " + c.prefix + ", then press "}
+	lines := []string{"Most commands take two keys, one after the other: the prefix, then a key.", "The prefix is " + c.prefix,
+		"All keys: press " + c.prefix + ", let go, then press "}
 	switch by := c.keyOf(config.CommandKeys); {
 	case by[1] == "":
 		return
 	case by[0] == "":
-		lines = []string{"Full list of keys and controls: press " + named(c.cfg.Keys[config.Alone][config.CommandKeys][0]) + "."}
+		lines = []string{"All keys: press " + named(c.cfg.Keys[config.Alone][config.CommandKeys][0])}
 	default:
 		lines[2] += by[1]
 	}
-	c.list, c.owed = &listing{first: true, view: view.List{Title: "alterm", Lines: lines, Hint: "any key closes this", Selected: -1}}, true
+	c.list, c.owed = &listing{first: true, view: view.List{Title: "alterm", Lines: lines, Hint: "press any key to begin", Selected: -1}}, true
 }
 
 // welcomed takes that away
@@ -57,7 +59,7 @@ func (c *client) welcomed(ev terminal.Event) {
 	}
 }
 
-// resheet has the list of the keys be of those there are by now, narrowed as it was and with the same one chosen
+// resheet has the keys window be of those there are by now, narrowed as it was and with the same one chosen
 func (c *client) resheet(l *listing) {
 	s, to := l.sheet, l.view.Sheet
 	whole := c.whole()
@@ -66,11 +68,11 @@ func (c *client) resheet(l *listing) {
 		to.Of += len(t.Rows)
 	}
 	choose, leave := c.untypedKey(config.CommandListChoose), does{c.untypedKey(config.CommandListLeave), "close"}
-	s.hints = [...]string{hint(does{choose, "run"}, does{c.untypedKey(config.CommandListChange), "change"}, leave), hint(does{choose, "turn on"}, leave), hint(does{choose, "turn off"}, leave)}
+	s.hints = [...]string{hint(does{choose, "run"}, does{c.untypedKey(config.CommandListChange), "change the key"}, leave), hint(does{choose, "turn on"}, leave), hint(does{choose, "turn off"}, leave)}
 	if c.plain {
-		to.Notes = append(to.Notes, fmt.Sprintf("%s, and the keys behind it, go to the program: groups, tabs and panes are off.", c.leads))
+		to.Notes = append(to.Notes, fmt.Sprintf("%s goes to the program, as groups, tabs and panes are off.", c.leads))
 	} else if c.cfg.Prefix != (config.Chord{}) {
-		to.Notes = append(to.Notes, fmt.Sprintf("%s c: press %[1]s, let go, then c. The settings write %[1]s as prefix.", c.prefix))
+		to.Notes = append(to.Notes, fmt.Sprintf("%s c means: press %[1]s, let go, then c. In the settings: \"prefix c\".", c.prefix))
 	}
 	typed := s.typed
 	s.narrows(&l.view, "")
@@ -83,15 +85,14 @@ func (c *client) resheet(l *listing) {
 // wayPast says how a program gets a key that is alterm's: the one that opens this list, where one pressed alone does. With no
 // key for that, it is the row that the list opens at.
 func (c *client) wayPast() string {
-	which, more := "a key", "that key, whatever it does here"
+	which, by := "a key that alterm uses", c.keyOf(config.CommandPass)
 	if opens := c.cfg.Keys[config.Alone][config.CommandKeys]; len(opens) > 0 && c.chorded {
-		which = named(opens[0])
-		more = which + ", or whichever key you press"
+		which = named(opens[0]) + ", or any key"
 	}
-	if by := c.keyOf(config.CommandPass); by != [2]string{} {
-		return fmt.Sprintf("%s%s, then %s: the program gets %s.", by[0], by[1], which, more)
+	if by == [2]string{} {
+		by[0] = named(c.untypedKey(config.CommandListChoose)) + " here"
 	}
-	return fmt.Sprintf("%s here, then %s: the program gets %s.", named(c.untypedKey(config.CommandListChoose)), which, more)
+	return fmt.Sprintf("To send a program %s: %s%s, then the key.", which, by[0], by[1])
 }
 
 // untypedKey is the first key that a command has over a list and that types nothing, as a sheet looks for what is typed
@@ -207,7 +208,8 @@ func (s *sheet) runs(c *client, l *listing) {
 		c.changes(l)
 		return
 	} else if b.Does == config.None {
-		c.message = itsPlaceAlone + b.Name
+		at, _ := c.cfg.PlaceOf(b.Name)
+		c.message = b.Name + cmp.Or(worksIn[at], " works only on the shell's line")
 		return
 	}
 	c.list = nil

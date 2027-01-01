@@ -35,15 +35,17 @@ type searched struct {
 	back bool
 }
 
-// What the strip says of a search: what is typed, what is looked for, and which end was
-// reached with no match, each by whether it goes back
+// What the strip says of a search: what is typed, and which end was reached with no match, each by whether it goes back; and
+// what is looked for
 var (
-	asks    = map[bool]string{true: "search back", false: "search forth"}
-	looks   = map[bool]string{true: "searching back: ", false: "searching forth: "}
-	reaches = map[bool]string{true: "the oldest line was reached: no ", false: "the newest line was reached: no "}
+	asks    = map[bool]string{true: "search older lines", false: "search newer lines"}
+	reaches = map[bool]string{true: " up to the oldest line", false: " down to the newest line"}
 )
 
-const noSearch = "nothing was searched for yet"
+const (
+	looks    = "searching: "
+	noSearch = "no search yet"
+)
 
 // searches is the command that types a text to search for, back or forth, entering the mode
 // where it is off
@@ -167,7 +169,7 @@ func (c *client) search(s *session, from view.Spot, back bool) {
 		}
 	}
 	c.searches++
-	s.mode.out, s.mode.back, s.mode.late, c.message = c.searches, back, nil, looks[back]+c.last.text
+	s.mode.out, s.mode.back, s.mode.late, c.message = c.searches, back, nil, looks+c.last.text
 	c.put(&wire.Search{Session: s.id, N: c.searches, Back: back, Lines: s.screen.State.Lines,
 		From: wire.Spot{Row: int(from.Line - s.screen.Top()), X: from.X}, Text: c.last.text})
 }
@@ -209,7 +211,7 @@ func (c *client) found(m wire.Message) error {
 		c.search(s, c.cursor(s), false)
 		return nil
 	case gone || !f.Found:
-		c.message = reaches[md.back] + c.last.text
+		c.message = "no " + c.last.text + reaches[md.back]
 		return nil
 	}
 	match := view.Selection{Start: view.Spot{Line: line(f.First), X: f.First.X}, End: view.Spot{Line: line(f.Last), X: f.Last.X}}

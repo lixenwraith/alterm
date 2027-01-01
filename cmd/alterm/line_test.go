@@ -394,7 +394,7 @@ func TestALineLeftIsFoundInTheShell(t *testing.T) {
 			b.is("insert", "$ echo other", "other", "two", "$ ")
 			a.is("insert", "other", "two", "$ echo half one line") // at a prompt that no key of its had come
 			a.types("\r")
-			a.has("once more does it")
+			a.has("press again to run it")
 			a.types("\r")
 			b.is("insert", "$ echo half one line", "half one line", "two", "$ ")
 		})
@@ -434,7 +434,7 @@ func TestWhatAProgramPrintsEntersNoLine(t *testing.T) {
 			e.types("echo mi")
 			time.Sleep(400 * time.Millisecond)
 			e.types("ne\r")
-			e.has("once more does it") // the rest alone is not entered
+			e.has("press again to run it") // the rest alone is not entered
 			e.types("\r")
 			e.has("$ echo mine\nmine")
 			if _, err := os.Stat(filepath.Join(e.home, "hit")); err == nil {

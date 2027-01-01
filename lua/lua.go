@@ -113,7 +113,7 @@ const (
 var names = [...]string{"lua5.4", "lua54", "lua5.5", "lua55", "lua"}
 
 // ErrNone is of a machine with no Lua, by which a script is no fault of its own
-var ErrNone = errors.New("there is no Lua 5.4 or later here")
+var ErrNone = errors.New("Lua 5.4 or later is not installed")
 
 // Find is the machine's Lua, by its path
 func Find() (string, error) {
@@ -250,7 +250,7 @@ func (s *Script) ask(message []byte) ([]any, error) {
 }
 
 // The words that Lua, and host.lua, have for a bound
-const tooLong, noMemory = "it takes too long", "not enough memory"
+const tooLong, noMemory = "it took too long", "not enough memory"
 
 var errSaid = errors.New("it says more than any setting is")
 

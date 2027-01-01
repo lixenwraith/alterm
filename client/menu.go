@@ -38,19 +38,19 @@ var (
 	ofPane = []item{
 		{says: "Copy", does: config.CommandCopy, off: func(_ *client, s *session) bool { return s.sel == nil || !s.sel.some }},
 		{says: "Paste", does: config.CommandPaste},
-		{says: "Select by keys", does: config.CommandSelect},
+		{says: "Select with keys", does: config.CommandSelect},
 		{says: "Search", does: config.CommandSearchBack},
 		{},
 		{says: "Split right", does: config.CommandSplitRight},
 		{says: "Split down", does: config.CommandSplitDown},
-		{says: "Zoom", does: config.CommandFill, off: isAlone},
+		{says: "Fill the tab", does: config.CommandFill, off: isAlone},
 		{says: "Swap with", off: isAlone, more: these([]item{
 			{says: "Left", does: config.CommandSwapLeft, off: noneAt(toLeft)},
 			{says: "Right", does: config.CommandSwapRight, off: noneAt(toRight)},
 			{says: "Up", does: config.CommandSwapUp, off: noneAt(toUp)},
 			{says: "Down", does: config.CommandSwapDown, off: noneAt(toDown)},
 		})},
-		{says: "Move to", more: these([]item{
+		{says: "Send to", more: these([]item{
 			{says: "New tab", does: config.CommandSendNew, off: isAlone},
 			{says: "Next tab", does: config.CommandSendNext, off: isOneTab},
 			{says: "Previous tab", does: config.CommandSendPrev, off: isOneTab},
@@ -59,8 +59,8 @@ var (
 		{says: "Pin at", more: pinsOf, off: func(c *client, _ *session) bool { return len(c.tree.Pins) == 0 }},
 		{},
 		{says: "Send Ctrl+C", does: config.CommandInterrupt},
-		{says: "Respawn", does: config.CommandRespawn},
-		{says: "Kill", does: config.CommandKill},
+		{says: "Restart with a new shell", does: config.CommandRespawn},
+		{says: "Close", does: config.CommandKill},
 	}
 	ofTab = []item{
 		{says: "New tab", does: config.CommandNew},
@@ -128,7 +128,7 @@ func (m *menu) shows(c *client, s *session, l *listing) {
 		it, to := &m.items[i], &l.view.Items[i]
 		*to = view.Item{Says: it.says, More: it.more != nil, Off: it.off != nil && it.off(c, s), Warns: it.warns}
 		if it.does == config.CommandFill && c.tab.Fill {
-			to.Says = "Unzoom"
+			to.Says = "Show all panes"
 		}
 		if it.says != "" && !to.More && it.does != config.None {
 			to.Key = c.keyOf(it.does)
@@ -250,7 +250,7 @@ func (m *menu) does(c *client, it *item) {
 	}
 }
 
-const menuGone = "another pane has the focus by now"
+const menuGone = "nothing done: another pane has the focus now"
 
 // points is what the pointer does over a menu, all of it but the wheel: the line under it is chosen, a button that comes up
 // there runs it, and one pressed beside it leaves it, the right one for another menu
@@ -287,7 +287,7 @@ func (c *client) interrupt(s *session) {
 const nextPasses = "the next key goes to the program"
 
 // passesNext has the next key be the program's, whatever is bound to it here, the prefix too, as one that another alterm in
-// the pane has as well. The key that asked for it is not that one, as long as it is held.
+// the pane has as well. The key that asked for it behind the prefix is not that one, as long as it is held.
 func (c *client) passesNext(*session) {
 	c.passing, c.message, c.owed = true, nextPasses, true
 	c.echo.until = time.Now().Add(echoFor)

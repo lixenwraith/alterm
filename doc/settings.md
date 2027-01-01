@@ -7,15 +7,15 @@ its look, and [alterm.toml](../alterm.toml), as alterm's author has it.
 
 - [How do I…](#how-do-i): short answers
 - [The file](#the-file): where it is, how it is read, what a mistake looks like
-- `[features]` [what alterm does](#what-alterm-does) beside being a terminal, each turned off by itself
+- `[features]` [what alterm adds](#what-alterm-does) to a plain terminal, each turned off by itself
 - Look: `[window]` [window and text](#window-and-text), `[fonts]` [fonts](#fonts), `[colors]` [colors](#colors),
   `[cursor]` [cursor](#the-cursor), `[panes]` [panes](#the-panes),
-  `[overlay]` [lists over them](#what-stands-over-the-panes), `[strip]` [strip](#the-strip)
+  `[overlay]` [the keys window, lists and menus](#the-keys-window-lists-and-menus), `[strip]` [strip](#the-strip)
 - Programs: `[session]` [programs in a pane](#programs-in-a-pane), `[clipboard]` [clipboard](#the-clipboard),
   `[pointer]` [pointer](#the-pointer), `[links]` [links](#links), `[programs]` [your own](#programs-that-keys-run),
-  `[on]` [events](#what-happens), `[restore]` [sessions kept](#sessions-kept)
+  `[on]` [events](#run-something-when-something-happens), `[restore]` [sessions kept](#sessions-kept)
 - Keys, `[keys]` and its tables: [how a key is written](#keys), [every command](#every-command),
-  [keys pressed alone in a terminal](#keys-pressed-alone-in-a-terminal)
+  [keys without the prefix in a terminal](#keys-without-the-prefix-in-a-terminal)
 - `[line]` and `[vi]`: [the shell's line](#the-shells-line)
 - [Settings in Lua](#settings-in-lua)
 
@@ -34,17 +34,17 @@ bell = false
 
 A tab whose bell rang is still marked with `!`. The `bell` in `[strip]` is another setting: it is only that tab's style.
 
-**Find the key of something, or what a key does?** `f1` [shows them all](usage.md#the-keys-looked-up).
+**Find the key of something, or what a key does?** `f1` opens [the keys window](usage.md#the-keys-window).
 
 **Give a program a key that alterm takes, as `f1`?** Once, by the prefix and `i` ahead of it
-([more](usage.md#a-key-for-the-program)); and every key that has no prefix, for good:
+([more](usage.md#send-a-key-to-the-program)); and every key without the prefix, for good:
 
 ```toml
 [features]
 passthrough = true
 ```
 
-**Have a plain terminal, for a tmux of my own say?** Turn off [what alterm does](#what-alterm-does) beside that:
+**Have a plain terminal, for a tmux of my own say?** Turn off [what alterm adds](#what-alterm-does) to that:
 
 ```toml
 [features]
@@ -132,22 +132,22 @@ names them all, and changes nothing.
 
 ## The file
 
-- **Where**: `~/.config/alterm/alterm.toml` on Linux and FreeBSD (`$XDG_CONFIG_HOME` counts),
+- **Where**: `~/.config/alterm/alterm.toml` on Linux and FreeBSD (`$XDG_CONFIG_HOME` is used),
   `%AppData%\alterm\alterm.toml` on Windows. `alterm -config FILE` reads another.
 - **With none there**, and no `alterm.lua` either, alterm reads `alterm.toml` in the directory it is started in, to try
   one with no install, and the strip says so. That file may name programs to run: before you start alterm in a directory
   that others filled, have a file of your own, if an empty one. One that another user owns, or that anybody may write, is
   passed over. `alterm settings` makes and changes yours alone.
 - **To make one**: `alterm settings` writes it with every key at its default and a comment on each.
-- **A mistake**: a key alterm does not know, or a value it cannot use, is refused by its name and line. alterm starts all
-  the same, without that and with all else the file has, and the strip says the first line at fault, until a key:
-  `settings refused, line 41: keys.pane.close: prefix c is tab.new's key; the rest counts`. `alterm settings -n` tells
+- **A mistake**: a key alterm does not know, or a value it cannot use, is refused by its name and line. alterm starts
+  all the same, without that and with all else the file has, and the strip says the first line at fault, until a key:
+  `settings, line 41: keys.pane.close: prefix c is already tab.new's; the rest is used`. `alterm settings -n` tells
   each. A reload changes nothing then, but [in an older window](#settings-read-again), and a command for a script,
   `alterm ls`, ends with the lines.
-- Of a file that does not parse, as with a bracket left open, **none** counts, and alterm has its defaults. What a wrong
-  guess could not take back is not done: where the settings of `[restore]` are among those refused, the sessions from
-  before are [left for the next start](usage.md#sessions-across-a-restart), and with `program_copy` refused no program
-  sets the clipboard.
+- Of a file that does not parse, as with a bracket left open, **nothing** is used, and alterm has its defaults. What a
+  wrong guess could not take back is not done: where the settings of `[restore]` are among those refused, the sessions
+  from before are [left for the next start](usage.md#sessions-across-a-restart), and with `program_copy` refused no
+  program sets the clipboard.
 - **Order**: any. Each setting is in a table, and TOML gives every line below a `[table]` to that table. The same may be
   written in one line, `window.text_size = 17`, ahead of the first `[table]`.
 - **Which one wins**: [alterm.lua](#settings-in-lua), then `alterm.toml`, then the defaults.
@@ -163,7 +163,7 @@ it read, and reads it then; so does a nested client whose terminal tells of the 
 command `alterm.reload` reads it at once. Edited in a pane of the same window, the file waits for that command's key,
 `prefix r`, as the focus never left. This client is then as the file has it, but for these:
 
-- at alterm's next start: `[window]` `frontend`, `maximized` and `vsync`, and `[fonts]`
+- after a restart of alterm: `[window]` `frontend`, `maximized` and `vsync`, and `[fonts]`
 - as the server starts again, or by `alterm update`: `[session]` `shell` and `history`, `[clipboard]` `program_paste`,
   `[restore]`, and `[features]` `sessions`. The server says what of them it has not read, to a window that opens later
   too, and which file it read where that is another than the window's, as with `-config`: those settings are that one's.
@@ -172,10 +172,10 @@ The strip says what came of it, until a key:
 
 ```
 settings read
-settings read; at alterm's next start: fonts.fallback
+settings read; after a restart of alterm: fonts.fallback
 settings read; the server has not read these yet: session.history; it does when it restarts
 settings read; no key opens the keys window here: see keys.prefix, keys.alterm in alterm.toml
-settings refused, line 41: keys.pane.close: prefix c is tab.new's key
+settings refused, line 41: keys.pane.close: prefix c is already tab.new's
 ```
 
 A `text_size` that did not change leaves a zoom as it is.
@@ -206,25 +206,24 @@ script in Lua it leaves to you.
 
 ## What alterm does
 
-`[features]` has what alterm does beside being a terminal, each on by default but the last. The
-[list of the keys](usage.md#the-keys-looked-up) turns them on and off too, and
+`[features]` has what alterm adds to a plain terminal, each on by default but the last. The
+[keys window](usage.md#the-keys-window) turns them on and off too, and
 [usage.md](usage.md#alterm-as-a-plain-terminal) says how what is left goes on.
 
-- `groups`: groups of tabs, as tmux's sessions. Without them each window has tabs of its own.
+- `groups`: groups of tabs, like tmux's sessions. Without them each window has its own tabs.
 - `tabs`: more than one tab in a window.
 - `panes`: more than one pane in a tab.
-- `strip`: the row of tabs and text. Without it a message, or a text that is typed, stands over the last row until it is
+- `strip`: the row with the tabs. Without it a message, or a text that is typed, stands over the last row until it is
   done with.
-- `sessions`: programs go on when the window closes, and a server that starts [brings back](#sessions-kept) what the
-  last one had. Without it closing a window ends its programs, and `[restore]` does nothing.
+- `sessions`: programs keep running when a window closes, and a server that starts [brings back](#sessions-kept) what
+  the last one had. Without it closing a window ends its programs, and `[restore]` does nothing.
+- `passthrough`, off by default: keys without the prefix, as `f1`, `alt_1` and `ctrl_shift_t`, go to the program. A
+  command that has no other key is run from the keys window. What opens that stays where nothing behind the prefix does.
+  The keys in a list, while you type a text and while you select are none of these. Off, alterm takes each key that both
+  it and the program have.
 
-- `passthrough`, off by default: alterm does not use its non-prefix key bindings, as `f1`, `alt_1` and `ctrl_shift_t`.
-  Those keys go to the program, and a command that has no other is run from the list of the keys. What opens that list
-  stays where nothing behind the prefix opens it. The keys over a list, over a text typed and in the mode that selects
-  are none of these. Off, alterm takes each key that both it and the program have.
-
-A command that needs what is off has no key: that goes to the program. It is in no menu and not in the list of the keys,
-and a script that runs it is told `panes are off`. The commands of the shell, as `alterm split`, go by `alterm.toml`
+A command that needs what is off has no key: that goes to the program. It is in no menu and not in the keys window, and
+a script that runs it is told `panes are turned off`. The commands of the shell, as `alterm split`, go by `alterm.toml`
 alone, and not by the script beside it.
 
 ## Window and text
@@ -239,9 +238,9 @@ alone, and not by the script beside it.
   it.
 - `text_size`, `24`: how many pixels tall a line is, from 7 to 96. A cell is half as wide: 24 gives 12 by 24, and 17
   gives 8 by 17. On Wayland and Windows it is multiplied by the screen's scale.
-- `zoom_modifier`, `"ctrl"`: the key that has the wheel zoom: `"ctrl"`, `"alt"`, `"shift"`, or `""` for none.
+- `zoom_modifier`, `"ctrl"`: held, the wheel zooms the text: `"ctrl"`, `"alt"`, `"shift"`, or `""` for none.
 - `vsync`, `true`: whether a frame waits for the screen's refresh. With `false` a key shows up to 17 ms sooner at 60 Hz;
-  a frame may tear on X11 with no compositor, and endless output costs more CPU. It counts where a GPU draws, and on
+  a frame may tear on X11 with no compositor, and endless output costs more CPU. It is used where a GPU draws, and on
   Wayland.
 
 Nested, the terminal has the size of its text, and these do nothing but `frontend`.
@@ -264,7 +263,7 @@ fallback = ["Noto Sans CJK SC", "/home/user/.fonts/HackNerdFont-Regular.ttf"]
 
 - The main font cannot be changed: it is Hack.
 - A character no font has is ▯. Fonts are first looked for as such a character comes, so it may be ▯ for a moment. One
-  installed since is found at alterm's next start.
+  installed since is found once alterm starts again.
 - Of several fonts with a character [a rule](https://github.com/lixenwraith/font#the-fonts-of-a-system) takes one, the
   same each time. Ideographs have their Japanese form where Noto Sans CJK draws them; name another family for others.
 - An emoji is drawn in the text's color, by a font with outlines, as Symbola. Noto Color Emoji has pictures alone and
@@ -292,7 +291,7 @@ palette = [ # the 16 of a terminal: black, red, green, yellow, blue, magenta, cy
 - Everywhere a color is `"#rrggbb"`. A **style**, as the strip and the lines between panes have, is
   `"bold #rrggbb on #rrggbb"`: the text's color, then the ground's, or any part of that. What it leaves out is what lies
   under it.
-- A program may set colors for its own session (OSC 4, 10 and 11). They count until it gives them back.
+- A program may set colors for its own session (OSC 4, 10 and 11). They are used until it gives them back.
 
 ## The cursor
 
@@ -310,7 +309,7 @@ window_unfocused = { shape = "hollow" }
 - `block`, `underline`, `bar`, each `{ color = "", as = "" }`: that shape's color, and the shape it is drawn as instead.
   By default a block is `"#ff9e64"` and a bar `"#7dcfff"`.
 - `select`, `{ color = "#bb9af7" }`: the cursor's color in
-  [the mode that selects](usage.md#a-selection-by-keys-and-a-search); empty, as any other's.
+  [the mode that selects](usage.md#select-with-the-keys-and-search); empty, as any other.
 - `shape`, `""`: the shape where a program asks for none. Empty is a block in the window, and nested the terminal's own.
 - `blink`, `"program"`: as the program asks, `"always"` or `"never"`. Most programs, Neovim among them, ask for a steady
   cursor.
@@ -331,7 +330,7 @@ set vi-ins-mode-string "\1\e[6 q\2"
 set vi-cmd-mode-string "\1\e[2 q\2"
 ```
 
-- Nested, the terminal blinks its cursor, at its own speed, and a color counts where it takes OSC 12, as xterm, kitty,
+- Nested, the terminal blinks its cursor, at its own speed, and a color is used where it takes OSC 12, as xterm, kitty,
   Alacritty, tmux and those of VTE do.
 - A program that hides the cursor and draws its own is reached by none of this.
 - The cursor of the mode that selects, and of a text typed on the strip, blinks as `blink` says and keeps its shape.
@@ -388,10 +387,10 @@ arrows = { up = "^", down = "v", left = "<", right = ">" }             # any ter
 # arrows = { up = "◢◣", down = "◥◤", left = "\ue0b2", right = "\ue0b0" } # Powerline's at the sides, which Hack has
 ```
 
-## What stands over the panes
+## The keys window, lists and menus
 
-The list of the keys, that of the groups, tabs and panes, and that of the last copies stand in a frame over the panes,
-which go on behind it. `[overlay]` has their colors, each a style as [everywhere](#colors):
+The keys window, the lists and the menus stand in a frame over the panes, which go on behind it. `[overlay]` has their
+colors, each a style as [everywhere](#colors):
 
 ```toml
 [overlay]
@@ -518,7 +517,7 @@ right = [
 
 - `shell`, `""`: the program a new session runs; empty, the user's shell.
 - `history`, `100000`: how many lines a session keeps, up to 1000000. Memory is taken by what the lines hold:
-  [figures](core.md#what-a-session-holds). It counts for new sessions.
+  [figures](core.md#what-a-session-holds). It is used for new sessions.
 - `bell`, `true`: whether a program's bell (`\a`) rings the window, or nested the terminal. With `false` nothing is
   heard; a tab whose bell rang is marked either way. A visual bell, terminfo's `flash`, is the program's own and shows
   still.
@@ -589,9 +588,9 @@ ssh = [
 ]
 ```
 
-- `run`: the program and its arguments, each typed as it is. Of a list the first line that fits counts.
-- `file`: the line counts only where this file is in the pane's directory.
-- `args`: a [regular expression](https://pkg.go.dev/regexp/syntax) for each argument the program had. The line counts
+- `run`: the program and its arguments, each typed as it is. Of a list the first line that fits is used.
+- `file`: the line is used only where this file is in the pane's directory.
+- `args`: a [regular expression](https://pkg.go.dev/regexp/syntax) for each argument the program had. The line is used
   only where there are as many and each is matched whole, and `{1}` to `{64}` in `run` stand for them.
 - With the lines above `ssh me@far.lan` and `ssh -p 2222 far` come back, and nothing is typed for `ssh far uptime`, for
   `ssh -oProxyCommand=…`, nor for any argument with a control character in it.
@@ -617,17 +616,18 @@ split_right = "prefix |"       # the prefix, and then |
 close = ["prefix x", "prefix &"]
 
 [keys.tab]
-next = ["prefix n", "alt_right"] # or Alt+Right alone
+next = ["prefix n", "alt_right"] # or Alt+Right without it
 ```
 
 - `"prefix c"` is `c` pressed behind the prefix, as in tmux. `prefix`, `` "`" ``, is that key; pressed twice it is
-  sent to the program. With `prefix = ""` those of your file are pressed alone, and no default behind it counts.
-- `f1` or the prefix and `?` [show them all](usage.md#the-keys-looked-up), with the keys they have by now and what each
-  does, and `f2` there [changes them](usage.md#a-key-changed).
-- A key with no `prefix` ahead is pressed alone. It counts in the window, and nested only with
-  [`nested`](#keys-pressed-alone-in-a-terminal).
-- `[keys.list]`, `[keys.text]` and `[keys.select]` have the keys over a list, over a text typed on the strip and in
-  [the mode that selects](usage.md#a-selection-by-keys-and-a-search). There every key is alterm's, and none has a prefix.
+  typed. With `prefix = ""` those of your file work without it, and no default behind it is used.
+- `f1` or the prefix and `?` opens [the keys window](usage.md#the-keys-window), with the keys they have by now and what
+  each does, and `f2` there [changes them](usage.md#change-a-key).
+- A key with no `prefix` ahead works without it, in the window, and inside another terminal only with
+  [`nested`](#keys-without-the-prefix-in-a-terminal).
+- `[keys.list]`, `[keys.text]` and `[keys.select]` have the keys in a list, while you type a name or a search on the
+  strip, and while you [select text with the keys](usage.md#select-with-the-keys-and-search). There every key is
+  alterm's, and none has the prefix.
 
 `[line]` and `[vi]` have the keys of [the shell's line](#the-shells-line). Those and `[keys]` have all that alterm acts on.
 
@@ -637,10 +637,10 @@ next = ["prefix n", "alt_right"] # or Alt+Right alone
 
 - A character is what the key types with no Shift, and a capital is its letter with Shift. One that takes Shift or
   AltGr, as `&`, is written as it is typed.
-- On a layout that is not Latin a letter counts by its place on a US keyboard: `ctrl_b` is Ctrl+и on a Russian one.
+- On a layout that is not Latin a letter is taken by its place on a US keyboard: `ctrl_b` is Ctrl+и on a Russian one.
 - `ctrl_ctrl` is Ctrl tapped twice, and so `alt_alt`, `shift_shift`, `super_super`, `hyper_hyper` and `meta_meta`,
   within `tap_time`, `500`, milliseconds, from 100 to 2000.
-- A key pressed alone must not be a character that a program would read as text.
+- A key without the prefix must not be a character that a program would read as text.
 
 **When two commands want one key**:
 
@@ -648,7 +648,7 @@ next = ["prefix n", "alt_right"] # or Alt+Right alone
   So `split_down = "prefix n"` leaves `tab.next` its `alt_right` alone.
 - Your file giving one key to two commands is refused, with the line. In a file that has every key, that happens when
   you take a key another line still has: take it from that one.
-- A key may mean one thing behind the prefix, another in the mode that selects, and another over a list or a text.
+- A key may mean one thing behind the prefix, another while you select, and another in a list or while you type a text.
 
 ### A key that repeats
 
@@ -661,7 +661,7 @@ border_left = "prefix H"
 border_right = "prefix L"
 ```
 
-- `repeats`, `[]`: commands whose keys behind the prefix go on counting with no new prefix, as tmux's `bind-key -r`: the
+- `repeats`, `[]`: commands whose key you can press again without the prefix, as tmux's `bind-key -r`: the
   prefix and then `H H H`.
 - `repeat_time`, `700`: the milliseconds within which the next press has to come, from 100 to 5000. X11 repeats a key
   held after 660, so a smaller one types the key held into the program.
@@ -671,67 +671,67 @@ border_right = "prefix L"
 The keys are the defaults, ^ the prefix. Commands with none are yours to give one.
 
 ```
-[keys.group]                       a group holds tabs, as a session of tmux's does
-  new          ^ C                 a new one of the name typed
-  name         ^ $                 another name for this one
-  next         ^ ), alt_down       the group after
-  prev         ^ (, alt_up         and before
-  last         ^ S                 the one shown before
-  find         ^ g                 the one whose name has the text typed
-  close        ^ X                 end every session in it; asks first
+[keys.group]                       a group holds tabs, like a tmux session
+  new          ^ C                 make a new one and name it
+  name         ^ $                 rename it
+  next         ^ ), alt_down       the next group
+  prev         ^ (, alt_up         the previous
+  last         ^ S                 the one shown before this one
+  find         ^ g                 find one by part of its name
+  close        ^ X                 close it; asks first
 
-[keys.tab]                         a tab holds panes, as a window of tmux's does
-  new          ^ c, ctrl_shift_t   a new one
-  next         ^ n, alt_right      the one after
-  prev         ^ p, alt_left       and before
-  last         ^ l                 the one shown before
-  name         ^ ,                 name it; an empty name takes that back
-  close        ^ &                 end every session in it; asks first
-  move_next, move_prev             move it along the strip
-  move_group   ^ G                 move it to the group typed
+[keys.tab]                         a tab holds panes, like a tmux window
+  new          ^ c, ctrl_shift_t   open a new one
+  next         ^ n, alt_right      the next tab
+  prev         ^ p, alt_left       the previous
+  last         ^ l                 the one shown before this one
+  name         ^ ,                 name it; empty: its program's name
+  close        ^ &                 close it; asks first
+  move_next, move_prev             move it one place right, or left
+  move_group   ^ G                 move it to a group you name
 
 [keys.show]
-  tab_1 to tab_10                  show the tab at that place
+  tab_1 to tab_10                  go to the tab at that place
                alt_1 to alt_9, alt_0
 
 [keys.pane]
   split_right, split_down  ^ \, ^ -
-                                   a new one at that side
+                                   open one there, same directory
   focus_left, focus_right, focus_up, focus_down
                alt_h, alt_l, alt_k, alt_j
-                                   the one at that side
-  fill         ^ z                 alone over its tab, and back
-  sync         ^ a                 type into every pane of the tab, and no more
-  menu         ^ >                 its menu, as the right button of the pointer opens it
-  interrupt                        type Ctrl+C in it
-  respawn                          a new shell in its place, and the end of its session
-  pass         ^ i                 the next key goes to its program, whatever it does here
-  close        ^ x                 end its session
+                                   go to the one there
+  fill         ^ z                 have it fill its tab, or stop that
+  sync         ^ a                 type into all panes at once, or stop that
+  menu         ^ >                 open its menu, as the right button does
+  interrupt                        send Ctrl+C to its program
+  respawn                          end what runs there and start a new shell
+  pass         ^ i                 send the next key to its program
+  close        ^ x                 close it and end its program
 
-[keys.pin]                         up to ten panes kept at hand
-  toggle       ^ M                 pin it at the first place that is free, and no more
+[keys.pin]                         ten places for panes you often go to
+  toggle       ^ M                 pin it at a free number, or unpin it
   pane_1 to pane_10                go to the one pinned there, in whichever group it is
                ^ 1 to ^ 9, ^ 0
 
-[keys.layout]                      how the panes of a tab lie
+[keys.layout]                      how the panes of a tab are arranged
   border_left, border_right, border_up, border_down
                ctrl_alt_h, ctrl_alt_l, ctrl_alt_k, ctrl_alt_j
                                    move the pane's border
   swap_left, swap_right, swap_up, swap_down
-               ^ H, ^ L, ^ K, ^ J  change places with the pane at that side
-  rotate       alt_r               each pane to the place of the one before
+               ^ H, ^ L, ^ K, ^ J  swap with the pane there
+  rotate       alt_r               move every pane one place back
   beside       ^ v                 side by side
   below        ^ b                 one below another
-  main         ^ m                 one beside the rest
+  main         ^ m                 this pane left, the others on the right
   tiled        ^ t                 in rows and columns
 
-[keys.send]                        the pane to another tab
+[keys.send]                        send the pane to another tab
   tab_1 to tab_10                  to the one at that place
                alt_! alt_@ alt_# alt_$ alt_% alt_^ alt_& alt_* alt_( alt_)
   next, prev   alt_shift_right, alt_shift_left
-                                   to the one after, or before, and go along
+                                   to the next, or the previous, and go along
   new          ^ !                 to a tab of its own
-  group        ^ @                 and that in the group typed
+  group        ^ @                 to a group you name
 
 [keys.view]
   page_up      ^ page_up, alt_page_up
@@ -741,14 +741,14 @@ The keys are the defaults, ^ the prefix. Commands with none are yours to give on
   top          ^ home, shift_home  the oldest line
   live         ^ end, shift_end    back to the live screen
   select       ^ [, ctrl_shift_space, alt_page_down
-                                   select by keys
-  search_back  ctrl_shift_f        search toward older lines
-  search_forth ^ /                 and toward newer
+                                   select text with the keys
+  search_back  ctrl_shift_f        search older lines
+  search_forth ^ /                 search newer lines
 
-[keys.shell]                       of a shell that has its lines
-  prompt_prev  ctrl_shift_page_up  the prompt before
+[keys.shell]                       for a shell set up as doc/shell.md says
+  prompt_prev  ctrl_shift_page_up  the previous prompt
   prompt_next  ctrl_shift_page_down
-                                   and after
+                                   the next prompt
   failed_prev  ^ e                 the last command that failed
   output_select, output_copy  ^ o  select, or copy, what the last command printed
   command_select, command_copy     select, or copy, its command line
@@ -760,39 +760,39 @@ The keys are the defaults, ^ the prefix. Commands with none are yours to give on
   list         ^ #                 the last copies
 
 [keys.window]
-  zoom_in      ^ =, ctrl_=, ctrl_+ text larger
-  zoom_out     ctrl_-              and smaller
-  zoom_reset   ctrl_0              as it opened
-  fullscreen   ^ f                 full screen and back; on Windows f11 and alt_enter too
+  zoom_in      ^ =, ctrl_=, ctrl_+ larger text
+  zoom_out     ctrl_-              smaller text
+  zoom_reset   ctrl_0              its first size again
+  fullscreen   ^ f                 full screen, or back; on Windows f11 and alt_enter too
 
 [keys.alterm]
-  list         ^ s                 groups, tabs and panes, to choose one
-  keys         ^ ?, ^ :, f1        these, to look one up or run it
-  cursor_find  ctrl_ctrl           light up where the cursor is
+  list         ^ s                 list all groups, tabs and panes
+  keys         ^ ?, ^ :, f1        open the keys window
+  cursor_find  ctrl_ctrl           show where the cursor is
   reload       ^ r                 read the settings again
-  detach       ^ d                 leave; everything goes on
+  detach       ^ d                 leave; programs keep running
 
 [keys.program]                     your own, by their names
 
-[keys.list]                        over a list
+[keys.list]                        in a list
   up, down     up or k, down or j
   page_up, page_down               a page, by those keys
   top, bottom  home, end           the first and the last
-  choose       enter               go to it, paste it or run it
-  copy         y                   a copy to the clipboard again
+  choose       enter               open, paste or run it
+  copy         y                   in the last copies: copy it again
   leave        escape, q           and so does the key that opened the list
-  change       f2                  over the keys, change those of the one chosen
+  change       f2                  in the keys window: change a key
 
-[keys.text]                        over a text typed on the strip
+[keys.text]                        while you type a name or a search
   take         enter
   leave        escape
   erase        backspace
 ```
 
-`[keys.select]` has the motions of the mode that selects (`left`, `right`, `word_forth`, `word_back`, `word_end`,
-`line_start`, `line_first`, `line_end`, `half_page_up`, `half_page_down`, `view_top`, `view_middle`, `view_bottom`),
-`select_cells`, `select_lines`, `search_next`, `search_prev`, `drop` and `leave`, and `copy`, `top`, `live` and others of
-the above again. [usage.md](usage.md#a-selection-by-keys-and-a-search) says what each does.
+`[keys.select]` has the motions while you select text with the keys (`left`, `right`, `word_forth`, `word_back`,
+`word_end`, `line_start`, `line_first`, `line_end`, `half_page_up`, `half_page_down`, `view_top`, `view_middle`,
+`view_bottom`), `select_cells`, `select_lines`, `search_next`, `search_prev`, `drop` and `leave`, and `copy`, `top`,
+`live` and others of the above again. [usage.md](usage.md#select-with-the-keys-and-search) says what each does.
 
 ### tmux's keys
 
@@ -807,11 +807,11 @@ every setting, for you to go on from. Of its keys these are not as in tmux:
 - The mode that selects has vi's keys, as tmux's has where `EDITOR` is vi.
 - `m` pins a pane, which has a number, where tmux marks one, which has none. `pin.pane_1` and the like have no key, as
   the numbers show tabs.
-- `f` is full screen, and `page_down`, `home`, `end`, `/` and `y` are alterm's own, as are the keys pressed alone.
+- `f` is full screen, and `page_down`, `home`, `end`, `/` and `y` are alterm's own, as are the keys without the prefix.
 
-### Keys pressed alone in a terminal
+### Keys without the prefix in a terminal
 
-- `nested`, `true`: whether the keys pressed alone count nested too. The outer terminal keeps some for itself.
+- `nested`, `true`: whether keys without the prefix work inside another terminal too. That keeps some for itself.
 - `nested_form`, `"full"`: how alterm asks the terminal for keys: in full, by the kitty keyboard protocol, or
   `"legacy"`, as bytes.
 
@@ -825,7 +825,7 @@ without it, as tmux and xterm, only these arrive:
 
 Any other comes as another key: `ctrl_shift_t` as `ctrl_t`, `ctrl_tab` as `tab`, `ctrl_alt_h` as `alt_backspace`. So:
 
-- Alt+Shift+1 is written `alt_!`, which counts everywhere.
+- Alt+Shift+1 is written `alt_!`, which works everywhere.
 - Where your file gives a command only keys that do not arrive the strip says so once. A list helps:
   `next = ["ctrl_tab", "alt_right"]`.
 - xterm sends Alt with a letter so only with its `metaSendsEscape` on.
@@ -855,7 +855,7 @@ shot = "alt_s"
   [`alterm split` and its like](usage.md#panes-by-a-script).
 - The strip says why one does not start, or in the background ends with an error.
 
-## What happens
+## Run something when something happens
 
 ```toml
 [on]
@@ -913,7 +913,7 @@ command so far, `2d`.
 The settings may be a script in Lua too, `alterm.lua` beside `alterm.toml`, or beside a file that `-config` names one of
 its name: `work.lua` for `work.toml`. It wins over that file where it sets a key, and neither needs the other. It is run
 by the Lua the machine has, 5.4 or later (`lua5.4` on Ubuntu, `lua` on Arch, `lua54` on FreeBSD), which alterm does not
-bring: where there is none the strip says that the script is there and not read, and the file stands.
+bring: where there is none the strip says that the script is not used, and the file stands.
 
 [alterm.lua.default](../alterm.lua.default) has every setting as a line of Lua, at its default and with what it is.
 Take the lines you change. Whole, it wins over all of your `alterm.toml`.
@@ -1014,7 +1014,7 @@ keys.program.work = "prefix W"
 
 - For a color: `panes.ground`, `panes.ground_unfocused`, `cursor.color` and `color` of `block`, `underline` and `bar`.
   For a text and a style: `text` and `style` of a piece in `strip.left` and `strip.right`. For commands: `run` of a
-  program of yours, and what [happens](#what-happens). Anywhere else a function is refused.
+  program of yours, and what [happens](#run-something-when-something-happens). Anywhere else a function is refused.
 - It is given a table of what is known of the pane with the focus, for a ground of its own pane, by the names that
   [`alterm facts`](usage.md#panes-by-a-script) has: `pane`, `group`, `tab`, `tab_name`, `cols`, `rows`, `program`,
   `title`, `dir`, `host`, which a pane on this machine has empty, and of a shell that has

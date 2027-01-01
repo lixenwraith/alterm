@@ -240,7 +240,7 @@ func TestFaults(t *testing.T) {
 		"strip.right = {1} for i = 1, 20 do strip.right = {strip.right, strip.right} end": `line 1: strip.right: it holds more than any setting does`,
 		"\nerror('a\\27[2Jb\\nc')":         `line 2: a[2Jbc`,
 		"alterm.run(1)":                    `line 1: no such command`,
-		"\nwhile true do end":              `line 2: it takes too long`,
+		"\nwhile true do end":              `line 2: it took too long`,
 		"\nlocal s = string.rep('a', 1e9)": `it takes more than 64 MiB`,
 	} {
 		o := options()
@@ -279,8 +279,8 @@ ratio = function() while true do pcall(function() while true do end end) end end
 		gave []any
 		err  string
 	}{{"strip.right", []any{"db1", int64(20)}, ""}, {"cursor.color", nil, "line 3: attempt to index a nil value (field 'no')"}, {"cursor.time", nil, ""},
-		{"cursor.bar", nil, "it gives no setting: it is a function"}, {"prefix", nil, "line 6: it takes too long"}, {"strip.right", []any{"db2", int64(20)}, ""},
-		{"ratio", nil, "it takes too long"}, {"strip.right", nil, "it takes too long"}} {
+		{"cursor.bar", nil, "it gives no setting: it is a function"}, {"prefix", nil, "line 6: it took too long"}, {"strip.right", []any{"db2", int64(20)}, ""},
+		{"ratio", nil, "it took too long"}, {"strip.right", nil, "it took too long"}} {
 		if got, err := does[c.of].Call(facts); !slices.Equal(got, c.gave) || fmt.Sprint(err) != cmpOr(c.err) {
 			t.Errorf("%s gives %v, %v", c.of, got, err)
 		}

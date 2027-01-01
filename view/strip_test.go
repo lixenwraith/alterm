@@ -152,6 +152,8 @@ func TestWhatStandsOnTheStripHasItsPlace(t *testing.T) {
 			said, text := alone(f.Message, owner(own)), []terminal.Cell(nil)
 			if f.Mode != nil {
 				said, text = alone("find: ", owner(own)), append(alone(f.Text, owner(own)), terminal.Cell{Rune: ' ', Fg: owner(own).Fg, Bg: owner(own).Bg})
+			} else {
+				said = append(said, terminal.Cell{Rune: ' ', Fg: owner(own).Fg, Bg: owner(own).Bg}) // which parts it from what is at the right
 			}
 			blank := terminal.Cell{Rune: ' ', Fg: owner(own).Fg, Bg: owner(own).Bg}
 			said = append([]terminal.Cell{blank}, said...)

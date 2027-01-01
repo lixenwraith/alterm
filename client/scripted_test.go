@@ -473,7 +473,7 @@ cursor.color = function() return "#ff0000" end`)
 		t.Errorf("of %d keys %d were typed, and one took %v", keys, len(p.h.typed), most)
 	}
 	p.settles()
-	if want := "alterm.lua: strip.right[0].text: it takes too long"; p.message != want {
+	if want := "alterm.lua: strip.right[0].text: it took too long"; p.message != want {
 		t.Errorf("the strip says %q, not %q", p.message, want)
 	}
 	p.event(typedKey('a'))

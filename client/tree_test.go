@@ -248,7 +248,7 @@ func TestAGroupAloneSaysWhatMakesAnother(t *testing.T) {
 		o.settles()
 		for _, k := range []string{"f9", "f10"} {
 			o.press(k)
-			if want := "main is the only group: " + c.how + " makes another"; o.message != want {
+			if want := "main is the only group; " + c.how + " makes another"; o.message != want {
 				t.Errorf("%s says %q, want %q", k, o.message, want)
 			}
 		}
@@ -356,7 +356,7 @@ func TestEachCommandOfAScriptsAsksForIt(t *testing.T) {
 		o.settles()
 		says := ""
 		if c.keys == "alt_a" {
-			says = map[string]string{"": "typing goes to all 3 panes: alt_a ends that", "alt_a": "typing goes to one pane again"}[c.ahead]
+			says = map[string]string{"": "you type into all 3 panes now: alt_a stops it", "alt_a": "you type into one pane again"}[c.ahead]
 		}
 		if got := o.hub.lettered(names); got != c.then || o.groupOf(o.group).Name != c.shows || o.message != says {
 			t.Errorf("behind %q, %s has the tree be\n%s\nwant\n%s\nthe client showing %s and saying %q", c.ahead, c.keys, got, c.then, o.groupOf(o.group).Name, o.message)
@@ -1138,7 +1138,7 @@ func TestALinkIsShownInThePaneUnderThePointer(t *testing.T) {
 		}
 	}
 	o.event(pointer(25, 2, terminal.MouseBtnLeft, goesDown, terminal.ModCtrl))
-	if o.settles(); o.message != notOpened+"links.schemes has no x" || o.focus != o.panes[1] {
+	if o.settles(); o.message != notOpened+"x is not in links.schemes" || o.focus != o.panes[1] {
 		t.Errorf("a click on it says %q, the focus at pane %d", o.message, o.focus.id)
 	}
 	o.event(pointer(20, 2, terminal.MouseBtnNone, terminal.MouseActionMove, 0)) // the line

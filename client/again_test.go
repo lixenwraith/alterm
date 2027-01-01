@@ -36,7 +36,7 @@ func written(t *testing.T, b []byte) *os.File {
 func TestAClientBecomesAnotherAsItIs(t *testing.T) {
 	c, d := windowed(set(t, "[clipboard]\nkept = 3\n"), 0)
 	for _, path := range []string{filepath.Join(t.TempDir(), "none"), t.TempDir(), c.cfg.File} {
-		if err := c.handle(&wire.Become{Path: path}); err != nil || c.done || !strings.Contains(c.message, path+": this one goes on") {
+		if err := c.handle(&wire.Become{Path: path}); err != nil || c.done || !strings.Contains(c.message, path+" is no alterm that can be run; this window goes on as it is") {
 			t.Errorf("to become %s it says %q, is done %v, %v", path, c.message, c.done, err)
 		}
 	}

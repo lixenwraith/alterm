@@ -89,10 +89,10 @@ With those lines these commands go by the shell's prompts. In the mode that sele
 first two; elsewhere each has the keys that the settings give it, and none else:
 
 - `prompt_prev` and `prompt_next` scroll to the prompt above the view's first line, or below it, which is the
-  first then. Scrolled back their keys need no prefix, as those that scroll, and a key the program reads
+  first then. Scrolled back their keys work without the prefix, as those that scroll, and a key the program reads
   takes the view back to the live screen. In the mode they take the cursor to the prompt, and what is
   selected grows to it.
-- `failed_prev` goes to the prompt of the last command that failed, and pressed again to the one before it: in the
+- `failed_prev` goes to the prompt of the last command that failed, and pressed again to the previous one: in the
   mode, which it enters as a search does. The strip says how that ended, how long it took and when it began,
   `exit 2 after 3.4s at 14:05:10`. Such a prompt can have [a ground of its own](settings.md#the-panes) too.
 - `output_select` selects in the mode what the last command printed, and `command_select` its command line;
@@ -107,8 +107,8 @@ first two; elsewhere each has the keys that the settings give it, and none else:
   one begun with a blank, it is what the screen has. The strip says what was copied, as any program may print a line.
 - `alterm ls` says of each pane how its last command ended, how long it took and when it began, `exit 2 after 3.4s
   at 14:05:10`, or `runs since 14:02:41`.
-- Where there is nothing to go to or to take the strip says so until a key, and nothing moves: `this shell marks
-  no prompts` where it has none of those lines, or `no prompt above`, `no command failed`, `it printed nothing`.
+- Where there is nothing to go to or to take the strip says so until a key, and nothing moves: `this shell is not set up
+  for that` where it has none of those lines, or `no older prompt`, `no command failed`, `it printed nothing`.
 
 ## A line edited in alterm
 

@@ -63,6 +63,9 @@ func (f Features) Is(on bool) string {
 	return f.String() + " are " + is
 }
 
+// Lacking is Is of one that is off as a command says it that is not done for that
+func (f Features) Lacking() string { return strings.TrimSuffix(f.Is(false), "off") + "turned off" }
+
 // off is the features that f turns off
 func (f *file) off() (off Features) {
 	is := &f.Features
@@ -224,7 +227,7 @@ func (cfg *Config) Switch(f Features, on bool) (Rebound, error) {
 			return nil, nil, err
 		}
 		if then.closes(); then.Off&f != want.Off&f {
-			return nil, nil, errors.New("the script beside the settings file sets it")
+			return nil, nil, errors.New("alterm.lua sets it")
 		}
 		return is, nil, nil
 	})

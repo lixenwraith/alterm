@@ -191,7 +191,7 @@ func (c *client) barred(uri string) string {
 	}
 	if !c.cfg.Links.Opens(uri) {
 		scheme, _, _ := strings.Cut(uri, ":")
-		return "links.schemes has no " + scheme
+		return scheme + " is not in links.schemes"
 	}
 	return ""
 }

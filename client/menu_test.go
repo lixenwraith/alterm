@@ -42,13 +42,13 @@ const menuKeys = "keys.nested = true\n[keys.pane]\nsplit_right = \"alt_r\"\nspli
 // The menu of a pane has what can be done with it as it is, is gone through past what does nothing, opens others in its
 // place, and runs what is chosen by enter or by the key that has it anywhere, with no prefix
 func TestTheMenuOfAPane(t *testing.T) {
-	const whole = "sh: (Copy) [Paste] Select_by_keys Search | Split_right Split_down (Zoom) (Swap_with>) Move_to> Pin_at> | Send_Ctrl+C Respawn Kill"
-	const two = "sh: (Copy) [Paste] Select_by_keys Search | Split_right Split_down Zoom Swap_with> Move_to> Pin_at> | Send_Ctrl+C Respawn Kill"
+	const whole = "sh: (Copy) [Paste] Select_with_keys Search | Split_right Split_down (Fill_the_tab) (Swap_with>) Send_to> Pin_at> | Send_Ctrl+C Restart_with_a_new_shell Close"
+	const two = "sh: (Copy) [Paste] Select_with_keys Search | Split_right Split_down Fill_the_tab Swap_with> Send_to> Pin_at> | Send_Ctrl+C Restart_with_a_new_shell Close"
 	cfg := set(t, menuKeys)
 	for _, c := range []struct{ keys, menu, tree string }{
 		{"f2", whole, "main: =1*"},
 		{"alt_r ctrl_b >", two, "main: =(1|4*)"},
-		{"alt_r f2 up", strings.NewReplacer("[Paste]", "Paste", "Kill", "[Kill]").Replace(two), "main: =(1|4*)"},
+		{"alt_r f2 up", strings.NewReplacer("[Paste]", "Paste", "Close", "[Close]").Replace(two), "main: =(1|4*)"},
 		{"alt_r f2 up up down down", two, "main: =(1|4*)"},
 		{"f2 f2", "none", "main: =1*"}, {"f2 escape", "none", "main: =1*"}, {"f2 v", whole, "main: =1*"}, {"f2 s", "none", "main: =1*"}, // which opens a list
 		{"f2 z", whole, "main: =1*"}, // which does nothing with one
@@ -62,7 +62,7 @@ func TestTheMenuOfAPane(t *testing.T) {
 		{"alt_r f2 down down down down down down enter enter", "none", "main: =(4*|1)"},
 		{"alt_r f2 down down down down down down enter escape", strings.NewReplacer("[Paste]", "Paste", "Swap_with>", "[Swap_with>]").Replace(two), "main: =(1|4*)"},
 		{"alt_r f2 down down down down down down enter escape escape", "none", "main: =(1|4*)"},
-		{"alt_r f2 up up up up up enter", "Move to: [New_tab] (Next_tab) (Previous_tab) Group", "main: =(1|4*)"},
+		{"alt_r f2 up up up up up enter", "Send to: [New_tab] (Next_tab) (Previous_tab) Group", "main: =(1|4*)"},
 		{"alt_r f2 end enter", "none", "main: =1*"}, {"alt_r alt_h f2 page_down page_down enter", "none", "main: =4*"},
 		{"f2 f1", whole, "main: =1*"}, // no line of it
 	} {
@@ -72,7 +72,7 @@ func TestTheMenuOfAPane(t *testing.T) {
 		}
 	}
 	o := ofPanes(t, cfg, 80, 24, "alt_r f2 z f2")
-	if got := menued(o.client); !strings.Contains(got, " Unzoom ") {
+	if got := menued(o.client); !strings.Contains(got, " Show_all_panes ") {
 		t.Errorf("over a pane that fills its tab it has %s", got)
 	}
 	var keys []string
@@ -81,7 +81,7 @@ func TestTheMenuOfAPane(t *testing.T) {
 			keys = append(keys, it.Says+"="+it.Key[0]+it.Key[1])
 		}
 	}
-	if want := []string{"Copy=ctrl_b y", "Paste=ctrl_b ]", "Select by keys=ctrl_b [", "Search=ctrl_shift_f", "Split right=alt_r", "Split down=alt_d", "Unzoom=ctrl_b z", "Kill=ctrl_b x"}; !slices.Equal(keys, want) {
+	if want := []string{"Copy=ctrl_b y", "Paste=ctrl_b ]", "Select with keys=ctrl_b [", "Search=ctrl_shift_f", "Split right=alt_r", "Split down=alt_d", "Show all panes=ctrl_b z", "Close=ctrl_b x"}; !slices.Equal(keys, want) {
 		t.Errorf("its keys are %q, want %q", keys, want)
 	}
 }
@@ -133,16 +133,16 @@ func TestThePointerOpensAMenu(t *testing.T) {
 	cfg := set(t, "pointer.nested = \"alterm\"\n"+menuKeys)
 	acts := map[string]terminal.MouseAction{"down": goesDown, "up": goesUp, "over": terminal.MouseActionMove, "on": goesOn}
 	for _, c := range []struct{ acts, menu, tree string }{
-		{"right down 50,3", "sh: (Copy) [Paste] Select_by_keys Search | Split_right Split_down Zoom Swap_with> Move_to> Pin_at> | Send_Ctrl+C Respawn Kill", "main: 1* =(4|6*)"},
-		{"right down 50,3; right up 50,3", "sh: (Copy) [Paste] Select_by_keys Search | Split_right Split_down Zoom Swap_with> Move_to> Pin_at> | Send_Ctrl+C Respawn Kill", "main: 1* =(4|6*)"},
+		{"right down 50,3", "sh: (Copy) [Paste] Select_with_keys Search | Split_right Split_down Fill_the_tab Swap_with> Send_to> Pin_at> | Send_Ctrl+C Restart_with_a_new_shell Close", "main: 1* =(4|6*)"},
+		{"right down 50,3; right up 50,3", "sh: (Copy) [Paste] Select_with_keys Search | Split_right Split_down Fill_the_tab Swap_with> Send_to> Pin_at> | Send_Ctrl+C Restart_with_a_new_shell Close", "main: 1* =(4|6*)"},
 		{"right down 50,3; right on 54,11; right up 54,11", "none", "main: 1* =(4|6*)!"},
 		{"right down 50,3; right up 50,3; none over 54,11; left down 54,11; left up 54,11", "none", "main: 1* =(4|6*)!"},
-		{"right down 50,3; right up 50,3; none over 54,11; none over 54,4", "sh: (Copy) Paste Select_by_keys Search | Split_right Split_down [Zoom] Swap_with> Move_to> Pin_at> | Send_Ctrl+C Respawn Kill", "main: 1* =(4|6*)"},
-		{"right down 50,3; right up 50,3; left down 54,4; left up 54,4", "sh: (Copy) [Paste] Select_by_keys Search | Split_right Split_down Zoom Swap_with> Move_to> Pin_at> | Send_Ctrl+C Respawn Kill", "main: 1* =(4|6*)"},
+		{"right down 50,3; right up 50,3; none over 54,11; none over 54,4", "sh: (Copy) Paste Select_with_keys Search | Split_right Split_down [Fill_the_tab] Swap_with> Send_to> Pin_at> | Send_Ctrl+C Restart_with_a_new_shell Close", "main: 1* =(4|6*)"},
+		{"right down 50,3; right up 50,3; left down 54,4; left up 54,4", "sh: (Copy) [Paste] Select_with_keys Search | Split_right Split_down Fill_the_tab Swap_with> Send_to> Pin_at> | Send_Ctrl+C Restart_with_a_new_shell Close", "main: 1* =(4|6*)"},
 		{"right down 50,3; right up 50,3; left down 54,12; left up 54,12; left down 54,4; left up 54,4", "none", "main: 1* =(6*|4)"},
 		{"right down 50,3; right up 50,3; left down 2,2; left up 2,2", "none", "main: 1* =(4|6*)"},
 		{"right down 50,3; right up 50,3; right down 2,2; right up 2,2; left down 6,17; left up 6,17", "none", "main: 1* =6*"},
-		{"right down 70,20; right up 70,20", "sh: (Copy) [Paste] Select_by_keys Search | Split_right Split_down Zoom Swap_with> Move_to> Pin_at> | Send_Ctrl+C Respawn Kill", "main: 1* =(4|6*)"}, // with no room for its corner there a line is under the pointer
+		{"right down 70,20; right up 70,20", "sh: (Copy) [Paste] Select_with_keys Search | Split_right Split_down Fill_the_tab Swap_with> Send_to> Pin_at> | Send_Ctrl+C Restart_with_a_new_shell Close", "main: 1* =(4|6*)"}, // with no room for its corner there a line is under the pointer
 		{"right down 1,24", "tab 1: [New_tab] Rename Move_right Move_left Move_to_group | Close", "main: =1* (4*|6)"},
 		{"right down 70,24", "main: [New_group] (Next_group) (Previous_group) Rename List_all | Close", "main: 1* =(4*|6)"},
 	} {
@@ -258,19 +258,19 @@ func TestARespawnedPaneIsWhereItWas(t *testing.T) {
 func TestAPaneIsPinnedAndGoneTo(t *testing.T) {
 	cfg := set(t, menuKeys+"[keys.group]\nnew = \"f6\"\nnext = \"f7\"\n")
 	for _, c := range []struct{ keys, tree, pins, says string }{
-		{"ctrl_b 1", "main: =1*", "", "no pane is pinned at 1: ctrl_b M pins the one with the focus"},
-		{"ctrl_b M", "main: =1*", "1@1", "pinned at 1: ctrl_b 1 comes back here"},
+		{"ctrl_b 1", "main: =1*", "", "nothing is pinned at 1; ctrl_b M pins this pane"},
+		{"ctrl_b M", "main: =1*", "1@1", "pinned at 1: ctrl_b 1 goes to it"},
 		{"ctrl_b M ctrl_b M", "main: =1*", "", unpinned},
-		{"ctrl_b M alt_r ctrl_b M", "main: =(1|4*)", "1@1 4@2", "pinned at 2: ctrl_b 2 comes back here"},
+		{"ctrl_b M alt_r ctrl_b M", "main: =(1|4*)", "1@1 4@2", "pinned at 2: ctrl_b 2 goes to it"},
 		{"ctrl_b M alt_r ctrl_b M ctrl_b 1", "main: =(1*|4)", "1@1 4@2", ""},
-		{"ctrl_b M alt_r ctrl_b M ctrl_b 1 ctrl_b M alt_d ctrl_b M", "main: =((1/6*)|4)", "6@1 4@2", "pinned at 1: ctrl_b 1 comes back here"},
+		{"ctrl_b M alt_r ctrl_b M ctrl_b 1 ctrl_b M alt_d ctrl_b M", "main: =((1/6*)|4)", "6@1 4@2", "pinned at 1: ctrl_b 1 goes to it"},
 		{"ctrl_b M f1 f1 ctrl_b 1", "main: =1* 4* 6*", "1@1", ""},
 		{"ctrl_b M f6 b enter ctrl_b M f7 ctrl_b 2", "main: =1*; b: =4*", "1@1 4@2", ""},
 		{"ctrl_b M alt_r ctrl_b M alt_h ctrl_b x", "main: =4*", "4@2", ""},
 		{"alt_r f2 down down down down down down down down enter down down enter", "main: =(1|4*)", "4@3", "pinned at 3"},
-		{"ctrl_b M alt_r f2 down down down down down down down down enter enter", "main: =(1|4*)", "4@1", "pinned at 1: ctrl_b 1 comes back here"}, // another's place
+		{"ctrl_b M alt_r f2 down down down down down down down down enter enter", "main: =(1|4*)", "4@1", "pinned at 1: ctrl_b 1 goes to it"}, // another's place
 		{"ctrl_b M f2 down down down down down down enter enter", "main: =1*", "", unpinned},
-		{"alt_r f2 down down down down down down down down enter 2", "main: =(1|4*)", "4@2", "pinned at 2: ctrl_b 2 comes back here"},
+		{"alt_r f2 down down down down down down down down enter 2", "main: =(1|4*)", "4@2", "pinned at 2: ctrl_b 2 goes to it"},
 		{"ctrl_b M alt_r f2 1", "main: =(1|4*)", "1@1", ""}, // no line of that menu, nor what one of another does under that key
 	} {
 		o := ofPanes(t, cfg, 120, 40, c.keys)

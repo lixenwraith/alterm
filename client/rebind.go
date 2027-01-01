@@ -1,6 +1,7 @@
 package client
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -10,7 +11,7 @@ import (
 	"github.com/lixenwraith/terminal"
 )
 
-// change is a key of a command on its way to be another: of a row of the list of the keys, the one that goes for it, none for
+// change is a key of a command on its way to be another: of a row of the keys window, the one that goes for it, none for
 // one more, whether the prefix was pressed, behind which the next key is the one, and why the last was none that can be
 type change struct {
 	of  *listing
@@ -50,7 +51,7 @@ func (c *client) echoes(ev terminal.Event) bool {
 	return true
 }
 
-// changes opens the menu of the row chosen of the list of the keys, which changes those
+// changes opens the menu of the row chosen of the keys window, which changes those
 func (c *client) changes(l *listing) { c.changesAt(l, l.view.Below()) }
 
 func (c *client) changesAt(l *listing, at [2]int) {
@@ -71,9 +72,9 @@ func (c *client) changesAt(l *listing, at [2]int) {
 	}
 	switch _, ok := c.cfg.PlaceOf(ch.row.Name); {
 	case !ok:
-		items = append(items, note("changed in the settings file alone"))
+		items = append(items, note("change it in the settings file"))
 	case c.cfg.ByScript(ch.row.Name):
-		items = append(items, note("the script beside the settings file has its keys"))
+		items = append(items, note("its keys are set in alterm.lua"))
 	case ch.row.Name == config.PrefixName:
 		does("Change", func(c *client) { c.asksKey(ch) })
 		does("Back to default", func(c *client) { c.settles(ch, config.Rebinding{Name: ch.row.Name, Default: true}) })
@@ -99,7 +100,7 @@ func note(says string) item {
 	return item{says: says, does: config.None, off: func(*client, *session) bool { return true }}
 }
 
-// opensOver opens a menu over the list of the keys, which is there again as it is left
+// opensOver opens a menu over the keys window, which is there again as it is left
 func (c *client) opensOver(of *listing, at [2]int, title string, items []item) *listing {
 	l := &listing{menu: &menu{items: items, up: of, apart: true}, view: view.List{Title: title, Opens: at, Under: &of.view}}
 	l.menu.shows(c, c.focus, l)
@@ -109,9 +110,9 @@ func (c *client) opensOver(of *listing, at [2]int, title string, items []item) *
 
 // asksKey has the next key that is pressed be the one that ch is for, whatever that does else
 func (c *client) asksKey(ch *change) {
-	says := []string{"press it as you will use it"}
+	says := []string{"press the new key, with the prefix if you want it"}
 	if ch.why != "" {
-		says = []string{ch.why, "press another"}
+		says = []string{ch.why, "try another"}
 	}
 	if ch.led {
 		says = []string{c.prefix + " and then \u2026"}
@@ -198,20 +199,22 @@ func (c *client) confirms(ch *change, b config.Rebinding, r config.Rebound) {
 	}
 	var items []item
 	for _, name := range r.Takes {
-		items = append(items, note(name+" has it now"))
+		items = append(items, note(name+" uses it now"))
 	}
 	if place, _ := c.cfg.PlaceOf(b.Name); !b.Default {
 		alone := place == config.AfterPrefix && b.In.At == config.Alone
 		if alone && c.cfg.Off&config.FeaturePassthrough == 0 {
-			items = append(items, note(config.FeaturePassthrough.Is(true)+": it counts once that is off"))
+			items = append(items, note("it works once passthrough is off"))
 		} else if alone && len(r.Takes) == 0 {
-			items = append(items, note("programs get it no more"))
+			items = append(items, note("programs will not get this key any more"))
 		}
 		if alone && !c.chorded {
-			items = append(items, note("pressed alone it counts in the window only"))
+			items = append(items, note("it works in a window, not inside another terminal"))
 		}
-		if as := key.InBytes(config.KeysLegacy); as != "" {
-			items = append(items, note("in some terminals it "+as))
+		if as, other := strings.CutPrefix(key.InBytes(config.KeysLegacy), "comes as "); other {
+			items = append(items, note("some terminals send "+strings.TrimSuffix(as, ",")+" instead"))
+		} else if as != "" {
+			items = append(items, note("some terminals do not send it"))
 		}
 	}
 	if len(items) > 0 {
@@ -219,7 +222,7 @@ func (c *client) confirms(ch *change, b config.Rebinding, r config.Rebound) {
 	}
 	save := "Save"
 	if len(r.Takes) > 0 {
-		save = "Save, and take it from there"
+		save = "Save, and take it from " + strings.Join(r.Takes, ", ")
 	}
 	items = append(items, item{says: save, does: config.None, by: func(c *client, _ *session) { c.saves(ch, b) }})
 	if !b.Default {
@@ -242,7 +245,7 @@ func (c *client) settles(ch *change, b config.Rebinding) {
 	}
 }
 
-// saves writes a change to the settings file and has it count, and goes back to the list of the keys
+// saves writes a change to the settings file and has it count, and goes back to the keys window
 func (c *client) saves(ch *change, b config.Rebinding) {
 	c.list, c.owed = ch.of, true
 	r, err := c.cfg.Rebind(b, false)
@@ -253,18 +256,18 @@ func (c *client) saves(ch *change, b config.Rebinding) {
 	if ch.of.sheet.undo = append(ch.of.sheet.undo, r); !c.rereads() {
 		return
 	}
-	switch c.message = b.Name + ": " + c.boundAs(b.In); {
+	switch c.message = b.Name + " has " + c.boundAs(b.In) + " now"; {
 	case b.Default:
-		c.message = b.Name + " has its default keys"
+		c.message = b.Name + " has its default keys again"
 	case b.In.Chord == config.Chord{}:
 		c.message = b.Name + " has " + c.boundAs(b.Out) + " no more"
 	}
-	if len(r.Takes) > 0 {
-		c.message += "; taken from " + strings.Join(r.Takes, ", ")
+	if n := len(r.Takes); n > 0 {
+		c.message += fmt.Sprintf("; %s %s it no more", strings.Join(r.Takes, ", "), map[bool]string{true: "has", false: "have"}[n == 1])
 	}
 }
 
-// undoes takes back the last change that was made over a list of the keys
+// undoes takes back the last change that was made over the keys window
 func (c *client) undoes(l *listing) {
 	s := l.sheet
 	last := s.undo[len(s.undo)-1]
@@ -272,6 +275,6 @@ func (c *client) undoes(l *listing) {
 	if err := last.Undo(); err != nil {
 		c.message = err.Error()
 	} else if c.rereads() {
-		c.message = "undone"
+		c.message = "the last change is undone"
 	}
 }

@@ -116,12 +116,12 @@ func Run(open func() (terminal.Terminal, error), cfg config.Config, ask Ask) err
 		c.again(ask.Again)
 	}
 	if cfg.Refused != nil {
-		c.adds(refusedAs(cfg.Refused) + map[bool]string{true: "; the rest counts", false: "; none of them counts"}[cfg.Rest])
+		c.adds(refusedAs(cfg.Refused, "settings") + map[bool]string{true: restUsed, false: "; the defaults are used"}[cfg.Rest])
 	}
 	if cfg.Says != "" {
 		c.adds(cfg.Says)
 	} else if cfg.Here && cfg.Refused == nil {
-		c.adds("settings of this directory: ./" + filepath.Base(cfg.File))
+		c.adds("using the settings of this directory, ./" + filepath.Base(cfg.File))
 	}
 	c.warn()
 	c.serves(r.alterm)
@@ -522,7 +522,7 @@ func (c *client) rereads() bool {
 	c.owed, c.stamp = true, c.cfg.Stamp()
 	cfg, err := c.cfg.Again()
 	if err != nil {
-		if c.message = refusedAs(err); !c.older {
+		if c.message = refusedAs(err, refused); !c.older {
 			return false
 		}
 		c.message = c.differs + "; " + c.message
@@ -544,7 +544,7 @@ func (c *client) rereads() bool {
 		}
 	}
 	if c.message = readAs(own); err != nil {
-		c.message = c.differs + "; " + refusedAs(err) + "; the rest counts"
+		c.message = c.differs + "; " + refusedAs(err, "settings") + restUsed
 	}
 	if c.use(cfg); c.desktop != nil && cfg.TextSize != size { // a zoom stays else
 		c.desktop.SetCell(float64(cfg.TextSize))
@@ -635,9 +635,9 @@ func (c *client) news(m wire.Message) error {
 
 // refusedAs is what the strip says of settings refused: the first line at fault, and why. Load's
 // own words name the file ahead of that, for which there is no room, and those of a script name that.
-func refusedAs(err error) string {
+func refusedAs(err error, as string) string {
 	if why, ok := errors.AsType[*config.ScriptError](err); ok {
-		return "settings refused: " + why.Error()
+		return as + ": " + why.Error()
 	}
 	at, why := "", errors.Unwrap(err).Error()
 	if r, ok := errors.AsType[config.Refusal](err); ok {
@@ -645,8 +645,11 @@ func refusedAs(err error) string {
 			at = fmt.Sprintf(", line %d", r[0].Line)
 		}
 	}
-	return "settings refused" + at + ": " + why
+	return as + at + ": " + why
 }
+
+// refused leads what the strip says where nothing of the settings is read, and restUsed is behind what is not where the rest is
+const refused, restUsed = "settings refused", "; the rest is used"
 
 // readAs is what the strip says of settings read, of which these wait for alterm's own next start: the server says which
 // wait for its
@@ -654,7 +657,7 @@ func readAs(own []string) string {
 	if len(own) == 0 {
 		return settingsRead
 	}
-	return settingsRead + "; at alterm's next start: " + strings.Join(own, ", ")
+	return settingsRead + "; after a restart of alterm: " + strings.Join(own, ", ")
 }
 
 const settingsRead = "settings read"
@@ -769,7 +772,7 @@ func gone(err error) error {
 	case errors.Is(err, io.EOF):
 		return errors.New("the server went away")
 	case errors.Is(err, wire.ErrFrame), errors.Is(err, wire.ErrPayload), errors.Is(err, wire.ErrPeer):
-		return fmt.Errorf("the server sent what no alterm server sends: %w", err)
+		return fmt.Errorf("alterm's server sent something wrong: %w", err)
 	}
 	return fmt.Errorf("the server's connection failed: %w", err)
 }
@@ -1536,7 +1539,7 @@ func scrolls(cmd config.Command) bool { return cmd < config.Commands && commands
 // there, whoever asks: a key, a menu or a script.
 func (c *client) command(s *session, cmd config.Command) {
 	if off := c.cfg.Lacks(cmd, c.remains); off != 0 {
-		c.message, c.owed = off.Is(false), true
+		c.message, c.owed = off.Lacking(), true
 		return
 	}
 	c.look = nil
@@ -1692,6 +1695,9 @@ func (c *client) claim(ev terminal.Event) bool {
 	}
 	if bound {
 		c.command(s, cmd)
+	}
+	if c.passing && !lead { // by a key with no prefix: pressed again at once, that is the one to pass
+		c.echo.until = time.Time{}
 	}
 	if repeats && c.list == nil && c.typing == nil && cmd != config.CommandReload { // the two have every key, and that may have another prefix
 		c.leading, c.repeats, c.owed = true, true, true
@@ -1873,7 +1879,7 @@ func Guard(t terminal.Terminal) error {
 
 // unguarded says what it is to have no guard, and why there is none
 func unguarded(why error) error {
-	return errors.New("a kill leaves this terminal raw: " + strings.TrimPrefix(why.Error(), "terminal: "))
+	return errors.New("if alterm is killed this terminal needs `reset`: " + strings.TrimPrefix(why.Error(), "terminal: "))
 }
 
 // guardLost asks for another guard as one ended first or did not start, guardsMost of them

@@ -179,7 +179,7 @@ func says(cfg config.Config, w wire.Word, takes func(hello wire.Message, err err
 		case kind == wire.TypeWord:
 			w, text, err := wire.ParseWord(payload)
 			if err == nil && w != wire.WordDone {
-				err = fmt.Errorf("the server goes on as it was: %s", text)
+				err = fmt.Errorf("not updated: %s", text)
 			}
 			return text, err
 		case kind != 0:
@@ -189,7 +189,7 @@ func says(cfg config.Config, w wire.Word, takes func(hello wire.Message, err err
 		read := make([]byte, 4096)
 		n, err := conn.Read(read)
 		if buf = append(buf, read[:n]...); err != nil {
-			return "", errors.New("the server hands no sessions on: it is older than v0.21.0, or ended. Leave its sessions, and the next is this alterm")
+			return "", errors.New("the server is older than v0.21.0, or has ended. Close its sessions and start alterm again")
 		}
 	}
 }
@@ -218,9 +218,9 @@ func connect(start bool, cfg config.Config) (net.Conn, *reader, error) {
 		peer, other := errors.AsType[wire.PeerError](err)
 		switch {
 		case other && peer.Version > 0 && peer.Version < wire.Version:
-			return nil, nil, errors.New("the server is an older alterm: `alterm update` puts this one in its place, its sessions kept")
+			return nil, nil, errors.New("the server is an older alterm: `alterm update` replaces it and keeps the sessions")
 		case other:
-			return nil, nil, errors.New("the server is another version of alterm: leave its sessions or use that version")
+			return nil, nil, errors.New("the server is a newer alterm than this one: use that alterm")
 		case more == 0 || !errors.Is(err, io.EOF) && !errors.Is(err, syscall.ECONNRESET) && !errors.Is(err, syscall.EPIPE):
 			return nil, nil, fmt.Errorf("the server's hello: %w", err)
 		}
@@ -319,7 +319,7 @@ func reach(start bool, cfg config.Config) (net.Conn, error) {
 	case errors.Is(err, fs.ErrPermission):
 		return nil, fmt.Errorf("the server's socket: %w", err)
 	case !start:
-		return nil, fmt.Errorf("no sessions: no server answers at %s", path)
+		return nil, fmt.Errorf("not running (no server at %s)", path)
 	}
 	return serve(cfg, path)
 }
