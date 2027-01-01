@@ -87,6 +87,7 @@ or any key, that of another alterm or a tmux in the pane.
 - The strip says so until that key comes, however long you take. The next one is alterm's again.
 - The [keys window](#the-keys-window) says it in its first line, and opens at the command for it, `pane.pass`: so `F1`,
   `enter` and `F1` does the same, with no prefix to know.
+- Give `pane.pass` a key without the prefix, as `ctrl_v`, and that key pressed twice is the program's.
 - To give programs every key without the prefix, for good, turn on `passthrough` at the top of that window.
 
 ### Change a key

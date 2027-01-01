@@ -441,6 +441,15 @@ func TestTheNextKeyIsTheProgramsWhateverItIsHere(t *testing.T) {
 		t.Error("and the next is none any more")
 	}
 
+	// a key that asks for it with no prefix is the program's once it is pressed again, however soon and with no release told
+	c, _ = windowed(set(t, opened+"[keys.pane]\npass = \"ctrl_v\"\n"), 0)
+	served(c)
+	for range 2 {
+		if ms := pressed(t, c, "ctrl_v ctrl_v"); len(ms) != 1 || ms[0].Type() != wire.TypeInput || ms[0].(*wire.Input).Event.Rune != 'v' || c.passing {
+			t.Errorf("a key of its own pressed twice has the program given %v, and waits for the next: %v", ms, c.passing)
+		}
+	}
+
 	// over a menu that the pointer opened meanwhile the keys are that one's, and the next one behind it is the program's
 	c = begin(0)
 	pressed(t, c, "ctrl_b i")

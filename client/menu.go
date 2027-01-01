@@ -287,7 +287,7 @@ func (c *client) interrupt(s *session) {
 const nextPasses = "the next key goes to the program"
 
 // passesNext has the next key be the program's, whatever is bound to it here, the prefix too, as one that another alterm in
-// the pane has as well. The key that asked for it is not that one, as long as it is held.
+// the pane has as well. The key that asked for it behind the prefix is not that one, as long as it is held.
 func (c *client) passesNext(*session) {
 	c.passing, c.message, c.owed = true, nextPasses, true
 	c.echo.until = time.Now().Add(echoFor)

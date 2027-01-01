@@ -1696,6 +1696,9 @@ func (c *client) claim(ev terminal.Event) bool {
 	if bound {
 		c.command(s, cmd)
 	}
+	if c.passing && !lead { // by a key with no prefix: pressed again at once, that is the one to pass
+		c.echo.until = time.Time{}
+	}
 	if repeats && c.list == nil && c.typing == nil && cmd != config.CommandReload { // the two have every key, and that may have another prefix
 		c.leading, c.repeats, c.owed = true, true, true
 		c.tires.Reset(c.cfg.RepeatTime)
