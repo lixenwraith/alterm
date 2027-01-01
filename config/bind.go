@@ -69,7 +69,7 @@ func (cfg *Config) Rebind(b Rebinding, dry bool) (Rebound, error) {
 func (cfg *Config) edits(dry bool, by func(now *Config, was []byte) (is []byte, takes []string, err error)) (r Rebound, err error) {
 	now, err := cfg.Again()
 	if err != nil {
-		return r, fmt.Errorf("the settings file is refused as it is: %w", err)
+		return r, fmt.Errorf("the settings file has a mistake, and is not changed: %w", err)
 	}
 	now.closes()
 	if r.File = cmp.Or(now.File, Path()); r.File == "" {
@@ -94,7 +94,7 @@ func (cfg *Config) edits(dry bool, by func(now *Config, was []byte) (is []byte, 
 // Undo has the settings file be what it was before, where nothing else changed it since
 func (r *Rebound) Undo() error {
 	store := conf.FileStore{Path: r.File}
-	changed := errors.New("the settings file changed since")
+	changed := errors.New("not undone: the file was changed since")
 	if r.was == nil {
 		if is, err := store.Load(); err != nil || !bytes.Equal(is, r.is) {
 			return cmp.Or(err, changed)
@@ -174,7 +174,7 @@ func (r *reading) spells(c Command, as named) (keys []string) {
 func (cfg *Config) rebound(b Rebinding, was []byte) (is []byte, takes []string, err error) {
 	before, err := taken(was)
 	if err != nil {
-		return nil, nil, fmt.Errorf("the settings file is refused as it is: %w", err)
+		return nil, nil, fmt.Errorf("the settings file has a mistake, and is not changed: %w", err)
 	}
 	set := map[string][]string{} // each command's by its name
 	var gone []Bound             // which a default may have again
@@ -191,7 +191,7 @@ func (cfg *Config) rebound(b Rebinding, was []byte) (is []byte, takes []string, 
 					continue
 				}
 				if cfg.ByScript(name) {
-					return fmt.Errorf("%s has it by the script", name)
+					return fmt.Errorf("%s has it in alterm.lua", name)
 				}
 				keys, there := set[name]
 				if !there {
@@ -211,11 +211,11 @@ func (cfg *Config) rebound(b Rebinding, was []byte) (is []byte, takes []string, 
 		}
 		switch {
 		case cfg.ByScript(b.Name):
-			return nil, nil, errors.New("the script sets it")
+			return nil, nil, errors.New("alterm.lua sets it")
 		case to == cfg.Prefix:
 			return nil, nil, fmt.Errorf("it is %s", to)
 		case to == Chord{} || unfitAlone(to) && !isMark(to):
-			return nil, nil, fmt.Errorf("%s is typed too often to lead the others", to)
+			return nil, nil, fmt.Errorf("%s is typed too often to be the prefix", to)
 		}
 		for at := range Places {
 			if at != InMode { // whose it may be
@@ -231,9 +231,9 @@ func (cfg *Config) rebound(b Rebinding, was []byte) (is []byte, takes []string, 
 		c, as, ok := cfg.binding(b.Name)
 		switch {
 		case !ok:
-			return nil, nil, fmt.Errorf("%s is changed in the file alone", b.Name)
+			return nil, nil, fmt.Errorf("change %s in the file", b.Name)
 		case cfg.ByScript(b.Name):
-			return nil, nil, errors.New("the script sets it")
+			return nil, nil, errors.New("alterm.lua sets it")
 		}
 		at := tables[as.in].at
 		has := before.spells(c, as)
@@ -262,9 +262,9 @@ func (cfg *Config) rebound(b Rebinding, was []byte) (is []byte, takes []string, 
 			case b.In.Chord == Chord{}:
 				keys, comes = slices.Delete(keys, out, out+1), nil
 			case where(b.In) >= 0:
-				return nil, nil, fmt.Errorf("it has %s", b.In)
+				return nil, nil, errors.New("it has that key already")
 			case b.In.At == Alone && at == AfterPrefix && unfitAlone(b.In.Chord):
-				return nil, nil, fmt.Errorf("%s alone is for programs", b.In.Chord)
+				return nil, nil, fmt.Errorf("programs need %s; use it with the prefix or a modifier", b.In.Chord)
 			case out >= 0:
 				keys[out] = b.In.String()
 			default:
@@ -338,14 +338,14 @@ func (cfg *Config) rebound(b Rebinding, was []byte) (is []byte, takes []string, 
 		return nil, nil, errOthers
 	}
 	if lost := then.lacks(cfg); lost != "" {
-		return nil, nil, fmt.Errorf("%s needs a key that every terminal sends", lost)
+		return nil, nil, fmt.Errorf("%s would have no key that works in every terminal", lost)
 	}
 	slices.Sort(takes)
 	return is, slices.Compact(takes), nil
 }
 
 // errOthers is of a change that the settings file would read as more than
-var errOthers = errors.New("other settings would change by it: change it in the file")
+var errOthers = errors.New("that would change other settings too: change it in the file")
 
 // taken is take of this system's, with why it cannot be used
 func taken(data []byte) (r reading, err error) {
@@ -404,7 +404,7 @@ var needed = [...]struct {
 func arrives(k Chord) bool { return k != Chord{} && k.InBytes(KeysLegacy) == "" }
 
 // lacks is the first of those that has no key any more which arrives from every terminal, a window and one that sends bytes
-// alike, and in the help types nothing, where it had one in was; "" for none
+// alike, and in that window types nothing, where it had one in was; "" for none
 func (cfg *Config) lacks(was *Config) string {
 	has := func(cfg *Config, c Command, at Place) bool {
 		ok := func(at Place) bool {

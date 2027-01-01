@@ -380,7 +380,8 @@ techniques, a bullet each. Delete a note the code has since made impossible.
 - A key is added to `alterm.toml.default` with its comment above it or on its line, then to `document`, or a command's to
   `commands` by its table and its name there; `go test ./config -update` writes `defaults.go` and `alterm.lua.default` and adds the key to the two files beside, and one that
   `doc/settings.md` does not name fails there. A command's comment is on its line and says by itself what it does, with
-  no word of the line above: the list of the keys shows it so.
+  no word of the line above: the keys window shows it so, and whole in 80 columns, which is some 40 letters
+  (`TestTheKeysWindowFitsIn80Columns`).
 - A test's settings are laid over those of `config/configtest`, tmux's keys and no colors, and not over the defaults.
 - A test's settings are put together of texts: ahead of the first header a key is written whole (`keys.nested = true`), and
   a table that two of them have is refused as twice there. `[keys]` behind such a line is too, and `[keys.tab]` is not.

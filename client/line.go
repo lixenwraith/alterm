@@ -130,11 +130,11 @@ const (
 
 // What the strip says of a line
 const (
-	notShown = "not done: part of the line was not shown yet, which it is now"
-	lineLost = "the shell did not take the line: undo has it"
-	changed  = "not done: the prompt or the line changed by itself, and once more does it"
-	noAnswer = "this shell does not say what its line is: its own keys go on"
-	another  = "the shell's line changed: undo has this one"
+	notShown = "not run: part of it was not on the screen yet; press again to run it"
+	lineLost = "the shell did not take the line; undo brings it back"
+	changed  = "not run: the prompt or the line changed; press again to run it"
+	noAnswer = "this shell is not set up for line editing: doc/shell.md"
+	another  = "the shell's line changed; undo brings this one back"
 )
 
 // lineMost is the most bytes a line has here, as many as a shell can say of one

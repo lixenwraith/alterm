@@ -48,10 +48,10 @@ type verb struct {
 
 // verbs are alterm's commands; the first, of no name, is alterm alone
 var verbs = [...]verb{
-	{"", "", "show the group shown last, or a new one, main, where there is none", none, show},
-	{"attach", "<group | id>", "show a group, by its name, or session id", named, show},
-	{"new", "[-d] [-group name] [command]", "show a new tab running command, the shell with none, in the group shown last, or in the one named, made where there is none; with -d show nothing and print its session's id", fresh, begin},
-	{"ls", "", "list the groups, their tabs and the sessions in those, each with its shell's last command, and say once what a start brought back", none, func(cfg config.Config, _ client.Ask) error {
+	{"", "", "show the group shown last; with none, start one", none, show},
+	{"attach", "<group | id>", "show a group, by its name or a session's id", named, show},
+	{"new", "[-d] [-group name] [command]", "open a tab, running command or your shell;\n-d opens it unseen and prints its id", fresh, begin},
+	{"ls", "", "list groups, tabs and sessions", none, func(cfg config.Config, _ client.Ask) error {
 		lines, err := client.List(cfg)
 		for _, l := range lines {
 			fmt.Println(l)
@@ -64,9 +64,9 @@ var verbs = [...]verb{
 		}
 		return err
 	}},
-	{"kill", "[group | id]", "end every session of a group, by its name, or session id, or the one it is run in", killed, end},
-	{"update", "[server | client]", "put this alterm in the running server's place, its sessions kept, and then have every window and nested client start again as it; or the server alone, or the clients of a server that is this alterm already", updated, acts},
-	{"settings", "[-n]", "make the settings file, or add to it the keys it lacks, and say what was done; with -n say it alone", func(_ *client.Ask, args []string) error {
+	{"kill", "[group | id]", "end a group's sessions, or one session, or this one", killed, end},
+	{"update", "[server | client]", "have the running server and every window be this alterm;\nsessions are kept", updated, acts},
+	{"settings", "[-n]", "make the settings file, or add what yours lacks;\n-n only says what it would do", func(_ *client.Ask, args []string) error {
 		if dry = len(args) > 0 && args[0] == "-n"; dry {
 			args = args[1:]
 		}
@@ -74,25 +74,25 @@ var verbs = [...]verb{
 	}, nil},
 
 	// For a script, each on the pane it is run in or that -pane names by its session's id
-	{"split", "[-pane id] [-d] <side> [command]", "start command, the shell with none, in a pane left, right, up or down of one, and print its session's id; with -d the focus stays, and the tab shown", splitArgs(), acts},
-	{"type", "[-pane id] [-wait] [-enter] <text | ->", "type a text, its bytes as they are, or what comes in by standard input; with -wait once a shell reads a line there, with -enter and Enter behind it", typeArgs(), acts},
-	{"press", "[-pane id] <key>...", "press keys, as the settings name them", onPane(nil, pressArgs), acts},
-	{"read", "[-pane id] [-from n] [-to n] [-all] [-join] [-styles]", "print the screen's rows, or those from one to another, 0 the screen's first and history's below it, or all; with -join a line that wraps as one, with -styles what draws them", readArgs(), acts},
-	{"facts", "[-pane id] [name]...", "print what there is to tell of a pane, a name and its value in a line, or of those named the values alone", onPane(nil, factsArgs), acts},
-	{"focus", "[-pane id]", "give a pane the focus, and show its tab", onPane(nil, focusArgs), acts},
-	{"swap", "[-pane id] <id>", "have two panes change places", onPane(nil, swapArgs), acts},
-	{"send", "[-pane id] [-group name] [-tab n] | <side> <id>", "send a pane to a tab of its own, the last of its group or of the one named, or to the nth there, or to a side of another", sendArgs(), acts},
-	{"layout", "[-pane id] <beside | below | tiled | main>", "have the panes of a tab lie side by side, one below another, in rows, or the pane at the left and the rest at its right", onPane(nil, layoutArgs), acts},
-	{"sync", "[-pane id] <on | off>", "have what is typed in one pane of a tab typed in each, or no more", onPane(nil, syncArgs), acts},
+	{"split", "[-pane id] [-d] <side> [command]", "open a pane beside one and print its id; -d leaves the focus where it is", splitArgs(), acts},
+	{"type", "[-pane id] [-wait] [-enter] <text | ->", "type a text; -wait: once a shell is at its prompt; -enter: then Enter", typeArgs(), acts},
+	{"press", "[-pane id] <key>...", "press keys, by the names the settings use", onPane(nil, pressArgs), acts},
+	{"read", "[-pane id] [-from n] [-to n] [-all] [-join] [-styles]", "print a pane's screen, or its history", readArgs(), acts},
+	{"facts", "[-pane id] [name]...", "print what is known of a pane", onPane(nil, factsArgs), acts},
+	{"focus", "[-pane id]", "go to a pane", onPane(nil, focusArgs), acts},
+	{"swap", "[-pane id] <id>", "swap two panes", onPane(nil, swapArgs), acts},
+	{"send", "[-pane id] [-group name] [-tab n] | <side> <id>", "send a pane to another tab", sendArgs(), acts},
+	{"layout", "[-pane id] <beside | below | tiled | main>", "arrange a tab's panes", onPane(nil, layoutArgs), acts},
+	{"sync", "[-pane id] <on | off>", "type into all panes of a tab, or stop that", onPane(nil, syncArgs), acts},
 }
 
 func main() {
 	window := flag.Bool("window", false, "open a window")
 	nested := flag.Bool("nested", false, "draw in the terminal alterm was started from")
-	serve := flag.Bool("server", false, "be the server: a client starts one where none runs")
-	anyway := flag.Bool("anyway", false, "with -server, go on without what the settings are refused for, as the client that started it does")
-	again := flag.Int("again", 0, "be the client that an update starts again, which was as the file at this `descriptor` says")
-	file := flag.String("config", "", "read the settings from `file`, not "+config.Path()+", nor where there is none ./alterm.toml")
+	serve := flag.Bool("server", false, "(for alterm's own use)")
+	anyway := flag.Bool("anyway", false, "(for alterm's own use)")
+	again := flag.Int("again", 0, "(for alterm's own use, with a file's `descriptor`)")
+	file := flag.String("config", "", "read the settings from `file`, not\n"+config.Path()+", nor where there is none ./alterm.toml")
 	version := flag.Bool("version", false, "say which alterm this is, and which the server is that runs")
 	flag.Usage = usage
 	flag.Parse()
@@ -172,10 +172,7 @@ func usage() {
 	w := flag.CommandLine.Output()
 	fmt.Fprintln(w, "usage: alterm [-config file] [-window | -nested] [command]")
 	for _, v := range verbs {
-		if fmt.Fprintf(w, "  %-36s", v); len(v.String()) > 36 {
-			fmt.Fprintf(w, "\n  %36s", "")
-		}
-		fmt.Fprintf(w, " %s\n", v.does)
+		fmt.Fprintf(w, "  %s\n    \t%s\n", v, strings.ReplaceAll(v.does, "\n", "\n    \t")) // as flag has its own
 	}
 	flag.PrintDefaults()
 }

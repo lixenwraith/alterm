@@ -53,7 +53,7 @@ func (e *ScriptError) Error() string {
 		key = e.Key + ": "
 	}
 	if errors.Is(e.Err, lua.ErrNone) {
-		return fmt.Sprintf("%s is there and not read: %v", e.Name, e.Err)
+		return fmt.Sprintf("%s is not used: %v", e.Name, e.Err)
 	}
 	return fmt.Sprintf("%s%s: %s%v", e.Name, at, key, e.Err)
 }
@@ -359,7 +359,7 @@ func (s *Script) run(args []any) error {
 	c, ok := s.cfg.command(name)
 	switch {
 	case !ok:
-		return fmt.Errorf("%q %s", name, noCommand)
+		return fmt.Errorf(noCommand, name)
 	case c >= Commands && s.cfg.Programs[c-Commands].By != nil:
 		return fmt.Errorf("%s is a function itself", name)
 	case len(s.runs) == runsMost:

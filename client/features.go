@@ -15,7 +15,7 @@ import (
 // lacks is why a command of the command line's is not done, where it needs a feature that is off
 func lacks(cfg *config.Config, f config.Features) error {
 	if off := cfg.Off & f; off != 0 {
-		return errors.New(off.Is(false))
+		return errors.New(off.Lacking())
 	}
 	return nil
 }
@@ -138,7 +138,7 @@ func (c *client) has(items []item, s *session) (all []item) {
 	return all
 }
 
-// switches turns the feature of a row of the list of the keys on, or off, in the settings file. It counts at once, but for
+// switches turns the feature of a row of the keys window on, or off, in the settings file. It takes effect at once, but for
 // sessions, which the server has read: a menu says so, and has it read them again.
 func (c *client) switches(l *listing, b config.Binding) {
 	at := l.view.Below()
@@ -160,11 +160,13 @@ func (c *client) switches(l *listing, b config.Binding) {
 		return
 	}
 	c.message = ""
-	warns, says := note("this counts once alterm's server restarts"), note("no program ends by that")
+	warns, says := note("takes effect when alterm's server restarts"), note("your programs keep running")
 	warns.warns = true
 	c.opensOver(l, at, is, []item{warns, says, {},
 		{says: "Restart the server now", does: config.None, by: func(c *client, _ *session) { c.list = l; c.restarts() }},
-		{says: "Later", does: config.None, by: func(c *client, _ *session) { c.list, c.message = l, is+" at the server's next start" }}})
+		{says: "Later", does: config.None, by: func(c *client, _ *session) {
+			c.list, c.message = l, fmt.Sprintf("sessions will be %s after the server restarts", map[bool]string{true: "on", false: "off"}[!b.On])
+		}}})
 }
 
 // restarts has the server read its settings again, by becoming the alterm that this one is, its sessions kept, as `alterm
@@ -175,7 +177,7 @@ func (c *client) restarts() {
 	if c.restarting {
 		return
 	}
-	c.restarting, c.message, c.owed = true, "the server restarts", true
+	c.restarting, c.message, c.owed = true, "restarting the server \u2026", true
 	cfg, by, done := c.cfg, c.restart, c.restarted
 	go func() {
 		_, err := by(cfg)
@@ -221,7 +223,7 @@ func (c *client) goesBy(text string) {
 		c.owed = true
 	}
 	if rebegun {
-		c.adds("the server restarted: " + config.FeatureSessions.Is(is.Sessions))
+		c.adds("the server has restarted: " + config.FeatureSessions.Is(is.Sessions))
 	}
 	switch says := first || rebegun || strings.HasPrefix(c.message, settingsRead); {
 	case !says:
@@ -240,5 +242,5 @@ func (c *client) notYet() string {
 	case c.served.Other(&c.cfg):
 		return ", but the server reads another settings file"
 	}
-	return ", at the server's next start"
+	return ", after the server restarts"
 }

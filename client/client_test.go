@@ -1105,7 +1105,7 @@ func TestAnotherGuardIsAskedForToABound(t *testing.T) {
 		c.event(terminal.Event{Type: terminal.EventGuardLost, Err: errors.New("terminal: the guard ended: killed")})
 		says := ""
 		if n > guardsMost {
-			says = "a kill leaves this terminal raw: the guard ended: killed"
+			says = "if alterm is killed this terminal needs `reset`: the guard ended: killed"
 		}
 		keys := slices.Repeat([]terminal.KeyReport{terminal.KeyReportFull}, 1+min(n, guardsMost))
 		if c.message != says || c.owed != (says != "") || !slices.Equal(h.keys, keys) {
@@ -1863,7 +1863,7 @@ func TestTheLinkUnderThePointerIsShownAndOpened(t *testing.T) {
 	const cols, rows = 60, 7
 	const fails = rows - 1
 	uris := [rows]string{`http://a/ b"c'd$(id)` + "`e`;f&|*\\", "https:-rf", "", "-http://a", "file:///etc/passwd", "http://a/\x7f", "http://fails"}
-	says := [rows]string{3: notOpened + "links.schemes has no -http", 4: notOpened + "links.schemes has no file",
+	says := [rows]string{3: notOpened + "-http is not in links.schemes", 4: notOpened + "file is not in links.schemes",
 		5: notOpened + "its URI holds a control character", fails: notOpened + "links.opener: exit status 3"}
 	var screen, runs []string
 	for y := range rows {
@@ -2953,9 +2953,9 @@ func TestTheStripHasARowForTwoTabsAndIsOverOnesLastAsItSays(t *testing.T) {
 				says, want := "nothing", "" // what is over the tabs, and what the strip then holds
 				switch {
 				case c.list == nil && c.focus.mode != nil && c.typing != nil:
-					says, want = "a text typed", " "+asks[c.typing.back]+": "
+					says, want = "a text typed", " "+asks[c.typing.back][:12] // as much of either as 40 columns have
 				case c.message != "":
-					says, want = "a message", " "+c.message
+					says, want = "a message", " "+c.message[:min(len(c.message), 24)]
 				case c.list != nil:
 					says = "a list"
 				case link:
@@ -3048,11 +3048,11 @@ func TestTheRowTheStripComesOverIsThePointersButBeneathWhatIsSaid(t *testing.T) 
 			over(c, d, "the pointer over a link there", " x://1")
 			theirs("a press on the link", place.row, true)
 			c.event(down(place.row, terminal.ModCtrl|terminal.ModShift))
-			over(c, d, "it clicked", " "+notOpened+"links.schemes has no x")
+			over(c, d, "it clicked", " "+notOpened+"x is not in links.schemes")
 			theirs("a press on the message", place.row, false)
 			theirs("a press beside it", place.beside, true)
 			c.event(pointer(4, place.row, terminal.MouseBtnNone, terminal.MouseActionMove, 0))
-			over(c, d, "the pointer moved beneath it", " "+notOpened+"links.schemes has no x")
+			over(c, d, "the pointer moved beneath it", " "+notOpened+"x is not in links.schemes")
 			c.event(pointer(3, 5, terminal.MouseBtnNone, terminal.MouseActionMove, 0))
 			over(c, d, "the pointer over a link shown", " x://1")
 		}

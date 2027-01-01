@@ -13,37 +13,35 @@ A window, or the terminal alterm was started from, is a client of it and shows
 one group:
 what one showed is found again, as it was left, from another.
 The first client starts the server, which ends with its last session.
-One that starts after a reboot, a logout or a crash brings the groups, tabs and
-panes back, each pane a new shell in the directory it had, whose first line says
-from when it is and what was lost.
+After a reboot, a logout or a crash alterm opens the same groups, tabs and panes
+again, each pane a new shell in the directory it had, whose first line says from
+when it is and what was lost.
 .SH COMMANDS
 .TP
 .B alterm
-Show the group shown last, or a new one, main, where there is none.
+Show the group shown last; with none, start one.
 .TP
 .BI "alterm attach " "group" " | " "id"
-Show a group, by its name, or a session, by its id, which every number is.
+Show a group, by its name or a session's id, which every number is.
 .TP
 .BI "alterm new \fR[\fB\-d\fR] [\fB\-group " name "\fR] [\fIcommand\fR]"
-Show a new tab running a command, the shell with none, in the group shown last,
-or in the one named, made where there is none.
+Open a tab, running a command or your shell, in the group shown last, or in the one named, made where
+there is none.
 With
 .B \-d
-show nothing and print its session's id: the tab is in the group of the pane this is run in,
-or in the one named.
+open it unseen and print its session's id: the tab is in the group of the pane this is run in, or in the
+one named.
 .TP
 .B alterm ls
-List the groups, their tabs and the sessions in those, each with how its shell's last command
-ended, how long it took and when it began, and say once what a start brought back, and what it
-could not.
+List groups, tabs and sessions, each with how its shell's last command ended, how long it took and when
+it began, and say once what a start brought back, and what it could not.
 .TP
 .BI "alterm kill \fR[" "group" " | " "id" "\fR]"
-End every session of a group, by its name, or the session of an id, or with neither
-the one it is run in.
+End a group's sessions, by its name, or one session, by its id, or with neither the one it is run in.
 .TP
 .BR "alterm update " [ server " | " client ]
-Put this alterm in the running server's place, its sessions kept, and then have every window and every client nested in a
-terminal start again as this alterm, each on the group it showed.
+Have the running server and every window, and every client nested in a terminal, be this alterm; sessions are kept, and
+each client shows the group it showed.
 With
 .B server
 the server alone: a client goes on as it was, but one that this server's messages are strange to starts again too.
@@ -52,12 +50,12 @@ With
 the clients alone, of a server that is this very alterm already.
 .TP
 .BR "alterm settings " [ \-n ]
-Make the settings file where there is none, with every setting and what it is, and else add to it the
-keys it lacks, with their comments, and say what was done, by its lines.
+Make the settings file, with every setting and what it is, or add what yours lacks, and say what was
+done, by its lines.
 One from before v0.50.0 is written anew with its values, and kept beside as it was.
 With
 .B \-n
-say it alone, and write nothing.
+only say what it would do.
 .SH COMMANDS FOR A SCRIPT
 Each acts on the pane that
 .BI "\-pane " id
@@ -67,25 +65,25 @@ It ends with 0 once that is done, with 1 where the server does not do it, and sa
 where its arguments are none it takes.
 .TP
 .BI "alterm split \fR[\fB\-pane " id "\fR] [\fB\-d\fR] \fBleft\fR|\fBright\fR|\fBup\fR|\fBdown\fR [" command \fR]
-Start a command, the shell with none, in a pane on that side of it, with half its room, and print
-its session's id.
+Open a pane on that side of it, with half its room, running a command or your shell, and print its
+session's id.
 With
 .B \-d
-the focus stays, and the tab shown.
+leave the focus where it is, and the tab shown.
 .TP
 .BI "alterm type \fR[\fB\-pane " id "\fR] [\fB\-wait\fR] [\fB\-enter\fR] " "text" " | " "\-"
 Type a text, its bytes as they are, or what comes in by the standard input.
 With
 .B \-wait
-once a shell reads a line there, ten seconds at most, and with
+once a shell is at its prompt, ten seconds at most, and with
 .B \-enter
-and Enter behind it.
+then Enter.
 .TP
 .BI "alterm press \fR[\fB\-pane " id "\fR] " key \fR...
-Press keys, by the names the settings file has for them.
+Press keys, by the names the settings use.
 .TP
 .BI "alterm read \fR[\fB\-pane " id "\fR] [\fB\-from " n "\fR] [\fB\-to " n "\fR] [\fB\-all\fR] [\fB\-join\fR] [\fB\-styles\fR]"
-Print the rows of its screen, or those from one to another, 0 the screen's first and \-1 history's
+Print its screen, or its history: the rows from one to another, 0 the screen's first and \-1 history's
 newest, or all there are; with
 .B \-join
 a line that wraps as one, and with
@@ -93,14 +91,13 @@ a line that wraps as one, and with
 the sequences that draw them.
 .TP
 .BI "alterm facts \fR[\fB\-pane " id "\fR] [" name \fR]...
-Print what there is to tell of it, a name and its value in a line, or of those named the values
-alone.
+Print what is known of it, a name and its value in a line, or of those named the values alone.
 .TP
 .BI "alterm focus \fR[\fB\-pane " id \fR]
-Give it the focus, and show its tab.
+Go to it, and show its tab.
 .TP
 .BI "alterm swap \fR[\fB\-pane " id "\fR] " id
-Have it change places with another.
+Swap it with another.
 .TP
 .BI "alterm send \fR[\fB\-pane " id "\fR] [\fB\-group " name "\fR] [\fB\-tab " n \fR]
 Send it to a tab of its own, the last of its group or of the one named, made where there is none, or
@@ -110,11 +107,11 @@ to the tab at that place there.
 Send it to a side of another.
 .TP
 .BI "alterm layout \fR[\fB\-pane " id "\fR] \fBbeside\fR|\fBbelow\fR|\fBtiled\fR|\fBmain"
-Have the panes of its tab lie side by side, one below another, in rows of as many, or it in the left
-half and the rest beside it.
+Arrange the panes of its tab side by side, one below another, in rows of as many, or it in the left half
+and the others on the right.
 .TP
 .BI "alterm sync \fR[\fB\-pane " id "\fR] \fBon\fR|\fBoff"
-Have what is typed in one pane of its tab typed in each, or no more.
+Type into all panes of its tab, or stop that.
 .SH OPTIONS
 .TP
 .BI \-config " file"
@@ -128,10 +125,10 @@ Open a window.
 Draw in the terminal alterm was started from.
 .TP
 .B \-server
-Be the server, which a client starts where none runs.
+For alterm's own use: the server, which a client starts where none runs.
 .TP
 .B \-anyway
-With
+For alterm's own use: with
 .BR \-server ,
 go on without what the settings are refused for, as the client that started it does.
 .TP
@@ -139,7 +136,7 @@ go on without what the settings are refused for, as the client that started it d
 Say which alterm this is, and which the server is that runs.
 .TP
 .BI "\-again " descriptor
-Be the client that
+For alterm's own use: the client that
 .B alterm update
 starts again, which was as the file open at this descriptor says.
 .PP
@@ -150,31 +147,62 @@ nor
 alterm is nested where it is started from a terminal, and a window from a
 desktop.
 .SH KEYS
-Commands follow a prefix, the backtick, by default, which pressed twice is typed:
+Most commands take two keys, one after the other: the prefix, the backtick by default, then a key.
+The prefix pressed twice is typed.
+.PP
+.BR F1 ,
+or the prefix and
+.BR ? ,
+opens the keys window: every command with its keys and what it does, to look one up, run it or change its keys.
+.PP
+The prefix and
+.B i
+send the next key to the program, whatever it does in alterm.
+.PP
+Others behind the prefix:
 .B c
 a new tab,
 .B n
 and
 .B p
-the next and the one before,
+the next and the previous one,
 .B \e
 and
 .B \-
-a pane at the right and below, Alt with h, j, k and l to go to another,
+a pane on the right and below,
 .B C
 a new group of tabs,
 .B s
 the list of groups, tabs and panes,
 .B x
-the end of the session shown,
+closes the pane,
 .B [
-a selection by keys, and
+selects text with the keys, and
 .B d
-detaches: the client ends, and all it showed goes on.
-.B ?
-shows every command with its keys and what it does, to look one up or run it.
+leaves: the client ends, and all it showed goes on.
+Alt with h, j, k and l goes to another pane.
 The settings file has them all under
 .BR [keys] .
+.SH FEATURES
+.B [features]
+of the settings turns off parts of alterm, each by itself, and so do the first rows of the keys window:
+.TP
+.BR groups ", " tabs ", " panes
+More than one of these.
+With all three off the prefix goes to the program, and
+.B F1
+opens the keys window.
+.TP
+.B strip
+The row with the tabs.
+.TP
+.B sessions
+Programs keep running when a window closes.
+Without it they end with their window, and nothing is brought back.
+.TP
+.B passthrough
+Off by default.
+With it on, programs get every key but the prefix.
 .SH ENVIRONMENT
 .TP
 .B TERMINAL_WINDOW

@@ -43,22 +43,22 @@ func TestASearchsTextIsTypedOnTheStrip(t *testing.T) {
 		}
 	}
 	pressed(t, c, "ctrl_shift_f")
-	typed("begun", "search back: ")
+	typed("begun", "search older lines: ")
 	pressed(t, c, "e r r O")
-	typed("typed", "search back: errO")
+	typed("typed", "search older lines: errO")
 	pressed(t, c, "ctrl_x f5 up alt_x")
 	c.event(terminal.Event{Type: terminal.EventKey, Key: terminal.KeyRune, Rune: 'x', Report: terminal.KeyReportFull})
 	c.event(terminal.Event{Type: terminal.EventKey, Key: terminal.KeyRune, Rune: 'x', Modifiers: terminal.ModAlt})
-	typed("keys that type nothing", "search back: errO")
+	typed("keys that type nothing", "search older lines: errO")
 	c.event(terminal.Event{Type: terminal.EventKey, Key: terminal.KeyRune, Rune: 'ё'})
 	c.event(terminal.Event{Type: terminal.EventKey, Key: terminal.KeyKP7, Text: "7", Report: terminal.KeyReportFull})
-	typed("a key as a legacy terminal has it, and the keypad's", "search back: errOё7")
+	typed("a key as a legacy terminal has it, and the keypad's", "search older lines: errOё7")
 	pressed(t, c, "backspace ctrl_h backspace")
-	typed("erased", "search back: err")
+	typed("erased", "search older lines: err")
 	c.event(terminal.Event{Type: terminal.EventPaste, Text: "or\x1b: \xffno\r\nsuch file"})
-	typed("a paste", "search back: error: no")
+	typed("a paste", "search older lines: error: no")
 	pressed(t, c, "ctrl_b /")
-	typed("another begun", "search forth: ")
+	typed("another begun", "search newer lines: ")
 	d.boards[terminal.SelectionClipboard] = strings.Repeat("ab ", 400)
 	pressed(t, c, "ctrl_shift_v")
 	for len(d.events) > 0 {
@@ -70,7 +70,7 @@ func TestASearchsTextIsTypedOnTheStrip(t *testing.T) {
 	if pressed(t, c, "z é"); len(c.typing.text) != wire.MaxText {
 		t.Errorf("a key types past that, to %d", len(c.typing.text))
 	}
-	if text, cursor := stripOf(d.fake); !strings.HasPrefix(text, " search forth: ") || !strings.HasSuffix(text[:cursor], c.typing.text[wire.MaxText-9:]) || text[cursor] != ' ' {
+	if text, cursor := stripOf(d.fake); !strings.HasPrefix(text, " search newer lines: ") || !strings.HasSuffix(text[:cursor], c.typing.text[wire.MaxText-9:]) || text[cursor] != ' ' {
 		t.Errorf("of a long text the strip shows %q, the cursor at %d; want its end before that", text, cursor)
 	}
 	if pressed(t, c, "escape"); c.focus.mode != nil {
@@ -308,7 +308,7 @@ func TestASearchShowsWhatAPlainScanFinds(t *testing.T) {
 					}
 				default:
 					none++
-					if c.message != reaches[back]+text || !sized && (c.focus.sel != sel || c.cursor(s) != cursor) {
+					if c.message != "no "+text+reaches[back] || !sized && (c.focus.sel != sel || c.cursor(s) != cursor) {
 						t.Fatalf("%s: there is none, the strip says %q, %+v is selected, was %+v, the cursor goes from %+v to %+v", name, c.message, c.focus.sel, sel, cursor, c.cursor(s))
 					}
 				}
@@ -380,7 +380,7 @@ func TestASearchsAnswerIsOfTheLinesThereAre(t *testing.T) {
 	pressed(t, c, "n")
 	pressed(t, c, "escape n")
 	gone = at(-200, 0, 1)
-	if ms := answer(gone); len(ms) > 0 || c.message != reaches[true]+"l" || c.focus.mode.out != 0 {
+	if ms := answer(gone); len(ms) > 0 || c.message != "no l up to the oldest line" || c.focus.mode.out != 0 {
 		t.Errorf("back to a line let go of, the server is told %v and the strip says %q", ms, c.message)
 	}
 

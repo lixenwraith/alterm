@@ -66,7 +66,7 @@ func TestAClientTellsAnOlderServerFromANewer(t *testing.T) {
 		want    string
 	}{
 		{"older", []func(net.Conn){hello(wire.Version - 1)}, "`alterm update`"},
-		{"newer", []func(net.Conn){hello(wire.Version + 1)}, "leave its sessions or use that version"},
+		{"newer", []func(net.Conn){hello(wire.Version + 1)}, "the server is a newer alterm than this one: use that alterm"},
 		{"closed on, then there", []func(net.Conn){closes, hello(wire.Version)}, ""},
 		{"closed on for ever", []func(net.Conn){closes, closes, closes}, "the server's hello: "},
 	} {
@@ -170,7 +170,7 @@ func TestAServerAskedToBeReplacedIsBelieved(t *testing.T) {
 	if path := <-asked; !strings.HasPrefix(path, "/") {
 		t.Errorf("the server is asked to become %q", path)
 	}
-	if _, err := UpdateServer(unthemed()); err == nil || !strings.Contains(err.Error(), "goes on as it was: no room") {
+	if _, err := UpdateServer(unthemed()); err == nil || !strings.Contains(err.Error(), "not updated: no room") {
 		t.Errorf("refused: %v", err)
 	}
 	if _, err := UpdateServer(unthemed()); err == nil || !strings.Contains(err.Error(), "older than v0.21.0") {

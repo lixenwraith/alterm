@@ -217,7 +217,7 @@ on.back = function() alterm.run("no such") end`, "a.lua", false)
 		{"key", func() (any, error) { c, err := work.By.Runs(facts, false); return c, err }, fmt.Sprint([]Command{CommandSplitRight, Commands, CommandPaste})},
 		{"ended", func() (any, error) { c, err := cfg.On.Ended.By.Runs(facts, true); return c, err }, "a.lua, line 10: on.ended: pane.close is run by a key alone"},
 		{"itself", func() (any, error) { c, err := cfg.On.Focus.By.Runs(facts, true); return c, err }, "a.lua, line 11: on.focus: program.work is a function itself"},
-		{"unknown", func() (any, error) { c, err := cfg.On.Back.By.Runs(facts, true); return c, err }, `a.lua, line 12: on.back: "no such" is no command, as "tab.next" is, nor a program, as "program.lock"`},
+		{"unknown", func() (any, error) { c, err := cfg.On.Back.By.Runs(facts, true); return c, err }, `a.lua, line 12: on.back: there is no command "no such"; commands are named as tab.next, programs as program.lock`},
 	} {
 		if gave, err := c.f(); err != nil && err.Error() != c.gave || err == nil && fmt.Sprintf("%v", gave) != c.gave && !strings.Contains(c.gave, fmt.Sprintf("%d", gave)) {
 			t.Errorf("%s gives %v, %v, not %s", c.of, gave, err, c.gave)
@@ -237,7 +237,7 @@ on.back = function() alterm.run("no such") end`, "a.lua", false)
 		"strip.left = { { text = 'a', when = print } }":    "a.lua, line 1: print is not there for a script",
 		"programs.a = { run = { function() end } }":        "a.lua, line 1: programs.a.run[0]: it takes no function",
 		"\n\nstrip.left = { { text = 'a', style = 'x' } }": "a.lua, line 3: strip.left[0].style: \"x\" is no style as \"bold #rrggbb on #rrggbb\" is, or a part of that",
-		"\nkeys.prefix = ''\nkeys.tab.new = 'prefix c'":    "a.lua, line 3: keys.tab.new: c types, which a key pressed alone must not, and there is no prefix",
+		"\nkeys.prefix = ''\nkeys.tab.new = 'prefix c'":    "a.lua, line 3: keys.tab.new: c is typed into programs, and there is no prefix to lead it",
 		"session.history = 5":                              "a.lua, line 1: session.history: it is the server's, which reads the settings file alone",
 		"\nsession = { shell = 'sh' }":                     "a.lua, line 2: session.shell: it is the server's, which reads the settings file alone",
 		"cursor.colour = 1":                                "a.lua, line 1: unknown key \"cursor.colour\"",
@@ -296,7 +296,7 @@ func TestTheScriptIsBesideTheSettings(t *testing.T) {
 		t.Error(n, err)
 	}
 	t.Setenv("PATH", dir)
-	if _, err := size(""); err == nil || err.Error() != "alterm.lua is there and not read: there is no Lua 5.4 or later here" {
+	if _, err := size(""); err == nil || err.Error() != "alterm.lua is not used: Lua 5.4 or later is not installed" {
 		t.Error(err)
 	}
 }

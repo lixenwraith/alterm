@@ -501,7 +501,7 @@ func (c *client) take(s *session, first int64, came []view.Line) {
 // What the strip says of a paste asked for nested, and of a copy asked for that the
 // terminal or the window took none of
 const (
-	noPaste   = "in a terminal, paste with its own keys"
+	noPaste   = "paste with your terminal's own keys"
 	notCopied = "not copied: too long"
 )
 
@@ -545,7 +545,7 @@ func (c *client) copy(sel terminal.Selection, text string) bool {
 
 // What the strip says where there is no copy to list
 const (
-	noneKept   = "no copy is kept: clipboard.kept is 0"
+	noneKept   = "copies are not remembered: clipboard.kept is 0"
 	noneCopied = "nothing was copied yet"
 )
 

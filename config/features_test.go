@@ -190,11 +190,11 @@ func TestAFeatureIsSwitchedInTheFile(t *testing.T) {
 			t.Errorf("%s: the file is changed to\n%s", what, is)
 		}
 	}
-	refused("a file that is refused", "features.tabs = 3\n", "refused as it is")
+	refused("a file that is refused", "features.tabs = 3\n", "has a mistake")
 	needsLua(t)
 	script := filepath.Join(filepath.Dir(Path()), "alterm.lua")
 	os.WriteFile(script, []byte("features.tabs = true\n"), 0o600)
-	refused("a script that sets it", "features.tabs = true\n", "the script")
+	refused("a script that sets it", "features.tabs = true\n", "alterm.lua sets it")
 	os.WriteFile(script, []byte("features.sessions = false\n"), 0o600)
 	if cfg, _ := Load(""); true {
 		if _, err := cfg.Scripted(); err == nil || !strings.Contains(err.Error(), "features.sessions: it is the server's") {

@@ -324,7 +324,7 @@ func readStrip(t *strip, refuse func(key, format string, v ...any), pick func(ke
 			}
 			if p.Run != nil {
 				if read.Run = p.Run; len(p.Run) == 0 || p.Run[0] == "" {
-					refuse(key+".run", "it names no program")
+					refuse(key+".run", "no program is named")
 				}
 				kinds++
 			}

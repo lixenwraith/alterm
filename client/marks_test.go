@@ -358,12 +358,12 @@ func TestEachCommandAsksForItsMarks(t *testing.T) {
 	}{
 		{"the prompt before", "alt_a", 0, 0, []step{{prompt, true, at(0, 0), true, at(-7, 0), -1, 0}}, 7, "", "", ""},
 		{"and before that", "alt_a", 7, 0, []step{{prompt, true, at(-7, 0), true, at(-60, 9), -1, 0}}, 60, "", "", ""},
-		{"with none", "alt_a", 7, 0, []step{{prompt, true, at(-7, 0), false, at(0, 0), -1, 0}}, 7, "", "no prompt above", ""},
+		{"with none", "alt_a", 7, 0, []step{{prompt, true, at(-7, 0), false, at(0, 0), -1, 0}}, 7, "", "no older prompt", ""},
 		{"the one after", "alt_b", 7, 0, []step{{prompt, false, at(-7, 80), true, at(-3, 0), -1, 0}}, 3, "", "", ""},
 		{"on the live screen", "alt_b", 3, 0, []step{{prompt, false, at(-3, 80), true, at(20, 0), -1, 0}}, 0, "", "", ""},
-		{"which shows it", "alt_b", 0, 0, []step{{prompt, false, at(0, 80), true, at(20, 0), -1, 0}}, 0, "", "no prompt below", ""},
-		{"let go of since", "alt_a", 7, 0, []step{{prompt, true, at(-7, 0), true, at(-101, 0), -1, 0}}, 7, "", "no prompt above", ""},
-		{"on the alternate screen", "ctrl_b a", 0, core.ModeAltScreen, []step{{prompt, true, at(0, 0), false, at(0, 0), -1, 0}}, 0, "", "no prompt above", ""},
+		{"which shows it", "alt_b", 0, 0, []step{{prompt, false, at(0, 80), true, at(20, 0), -1, 0}}, 0, "", "no newer prompt", ""},
+		{"let go of since", "alt_a", 7, 0, []step{{prompt, true, at(-7, 0), true, at(-101, 0), -1, 0}}, 7, "", "no older prompt", ""},
+		{"on the alternate screen", "ctrl_b a", 0, core.ModeAltScreen, []step{{prompt, true, at(0, 0), false, at(0, 0), -1, 0}}, 0, "", "no older prompt", ""},
 		{"by the mode's own key", "ctrl_b [ k k [", 0, 0, []step{{prompt, true, at(21, 0), true, at(12, 0), -1, 0}}, 0, "12 0", "", ""},
 		{"out of its view", "ctrl_b [ H ]", 60, 0, []step{{prompt, false, at(-60, 0), true, at(-30, 2), -1, 0}}, 30, "-30 2", "", ""},
 		{"what failed", "alt_c", 0, 0, []step{{failed, false, at(23, 80), false, at(0, 0), -1, 0}, {failed, true, at(23, 81), true, at(15, 0), 3, 2},
@@ -386,7 +386,7 @@ func TestEachCommandAsksForItsMarks(t *testing.T) {
 		{"of the one before an empty prompt", "alt_e", 20, 0, []step{{output, true, at(-20, 81), true, at(-40, 0), -1, 0}, {prompt, true, at(-20, 81), true, at(-20, 0), -1, 0}, {output, false, at(-20, 0), true, at(-9, 0), -1, 0},
 			{prompt, false, at(-20, 0), true, at(-19, 0), -1, 0}, {end, false, at(-40, -1), true, at(-39, 0), 0, 0}, {prompt, false, at(-40, -1), true, at(-39, 0), -1, 0}}, 20, "", "output copied: 1 line", "line 60"},
 		{"its command line", "alt_g", 0, 0, []step{{output, true, at(23, 81), true, at(10, 0), -1, 0}, {line, true, at(10, 0), true, at(9, 5), -1, 0}}, 0, "", "command copied: 109", "109"},
-		{"that is not marked", "alt_f", 0, 0, []step{{output, true, at(23, 81), true, at(10, 0), -1, 0}, {line, true, at(10, 0), false, at(0, 0), -1, 0}}, 0, "", "its command line is not marked", ""},
+		{"that is not marked", "alt_f", 0, 0, []step{{output, true, at(23, 81), true, at(10, 0), -1, 0}, {line, true, at(10, 0), false, at(0, 0), -1, 0}}, 0, "", "its command line is not known", ""},
 	} {
 		cfg := set(t, strings.Replace(markKeys, "\"alt_a\"", "[\"prefix a\", \"alt_a\"]", 1))
 		cl, d := windowed(cfg, c.mode|core.ModeCursorVisible)

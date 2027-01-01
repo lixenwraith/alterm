@@ -155,7 +155,7 @@ const (
 	CommandKeys         // list every command with its keys and what it does, to run one
 	CommandListChoose   // show the one chosen, over the list alone
 	CommandListLeave    // leave the list, over it alone
-	CommandListChange   // change the keys of the one chosen, over the list of the keys alone
+	CommandListChange   // change the keys of the one chosen, over the keys window alone
 	CommandPageUp       // scroll history back a page
 	CommandPageDown     // and forth
 	CommandLineUp       // back a line
@@ -1686,7 +1686,7 @@ func (f file) config(given ...[allTables]spelled) (Config, faults) {
 		}
 	}
 	if len(f.Links.Opener) == 0 || f.Links.Opener[0] == "" {
-		refuse("links.opener", "it names no program")
+		refuse("links.opener", "no program is named")
 	}
 	for _, font := range f.Fonts.Fallback {
 		if !filepath.IsAbs(font) && !family(font) {
@@ -1763,7 +1763,7 @@ func (f file) config(given ...[allTables]spelled) (Config, faults) {
 			place = pick(key+".place", *p.Place, programPlaces[:])
 		}
 		if len(p.Run) == 0 || p.Run[0] == "" {
-			refuse(key+".run", "it names no program")
+			refuse(key+".run", "no program is named")
 		}
 		cfg.Programs = append(cfg.Programs, Program{Name: name, Run: p.Run, Tab: place == 0})
 	}
@@ -1772,7 +1772,7 @@ func (f file) config(given ...[allTables]spelled) (Config, faults) {
 		switch {
 		case name == "":
 		case !ok:
-			refuse(key, "%q %s", name, noCommand)
+			refuse(key, noCommand, name)
 		case slices.Contains(byHand[:], c):
 			refuse(key, "%s is run by a key alone", name)
 		}
@@ -1784,7 +1784,7 @@ func (f file) config(given ...[allTables]spelled) (Config, faults) {
 		if c, ok := cfg.command(name); ok {
 			cfg.Repeats = append(cfg.Repeats, c)
 		} else {
-			refuse("keys.repeats", "%q %s", name, noCommand)
+			refuse("keys.repeats", noCommand, name)
 		}
 	}
 	within("restore.every", f.Restore.Every, 0, keepMost)
@@ -1794,7 +1794,7 @@ func (f file) config(given ...[allTables]spelled) (Config, faults) {
 		for i, line := range f.Restore.Programs[name] {
 			at := fmt.Sprintf("%s[%d]", key, i)
 			if len(line.Run) == 0 || line.Run[0] == "" {
-				clash(at+".run", key, "it names no program")
+				clash(at+".run", key, "no program is named")
 			}
 			if slices.ContainsFunc(line.Run, func(word string) bool { return strings.ContainsFunc(word, unicode.IsControl) }) {
 				clash(at+".run", key, "it holds a control character, which a shell would act on")
@@ -1870,13 +1870,13 @@ func (f file) config(given ...[allTables]spelled) (Config, faults) {
 			case leads:
 				clash(name(), "keys.prefix", "%s is the prefix, which pressed twice is sent to the program", k)
 			case at == Alone && k.Types():
-				refuse(name(), "%s types, which a key pressed alone must not: %q is behind the prefix", k, prefixed+k.String())
+				refuse(name(), "%s is typed into programs; write %q", k, prefixed+k.String())
 			case places[1] == Alone && k.Types():
-				clash(name(), "keys.prefix", "%s types, which a key pressed alone must not, and there is no prefix", k)
+				clash(name(), "keys.prefix", "%s is typed into programs, and there is no prefix to lead it", k)
 			case at == OverText && k.Types():
 				refuse(name(), "%s types, which over a text typed is that text", k)
 			case taken >= 0:
-				refuse(name(), "%s is %s's key", spelledPressed(k.String(), at), cfg.name(owner[key{k, places[taken]}]))
+				refuse(name(), "%s is already %s's", spelledPressed(k.String(), at), cfg.name(owner[key{k, places[taken]}]))
 			default:
 				cfg.Keys[at][c] = append(cfg.Keys[at][c], k)
 				for _, p := range places {
@@ -1925,7 +1925,7 @@ func spelledPressed(key string, at Place) string {
 }
 
 // noCommand is what a refusal says of a name that is no command's
-const noCommand = `is no command, as "tab.next" is, nor a program, as "program.lock"`
+const noCommand = "there is no command %q; commands are named as tab.next, programs as program.lock"
 
 // command is the one of alterm's or of cfg's programs that a key runs whatever is shown, by its name
 func (cfg *Config) command(name string) (Command, bool) {

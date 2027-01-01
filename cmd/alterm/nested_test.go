@@ -274,7 +274,7 @@ func TestAGuardThatEndsFirstIsAskedForAgain(t *testing.T) {
 		_, guard = o.guarded(guard)
 		unix.Kill(guard, unix.SIGKILL)
 	}
-	o.shows(t, "a kill leaves this terminal raw: the guard ended: killed")
+	o.shows(t, "if alterm is killed this terminal needs `reset`: the guard ended: killed")
 	if _, guard := o.client(); guard != 0 {
 		t.Error("there is a guard all the same")
 	}
@@ -288,7 +288,7 @@ func TestAClientNoGuardStartsForGoesOn(t *testing.T) {
 	cfg := own(t, busy, "")
 	onTTY(t, cfg, `alterm new`).showsBusy("a session")
 	o := onTTY(t, cfg, `ulimit -n 12; alterm`) // descriptors enough for a client, and not for a guard's start
-	o.shows(t, "a kill leaves this terminal raw: the guard")
+	o.shows(t, "if alterm is killed this terminal needs `reset`: the guard")
 	if _, guard := o.client(); guard != 0 {
 		t.Error("there is a guard")
 	}
@@ -411,7 +411,7 @@ func TestTheSettingsAreReadAgainByTheirKey(t *testing.T) {
 	o.types("\x02x") // no command's now, which drops the prefix
 	o.types("\x1b[15;5~y")
 	o.shows(t, "^[[15;5~y")
-	reads(shell+"\n[keys.tab]\nnext = \"prefix c\"\nnew = \"prefix c\"\n", " settings refused, line 3: keys.tab.next: prefix c is tab.new's key ")
+	reads(shell+"\n[keys.tab]\nnext = \"prefix c\"\nnew = \"prefix c\"\n", " settings refused, line 3: keys.tab.next: prefix c is already tab.new's ")
 	o.types("z\x1b[15~") // by the chord of the file before, which stands
 	o.shows(t, "yz")
 	o.shows(t, " settings refused, line 3: ")
@@ -655,8 +655,8 @@ func TestAStartGoesOnWithoutWhatIsRefused(t *testing.T) {
 	t.Setenv("SHELL", cfg.Shell)
 	first := fmt.Sprintf("session.shell = %q\n", cfg.Shell)
 	for _, c := range []struct{ text, says, title string }{
-		{first + "[keys.tab]\nnwe = \"x\"\n[strip]\nleft = [{ text = \"mine \" }]\n", ` settings refused, line 3: unknown key "keys.tab.nwe"; the rest counts `, "mine "},
-		{first + "[strip\n", " settings refused, line 2: expected closing bracket for table; none of them co", " 1 "},
+		{first + "[keys.tab]\nnwe = \"x\"\n[strip]\nleft = [{ text = \"mine \" }]\n", ` settings, line 3: unknown key "keys.tab.nwe"; the rest is used `, "mine "},
+		{first + "[strip\n", " settings, line 2: expected closing bracket for table; the defaults are used ", " 1 "},
 	} {
 		if err := os.WriteFile(cfg.File, []byte(c.text), 0o600); err != nil {
 			t.Fatal(err)

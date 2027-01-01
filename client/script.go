@@ -46,7 +46,7 @@ const (
 var unsized = size{80, 24}
 
 // errOlder is of a server from before there was what a script asks
-var errOlder = errors.New("the server is an older alterm: `alterm update` puts this one in its place, its sessions kept")
+var errOlder = errors.New("the server is an older alterm: `alterm update` replaces it and keeps the sessions")
 
 // enter connects a script to the server, one started where start is set and none runs
 func enter(cfg config.Config, start bool) (*errand, error) {
@@ -390,7 +390,7 @@ func (s *errand) prompts(pane uint32) error {
 			return err
 		}
 		if was = f.Reads; time.Now().After(end) {
-			return fmt.Errorf("no shell came to read a line in session %d in %v", pane, promptMost)
+			return fmt.Errorf("no shell was at its prompt in session %d within %v", pane, promptMost)
 		}
 	}
 }

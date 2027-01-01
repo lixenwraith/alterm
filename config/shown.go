@@ -50,11 +50,11 @@ func (cfg *Config) Tables(chorded bool, left Features) (all []Table) {
 		switches.Rows = append(switches.Rows, b)
 	}
 	all = append(all, switches)
-	lead := Binding{Name: PrefixName, Says: "what leads the keys behind it; pressed twice it is sent to the program", Does: None, Set: setting("keys", "prefix", []string{cfg.Prefix.String()})}
+	lead := Binding{Name: PrefixName, Says: "press it, then a key; twice to type it", Does: None, Set: setting("keys", "prefix", []string{cfg.Prefix.String()})}
 	if cfg.Prefix != (Chord{}) {
 		lead.Keys = []Stroke{{Chords: []Chord{cfg.Prefix}, Bound: Bound{cfg.Prefix, Alone}}}
 	}
-	keys := Table{Name: "keys", Says: "the prefix, and how a key goes to the program", Rows: []Binding{{}}} // the first is a command's of below
+	keys := Table{Name: "keys", Says: "the prefix, and how to give a program a key", Rows: []Binding{{}}} // the first is a command's of below
 	if !plain {
 		keys.Rows = append(keys.Rows, lead)
 	}

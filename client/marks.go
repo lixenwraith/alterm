@@ -91,17 +91,17 @@ type look struct {
 
 // What the strip says of a look that comes to nothing
 const (
-	noMarks   = "this shell marks no prompts"
-	noCommand = "no command above"
+	noMarks   = "this shell is not set up for that: doc/shell.md"
+	noCommand = "no older command"
 	noFailed  = "no command failed"
-	noOther   = "none failed above"
+	noOther   = "no older one failed"
 	noOutput  = "it printed nothing"
-	noLine    = "its command line is not marked"
-	notTaken  = "not copied: another key came first"
+	noLine    = "its command line is not known"
+	notTaken  = "not copied, as you pressed another key"
 )
 
 // noPrompt is what it says of a prompt looked for, by whether that went back
-var noPrompt = map[bool]string{true: "no prompt above", false: "no prompt below"}
+var noPrompt = map[bool]string{true: "no older prompt", false: "no newer prompt"}
 
 // looks begins a look over s, but where its shell never printed a mark
 func (c *client) looks(s *session, does func(l *look)) {

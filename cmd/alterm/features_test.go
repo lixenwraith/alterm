@@ -57,7 +57,7 @@ func TestTheMenuRestartsTheServerItself(t *testing.T) {
 	o.says("kept=42")
 	was, _ := serverOf(t, cfg)
 	o.types("\x1bOP") // f1
-	o.says("the row of tabs")
+	o.says("the row with the tabs")
 	for range 2 { // to the row of the sessions
 		o.types("\x1b[A")
 		time.Sleep(50 * time.Millisecond)
@@ -69,7 +69,7 @@ func TestTheMenuRestartsTheServerItself(t *testing.T) {
 	}
 	time.Sleep(800 * time.Millisecond) // past what goes on coming of a key that is held
 	o.types("\r")
-	o.says("the server restarted: sessions are off")
+	o.says("the server has restarted: sessions are off")
 	if is, file := serverOf(t, cfg); is != was || file != exe {
 		t.Errorf("the server is %s, %q, and was %s", is, file, was)
 	}
@@ -168,22 +168,22 @@ func TestAWindowHasTabsOfItsOwn(t *testing.T) {
 		}
 	}
 	_, err := client.New(cfg, "work", 0, nil)
-	is("a group", "groups are off", err)
+	is("a group", "groups are turned off", err)
 	_, err = client.Split(cfg, 2, 1, false, nil)
-	is("a pane", "panes are off", err)
-	is("a pane sent to another", "panes are off", client.Send(cfg, 2, 1, 3, "", 0))
-	is("a pane sent to a group", "groups are off", client.Send(cfg, 2, 0, 0, "work", 0))
-	is("a window of a group", "groups are off", client.Run(nil, cfg, client.Ask{New: true, Group: "work"}))
+	is("a pane", "panes are turned off", err)
+	is("a pane sent to another", "panes are turned off", client.Send(cfg, 2, 1, 3, "", 0))
+	is("a pane sent to a group", "groups are turned off", client.Send(cfg, 2, 0, 0, "work", 0))
+	is("a window of a group", "groups are turned off", client.Run(nil, cfg, client.Ask{New: true, Group: "work"}))
 	cfg.Off = config.FeatureTabs
 	_, err = client.New(cfg, "", 2, nil)
-	is("a tab", "tabs are off", err)
-	is("a window of a tab", "tabs are off", client.Run(nil, cfg, client.Ask{New: true}))
+	is("a tab", "tabs are turned off", err)
+	is("a window of a tab", "tabs are turned off", client.Run(nil, cfg, client.Ask{New: true}))
 	client.Kill(cfg, client.Ask{Session: 2})
 	client.Kill(cfg, client.Ask{Session: 3})
 	gone(t)
 	cfg.Off = config.FeatureSessions
 	_, err = client.New(cfg, "", 0, nil)
-	is("a program that no window shows", "sessions are off", err)
+	is("a program that no window shows", "sessions are turned off", err)
 }
 
 // Of two windows that start at once, with no groups, one takes the group that no window shows, and the other makes its own: it
@@ -231,12 +231,12 @@ func TestTheFirstStartWelcomes(t *testing.T) {
 	for n, welcomes := range []bool{true, false} {
 		o := onTTY(t, cfg, `exec "$0" -nested`)
 		if welcomes {
-			o.says("pressed in sequence")
+			o.says("one after the other")
 		}
 		o.types(fmt.Sprintf("echo typed$((%d+5))\r", n))
 		o.says(fmt.Sprintf("typed%d", n+5))
 		o.mu.Lock()
-		if text := said(o.core); strings.Contains(text, "pressed in sequence") {
+		if text := said(o.core); strings.Contains(text, "one after the other") {
 			t.Errorf("start %d says so, or goes on:\n%s", n+1, text)
 		}
 		o.mu.Unlock()

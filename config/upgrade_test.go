@@ -671,8 +671,8 @@ func TestASettingsFileIsUpgradedWhereItLies(t *testing.T) {
 		t.Error("the link is gone")
 	}
 
-	for text, why := range map[string]string{"[keys]\ntab.new = \"prefix c\"\npane.close = \"prefix c\"\n": ": line 3: keys.pane.close: prefix c is tab.new's key",
-		"[bindings]\nnew = \"c\"\nkill = \"c\"\n": ": keys.pane.close: prefix c is tab.new's key"} {
+	for text, why := range map[string]string{"[keys]\ntab.new = \"prefix c\"\npane.close = \"prefix c\"\n": ": line 3: keys.pane.close: prefix c is already tab.new's",
+		"[bindings]\nnew = \"c\"\nkill = \"c\"\n": ": keys.pane.close: prefix c is already tab.new's"} {
 		path = settings(t, text)
 		if up, err := Upgrade(path, false); err == nil || !strings.Contains(err.Error(), path+why) || !reflect.DeepEqual(up, Upgraded{File: path}) {
 			t.Errorf("a file refused is upgraded: %+v, %v", up, err)

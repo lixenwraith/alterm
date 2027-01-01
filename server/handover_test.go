@@ -560,7 +560,7 @@ func TestABinaryOfAnotherVersionTakesTheServersPlaceOrIsRefused(t *testing.T) {
 	if got := s.sessions("wire"); len(got) != 2 || got[0][0] != strconv.Itoa(int(id)) || got[1][0] != strconv.Itoa(int(echo)) {
 		t.Errorf("the new server has the sessions %v, want %d and %d", got, id, echo)
 	}
-	if out, err := s.run("alterm", "ls"); err == nil || !strings.Contains(out, "another version of alterm") {
+	if out, err := s.run("alterm", "ls"); err == nil || !strings.Contains(out, "a newer alterm than this one") {
 		t.Errorf("a client older than the server says %q, %v", out, err)
 	}
 	s.replaced("alterm")
@@ -798,7 +798,7 @@ func (s *stage) updates(name string, args ...string) string {
 // it, and of a newer by what it is.
 func TestAnOlderAltermAndThisOneTakeEachOthersPlace(t *testing.T) {
 	t.Parallel()
-	for _, way := range [][3]string{{"unlined", "alterm", "`alterm update`"}, {"alterm", "unlined", "another version of alterm"}} {
+	for _, way := range [][3]string{{"unlined", "alterm", "`alterm update`"}, {"alterm", "unlined", "a newer alterm than this one"}} {
 		s := onStage(t, way[0], "")
 		if out, err := s.run(way[0], "new", "-d", "sh", "-c", `printf '\033]12;#102030\007kept'; exec sleep 600`); err != nil {
 			t.Fatalf("%s starts no session: %v: %s", way[0], err, out)

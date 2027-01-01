@@ -11,9 +11,9 @@ import (
 
 // What the strip says of pins
 const (
-	noPins    = "the server is an older alterm that pins no pane: `alterm update`"
-	allPinned = "every place has a pane pinned: the menu of the pane gives it one of them"
-	unpinned  = "the pane is pinned no more"
+	noPins    = "the server is too old for pins: `alterm update`"
+	allPinned = "all ten places are taken: the pane's menu can replace one"
+	unpinned  = "unpinned"
 )
 
 // pinOf is the place that a pane is pinned at, 0 for none
@@ -32,9 +32,9 @@ func pinned(at int) func(*client, *session) {
 			c.goTo(g.ID, tab.ID, c.tree.Pins[at-1])
 			return
 		}
-		c.message, c.owed = fmt.Sprintf("no pane is pinned at %d", at), true
+		c.message, c.owed = fmt.Sprintf("nothing is pinned at %d", at), true
 		if by := c.keyOf(config.CommandPin); by != [2]string{} {
-			c.message += fmt.Sprintf(": %s%s pins the one with the focus", by[0], by[1])
+			c.message += fmt.Sprintf("; %s%s pins this pane", by[0], by[1])
 		}
 	}
 }
@@ -70,7 +70,7 @@ func (c *client) pinsAt(id uint32, at int) {
 	if c.message, c.owed = unpinned, true; at > 0 {
 		c.message = fmt.Sprintf("pinned at %d", at)
 		if by := c.keyOf(config.CommandPin1 + config.Command(at-1)); by != [2]string{} {
-			c.message += fmt.Sprintf(": %s%s comes back here", by[0], by[1])
+			c.message += fmt.Sprintf(": %s%s goes to it", by[0], by[1])
 		}
 	}
 }
@@ -84,7 +84,7 @@ func pinsOf(c *client, s *session) (items []item) {
 		}
 		switch p := c.paneOf(id); {
 		case id == s.id:
-			at, says = 0, "this pane, unpin it"
+			at, says = 0, "this pane: unpin"
 		case p != nil:
 			says = p.Program + " in " + path.Base(shownPath(p.Dir))
 		}

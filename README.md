@@ -58,16 +58,16 @@ alterm
 shows a shell: in a window from a desktop, or in the terminal you typed it in. A command's key follows the prefix, the
 backtick, which pressed twice is typed:
 
-- `?`, or `F1` alone, every key there is and what it does. Type to look for one, Enter runs it. Over them groups, tabs,
-  panes, the strip and sessions are [turned off](doc/usage.md#alterm-as-a-plain-terminal), each by itself, and every key
-  with no prefix is given to the programs
-- `i`, and the next key is the program's, whatever it does here: so `F1` is
-- `\` and `-` a pane at the right and below, `x` ends it; Alt with `h`, `j`, `k`, `l` goes to another
-- `c` a new tab, `n` and `p` the next and the one before, and so Alt with the right and the left arrow
+- `?`, or `F1` without the prefix, the keys window: every key and what it does. Type to look for one, Enter runs it. At
+  its top groups, tabs, panes, the strip and sessions are [turned off](doc/usage.md#alterm-as-a-plain-terminal), each by
+  itself, and programs are given every key but the prefix
+- `i` sends the next key to the program, whatever it does here: so `F1`
+- `\` and `-` a pane on the right and below, `x` closes it; Alt with `h`, `j`, `k`, `l` goes to another
+- `c` a new tab, `n` and `p` the next and the previous, and so Alt with the right and the left arrow
 - `C` a new group of tabs, as a second session of tmux's; Alt with the arrows down and up goes to another
 - `s` a list of all there is, to go to
-- `[` select by keys, `/` search, `y` copy, `]` paste
-- `d` leave. `alterm` brings you back
+- `[` select text with the keys, `/` search, `y` copy, `]` paste
+- `d` leave; programs keep running. `alterm` brings you back
 
 Your settings go in `~/.config/alterm/alterm.toml`, which `alterm settings` makes. Three files here have every one:
 

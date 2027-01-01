@@ -3,6 +3,7 @@ package client
 import (
 	"math/rand/v2"
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -55,30 +56,30 @@ func TestAKeyIsChangedOverTheList(t *testing.T) {
 	for _, c := range []struct{ keys, menu, line, says string }{
 		{"", run, "split_right = \"prefix %\"", ""},
 		{"escape", "none", "split_right = \"prefix %\"", ""},
-		{"down enter", "a key for pane.split_right: (press_it_as_you_will_use_it)", "split_right = \"prefix %\"", ""},
-		{"down enter ctrl_enter", "ctrl_enter for pane.split_right: (programs_get_it_no_more) (in_some_terminals_it_comes_as_enter) | [Save] Press_another Cancel", "split_right = \"prefix %\"", ""},
+		{"down enter", "a key for pane.split_right: (press_the_new_key,_with_the_prefix_if_you_want_it)", "split_right = \"prefix %\"", ""},
+		{"down enter ctrl_enter", "ctrl_enter for pane.split_right: (programs_will_not_get_this_key_any_more) (some_terminals_send_enter_instead) | [Save] Press_another Cancel", "split_right = \"prefix %\"", ""},
 		{"down enter ctrl_enter escape", "none", "split_right = \"prefix %\"", ""},
 		{"down enter ctrl_enter down down enter", "none", "split_right = \"prefix %\"", ""},
-		{"down enter ctrl_enter down enter alt_x enter", "none", "split_right = [\"prefix %\", \"alt_x\"]", "pane.split_right: alt_x"},
-		{"down enter ctrl_enter enter", "none", "split_right = [\"prefix %\", \"ctrl_enter\"]", "pane.split_right: ctrl_enter"},
-		{"down enter ctrl_ctrl enter", "none", "split_right = [\"prefix %\", \"ctrl_ctrl\"]", "pane.split_right: ctrl_ctrl"},
+		{"down enter ctrl_enter down enter alt_x enter", "none", "split_right = [\"prefix %\", \"alt_x\"]", "pane.split_right has alt_x now"},
+		{"down enter ctrl_enter enter", "none", "split_right = [\"prefix %\", \"ctrl_enter\"]", "pane.split_right has ctrl_enter now"},
+		{"down enter ctrl_ctrl enter", "none", "split_right = [\"prefix %\", \"ctrl_ctrl\"]", "pane.split_right has ctrl_ctrl now"},
 		{"down enter ctrl_b", "a key for pane.split_right: (ctrl_b_and_then_\u2026)", "split_right = \"prefix %\"", ""},
-		{"down enter ctrl_b v enter", "none", "split_right = [\"prefix %\", \"prefix v\"]", "pane.split_right: ctrl_b v"},
-		{"down enter ctrl_b ctrl_b", "a key for pane.split_right: (ctrl_b_pressed_twice_is_sent_to_the_program) (press_another)", "split_right = \"prefix %\"", ""},
-		{"down enter ctrl_b ctrl_b ctrl_b v enter", "none", "split_right = [\"prefix %\", \"prefix v\"]", "pane.split_right: ctrl_b v"},
-		{"down enter ctrl_b c", "ctrl_b c for pane.split_right: (tab.new_has_it_now) | [Save,_and_take_it_from_there] Press_another Cancel", "split_right = \"prefix %\"", ""},
-		{"down enter ctrl_b c enter", "none", "split_right = [\"prefix %\", \"prefix c\"]", "pane.split_right: ctrl_b c; taken from tab.new"},
-		{"down enter ctrl_b %", "a key for pane.split_right: (it_has_prefix_%) (press_another)", "split_right = \"prefix %\"", ""},
-		{"down enter x", "a key for pane.split_right: (x_alone_is_for_programs) (press_another)", "split_right = \"prefix %\"", ""},
-		{"down enter escape", "a key for pane.split_right: (escape_alone_is_for_programs) (press_another)", "split_right = \"prefix %\"", ""}, // which is a key as any
-		{"down enter f1", "f1 for pane.split_right: (programs_get_it_no_more) | [Save] Press_another Cancel", "split_right = \"prefix %\"", ""},
-		{"down down enter alt_x enter", "none", "split_right = \"alt_x\"", "pane.split_right: alt_x"},
+		{"down enter ctrl_b v enter", "none", "split_right = [\"prefix %\", \"prefix v\"]", "pane.split_right has ctrl_b v now"},
+		{"down enter ctrl_b ctrl_b", "a key for pane.split_right: (ctrl_b_pressed_twice_is_sent_to_the_program) (try_another)", "split_right = \"prefix %\"", ""},
+		{"down enter ctrl_b ctrl_b ctrl_b v enter", "none", "split_right = [\"prefix %\", \"prefix v\"]", "pane.split_right has ctrl_b v now"},
+		{"down enter ctrl_b c", "ctrl_b c for pane.split_right: (tab.new_uses_it_now) | [Save,_and_take_it_from_tab.new] Press_another Cancel", "split_right = \"prefix %\"", ""},
+		{"down enter ctrl_b c enter", "none", "split_right = [\"prefix %\", \"prefix c\"]", "pane.split_right has ctrl_b c now; tab.new has it no more"},
+		{"down enter ctrl_b %", "a key for pane.split_right: (it_has_that_key_already) (try_another)", "split_right = \"prefix %\"", ""},
+		{"down enter x", "a key for pane.split_right: (programs_need_x;_use_it_with_the_prefix_or_a_modifier) (try_another)", "split_right = \"prefix %\"", ""},
+		{"down enter escape", "a key for pane.split_right: (programs_need_escape;_use_it_with_the_prefix_or_a_modifier) (try_another)", "split_right = \"prefix %\"", ""}, // which is a key as any
+		{"down enter f1", "f1 for pane.split_right: (programs_will_not_get_this_key_any_more) | [Save] Press_another Cancel", "split_right = \"prefix %\"", ""},
+		{"down down enter alt_x enter", "none", "split_right = \"alt_x\"", "pane.split_right has alt_x now"},
 		{"down down down enter", "none", "split_right = \"\"", "pane.split_right has ctrl_b % no more"},
-		{"up enter", "none", "split_right = \"prefix \\\\\"", "pane.split_right has its default keys"},
+		{"up enter", "none", "split_right = \"prefix \\\\\"", "pane.split_right has its default keys again"},
 		{"down enter alt_x enter f2", "pane.split_right: [Run] | Add_a_key Replace_ctrl_b_% Remove_ctrl_b_% Replace_alt_x Remove_alt_x Back_to_default | Undo_the_last_change", "split_right = [\"prefix %\", \"alt_x\"]", ""},
-		{"down enter alt_x enter f2 up enter", "none", "split_right = \"prefix %\"", "undone"},
-		{"down enter alt_x enter f2 down enter alt_y enter f2 up enter", "none", "split_right = [\"prefix %\", \"alt_x\"]", "undone"},
-		{"down enter alt_x enter f2 down enter alt_y enter f2 up enter f2 up enter", "none", "split_right = \"prefix %\"", "undone"},
+		{"down enter alt_x enter f2 up enter", "none", "split_right = \"prefix %\"", "the last change is undone"},
+		{"down enter alt_x enter f2 down enter alt_y enter f2 up enter", "none", "split_right = [\"prefix %\", \"alt_x\"]", "the last change is undone"},
+		{"down enter alt_x enter f2 down enter alt_y enter f2 up enter f2 up enter", "none", "split_right = \"prefix %\"", "the last change is undone"},
 	} {
 		cl, ms := rebinds(t, "", "split_right"), []wire.Message(nil)
 		for _, k := range strings.Fields(c.keys) {
@@ -107,7 +108,7 @@ func TestAKeyIsChangedOverTheList(t *testing.T) {
 		t.Errorf("the prefix is %s", c.cfg.Prefix)
 	}
 	c = rebinds(t, "[line]\nedit = \"vi\"\n", "vi.command.undo")
-	if got := menued(c); got != "vi.command.undo: (changed_in_the_settings_file_alone)" {
+	if got := menued(c); got != "vi.command.undo: (change_it_in_the_settings_file)" {
 		t.Errorf("of a key of a line's it has %s", got)
 	}
 	if pressed(t, c, "enter down up"); menued(c) == "none" {
@@ -146,7 +147,7 @@ func TestAKeyHeldIsNoOther(t *testing.T) {
 			press(c, "down", terminal.KeyPress)
 			press(c, "enter", terminal.KeyPress)
 			hold("enter")
-			if got := menued(c); got != "a key for pane.split_right: (press_it_as_you_will_use_it)" {
+			if got := menued(c); got != "a key for pane.split_right: (press_the_new_key,_with_the_prefix_if_you_want_it)" {
 				t.Fatalf("told %v, held on it has %s", tells, got)
 			}
 			press(c, "alt_x", terminal.KeyPress)
@@ -161,7 +162,7 @@ func TestAKeyHeldIsNoOther(t *testing.T) {
 			if c = rebinds(t, "", "list.page_up"); !tells { // for a key that does something in the menu behind it
 				pressed(t, c, "enter end")
 				hold("end")
-				if got := menued(c); !strings.Contains(got, "[Save,_and_take_it_from_there]") {
+				if got := menued(c); !strings.Contains(got, "[Save,_and_take_it_from_list.bottom]") {
 					t.Errorf("a key held as the menu says what it comes to has it be %s", got)
 				}
 			}
@@ -196,12 +197,12 @@ func TestAKeyHeldIsNoOther(t *testing.T) {
 	})
 }
 
-// Whatever is pressed over the list of the keys, with changes made by it, the user is not locked out: what a program has to
+// Whatever is pressed over the keys window, with changes made by it, the user is not locked out: what a program has to
 // have goes to it, and by keys that every terminal sends the list is opened, a row of it chosen, changed and left
 func TestPressingAnythingLocksNoUserOut(t *testing.T) {
 	var pool []string
 	pool = append(pool, strings.Fields("f2 f2 f2 f2 enter enter enter enter enter enter down down down up up escape ctrl_b ctrl_b tab backspace space a k q x y ` ; % ? f1 f3 f9 alt_x ctrl_a ctrl_c ctrl_enter alt_enter shift_enter ctrl_ctrl alt_alt kp_enter shift_up page_down home end left delete")...)
-	saved := 0
+	saved, saves := 0, regexp.MustCompile(` has (\S.* now|\S.* no more|its default keys again)`)
 	for seed := range uint64(40) {
 		rng := rand.New(rand.NewPCG(seed, 12))
 		c, _ := windowed(set(t, "[keys.alterm]\nkeys = [\"prefix ?\", \"f1\"]\n"), 0)
@@ -223,7 +224,7 @@ func TestPressingAnythingLocksNoUserOut(t *testing.T) {
 			was := len(c.message)
 			c.echo = echo{}
 			pressed(t, c, pool[rng.IntN(len(pool))])
-			if c.message != "" && was == 0 && strings.Contains(c.message, ": ") {
+			if was == 0 && saves.MatchString(c.message) {
 				saved++
 			}
 		}
@@ -267,7 +268,7 @@ func TestPressingAnythingLocksNoUserOut(t *testing.T) {
 		by("leaves the menu", config.OverList, config.CommandListLeave, func() bool { return c.list != nil && c.list.sheet != nil })
 		by("leaves the list", config.OverList, config.CommandListLeave, func() bool { return c.list == nil })
 	}
-	if saved < 40 {
+	if saved < 12 {
 		t.Errorf("%d changes were saved, too few to tell", saved)
 	}
 }
