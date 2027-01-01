@@ -16,16 +16,13 @@ const (
 	seekRows = 4 * askRows
 )
 
-// sought is what a view scrolled back, or the mode's, showed as its lines were numbered
-// anew, until it is scrolled: the cell it began with, which the server says where it went, and
-// where it knows of none the text. That is looked for as far as reach lines either way of where the
-// view stands, 0 once found: as far into the rows held as it did, from its first on, of
-// total in all. The mode's view may begin above it, where fewer lines are left under it than
-// it shows.
+// sought is what a view scrolled back, or the mode's, showed as its lines were numbered anew, until it is scrolled: the
+// cell it began with, which the server says where it went, and where it knows of none the text
 type sought struct {
-	text               *view.Shown
-	from, total, reach int64
-	above              int
+	text        *view.Shown
+	from, total int64 // where it stood in the rows held, of so many
+	reach       int64 // the text is looked for so many lines either way of where the view stands, 0 once found
+	above       int   // the lines that the mode's view begins above it, where fewer are left under it than that shows
 
 	cell  wire.Where  // it, as its row was numbered then, by the number of the question that is out, 0 for none
 	since time.Time   // when the lines were cut anew last, zero once no answer is waited for

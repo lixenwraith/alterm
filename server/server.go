@@ -19,7 +19,6 @@ import (
 	"path/filepath"
 	"runtime/debug"
 	"slices"
-	"strconv"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -567,9 +566,8 @@ func (c *conn) put(b []byte) error {
 	return err
 }
 
-func (c *conn) refuse(format string, id uint32) {
-	c.send(&wire.Error{Text: fmt.Sprintf(format, strconv.FormatUint(uint64(id), 10))})
-}
+// lacks tells the client that there is no such session
+func (c *conn) lacks(id uint32) { c.send(&wire.Error{Text: gone("session", id).Error()}) }
 
 // read reads the client's frames, a Hello first, and acts on each until the
 // client leaves or sends what wire refuses
@@ -720,12 +718,12 @@ func (c *conn) handle(kind wire.Type, payload []byte) bool {
 				c.cells, c.extras = nil, nil
 			}
 		} else {
-			c.refuse("no session %s", m.Session)
+			c.lacks(m.Session)
 		}
 	case *wire.Fetch:
 		ss := c.session(m.Session)
 		if ss == nil {
-			c.refuse("no session %s", m.Session)
+			c.lacks(m.Session)
 			break
 		}
 		var f *wire.Fetched
@@ -739,17 +737,17 @@ func (c *conn) handle(kind wire.Type, payload []byte) bool {
 		}
 	case *wire.Search:
 		if c.look(m); m.Text != "" && c.session(m.Session) == nil {
-			c.refuse("no session %s", m.Session)
+			c.lacks(m.Session)
 		}
 	case *wire.Mark:
 		if ss := c.session(m.Session); ss != nil {
 			c.send(ss.mark(m))
 		} else {
-			c.refuse("no session %s", m.Session)
+			c.lacks(m.Session)
 		}
 	case *wire.Where:
 		if c.session(m.Session) == nil {
-			c.refuse("no session %s", m.Session)
+			c.lacks(m.Session)
 		} else if !c.find(*m) {
 			c.send(&wire.Found{Session: m.Session, N: m.N, Lines: m.Lines, Status: -1})
 		}
@@ -757,7 +755,7 @@ func (c *conn) handle(kind wire.Type, payload []byte) bool {
 		if ss := c.session(m.Session); ss != nil {
 			c.send(ss.asked())
 		} else {
-			c.refuse("no session %s", m.Session)
+			c.lacks(m.Session)
 		}
 	case *wire.List:
 		c.send(c.s.list())

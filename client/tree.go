@@ -1,6 +1,7 @@
 package client
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"os"
@@ -642,13 +643,8 @@ func (c *client) rotate(*session) {
 func (c *client) stepGroup(d int) {
 	n := len(c.tree.Order)
 	if n == 1 {
-		how := "alterm new -group name"
-		if behind, alone := c.cfg.Keys[config.AfterPrefix][config.CommandGroupNew], c.cfg.Keys[config.Alone][config.CommandGroupNew]; len(behind) > 0 {
-			how = strings.TrimSpace(c.prefix + " " + typedAs(behind[0]))
-		} else if len(alone) > 0 && c.chorded {
-			how = typedAs(alone[0])
-		}
-		c.message, c.owed = fmt.Sprintf("%s is the only group; %s makes another", c.groupOf(c.group).Name, how), true
+		by := c.keyOf(config.CommandGroupNew)
+		c.message, c.owed = fmt.Sprintf("%s is the only group; %s makes another", c.groupOf(c.group).Name, cmp.Or(by[0]+by[1], "alterm new -group name")), true
 		return
 	}
 	c.showGroup(c.tree.Order[(slices.Index(c.tree.Order, c.group)+d+n)%n])

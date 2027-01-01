@@ -143,7 +143,7 @@ func TestABorderGoesAStepAsFarAsThePanesHaveCells(t *testing.T) {
 		cells := size{at.W, at.H}
 		for j := 0; j != i; { // down to the split, whose cells are the same
 			for k, p := range within(parts, j) {
-				if p <= i && i < past(parts, p) {
+				if p <= i && i < wire.Past(parts, p) {
 					e, along := ends(parts, j, cells.along(parts[j].Down)-int(parts[j].Of)+1), 0
 					if parts[j].Down {
 						along = 1
@@ -162,7 +162,7 @@ func TestABorderGoesAStepAsFarAsThePanesHaveCells(t *testing.T) {
 			if d := after[k] - before[k]; d != 0 {
 				gone++
 				in := slices.IndexFunc(within(parts, i), func(p int) bool {
-					return slices.ContainsFunc(parts[p:past(parts, p)], func(p wire.Part) bool { return p.Of == 0 && p.ID == id })
+					return slices.ContainsFunc(parts[p:wire.Past(parts, p)], func(p wire.Part) bool { return p.Of == 0 && p.ID == id })
 				})
 				toward := side == toRight || side == toDown
 				if k != min(in, len(before)-2) || (d > 0) != toward || max(d, -d) > by {

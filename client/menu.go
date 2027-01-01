@@ -172,7 +172,7 @@ func (m *menu) moves(l *view.List, d int) {
 // pressed takes a key over the menu that a command of it has, as its line shows it, or that of one behind the prefix without,
 // where no list has it, and the one that leaves for the menu that opened this, and reports whether it was one of those: any
 // other is a list's
-func (m *menu) pressed(c *client, l *listing, ev terminal.Event, cmd config.Command, bound bool) bool {
+func (m *menu) pressed(c *client, ev terminal.Event, cmd config.Command, bound bool) bool {
 	runs := func(at config.Place) bool {
 		cmd, ok := c.cfg.Keys[at].Command(ev)
 		if !ok {
@@ -329,12 +329,8 @@ func (c *client) passed(ev terminal.Event) bool {
 func (c *client) respawn(s *session) {
 	old, filled, pin, side := s.id, c.tab.Fill, c.pinOf(s.id), wire.SideBelow
 	i := slices.IndexFunc(c.tab.Parts, func(p wire.Part) bool { return p.Of == 0 && p.ID == old })
-	for up, p := range c.tab.Parts[:max(i, 0)] {
-		if p.Of > 0 && past(c.tab.Parts, up) > i { // the last of these is the one that it is in
-			if side = wire.SideBelow; p.Down {
-				side = wire.SideRight
-			}
-		}
+	if up := wire.Above(c.tab.Parts, i); up >= 0 && c.tab.Parts[up].Down {
+		side = wire.SideRight
 	}
 	c.start(nil, wire.Place{Side: side, To: old}, "", func(c *client, id uint32) {
 		c.numbers++

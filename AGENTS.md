@@ -19,7 +19,7 @@ and a window or the terminal alterm was started from is its client.
 - The module imports the standard library, `lixenwraith/terminal` and its
   `window` module, `ebitengine/purego`, which the window brings and `core/clib`
   alone names, `lixenwraith/font`, `lixenwraith/color`, `lixenwraith/toml`,
-  `lixenwraith/config`, `lixenwraith/log`, `golang.org/x/sys`,
+  `lixenwraith/config`, `golang.org/x/sys`,
   `golang.org/x/term` and `golang.org/x/text` alone. A change terminal or font needs
   lands in that module, under its own rules, and alterm takes its tag.
 - What stands over the panes, a list, a menu or a box, is drawn with the components

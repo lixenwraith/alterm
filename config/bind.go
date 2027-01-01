@@ -291,49 +291,29 @@ func (cfg *Config) rebound(b Rebinding, was []byte) (is []byte, takes []string, 
 		}
 	}
 
-	doc, err := toml.ParseDocument(was)
-	if err != nil {
-		return nil, nil, err
-	}
-	var at []string
+	var to []value
 	for name, keys := range set {
-		var v any = keys
+		v := value{toml.Key{"keys", "prefix"}, any(keys)}
 		switch len(keys) {
 		case 0:
-			v = ""
+			v.is = ""
 		case 1:
-			v = keys[0]
+			v.is = keys[0]
 		}
-		key := toml.Key{"keys", "prefix"}
 		if name != PrefixName {
 			table, of, _ := strings.Cut(name, ".")
 			if table == tables[inProgram].name { // whose name is spelled as TOML has it
 				_, as, _ := cfg.binding(name)
 				of = as.name
 			}
-			key = toml.Key{"keys", table, of}
+			v.key = toml.Key{"keys", table, of}
 		}
-		if err = doc.Set(key, v); err != nil {
-			return nil, nil, err
-		}
-		at = append(at, key.String())
+		to = append(to, v)
 	}
-	is = doc.Bytes()
-	if lined := realigned(was, is, at); sameTOML(lined, is) {
-		is = lined
-	}
-	after, err := taken(is)
+	is, then, err := cfg.rewritten(was, to, func(after *reading) bool { return before.onlyKeys(after, set, gone) })
 	if err != nil {
 		return nil, nil, err
 	}
-	if !before.onlyKeys(&after, set, gone) {
-		return nil, nil, errOthers
-	}
-	then, err := cfg.with(is)
-	if err != nil {
-		return nil, nil, err
-	}
-	then.closes()
 	if !wants(&then) {
 		return nil, nil, errOthers
 	}
@@ -353,14 +333,43 @@ func taken(data []byte) (r reading, err error) {
 	return r, r.refused(err)
 }
 
-// with is what a settings file of data is with the script beside cfg's
-func (cfg *Config) with(data []byte) (Config, error) {
-	is, err := read(data, onWindows)
+// value is what a key of the settings file is to be
+type value struct {
+	key toml.Key
+	is  any
+}
+
+// rewritten is the text of a settings file with these values, each line of theirs in its column, and what that comes to with
+// the script beside cfg's; refused where the file reads as more than holds says that it may
+func (cfg *Config) rewritten(was []byte, set []value, holds func(after *reading) bool) (is []byte, then Config, err error) {
+	doc, err := toml.ParseDocument(was)
 	if err != nil {
-		return is, err
+		return nil, then, err
 	}
-	is.File, is.Here = cfg.File, cfg.Here
-	return is.scriptedOver(data)
+	var at []string
+	for _, v := range set {
+		if err = doc.Set(v.key, v.is); err != nil {
+			return nil, then, err
+		}
+		at = append(at, v.key.String())
+	}
+	is = doc.Bytes()
+	if lined := realigned(was, is, at); sameTOML(lined, is) {
+		is = lined
+	}
+	after, err := taken(is)
+	if err != nil {
+		return nil, then, err
+	}
+	if !holds(&after) {
+		return nil, then, errOthers
+	}
+	then = after.cfg
+	then.File, then.Here = cfg.File, cfg.Here
+	if then, err = then.scriptedOver(is); err == nil {
+		then.closes()
+	}
+	return is, then, err
 }
 
 // onlyKeys is whether after is r but for the keys of the names in set, for the prefix where that is among them, and for a
