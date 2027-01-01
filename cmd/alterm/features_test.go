@@ -3,6 +3,7 @@
 package main
 
 import (
+	"fmt"
 	"net"
 	"os"
 	"os/exec"
@@ -145,4 +146,31 @@ func TestAWindowHasTabsOfItsOwn(t *testing.T) {
 	cfg.Off = config.FeatureSessions
 	_, err = client.New(cfg, "", 0, nil)
 	is("a program that no window shows", "sessions are off", err)
+}
+
+// Who starts alterm for the first time, with no settings, is told how it is controlled, once: what is typed goes to the shell
+// all the same, and no settings file is made of it
+func TestTheFirstStartWelcomes(t *testing.T) {
+	cfg := own(t, "", "") // for its directories
+	dir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	t.Setenv("SHELL", "/bin/sh")
+	t.Chdir(t.TempDir())
+	for n, welcomes := range []bool{true, false} {
+		o := onTTY(t, cfg, `exec "$0" -nested`)
+		if welcomes {
+			o.says("pressed in sequence")
+		}
+		o.types(fmt.Sprintf("echo typed$((%d+5))\r", n))
+		o.says(fmt.Sprintf("typed%d", n+5))
+		o.mu.Lock()
+		if text := said(o.core); strings.Contains(text, "pressed in sequence") {
+			t.Errorf("start %d says so, or goes on:\n%s", n+1, text)
+		}
+		o.mu.Unlock()
+		o.goes()
+	}
+	if all, _ := os.ReadDir(dir); len(all) > 0 {
+		t.Errorf("the user's settings are made: %v", all)
+	}
 }

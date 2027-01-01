@@ -31,6 +31,32 @@ func (c *client) listKeys(*session) {
 	c.resheet(c.list)
 }
 
+// welcomes says over the first start how alterm is controlled, until a key, which does what it does ever, or a press
+func (c *client) welcomes() {
+	lines := []string{"Most controls are [prefix] + <key>, pressed in sequence.", "The prefix is the " + c.prefix + " key.",
+		"Full list of keys and controls: press and release " + c.prefix + ", then press "}
+	switch by := c.keyOf(config.CommandKeys); {
+	case by[1] == "":
+		return
+	case by[0] == "":
+		lines = []string{"Full list of keys and controls: press " + named(c.cfg.Keys[config.Alone][config.CommandKeys][0]) + "."}
+	default:
+		lines[2] += by[1]
+	}
+	c.list, c.owed = &listing{first: true, view: view.List{Title: "alterm", Lines: lines, Hint: "any key closes this", Selected: -1}}, true
+}
+
+// welcomed takes that away
+func (c *client) welcomed(ev terminal.Event) {
+	press := ev.Action == terminal.KeyPress && !terminal.LoneKey(ev.Key)
+	if ev.Type == terminal.EventMouse {
+		press = ev.MouseAction == terminal.MouseActionPress
+	}
+	if c.list != nil && c.list.first && press {
+		c.list, c.owed = nil, true
+	}
+}
+
 // resheet has the list of the keys be of those there are by now, narrowed as it was and with the same one chosen
 func (c *client) resheet(l *listing) {
 	s, to := l.sheet, l.view.Sheet

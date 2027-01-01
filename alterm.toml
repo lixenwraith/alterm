@@ -11,7 +11,7 @@ tabs = true          # more than one tab in a window
 panes = true         # more than one pane in a tab
 strip = true         # the row of tabs and text at the foot
 sessions = true      # programs go on when the window closes
-direct_keys = true   # keys pressed with no prefix, as f1
+passthrough = false  # do not use non-prefix key bindings: those keys go to the program
 
 # ============================================ THE LOOK ============================================
 [window] # the window alterm opens; nested in a terminal, frontend alone counts

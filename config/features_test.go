@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -38,7 +39,7 @@ func TestACommandIsThereWithWhatItNeeds(t *testing.T) {
 		{"sessions", "", "alterm.detach", "tab.new alterm.list"},
 		{"strip", "", "", "tab.new alterm.detach alterm.list"},
 	} {
-		cfg.Off = featured(c.off)
+		cfg.Off = featured(c.off) | FeaturePassthrough // as it is by default
 		for i, names := range [...]string{c.there, c.gone} {
 			for _, name := range strings.Fields(names) {
 				if is, ok := cfg.command(name); !ok || (cfg.Lacks(is, featured(c.left)) != 0) != (i == 1) {
@@ -65,19 +66,19 @@ func TestACommandIsThereWithWhatItNeeds(t *testing.T) {
 						t.Fatalf("with %q off, and %q left, %s lacks %q", off, left, cfg.name(c), lacks)
 					}
 					for at := range keys {
-						gone := lacks != 0 || Place(at) == Alone && off&FeatureDirect != 0
+						gone := lacks != 0 || Place(at) == Alone && off&FeaturePassthrough == 0
 						if want := cfg.Keys[at][c]; !gone && !slices.Equal(keys[at][c], want) || gone && len(keys[at][c]) > 0 {
 							t.Fatalf("with %q off, and %q left, %s has %v at %d, of %v", off, left, cfg.name(c), keys[at][c], at, want)
 						}
 					}
 				}
-				if plain := prefix == (Chord{}); plain != cfg.Plain(left, chorded) || plain != (off&(parted|FeatureDirect) == parted && left == 0 && chorded) {
+				if plain := prefix == (Chord{}); plain != cfg.Plain(left, chorded) || plain != (off&parted == parted && off&FeaturePassthrough != 0 && left == 0 && chorded) {
 					t.Fatalf("with %q off, and %q left, the prefix is %s", off, left, prefix)
 				}
 				for _, tb := range cfg.Tables(chorded, left) {
 					for _, r := range tb.Rows {
 						if c, ok := cfg.command(r.Name); ok && cfg.Lacks(c, left) != 0 || prefix == (Chord{}) && slices.ContainsFunc(r.Keys, func(k Stroke) bool { return k.Led }) ||
-							off&FeatureDirect != 0 && slices.ContainsFunc(r.Keys, func(k Stroke) bool { return k.At == Alone }) && r.Name != PrefixName {
+							off&FeaturePassthrough == 0 && slices.ContainsFunc(r.Keys, func(k Stroke) bool { return k.At == Alone }) && r.Name != PrefixName {
 							t.Fatalf("with %q off, and %q left, %s is shown with %v", off, left, r.Name, r.Keys)
 						}
 						if r.Switch != 0 && (r.Does != None || r.On != (off&r.Switch == 0) || !strings.HasSuffix(r.Set, map[bool]string{true: " = true", false: " = false"}[r.On])) {
@@ -90,15 +91,15 @@ func TestACommandIsThereWithWhatItNeeds(t *testing.T) {
 	}
 
 	// the prefix is no program's while it alone leads to the keys, whoever took the others away
-	cfg.Off = parted
+	cfg.Off = parted | FeaturePassthrough
 	for _, keys := range []string{"", "alt_shift_enter", "ctrl_1"} { // which not every terminal sends
 		k, _ := ParseChord(keys)
 		if cfg.Keys[Alone][CommandKeys] = []Chord{k}; cfg.Plain(0, true) {
 			t.Errorf("with the keys opened by %q alone the prefix is the program's", keys)
 		}
 	}
-	// nor are the keys pressed alone the program's all of them where none behind the prefix opens the keys
-	cfg.Off = FeatureDirect | parted
+	// nor do the keys pressed alone pass through all of them where none behind the prefix opens the keys
+	cfg.Off = parted
 	f1, _ := ParseChord("f1")
 	question, _ := ParseChord("?")
 	for _, of := range []struct {
@@ -111,11 +112,11 @@ func TestACommandIsThereWithWhatItNeeds(t *testing.T) {
 		keys, prefix := cfg.Counted(0, true)
 		for c := range Commands {
 			if n := len(keys[Alone][c]); n > 0 != (c == CommandKeys && of.stays) || of.prefix == "" && c != CommandKeys && len(keys[AfterPrefix][c]) > 0 {
-				t.Errorf("with direct keys off, and %q ahead of %v, %s has %v", of.prefix, of.behind, cfg.name(c), keys[Alone][c])
+				t.Errorf("with passthrough on, and %q ahead of %v, %s has %v", of.prefix, of.behind, cfg.name(c), keys[Alone][c])
 			}
 		}
 		if prefix != cfg.Prefix {
-			t.Errorf("with direct keys off the prefix is %s", prefix)
+			t.Errorf("with passthrough on the prefix is %s", prefix)
 		}
 	}
 	if _, ok := cfg.command("features.tabs"); ok {
@@ -144,25 +145,29 @@ func TestAFeatureIsSwitchedInTheFile(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			r, err := cfg.Switch(1<<i, false)
+			on := cfg.Off&(1<<i) != 0 // to what it is not
+			if on != (f == "passthrough") {
+				t.Errorf("%s: by default %s is on: %v", name, f, !on)
+			}
+			r, err := cfg.Switch(1<<i, on)
 			now, wrong := Load("")
-			if err != nil || wrong != nil || now.Off != 1<<i {
-				t.Errorf("%s: %s is turned off with %v, %v, and off are %q", name, f, err, wrong, now.Off)
+			if err != nil || wrong != nil || now.Off != cfg.Off^1<<i {
+				t.Errorf("%s: %s is turned to %v with %v, %v, and off are %q", name, f, on, err, wrong, now.Off)
 				continue
 			}
 			text, _ := os.ReadFile(Path())
 			if had, has := strings.Split(was, "\n"), strings.Split(string(text), "\n"); strings.HasPrefix(name, "alterm.") {
 				for j := range has {
-					if had[j] != has[j] && (!strings.HasPrefix(has[j], f+" = false") || strings.Index(had[j], "#") != strings.Index(has[j], "#") || len(had) != len(has)) {
-						t.Errorf("%s: %s off, the line %q is %q", name, f, had[j], has[j])
+					if had[j] != has[j] && (!strings.HasPrefix(has[j], fmt.Sprintf("%s = %t", f, on)) || strings.Index(had[j], "#") != strings.Index(has[j], "#") || len(had) != len(has)) {
+						t.Errorf("%s: %s %v, the line %q is %q", name, f, on, had[j], has[j])
 					}
 				}
 			}
-			if _, err = now.Switch(1<<i, true); err != nil {
+			if _, err = now.Switch(1<<i, !on); err != nil {
 				t.Error(err)
 			}
 			if back, _ := os.ReadFile(Path()); strings.HasPrefix(name, "alterm.") && string(back) != was {
-				t.Errorf("%s: %s off and on, the file is another", name, f)
+				t.Errorf("%s: %s turned and back, the file is another", name, f)
 			}
 			os.WriteFile(Path(), text, 0o600)
 			if err = r.Undo(); err != nil {
@@ -195,5 +200,38 @@ func TestAFeatureIsSwitchedInTheFile(t *testing.T) {
 		if _, err := cfg.Scripted(); err == nil || !strings.Contains(err.Error(), "features.sessions: it is the server's") {
 			t.Errorf("a script turns sessions off, which the server does not hear of: %v", err)
 		}
+	}
+}
+
+// A user's first start is the one with no settings of theirs, once, and none where that cannot be noted
+func TestAStartIsTheFirstOnce(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	t.Chdir(t.TempDir())
+	first := func() bool {
+		t.Helper()
+		cfg, err := Load("")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cfg.First()
+	}
+	os.MkdirAll(filepath.Dir(Path()), 0o700)
+	os.WriteFile(Path(), nil, 0o600)
+	if first() {
+		t.Error("a user with settings starts for the first time")
+	}
+	os.Remove(Path())
+	os.WriteFile(fileName, nil, 0o600) // which is no settings of theirs
+	if !first() {
+		t.Error("no start is the first")
+	}
+	if os.Remove(fileName); first() {
+		t.Error("another is the first as well")
+	}
+	state := filepath.Join(t.TempDir(), "file")
+	os.WriteFile(state, nil, 0o600)
+	if t.Setenv("XDG_STATE_HOME", state); first() {
+		t.Error("one that cannot be noted is the first")
 	}
 }

@@ -237,6 +237,9 @@ func (v *View) list(l *List) {
 		for _, line := range l.Lines {
 			w = max(w, columns(line)+2)
 		}
+		if l.Selected < 0 { // with none to mark there is as much at the right
+			w += 2
+		}
 		wide, needs := widthsOf(l.Rows)
 		in, box := v.raise(nil, max(w, needs), l.Size(), l.Title, l.Hint)
 		l.lines = l.lines[:0]

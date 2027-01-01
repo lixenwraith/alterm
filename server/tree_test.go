@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -525,6 +526,7 @@ func TestClientsHoldOneTreeWhateverTheyChange(t *testing.T) {
 	var s *server
 	path := serve(t, config.Config{History: 10}, start, func(made *server) { s = made })
 	var all sync.WaitGroup
+	var pinned atomic.Bool // a pane was, which may have ended since
 	var held [clients]*client
 	for i := range held {
 		c := dial(t, path, true)
@@ -539,6 +541,9 @@ func TestClientsHoldOneTreeWhateverTheyChange(t *testing.T) {
 						t.Errorf("client %d is refused %d, %q, once more", i, e.N, e.Text)
 					}
 					refused[e.N] = true
+				}
+				if slices.ContainsFunc(c.tree.Pins, func(id uint32) bool { return id != 0 }) {
+					pinned.Store(true)
 				}
 				return m != nil
 			}
@@ -613,8 +618,8 @@ func TestClientsHoldOneTreeWhateverTheyChange(t *testing.T) {
 	for _, p := range want.Panes {
 		open = append(open, p.ID)
 	}
-	if err := s.tree.sound(open); err != nil || len(open) < 10 || len(want.Groups) < 2 || !s.tree.hasPins() {
-		t.Errorf("%d groups and %d panes are left; %v", len(want.Groups), len(open), err)
+	if err := s.tree.sound(open); err != nil || len(open) < 10 || len(want.Groups) < 2 || !pinned.Load() {
+		t.Errorf("%d groups and %d panes are left, one pinned on the way %v; %v", len(want.Groups), len(open), pinned.Load(), err)
 	}
 }
 

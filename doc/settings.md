@@ -37,11 +37,11 @@ A tab whose bell rang is still marked with `!`. The `bell` in `[strip]` is anoth
 **Find the key of something, or what a key does?** `f1` [shows them all](usage.md#the-keys-looked-up).
 
 **Give a program a key that alterm takes, as `f1`?** Once, by the prefix and `i` ahead of it
-([more](usage.md#a-key-for-the-program)); and every key that has no prefix for good:
+([more](usage.md#a-key-for-the-program)); and every key that has no prefix, for good:
 
 ```toml
 [features]
-direct_keys = false
+passthrough = true
 ```
 
 **Have a plain terminal, for a tmux of my own say?** Turn off [what alterm does](#what-alterm-does) beside that:
@@ -203,7 +203,7 @@ script in Lua it leaves to you.
 
 ## What alterm does
 
-`[features]` has what alterm does beside being a terminal, each on by default. The
+`[features]` has what alterm does beside being a terminal, each on by default but the last. The
 [list of the keys](usage.md#the-keys-looked-up) turns them on and off too, and
 [usage.md](usage.md#alterm-as-a-plain-terminal) says how what is left goes on.
 
@@ -215,10 +215,10 @@ script in Lua it leaves to you.
 - `sessions`: programs go on when the window closes, and a server that starts [brings back](#sessions-kept) what the
   last one had. Without it closing a window ends its programs, and `[restore]` does nothing.
 
-- `direct_keys`: the keys of commands that are pressed with no prefix, as `f1`, `alt_1` and `ctrl_shift_t`. Without them
-  each goes to the program, and a command that has no other is run from the list of the keys. What opens that list stays
-  where nothing behind the prefix opens it. The keys over a list, over a text typed and in the mode that selects are
-  none of these.
+- `passthrough`, off by default: alterm does not use its non-prefix key bindings, as `f1`, `alt_1` and `ctrl_shift_t`.
+  Those keys go to the program, and a command that has no other is run from the list of the keys. What opens that list
+  stays where nothing behind the prefix opens it. The keys over a list, over a text typed and in the mode that selects
+  are none of these. Off, alterm takes each key that both it and the program have.
 
 A command that needs what is off has no key: that goes to the program. It is in no menu and not in the list of the keys,
 and a script that runs it is told `panes are off`. The commands of the shell, as `alterm split`, go by `alterm.toml`

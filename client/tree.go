@@ -821,6 +821,7 @@ type listing struct {
 	sheet *sheet   // nil for any but the keys'
 	menu  *menu    // nil for any but one
 	asks  *change  // the one that a key is pressed for, nil for any but that
+	first bool     // it says how alterm is controlled, over the first start
 	view  view.List
 }
 
@@ -877,7 +878,7 @@ func (c *client) relist() {
 		c.list, c.owed = nil, true
 		return
 	}
-	if l.texts != nil || l.sheet != nil || l.menu != nil {
+	if l.texts != nil || l.sheet != nil || l.menu != nil || l.first {
 		return
 	}
 	if len(l.to) > 0 {

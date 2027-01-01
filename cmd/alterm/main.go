@@ -319,6 +319,9 @@ func show(cfg config.Config, ask client.Ask) error {
 	} else {
 		cfg.Says = err.Error()
 	}
+	if ask.Again == nil && !ask.New && ask.Group == "" && ask.Session == 0 {
+		ask.First = cfg.First
+	}
 	onTerminal := func() bool { return term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd())) }
 	display := runtime.GOOS == "windows" || os.Getenv("DISPLAY") != "" || os.Getenv("WAYLAND_DISPLAY") != ""
 	if onTerminal() && os.Getenv("TERM") == "linux" { // a text console, whose user may have a display named that is on another

@@ -839,7 +839,7 @@ type document[list, keys, programs, lines, pieces any] struct {
 		Strip    bool `toml:"strip"`
 		Sessions bool `toml:"sessions"`
 
-		DirectKeys bool `toml:"direct_keys"`
+		Passthrough bool `toml:"passthrough"`
 	} `toml:"features"`
 	Window struct {
 		Frontend     string `toml:"frontend"`

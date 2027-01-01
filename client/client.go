@@ -40,7 +40,8 @@ type Ask struct {
 	Group   string
 	New     bool
 	Argv    []string
-	Again   *Again // what this client was as another binary, nil for one that begins: its group goes before those
+	Again   *Again      // what this client was as another binary, nil for one that begins: its group goes before those
+	First   func() bool // whether the user is to be told how alterm is controlled, asked once it can be shown, nil for not
 }
 
 // The bounds a client keeps to: the server's answers as it starts, a write the
@@ -126,6 +127,9 @@ func Run(open func() (terminal.Terminal, error), cfg config.Config, ask Ask) err
 	}
 	if err := c.enlist(tree, ask); err != nil {
 		return err
+	}
+	if ask.First != nil && ask.First() {
+		c.welcomes()
 	}
 	defer c.strip.rest()
 	defer c.script.end()
@@ -544,7 +548,7 @@ func (c *client) rereads() bool {
 // warn has the strip say once, beside what it says, of a command that the settings bind to chords
 // none of which arrives here, where the terminal is known to send its keys as bytes
 func (c *client) warn() {
-	if c.warned || c.desktop != nil || !c.chorded || c.cfg.Off&config.FeatureDirect != 0 || c.cfg.KeyForm == config.KeysFull && !c.folded {
+	if c.warned || c.desktop != nil || !c.chorded || c.cfg.Off&config.FeaturePassthrough == 0 || c.cfg.KeyForm == config.KeysFull && !c.folded {
 		return
 	}
 	if c.warned = true; c.cfg.Unsent != "" {
@@ -1510,7 +1514,7 @@ func scrolls(cmd config.Command) bool { return cmd < config.Commands && commands
 // there, whoever asks: a key, a menu or a script.
 func (c *client) command(s *session, cmd config.Command) {
 	if off := c.cfg.Lacks(cmd, c.remains); off != 0 {
-		c.message, c.owed = off.IsOff(), true
+		c.message, c.owed = off.Is(false), true
 		return
 	}
 	c.look = nil
@@ -1573,7 +1577,7 @@ func (c *client) fullscreen() {
 // are presses. Where the program asks for no releases, and they come for a modifier's taps, it and the
 // client's commands have each key as without them: its repeats as presses, and no release.
 func (c *client) key(ev terminal.Event) error {
-	if c.echoes(ev) || c.heard(ev) || c.passed(ev) {
+	if c.welcomed(ev); c.echoes(ev) || c.heard(ev) || c.passed(ev) {
 		return nil
 	}
 	if config.IsTwice(ev) {
@@ -1757,6 +1761,7 @@ func (c *client) input(ev terminal.Event) error {
 // paste hands a paste to the program in parts no message is too long for, leaving the mode
 // for it, or adds it to a text as that is typed
 func (c *client) paste(ev terminal.Event) error {
+	c.welcomed(ev)
 	c.leading, c.passing, c.owed = false, false, c.owed || c.leading
 	if s := c.focus; c.list == nil && c.typing != nil {
 		c.types(ev.Text)

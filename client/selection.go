@@ -109,7 +109,10 @@ func (c *client) paneAt(x, y int) *session {
 // alterm's. Off every pane the wheel is the focused one's, and what a button held does goes on where its
 // press was. Where the terminal keeps the pointer all of it but the focused pane's program's is no one's.
 func (c *client) pointed(ev terminal.Event) error {
-	if c.list != nil {
+	if c.list != nil && c.list.first {
+		c.welcomed(ev)
+		return nil
+	} else if c.list != nil {
 		c.pointsAt(c.list, ev)
 		return nil
 	} else if c.focus == nil {

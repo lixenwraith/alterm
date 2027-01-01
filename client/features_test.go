@@ -119,7 +119,7 @@ func TestWhatThereIsMoreOfStaysUntilOneIsLeft(t *testing.T) {
 		t.Fatal(was())
 	}
 	next := o.cfg
-	next.Keys, next.Prefix, next.Off = o.given, o.leads, config.FeatureGroups|config.FeatureTabs|config.FeaturePanes
+	next.Keys, next.Prefix, next.Off = o.given, o.leads, config.FeatureGroups|config.FeatureTabs|config.FeaturePanes|config.FeaturePassthrough
 	o.use(next)
 	do := func(keys string) {
 		t.Helper()
@@ -218,7 +218,7 @@ func TestAFeatureIsTurnedOffOverTheKeys(t *testing.T) {
 			break
 		}
 	}
-	if c.cfg.Off != config.FeatureTabs || line(c, "tabs") != "tabs = false" {
+	if c.cfg.Off != config.FeatureTabs|config.FeaturePassthrough || line(c, "tabs") != "tabs = false" {
 		t.Errorf("pressed twice it is %q that is off, and the file has %q", c.cfg.Off, line(c, "tabs"))
 	}
 }
@@ -252,7 +252,7 @@ func TestTheServerIsRestartedByTheMenuAlone(t *testing.T) {
 	if got := menued(c); got != menu || !c.list.view.Items[0].Warns {
 		t.Errorf("it has %s", got)
 	}
-	if c.cfg.Off != 0 || c.unread != config.FeatureSessions || *asked != 0 {
+	if !c.cfg.Off.Usual() || c.unread != config.FeatureSessions || *asked != 0 {
 		t.Errorf("before it restarts the client goes by %q off", c.cfg.Off)
 	}
 	pressed(t, c, "enter")
@@ -261,7 +261,7 @@ func TestTheServerIsRestartedByTheMenuAlone(t *testing.T) {
 	}
 	c.restarts() // asked for again meanwhile
 	ends <- nil
-	if comes(c); *asked != 1 || c.restarting || c.message != "the server restarted: sessions are off" || c.cfg.Off != config.FeatureSessions || c.unread != 0 {
+	if comes(c); *asked != 1 || c.restarting || c.message != "the server restarted: sessions are off" || c.cfg.Off != config.FeatureSessions|config.FeaturePassthrough || c.unread != 0 {
 		t.Errorf("asked %d times, it says %q, with %q off", *asked, c.message, c.cfg.Off)
 	}
 	if foot := c.list.view.Sheet.Foot; !strings.HasSuffix(foot, "sessions = false") {
@@ -270,7 +270,7 @@ func TestTheServerIsRestartedByTheMenuAlone(t *testing.T) {
 
 	c, ends, _ = begin("f1 up up enter enter")
 	ends <- errors.New("the server goes on as it was: another alterm is taking the server's place")
-	if comes(c); c.message != "the server goes on as it was: another alterm is taking the server's place" || c.cfg.Off != 0 || c.unread == 0 {
+	if comes(c); c.message != "the server goes on as it was: another alterm is taking the server's place" || !c.cfg.Off.Usual() || c.unread == 0 {
 		t.Errorf("where it does not restart it says %q, with %q off", c.message, c.cfg.Off)
 	}
 
@@ -286,7 +286,7 @@ func TestTheServerIsRestartedByTheMenuAlone(t *testing.T) {
 		t.Errorf("left, the server is asked %d times", *asked)
 	}
 	c.handle(arrives(&wire.Hello{})) // another restarted it
-	if c.cfg.Off != config.FeatureSessions || c.unread != 0 {
+	if c.cfg.Off != config.FeatureSessions|config.FeaturePassthrough || c.unread != 0 {
 		t.Errorf("with the server started anew %q is off", c.cfg.Off)
 	}
 
@@ -387,9 +387,9 @@ func TestTheNextKeyIsTheProgramsWhateverItIsHere(t *testing.T) {
 	}
 }
 
-// With the keys pressed alone turned off each goes to the program, a modifier tapped twice too, and those behind the prefix
+// With passthrough on each key pressed alone goes to the program, a modifier tapped twice too, and those behind the prefix
 // are as they were; the list of the keys shows none of them, says how a program gets a key, and warns who gives a command one
-func TestDirectKeysAreTurnedOff(t *testing.T) {
+func TestKeysWithNoPrefixPassThrough(t *testing.T) {
 	const keys = "[keys.tab]\nnew = [\"prefix c\", \"ctrl_shift_t\"]\n[keys.alterm]\nkeys = [\"prefix ?\", \"f1\"]\ncursor_find = \"ctrl_ctrl\"\n"
 	c, _ := windowed(set(t, keys), 0)
 	served(c)
@@ -399,7 +399,7 @@ func TestDirectKeysAreTurnedOff(t *testing.T) {
 	if c.list.sheet.rows[c.list.view.Selected].Name != "pane.pass" || c.tapped == 0 {
 		t.Errorf("it opens at %s", sheeted(c))
 	}
-	if pressed(t, c, "up enter"); c.message != "direct keys are off" || lineOfKey(t, c, "features", "direct_keys") == "direct_keys = true" {
+	if pressed(t, c, "up enter"); c.message != "passthrough is on" || lineOfKey(t, c, "features", "passthrough") == "passthrough = false" {
 		t.Errorf("it says %q", c.message)
 	}
 	if c.list.view.Sheet.Notes[0] != "ctrl_b i, then a key: the program gets that key, whatever it does here." || c.tapped != 0 {
@@ -411,7 +411,7 @@ func TestDirectKeysAreTurnedOff(t *testing.T) {
 		}
 	}
 	pressed(t, c, "t a b . n e w f2 down enter alt_x")
-	if got := menued(c); !strings.HasPrefix(got, "alt_x for tab.new: (direct_keys_are_off:_it_counts_once_they_are_on) ") {
+	if got := menued(c); !strings.HasPrefix(got, "alt_x for tab.new: (passthrough_is_on:_it_counts_once_that_is_off) ") {
 		t.Errorf("a key pressed alone given there has %s", got)
 	}
 	pressed(t, c, "escape escape escape")
@@ -422,5 +422,47 @@ func TestDirectKeysAreTurnedOff(t *testing.T) {
 	}
 	if ms := pressed(t, c, "ctrl_b c"); len(ms) != 1 || ms[0].Type() != wire.TypeAttach {
 		t.Errorf("behind the prefix c does %v", ms)
+	}
+}
+
+// Over the first start stands how alterm is controlled, by the keys there are, until a key, a paste or a press of the pointer:
+// a key does what it does ever, the program's too, and a modifier alone, a move and what the server tells leave it there
+func TestTheFirstStartSaysHowAltermIsControlled(t *testing.T) {
+	begin := func(text string) *client {
+		c, _ := windowed(set(t, text), 0)
+		c.welcomes()
+		served(c)
+		return c
+	}
+	c := begin(opened)
+	if want := []string{"Most controls are [prefix] + <key>, pressed in sequence.", "The prefix is the ctrl_b key.", "Full list of keys and controls: press and release ctrl_b, then press ?"}; c.list == nil || c.list.view.Title != "alterm" || !slices.Equal(c.list.view.Lines, want) {
+		t.Errorf("it says %+v", c.list)
+	}
+	c.event(keyOf(terminal.KeyLeftShift, 0))
+	c.event(pointer(3, 3, terminal.MouseBtnNone, terminal.MouseActionMove, 0))
+	c.handle(arrives(ofTabs(0, 0, 1)))
+	if served(c); c.list == nil {
+		t.Error("nothing was pressed, and it is gone")
+	}
+	if ms := pressed(t, c, "x"); c.list != nil || len(ms) != 1 || ms[0].Type() != wire.TypeInput {
+		t.Errorf("a key that leaves it does %v", ms)
+	}
+	if c = begin(opened); len(pressed(t, c, "ctrl_b")) > 0 || !c.leading || c.list != nil {
+		t.Error("the prefix that leaves it does not lead")
+	}
+	if pressed(t, c, "?"); c.list == nil || c.list.sheet == nil {
+		t.Error("and what it says does not open the list of the keys")
+	}
+	c = begin(opened)
+	c.event(terminal.Event{Type: terminal.EventPaste, Text: "a"})
+	if ms := served(c); c.list != nil || len(ms) != 1 {
+		t.Errorf("a paste does %v", ms)
+	}
+	c = begin(opened)
+	if c.event(pointer(3, 3, terminal.MouseBtnLeft, goesDown, 0)); c.list != nil {
+		t.Error("a press of the pointer leaves it there")
+	}
+	if c = begin(off("groups tabs panes")); c.list == nil || !slices.Equal(c.list.view.Lines, []string{"Full list of keys and controls: press F1."}) {
+		t.Errorf("with no prefix it says %+v", c.list)
 	}
 }
