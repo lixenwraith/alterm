@@ -481,7 +481,10 @@ func TestTheForegroundIsToldAsItChanges(t *testing.T) {
 		{"sleep 61 | sleep 60 | tail -f /dev/null\n", "sleep", dir},
 		{"", "tail", dir},
 	} {
-		if s.typed == "" { // the pipeline's first ends once it was told of
+		if s.typed == "" { // the pipeline's first is told of though a look found the last, as that one began, until it ends
+			all := p.members(p.job.group)
+			p.job.pid = all[len(all)-1]
+			p.tells(t, "its last was found", "sleep", dir)
 			unix.Kill(p.job.pid, unix.SIGKILL)
 		}
 		p.Write([]byte(s.typed))

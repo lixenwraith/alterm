@@ -1266,6 +1266,15 @@ func rest(data []byte, windows bool) (cfg Config, left []string, read bool) {
 // Again is the settings as a start would read them now, with their script: of the file cfg is of, or where that was
 // not named the one there is by now. What is no file any more, as a pipe, may never end: it is refused.
 func (cfg *Config) Again() (Config, error) {
+	now, err := cfg.again()
+	if err != nil {
+		return now, err
+	}
+	return now.Scripted()
+}
+
+// again is Again less the script, which a server reads none of
+func (cfg *Config) again() (Config, error) {
 	path, is := cfg.File, cfg.File
 	if path == Path() || path == "" {
 		path = ""
@@ -1274,11 +1283,7 @@ func (cfg *Config) Again() (Config, error) {
 	if info, err := os.Stat(is); err == nil && !info.Mode().IsRegular() {
 		return Config{}, fmt.Errorf("settings: %w", &fs.PathError{Op: "read", Path: is, Err: errors.New("it is no file")})
 	}
-	now, err := Load(path)
-	if err != nil {
-		return now, err
-	}
-	return now.Scripted()
+	return Load(path)
 }
 
 // Known is what Again refuses for why less what is at fault, as LoadRest has it, and whether that leaves anything: with a
@@ -1293,32 +1298,81 @@ func (cfg *Config) Known(why error) (Config, bool) {
 	return with, err == nil && rest.Rest
 }
 
-// Keep has cfg, read as a client runs, hold what waits for a start as was, which that runs with,
-// has it, and names what of it is another now: alterm's own settings, and the server's. Whether a window
-// draws a mark it does not name, which is one either way.
-func (cfg *Config) Keep(was *Config) (own, servers []string) {
-	for _, s := range [...]struct {
-		name string
-		same bool
-		of   *[]string
-	}{
-		{"window.frontend", cfg.Frontend == was.Frontend, &own}, {"window.maximized", cfg.Maximized == was.Maximized, &own},
-		{"window.vsync", cfg.VSync == was.VSync, &own},
-		{"fonts.fallback", slices.Equal(cfg.FallbackFonts, was.FallbackFonts), &own}, {"fonts.system", cfg.SystemFonts == was.SystemFonts, &own},
-		{"session.shell", cfg.Shell == was.Shell, &servers}, {"session.history", cfg.History == was.History, &servers},
-		{"clipboard.program_paste", cfg.ProgramPaste == was.ProgramPaste, &servers},
-		{"restore", reflect.DeepEqual(cfg.Restore, was.Restore), &servers},
-		{"features.sessions", (cfg.Off^was.Off)&FeatureSessions == 0, &servers},
-	} {
-		if !s.same {
-			*s.of = append(*s.of, s.name)
-		}
-	}
+// Keep has cfg, read as a client runs, hold what waits for a start as was, which that runs with, has it, and names
+// what of it is another now: alterm's own settings, as those that the server read are for that to tell (Served). Whether a
+// window draws a mark it does not name, which is one either way.
+func (cfg *Config) Keep(was *Config) (own []string) {
+	own = differing([]same{{"window.frontend", cfg.Frontend == was.Frontend}, {"window.maximized", cfg.Maximized == was.Maximized},
+		{"window.vsync", cfg.VSync == was.VSync}, {"fonts.fallback", slices.Equal(cfg.FallbackFonts, was.FallbackFonts)},
+		{"fonts.system", cfg.SystemFonts == was.SystemFonts}})
 	cfg.Frontend, cfg.Maximized, cfg.VSync, cfg.FallbackFonts, cfg.SystemFonts = was.Frontend, was.Maximized, was.VSync, was.FallbackFonts, was.SystemFonts
-	cfg.Shell, cfg.History, cfg.Restore, cfg.ProgramPaste = was.Shell, was.History, was.Restore, was.ProgramPaste
 	cfg.Off = cfg.Off&^FeatureSessions | was.Off&FeatureSessions
 	cfg.Panes.Drawn = was.Panes.Drawn // by the face its window opened with
-	return own, servers
+	return own
+}
+
+// Served is what a window is to know of the settings that its server read as it started: whether programs go on with no
+// window, the names of what their file has otherwise by now, and that file. A line has it (String, ParseServed).
+type Served struct {
+	Sessions bool
+	Later    []string
+	File     string
+}
+
+// Served is that of a server that read cfg, whose file had a stamp then. One that is refused by now has nothing that counts later.
+func (cfg *Config) Served(stamp string) Served {
+	s := Served{Sessions: cfg.Off&FeatureSessions == 0, File: cmp.Or(cfg.File, Path())}
+	if cfg.Stamp() == stamp {
+		return s
+	}
+	if now, err := cfg.again(); err == nil {
+		s.Later = differing([]same{{"session.shell", now.Shell == cfg.Shell}, {"session.history", now.History == cfg.History},
+			{"clipboard.program_paste", now.ProgramPaste == cfg.ProgramPaste}, {"restore", reflect.DeepEqual(now.Restore, cfg.Restore)},
+			{"features.sessions", (now.Off^cfg.Off)&FeatureSessions == 0}})
+	}
+	return s
+}
+
+// same is a setting's name, and whether it is as it was; differing are the names of those that are not
+type same struct {
+	name string
+	is   bool
+}
+
+func differing(all []same) (names []string) {
+	for _, s := range all {
+		if !s.is {
+			names = append(names, s.name)
+		}
+	}
+	return names
+}
+
+func (s Served) String() string {
+	return fmt.Sprintf("%t %s %s", s.Sessions, cmp.Or(strings.Join(s.Later, ","), "-"), s.File)
+}
+
+// ParseServed is String undone
+func ParseServed(text string) (s Served, ok bool) {
+	f := strings.SplitN(text, " ", 3)
+	if len(f) < 3 || f[0] != "true" && f[0] != "false" {
+		return s, false
+	}
+	if s = (Served{Sessions: f[0] == "true", File: f[2]}); f[1] != "-" {
+		s.Later = strings.Split(f[1], ",")
+	}
+	return s, true
+}
+
+// Other reports whether the server read another file than the one that cfg is of, as far as it told of any
+func (s Served) Other(cfg *Config) bool {
+	own := cmp.Or(cfg.File, Path())
+	if s.File == "" || s.File == own {
+		return false
+	}
+	a, err := os.Stat(s.File)
+	b, berr := os.Stat(own)
+	return err != nil || berr != nil || !os.SameFile(a, b)
 }
 
 // Refusal is why a settings file is refused: what is wrong there, from its first line on

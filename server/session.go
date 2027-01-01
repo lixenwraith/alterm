@@ -362,6 +362,15 @@ func (ss *session) shown(c *conn, n uint32) (typed bool) {
 	if tb == nil { // killed meanwhile
 		return false
 	}
+	if c.group == 0 && c.reports { // a window that comes: one awaited there is back
+		for o := range s.awaited {
+			if o.group == g.ID {
+				o.watches = false
+				delete(s.awaited, o)
+				break
+			}
+		}
+	}
 	if c.group = g.ID; s.tree.Last != g.ID {
 		s.tree.Last = g.ID
 		s.kept.moved()

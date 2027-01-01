@@ -8,12 +8,15 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/lixenwraith/alterm/client"
 	"github.com/lixenwraith/alterm/config"
+	"github.com/lixenwraith/alterm/wire"
 )
 
 // gone waits until no server answers
@@ -82,6 +85,41 @@ func TestTheMenuRestartsTheServerItself(t *testing.T) {
 	gone(t)
 }
 
+// A window that opens as the file has sessions off by now, which the server has not read, says so, can be left with its
+// programs, and ends none as it closes; and one that reads another file than the server says that, and goes by the server too
+func TestAWindowSaysWhatTheServerHasNotRead(t *testing.T) {
+	cfg := own(t, "echo ready $ALTERM_SESSION\nexec cat\n", "[features]\nsessions = true\n")
+	text, err := os.ReadFile(cfg.File)
+	if err != nil {
+		t.Fatal(err)
+	}
+	off := []byte(strings.Replace(string(text), "sessions = true", "sessions = false", 1))
+	first := onTTY(t, cfg, "alterm")
+	first.says("ready 1")
+	another := cfg
+	another.File = filepath.Join(t.TempDir(), "alterm.toml")
+	for _, of := range []struct {
+		file config.Config
+		says string
+	}{{another, "the server reads another settings file: "}, {cfg, "the server has not read these yet: features.sessions"}} {
+		if err := os.WriteFile(of.file.File, off, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		for _, key := range []string{"\x02d", ""} { // the prefix and d, or its terminal is closed
+			o := onTTY(t, of.file, "alterm")
+			o.says("ready 1")
+			if o.says(of.says); key == "" {
+				o.goes()
+			} else if o.types(key); o.pty.Wait() != 0 {
+				t.Errorf("with %q it does not end as it is left", of.says)
+			}
+			if left := sessions(cfg); len(left) != 1 {
+				t.Errorf("with %q and %q there is %q", of.says, key, left)
+			}
+		}
+	}
+}
+
 // serverOf is the server that reads cfg's file, its pid and the file that it runs
 func serverOf(t *testing.T, cfg config.Config) (pid, file string) {
 	t.Helper()
@@ -146,6 +184,40 @@ func TestAWindowHasTabsOfItsOwn(t *testing.T) {
 	cfg.Off = config.FeatureSessions
 	_, err = client.New(cfg, "", 0, nil)
 	is("a program that no window shows", "sessions are off", err)
+}
+
+// Of two windows that start at once, with no groups, one takes the group that no window shows, and the other makes its own: it
+// looks for one once the first is attached there, however long the server takes for that
+func TestWindowsThatStartAtOnceShareNoGroup(t *testing.T) {
+	cfg := own(t, "", "features.groups = false\n")
+	var shown atomic.Int32
+	asked := make(chan *wire.Attach, 2)
+	plays(t, func(m wire.Message) wire.Message {
+		switch m := m.(type) {
+		case *wire.List:
+			return &wire.Sessions{List: []wire.Session{{ID: 1, Cols: 80, Rows: 24, Clients: int(shown.Load())}}}
+		case *wire.Attach:
+			asked <- m
+			time.Sleep(200 * time.Millisecond)
+			shown.Add(1)
+			return &wire.Attached{Session: max(m.Session, 1)}
+		}
+		return &wire.Title{Session: 1}
+	})
+	nest(cfg, client.Ask{})
+	nest(cfg, client.Ask{})
+	var of []string
+	for range 2 {
+		select {
+		case a := <-asked:
+			of = append(of, fmt.Sprintf("%d %t", a.Session, strings.HasPrefix(a.Place.Name, "window-")))
+		case <-time.After(10 * time.Second):
+			t.Fatalf("of two windows %q ask for a session", of)
+		}
+	}
+	if slices.Sort(of); !slices.Equal(of, []string{"0 true", "1 false"}) {
+		t.Errorf("two windows that start at once ask for the sessions %q", of)
+	}
 }
 
 // Who starts alterm for the first time, with no settings, is told how it is controlled, once: what is typed goes to the shell

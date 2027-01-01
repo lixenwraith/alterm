@@ -1,7 +1,9 @@
 package client
 
 import (
+	"cmp"
 	"errors"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -52,7 +54,7 @@ func TestAPlainTerminalIsWhatIsLeft(t *testing.T) {
 	if says := c.list.view.Sheet.Notes; !slices.Equal(says, []string{"Enter here, then F1: the program gets F1, or whichever key you press.", "ctrl_b, and the keys behind it, go to the program: groups, tabs and panes are off."}) {
 		t.Errorf("it says %q", says)
 	}
-	if ms := pressed(t, c, "r e l o a d enter"); c.message != "settings read" || len(ms) > 0 {
+	if ms := beside(pressed(t, c, "r e l o a d enter")); c.message != "settings read" || len(ms) > 0 {
 		t.Errorf("a command with no key left is not run from there: %q, %v", c.message, ms)
 	}
 	c.menuOf(c.focus)
@@ -197,7 +199,7 @@ func TestAFeatureIsTurnedOffOverTheKeys(t *testing.T) {
 		served(c)
 		for _, key := range strings.Fields(k.keys) {
 			c.echo = echo{}
-			if ms := pressed(t, c, key); len(ms) > 0 && ms[0].Type() != wire.TypeResize {
+			if ms := beside(pressed(t, c, key)); len(ms) > 0 && ms[0].Type() != wire.TypeResize {
 				t.Errorf("%s: %s has the server sent %v", k.keys, key, ms)
 			}
 		}
@@ -223,20 +225,65 @@ func TestAFeatureIsTurnedOffOverTheKeys(t *testing.T) {
 	}
 }
 
+// started is a server of a test's own as far as its settings go: read has it start with a file as that is by then, and
+// answers has it answer the Watch among ms, where there is one
+type started struct {
+	cfg   config.Config
+	stamp string
+}
+
+func (s *started) read(t *testing.T, path string) {
+	t.Helper()
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.cfg, s.stamp = cfg, cfg.Stamp()
+}
+
+func (s *started) tells(c *client) {
+	c.handle(arrives(&wire.Report{Text: s.cfg.Served(s.stamp).String()}))
+}
+
+func (s *started) answers(c *client, ms []wire.Message) {
+	if len(beside(ms)) < len(ms) {
+		s.tells(c)
+	}
+}
+
+// beside is ms less the Watch of a client that read its settings
+func beside(ms []wire.Message) []wire.Message {
+	return slices.DeleteFunc(slices.Clone(ms), func(m wire.Message) bool { return m.Type() == wire.TypeWatch })
+}
+
+// rewrites has a settings file have a text in the place of another
+func rewrites(t *testing.T, path, old, now string) {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil || !strings.Contains(string(b), old) {
+		t.Fatalf("no %q in the file: %v", old, err)
+	}
+	if err := os.WriteFile(path, []byte(strings.Replace(string(b), old, now, 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // Sessions are the server's, which has read the file: a menu says so, and has it start again if the user wants that, once,
 // whatever is pressed. Nothing else does: no key, no script and no program has a name for it.
 func TestTheServerIsRestartedByTheMenuAlone(t *testing.T) {
 	const menu = "sessions are off: (this_counts_once_alterm's_server_restarts) (no_program_ends_by_that) | [Restart_the_server_now] Later"
-	begin := func(keys string) (*client, chan error, *int) {
+	begin := func(keys string) (*client, *started, chan error, *int) {
 		c, _ := windowed(set(t, opened+"[features]\nsessions = true\n"), 0)
-		ends, asked := make(chan error), new(int)
+		by, ends, asked := new(started), make(chan error), new(int)
+		by.read(t, c.cfg.File)
 		c.restart = func(config.Config) (string, error) { *asked++; return "", <-ends }
 		served(c)
+		by.tells(c)
 		for _, k := range strings.Fields(keys) {
 			c.echo = echo{}
-			pressed(t, c, k)
+			by.answers(c, pressed(t, c, k))
 		}
-		return c, ends, asked
+		return c, by, ends, asked
 	}
 	comes := func(c *client) {
 		t.Helper()
@@ -248,7 +295,7 @@ func TestTheServerIsRestartedByTheMenuAlone(t *testing.T) {
 		}
 	}
 
-	c, ends, asked := begin("f1 up up enter")
+	c, by, ends, asked := begin("f1 up up enter")
 	if got := menued(c); got != menu || !c.list.view.Items[0].Warns {
 		t.Errorf("it has %s", got)
 	}
@@ -261,40 +308,88 @@ func TestTheServerIsRestartedByTheMenuAlone(t *testing.T) {
 	}
 	c.restarts() // asked for again meanwhile
 	ends <- nil
-	if comes(c); *asked != 1 || c.restarting || c.message != "the server restarted: sessions are off" || c.cfg.Off != config.FeatureSessions|config.FeaturePassthrough || c.unread != 0 {
+	comes(c)
+	by.read(t, c.cfg.File)
+	if by.answers(c, said(c)); *asked != 1 || c.restarting || c.message != "the server restarted: sessions are off" || c.cfg.Off != config.FeatureSessions|config.FeaturePassthrough || c.unread != 0 {
 		t.Errorf("asked %d times, it says %q, with %q off", *asked, c.message, c.cfg.Off)
 	}
 	if foot := c.list.view.Sheet.Foot; !strings.HasSuffix(foot, "sessions = false") {
 		t.Errorf("the row says %q", foot)
 	}
 
-	c, ends, _ = begin("f1 up up enter enter")
+	c, _, ends, _ = begin("f1 up up enter enter")
 	ends <- errors.New("the server goes on as it was: another alterm is taking the server's place")
 	if comes(c); c.message != "the server goes on as it was: another alterm is taking the server's place" || !c.cfg.Off.Usual() || c.unread == 0 {
 		t.Errorf("where it does not restart it says %q, with %q off", c.message, c.cfg.Off)
 	}
 
-	c, _, asked = begin("f1 up up enter down enter")
+	c, _, _, asked = begin("f1 up up enter down enter")
 	if *asked != 0 || c.message != "sessions are off at the server's next start" {
 		t.Errorf("left for later it says %q, asked %d times", c.message, *asked)
 	}
 	if pressed(t, c, "enter"); menued(c) != "none" || c.unread != 0 || c.message != "sessions are on" {
 		t.Errorf("turned on again, as the server has it, it has %s, and says %q", menued(c), c.message)
 	}
-	c, _, asked = begin("f1 up up enter escape")
+	c, by, _, asked = begin("f1 up up enter escape")
 	if *asked != 0 || c.list == nil || c.list.sheet == nil {
 		t.Errorf("left, the server is asked %d times", *asked)
 	}
 	c.handle(arrives(&wire.Hello{})) // another restarted it
-	if c.cfg.Off != config.FeatureSessions|config.FeaturePassthrough || c.unread != 0 {
+	by.read(t, c.cfg.File)
+	if by.answers(c, said(c)); c.cfg.Off != config.FeatureSessions|config.FeaturePassthrough || c.unread != 0 {
 		t.Errorf("with the server started anew %q is off", c.cfg.Off)
 	}
 
-	c, _, asked = begin("f1 up up enter") // what a paste, or a program's title, has is no key of the menu's
+	c, _, _, asked = begin("f1 up up enter") // what a paste, or a program's title, has is no key of the menu's
 	c.event(terminal.Event{Type: terminal.EventPaste, Text: "\r\n\r"})
 	c.handle(&wire.Title{Session: 1, Text: "\r\n\r"})
 	if served(c); *asked != 0 || menued(c) != menu {
 		t.Errorf("a paste restarts it: %s", menued(c))
+	}
+}
+
+// Whether programs go on with no window is as the server read it, whatever this window's own file has: as it starts the strip
+// names what the server has not read yet, or the other file that it read, and says so where that is to be changed here
+func TestSessionsAreAsTheServerReadThem(t *testing.T) {
+	for _, of := range []struct {
+		name, was, is string // of sessions, in the file the server read and as this window's has it
+		other         bool   // those are two
+		says, foot    string
+	}{
+		{"the same", "true", "true", false, "", "sessions = true"},
+		{"another by now", "true", "false", false, "the server has not read these yet: features.sessions; it does when it restarts", "sessions = false, at the server's next start"},
+		{"and the other way", "false", "true", false, "the server has not read these yet: features.sessions; it does when it restarts", "sessions = true, at the server's next start"},
+		{"another file", "true", "false", true, "the server reads another settings file: ", "sessions = false, but the server reads another settings file"},
+		{"another that has the same", "true", "true", true, "the server reads another settings file: ", "sessions = true"},
+		{"no file", "", "false", true, "the server reads no settings file", "sessions = false, but the server reads another settings file"},
+	} {
+		cfg := set(t, opened+"[features]\nsessions = "+cmp.Or(of.was, "true")+"\n")
+		by := new(started)
+		if by.read(t, cfg.File); of.was == "" {
+			os.Remove(by.cfg.File)
+		}
+		if of.other {
+			cfg = set(t, opened+"[features]\nsessions = "+of.is+"\n")
+		} else if of.was != of.is {
+			rewrites(t, cfg.File, "sessions = "+of.was, "sessions = "+of.is)
+			cfg, _ = config.Load(cfg.File)
+		}
+		c, _ := windowed(cfg, 0)
+		served(c)
+		by.tells(c)
+		says := strings.TrimSuffix(c.message, by.cfg.File)
+		pressed(t, c, "f1 up up")
+		if foot := c.list.view.Sheet.Foot; says != of.says || !strings.HasSuffix(foot, of.foot) {
+			t.Errorf("%s: it says %q, and of the row %q", of.name, says, foot)
+		}
+		if on := c.cfg.Off&config.FeatureSessions == 0; on != (of.was != "false") {
+			t.Errorf("%s: sessions are on %v", of.name, on)
+		}
+		c.echo = echo{}
+		pressed(t, c, "enter")
+		if turned := "sessions are off in this file; the server reads another settings file: " + by.cfg.File; of.other && of.is == "true" && (menued(c) != "none" || c.message != turned) {
+			t.Errorf("%s: turned the other way it has %s, and says %q", of.name, menued(c), c.message)
+		}
 	}
 }
 

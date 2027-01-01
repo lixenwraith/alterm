@@ -150,14 +150,6 @@ with no keyboard, printer or status line of its own answers:
 Closes with each line's case at its tier and its row of `esctestApart` or
 `vttestApart` gone, or the line dropped as never owed.
 
-## A screen read by a script says nothing of concealed text
-
-- Priority: P3
-- Affected files: `client/script.go`
-
-`alterm read -styles` prints what a program concealed with no word that it is: an extra's `Kind` has `core.Concealed`.
-Closes with SGR 8 ahead of it and 28 behind, and a word whether `alterm read` with no styles leaves it out.
-
 ## A script is not run on Windows
 
 - Priority: P3

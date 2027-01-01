@@ -4,6 +4,9 @@ package server
 
 import (
 	"maps"
+	"os"
+	"path/filepath"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -14,9 +17,33 @@ import (
 
 // Where no session outlasts its window, one that leaves takes along the group that it showed and no other window shows, and
 // the last one all there are, with the server; a command of the command line's takes none, nor does a client that was told to
-// come back as another binary. Where they do outlast it none ends.
+// come back as another binary, but where it is not back in time. Where they do outlast it none ends.
 func TestSessionsEndWithTheirWindow(t *testing.T) {
 	const off = config.FeatureSessions
+	window := func(t *testing.T, s *server, groups ...string) *client {
+		c := dial(t, s.ln.Addr().String(), true)
+		c.send(&wire.Watch{Reports: true, Follows: true})
+		for _, g := range groups {
+			c.send(&wire.Attach{Cols: 20, Rows: 5, Place: wire.Place{Name: g}})
+			c.until("an Attached", func(m wire.Message) bool { _, ok := m.(*wire.Attached); return ok })
+		}
+		return c
+	}
+	back := func(t *testing.T, s *server, shows ...uint32) *client {
+		c := window(t, s)
+		for _, id := range shows {
+			c.send(&wire.Attach{Session: id, Cols: 20, Rows: 5})
+			c.until("an Attached", func(m wire.Message) bool { _, ok := m.(*wire.Attached); return ok })
+		}
+		return c
+	}
+	led := func(s *server, all ...*client) { // each is told, and goes
+		s.leads("/bin/alterm")
+		for _, c := range all {
+			c.until("a Become", func(m wire.Message) bool { _, ok := m.(*wire.Become); return ok })
+			c.nc.Close()
+		}
+	}
 	for _, of := range []struct {
 		name  string
 		off   config.Features
@@ -37,28 +64,45 @@ func TestSessionsEndWithTheirWindow(t *testing.T) {
 		}, []int{0, 1, 2}, false},
 		{"a script", off, func(_ *server, _, _, script *client) { script.nc.Close() }, nil, false},
 		{"one that comes back", off, func(s *server, a, _, _ *client) {
-			s.leads("/bin/alterm")
-			a.until("a Become", func(m wire.Message) bool { _, ok := m.(*wire.Become); return ok })
-			a.nc.Close()
+			led(s, a)
+			back(t, s, 2)
+			time.Sleep(2 * s.backs)
 		}, nil, false},
+		{"one that comes back, and goes on to its other group", off, func(s *server, a, _, _ *client) {
+			led(s, a)
+			back(t, s, 2, 1)
+			time.Sleep(2 * s.backs)
+		}, nil, false},
+		{"one back at once, as the other is yet to be", off, func(s *server, a, b, script *client) {
+			script.nc.Close()
+			led(s, a, b)
+			back(t, s, 3).nc.Close()
+			time.Sleep(s.backs / 2)
+			back(t, s, 2)
+			time.Sleep(2 * s.backs)
+		}, []int{2}, false},
+		{"one that is told again before it had its time", off, func(s *server, a, b, script *client) {
+			script.nc.Close()
+			b.nc.Close()
+			led(s, a)
+			again := back(t, s, 2)
+			time.Sleep(s.backs * 7 / 10)
+			led(s, again)
+			time.Sleep(s.backs * 6 / 10)
+			back(t, s, 2)
+			time.Sleep(2 * s.backs)
+		}, []int{2}, false},
+		{"one that was to come back", off, func(s *server, a, _, _ *client) { led(s, a) }, []int{1}, false},
+		{"both that were to", off, func(s *server, a, b, script *client) { script.nc.Close(); led(s, a, b) }, []int{0, 1, 2}, true},
 		{"both, with sessions", 0, func(_ *server, a, b, script *client) { script.nc.Close(); a.nc.Close(); b.nc.Close() }, nil, false},
 	} {
 		start, made := fakes(3)
 		var s *server
 		cfg := config.Default()
 		cfg.Off = of.off
-		path := serve(t, cfg, start, func(is *server) { s = is })
-		window := func(groups ...string) *client {
-			c := dial(t, path, true)
-			c.send(&wire.Watch{Reports: true, Follows: true})
-			for _, g := range groups {
-				c.send(&wire.Attach{Cols: 20, Rows: 5, Place: wire.Place{Name: g}})
-				c.until("an Attached", func(m wire.Message) bool { _, ok := m.(*wire.Attached); return ok })
-			}
-			return c
-		}
-		a := window("one", "two")
-		b := window("three")
+		path := serve(t, cfg, start, func(is *server) { s, is.backs = is, 100*time.Millisecond })
+		a := window(t, s, "one", "two")
+		b := window(t, s, "three")
 		script := dial(t, path, true)
 		script.send(&wire.Watch{Script: true})
 		script.until("the tree", func(m wire.Message) bool { _, ok := m.(*wire.Tree); return ok })
@@ -86,5 +130,101 @@ func TestSessionsEndWithTheirWindow(t *testing.T) {
 	cfg := config.Default()
 	if cfg.Off = off; newServer(cfg, nil, nil).cfg.Restore.Every != 0 {
 		t.Error("what ends with its window is kept for the next server")
+	}
+}
+
+// What a window shows is where its panes are: sent to another group, with their tab or without, they have it go along, and end as
+// neither of two windows shows them any more and not as the one leaves that came to them there
+func TestAWindowGoesAlongToAnotherGroup(t *testing.T) {
+	for name, sends := range map[string]*wire.Change{
+		"a pane": {Do: wire.PaneSend, ID: 1, Place: wire.Place{Name: "other"}},
+		"a tab":  {Do: wire.TabMove, ID: 1, Place: wire.Place{Name: "other"}},
+	} {
+		start, made := fakes(1)
+		var s *server
+		cfg := config.Default()
+		cfg.Off = config.FeatureSessions
+		path := serve(t, cfg, start, func(is *server) { s = is })
+		stays := dial(t, path, true)
+		stays.send(&wire.Watch{Reports: true})
+		stays.attach(0, 20, 5)
+		program := <-made
+		was := stays.tree.Order
+		stays.send(sends)
+		stays.until("another group", func(m wire.Message) bool {
+			_, ok := m.(*wire.Tree)
+			return ok && len(stays.tree.Order) == 1 && !slices.Equal(stays.tree.Order, was)
+		})
+		comes := dial(t, path, true)
+		comes.send(&wire.Watch{Reports: true})
+		comes.attach(1, 20, 5)
+		comes.nc.Close()
+		within(t, "the server does not know that it left", func() bool { s.mu.Lock(); defer s.mu.Unlock(); return len(s.conns) == 1 })
+		time.Sleep(20 * time.Millisecond)
+		select {
+		case <-program.ended:
+			t.Errorf("%s sent to another group ends as another window leaves it", name)
+		default:
+		}
+		stays.nc.Close()
+		within(t, name+" goes on with no window", func() bool {
+			select {
+			case <-program.ended:
+				return true
+			default:
+				return false
+			}
+		})
+	}
+}
+
+// A window hears behind the tree, each time that it asks for that, what the server read of its settings as it started: whether
+// sessions outlast it, the file, and by its name what that has otherwise by now; of one that is refused by then nothing is
+func TestAWindowHearsWhatTheServerRead(t *testing.T) {
+	file := filepath.Join(shortDir(t), "a b.toml")
+	write := func(text string) {
+		if err := os.WriteFile(file, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const was = "session.history = 1000\nclipboard.kept = 3\n"
+	write(was)
+	cfg, err := config.Load(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := dial(t, serve(t, cfg, nil), true)
+	c.send(&wire.Watch{})
+	c.until("the tree", func(m wire.Message) bool {
+		if _, ok := m.(*wire.Report); ok {
+			t.Error("one that asks for no reports is told")
+		}
+		_, ok := m.(*wire.Tree)
+		return ok
+	})
+	for _, of := range []struct {
+		is    string
+		later []string
+	}{
+		{was, nil},
+		{"session.history = 2000\nclipboard.kept = 9\n", []string{"session.history"}},
+		{"session = { shell = \"/bin/a b\", history = 1000 }\nclipboard.program_paste = true\nrestore.every = 7\nfeatures.sessions = false\n",
+			[]string{"session.shell", "clipboard.program_paste", "restore", "features.sessions"}},
+		{"session.history = \"no\"\n", nil},
+		{was + "\n", nil},
+	} {
+		write(of.is)
+		c.send(&wire.Watch{Reports: true})
+		tree := false
+		r := c.until("what it read", func(m wire.Message) bool {
+			_, is := m.(*wire.Tree)
+			tree = tree || is
+			_, ok := m.(*wire.Report)
+			return ok
+		}).(*wire.Report)
+		want := config.Served{Sessions: true, Later: of.later, File: file}
+		if got, ok := config.ParseServed(r.Text); !ok || !tree || r.At != 0 || r.Session != 0 || !reflect.DeepEqual(got, want) {
+			t.Errorf("with the file\n%sa window is told %q at %d, behind a tree %v; want %+v", of.is, r.Text, r.At, tree, want)
+		}
 	}
 }

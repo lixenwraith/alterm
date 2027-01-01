@@ -265,9 +265,9 @@ lays out its frames and `config` reads its settings.
   chords of the window's own commands count (`client.ofWindow`): not their keys behind the prefix, which are the list's. No key is
   written in code: one with no binding at its place does nothing, or is the program's.
 - A menu (`client/menu.go`) is lines of commands, each with the key that `Config.Keys` has for it: no menu has a key of its
-  own. Over one a key counts without the prefix, that of a line in a menu that this opens too. It is a `view.List` of `Item`s
-  at a cell, or as near as there is room. It is of a pane, a tab or a group, and with the focus elsewhere by the time that a
-  line is run nothing is.
+  own. Over one a key counts without the prefix too, but where a list has it (`menu.led`), and so does that of a line in a
+  menu that this opens. It is a `view.List` of `Item`s at a cell, or as near as there is room. It is of a pane, a tab or a
+  group, and with the focus elsewhere by the time that a line is run nothing is.
 - While one is shown the terminal is asked for every move of the pointer (`client.hovered`), and no longer.
 - A tab that the left button holds (`client.hauls`) is sent on by a `TabMove` for each place that it comes to. `View.Slot`
   tells the place by the others alone, as they lie side by side without it: it is the same wherever the tab is by then, so
@@ -381,8 +381,8 @@ lays out its frames and `config` reads its settings.
   mode and no text typed: those are left. A line that is edited here is handed over first, as for any key that has no
   command there. The key that asked for it is held off as one that is recorded is (`client.echo`).
 - With no groups a client looks for a group whose sessions no client is attached to (`ownGroup`), once its window is
-  open, on a connection of its own; and makes one named by its pid where there is none. It shows no other, and ends with
-  it.
+  open, on a connection of its own; and makes one named by its pid where there is none. One client does so at a time, by a
+  lock beside the socket that it holds until it is attached there (`client.looking`). It shows no other, and ends with it.
 - The switches write the file as a key's change does (`config.Switch`): the line, compared `Config` for `Config`.
 - `Restart the server now` (`client.restarts`) calls what `alterm update server` calls, `UpdateServer`: a word on the
   server's socket with the path this process was started from, as the kernel has it. There is no shell and no program
@@ -423,9 +423,14 @@ lays out its frames and `config` reads its settings.
 - A wedge and a band are drawn by a face that the window opened with. In one that opened without, a tee with a light
   stem and half blocks stand in their place, and `panes.mark` or `panes.focused.kind` is named as waiting.
 - What waits for a start stays in the client's settings as it started (`config.Config.Keep`), and is
-  named each time they are read while the file has it otherwise. `shell` and `history` are the
-  server's, and are set against what the client read as it started: a server that was there before
-  it may have read others.
+  named each time they are read while the file has it otherwise. What the server read is for that to
+  say, as it may have been there before this client, or read another file: each time that the client
+  reads its settings it watches anew, and goes by the answer (`client.goesBy`). So whether sessions are
+  off is never what this client's file has, but what the server read.
+- The focus has the files looked at (`client.event`), by their time and size. Over a menu or a text typed they wait
+  until that is left: read under it, they would change what stands there.
+- Where no key that arrives opens the list of the keys the strip says so (`config.Config.Opens`), as alterm starts and
+  each time that the settings are read: the file alone can have that, as every change made here keeps one.
 - The file is the one read as alterm started, by its whole path, or where none was named the one
   there is by now, the defaults where there is none. What has become a pipe is refused, as a read of
   it might never end, and the client with it.
@@ -676,7 +681,8 @@ what it was asked.
 - As soon as the line here is another than the shell has its own is emptied, so that no more of it is drawn beneath.
 - `ctrl_c` goes once the shell has the line: sent with it the system lets go of both. bash and fish may see to it with
   the next key alone, or let go of it as they run a function, so the question goes 100 ms on, and it once more where the
-  line is there still.
+  line is there still. What is typed meanwhile waits for the next line, until its prompt is drawn: bash says that it
+  begins ahead of that, and fish says of none, so there the answer is where it begins.
 - A search of bash's or zsh's ends with a question. fzf takes none, and takes Escape with a key right behind it for
   another key: where the program asks for the pointer, or nothing answers in 150 ms, Escape goes alone and the question
   as fzf is gone.

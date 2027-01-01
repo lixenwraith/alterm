@@ -83,7 +83,7 @@ func TestAKeyIsChangedOverTheList(t *testing.T) {
 		cl, ms := rebinds(t, "", "split_right"), []wire.Message(nil)
 		for _, k := range strings.Fields(c.keys) {
 			cl.echo = echo{} // each let go of
-			ms = append(ms, pressed(t, cl, k)...)
+			ms = append(ms, beside(pressed(t, cl, k))...)
 		}
 		if menu, line := menued(cl), lineOfKey(t, cl, "keys.pane", "split_right"); menu != c.menu || line != c.line || cl.message != c.says || cl.list == nil || len(ms) > 0 {
 			t.Errorf("%s: it has\n%s\nwant\n%s\nthe file has %s, want %s; it says %q, want %q; the server is sent %v", c.keys, menu, c.menu, line, c.line, cl.message, c.says, ms)
@@ -273,7 +273,7 @@ func TestPressingAnythingLocksNoUserOut(t *testing.T) {
 }
 
 // The settings are read again as the window gets the focus and the file is another than the one that was read, and at no
-// other time: not where it is the same, nor over a menu, and one that is refused is told of once
+// other time: not where it is the same; over a menu or a text typed as that is left; and one that is refused is told of once
 func TestAnotherSettingsFileIsReadWithTheFocus(t *testing.T) {
 	cfg := set(t, "panes.step = 3\n")
 	c, _ := windowed(cfg, 0)
@@ -314,10 +314,23 @@ func TestAnotherSettingsFileIsReadWithTheFocus(t *testing.T) {
 	if focus(true); c.cfg.Panes.Step != 7 || c.list.menu == nil {
 		t.Error("it is read under a menu")
 	}
-	pressed(t, c, "escape")
+	if pressed(t, c, "escape"); c.cfg.Panes.Step != 9 || c.list == nil || c.list.sheet == nil || c.message != "settings read" {
+		t.Errorf("with the menu left the step is %d, and it says %q", c.cfg.Panes.Step, c.message)
+	}
+	write("8")
 	focus(false)
-	if focus(true); c.cfg.Panes.Step != 9 || c.list == nil || c.list.sheet == nil {
+	if focus(true); c.cfg.Panes.Step != 8 || c.list == nil || c.list.sheet == nil {
 		t.Errorf("over the list of the keys the step is %d", c.cfg.Panes.Step)
+	}
+	write("6")
+	pressed(t, c, "escape ctrl_b /")
+	focus(false)
+	focus(true)
+	if pressed(t, c, "a"); c.cfg.Panes.Step != 8 || c.typing == nil {
+		t.Errorf("under a text that is typed the step is %d", c.cfg.Panes.Step)
+	}
+	if pressed(t, c, "ctrl_u enter"); c.cfg.Panes.Step != 6 || c.typing != nil || c.message != "settings read" {
+		t.Errorf("with that typed the step is %d, and it says %q", c.cfg.Panes.Step, c.message)
 	}
 }
 

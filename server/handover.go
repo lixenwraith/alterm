@@ -1079,7 +1079,7 @@ func (s *server) dismiss(asker *conn, path, why string) {
 			last = &wire.Become{Path: path}
 		}
 		if c != asker {
-			c.led = time.Now()
+			c.watches = false // its programs stay, whoever serves them
 			all.Go(func() { c.farewell(last) })
 		}
 	}

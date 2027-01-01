@@ -3,8 +3,10 @@ package client
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"slices"
+	"strings"
 
 	"github.com/lixenwraith/alterm/config"
 	"github.com/lixenwraith/alterm/wire"
@@ -153,6 +155,10 @@ func (c *client) switches(l *listing, b config.Binding) {
 	if c.message = is; b.Switch != config.FeatureSessions || c.unread == 0 {
 		return
 	}
+	if c.served.Other(&c.cfg) { // where a start of it changes nothing
+		c.message = is + " in this file; " + c.readsAnother()
+		return
+	}
 	c.message = ""
 	warns, says := note("this counts once alterm's server restarts"), note("no program ends by that")
 	warns.warns = true
@@ -177,25 +183,62 @@ func (c *client) restarts() {
 	}()
 }
 
-// anew takes what became of that
+// anew takes what became of that. Once it did the server says by its own word what it goes by.
 func (c *client) anew(err error) {
 	if c.restarting, c.owed = false, true; err != nil {
 		c.message = err.Error()
 		return
 	}
-	c.servesAnew()
-	c.message = "the server restarted: " + config.FeatureSessions.Is(c.cfg.Off&config.FeatureSessions == 0)
+	c.message, c.rebegun = "", true
+	c.put(watch(c.cfg))
 }
 
-// servesAnew has the client go by the features as a server that started just now has read them
-func (c *client) servesAnew() {
-	now, err := c.cfg.Again()
-	if err != nil {
+// readsAnother is which file the server read, where that is none of this client's
+func (c *client) readsAnother() string {
+	if _, err := os.Stat(c.served.File); errors.Is(err, fs.ErrNotExist) {
+		return "the server reads no settings file"
+	}
+	return "the server reads another settings file: " + c.served.File
+}
+
+// goesBy takes what the server read of its settings as it started (config.Served): programs go on with no window or not by
+// that, whatever this client's own file has. The strip says what of that is another, as the client starts, as it reads its
+// settings on its own, and once it had the server start again.
+func (c *client) goesBy(text string) {
+	is, ok := config.ParseServed(text)
+	if !ok {
 		return
 	}
-	now.Script.Close()
-	c.cfg.Off, c.unread = c.cfg.Off&^config.FeatureSessions|now.Off&config.FeatureSessions, 0
+	first, rebegun := c.served.File == "", c.rebegun
+	file := c.cfg.Off ^ c.unread
+	c.served, c.rebegun, c.cfg.Off = is, false, file&^config.FeatureSessions
+	if !is.Sessions {
+		c.cfg.Off |= config.FeatureSessions
+	}
+	c.unread = c.cfg.Off ^ file
 	if c.counts(); c.list != nil && c.list.sheet != nil {
 		c.resheet(c.list)
+		c.owed = true
 	}
+	if rebegun {
+		c.adds("the server restarted: " + config.FeatureSessions.Is(is.Sessions))
+	}
+	switch says := first || rebegun || strings.HasPrefix(c.message, settingsRead); {
+	case !says:
+	case is.Other(&c.cfg):
+		c.adds(c.readsAnother())
+	case len(is.Later) > 0:
+		c.adds("the server has not read these yet: " + strings.Join(is.Later, ", ") + "; it does when it restarts")
+	}
+}
+
+// notYet is why what the settings file has of sessions does not count, as the foot of their row has it, "" where it does
+func (c *client) notYet() string {
+	switch {
+	case c.unread == 0:
+		return ""
+	case c.served.Other(&c.cfg):
+		return ", but the server reads another settings file"
+	}
+	return ", at the server's next start"
 }

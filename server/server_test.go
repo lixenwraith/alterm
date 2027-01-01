@@ -1691,6 +1691,9 @@ func TestAReportIsToldEachClientOnce(t *testing.T) {
 			case *wire.Tree:
 				tree = true
 			case *wire.Report:
+				if m.At == 0 { // what the server read of its settings, which each Watch is told
+					break
+				}
 				if got = append(got, fmt.Sprintf("%d %s", m.Session, m.Text)); time.Since(time.Unix(0, m.At)) > time.Minute || len(c.tree.Order) == 0 {
 					t.Errorf("a report is told of %v, behind a tree: %v", time.Unix(0, m.At), tree)
 				}

@@ -62,6 +62,9 @@ const (
 // to say it: a client that comes later had another before it that did
 const newsFor = 10 * time.Second
 
+// lookingMost is how long a client waits at most for another that looks for a group of its own, as it does
+const lookingMost = time.Second
+
 // guardsMost bounds the guards a client asks for past its first, one as each before it
 // ends: what ended that may end every one
 const guardsMost = 3
@@ -123,6 +126,8 @@ func Run(open func() (terminal.Terminal, error), cfg config.Config, ask Ask) err
 	c.warn()
 	c.serves(r.alterm)
 	if cfg.Off&config.FeatureGroups != 0 && ask.Session == 0 && ask.Group == "" { // looked at now, as a window took its time to open
+		c.looking = locked(filepath.Join(filepath.Dir(config.Socket()), "window.lock"), lookingMost)
+		defer c.looking.Close()
 		ask.Group = ownGroup(cfg, ask.New)
 	}
 	if err := c.enlist(tree, ask); err != nil {
@@ -274,6 +279,7 @@ type client struct {
 	records       map[uint32]*record
 	uses          uint64 // how often the focus came to a pane
 	group, before uint32
+	looking       *os.File // held while it has a group of its own to find, until it is attached there: one at a time, for no two to take the same
 	order         int
 	tab           wire.Tab
 	tabs          int
@@ -293,6 +299,8 @@ type client struct {
 	restart         func(config.Config) (string, error)
 	restarting      bool
 	restarted       chan error
+	rebegun         bool          // it did by this client, which is to hear yet what it goes by
+	served          config.Served // what it read of its settings as it started, no file until it said so
 
 	chorded bool      // the settings' chords count here: in the window, or nested as they ask
 	older   bool      // the server is a newer alterm than this
@@ -300,6 +308,7 @@ type client struct {
 	becomes *Becomes  // it ends for that binary to go on as it, nil else
 	folded  bool      // the terminal alterm is nested in, asked for its keys in full, sends them as bytes
 	warned  bool      // and the strip said which of the chords do not arrive so
+	shut    bool      // no key opens the keys, and the strip said so
 	leading bool      // the prefix was pressed: a command's key is next
 	passing bool      // the next key is the program's, whatever it is here
 	repeats bool      // one whose key repeats came behind it: it leads those alone, until tires goes off
@@ -312,9 +321,10 @@ type client struct {
 	hears   bool               // and whether one that a key is pressed for, whatever that is
 	echo    echo               // the key that was pressed for that, or chose to be asked for one, while it is held
 	stamp   string             // what the settings files were as they were read, whatever came of that
+	unseen  bool               // the focus came since they were looked at
 	asked   terminal.KeyReport // what the terminal was asked to report of each key
 	reports terminal.KeyReport // what it answered that it does
-	release bool               // the program shown asks for releases; else those there are the client's own
+	release bool               // the program shown asks for releases, or one that is typed to with it may; else those there are the client's own
 	taken   []heldKey          // while it reports releases, the keys down that are the client's
 	tapped  terminal.Modifier  // the modifiers that tapped twice are a key of the settings'
 	tap     tap
@@ -442,7 +452,7 @@ func newClient(term terminal.Terminal, w io.Writer, cfg config.Config) *client {
 // use has the client be as cfg has it, in all that may change while it runs: as it starts, and
 // as its settings are read again, when every cell is drawn anew
 func (c *client) use(cfg config.Config) {
-	if c.vi.Registers.System = cfg.Line.Clipboard; cfg.Line.Vi != c.cfg.Line.Vi && c.begun {
+	if c.vi.Registers.System = cfg.Line.Clipboard; c.begun { // the server tells what of them it has not read
 		c.put(watch(cfg))
 	}
 	if !cfg.Line.Vi {
@@ -451,7 +461,7 @@ func (c *client) use(cfg config.Config) {
 			s.line, s.pane.Edited = nil, nil
 		}
 	}
-	c.cfg, c.chorded, c.warned = cfg, c.desktop != nil || cfg.Nested, false
+	c.cfg, c.chorded, c.warned, c.shut = cfg, c.desktop != nil || cfg.Nested, false, false
 	c.given, c.leads = cfg.Keys, cfg.Prefix
 	c.counts()
 	if c.pointing = c.desktop != nil || cfg.Pointer == config.PointerAlterm; !c.pointing { // it is the terminal's
@@ -524,7 +534,7 @@ func (c *client) rereads() bool {
 	size := c.cfg.TextSize
 	drawn := cfg.Panes.Drawn
 	c.unread = (cfg.Off ^ c.cfg.Off) & config.FeatureSessions
-	own, servers := cfg.Keep(&c.cfg)
+	own := cfg.Keep(&c.cfg)
 	if c.desktop != nil && drawn && !cfg.Panes.Drawn { // characters until then
 		if cfg.Panes.Mark == config.MarkWedge {
 			own = append(own, "panes.mark")
@@ -533,7 +543,7 @@ func (c *client) rereads() bool {
 			own = append(own, "panes.focused.kind")
 		}
 	}
-	if c.message = readAs(own, servers); err != nil {
+	if c.message = readAs(own); err != nil {
 		c.message = c.differs + "; " + refusedAs(err) + "; the rest counts"
 	}
 	if c.use(cfg); c.desktop != nil && cfg.TextSize != size { // a zoom stays else
@@ -545,16 +555,23 @@ func (c *client) rereads() bool {
 	return err == nil
 }
 
-// warn has the strip say once, beside what it says, of a command that the settings bind to chords
-// none of which arrives here, where the terminal is known to send its keys as bytes
+// warn has the strip say once, beside what it says, that no key opens the keys here; and of another command that
+// the settings bind to chords none of which arrives, where the terminal is known to send its keys as bytes
 func (c *client) warn() {
-	if c.warned || c.desktop != nil || !c.chorded || c.cfg.Off&config.FeaturePassthrough == 0 || c.cfg.KeyForm == config.KeysFull && !c.folded {
+	bytes := c.desktop == nil && (c.cfg.KeyForm == config.KeysLegacy || c.folded)
+	if !c.shut && !c.cfg.Opens(c.chorded, bytes) {
+		c.shut = true
+		c.adds(noKeyOpens)
+	}
+	if c.warned || !bytes || !c.chorded || c.cfg.Off&config.FeaturePassthrough == 0 {
 		return
 	}
 	if c.warned = true; c.cfg.Unsent != "" {
 		c.adds(c.cfg.Unsent)
 	}
 }
+
+const noKeyOpens = "no key opens the keys window here: see keys.prefix, keys.alterm in alterm.toml"
 
 // adds has the strip say text behind what it says already
 func (c *client) adds(text string) {
@@ -601,7 +618,6 @@ func (c *client) serves(alterm string) {
 // one before may not have
 func (c *client) greeted(m wire.Message) error {
 	c.serves(m.(*wire.Hello).Alterm)
-	c.servesAnew()
 	c.put(watch(c.cfg))
 	return nil
 }
@@ -609,7 +625,9 @@ func (c *client) greeted(m wire.Message) error {
 // news has the strip say what the server tells of no one session, as what a start brought back, but where
 // that is from before this client came: alterm ls tells of the rest, and a pane its own part itself
 func (c *client) news(m wire.Message) error {
-	if r := m.(*wire.Report); r.Session == 0 && time.Unix(0, r.At).After(c.came.Add(-newsFor)) {
+	if r := m.(*wire.Report); r.At == 0 {
+		c.goesBy(r.Text)
+	} else if r.Session == 0 && time.Unix(0, r.At).After(c.came.Add(-newsFor)) {
 		c.adds(r.Text)
 	}
 	return nil
@@ -630,18 +648,16 @@ func refusedAs(err error) string {
 	return "settings refused" + at + ": " + why
 }
 
-// readAs is what the strip says of settings read, of which these wait for a start, alterm's own
-// and the server's
-func readAs(own, servers []string) string {
-	says, start := "settings read", "'s next start: "
-	if len(own) > 0 {
-		says, start = says+"; at alterm"+start+strings.Join(own, ", "), "'s: "
+// readAs is what the strip says of settings read, of which these wait for alterm's own next start: the server says which
+// wait for its
+func readAs(own []string) string {
+	if len(own) == 0 {
+		return settingsRead
 	}
-	if len(servers) > 0 {
-		says += "; at the server" + start + strings.Join(servers, ", ")
-	}
-	return says
+	return settingsRead + "; at alterm's next start: " + strings.Join(own, ", ")
 }
+
+const settingsRead = "settings read"
 
 // run takes the server's messages and the terminal's events in turn, each
 // message handled before the next is read, until the client is done
@@ -1064,8 +1080,8 @@ const keySources = terminal.KeySourceConsole | terminal.KeySourceProtocol | term
 // follow has the terminal report the pointer and key releases as the program of the pane with
 // the focus asks, the pointer but in the mode, and where alterm takes that as any pane's does, and
 // its buttons and drags as well; else the terminal's own selection and wheel are left to it.
-// Keys are asked for in full whatever the program asks, but nested in the legacy
-// form, where nothing is asked and each comes as a legacy terminal sends it.
+// Keys are asked for in full whatever the program asks, and their releases in a synced tab, as another pane's
+// may; but nested in the legacy form nothing is asked, and each comes as a legacy terminal sends it.
 func (c *client) follow() {
 	mode, keys := terminal.MouseModeNone, terminal.KeyReportFull
 	for _, s := range c.panes {
@@ -1086,7 +1102,7 @@ func (c *client) follow() {
 			mode |= terminal.MouseModeMotion
 		}
 	}
-	c.release = c.focus != nil && c.focus.screen.State.Keys&keyReleases != 0
+	c.release = c.synced || c.focus != nil && c.focus.screen.State.Keys&keyReleases != 0
 	if c.release || c.tapped != 0 { // a tap is a key that comes up
 		keys |= terminal.KeyReportReleases
 	}
@@ -1277,7 +1293,8 @@ var reactions = [...]func(*client, terminal.Event) error{
 }
 
 // event takes an event of the terminal's as it comes, and behind the second tap of a modifier that is a
-// key of the settings' that key: by the time of the taps, whenever either is done
+// key of the settings' that key: by the time of the taps, whenever either is done. With the focus the settings files are
+// looked at, and then alone, as no timer does: but for one that comes over a menu or a text typed, as that is left.
 func (c *client) event(ev terminal.Event) error {
 	twice := c.tapped != 0 && c.taps(ev)
 	back := c.isBack(ev) && c.cfg.On.Back.Set() // noted whatever the settings have, which may be read again
@@ -1287,6 +1304,11 @@ func (c *client) event(ev terminal.Event) error {
 	}
 	if err == nil && back {
 		c.happens(c.cfg.On.Back, c.focus)
+	}
+	if c.unseen && c.typing == nil && (c.list == nil || c.list.menu == nil) {
+		if c.unseen = false; c.cfg.Stamp() != c.stamp {
+			c.rereads()
+		}
 	}
 	return err
 }
@@ -1803,13 +1825,8 @@ func (c *client) refocused(ev terminal.Event) error {
 	if c.focused = ev.Focused; !c.focused {
 		c.left(ev)
 		c.leavesLine(c.focus)
-	} else {
-		if c.focus != nil {
-			c.regains(c.focus)
-		}
-		if c.typing == nil && (c.list == nil || c.list.menu == nil) && c.cfg.Stamp() != c.stamp { // looked at then alone: no timer does
-			c.rereads()
-		}
+	} else if c.unseen = true; c.focus != nil {
+		c.regains(c.focus)
 	}
 	c.owed = c.owed || c.desktop != nil && c.cfg.Cursor.Window != config.Drawn{}
 	return c.input(ev)

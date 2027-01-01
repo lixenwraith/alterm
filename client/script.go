@@ -796,6 +796,9 @@ func (d *drawer) turn(to style, uri string) []byte {
 	if attrs&terminal.AttrUnderline != 0 {
 		out = append(out, shapes[attrs&terminal.AttrUnderlineShape>>11]...)
 	}
+	if to.under.Kind == core.Concealed {
+		out = append(out, ";8"...)
+	}
 	colored := func(base int, palette, own bool, c color.RGB) {
 		switch {
 		case own:
@@ -807,6 +810,6 @@ func (d *drawer) turn(to style, uri string) []byte {
 	}
 	colored(38, attrs&terminal.AttrFg256 != 0, attrs&terminal.AttrFgDefault != 0, to.cell.Fg)
 	colored(48, attrs&terminal.AttrBg256 != 0, attrs&terminal.AttrBgDefault != 0, to.cell.Bg)
-	colored(58, to.under.Kind == core.UnderIndex, to.under.Kind == core.UnderText, to.under.Under)
+	colored(58, to.under.Kind == core.UnderIndex, to.under.Kind&^core.Concealed == core.UnderText, to.under.Under)
 	return append(out, 'm')
 }

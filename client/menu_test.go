@@ -86,6 +86,23 @@ func TestTheMenuOfAPane(t *testing.T) {
 	}
 }
 
+// A line's key is as the line shows it, behind the prefix or alone, though a list has that key to go through its lines
+func TestAMenusKeyIsPressedAsItsLineShowsIt(t *testing.T) {
+	cfg := set(t, strings.Replace(menuKeys, "split_down = \"alt_d\"", "split_down = \"prefix j\"\nrespawn = \"prefix alt_r\"", 1)+"[keys.list]\ndown = [\"down\", \"j\", \"alt_r\"]\n")
+	for _, c := range []struct {
+		keys, tree string
+		chosen     int // the line, -1 with the menu left
+	}{{"f2", "main: =1*", 1}, {"f2 j", "main: =1*", 2}, {"f2 ctrl_b j", "main: =(1/4*)", -1}, {"f2 ctrl_b ctrl_b j", "main: =1*", 2}, {"f2 ctrl_b escape", "main: =1*", -1}, {"f2 ctrl_b down j", "main: =1*", 3}, {"f2 alt_r", "main: =(1|4*)", -1}} {
+		o, chosen := ofPanes(t, cfg, 80, 24, c.keys), -1
+		if o.list != nil {
+			chosen = o.list.view.Selected
+		}
+		if chosen != c.chosen || o.hub.String() != c.tree {
+			t.Errorf("%s: line %d is chosen and the tree is %s, want %d and %s", c.keys, chosen, o.hub, c.chosen, c.tree)
+		}
+	}
+}
+
 // Whatever a menu names there is, and each of it once
 func TestEveryLineOfAMenuDoesSomething(t *testing.T) {
 	o := ofPanes(t, set(t, menuKeys), 80, 24, "alt_r")

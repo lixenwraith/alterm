@@ -116,7 +116,8 @@ The right button of the pointer, or the prefix and `>`, opens a menu of the pane
 Ctrl+C, respawn, kill and [pin](#panes-pinned). On a tab, or on the strip beside them, it opens that of the tab, or of the
 group.
 
-- Each line has its key beside it. Over the menu that works without the prefix: `z` zooms.
+- Each line has its key beside it. Over the menu that works without the prefix too, `z` zooms, but for one that a list has
+  for itself, as `j`.
 - `up`, `down` and `enter` choose too, and `escape` goes back or leaves. What does nothing by now is dim, and passed over.
 - A program that asked for the pointer, as nvim or htop, has the right button. With Shift held it is alterm's.
 - In a terminal of its own alterm has the pointer only where the [settings](settings.md#the-pointer) give it that.
@@ -443,7 +444,8 @@ alterm focus -pane "$a"
   `-enter` adds Enter. `-wait` waits until a shell reads a line there, ten seconds at most. A text that begins with a
   dash goes behind `--`.
 - `read` prints the screen, or the rows `-from` and `-to`: 0 is the screen's first, -1 history's newest. `-all` is all
-  there are, `-join` has a line that wraps as one, and `-styles` keeps its colors, attributes and links.
+  there are, `-join` has a line that wraps as one, and `-styles` keeps its colors, attributes and links, and says what
+  is concealed, which without it reads as any text.
 - `facts` prints a name and its value in each line, or of the names given the values alone:
   - where the pane is: `pane`, `group`, `tab`, `tab_name`, `shown`, `focus`, `fill`, `sync`, `cols`, `rows`, `clients`
   - what is there: `program`, `title`, `dir`, `host`, whether a shell `reads` a line, whether what is typed is

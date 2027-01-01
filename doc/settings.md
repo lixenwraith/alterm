@@ -164,14 +164,17 @@ command `alterm.reload` reads it at once. Edited in a pane of the same window, t
 `prefix r`, as the focus never left. This client is then as the file has it, but for these:
 
 - at alterm's next start: `[window]` `frontend`, `maximized` and `vsync`, and `[fonts]`
-- at the server's next start, or `alterm update`: `[session]` `shell` and `history`, `[clipboard]` `program_paste`,
-  `[restore]`, and `[features]` `sessions`
+- as the server starts again, or by `alterm update`: `[session]` `shell` and `history`, `[clipboard]` `program_paste`,
+  `[restore]`, and `[features]` `sessions`. The server says what of them it has not read, to a window that opens later
+  too, and which file it read where that is another than the window's, as with `-config`: those settings are that one's.
 
 The strip says what came of it, until a key:
 
 ```
 settings read
-settings read; at alterm's next start: fonts.fallback; at the server's: session.history
+settings read; at alterm's next start: fonts.fallback
+settings read; the server has not read these yet: session.history; it does when it restarts
+settings read; no key opens the keys window here: see keys.prefix, keys.alterm in alterm.toml
 settings refused, line 41: keys.pane.close: prefix c is tab.new's key
 ```
 

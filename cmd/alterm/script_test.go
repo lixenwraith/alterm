@@ -298,8 +298,8 @@ func TestEachCommandForAScriptDoesWhatItSays(t *testing.T) {
 	}
 }
 
-// plays is a server of one pane, 80 by 24, that answers what it is asked beside by answers, and closes on
-// what that has none for
+// plays is a server of one pane, 80 by 24, that answers what it is asked by answers, or else by what it is, and closes on
+// what there is no answer for
 func plays(t *testing.T, answers func(wire.Message) wire.Message) {
 	t.Helper()
 	if err := os.Mkdir(filepath.Dir(config.Socket()), 0o700); err != nil {
@@ -324,16 +324,16 @@ func plays(t *testing.T, answers func(wire.Message) wire.Message) {
 				continue
 			}
 			m, _ := wire.Parse(kind, payload)
-			var answer wire.Message
+			answer := answers(m)
 			switch m.(type) {
 			case *wire.Hello:
 				answer = m
 			case *wire.Watch:
 				answer = tree
 			case *wire.List:
-				answer = &wire.Sessions{List: []wire.Session{{ID: 1, Cols: 80, Rows: 24}}}
-			default:
-				answer = answers(m)
+				if answer == nil {
+					answer = &wire.Sessions{List: []wire.Session{{ID: 1, Cols: 80, Rows: 24}}}
+				}
 			}
 			if answer == nil {
 				return
@@ -534,7 +534,7 @@ func painting(rng *rand.Rand, cols, rows int) string {
 		case 2:
 			fmt.Fprintf(&b, "\x1b[%d%s", rng.IntN(3), []string{"K", "J", "X", "@", "P"}[rng.IntN(5)])
 		case 3, 4:
-			b.WriteString([]string{"\x1b[m", "\x1b[1m", "\x1b[2;3m", "\x1b[4m", "\x1b[4:2m", "\x1b[4:3m", "\x1b[4:4m", "\x1b[5;7m", "\x1b[9m", "\x1b[58;2;1;2;3m", "\x1b[58;5;9m", "\x1b[59m"}[rng.IntN(12)])
+			b.WriteString([]string{"\x1b[m", "\x1b[1m", "\x1b[2;3m", "\x1b[4m", "\x1b[4:2m", "\x1b[4:3m", "\x1b[4:4m", "\x1b[5;7m", "\x1b[9m", "\x1b[58;2;1;2;3m", "\x1b[58;5;9m", "\x1b[59m", "\x1b[8m", "\x1b[28m"}[rng.IntN(14)])
 		case 5:
 			fmt.Fprintf(&b, "\x1b[%d8;5;%dm", 3+rng.IntN(2), rng.IntN(256))
 		case 6:
@@ -567,7 +567,7 @@ func rowsOf(c *vt.VT, y, n int) []string {
 			cell.Bg = core.Cell{}.Bg
 		}
 		if cell.Attrs&terminal.AttrUnderline == 0 {
-			e.Kind, e.Under = 0, core.Extra{}.Under
+			e.Kind, e.Under = e.Kind&core.Concealed, core.Extra{}.Under
 		}
 		link := string(c.Link(nil, e.Link))
 		if strings.ContainsFunc(link, unicode.IsControl) { // which is handed on to no terminal
