@@ -342,6 +342,8 @@ type conn struct {
 	told                  uint64
 	did, said             uint32
 	group                 uint32
+	cameTo                uint32    // the group that it showed first,
+	came                  time.Time // and when, zero once one that was to come back there is back as it
 	moved                 atomic.Bool
 	script                bool // it shows nothing, and is no client that typed last
 
@@ -428,6 +430,12 @@ func (c *conn) leaves() {
 			return nil, nil, nil
 		}
 		if d := s.backs - time.Since(c.led); d > 0 {
+			for o := range s.conns {
+				if o != c && o.cameTo == c.group && o.came.After(c.led) { // it is back before it was seen to leave
+					o.came, c.watches = time.Time{}, false
+					return nil, nil, nil
+				}
+			}
 			s.awaited[c] = true
 			time.AfterFunc(d, func() {
 				s.gate.enter()

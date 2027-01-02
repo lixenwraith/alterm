@@ -19,6 +19,7 @@ import (
 // the last one all there are, with the server; a command of the command line's takes none, nor does a client that was told to
 // come back as another binary, but where it is not back in time. Where they do outlast it none ends.
 func TestSessionsEndWithTheirWindow(t *testing.T) {
+	t.Parallel()
 	const off = config.FeatureSessions
 	window := func(t *testing.T, s *server, groups ...string) *client {
 		c := dial(t, s.ln.Addr().String(), true)
@@ -37,12 +38,24 @@ func TestSessionsEndWithTheirWindow(t *testing.T) {
 		}
 		return c
 	}
-	led := func(s *server, all ...*client) { // each is told, and goes
+	told := func(s *server, all ...*client) {
 		s.leads("/bin/alterm")
 		for _, c := range all {
 			c.until("a Become", func(m wire.Message) bool { _, ok := m.(*wire.Become); return ok })
+		}
+	}
+	led := func(s *server, all ...*client) { // each is told, and goes
+		told(s, all...)
+		for _, c := range all {
 			c.nc.Close()
 		}
+	}
+	until := func(t *testing.T, s *server, conns, awaited int) { // it knows who is there, and who is to come back
+		within(t, "a window that left is there yet", func() bool {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			return len(s.conns) == conns && len(s.awaited) == awaited
+		})
 	}
 	for _, of := range []struct {
 		name  string
@@ -73,6 +86,66 @@ func TestSessionsEndWithTheirWindow(t *testing.T) {
 			back(t, s, 2, 1)
 			time.Sleep(2 * s.backs)
 		}, nil, false},
+		{"one that is back, and goes on, before it is seen to leave", off, func(t *testing.T, s *server, a, _, _ *client) {
+			told(s, a)
+			back(t, s, 2, 1)
+			a.nc.Close()
+			time.Sleep(2 * s.backs)
+		}, nil, false},
+		{"one back and gone again before it is seen to leave", off, func(t *testing.T, s *server, a, _, _ *client) {
+			told(s, a)
+			back(t, s, 2).nc.Close()
+			until(t, s, 3, 0)
+			a.nc.Close()
+			time.Sleep(2 * s.backs)
+		}, []int{1}, false},
+		{"one of two that showed a group is back, and goes on, as the other is seen to leave", off, func(t *testing.T, s *server, a, _, _ *client) {
+			beside := back(t, s, 2)
+			told(s, a, beside)
+			a.nc.Close()
+			until(t, s, 3, 1)
+			back(t, s, 2, 1)
+			beside.nc.Close()
+			time.Sleep(2 * s.backs)
+		}, []int{1}, false},
+		{"one of two that showed a group is back, and goes on, before either is seen to leave", off, func(t *testing.T, s *server, a, _, _ *client) {
+			beside := back(t, s, 2)
+			told(s, a, beside)
+			back(t, s, 2, 1)
+			a.nc.Close()
+			beside.nc.Close()
+			time.Sleep(2 * s.backs)
+		}, []int{1}, false},
+		{"another that comes to another group before it is seen to leave", off, func(t *testing.T, s *server, a, _, _ *client) {
+			told(s, a)
+			back(t, s, 3)
+			a.nc.Close()
+			time.Sleep(2 * s.backs)
+		}, []int{1}, false},
+		{"one that is back leaves as what it was is among the server's yet", off, func(t *testing.T, s *server, a, _, _ *client) {
+			told(s, a)
+			back(t, s, 2)
+			both := map[bool]*conn{}
+			s.mu.Lock()
+			for c := range s.conns {
+				if c.mu.Lock(); c.views[2] != nil {
+					both[c.led.IsZero()] = c
+				}
+				c.mu.Unlock()
+			}
+			s.mu.Unlock()
+			both[false].leaves()
+			both[true].leaves()
+		}, []int{1}, false},
+		{"one that shows its first group as it was told already", off, func(t *testing.T, s *server, a, _, _ *client) {
+			late := window(t, s)
+			late.until("the tree", func(m wire.Message) bool { _, ok := m.(*wire.Tree); return ok })
+			told(s, late)
+			a.attach(1, 20, 5)
+			late.attach(2, 20, 5)
+			late.nc.Close()
+			time.Sleep(2 * s.backs)
+		}, []int{1}, false},
 		{"one back at once, as the other is yet to be", off, func(t *testing.T, s *server, a, b, script *client) {
 			script.nc.Close()
 			led(s, a, b)

@@ -490,13 +490,21 @@ func TestWhatAProgramPrintsEntersNoLine(t *testing.T) {
 				e.types("\r")
 			}
 			e.is("insert", "two", "$ ")
-			e.types("sh -c 'sleep 0.3; cat forged' & echo x")
+			e.types("sh -c 'until [ -e now ]; do sleep 0.05; done; cat forged; : >came' & echo x")
 			e.has("& echo x")
 			e.types("\r")
 			e.has("\nx\n")
 			time.Sleep(100 * time.Millisecond)
 			e.types("echo mi")
-			time.Sleep(400 * time.Millisecond)
+			e.is("insert", "$ echo mi")
+			os.WriteFile(filepath.Join(e.home, "now"), nil, 0o600)
+			for range 1000 {
+				if _, err := os.Stat(filepath.Join(e.home, "came")); err == nil {
+					break
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			time.Sleep(400 * time.Millisecond) // for alterm to read it, which no row tells of
 			e.types("ne\r")
 			e.has("press again to run it") // the rest alone is not entered
 			e.types("\r")
