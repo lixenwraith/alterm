@@ -318,7 +318,8 @@ What the command line's commands ask (`client/script.go`), each on a connection 
   first that shows it. Till then the script gives its panes those it will be shown with, by the rule that
   [each client](#a-tabs-parts) has: a program started where nobody looks so hears of one size.
 - A `Typed` is its program's whole or is refused. With 1 MiB ahead of it that is not taken yet it waits 3 s, and
-  so does what the connection sent behind it.
+  so does what the connection sent behind it. But the chords by which [a shell's editor](client.md) is asked, `Ctrl+Alt+Shift`
+  with `F9` to `F12`, go nowhere while the terminal gives whole lines (`session.edits`): no editor reads there.
 - With a tab synced (`TabSync`) the server types a client's key and its paste in each pane, as the modes of that
   one's program ask. The pointer and the focus are the one pane's. It holds for whichever client types, and is
   off again with the tab's last pane but one, with `alterm update` and with the server.

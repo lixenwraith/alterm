@@ -180,6 +180,31 @@ func (p stuck) Write(b []byte) (int, error) {
 	}
 }
 
+// The chords that ask a shell's editor are typed for one alone: while the terminal gives whole lines none shows there, as any other
+// key does, and a program that has each key as it comes has them all
+func TestNoEditorIsAskedWhereTheTerminalGivesWholeLines(t *testing.T) {
+	t.Parallel()
+	c, turned := dial(t, serve(t, config.Default(), nil), true), filepath.Join(t.TempDir(), "turned")
+	id := c.attach(0, 40, 6, "sh", "-c", `stty raw -echo; printf 'on\r\n'; dd bs=1 count=1 2>/dev/null; stty -raw echo; : >"$0"; read x; stty raw -echo; printf raw; exec cat -v`, turned)
+	c.shows(id, "on")
+	c.send(&wire.Typed{Session: id, Text: "\r"})
+	within(t, "the program does not go on", func() bool { _, err := os.Stat(turned); return err == nil }) // which nothing on the screen tells of
+	asks := func(also ...terminal.Key) {
+		for _, k := range append([]terminal.Key{terminal.KeyF9, terminal.KeyF10, terminal.KeyF11, terminal.KeyF12}, also...) {
+			c.send(&wire.Typed{Session: id, Event: terminal.Event{Type: terminal.EventKey, Key: k, Modifiers: terminal.ModCtrl | terminal.ModAlt | terminal.ModShift}})
+		}
+	}
+	asks(terminal.KeyF8)
+	c.shows(id, "19;8~")
+	if got := c.text(id); got != "on\n^[[19;8~" {
+		t.Errorf("where the terminal gives whole lines they show as %q", got)
+	}
+	c.send(&wire.Typed{Session: id, Text: "\n"})
+	c.shows(id, "raw")
+	asks()
+	c.shows(id, "raw^[[20;8~^[[21;8~^[[23;8~^[[24;8~")
+}
+
 // Text a script types is its program's byte for byte, whatever it holds and modes that has, and a key
 // behind it is as those have it; its size stays, and no client is attached. What a program that takes
 // nothing has no room for is refused whole, and what was taken ahead of it is there once it does.

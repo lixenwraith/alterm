@@ -568,18 +568,15 @@ func TestALineLargerThanThePaneIsShownWhole(t *testing.T) {
 			}
 			e.types("\x1b[200~" + text.String() + "grep -c r rows\x1b[201~")
 			e.is("insert", "grep -c r rows")
-			for i := 0; ; i++ {
+			for _, shows := range []string{"echo r0 >>rows", "echo r30 >>rows"} { // a key that would enter it shows what was not on the screen yet
 				e.types("\r")
-				time.Sleep(200 * time.Millisecond)
-				if _, err := os.Stat(filepath.Join(e.home, "rows")); err == nil {
-					if i < 2 {
-						t.Errorf("it is entered by the key number %d", i+1)
-					}
-					break
-				} else if i > 8 {
-					e.is("insert", "60")
-				}
+				e.has(shows)
+				e.has("press again to run it")
 			}
+			if _, err := os.Stat(filepath.Join(e.home, "rows")); err == nil {
+				t.Error("it is entered with part of it not shown")
+			}
+			e.types("\r")
 			e.is("insert", "60", "two", "$ ")
 		})
 	}

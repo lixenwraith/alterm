@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/lixenwraith/alterm/pty"
 	"github.com/lixenwraith/alterm/wire"
 	"github.com/lixenwraith/terminal"
 )
@@ -64,6 +65,9 @@ func (c *conn) typed(m *wire.Typed, n int) {
 		c.lacks(m.Session)
 		return
 	}
+	if asksEditor(&m.Event) && !ss.edits() {
+		return
+	}
 	enc := ss.encoded(&m.Event, append(c.enc[:0], m.Text...))
 	if c.enc = enc; cap(enc) > readSize {
 		c.enc = nil
@@ -91,6 +95,20 @@ func (c *conn) typed(m *wire.Typed, n int) {
 			return
 		}
 	}
+}
+
+// asksEditor is whether ev is one of the four chords that doc/shell.md has a shell's editor answer
+func asksEditor(ev *terminal.Event) bool {
+	return ev.Type == terminal.EventKey && ev.Key >= terminal.KeyF9 && ev.Key <= terminal.KeyF12 && ev.Modifiers == terminal.ModCtrl|terminal.ModAlt|terminal.ModShift
+}
+
+// edits is whether an editor may have the session's terminal, by the kernel's word: one that gives whole lines has none. A
+// client hears late of a line that was entered, and what it asks then would show among what the command prints, or be read by it.
+func (ss *session) edits() bool {
+	ss.mu.Lock()
+	defer ss.mu.Unlock()
+	ss.inputs()
+	return ss.tty == pty.InputRaw
 }
 
 // alike types what a client typed in session id in the other panes of its tab, where the tab has it

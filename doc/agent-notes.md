@@ -555,8 +555,12 @@ techniques, a bullet each. Delete a note the code has since made impossible.
 - That nothing waits on a session is held by steps, not by time: a test holds each step in turn twice as long as
   the one before (`longer`) and counts those that go by, which few are on any machine.
 - What a slow machine fails is found in a minute or two by a suite with `-parallel 64` on two CPUs (`taskset -c 0,1`), and
-  for a test alone by 16 copies of it on each. Of what comes there, a tree that a server had and would not take again was no
-  race; a program that writes until the test ends writes more than a history holds.
+  for a test alone by 16 copies of it on each, 30 for one that takes under a second. Of what comes there, a tree that a server
+  had and would not take again was no race; a program that writes until the test ends writes more than a history holds; and
+  `TestAClientsLastWordsAreAllThatFollowsIt` and `TestAHandOverUnderWayTakesNoOther` fail as a terminal's answer comes past
+  the 2 s, and a command's past the 10, that are waited for it.
+- A temporary directory's name has up to ten digits, and by how many a row that shows it breaks elsewhere: with seven, 1 of
+  430, one broke at a blank, which a test that joins rows trimmed of theirs loses.
 - A test of `cmd/alterm` has the settings, the socket and the terminal by its process's environment, so `TestMain` runs each
   in a process of its own, as many at once as `-parallel` says. One named alone by `-run` is run in the test binary itself.
 - A bound of time that a test needs to be met is one of the processor's (`lua.Bounds.Work`), or is waited for by what shows:
