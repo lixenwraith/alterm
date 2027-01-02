@@ -83,7 +83,7 @@ func editsIn(t *testing.T, name, prompt, more, by string) *editedIn {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg := own(t, fmt.Sprintf("export HOME=%s LC_ALL=C.UTF-8 TERM=xterm-256color; cd; unset ZDOTDIR XDG_CONFIG_HOME SSH_TTY; exec %s %s\n", home, exe, sh.args),
+	cfg := own(t, fmt.Sprintf("export HOME=%s LC_ALL=C.UTF-8 TERM=xterm-256color; cd; unset ZDOTDIR XDG_CONFIG_HOME SSH_TTY EDITOR VISUAL; exec %s %s\n", home, exe, sh.args), // the last two have zsh take vi's keys
 		"[line]\nedit = \""+by+"\"\n[strip]\nright = [{ text = \"<{mode} {keys}>\" }]\n")
 	o, ended := nest(cfg, client.Ask{New: true})
 	e := &editedIn{outer: o, t: t, home: home, cfg: cfg, ended: ended}

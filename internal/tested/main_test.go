@@ -22,7 +22,8 @@ func TestARunSaysWhatWasSkippedAndWhy(t *testing.T) {
 		skipped("TestC/one", "    a_test.go:3: words before\n") + skipped("TestC/two", "    a_test.go:2: no zsh\n") + skipped("TestD", "") + skipped("FuzzE/seed#0", "    a_test.go:4: \n") +
 		event("output", "a", "", "PASS\n", "frame") + event("output", "a", "", "ok  \ta\t0.1s\n", "") + event("pass", "a", "", "", "") +
 		event("output", "none", "", "?   \tnone\t[no test files]\n", "") + event("skip", "none", "", "", "")
-	fails := `{"ImportPath":"c","Action":"build-output","Output":"c.go:1:1: wrong\n"}` + "\n" + event("output", "b", "TestF", "    b_test.go:1: it is wrong\n", "error") +
+	fails := `{"ImportPath":"c","Action":"build-output","Output":"c.go:1:1: wrong\n"}` + "\n" + event("output", "b", "TestF", "=== RUN   TestF\n", "frame") +
+		event("output", "b", "TestF", "    b_test.go:1: it is wrong\n", "error") +
 		event("output", "b", "TestF", "--- FAIL: TestF (0.00s)\n", "frame") + event("fail", "b", "TestF", "", "") + event("output", "b", "", "FAIL\n", "frame") +
 		event("output", "b", "", "FAIL\tb\t0.1s\n", "frame") + event("fail", "b", "", "", "")
 	const all = "ok  \ta\t0.1s\n4 skipped:\n    2  no zsh\n    1  words before\n    1  no reason given\n"

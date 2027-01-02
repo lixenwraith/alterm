@@ -68,6 +68,15 @@ macros, no `Ctrl+A` and no colors: zsh's highlighting and fish's suggestions are
 line. What was typed is lost with a client that is killed, where the shell had it. Each closes by itself, the press
 first (`view.Edited` knows the cell of each character).
 
+## A line edited here meets a busy shell badly
+
+- Priority: P3
+- Affected files: `client/line.go`
+
+With far more to do than there are processors, the shell is asked for its line now and then as it runs the one before, which
+shows as `^[[21;8~` among what that prints: in two to four of 24 runs of `TestALineLargerThanThePaneIsShownWhole` at once on
+two cores. Closes with the question held back until the shell reads, by the terminal's own word and not by its marks alone.
+
 ## FreeBSD is run in virtual machines alone
 
 - Priority: P2

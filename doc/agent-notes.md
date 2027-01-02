@@ -496,6 +496,10 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   `make verify` as a plain user too, with `XDG_RUNTIME_DIR` set, as a desktop and GitHub have it. What root never saw: of a
   variable that a program is given twice a shell takes the last, and Go and Python the first, so the tests' clients went to
   that user's own server; and `/proc/<pid>/fd` of a process that has ended is root's alone until it is asked after.
+- What a test's shell finds on its machine is not the test's: GitHub's leaves zsh's directories to all, at which
+  `/etc/zsh/zshrc` stops to ask (`zsh -d` reads none of it); FreeBSD's `~/.profile` sets `EDITOR=vi`, by which zsh has vi's
+  keys and no search at Ctrl+R; and fish, as it first starts in a home, has a python read every manual page, which holds the
+  terminal meanwhile.
 - vttest's walk takes 45 s, and beside the other suites it takes a pause of the program's for its end now and then. It is run
   by hand, as `go test -run Vttest ./core/coretest`.
 - A test binary started in the background of a script (`&`) ignores SIGINT, and one under `nohup` SIGHUP: a window's

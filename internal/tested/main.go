@@ -70,7 +70,7 @@ func told(r io.Reader, w io.Writer, may *regexp.Regexp) (ok bool) {
 		switch {
 		case e.Action == "build-output":
 			io.WriteString(w, e.Output)
-		case e.Action == "output" && e.Test == "" && (e.Output == "PASS\n" || e.Output == "FAIL\n" || strings.HasSuffix(e.Output, "[no test files]\n")):
+		case e.Action == "output" && e.Test == "" && (e.Output == "PASS\n" || e.Output == "FAIL\n"):
 		case e.Action == "output" && (e.Test == "" || e.OutputType != "frame" || strings.HasPrefix(e.Output, "--- FAIL")):
 			said[of] = append(said[of], e.Output)
 		case e.Action == "fail", e.Action == "pass" && e.Test == "":

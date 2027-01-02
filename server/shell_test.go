@@ -254,7 +254,7 @@ func TestAShellsLinesTellOfItsCommands(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			argv := append([]string{"env", "-u", "ZDOTDIR", "-u", "XDG_CONFIG_HOME", "HOME=" + home, "own=" + own, "LC_ALL=C.UTF-8"}, sh.argv...)
+			argv := append([]string{"env", "-u", "ZDOTDIR", "-u", "XDG_CONFIG_HOME", "-u", "EDITOR", "-u", "VISUAL", "HOME=" + home, "own=" + own, "LC_ALL=C.UTF-8"}, sh.argv...)
 			for i := range argv {
 				argv[i] = strings.Replace(argv[i], "$HOME", home, 1)
 			}

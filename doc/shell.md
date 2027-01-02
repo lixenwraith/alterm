@@ -237,3 +237,5 @@ end
   and the four chords are bound.
 - `set -o vi` or `editing-mode vi` may stay, and `enable-bracketed-paste` has to be on, as it is by itself. What tells
   that editor's mode in the prompt, `show-mode-in-prompt` with its two strings, may go: it is in insert mode always.
+- zsh takes vi's keys where `EDITOR` is vi, as FreeBSD's `~/.profile` has it, and has then no search at Ctrl+R until you
+  bind it: `bindkey '^R' history-incremental-search-backward`.
