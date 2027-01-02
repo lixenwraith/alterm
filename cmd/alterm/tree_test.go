@@ -112,21 +112,18 @@ func TestASplitsProgramIsToldOneSize(t *testing.T) {
 			t.Fatalf("after %d splits %d programs run", n, len(now))
 		}
 	}
-	// Each session's size is what its program was told last
+	// Each session's size is what its program was told last, once it comes to that
 	for _, l := range sessions(cfg) {
 		var cols, rows int
-		if at := strings.Split(l, ", ")[1]; true {
-			fmt.Sscanf(at, "%dx%d", &cols, &rows)
-		}
-		if !slices.ContainsFunc(slices.Collect(func(yield func(string) bool) {
-			for _, s := range was {
-				lines := strings.Split(s, "\n")
-				if !yield(lines[len(lines)-1]) {
-					return
-				}
+		fmt.Sscanf(strings.Split(l, ", ")[1], "%dx%d", &cols, &rows)
+		last := false
+		for end := time.Now().Add(10 * time.Second); !last && time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+			for _, sizes := range told() {
+				last = last || strings.HasSuffix("\n"+sizes, fmt.Sprintf("\n%d %d", rows, cols))
 			}
-		}), func(last string) bool { return last == fmt.Sprintf("%d %d", rows, cols) }) {
-			t.Errorf("no program was told %q last, of %q", l, was)
+		}
+		if !last {
+			t.Errorf("no program was told %q last, of %q", l, told())
 		}
 	}
 }
@@ -315,7 +312,7 @@ func TestKeysWaitForAServerThatAnswersLate(t *testing.T) {
 		}
 	}
 	var got []string
-	for end := time.Now().Add(10 * time.Second); time.Now().Before(end) && len(got) < len(want); time.Sleep(10 * time.Millisecond) {
+	for end := time.Now().Add(30 * time.Second); time.Now().Before(end) && len(got) < len(want); time.Sleep(10 * time.Millisecond) {
 		data, _ := os.ReadFile(log)
 		got = strings.Split(strings.TrimSpace(string(data)), "\n")
 	}

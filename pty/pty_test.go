@@ -371,22 +371,27 @@ func TestWhatAProgramWroteIsSettledOnceReadAndDoneWith(t *testing.T) {
 	}
 }
 
-// A program's environment names its terminal and none it was started from
+// A program's environment names its terminal and none it was started from, and has what it is given in the place of what
+// there was by that name, and not beside it
 func TestAProgramsEnvironmentNamesItsTerminal(t *testing.T) {
-	for _, kv := range []string{"TERM=screen", "COLORTERM=24bit", "TERM_PROGRAM=other", "TMUX=/tmp/s,1,0", "KITTY_WINDOW_ID=3", "ALTERM_KEPT=1"} {
+	for _, kv := range []string{"TERM=screen", "COLORTERM=24bit", "TERM_PROGRAM=other", "TMUX=/tmp/s,1,0", "KITTY_WINDOW_ID=3", "ALTERM_KEPT=1", "ALTERM_GIVEN=before"} {
 		name, value, _ := strings.Cut(kv, "=")
 		t.Setenv(name, value)
 	}
-	p, o := start(t, 80, 24, "sh", "-c", "env")
-	got, _ := o.end(t, p)
-	vars := strings.Split(strings.ReplaceAll(got, "\r\n", "\n"), "\n")
-	for _, want := range []string{"TERM=xterm-256color", "COLORTERM=truecolor", "ALTERM_KEPT=1"} {
+	p, err := Start([]string{"env"}, "", 80, 24, "ALTERM_GIVEN=now") // which prints all that it has, as it has it
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { p.Close() })
+	got, _ := io.ReadAll(p)
+	vars := strings.Split(strings.ReplaceAll(string(got), "\r\n", "\n"), "\n")
+	for _, want := range []string{"TERM=xterm-256color", "COLORTERM=truecolor", "ALTERM_KEPT=1", "ALTERM_GIVEN=now"} {
 		if !contains(vars, want) {
 			t.Errorf("%s is not in the program's environment", want)
 		}
 	}
 	for _, v := range vars {
-		if name, _, _ := strings.Cut(v, "="); name == "TERM_PROGRAM" || name == "TMUX" || name == "KITTY_WINDOW_ID" {
+		if name, _, _ := strings.Cut(v, "="); name == "TERM_PROGRAM" || name == "TMUX" || name == "KITTY_WINDOW_ID" || v == "ALTERM_GIVEN=before" {
 			t.Errorf("the program's environment holds %s", v)
 		}
 	}
@@ -549,6 +554,19 @@ func TestTheProgramsAboveOneAreTold(t *testing.T) {
 	above("a pipeline whose first program ended", pipe, []int{outer, inner}, inner)
 	above("the same", pipe, []int{outer}, outer)
 	above("a shell in a shell", inner, []int{outer, pipe}, outer)
+}
+
+// The program that takes a terminal's keys as they are typed is told of beside one of its group that has ended and that nobody
+// asked after, of which a user is told no more than that it is there
+func TestAReaderIsToldOfBesideWhatHasEnded(t *testing.T) {
+	p, _ := start(t, 80, 24, "sh", "-c", "stty -icanon -echo; true & exec cat")
+	name := ""
+	for end := time.Now().Add(10 * time.Second); name != "cat" && time.Now().Before(end); time.Sleep(time.Millisecond) {
+		name, _ = p.Reader()
+	}
+	if name != "cat" {
+		t.Errorf("the terminal is read by %q", name)
+	}
 }
 
 // A program's name is its path's last part, with nothing a login or the program put around it

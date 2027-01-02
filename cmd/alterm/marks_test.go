@@ -26,7 +26,7 @@ func TestWhatAShellsCommandPrintedIsCopied(t *testing.T) {
 	}
 	for _, sh := range []struct{ name, file, prompt, args string }{
 		{"bash", ".bashrc", "PS1='two\\n$ '\n", `--noprofile --rcfile "$HOME/.bashrc" -i`},
-		{"zsh", ".zshrc", "PS1=$'two\\n$ '\n", "-i"},
+		{"zsh", ".zshrc", "PS1=$'two\\n$ '\n", "-d -i"}, // with none of the machine's own files, which may ask something
 		{"fish", ".config/fish/config.fish", "function fish_greeting; end\nfunction fish_prompt; printf 'two\\n$ '; end\n", "-i"},
 	} {
 		t.Run(sh.name, func(t *testing.T) {
@@ -50,10 +50,13 @@ func TestWhatAShellsCommandPrintedIsCopied(t *testing.T) {
 			if err := os.MkdirAll(filepath.Dir(file), 0o700); err == nil {
 				err = os.WriteFile(file, []byte(sh.prompt+lines), 0o600)
 			}
+			if err == nil {
+				err = os.MkdirAll(filepath.Join(home, noManuals), 0o700)
+			}
 			if err != nil {
 				t.Fatal(err)
 			}
-			cfg := own(t, fmt.Sprintf("export HOME=%s LC_ALL=C.UTF-8 TERM=xterm-256color; unset ZDOTDIR XDG_CONFIG_HOME; exec %s %s\n", home, exe, sh.args),
+			cfg := own(t, fmt.Sprintf("export HOME=%s LC_ALL=C.UTF-8 TERM=xterm-256color; unset ZDOTDIR XDG_CONFIG_HOME EDITOR VISUAL; exec %s %s\n", home, exe, sh.args),
 				"keys.nested = true\n[keys.shell]\noutput_copy = \"alt_e\"\ncommand_copy = \"alt_g\"\nfailed_prev = \"alt_c\"\n")
 			o, _ := nest(cfg, client.Ask{New: true})
 			o.shows(t, "$ ")

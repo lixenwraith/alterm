@@ -68,8 +68,11 @@ change touches, `go build` with `-tags alterm_nogui` and with `-tags alterm_gui`
 and the cross builds: `CGO_ENABLED=0 GOOS=freebsd GOARCH=amd64 go build
 -gcflags=github.com/ebitengine/purego/internal/fakecgo=-std ./...` and
 `CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build ./...`. `make verify` runs them
-all, with the checks of what each build links. The repository has no CI: the
-gates are the only check.
+all, with the checks of what each build links, and says at its end which tests
+were skipped and why. GitHub runs it for every pull request, on Linux and on
+FreeBSD 15.1 (`.github/workflows/gates.yml`). With no zsh, or nothing to drive a
+window with, it passes too: so before a push it runs with what that file installs,
+and `SKIPS=<expression>` has a skip for any other reason fail it.
 - A change to a core or to `core/coretest` runs `go test ./core/...`, whose cases
   are checked against tmux where it is installed, and the core's fuzz target and
   its loader's a minute each (`go test -run '^$' -fuzz

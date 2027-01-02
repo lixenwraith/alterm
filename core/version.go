@@ -8,7 +8,7 @@ import (
 )
 
 // Version is that of this alterm, the one that its commit's subject begins with: each change makes the next
-const Version = "v0.61.1"
+const Version = "v0.62.0"
 
 // Build is Version and, behind a +, what Go tells of the commit it is built from: its time, the first of its hash and, where
 // files changed since, dirty, a point between each. A build that Go knows no commit of has Version alone.

@@ -1105,9 +1105,10 @@ func TestADirectoryIsKeptWithNoClient(t *testing.T) {
 		return l.Sessions[0].Dir == "/usr/lib" && l.Sessions[1].Dir == "/usr/bin" // which said nothing, asked with the other
 	})
 	c = s.watcher()
-	c.opens("/", wire.Place{}, "sh", "-c", "while [ -e "+s.dir+"/on ]; do sleep 0.1; done; cd /usr/bin; read x")
+	c.opens("/", wire.Place{}, "sh", "-c", "while [ -e "+s.dir+"/on ]; do sleep 0.1; done; cd /usr/bin; : > "+s.dir+"/went; read x")
 	s.keeps("it where it began", func(l *layout) bool { return len(l.Sessions) == 3 })
 	os.Remove(filepath.Join(s.dir, "on"))
+	within(t, "the program does not go", func() bool { _, err := os.Stat(filepath.Join(s.dir, "went")); return err == nil })
 	time.Sleep(time.Second)
 	if l := s.kept(); l.Sessions[2].Dir != "/" {
 		t.Errorf("with nothing written it is kept in %s", l.Sessions[2].Dir)
@@ -1404,21 +1405,27 @@ func TestAPaneComesBackWithItsProgramOrSaysWhatItLost(t *testing.T) {
 	d := s.watcher()
 	const back = "[alterm: back from "
 	home := s.dir
-	for i, wants := range [][]string{ // over as many rows as each takes
+	joined := strings.NewReplacer("\n", "", " ", "") // over as many rows as each takes, of which one may end with the blank between two words
+	for i, wants := range [][]string{
 		{"in with", back, "it's \\ $HOME"}, {"in without", back, "echo nonenone"}, {"in others", back, map[bool]string{true: "echo nonenone", false: ""}[theirs]},
 		{"in gone", back, "[" + gone + ": no such file or directory: its shell starts at home][nap ran in it]"}, {"in none", back, "[ksh ran in it]"},
 	} {
 		id := uint32(i + 1)
 		d.send(&wire.Attach{Session: id, Cols: 150, Rows: 12})
-		d.until(fmt.Sprintf("pane %d with %q", id, wants), func(wire.Message) bool {
-			text, ok := strings.ReplaceAll(d.text(id), "\n", ""), true
+		holds := func() bool {
+			text, ok := joined.Replace(d.text(id)), true
 			for _, want := range wants {
 				var found bool
-				_, text, found = strings.Cut(text, want)
+				_, text, found = strings.Cut(text, joined.Replace(want))
 				ok = ok && found
 			}
 			return ok
-		})
+		}
+		for end := time.Now().Add(10 * time.Second); !holds(); d.next(time.Until(end)) {
+			if d.eof || time.Now().After(end) {
+				t.Fatalf("pane %d shows %q, want %q", id, d.text(id), wants)
+			}
+		}
 	}
 	if p := d.tree.Panes[3]; p.Dir != home {
 		t.Errorf("the pane whose directory is gone is in %s", p.Dir)
@@ -1507,10 +1514,12 @@ func TestAnArgumentReachesTheProgramAsItWas(t *testing.T) {
 			if err := os.Symlink(sh, nap); err != nil {
 				t.Fatal(err)
 			}
-			for name, text := range map[string]string{".zshrc": "PS1='$ '\n", ".config/fish/config.fish": "function fish_greeting; end\n", ".bashrc": "PS1='$ '\n"} {
+			for name, text := range map[string]string{".zshrc": "PS1='$ '\n", ".config/fish/config.fish": "function fish_greeting; end\n", ".bashrc": "PS1='$ '\n",
+				".zshenv": "unsetopt global_rcs\n"} { // as what a machine has of zsh's may ask something
 				os.MkdirAll(filepath.Dir(filepath.Join(s.dir, name)), 0o700)
 				os.WriteFile(filepath.Join(s.dir, name), []byte(text), 0o600)
 			}
+			os.MkdirAll(filepath.Join(s.dir, noManuals), 0o700)
 			args, run := []string{`"-c"`, fmt.Sprintf("%q", regexp.QuoteMeta(pause)), `"nap"`}, []string{`"printf"`, `"<%s>"`}
 			for i := range words {
 				args, run = append(args, `".*"`), append(run, fmt.Sprintf(`"{%d}"`, i+4))

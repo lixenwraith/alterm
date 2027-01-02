@@ -1,0 +1,76 @@
+name: Gates
+
+# make verify, the gates of AGENTS.md, for every pull request and every push to main: on Linux with each program that a test
+# drives, and on FreeBSD as a user of a server has it. A test skipped for a reason that SKIPS has not fails its job.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: gates-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+# Two packages at a time: most tests wait for a program, which every package's at once keep from its processor
+env:
+  GOFLAGS: -p=2
+
+jobs:
+  linux:
+    name: Linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      # The commit itself, which names its version, and the history, of which a test builds the alterm of before
+      - name: Check out source
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+
+      - name: Install what the tests drive
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends bmake fish fzf grim imagemagick lua5.4 neovim openbox openssh-server \
+            sway tmux wl-clipboard wtype x11-utils xclip xdotool xvfb zsh
+
+      - name: make verify
+        run: make verify SKIPS='esctest|vttest|sudo asks for none'
+
+  freebsd:
+    name: FreeBSD
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      # With no window to open. Its tmux wraps a pair another way than the cases have it, so it is left out.
+      - name: make verify in a FreeBSD VM
+        uses: vmactions/freebsd-vm@v1
+        with:
+          release: '15.1'
+          envs: GOFLAGS
+          usesh: true
+          copyback: false
+          prepare: pkg install -y bash fish fzf git go127 lua54 neovim zsh
+          run: |
+            set -eu
+            pw useradd gates -m
+            cp -R . /home/gates/alterm
+            chown -R gates:gates /home/gates/alterm
+            su -l gates -c "cd alterm && GOTOOLCHAIN=auto GOFLAGS=$GOFLAGS make verify SKIPS='esctest|vttest|tmux|no sudo|no Xvfb|to drive the window with'"

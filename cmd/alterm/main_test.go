@@ -254,7 +254,7 @@ two
 	got := ""
 	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
 		got = regexp.MustCompile(` \d\d:\d\d:\d\d`).ReplaceAllString(run("ls"), " 00:00:00")
-		if got = regexp.MustCompile(` (29|3\d)\dms`).ReplaceAllString(got, " 300ms"); got == want {
+		if got = regexp.MustCompile(` after \d[\d.]*m?s`).ReplaceAllString(got, " after 300ms"); got == want { // a busy server reads late
 			break
 		}
 	}

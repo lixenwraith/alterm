@@ -19,7 +19,7 @@ import (
 // prompted are the shells whose lines doc/shell.md has, with the file those stand in and what sets a prompt of two rows
 var prompted = []struct{ name, file, prompt, args string }{
 	{"bash", ".bashrc", "PS1='two\\n$ '\nHISTFILE=\n", `--noprofile --rcfile "$HOME/.bashrc" -i`},
-	{"zsh", ".zshrc", "PS1=$'two\\n$ '\n", "-i"},
+	{"zsh", ".zshrc", "PS1=$'two\\n$ '\n", "-d -i"}, // with none of the machine's own files, which may ask something
 	{"fish", ".config/fish/config.fish", "function fish_greeting; end\nfunction fish_prompt; printf 'two\\n$ '; end\n", "-i"},
 }
 
@@ -69,6 +69,7 @@ func editsIn(t *testing.T, name, prompt, more, by string) *editedIn {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(home) })
+	os.MkdirAll(filepath.Join(home, noManuals), 0o700)
 	file := filepath.Join(home, sh.file)
 	marks, edits := linesOf(t, sh.name)
 	if out, _ := exec.Command(exe, "--version").Output(); sh.name == "fish" && !strings.Contains(string(out), " 3.") && !strings.Contains(string(out), " 4.0") && !strings.Contains(string(out), " 4.1.") && !strings.Contains(string(out), " 4.2") {
@@ -83,13 +84,17 @@ func editsIn(t *testing.T, name, prompt, more, by string) *editedIn {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg := own(t, fmt.Sprintf("export HOME=%s LC_ALL=C.UTF-8 TERM=xterm-256color; cd; unset ZDOTDIR XDG_CONFIG_HOME SSH_TTY; exec %s %s\n", home, exe, sh.args),
+	cfg := own(t, fmt.Sprintf("export HOME=%s LC_ALL=C.UTF-8 TERM=xterm-256color; cd; unset ZDOTDIR XDG_CONFIG_HOME SSH_TTY EDITOR VISUAL; exec %s %s\n", home, exe, sh.args), // the last two have zsh take vi's keys
 		"[line]\nedit = \""+by+"\"\n[strip]\nright = [{ text = \"<{mode} {keys}>\" }]\n")
 	o, ended := nest(cfg, client.Ask{New: true})
 	e := &editedIn{outer: o, t: t, home: home, cfg: cfg, ended: ended}
 	e.is(map[string]string{"vi": "insert"}[by], "$ ")
 	return e
 }
+
+// noManuals is what a fish has in its home once it has read all of the manual's pages: one that lacks it reads them as it starts,
+// for seconds, and writes there as the test takes that away
+const noManuals = ".local/share/fish/generated_completions"
 
 // types has the terminal send keys, one right behind another, but for an escape, which with a key right behind it is Alt with
 // that: the strip says that it came, on a machine with more to do too
@@ -485,13 +490,21 @@ func TestWhatAProgramPrintsEntersNoLine(t *testing.T) {
 				e.types("\r")
 			}
 			e.is("insert", "two", "$ ")
-			e.types("sh -c 'sleep 0.3; cat forged' & echo x")
+			e.types("sh -c 'until [ -e now ]; do sleep 0.05; done; cat forged; : >came' & echo x")
 			e.has("& echo x")
 			e.types("\r")
 			e.has("\nx\n")
 			time.Sleep(100 * time.Millisecond)
 			e.types("echo mi")
-			time.Sleep(400 * time.Millisecond)
+			e.is("insert", "$ echo mi")
+			os.WriteFile(filepath.Join(e.home, "now"), nil, 0o600)
+			for range 1000 {
+				if _, err := os.Stat(filepath.Join(e.home, "came")); err == nil {
+					break
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			time.Sleep(400 * time.Millisecond) // for alterm to read it, which no row tells of
 			e.types("ne\r")
 			e.has("press again to run it") // the rest alone is not entered
 			e.types("\r")
@@ -563,18 +576,15 @@ func TestALineLargerThanThePaneIsShownWhole(t *testing.T) {
 			}
 			e.types("\x1b[200~" + text.String() + "grep -c r rows\x1b[201~")
 			e.is("insert", "grep -c r rows")
-			for i := 0; ; i++ {
+			for _, shows := range []string{"echo r0 >>rows", "echo r30 >>rows"} { // a key that would enter it shows what was not on the screen yet
 				e.types("\r")
-				time.Sleep(200 * time.Millisecond)
-				if _, err := os.Stat(filepath.Join(e.home, "rows")); err == nil {
-					if i < 2 {
-						t.Errorf("it is entered by the key number %d", i+1)
-					}
-					break
-				} else if i > 8 {
-					e.is("insert", "60")
-				}
+				e.has(shows)
+				e.has("press again to run it")
 			}
+			if _, err := os.Stat(filepath.Join(e.home, "rows")); err == nil {
+				t.Error("it is entered with part of it not shown")
+			}
+			e.types("\r")
 			e.is("insert", "60", "two", "$ ")
 		})
 	}

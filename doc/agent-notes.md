@@ -492,6 +492,16 @@ techniques, a bullet each. Delete a note the code has since made impossible.
 
 ## Builds
 
+- A session's container lacks most of what `.github/workflows/gates.yml` installs, and is root's: install the same, and run
+  `make verify` as a plain user too, with `XDG_RUNTIME_DIR` set, as a desktop and GitHub have it. What root never saw: of a
+  variable that a program is given twice a shell takes the last, and Go and Python the first, so the tests' clients went to
+  that user's own server; and `/proc/<pid>/fd` of a process that has ended is root's alone until it is asked after.
+- What a test's shell finds on its machine is not the test's: GitHub's leaves zsh's directories to all, at which
+  `/etc/zsh/zshrc` stops to ask (`zsh -d` reads none of it); FreeBSD's `~/.profile` sets `EDITOR=vi`, by which zsh has vi's
+  keys and no search at Ctrl+R; and fish, as it first starts in a home, has a python read every manual page, which holds the
+  terminal meanwhile.
+- vttest's walk takes 45 s, and beside the other suites it takes a pause of the program's for its end now and then. It is run
+  by hand, as `go test -run Vttest ./core/coretest`.
 - A test binary started in the background of a script (`&`) ignores SIGINT, and one under `nohup` SIGHUP: a window's
   test then waits for ever. `env --default-signal=INT,HUP` ahead of it has them back.
 - `make verify` under `nohup` waits for ever in `TestAWindowAskedToEndLeavesItsTabs`: a client heeds a SIGHUP
@@ -545,8 +555,15 @@ techniques, a bullet each. Delete a note the code has since made impossible.
 - That nothing waits on a session is held by steps, not by time: a test holds each step in turn twice as long as
   the one before (`longer`) and counts those that go by, which few are on any machine.
 - What a slow machine fails is found in a minute or two by a suite with `-parallel 64` on two CPUs (`taskset -c 0,1`), and
-  for a test alone by 16 copies of it on each. Of what comes there, a tree that a server had and would not take again was no
-  race; a program that writes until the test ends writes more than a history holds.
+  for a test alone by 16 copies of it on each, 30 for one that takes under a second. Of what comes there, a tree that a server
+  had and would not take again was no race; a program that writes until the test ends writes more than a history holds; and
+  `TestAClientsLastWordsAreAllThatFollowsIt` and `TestAHandOverUnderWayTakesNoOther` fail as a terminal's answer comes past
+  the 2 s, and a command's past the 10, that are waited for it.
+- One case that fails by chance where its sisters never do is no slow machine: a window back before the server had seen it
+  leave failed one in some ten runs, and more time over it would have hidden that. A test whose time is the thing tested is not
+  `t.Parallel`: so it runs ahead of those that are, with nothing beside it.
+- A temporary directory's name has up to ten digits, and by how many a row that shows it breaks elsewhere: with seven, 1 of
+  430, one broke at a blank, which a test that joins rows trimmed of theirs loses.
 - A test of `cmd/alterm` has the settings, the socket and the terminal by its process's environment, so `TestMain` runs each
   in a process of its own, as many at once as `-parallel` says. One named alone by `-run` is run in the test binary itself.
 - A bound of time that a test needs to be met is one of the processor's (`lua.Bounds.Work`), or is waited for by what shows:
@@ -681,6 +698,9 @@ techniques, a bullet each. Delete a note the code has since made impossible.
 
 ## FreeBSD in a machine here
 
+- GitHub's job has it in minutes, by hardware: a machine here is for what that does not tell.
+- What a test starts on a terminal there is the child of the session's leader, which is alterm's own and what `State().Pid`
+  names: its arguments are the leader's (`nested.pid`).
 - The cloud image's `nuageinit` takes `users:` from `user-data`: root with a key,
   and a user of the test's own, reached by `ssh` for a login's environment.
   `su -m` keeps `HOME`, so a session started in it fails on root's home.

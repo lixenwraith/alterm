@@ -649,10 +649,23 @@ func (n *nested) ended() string {
 	return n.text()
 }
 
+// pid is the client's process: on FreeBSD the one that the session's leader, alterm's own there, began
+func (n *nested) pid() int {
+	n.t.Helper()
+	pid := n.p.State().Pid
+	if runtime.GOOS == "freebsd" {
+		out, err := exec.Command("pgrep", "-P", strconv.Itoa(pid)).Output()
+		if pid, _ = strconv.Atoi(strings.TrimSpace(string(out))); pid == 0 {
+			n.t.Fatalf("the leader of %s began %q: %v", n.name, out, err)
+		}
+	}
+	return pid
+}
+
 // runs waits for the client's process to be the binary named so, begun again or not
 func (n *nested) runs(name string, again bool) {
 	n.t.Helper()
-	pid, is := strconv.Itoa(n.p.State().Pid), ""
+	pid, is := strconv.Itoa(n.pid()), ""
 	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
 		out, _ := exec.Command("ps", "-ww", "-o", "args=", "-p", pid).Output()
 		if is = string(out); strings.HasPrefix(is, build(n.t, name)+" ") && strings.Contains(is, " -again ") == again {
@@ -706,7 +719,7 @@ func TestAnUpdateHasTheServerAndItsClientsBeThisAlterm(t *testing.T) {
 			n.until("anew")
 			all, _ := exec.Command("ps", "-ax", "-o", "ppid=", "-o", "stat=").Output()
 			for line := range strings.Lines(string(all)) {
-				if of := strings.Fields(line); len(of) == 2 && of[0] == strconv.Itoa(n.p.State().Pid) && strings.HasPrefix(of[1], "Z") {
+				if of := strings.Fields(line); len(of) == 2 && of[0] == strconv.Itoa(n.pid()) && strings.HasPrefix(of[1], "Z") {
 					t.Errorf("updated to %s a client has a process that ended for it yet", name)
 				}
 			}
@@ -803,12 +816,12 @@ func TestAServerOfOtherMessagesWaitsForItsWindows(t *testing.T) {
 			s := onStageWith(t, "unlined", "[features]\nsessions = false\n", "")
 			w := s.nests("unlined", "new", "sh", "-c", "echo kept; read x")
 			if w.until("kept"); !comes {
-				unix.Kill(w.p.State().Pid, unix.SIGSTOP)
+				unix.Kill(w.pid(), unix.SIGSTOP)
 			}
 			if s.replaced("brief"); comes {
 				w.runs("brief", true)
 			} else {
-				unix.Kill(w.p.State().Pid, unix.SIGKILL)
+				unix.Kill(w.pid(), unix.SIGKILL)
 			}
 			left := len(s.sessions("brief"))
 			if left != 1 {
@@ -949,11 +962,13 @@ func TestAShellsMarksAreHandedOnOrLeftOut(t *testing.T) {
 	if got, now := facts(a), marks(a); got != was || now != at || line(a) != itsLine {
 		t.Errorf("handed on the command is %+v, for %+v, of line %s, and the marks %s, for %s", got, was, line(a), now, at)
 	}
+	since := func() int64 { return time.Now().UnixNano() - was.Began }
+	least := since()
 	a.send(&wire.Input{Session: id, Event: terminal.Event{Type: terminal.EventPaste, Text: "x\n"}})
 	a.shows(id, "done")
-	took := time.Duration(time.Now().UnixNano() - was.Began)
-	if got := facts(a); got.Mark != core.MarkEnd || got.Status != 5 || got.Began != was.Began || (time.Duration(got.Took)-took).Abs() > time.Second {
-		t.Errorf("ended %v after it began, the command is %+v", took, got)
+	most := since()
+	if got := facts(a); got.Mark != core.MarkEnd || got.Status != 5 || got.Began != was.Began || got.Took < least || got.Took > most {
+		t.Errorf("ended %d to %d ns after it began, the command is %+v", least, most, got)
 	}
 	const ended = "true {0 0} -1 false, true {0 2} -1 false, true {1 0} -1 %v, true {0 0} 7 false, true {2 0} 5 %[1]v, "
 	was = facts(a)
@@ -1642,9 +1657,11 @@ func TestTheTreeIsHandedOn(t *testing.T) {
 		return fmt.Sprintf("%v; %d last\n%+v", grown(&c.tree), c.tree.Last, c.tree.Panes)
 	}
 	const tabs = "a: 1'=(16:1|48:(3/<<2>>)) 3*=<5>; b: 2*=<4>; 1 last\n"
-	want := held(a)
-	if !strings.HasPrefix(want, tabs) || strings.Count(want, "Program:sh Title: Dir:/usr") != 5 || held(b) != want {
-		t.Fatalf("one client holds\n%s\nand the other\n%s", want, held(b))
+	want, other := held(a), held(b)
+	for end := time.Now().Add(10 * time.Second); !strings.HasPrefix(want, tabs) || strings.Count(want, "Program:sh Title: Dir:/usr") != 5 || other != want; want, other = held(a), held(b) {
+		if time.Now().After(end) {
+			t.Fatalf("one client holds\n%s\nand the other\n%s", want, other)
+		}
 	}
 	for hop, name := range []string{"x", "tab"} {
 		s.replaced("alterm")

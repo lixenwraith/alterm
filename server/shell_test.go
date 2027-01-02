@@ -23,6 +23,10 @@ import (
 	"github.com/lixenwraith/terminal"
 )
 
+// noManuals is what a fish has in its home once it has read all of the manual's pages: one that lacks it reads them as it starts,
+// for seconds, and holds the terminal meanwhile
+const noManuals = ".local/share/fish/generated_completions"
+
 // shells are those doc/shell.md has lines for: where a test's settings go, how one is run on them,
 // what is ahead of doc/shell.md's lines, a prompt of two lines, and what is behind them, by which the
 // shell writes to $own the status and the microseconds of each command as it has them itself
@@ -38,7 +42,7 @@ PROMPT_COMMAND=(__own "${PROMPT_COMMAND[@]}")
 __ownt() { t0=$EPOCHREALTIME; }
 __own() { local s=$?; printf '%d %.0f\n' $s $((t0 ? (EPOCHREALTIME - t0) * 1e6 : 0)) >> $own; t0=0; }
 preexec_functions+=(__ownt); precmd_functions=(__own $precmd_functions)
-`, []string{"zsh", "-i"}},
+`, []string{"zsh", "-d", "-i"}}, // with none of the machine's own files, which may ask something
 	{"fish", ".config/fish/config.fish", "function fish_greeting; end\nfunction fish_prompt; printf 'two\\n$ '; end\n", `function __own --on-event fish_postexec; set -l s $status; echo $s (math $CMD_DURATION x 1000) >> $own; end
 `, []string{"fish", "-i"}},
 }
@@ -248,13 +252,14 @@ func TestAShellsLinesTellOfItsCommands(t *testing.T) {
 			}
 			forgets := lines != ""
 			file := filepath.Join(home, sh.file)
+			os.MkdirAll(filepath.Join(home, noManuals), 0o700)
 			if err := os.MkdirAll(filepath.Dir(file), 0o700); err == nil {
 				err = os.WriteFile(file, []byte(sh.ahead+lines+sh.behind), 0o600)
 			}
 			if err != nil {
 				t.Fatal(err)
 			}
-			argv := append([]string{"env", "-u", "ZDOTDIR", "-u", "XDG_CONFIG_HOME", "HOME=" + home, "own=" + own, "LC_ALL=C.UTF-8"}, sh.argv...)
+			argv := append([]string{"env", "-u", "ZDOTDIR", "-u", "XDG_CONFIG_HOME", "-u", "EDITOR", "-u", "VISUAL", "HOME=" + home, "own=" + own, "LC_ALL=C.UTF-8"}, sh.argv...)
 			for i := range argv {
 				argv[i] = strings.Replace(argv[i], "$HOME", home, 1)
 			}

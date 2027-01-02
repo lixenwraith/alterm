@@ -11,10 +11,14 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lixenwraith/alterm/lua"
 	"github.com/lixenwraith/toml"
 )
+
+// How long a script may take is lua's to test: here it is one more that a machine does, with much else
+func init() { lua.Own.Time, lua.Own.Work = time.Minute, time.Minute }
 
 // needsLua skips a test where the machine has no Lua
 func needsLua(t testing.TB) {

@@ -682,7 +682,9 @@ what it was asked.
   line ends a paste or is a key, and no shell drops or escapes one, as fish does a tab.
 - Those words of alterm's, the questions among them, go as what a script types does (`wire.Typed`), to the one pane, though
   the tab was synced a moment before this client is told. What a key asks of the shell goes as any key.
-- From the shell: `F9` or `F10`, in turn, which it answers by 0 or 1. An answer counts by the number asked last.
+- From the shell: `F9` or `F10`, in turn, which it answers by 0 or 1. An answer counts by the number asked last. The server
+  types none while the terminal gives whole lines: a client hears late that a line was entered, and what it asks then would
+  show among what the command prints.
 - A lost byte shows: of the text the length does not fit, the shell's line stays empty and Enter runs nothing; of `F12`
   what is entered is `: 12 27 git%20commit...`, which does nothing in any of the three. The shell's word is held to what
   was sent, the strip says where they differ, and undo has the line.

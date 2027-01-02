@@ -365,6 +365,8 @@ very build that asks.
   tree is, and [begins again](client.md#reaching-the-server). Two are not: one whose `Hello` to this server named this build
   (`wire.Same`), which is that already, but where the build has no name or files changed since its commit; and one that
   knows no `Become`, from before v0.54.0. The answer says how many there are of each.
+- Where sessions end with their window, one told so counts as there for 10 s, or until a window comes to its group: that one
+  is it, though the server may see it come before it sees it leave (`conn.leaves`).
 - A server knows which alterm a client is from its `Hello` alone, which another server heard of one that stayed: so that
   one always begins again.
 - That a client follows goes along to the next server as a tab of number 0 among those it typed in last, as a list of
