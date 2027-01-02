@@ -1446,6 +1446,7 @@ type desk struct {
 	cell       float64   // a line's height in dp
 	sizes      []float64 // each asked for
 	full       bool      // full screen, as its manager says
+	grown      bool      // and maximized
 	fills      []bool    // each state asked for
 	pulls      []pulling // each selection asked for by itself, which with holds the test answers
 	holds      bool
@@ -1502,6 +1503,8 @@ func (d *desk) Fullscreen() bool {
 	defer d.mu.Unlock()
 	return d.full
 }
+
+func (d *desk) Maximized() bool { return d.grown }
 
 func (d *desk) SetFullscreen(on bool) {
 	d.mu.Lock()

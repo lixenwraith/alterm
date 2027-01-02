@@ -404,7 +404,7 @@ func ownAs() (file, loose) {
 					Lines string "toml:\"lines\""
 					Time  int    "toml:\"time\""
 				} "toml:\"find\""
-			}{Color: "", Block: drawn{Color: "#9ece6a", As: ""}, Underline: drawn{Color: "", As: ""}, Bar: drawn{Color: "#7dcfff", As: ""}, Shape: "bar", Blink: "program", BlinkTime: 530, BlinkRest: 15, PaneUnfocused: shaped{Shape: "none", Color: ""}, WindowUnfocused: shaped{Shape: "", Color: ""}, Select: inked{Color: "#bb9af7"}, Typing: inked{Color: "#ff9e64"}, Find: struct {
+			}{Color: "", Block: drawn{Color: "#7dcfff", As: ""}, Underline: drawn{Color: "", As: ""}, Bar: drawn{Color: "#9ece6a", As: ""}, Shape: "bar", Blink: "program", BlinkTime: 530, BlinkRest: 15, PaneUnfocused: shaped{Shape: "none", Color: ""}, WindowUnfocused: shaped{Shape: "", Color: ""}, Select: inked{Color: "#bb9af7"}, Typing: inked{Color: "#ff9e64"}, Find: struct {
 				Pane  string "toml:\"pane\""
 				Lines string "toml:\"lines\""
 				Time  int    "toml:\"time\""
@@ -565,7 +565,7 @@ func ownAs() (file, loose) {
 					Lines string "toml:\"lines\""
 					Time  int    "toml:\"time\""
 				} "toml:\"find\""
-			}{Color: "", Block: drawn{Color: "#9ece6a", As: ""}, Underline: drawn{Color: "", As: ""}, Bar: drawn{Color: "#7dcfff", As: ""}, Shape: "bar", Blink: "program", BlinkTime: 530, BlinkRest: 15, PaneUnfocused: shaped{Shape: "none", Color: ""}, WindowUnfocused: shaped{Shape: "", Color: ""}, Select: inked{Color: "#bb9af7"}, Typing: inked{Color: "#ff9e64"}, Find: struct {
+			}{Color: "", Block: drawn{Color: "#7dcfff", As: ""}, Underline: drawn{Color: "", As: ""}, Bar: drawn{Color: "#9ece6a", As: ""}, Shape: "bar", Blink: "program", BlinkTime: 530, BlinkRest: 15, PaneUnfocused: shaped{Shape: "none", Color: ""}, WindowUnfocused: shaped{Shape: "", Color: ""}, Select: inked{Color: "#bb9af7"}, Typing: inked{Color: "#ff9e64"}, Find: struct {
 				Pane  string "toml:\"pane\""
 				Lines string "toml:\"lines\""
 				Time  int    "toml:\"time\""

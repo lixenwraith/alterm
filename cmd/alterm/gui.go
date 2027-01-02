@@ -37,11 +37,8 @@ func init() {
 		as := window.Config{Title: "alterm", Class: "alterm", Font: hack, Cols: 80, Rows: 24,
 			Cell: float64(cfg.TextSize), Maximized: cfg.Maximized, Backdrop: cfg.Colors.Background,
 			NoRefreshWait: !cfg.VSync, NoPasteChords: true, NoFullscreenChords: true, OddLines: true}
-		if again != nil && again.Cols > 0 && again.Rows > 0 {
-			as.Cols, as.Rows, as.Fullscreen = again.Cols, again.Rows, again.Fullscreen
-			if again.TextSize == cfg.TextSize && again.Cell > 0 {
-				as.Cell = again.Cell
-			}
+		if again != nil {
+			resume(&as, again, cfg.TextSize)
 		}
 		win, err := window.Open(as)
 		lacks := <-opened
@@ -50,6 +47,21 @@ func init() {
 		}
 		others.window = win
 		return windowed{terminal.NewWithHost(win), win}, lacks
+	}
+}
+
+// resume has a window open as the one that starts again was: in full screen, maximized, or at its size, which neither of
+// those is, so that one goes back from them to the size of any; and with its zoom, but where the settings' text has another
+// size by now
+func resume(as *window.Config, was *client.Again, textSize int) {
+	if as.Fullscreen = was.Fullscreen; was.Maximized != nil {
+		as.Maximized = *was.Maximized
+	}
+	if was.Cols > 0 && was.Rows > 0 && !as.Fullscreen && !as.Maximized {
+		as.Cols, as.Rows = was.Cols, was.Rows
+	}
+	if was.TextSize == textSize && was.Cell > 0 {
+		as.Cell = was.Cell
 	}
 }
 

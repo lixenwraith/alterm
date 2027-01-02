@@ -1102,6 +1102,30 @@ func TestAWindowAskedToEndLeavesItsTabs(t *testing.T) {
 	}, "xdotool")
 }
 
+// A window that starts again opens as the one before was, whatever the settings open one as: maximized, in full screen, or
+// else at its size; and as they have it where a binary from before v0.61.1 says nothing of that
+func TestAWindowOpensAgainAsItWas(t *testing.T) {
+	for _, c := range []struct {
+		set, full  bool
+		grown      *bool
+		max        bool
+		cols, rows int
+	}{
+		{true, false, new(false), false, 120, 40}, {true, false, new(true), true, 80, 24}, {false, false, new(true), true, 80, 24}, {false, false, new(false), false, 120, 40},
+		{true, true, new(false), false, 80, 24}, {true, false, nil, true, 80, 24}, {false, false, nil, false, 120, 40},
+	} {
+		as := window.Config{Cols: 80, Rows: 24, Cell: 17, Maximized: c.set}
+		resume(&as, &client.Again{Cols: 120, Rows: 40, Cell: 21, TextSize: 17, Fullscreen: c.full, Maximized: c.grown}, 17)
+		if as.Maximized != c.max || as.Fullscreen != c.full || as.Cols != c.cols || as.Rows != c.rows || as.Cell != 21 {
+			t.Errorf("of %+v it opens %d by %d at %v, maximized %v, in full screen %v", c, as.Cols, as.Rows, as.Cell, as.Maximized, as.Fullscreen)
+		}
+	}
+	as := window.Config{Cols: 80, Rows: 24, Cell: 19, Maximized: true}
+	if resume(&as, new(client.Again), 19); as.Cols != 80 || as.Rows != 24 || as.Cell != 19 || !as.Maximized {
+		t.Errorf("of one that nothing is known of it opens %d by %d at %v, maximized %v", as.Cols, as.Rows, as.Cell, as.Maximized)
+	}
+}
+
 // An update has the window that is open begin again in the process it was, on its group, with its zoom and its grid, so that
 // the program there is told no other size, and the next key typed is that one's
 func TestAnUpdateOpensTheWindowAsItWas(t *testing.T) {

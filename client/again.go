@@ -16,8 +16,9 @@ import (
 )
 
 // Again is what a client that becomes another binary hands on to itself: the group it shows, its size, the zoom of a
-// window with what the settings had for that, whether it is in full screen, and the last copies, each quoted as Go does.
-// It is TOML, of which a binary takes the keys it knows, in a file of memory: a copy may be a password.
+// window with what the settings had for that, whether it is in full screen and whether maximized, which a binary from
+// before v0.61.1 does not say, and the last copies, each quoted as Go does. It is TOML, of which a binary takes the keys
+// it knows, in a file of memory: a copy may be a password.
 type Again struct {
 	Group      string   `toml:"group"`
 	Cols       int      `toml:"cols"`
@@ -25,6 +26,7 @@ type Again struct {
 	Cell       float64  `toml:"cell"`
 	TextSize   int      `toml:"text_size"`
 	Fullscreen bool     `toml:"fullscreen"`
+	Maximized  *bool    `toml:"maximized"`
 	Kept       []string `toml:"kept"`
 }
 
@@ -79,7 +81,7 @@ func (c *client) become(m wire.Message) error {
 		again.Group = g.Name
 	}
 	if c.desktop != nil {
-		again.Cell, again.Fullscreen = c.desktop.Cell(), c.desktop.Fullscreen()
+		again.Cell, again.Fullscreen, again.Maximized = c.desktop.Cell(), c.desktop.Fullscreen(), new(c.desktop.Maximized())
 	}
 	for _, text := range c.kept {
 		again.Kept = append(again.Kept, strconv.Quote(text))

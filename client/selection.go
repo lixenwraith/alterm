@@ -23,6 +23,7 @@ type Desktop interface {
 	SetCell(dp float64)                                          // whose grid comes as a resize
 	Density() float64                                            // the display's pixels to a dp
 	Fullscreen() bool                                            // as its manager says it is
+	Maximized() bool                                             // and so, or goes back to that
 	SetFullscreen(on bool)
 	SetBackdrop(c color.RGB) // of its pixels past the last cell, which goes with the next frame
 }
