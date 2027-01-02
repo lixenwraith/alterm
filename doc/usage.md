@@ -394,12 +394,15 @@ this alterm serves now: 5 sessions kept, held 6ms
   as large as it was, with its zoom, in full screen if it was, on its group, and with the
   [last copies](settings.md#the-clipboard). What was scrolled back is at the live screen again, a selection is gone, and
   what a window alone held for the clipboard goes with it, as when you close one. The settings are read anew.
+- A window is a new one to your desktop: it opens on the workspace you are on, whichever it was on, and where several
+  open, the last may come to lie on top and have the keyboard. With `maximized = true` each opens maximized.
+- A window goes on as it is, and says why, where the new alterm cannot be run or has no window, as `make nested` builds it.
 - `alterm update client` does that alone. The server has to be the very alterm you run, or it is refused:
   `the server is v0.55.0, and this alterm v0.56.0`. A client that is that one already is left as it is.
 - A client from before v0.54.0 cannot start again by itself, whichever command you run. The update says how many there
   are: close each, and start alterm again. A click on its icon may only bring the old window to the front.
 
-`alterm -version` says which alterm it is, and which the server is that runs. Where a client is another than its server
+`alterm -version` says which alterm it is, whether it was built with no window, and which the server is that runs. Where a client is another than its server
 its strip has both, and the command: ``the server is v0.56.0, this alterm v0.55.0: `alterm update client` ``.
 
 Where the two speak other versions of the messages no client can stay as it is at the new server: each starts again as

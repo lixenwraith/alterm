@@ -1,10 +1,15 @@
 package client
 
 import (
+	"bufio"
+	"context"
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"strconv"
+	"strings"
+	"time"
 
 	"github.com/lixenwraith/alterm/wire"
 	"github.com/lixenwraith/toml"
@@ -32,11 +37,41 @@ type Becomes struct {
 
 func (b *Becomes) Error() string { return "this alterm is to become " + b.Path }
 
-// become has the client end for the binary at a path to begin as it is, where there is one
+// Windowless is behind the version that `alterm -version` says of a build with no window
+const Windowless = ", with no window"
+
+// saysWait bounds how long a binary takes to say its version
+const saysWait = 2 * time.Second
+
+// version is the line that the binary at path says its version in, or why it cannot be run. Which server runs it would say
+// next, and that may be one which waits for this client to end.
+func version(path string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), saysWait)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, path, "-version")
+	out, err := cmd.StdoutPipe()
+	if err == nil {
+		err = cmd.Start()
+	}
+	if err != nil {
+		return "", err
+	}
+	line, _ := bufio.NewReader(out).ReadString('\n')
+	cancel()
+	cmd.Wait()
+	return strings.TrimSuffix(line, "\n"), nil
+}
+
+// become has the client end for the binary at a path to begin as it is, where that can be run and, for a window, has one
 func (c *client) become(m wire.Message) error {
-	path := m.(*wire.Become).Path
-	if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() || info.Mode()&0o111 == 0 {
-		c.message, c.owed = path+" is no alterm that can be run; this window goes on as it is", true
+	path, lacks := m.(*wire.Become).Path, ""
+	if is, err := version(path); err != nil {
+		lacks = " is no alterm that can be run"
+	} else if c.desktop != nil && strings.HasSuffix(is, Windowless) {
+		lacks = " has no window"
+	}
+	if lacks != "" {
+		c.message, c.owed = path+lacks+"; this window goes on as it is", true
 		return nil
 	}
 	again := Again{Cols: c.view.W, Rows: c.view.H, TextSize: c.cfg.TextSize}

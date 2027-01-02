@@ -4,13 +4,16 @@ package client
 
 import (
 	"errors"
+	"io"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/lixenwraith/alterm/config"
 	"github.com/lixenwraith/alterm/core"
 	"github.com/lixenwraith/alterm/pty"
 	"github.com/lixenwraith/alterm/wire"
@@ -32,10 +35,10 @@ func written(t *testing.T, b []byte) *os.File {
 }
 
 // Told to become a binary, a window ends as what it is: its group, its size, its zoom beside the settings', full screen or
-// not, and the copies kept, whatever their bytes, which that reads again; and where no program is at that path it goes on
+// not, and the copies kept, whatever their bytes, which that reads again; and where none at that path can be run it goes on
 func TestAClientBecomesAnotherAsItIs(t *testing.T) {
 	c, d := windowed(set(t, "[clipboard]\nkept = 3\n"), 0)
-	for _, path := range []string{filepath.Join(t.TempDir(), "none"), t.TempDir(), c.cfg.File} {
+	for _, path := range []string{filepath.Join(t.TempDir(), "none"), t.TempDir(), c.cfg.File, program(t, "\x7fELF for another machine")} {
 		if err := c.handle(&wire.Become{Path: path}); err != nil || c.done || !strings.Contains(c.message, path+" is no alterm that can be run; this window goes on as it is") {
 			t.Errorf("to become %s it says %q, is done %v, %v", path, c.message, c.done, err)
 		}
@@ -76,6 +79,34 @@ func TestAClientBecomesAnotherAsItIs(t *testing.T) {
 	if again, err := ReadAgain(os.NewFile(1<<20, "none")); err == nil {
 		t.Errorf("of no file it is %+v again", again)
 	}
+}
+
+// A build with no window says so, and a window told to become it goes on, while a client in a terminal becomes it: each once
+// that line is there, as the one behind it, on the server, may wait for the client to end
+func TestAWindowBecomesNoneWithout(t *testing.T) {
+	path := program(t, "#!/bin/sh\necho 'alterm v0.61.0 (0123456, 2027-01-02)"+Windowless+"'\nexec sleep 60\n")
+	began := time.Now()
+	c, _ := windowed(config.Default(), 0)
+	if err := c.handle(&wire.Become{Path: path}); err != nil || c.done || c.message != path+" has no window; this window goes on as it is" {
+		t.Errorf("a window says %q, is done %v, %v", c.message, c.done, err)
+	}
+	n := newClient(newFake(80, 24), io.Discard, config.Default())
+	if err := n.handle(&wire.Become{Path: path}); err != nil || !n.done || n.becomes == nil || n.becomes.Path != path {
+		t.Errorf("a client in a terminal says %q, is done %v, and becomes %+v, %v", n.message, n.done, n.becomes, err)
+	}
+	if took := time.Since(began); took > saysWait {
+		t.Errorf("both took %v", took)
+	}
+}
+
+// program is a file of text that may be run
+func program(t *testing.T, text string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "alterm")
+	if err := os.WriteFile(path, []byte(text), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return path
 }
 
 // One that begins again shows the group it showed, or where that ended the one shown last, and has the copies there were as

@@ -97,7 +97,7 @@ func main() {
 	flag.Usage = usage
 	flag.Parse()
 	if *version {
-		fmt.Println("alterm " + core.Spoken(core.Build))
+		fmt.Println("alterm " + spoken())
 		if is := client.Server(config.Default()); is != "" {
 			fmt.Println("server " + is)
 		}
@@ -158,6 +158,14 @@ func main() {
 	if err != nil {
 		fail(err)
 	}
+}
+
+// spoken is which alterm this is, and whether it lacks a window, for the user and for a window that is to become it
+func spoken() string {
+	if openWindow == nil {
+		return core.Spoken(core.Build) + client.Windowless
+	}
+	return core.Spoken(core.Build)
 }
 
 func fail(err error) {
