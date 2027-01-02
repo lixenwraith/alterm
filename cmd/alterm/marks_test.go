@@ -50,6 +50,9 @@ func TestWhatAShellsCommandPrintedIsCopied(t *testing.T) {
 			if err := os.MkdirAll(filepath.Dir(file), 0o700); err == nil {
 				err = os.WriteFile(file, []byte(sh.prompt+lines), 0o600)
 			}
+			if err == nil {
+				err = os.MkdirAll(filepath.Join(home, noManuals), 0o700)
+			}
 			if err != nil {
 				t.Fatal(err)
 			}

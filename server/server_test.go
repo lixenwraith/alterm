@@ -1845,6 +1845,7 @@ func TestAReadWithNoEchoIsTold(t *testing.T) {
 	sshd := []string{"/usr/sbin/sshd", "-f", filepath.Join(keys, "sshd")}
 	os.WriteFile(sshd[2], []byte("HostKey "+keys+"/host\nPasswordAuthentication yes\nKbdInteractiveAuthentication no\n"), 0o600)
 	says, unserved := exec.Command(sshd[0], append(sshd[1:], "-t")...).CombinedOutput() // as one whose service never ran lacks a directory
+	os.MkdirAll(filepath.Join(keys, noManuals), 0o700)
 	fishes := []string{"env", "HOME=" + keys, "XDG_CONFIG_HOME=" + keys, "fish", "--no-config", "-i", "-C", `function fish_prompt; echo -n "here> "; end`}
 	for _, c := range []silent{
 		{"bash's read -s", "bash", []string{"bash", "-c", `read -s -p 'word: ' x; echo "[$x]"; read -p 'line: ' y; echo "<$y>"; read x`},

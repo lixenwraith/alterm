@@ -1141,21 +1141,26 @@ func TestAnUpdateOpensTheWindowAsItWas(t *testing.T) {
 			text, _ := os.ReadFile(told)
 			return strings.Split(strings.TrimSpace(string(text)), "\n")
 		}
-		until := func(line string, x11, wayland []string) { // a window just mapped loses the first keys
+		until := func(line string, again bool, x11, wayland []string) { // with keys pressed once, or again as a window just mapped loses the first
 			t.Helper()
 			key := map[bool][]string{false: append([]string{"xdotool", "key"}, x11...), true: append([]string{"wtype"}, wayland...)}[on.wayland]
-			for end := time.Now().Add(20 * time.Second); !slices.Contains(says(), line); time.Sleep(200 * time.Millisecond) {
+			for end, press := time.Now().Add(20*time.Second), true; !slices.Contains(says(), line); time.Sleep(200 * time.Millisecond) {
 				if time.Now().After(end) {
 					t.Fatalf("the program was told %q, want %q", says(), line)
 				}
-				if len(says()) > 0 && says()[0] != "" {
+				if press && says()[0] != "" {
 					exec.Command(key[0], key[1:]...).Run()
+					press = again
 				}
 			}
 		}
-		until("25 87", []string{"ctrl+minus"}, []string{"-M", "ctrl", "-k", "minus"}) // a line of 22 pixels
-		time.Sleep(500 * time.Millisecond)                                            // for one more that was pressed
-		sizes := says()
+		smaller, wayland := []string{"ctrl+minus"}, []string{"-M", "ctrl", "-k", "minus"}
+		until("read a", true, []string{"a", "Return"}, []string{"a", "-k", "Return"})
+		until("25 87", false, smaller, wayland) // a line of 22 pixels
+		sizes := func() []string {
+			return slices.DeleteFunc(says(), func(l string) bool { return strings.HasPrefix(l, "read") })
+		}
+		was := sizes()
 		out, err := exec.Command(os.Args[0], "-config", cfg.File, "update").CombinedOutput()
 		if err != nil || !strings.HasSuffix(strings.TrimSpace(string(out)), "\n1 client starts again as this alterm") {
 			t.Fatalf("the update says %q, %v", out, err)
@@ -1169,11 +1174,11 @@ func TestAnUpdateOpensTheWindowAsItWas(t *testing.T) {
 				t.Fatalf("the window's process is %q", is)
 			}
 		}
-		until("read ", []string{"Return"}, []string{"-k", "Return"})
-		if after := slices.DeleteFunc(says(), func(l string) bool { return strings.HasPrefix(l, "read") }); !slices.Equal(after, sizes) {
-			t.Errorf("the program was told the sizes %q as it began again, and %q before", after, sizes)
+		until("read b", true, []string{"b", "Return"}, []string{"b", "-k", "Return"})
+		if after := sizes(); !slices.Equal(after, was) {
+			t.Errorf("the program was told the sizes %q as it began again, and %q before", after, was)
 		}
-		until("27 95", []string{"ctrl+minus"}, []string{"-M", "ctrl", "-k", "minus"}) // a line of 20 pixels, in as many as 87 by 26 of 22 took
+		until("27 95", false, smaller, wayland) // a line of 20 pixels, in as many as 87 by 26 of 22 took
 		alterm.Process.Signal(syscall.SIGTERM)
 		if err := alterm.Wait(); err != nil {
 			t.Errorf("begun again and asked to end it ends with %v", err)

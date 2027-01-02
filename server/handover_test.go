@@ -962,11 +962,13 @@ func TestAShellsMarksAreHandedOnOrLeftOut(t *testing.T) {
 	if got, now := facts(a), marks(a); got != was || now != at || line(a) != itsLine {
 		t.Errorf("handed on the command is %+v, for %+v, of line %s, and the marks %s, for %s", got, was, line(a), now, at)
 	}
+	since := func() int64 { return time.Now().UnixNano() - was.Began }
+	least := since()
 	a.send(&wire.Input{Session: id, Event: terminal.Event{Type: terminal.EventPaste, Text: "x\n"}})
 	a.shows(id, "done")
-	took := time.Duration(time.Now().UnixNano() - was.Began)
-	if got := facts(a); got.Mark != core.MarkEnd || got.Status != 5 || got.Began != was.Began || (time.Duration(got.Took)-took).Abs() > time.Second {
-		t.Errorf("ended %v after it began, the command is %+v", took, got)
+	most := since()
+	if got := facts(a); got.Mark != core.MarkEnd || got.Status != 5 || got.Began != was.Began || got.Took < least || got.Took > most {
+		t.Errorf("ended %d to %d ns after it began, the command is %+v", least, most, got)
 	}
 	const ended = "true {0 0} -1 false, true {0 2} -1 false, true {1 0} -1 %v, true {0 0} 7 false, true {2 0} 5 %[1]v, "
 	was = facts(a)

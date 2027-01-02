@@ -23,6 +23,10 @@ import (
 	"github.com/lixenwraith/terminal"
 )
 
+// noManuals is what a fish has in its home once it has read all of the manual's pages: one that lacks it reads them as it starts,
+// for seconds, and holds the terminal meanwhile
+const noManuals = ".local/share/fish/generated_completions"
+
 // shells are those doc/shell.md has lines for: where a test's settings go, how one is run on them,
 // what is ahead of doc/shell.md's lines, a prompt of two lines, and what is behind them, by which the
 // shell writes to $own the status and the microseconds of each command as it has them itself
@@ -248,6 +252,7 @@ func TestAShellsLinesTellOfItsCommands(t *testing.T) {
 			}
 			forgets := lines != ""
 			file := filepath.Join(home, sh.file)
+			os.MkdirAll(filepath.Join(home, noManuals), 0o700)
 			if err := os.MkdirAll(filepath.Dir(file), 0o700); err == nil {
 				err = os.WriteFile(file, []byte(sh.ahead+lines+sh.behind), 0o600)
 			}

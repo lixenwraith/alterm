@@ -69,6 +69,7 @@ func editsIn(t *testing.T, name, prompt, more, by string) *editedIn {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(home) })
+	os.MkdirAll(filepath.Join(home, noManuals), 0o700)
 	file := filepath.Join(home, sh.file)
 	marks, edits := linesOf(t, sh.name)
 	if out, _ := exec.Command(exe, "--version").Output(); sh.name == "fish" && !strings.Contains(string(out), " 3.") && !strings.Contains(string(out), " 4.0") && !strings.Contains(string(out), " 4.1.") && !strings.Contains(string(out), " 4.2") {
@@ -90,6 +91,10 @@ func editsIn(t *testing.T, name, prompt, more, by string) *editedIn {
 	e.is(map[string]string{"vi": "insert"}[by], "$ ")
 	return e
 }
+
+// noManuals is what a fish has in its home once it has read all of the manual's pages: one that lacks it reads them as it starts,
+// for seconds, and writes there as the test takes that away
+const noManuals = ".local/share/fish/generated_completions"
 
 // types has the terminal send keys, one right behind another, but for an escape, which with a key right behind it is Alt with
 // that: the strip says that it came, on a machine with more to do too
