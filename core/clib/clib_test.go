@@ -32,6 +32,7 @@ func library(t testing.TB) (*Library, coretest.Tier) {
 	if path == "" {
 		t.Skip("ALTERM_TEST_CORE names no library")
 	}
+	os.Stat(path) // by which go test takes no result of another library for this one's
 	l, err := Open(path)
 	if err != nil {
 		t.Fatal(err)

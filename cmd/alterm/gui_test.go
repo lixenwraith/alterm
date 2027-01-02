@@ -1083,6 +1083,12 @@ func TestAWindowAskedToEndLeavesItsTabs(t *testing.T) {
 				}
 			}()
 			never := pid(1)
+			for range 1000 { // till it shows that tab, however long it takes to start
+				if slices.ContainsFunc(sessions(cfg), func(of string) bool { return strings.Contains(of, "1 attached") }) {
+					break
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
 			time.Sleep(500 * time.Millisecond) // for its tab to be named, and its key to be pressed over it
 			close(pressed)
 			ends.do(alterm.Process)

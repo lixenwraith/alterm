@@ -222,7 +222,7 @@ end
 local most, begun
 local function late()
 	local took = clock() - begun
-	if took > 4 * most then exit(1) end
+	if took > 4 * most then exit(4) end
 	if took > most then refuse("it took too long") end
 end
 local function answer(ok, ...)

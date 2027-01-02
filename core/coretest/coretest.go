@@ -56,6 +56,7 @@ func Run(t *testing.T, tier Tier, new New) {
 			cols, rows = 10, 4
 		}
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			k := new(cols, rows, 8)
 			k.Feed([]byte(c.in))
 			if c.resize[0] > 0 {
@@ -82,15 +83,23 @@ func Run(t *testing.T, tier Tier, new New) {
 		})
 	}
 	new = new.shown(nil, core.MayPaste)
-	t.Run("a terminal program's frames", func(t *testing.T) { frames(t, new) })
-	t.Run("a saved core that is not whole is refused", func(t *testing.T) { ends(t, new) })
-	t.Run("a saved core any byte of which is another", func(t *testing.T) { altered(t, new) })
-	t.Run("no part of a saved core is past PartMost", func(t *testing.T) { largest(t, tier, new) })
-	if tier >= Tier2 {
-		t.Run("a core saved by a version before", func(t *testing.T) { kept(t, new) })
-		t.Run("each mark stands where its text does", func(t *testing.T) { stands(t, new) })
-		t.Run("a row and a directory have their bounds", func(t *testing.T) { bounds(t, new) })
-		t.Run("a row of another width is where its text is", func(t *testing.T) { follows(t, new) })
+	for _, of := range []struct {
+		tier Tier
+		name string
+		run  func(t *testing.T)
+	}{
+		{Tier0, "a terminal program's frames", func(t *testing.T) { frames(t, new) }},
+		{Tier0, "a saved core that is not whole is refused", func(t *testing.T) { ends(t, new) }},
+		{Tier0, "a saved core any byte of which is another", func(t *testing.T) { altered(t, new) }},
+		{Tier0, "no part of a saved core is past PartMost", func(t *testing.T) { largest(t, tier, new) }},
+		{Tier2, "a core saved by a version before", func(t *testing.T) { kept(t, new) }},
+		{Tier2, "each mark stands where its text does", func(t *testing.T) { stands(t, new) }},
+		{Tier2, "a row and a directory have their bounds", func(t *testing.T) { bounds(t, new) }},
+		{Tier2, "a row of another width is where its text is", func(t *testing.T) { follows(t, new) }},
+	} {
+		if of.tier <= tier {
+			t.Run(of.name, func(t *testing.T) { t.Parallel(); of.run(t) })
+		}
 	}
 }
 

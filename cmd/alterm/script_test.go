@@ -665,17 +665,18 @@ func TestRowsReadWhileAProgramWritesAreInTheirOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 	reads(t, cfg, id, "")
-	whole, most := 0, 0
-	for end := time.Now().Add(3 * time.Second); time.Now().Before(end); {
+	const answers = 5_000 // more lines than one answer has
+	whole := 0            // those of the longest read that missed none, of which a machine with more to do has few
+	for begun := time.Now(); time.Since(begun) < 3*time.Second || whole < answers && time.Since(begun) < time.Minute; {
 		var b bytes.Buffer
 		err := client.Read(cfg, id, client.Rows{From: client.Oldest, To: client.Newest}, &b)
 		if err != nil && !strings.Contains(err.Error(), "wrote faster than it was read") {
 			t.Fatal(err)
-		} else if err == nil {
-			whole++
 		}
 		lines := strings.Split(strings.TrimRight(b.String(), "\n"), "\n")
-		most = max(most, len(lines))
+		if err == nil {
+			whole = max(whole, len(lines))
+		}
 		for i := 1; i < len(lines); i++ {
 			var a, b int
 			fmt.Sscan(lines[i-1], &a)
@@ -684,8 +685,8 @@ func TestRowsReadWhileAProgramWritesAreInTheirOrder(t *testing.T) {
 			}
 		}
 	}
-	if whole < 5 || most < 5_000 { // more than one answer has
-		t.Errorf("%d reads were whole, the longest of %d lines", whole, most)
+	if whole < answers {
+		t.Errorf("the longest read that missed none has %d lines", whole)
 	}
 }
 

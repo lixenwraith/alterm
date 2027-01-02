@@ -91,11 +91,23 @@ func editsIn(t *testing.T, name, prompt, more, by string) *editedIn {
 	return e
 }
 
-// types has the terminal send keys, those with a pause between as they are typed
+// types has the terminal send keys, one right behind another, but for an escape, which with a key right behind it is Alt with
+// that: the strip says that it came, on a machine with more to do too
 func (e *editedIn) types(keys ...string) {
+	commands := func(is bool) {
+		for range 5000 {
+			if _, strip := e.rows(); strings.Contains(strip, "<command ") == is {
+				break
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}
 	for _, k := range keys {
-		if e.keys <- []byte(k); k == "\x1b" { // which with a key right behind it is Alt with that
-			time.Sleep(30 * time.Millisecond)
+		if k == "\x1b" {
+			commands(false)
+		}
+		if e.keys <- []byte(k); k == "\x1b" {
+			commands(true)
 		}
 	}
 }
@@ -158,16 +170,15 @@ func (e *editedIn) has(text string) {
 
 // line is the row that the terminal's cursor is in
 func (e *editedIn) line() string {
-	rows, _ := e.rows()
-	_, y := e.at()
-	return rows[y]
-}
-
-func (e *editedIn) at() (x, y int) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	st := e.core.State()
-	return int(st.CursorX), int(st.CursorY)
+	cells := make([]core.Cell, 80)
+	e.core.Rows(cells, int(e.core.State().CursorY), 1)
+	var b strings.Builder
+	for _, c := range cells {
+		b.WriteRune(max(c.Rune, ' '))
+	}
+	return strings.TrimRight(b.String(), " ")
 }
 
 // The owner's day of a line: typed and changed, completed, taken from history and searched for, pasted, typed ahead,
@@ -221,7 +232,9 @@ func TestALineIsEditedInARealShell(t *testing.T) {
 				e.is("insert", "$ true; echo longname/i")
 				e.types("\t")
 				e.is("shell", "$ true; echo longname/inner/")
-				e.types("\x1b", "0", "d", "f", ";", "x", "\r")
+				e.types("\x1b", "0", "d", "f", ";", "x")
+				e.is("command", "$ echo longname/inner/") // what the shell put there is sent once it was shown
+				e.types("\r")
 				e.is("insert", "$ echo longname/inner/", "longname/inner/", "two", "$ ")
 			})
 			step("a list of what there is", func() {
@@ -397,6 +410,52 @@ func TestALineLeftIsFoundInTheShell(t *testing.T) {
 			a.has("press again to run it")
 			a.types("\r")
 			b.is("insert", "$ echo half one line", "half one line", "two", "$ ")
+		})
+	}
+}
+
+// Of two clients at a prompt, both with the focus by what their terminals say, the one with no key there shows what the
+// shell has and asks it nothing: a search of the other's goes on. What either enters is over in both, a line that the focus
+// left behind too, and a key goes to what the other left there.
+func TestALineEnteredByAnotherClientIsOver(t *testing.T) {
+	for _, sh := range prompted {
+		t.Run(sh.name, func(t *testing.T) {
+			a := editsIn(t, sh.name, "", "", "vi")
+			o, ended := nest(a.cfg, client.Ask{})
+			b := &editedIn{outer: o, t: t, home: a.home, cfg: a.cfg, ended: ended}
+			b.is("insert", "$ ")
+			both := func(rows ...string) {
+				t.Helper()
+				a.is("insert", rows...)
+				b.is("insert", rows...)
+			}
+			a.types("echo half a line")
+			a.is("insert", "$ echo half a line")
+			a.types("\x1b[O")
+			both("$ echo half a line")
+			b.types("!")
+			b.is("insert", "$ echo half a line!")
+			b.types("\r")
+			b.has("press again to run it")
+			b.types("\r")
+			both("$ echo half a line!", "half a line!", "two", "$ ")
+			a.types("\x1b[I")
+			b.types("\x12")
+			time.Sleep(200 * time.Millisecond) // in which the other would have asked
+			b.types("half")
+			b.has("echo half a line!")
+			time.Sleep(200 * time.Millisecond)
+			if b.types("\r"); sh.name == "fish" { // which has what it found on its line first
+				both("$ echo half a line!")
+				b.types("\r")
+			}
+			both("$ echo half a line!", "half a line!", "two", "$ ")
+			b.types("zzz")
+			b.is("insert", "$ zzz")
+			b.types("\x01") // which does nothing here, so the shell has it, and the line
+			a.is("insert", "$ zzz")
+			a.types("y")
+			a.is("insert", "$ yzzz")
 		})
 	}
 }

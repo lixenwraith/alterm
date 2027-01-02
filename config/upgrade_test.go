@@ -398,6 +398,7 @@ func upgradeHolds(t *testing.T, was []byte) bool {
 
 // An upgrade keeps all that a file has and adds all that it lacks, whatever its order and form
 func TestAnUpgradeAddsWhatIsLackingAndKeepsTheRest(t *testing.T) {
+	t.Parallel()
 	taken := 0
 	for seed := range uint64(800) {
 		if upgradeHolds(t, []byte(some(seed))) {

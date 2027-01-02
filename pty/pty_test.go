@@ -614,7 +614,7 @@ func TestAReadTellsHowWhatIsTypedIsTaken(t *testing.T) {
 		p.Write([]byte("\n"))
 	}
 	o.end(t, p)
-	p, err := Start([]string{"sh", "-c", script}, "/", 80, 24)
+	p, err := Start([]string{"sh", "-c", "read x; " + script}, "/", 80, 24) // for the first question to be ahead of it
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -622,6 +622,7 @@ func TestAReadTellsHowWhatIsTypedIsTaken(t *testing.T) {
 	if is := p.Input(); is != InputLine || p.Turned() {
 		t.Errorf("a new terminal takes it by %d, and otherwise since: %v", is, p.Turned())
 	}
+	p.Write([]byte("\n"))
 	is := InputLine
 	for _, want := range []struct {
 		says string

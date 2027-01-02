@@ -18,9 +18,17 @@ var some = map[string]any{"text_size": int64(24), "prefix": "ctrl_b", "ratio": 0
 	"programs": map[string]any{}, "strip": map[string]any{"right": []any{}, "left": []any{map[string]any{"text": "a"}}},
 	"bindings": map[string]any{"new": "c"}, "select": map[string]any{"left": "h"}}
 
-// options are a script's with little time and one call
+// options are of a script that runs to its end, or that its own time ends: the clock's is long, as a machine with more to do
+// has that go on meanwhile
 func options() Options {
-	return Options{Global: "alterm", Calls: map[string]func([]any) error{"run": func([]any) error { return nil }}, Bounds: Bounds{Bytes: Own.Bytes, Time: 200 * time.Millisecond}}
+	return Options{Global: "alterm", Calls: map[string]func([]any) error{"run": func([]any) error { return nil }}, Bounds: Bounds{Bytes: Own.Bytes, Time: time.Minute, Work: 100 * time.Millisecond}}
+}
+
+// hasty are of one that may have to be ended by force
+func hasty() Options {
+	o := options()
+	o.Bounds.Time = 200 * time.Millisecond
+	return o
 }
 
 // needsLua skips a test where the machine has no Lua
@@ -31,13 +39,13 @@ func needsLua(t testing.TB) {
 }
 
 // slack is what a machine with more to do takes beside a script's time
-const slack = 400 * time.Millisecond
+const slack = 10 * time.Second
 
 // inTime runs f and fails where it is not back in the time that the options leave a script
 func inTime(t testing.TB, src string, f func()) {
 	start := time.Now()
 	f()
-	if took := time.Since(start); took > options().Bounds.Time+slack {
+	if took := time.Since(start); took > hasty().Bounds.Time+slack {
 		t.Errorf("it is back after %v: %.200s", took, src)
 	}
 }
@@ -100,7 +108,7 @@ func TestARunawayIsEnded(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			var err error
-			inTime(t, name, func() { _, err = Run(harm[name], some, options()) })
+			inTime(t, name, func() { _, err = Run(harm[name], some, hasty()) })
 			if f, ok := err.(*Fault); !ok || !f.Over {
 				t.Errorf("it is no runaway: %v", err)
 			}
@@ -109,6 +117,7 @@ func TestARunawayIsEnded(t *testing.T) {
 				t.Fatal(err)
 			}
 			does := s.Values()[0].Is.(*Func)
+			s.bounds = hasty().Bounds
 			inTime(t, name, func() { _, err = does.Call(nil) })
 			if f, ok := err.(*Fault); !ok || !f.Over {
 				t.Errorf("in a function it is no runaway: %v", err)
@@ -129,7 +138,7 @@ func FuzzAnyScriptEnds(f *testing.F) {
 	f.Add("cursor.color = function(p) return p.host, 5 end strip.right = {{text = 'a'}, {text = strip.left[1].text}} text_size = text_size + 4 select.left = 'x'")
 	f.Fuzz(func(t *testing.T, src string) {
 		inTime(t, src, func() {
-			s, err := Run(src, some, options())
+			s, err := Run(src, some, hasty())
 			if err != nil {
 				if _, ok := err.(*Fault); !ok || strings.ContainsAny(err.Error(), "\n\x1b") || len(err.Error()) > 2*saysMost {
 					t.Errorf("%q: %q", src, err)

@@ -203,8 +203,8 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   with no trace. The suite runs on it with cgo on there, as `go test` has it by itself.
 - A fuzzer sees no coverage inside a library: a minute through one tests the boundary, and
   the core by chance alone. The core in Go is fuzzed as Go, in `core/vt`.
-- Go keeps a test's pass by the variables it reads and the files it opens itself: a library
-  built again at the same path is `(cached)`, and never run, but for `-count=1`.
+- Go keeps a test's pass by the variables it reads and the files it looks at by `os`: a library that the loader alone
+  opens may be built again at the same path and the pass stays `(cached)`, so a test of one calls `os.Stat` on it.
 - purego's `SyscallN` allocates its list of arguments, since a pointer written there escapes.
   A list that lies on the heap, passed on as `args...`, allocates nothing, and what it points
   to is then the caller's to keep there and alive: a field that holds the pointer does both.
@@ -360,7 +360,10 @@ techniques, a bullet each. Delete a note the code has since made impossible.
 - `terminal.EventKey` is 0. `hub` took a key for an event whose type is not that and so noted none, and a property that
   compared what two of them had been typed held on two empty lists: count what was noted, and not what was pressed.
 - What a client hands a shell, or asks of it, is tried with a second client on the same pane, whose own line is empty: it
-  undid what the first had handed over.
+  undid what the first had handed over, and its question ended a search of the first's. Both have the focus in the tests, as
+  two windows on two machines do.
+- The properties of a line run over 700 seeds (`client/line_test.go`), and what is left is one in 10,000 or rarer: after a
+  change of `client/line.go` they are run once over 100,000 others.
 - That keys typed behind a focus wait is found with the server stopped as they come (SIGSTOP), a hundred
   times: one that answers at once hides it.
 - A program's name follows its shell's by a moment, `shell` and then `sh`: two clients are compared once
@@ -541,8 +544,13 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   client until it reads on.
 - That nothing waits on a session is held by steps, not by time: a test holds each step in turn twice as long as
   the one before (`longer`) and counts those that go by, which few are on any machine.
-- What a slow machine fails is found in minutes beside six busy loops on four CPUs, the suite in three processes, its
-  short tests a dozen times over. Of what comes there, a tree that a server had and would not take again was no race.
+- What a slow machine fails is found in a minute or two by a suite with `-parallel 64` on two CPUs (`taskset -c 0,1`), and
+  for a test alone by 16 copies of it on each. Of what comes there, a tree that a server had and would not take again was no
+  race; a program that writes until the test ends writes more than a history holds.
+- A test of `cmd/alterm` has the settings, the socket and the terminal by its process's environment, so `TestMain` runs each
+  in a process of its own, as many at once as `-parallel` says. One named alone by `-run` is run in the test binary itself.
+- A bound of time that a test needs to be met is one of the processor's (`lua.Bounds.Work`), or is waited for by what shows:
+  a mode on the strip, a row, `1 attached`. A key typed behind what a shell puts on a line waits for that to be shown.
 - What keeps a session in memory is asked of a `weak.Pointer` to it and `runtime.GC`:
   a stopped `time.AfterFunc` holds what its function does for as long as the timer is
   held, and a slice cut to `[:0]` what it had.
@@ -682,8 +690,8 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   `$GOMODCACHE/cache/download` of the modules `go.mod` names, with
   `GOSUMDB=off` and `GOTOOLCHAIN=local`. `make verify` there takes twenty
   minutes; under `nohup`, as a long run is started, SIGHUP is ignored. Run it a
-  package at a time (`GOFLAGS=-p=1`): with others beside them the tests that hold
-  alterm to a time fail under emulation.
+  package at a time, each test alone (`GOFLAGS=-p=1`, `TEST='go test -parallel 1 ./...'`):
+  with others beside them the tests that hold alterm to a time fail under emulation.
 - The tests that build alterm need no Go in the guest: the binaries are built on the host by `compile` with
   `GOOS=freebsd` in its environment, and a script named `go` on the guest's path copies the one that `-o` names.
   The server's tests take half a minute so, from a tree of `wire`, `core`, `server` and `doc`.

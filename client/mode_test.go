@@ -131,6 +131,7 @@ func to(line func(oldest, end, first int64, h int) int64) modelMove {
 // whatever lines the client keeps, while lines arrive, and however the rows it asks for come;
 // each frame has the terminal's cursor there, over the line it is on
 func TestTheCursorGoesWhereEachKeyTakesIt(t *testing.T) {
+	t.Parallel()
 	var spelled []string
 	keys := 0
 	for k := range moves {
@@ -232,6 +233,7 @@ func scribbles(r *rand.Rand, cols, high int) string {
 // view shows the lines it did as it was entered, and its cursor's cell is the one it was; its
 // strip alone says that lines come. Left, the view is the live screen's.
 func TestTheViewHoldsItsLinesInTheMode(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		for seed := range uint64(2000) {
 			r := rand.New(rand.NewPCG(seed, 4))
@@ -357,6 +359,7 @@ func (f *fake) copies() (all []string) {
 // A selection by keys, by cells and by lines, is the pointer's from the same cell to the
 // same: the cells shown, and the text, which copy hands to both selections as it leaves
 func TestASelectionByKeysIsThePointers(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		for seed := range uint64(1500) {
 			cfg := eitherStrip(seed)
@@ -916,6 +919,7 @@ func TestAPasteAndAHeldKeyInTheMode(t *testing.T) {
 // Keys pressed faster than the lines they go over come do what each would have had it been
 // waited for: in the mode, as they leave it, and for the program after
 func TestKeysPressedAtOnceDoWhatEachWould(t *testing.T) {
+	t.Parallel()
 	spelled := []string{"v", "V"}
 	for k := range moves {
 		spelled = append(spelled, strings.Fields(k)[0])
@@ -967,6 +971,7 @@ func TestKeysPressedAtOnceDoWhatEachWould(t *testing.T) {
 // where there are not as many lines under it; the cursor is as many rows under that, and at
 // the first width again all is where it was
 func TestTheModeKeepsItsPlaceOnANewWidth(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		same := 0
 		for seed := range uint64(1500) {
@@ -1307,6 +1312,7 @@ func TestTheKeysThatSelectBeginTurnAndDrop(t *testing.T) {
 // there are not as many lines under it, and then ends with the last, the cursor on its line
 // where that is shown. What is selected goes only where the lines are numbered anew.
 func TestTheModesViewIsAsItWasOnceAHeightIsUndone(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		views := 0
 		for seed := range uint64(2000) {

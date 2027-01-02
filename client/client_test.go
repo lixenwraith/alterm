@@ -2892,6 +2892,7 @@ func (b *tabbed) answer(refused bool) {
 // long as it is said, and every row else is the session's; and so too as the settings read again,
 // whatever is shown, give the strip a row of its own or none, at the other end or the same.
 func TestTheStripHasARowForTwoTabsAndIsOverOnesLastAsItSays(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) { // no time passes, so no frame is drawn without the rows it waits for
 		counts := map[string]int{}
 		for seed := range uint64(400) {
@@ -3148,6 +3149,7 @@ func scrolling(r *rand.Rand, high int) *vt.VT {
 // updates, and each frame on the way shows the first of them. None is missing but one
 // a full history lost, where the view is at the oldest line left.
 func TestAViewShowsTheLinesItDidOnceAShorterScreenIsUndone(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) { // no time passes, so no frame is drawn for having waited long enough
 		for seed := range uint64(5000) {
 			r := rand.New(rand.NewPCG(seed, 0))
@@ -3222,6 +3224,7 @@ func every(k *vt.VT) []string {
 // lines it did, or what it was scrolled to since. Text on the live screen or out of history
 // is kept no more, and a selection being made goes.
 func TestAViewKeepsItsTextOnANewWidth(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		kept, legs := 0, 0
 		for seed := range uint64(3000) {
@@ -3307,6 +3310,7 @@ func TestAViewKeepsItsTextOnANewWidth(t *testing.T) {
 // is that of every line, in each frame on the way and with the size undone; for one question and one answer of history.
 // One that is not answered is waited for a moment, and the text looked for then.
 func TestAViewIsWhereItsFirstCellWent(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		moved := 0
 		for seed := range uint64(1500) {

@@ -139,8 +139,8 @@ it always did.
   a prompt's marks are any program's to print: behind a file that holds them, shown by the same command, a line may be
   edited where a program reads. What is typed there shows, and goes to it with Enter alone. Where the terminal shows
   nothing of what is typed, as for a password, no line is, and [the tab has a mark](settings.md#the-strip).
-- The shell has the line where the pane loses the focus or the client ends. Two clients on a pane have a line each: the
-  one entered is what runs.
+- The shell has the line where the pane loses the focus or the client ends, and each client on the pane shows it until one
+  enters it. Two that type have a line each: the one entered is what runs, and the other goes on at the next prompt.
 - In a tab that is synced each key goes to the shells as it is pressed, as with the setting off, and the line is alterm's
   again once it is not. What stood there as that began is with the shell of its own pane alone.
 

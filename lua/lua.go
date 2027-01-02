@@ -37,10 +37,11 @@ type Options struct {
 type Bounds struct {
 	Bytes int64
 	Time  time.Duration
+	Work  time.Duration // of the processor's, past which it is refused at its line and goes on being there
 }
 
 // Own are the Bounds of Options that name none
-var Own = Bounds{Bytes: 64 << 20, Time: time.Second}
+var Own = Bounds{Bytes: 64 << 20, Time: time.Second, Work: time.Second / 2} // a machine with more to do takes the rest
 
 // sourceMost bounds a script's text, in bytes, heardMost all that it says in a run or a call, and saysMost what a
 // Fault has of its words
@@ -103,10 +104,11 @@ func (f *Fault) Error() string {
 //go:embed host.lua
 var host string
 
-// boot has a Lua run what it reads first, but one that is too old, which ends with a status of its own
+// boot has a Lua run what it reads first, but one that is too old, which ends with a status of its own, as host.lua does
+// once it has gone on four times as long as it may
 const (
-	boot   = `if _VERSION < "Lua 5.4" then os.exit(3) end load(io.read((io.read("n", 1))), "=host")()`
-	tooOld = 3
+	boot            = `if _VERSION < "Lua 5.4" then os.exit(3) end load(io.read((io.read("n", 1))), "=host")()`
+	tooOld, tooLate = 3, 4
 )
 
 // names are those that systems give a Lua that will do
@@ -148,8 +150,7 @@ func Run(src string, tree map[string]any, o Options) (*Script, error) {
 	for name := range o.Calls {
 		calls = append(calls, name)
 	}
-	// By its own time it has half of that which it is waited for: a machine with more to do takes the rest
-	b := encode(encode(encode(encode(encode(nil, (o.Bounds.Time/2).Seconds()), tree), o.Global), calls), src)
+	b := encode(encode(encode(encode(encode(nil, o.Bounds.Work.Seconds()), tree), o.Global), calls), src)
 	if _, err := s.ask(fmt.Appendf(nil, "%d\n%s%d\n%s", len(host), host, len(b), b)); err != nil {
 		s.Close()
 		return nil, err
@@ -238,7 +239,7 @@ func (s *Script) ask(message []byte) ([]any, error) {
 	s.Close()
 	s.ended = &Fault{Why: tooLong, Over: true}
 	switch ends := s.child.ProcessState; {
-	case errors.Is(err, os.ErrDeadlineExceeded):
+	case errors.Is(err, os.ErrDeadlineExceeded), ends != nil && ends.ExitCode() == tooLate:
 	case ends != nil && ends.ExitCode() == tooOld:
 		s.ended = &Fault{Why: s.child.Args[4] + " is older than Lua 5.4"}
 	case err == errSaid:
