@@ -19,7 +19,7 @@ import (
 // prompted are the shells whose lines doc/shell.md has, with the file those stand in and what sets a prompt of two rows
 var prompted = []struct{ name, file, prompt, args string }{
 	{"bash", ".bashrc", "PS1='two\\n$ '\nHISTFILE=\n", `--noprofile --rcfile "$HOME/.bashrc" -i`},
-	{"zsh", ".zshrc", "PS1=$'two\\n$ '\n", "-i"},
+	{"zsh", ".zshrc", "PS1=$'two\\n$ '\n", "-d -i"}, // with none of the machine's own files, which may ask something
 	{"fish", ".config/fish/config.fish", "function fish_greeting; end\nfunction fish_prompt; printf 'two\\n$ '; end\n", "-i"},
 }
 

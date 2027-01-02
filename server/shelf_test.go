@@ -1105,9 +1105,10 @@ func TestADirectoryIsKeptWithNoClient(t *testing.T) {
 		return l.Sessions[0].Dir == "/usr/lib" && l.Sessions[1].Dir == "/usr/bin" // which said nothing, asked with the other
 	})
 	c = s.watcher()
-	c.opens("/", wire.Place{}, "sh", "-c", "while [ -e "+s.dir+"/on ]; do sleep 0.1; done; cd /usr/bin; read x")
+	c.opens("/", wire.Place{}, "sh", "-c", "while [ -e "+s.dir+"/on ]; do sleep 0.1; done; cd /usr/bin; : > "+s.dir+"/went; read x")
 	s.keeps("it where it began", func(l *layout) bool { return len(l.Sessions) == 3 })
 	os.Remove(filepath.Join(s.dir, "on"))
+	within(t, "the program does not go", func() bool { _, err := os.Stat(filepath.Join(s.dir, "went")); return err == nil })
 	time.Sleep(time.Second)
 	if l := s.kept(); l.Sessions[2].Dir != "/" {
 		t.Errorf("with nothing written it is kept in %s", l.Sessions[2].Dir)
@@ -1507,7 +1508,8 @@ func TestAnArgumentReachesTheProgramAsItWas(t *testing.T) {
 			if err := os.Symlink(sh, nap); err != nil {
 				t.Fatal(err)
 			}
-			for name, text := range map[string]string{".zshrc": "PS1='$ '\n", ".config/fish/config.fish": "function fish_greeting; end\n", ".bashrc": "PS1='$ '\n"} {
+			for name, text := range map[string]string{".zshrc": "PS1='$ '\n", ".config/fish/config.fish": "function fish_greeting; end\n", ".bashrc": "PS1='$ '\n",
+				".zshenv": "unsetopt global_rcs\n", ".local/share/fish/generated_completions/none": ""} { // as what a machine has of zsh's may ask something, and fish would read its manual pages
 				os.MkdirAll(filepath.Dir(filepath.Join(s.dir, name)), 0o700)
 				os.WriteFile(filepath.Join(s.dir, name), []byte(text), 0o600)
 			}

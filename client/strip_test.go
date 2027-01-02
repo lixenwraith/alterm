@@ -70,7 +70,7 @@ func styled(cells []terminal.Cell) (runs []string, styles []terminal.Cell) {
 // the one shown by its own text, one whose bell rang in the bell's style and one written in in its; the piece that waits for the prefix lights while that leads, and then the
 // strip's end says nothing of it. A name with nothing to show takes what its braces hold along.
 func TestTheSettingsPiecesStandOnTheStrip(t *testing.T) {
-	const cols = 96
+	const cols = 160 // with room for the name of any machine
 	cfg := set(t, `[strip]
 style = "on #262626"
 align = "center"

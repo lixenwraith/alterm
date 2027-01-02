@@ -26,7 +26,7 @@ func TestWhatAShellsCommandPrintedIsCopied(t *testing.T) {
 	}
 	for _, sh := range []struct{ name, file, prompt, args string }{
 		{"bash", ".bashrc", "PS1='two\\n$ '\n", `--noprofile --rcfile "$HOME/.bashrc" -i`},
-		{"zsh", ".zshrc", "PS1=$'two\\n$ '\n", "-i"},
+		{"zsh", ".zshrc", "PS1=$'two\\n$ '\n", "-d -i"}, // with none of the machine's own files, which may ask something
 		{"fish", ".config/fish/config.fish", "function fish_greeting; end\nfunction fish_prompt; printf 'two\\n$ '; end\n", "-i"},
 	} {
 		t.Run(sh.name, func(t *testing.T) {

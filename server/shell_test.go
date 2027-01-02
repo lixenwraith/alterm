@@ -38,7 +38,7 @@ PROMPT_COMMAND=(__own "${PROMPT_COMMAND[@]}")
 __ownt() { t0=$EPOCHREALTIME; }
 __own() { local s=$?; printf '%d %.0f\n' $s $((t0 ? (EPOCHREALTIME - t0) * 1e6 : 0)) >> $own; t0=0; }
 preexec_functions+=(__ownt); precmd_functions=(__own $precmd_functions)
-`, []string{"zsh", "-i"}},
+`, []string{"zsh", "-d", "-i"}}, // with none of the machine's own files, which may ask something
 	{"fish", ".config/fish/config.fish", "function fish_greeting; end\nfunction fish_prompt; printf 'two\\n$ '; end\n", `function __own --on-event fish_postexec; set -l s $status; echo $s (math $CMD_DURATION x 1000) >> $own; end
 `, []string{"fish", "-i"}},
 }

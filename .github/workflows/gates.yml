@@ -15,6 +15,10 @@ concurrency:
 permissions:
   contents: read
 
+# Two packages at a time: most tests wait for a program, which every package's at once keep from its processor
+env:
+  GOFLAGS: -p=2
+
 jobs:
   linux:
     name: Linux
@@ -60,6 +64,7 @@ jobs:
         uses: vmactions/freebsd-vm@v1
         with:
           release: '15.1'
+          envs: GOFLAGS
           usesh: true
           copyback: false
           prepare: pkg install -y bash fish fzf git go127 lua54 neovim zsh
@@ -68,4 +73,4 @@ jobs:
             pw useradd gates -m
             cp -R . /home/gates/alterm
             chown -R gates:gates /home/gates/alterm
-            su -l gates -c "cd alterm && GOTOOLCHAIN=auto make verify SKIPS='esctest|vttest|no tmux|no sudo|no Xvfb|to drive the window with'"
+            su -l gates -c "cd alterm && GOTOOLCHAIN=auto GOFLAGS=$GOFLAGS make verify SKIPS='esctest|vttest|tmux|no sudo|no Xvfb|to drive the window with'"

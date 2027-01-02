@@ -686,20 +686,23 @@ func TestTheHelpIsInColorOnATerminalAlone(t *testing.T) {
 		if err != nil || !bytes.HasPrefix(plain, []byte("usage: alterm ")) || !bytes.Contains(plain, []byte("\n    \t")) || bytes.ContainsRune(plain, 0x1b) {
 			t.Fatalf("%q in a pipe: %v\n%q", args, err, plain)
 		}
-		for with, inColor := range map[string]bool{"TERM=linux": true, "TERM=dumb": false, "NO_COLOR=1": false, "| cat": false} {
+		for _, c := range []struct {
+			sets           string
+			piped, inColor bool // piped, what it reads is the terminal yet
+		}{{"TERM=linux", false, true}, {"TERM=dumb", false, false}, {"NO_COLOR=1", false, false}, {"TERM=linux", true, false}} {
 			argv := slices.Concat(os.Args[:1], args)
-			if with == "| cat" { // and what it reads is the terminal yet
+			if c.piped {
 				argv = append([]string{"sh", "-c", `"$0" "$@" | cat`}, argv...)
 			}
-			p, err := pty.Start(argv, "", 80, 24, with)
+			p, err := pty.Start(argv, "", 80, 24, c.sets)
 			if err != nil {
 				t.Fatal(err)
 			}
 			said, _ := io.ReadAll(p)
 			p.Close()
 			said = bytes.ReplaceAll(said, []byte("\r\n"), []byte("\n"))
-			if words := regexp.MustCompile(`\x1b\[[0-9;]*m`).ReplaceAll(said, nil); !bytes.Equal(words, plain) || inColor == bytes.Equal(said, words) {
-				t.Errorf("%q on a terminal with %s, in color %v: %.200q, want %.200q", args, with, inColor, said, plain)
+			if words := regexp.MustCompile(`\x1b\[[0-9;]*m`).ReplaceAll(said, nil); !bytes.Equal(words, plain) || c.inColor == bytes.Equal(said, words) {
+				t.Errorf("%q on a terminal, %+v: %.200q, want %.200q", args, c, said, plain)
 			}
 		}
 	}
