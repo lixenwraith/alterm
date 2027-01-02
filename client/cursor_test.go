@@ -642,6 +642,42 @@ func TestTheModeHasColorsOfItsOwn(t *testing.T) {
 	}
 }
 
+// Where a text is typed to alterm, on the strip for a search or a name and in the keys window, the cursor is a block that
+// blinks, in the color the settings have for that or else a block's, and no shape of a block's; and once that is left it is
+// the program's again, as it asked for it
+func TestATextTypedToAltermHasACursorOfItsOwn(t *testing.T) {
+	const text = "keys.nested = true\n[keys.alterm]\nkeys = \"f1\"\n[keys.tab]\nname = \"f2\"\n[cursor]\nblock = { color = \"#9ece6a\", as = \"underline\" }\nbar = { color = \"#7dcfff\" }\n"
+	green, blue, orange := color.RGB{R: 0x9e, G: 0xce, B: 0x6a}, color.RGB{R: 0x7d, G: 0xcf, B: 0xff}, color.RGB{R: 0xff, G: 0x9e, B: 0x64}
+	for set, want := range map[string]color.RGB{"": green, "typing = { color = \"#ff9e64\" }\n": orange} {
+		for _, window := range []bool{true, false} {
+			for _, keys := range [][2]string{{"ctrl_shift_space ? a", "escape escape"}, {"f2 a", "escape"}, {"f1 a", "escape escape"}} {
+				synctest.Test(t, func(t *testing.T) {
+					p := newPointed(t, text+set, window, 1)
+					p.asks(1, bar, true)
+					is := func(what string, shape terminal.CursorShape, of color.RGB) {
+						t.Helper()
+						if at := p.term.cursor; at.Shape != shape || !at.Colored || at.Color != of || !at.Visible {
+							t.Errorf("%q, in a window %v, %s: the cursor is %+v, want the shape %d in %v", set, window, what, at, shape, of)
+						}
+					}
+					is("a program's", bar, blue)
+					pressed(t, p.client, keys[0])
+					if window { // which alterm blinks itself
+						is("behind "+keys[0], block, want)
+						if at, _ := p.halves(1100 * time.Millisecond); len(at) != 2 || at[0] != 530*time.Millisecond {
+							t.Errorf("behind %s it is shown or hidden at %v", keys[0], at)
+						}
+					} else {
+						is("behind "+keys[0], blockBlinks, want)
+					}
+					pressed(t, p.client, keys[1])
+					is("behind "+keys[1], bar, blue)
+				})
+			}
+		}
+	}
+}
+
 // halves runs a client for a time as its loop does for the cursor alone, and returns when the cursor
 // was shown or hidden, from the first frame on, and how often that woke it
 func (p *pointed) halves(d time.Duration) (at []time.Duration, woke int) {

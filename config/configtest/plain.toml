@@ -9,7 +9,9 @@ palette = ["#000000", "#cd0000", "#00cd00", "#cdcd00", "#0000ee", "#cd00cd", "#0
 [cursor]
 block = { color = "", as = "" }
 bar = { color = "", as = "" }
+shape = ""
 select = { color = "" }
+typing = { color = "" }
 
 [panes]
 line = { kind = "light", style = "" }

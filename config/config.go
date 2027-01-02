@@ -740,6 +740,7 @@ type Cursor struct {
 	BlinkTime, BlinkRest  time.Duration // in the window: how long it is shown, and hidden; and after what it rests shown, 0 never
 	Pane, Window          Drawn         // in a pane without the focus, and in a window without it
 	Select                Ink           // in the mode that selects by keys, none as any other's
+	Typing                Ink           // and of a text typed to alterm
 	Find                  Find
 }
 
@@ -977,6 +978,7 @@ type document[list, keys, programs, lines, pieces any] struct {
 		PaneUnfocused   shaped `toml:"pane_unfocused"`
 		WindowUnfocused shaped `toml:"window_unfocused"`
 		Select          inked  `toml:"select"`
+		Typing          inked  `toml:"typing"`
 		Find            struct {
 			Pane  string `toml:"pane"`
 			Lines string `toml:"lines"`
@@ -1963,6 +1965,7 @@ func (f *file) cursor(pick func(key, value string, names []string) int, within f
 		Pane:   Drawn{As: shape("cursor.pane_unfocused.shape", set.PaneUnfocused.Shape, 0, 3), Color: inked("cursor.pane_unfocused.color", set.PaneUnfocused.Color)},
 		Window: Drawn{As: orOwn("cursor.window_unfocused.shape", set.WindowUnfocused.Shape, 0, len(cursorNames)), Color: inked("cursor.window_unfocused.color", set.WindowUnfocused.Color)},
 		Select: inked("cursor.select.color", set.Select.Color),
+		Typing: inked("cursor.typing.color", set.Typing.Color),
 		Find:   Find{colored("cursor.find.pane", set.Find.Pane), colored("cursor.find.lines", set.Find.Lines), time.Duration(set.Find.Time) * time.Millisecond}}
 	within("cursor.blink_time", set.BlinkTime, 100, 5000)
 	within("cursor.blink_rest", set.BlinkRest, 0, 3600)

@@ -516,10 +516,15 @@ func (v *View) Draw(f *Frame) Cursor {
 		v.find(p)
 	}
 	if listed {
-		v.list(f.List)
+		cursor = v.list(f.List)
 		v.takeBack()
 	}
 	return cursor
+}
+
+// typing is the cursor of a text typed to alterm, at the frame's cell x, y
+func typing(x, y int, shown bool) Cursor {
+	return Cursor{X: x, Y: y, Shape: terminal.CursorBlockBlink, Visible: shown}
 }
 
 // uncover puts back the cells drawn over, the last first, as one may be there twice
@@ -964,7 +969,7 @@ func (v *View) finish(f *Frame, p *Pane) Cursor {
 	case f.List != nil || v.H == 0:
 		return Cursor{}
 	case f.Asks != "":
-		return Cursor{X: v.typed, Y: v.barred(), Shape: terminal.CursorBlock, Visible: v.typed < v.W}
+		return typing(v.typed, v.barred(), v.typed < v.W)
 	case p == nil:
 		return Cursor{}
 	}

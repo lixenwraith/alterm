@@ -48,6 +48,7 @@ blink_rest = 15      # in the window, the seconds it blinks for once it last mov
 pane_unfocused = { shape = "none", color = "" } # in a pane without the focus: none, block or underline
 window_unfocused = { shape = "", color = "" } # in a window without it: those, bar or hollow; empty, as it is
 select = { color = "" } # while you select with the keys; empty, as any other
+typing = { color = "" } # while you type to alterm, as a search or in the keys window; empty, as any other
 # what alterm.cursor_find lights up, and for how many milliseconds, 100 to 10000
 find = { pane = "#1c2630", lines = "#6b5300", time = 500 }
 

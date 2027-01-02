@@ -1180,13 +1180,13 @@ func TestTheModesCursor(t *testing.T) {
 		{"at the end of what is selected", 30, mode, from(0, 5, 1, 2), at(2, 1, terminal.CursorUnderline)},
 		{"at its start", 30, mode, from(1, 2, 2, 0), at(2, 1, terminal.CursorUnderline)},
 		{"beside it", 30, mode, from(1, 3, 2, 0), at(2, 1, terminal.CursorBlock)},
-		{"typing 中a", 30, Mode{Lines: 9}, nil, at(10, 3, terminal.CursorBlock)},
+		{"typing 中a", 30, Mode{Lines: 9}, nil, typing(10, 3, true)},
 		{"typing a", 4, Mode{Lines: 9}, nil, Cursor{}},
 	} {
 		var v single
 		v.Resize(c.w, 4)
 		f := &shot{Screen: s, Mode: &c.mode, Selected: c.sel}
-		if text, typing := strings.CutPrefix(c.what, "typing "); typing {
+		if text, typed := strings.CutPrefix(c.what, "typing "); typed {
 			f.Asks, f.Text = "back", text
 		}
 		got := v.Draw(f)

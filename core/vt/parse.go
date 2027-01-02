@@ -636,7 +636,7 @@ func (v *VT) intermediate(b byte) {
 	switch string([]byte{v.inter, b}) {
 	case " q":
 		if n := v.arg(0, 0); n <= 6 {
-			v.shape = uint8(n)
+			v.shape[v.alt] = uint8(n)
 		}
 	case "!p":
 		v.softReset()

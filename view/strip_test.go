@@ -173,7 +173,7 @@ func TestWhatStandsOnTheStripHasItsPlace(t *testing.T) {
 					text, goesOn = append(slices.Clone(text[1:]), blank), -2
 				}
 			}
-			if at := l + len(said) + len(text) + goesOn; f.Mode != nil && cursor != (Cursor{X: at, Shape: terminal.CursorBlock, Visible: true}) && at < l+len(middle) {
+			if at := l + len(said) + len(text) + goesOn; f.Mode != nil && cursor != typing(at, 0, true) && at < l+len(middle) {
 				t.Fatalf("step %d, %d wide: a text typed goes on at %+v, want %d", step, w, cursor, at)
 			}
 			want := append(said, text...)

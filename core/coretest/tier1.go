@@ -248,6 +248,12 @@ var tier1Cases = []kase{
 		screen: []string{"1234567", "2", "3      X"}, cursor: [2]int{7, 2}, check: pairs(0, "........"), apart: erases47},
 	{name: "the margins stay as the alternate screen comes and goes", tier: Tier1, in: "\x1b[2;3r\x1b[?1049h\x1b[3;1HA\nC",
 		screen: []string{"", "A", " C"}, cursor: [2]int{2, 2}},
+	{name: "the alternate screen shows with the cursor's shape as it is", tier: Tier1, in: "\x1b[?1049h\x1b[2 q\x1b[?1049l\x1b[6 q\x1b[?1049h",
+		check: state(core.State{Cursor: 6}, func(s *core.State) { *s = core.State{Cursor: s.Cursor} })},
+	{name: "the shape asked for there goes with it", tier: Tier1, in: "\x1b[6 q\x1b[?1049h\x1b[5 q\x1b[2 q\x1b[?1049l",
+		check: state(core.State{Cursor: 6}, func(s *core.State) { *s = core.State{Cursor: s.Cursor} })},
+	{name: "and with none asked for before there is none again", tier: Tier1, in: "\x1b[?47h\x1b[2 q\x1b[?47l",
+		check: state(core.State{}, func(s *core.State) { *s = core.State{Cursor: s.Cursor} })},
 
 	// Lines in and out, the margins and the damage scrolls make
 	{name: "lines are inserted and deleted within the margins alone", tier: Tier1,

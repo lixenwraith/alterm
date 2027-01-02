@@ -224,6 +224,8 @@ lays out its frames and `config` reads its settings.
 - The color its program set goes ahead of the settings' for its shape, but for the mode's cursor, a text's as it is typed
   and a window's without the focus. An update says it as it changes alone, so it is kept with the session (`session.ink`),
   and is none behind an attach till one says it.
+- Where a text is typed to alterm, on the strip or in the keys window's field, the frame's cursor is there, a block that
+  blinks: tui's field is drawn without a cursor of its own, whose cell has neither that nor the settings' color.
 - Its color is terminal's to draw (`SetCursorColor`), told ahead of the frame that shows it as it comes to be
   another, so nested it goes in that frame's update, once a change. The cursors of panes without the focus are
   laid in cells (`view.View.idle`) for one frame, a block as they are reversed and a line as they are

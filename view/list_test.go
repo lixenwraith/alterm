@@ -87,6 +87,47 @@ func TestASheetIsLaidOutInColumns(t *testing.T) {
 	}
 }
 
+// The frame's cursor is that of the text typed in a sheet, behind its last letter however long it is, in a cell of the field
+// like any other; in the smallest it is in the frame or none, as there is with a menu over that
+func TestASheetsCursorIsBehindItsText(t *testing.T) {
+	r, whole, cut := rand.New(rand.NewPCG(7, 7)), 0, 0
+	for range 2000 {
+		var v single
+		v.Theme, v.Top = sixteens, r.IntN(2) == 0
+		v.Resize(1+r.IntN(130), 1+r.IntN(20))
+		l := &List{Sheet: aSheet(), Title: "keys"}
+		for range r.IntN(2) * r.IntN(140) {
+			l.Sheet.Typed += string(rune('a' + r.IntN(26)))
+		}
+		s, text := &shot{Screen: screen(v.W, slices.Repeat([]string{""}, v.H)...), List: l}, l.Sheet.Typed
+		at := v.Draw(s)
+		if small := v.W < framedW || v.H <= framedH; small && (!at.Visible || at.X < v.W && at.Y < v.H) {
+			continue
+		} else if small || !at.Visible {
+			t.Fatalf("%d by %d: the cursor is %+v", v.W, v.H, at)
+		}
+		row, n := v.Cells[at.Y*v.W:][:v.W], 0 // of its letters, from the last on
+		for n < len(text) && row[at.X-1-n].Rune == rune(text[len(text)-1-n]) {
+			n++
+		}
+		ahead, under, beside := ' ', ' ', row[at.X-1]
+		if whole++; n < len(text) {
+			cut, ahead = cut+1, v.Theme.Full().Glyphs.Cut
+		} else if n == 0 { // what it is for stands there
+			under, beside = rune(seeks[0]), row[at.X+1]
+		}
+		if is := row[at.X]; at != typing(at.X, at.Y, true) || row[at.X-1-n].Rune != ahead || is.Rune != under || is.Attrs != beside.Attrs || is.Bg != beside.Bg {
+			t.Fatalf("%d by %d, %q typed: the cursor is %+v, %d letters ahead of it, on %+v", v.W, v.H, text, at, n, is)
+		}
+		if s.List = (&List{Title: "a menu", Items: []Item{{Says: "one"}}, Under: l}); v.Draw(s) != (Cursor{}) {
+			t.Fatalf("%d by %d: a menu over it has a cursor", v.W, v.H)
+		}
+	}
+	if whole < 1000 || cut < 100 {
+		t.Errorf("%d were shown, %d of them cut", whole, cut)
+	}
+}
+
 // A row that turns something on and off says which it is and what it turns, ahead of what that is, as wide as the keys' columns
 // or not; and a menu's line that warns has the mark of that
 func TestASwitchSaysWhichItIs(t *testing.T) {

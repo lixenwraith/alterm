@@ -66,8 +66,9 @@ const (
 // switched is the columns that a switch takes, ahead of the name of what it turns on and off
 const switched = 7
 
-// between and noKey are what stands between two keys, and in the place of any; and seeks what the text typed is for
-const between, noKey, seeks = " \u00b7 ", "-", "type what to look for"
+// between and noKey are what stands between two keys, and in the place of any; and leads what does ahead of the text
+// typed, and seeks what that is for
+const between, noKey, leads, seeks = " \u00b7 ", "-", "/ ", "type what to look for"
 
 // The numbers of the lines that are no row: a blank, and of each part from the first on its heading, one below another
 const blank, headed = -1, -2
@@ -217,10 +218,10 @@ func (l *List) lay(in, box tui.Region, th tui.Theme) {
 	in.List(l.items, chosen, l.from, tui.ListOpts{Theme: th})
 }
 
-// list draws l over the panes
-func (v *View) list(l *List) {
+// list draws l over the panes, and returns the cursor of a text typed in it
+func (v *View) list(l *List) (cursor Cursor) {
 	if l.box, l.body, l.bar = (tui.Region{}), (tui.Region{}), (tui.Region{}); v.W == 0 || v.room == 0 {
-		return
+		return cursor
 	}
 	th := v.Theme.Full()
 	th.Text = th.On(th.Raised) // as the box is drawn on
@@ -229,7 +230,7 @@ func (v *View) list(l *List) {
 	}
 	switch {
 	case l.Sheet != nil:
-		v.sheet(l, th)
+		cursor = v.sheet(l, th)
 	case l.Items != nil:
 		v.menu(l, th)
 	default:
@@ -257,6 +258,7 @@ func (v *View) list(l *List) {
 		}
 	}
 	v.paintRaised()
+	return cursor
 }
 
 // on is what a row stands on, one that is chosen or not
@@ -275,16 +277,16 @@ func (v *View) paintRaised() {
 	}
 }
 
-// sheet draws l's, in as many of the panes' rows as there are but one over it and one under: the text typed, a rule that
-// says how many rows that leaves of how many, the rows, and under a rule what the one chosen says
-func (v *View) sheet(l *List, th tui.Theme) {
+// sheet draws l's, in as many of the panes' rows as there are but one over it and one under: the text typed, whose cursor
+// it returns, a rule that says how many rows that leaves of how many, the rows, and under a rule what the one chosen says
+func (v *View) sheet(l *List, th tui.Theme) (cursor Cursor) {
 	s, h, head, foot := l.Sheet, max(v.room-2, 1), 2, 0
 	if v.room >= 20 {
 		h = v.room - 4
 	}
 	in, box := v.raise(nil, min(v.W-6, sheetMost), h, l.Title, l.Hint)
 	if in.H < 1 || in.W < 1 {
-		return
+		return cursor
 	}
 	if in.H >= 12 {
 		foot, head = 3, 2+min(len(s.Notes), in.H-11)
@@ -296,7 +298,9 @@ func (v *View) sheet(l *List, th tui.Theme) {
 		s.search.SetValue(s.Typed)
 		s.search.MoveToEnd()
 	}
-	in.TextField(&s.search, tui.TextFieldOpts{Placeholder: seeks, Prefix: "/ ", Focused: true, Theme: th})
+	in.TextField(&s.search, tui.TextFieldOpts{Placeholder: seeks, Prefix: leads, Theme: th}) // the frame's cursor is its own
+	x := len(leads) + s.search.Cursor - s.search.Scroll
+	cursor = typing(in.X+x, in.Y, x < in.W)
 	for i := range head - 2 {
 		v.text(in, 0, 1+i, v.cut(s.Notes[i], in.W), th.Faint(th.Muted, th.Raised))
 	}
@@ -342,6 +346,7 @@ func (v *View) sheet(l *List, th tui.Theme) {
 	if n == 0 {
 		v.text(body, 0, 0, v.cut("nothing found", body.W), th.Text)
 	}
+	return cursor
 }
 
 // sheetRow draws a row: its keys, what they do, and at the right its name where there is room for that

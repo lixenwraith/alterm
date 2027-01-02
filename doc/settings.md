@@ -307,10 +307,13 @@ window_unfocused = { shape = "hollow" }
 - `color`, `""`: for every shape that your file gives none of its own. Empty is the color of the text it is on, and nested the
   terminal's own. A color that the program sets (OSC 12) goes before these.
 - `block`, `underline`, `bar`, each `{ color = "", as = "" }`: that shape's color, and the shape it is drawn as instead.
-  By default a block is `"#ff9e64"` and a bar `"#7dcfff"`.
+  By default a block, as Neovim has in normal mode, is `"#9ece6a"`, and a bar, as it has to insert, `"#7dcfff"`.
 - `select`, `{ color = "#bb9af7" }`: the cursor's color in
   [the mode that selects](usage.md#select-with-the-keys-and-search); empty, as any other.
-- `shape`, `""`: the shape where a program asks for none. Empty is a block in the window, and nested the terminal's own.
+- `typing`, `{ color = "#ff9e64" }`: its color while you type a text to alterm, as a search, a name or in the keys window;
+  empty, as any other. It is a block there and blinks, but with `blink = "never"`.
+- `shape`, `"bar"`: the shape where a program asks for none, as a shell without vi mode. Empty is a block in the window, and
+  nested the terminal's own.
 - `blink`, `"program"`: as the program asks, `"always"` or `"never"`. Most programs, Neovim among them, ask for a steady
   cursor.
 - `blink_time`, `530`: the milliseconds shown, and then hidden, from 100 to 5000. In the window alone.
@@ -321,19 +324,24 @@ window_unfocused = { shape = "hollow" }
 - `find`, `{ pane = "#1c2630", lines = "#6b5300", time = 500 }`: what the command `alterm.cursor_find` lights: the pane, the
   cursor's row and column, and for how many milliseconds.
 
-A shell in vi mode can tell its modes by these. bash does with this in `~/.inputrc`, a bar to insert and a block for
-commands:
+A shell in vi mode can tell its modes by these. bash does with this in `~/.inputrc`, a bar to insert, a block for
+commands, and a bar with no vi mode:
 
 ```
 set show-mode-in-prompt on
 set vi-ins-mode-string "\1\e[6 q\2"
 set vi-cmd-mode-string "\1\e[2 q\2"
+set emacs-mode-string "\1\e[6 q\2"
 ```
 
+- bash then tells of `set -o vi` and `set +o vi` as you type them. Without these lines it tells of neither, and the cursor
+  stays as `shape` has it.
+- A user with no `~/.inputrc`, as root may be, has those of `/etc/inputrc`, on FreeBSD `/usr/local/etc/inputrc`.
+- What a full-screen program asked for, as Neovim, goes with it: the shell's own shape is back.
 - Nested, the terminal blinks its cursor, at its own speed, and a color is used where it takes OSC 12, as xterm, kitty,
   Alacritty, tmux and those of VTE do.
 - A program that hides the cursor and draws its own is reached by none of this.
-- The cursor of the mode that selects, and of a text typed on the strip, blinks as `blink` says and keeps its shape.
+- The cursor of the mode that selects, and of a text typed to alterm, keeps its shape whatever `as` says.
 
 ## The panes
 
