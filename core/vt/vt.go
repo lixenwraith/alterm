@@ -75,8 +75,8 @@ type VT struct {
 	kept     uint32 // the private modes XTSAVE kept as on, a bit each as privateModes has them
 	last     rune   // the last rune printed, REP's
 	keys     [2][16]uint8
-	depth    [2]int // the key protocol's flags on each screen's stack, the last in force
-	shape    uint8
+	depth    [2]int   // the key protocol's flags on each screen's stack, the last in force
+	shape    [2]uint8 // the cursor's as DECSCUSR asked for it, by screen: the alternate one shows with the main one's
 	lines    uint64
 	titles   uint32
 	bells    uint32
@@ -166,7 +166,7 @@ func (v *VT) reset() {
 	v.modes, v.insert, v.nowrap, v.newline = core.ModeCursorVisible, false, false, false
 	v.rewrap, v.rewrapTo, v.shield, v.extent, v.notices = false, false, false, 0, false
 	v.sides, v.top, v.bot, v.lft, v.rgt = false, 0, max(v.rows-1, 0), 0, v.cols
-	v.keys, v.depth, v.shape, v.last = [2][16]uint8{}, [2]int{1, 1}, 0, 0
+	v.keys, v.depth, v.shape, v.last = [2][16]uint8{}, [2]int{1, 1}, [2]uint8{}, 0
 	v.part()
 	v.unset(0, len(v.colors))
 	v.setTabs()
@@ -760,7 +760,7 @@ func (v *VT) State() core.State {
 		History: int32(v.hist.n), Modes: v.modes, Lines: v.lines, Titles: v.titles, Bells: v.bells,
 		Colors: v.colorsN, Copies: v.copies, Clusters: uint32(len(v.names)),
 		Commands: v.commands, Dirs: v.dirs, Status: int32(v.status) - 1, Mark: v.lastMark,
-		Keys: v.keys[v.alt][v.depth[v.alt]-1], Cursor: v.shape, CursorColor: v.colors[paletteMax], Edits: v.edits}
+		Keys: v.keys[v.alt][v.depth[v.alt]-1], Cursor: v.shape[v.alt], CursorColor: v.colors[paletteMax], Edits: v.edits}
 }
 
 func (v *VT) Title(dst []byte) []byte { return append(dst, v.title...) }

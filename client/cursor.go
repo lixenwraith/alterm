@@ -1,6 +1,7 @@
 package client
 
 import (
+	"cmp"
 	"slices"
 	"time"
 
@@ -47,7 +48,7 @@ func idle(d config.Drawn) *view.Idle {
 func (c *client) styles() bool {
 	set := &c.cfg.Cursor
 	return c.desktop != nil || set.ColorBy != nil || set.Block.By != nil || set.Underline.By != nil || set.Bar.By != nil || set.Shape|set.Block.As|set.Underline.As|set.Bar.As != terminal.CursorDefault || set.Blink != config.BlinkProgram ||
-		set.Color.Set || set.Block.Color.Set || set.Underline.Color.Set || set.Bar.Color.Set || set.Select.Set
+		set.Color.Set || set.Block.Color.Set || set.Underline.Color.Set || set.Bar.Color.Set || set.Select.Set || set.Typing.Set
 }
 
 // styled is the frame's cursor as the settings have that drawn and as it blinks now, the terminal's given
@@ -150,14 +151,19 @@ func (c *client) tellColors() {
 func (c *client) drawn(asked terminal.CursorShape) (shape terminal.CursorShape, ink config.Ink) {
 	set, blinks := &c.cfg.Cursor, asked&1 != 0
 	shape, as := c.setting(asked)
-	if as.As != terminal.CursorDefault && c.typing == nil && c.focus.mode == nil && c.focus.pane.Edited == nil {
-		shape = as.As
-	}
-	if ink = c.script.ink(as); c.typing == nil && c.focus.mode == nil && c.focus.ink != 0 {
-		ink = config.Ink{RGB: color.RGB{R: uint8(c.focus.ink >> 16), G: uint8(c.focus.ink >> 8), B: uint8(c.focus.ink)}, Set: true}
-	}
-	if c.typing == nil && c.focus.mode != nil && set.Select.Set {
-		ink = set.Select
+	ink = c.script.ink(as)
+	switch s := c.focus; {
+	case c.typing != nil || c.list != nil: // which has one where a text is typed in it
+		ink = cmp.Or(set.Typing, ink)
+	case s.mode != nil:
+		ink = cmp.Or(set.Select, ink)
+	default:
+		if as.As != terminal.CursorDefault && s.pane.Edited == nil {
+			shape = as.As
+		}
+		if s.ink != 0 {
+			ink = config.Ink{RGB: color.RGB{R: uint8(s.ink >> 16), G: uint8(s.ink >> 8), B: uint8(s.ink)}, Set: true}
+		}
 	}
 	if c.desktop != nil && !c.focused {
 		if set.Window.As != terminal.CursorDefault {

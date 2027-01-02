@@ -398,12 +398,13 @@ func ownAs() (file, loose) {
 				PaneUnfocused   shaped "toml:\"pane_unfocused\""
 				WindowUnfocused shaped "toml:\"window_unfocused\""
 				Select          inked  "toml:\"select\""
+				Typing          inked  "toml:\"typing\""
 				Find            struct {
 					Pane  string "toml:\"pane\""
 					Lines string "toml:\"lines\""
 					Time  int    "toml:\"time\""
 				} "toml:\"find\""
-			}{Color: "", Block: drawn{Color: "#ff9e64", As: ""}, Underline: drawn{Color: "", As: ""}, Bar: drawn{Color: "#7dcfff", As: ""}, Shape: "", Blink: "program", BlinkTime: 530, BlinkRest: 15, PaneUnfocused: shaped{Shape: "none", Color: ""}, WindowUnfocused: shaped{Shape: "", Color: ""}, Select: inked{Color: "#bb9af7"}, Find: struct {
+			}{Color: "", Block: drawn{Color: "#9ece6a", As: ""}, Underline: drawn{Color: "", As: ""}, Bar: drawn{Color: "#7dcfff", As: ""}, Shape: "bar", Blink: "program", BlinkTime: 530, BlinkRest: 15, PaneUnfocused: shaped{Shape: "none", Color: ""}, WindowUnfocused: shaped{Shape: "", Color: ""}, Select: inked{Color: "#bb9af7"}, Typing: inked{Color: "#ff9e64"}, Find: struct {
 				Pane  string "toml:\"pane\""
 				Lines string "toml:\"lines\""
 				Time  int    "toml:\"time\""
@@ -558,12 +559,13 @@ func ownAs() (file, loose) {
 				PaneUnfocused   shaped "toml:\"pane_unfocused\""
 				WindowUnfocused shaped "toml:\"window_unfocused\""
 				Select          inked  "toml:\"select\""
+				Typing          inked  "toml:\"typing\""
 				Find            struct {
 					Pane  string "toml:\"pane\""
 					Lines string "toml:\"lines\""
 					Time  int    "toml:\"time\""
 				} "toml:\"find\""
-			}{Color: "", Block: drawn{Color: "#ff9e64", As: ""}, Underline: drawn{Color: "", As: ""}, Bar: drawn{Color: "#7dcfff", As: ""}, Shape: "", Blink: "program", BlinkTime: 530, BlinkRest: 15, PaneUnfocused: shaped{Shape: "none", Color: ""}, WindowUnfocused: shaped{Shape: "", Color: ""}, Select: inked{Color: "#bb9af7"}, Find: struct {
+			}{Color: "", Block: drawn{Color: "#9ece6a", As: ""}, Underline: drawn{Color: "", As: ""}, Bar: drawn{Color: "#7dcfff", As: ""}, Shape: "bar", Blink: "program", BlinkTime: 530, BlinkRest: 15, PaneUnfocused: shaped{Shape: "none", Color: ""}, WindowUnfocused: shaped{Shape: "", Color: ""}, Select: inked{Color: "#bb9af7"}, Typing: inked{Color: "#ff9e64"}, Find: struct {
 				Pane  string "toml:\"pane\""
 				Lines string "toml:\"lines\""
 				Time  int    "toml:\"time\""

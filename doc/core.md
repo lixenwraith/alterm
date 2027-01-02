@@ -340,7 +340,8 @@ it may say the command's line. By OSC 7 it says its directory. The lines that ha
 - `State().Modes` holds the modes a view and an input encoder read; `Keys` the
   key protocol's flags of the screen shown, each screen keeping its own and the
   alternate's starting empty each time it shows; `Cursor` the shape DECSCUSR
-  asked for.
+  asked for, each screen keeping its own too, the alternate's starting as the main
+  one's: Neovim asks for a block as it ends, and not for what was there before it.
 - `ModeReverseScreen` (DECSCNM, mode 5) changes no cell and marks no row: whoever
   draws the screen swaps its colors ([client.md](client.md)). A color set, asked for
   or reset meanwhile is the one the screen has put back, where xterm takes it for the
@@ -416,7 +417,7 @@ part 0, the head
     come, the lines scrolled and not told yet, Modes
  4  bits: insert mode, no wraparound, newline mode, reverse wraparound (45), that from any row
     (1045), DECLRMM, SPA's protection, the alternate screen holds rows
- 1  DECSACE's extent, the cursor's shape
+ 1  DECSACE's extent, the cursor's shape on the main screen
  4  the rune REP repeats; the first and the last scrolling row; the left margin and the
     column past the right one
     three cursors, the one in force and those saved on the main and the alternate screen:
@@ -467,7 +468,9 @@ a row
   a pen that conceals has a rune, 1. A core of before there was any, v0.44.0's among them, takes both, draws the text, and
   hands them on.
 - The bytes half read are fed to the core last. They are those that came, or any others that
-  leave a core in the same place, less the controls it acted on between them.
+  leave a core in the same place, less the controls it acted on between them. Ahead of them
+  is a DECSCUSR where the alternate screen shows with another shape than the main one's: a core
+  that has one shape for both, of before v0.61.0, has the one in force by it.
 - A run has one cell at least. A run of runes in four bytes may hold ones that fit a byte:
   `vt` ends it where sixteen of those come one after another.
 - `vt` puts at most 1,024 links, 8,192 clusters and rows of 16,384 cells in a part; a core

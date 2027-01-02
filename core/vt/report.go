@@ -518,7 +518,7 @@ func (v *VT) dcsEnd() {
 	case "s":
 		v.numbers(v.lft+1, v.rgt)
 	case " q":
-		v.numbers(int(v.shape))
+		v.numbers(int(v.shape[v.alt]))
 	case "t", "*|": // the rows of a page, and of a screen
 		v.numbers(v.rows)
 	case "$|":

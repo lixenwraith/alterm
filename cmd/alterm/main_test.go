@@ -155,6 +155,17 @@ func TestTheFrontEndFollowsTheAskTheBuildAndTheStart(t *testing.T) {
 	}
 }
 
+// A build with no window says so behind its version, where a window that is to become it looks for that
+func TestTheVersionSaysThatThereIsNoWindow(t *testing.T) {
+	defer func(open func(config.Config, *client.Again) (terminal.Terminal, error)) { openWindow = open }(openWindow)
+	openWindow = nil
+	without := spoken()
+	openWindow = func(config.Config, *client.Again) (terminal.Terminal, error) { return nil, nil }
+	if with := spoken(); without != with+client.Windowless || with != core.Spoken(core.Build) {
+		t.Errorf("without a window it is %q, and with one %q", without, with)
+	}
+}
+
 // The arguments after the flags name a command and what it asks of the server,
 // or are refused
 func TestTheArgumentsNameACommand(t *testing.T) {

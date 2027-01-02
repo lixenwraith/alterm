@@ -37,17 +37,19 @@ colors.palette = {
 -- cursor: programs ask for a shape; these say how each looks
 cursor.color = ""           -- "#rrggbb"; empty, that of the text it is on, and nested the terminal's own
 -- over that, a shape's own color, and the shape it is drawn as: block, underline or bar; empty, as it is
-cursor.block = { color = "#ff9e64", as = "" }
+cursor.block = { color = "#9ece6a", as = "" }
 cursor.underline = { color = "", as = "" }
 cursor.bar = { color = "#7dcfff", as = "" }
 -- the shape when a program asks for none: block, underline or bar; empty, a block, nested the terminal's own
-cursor.shape = ""
+cursor.shape = "bar"
 cursor.blink = "program"    -- whether it blinks: as its program asks, always or never
 cursor.blink_time = 530     -- in the window, the milliseconds it is shown, and then hidden, from 100 to 5000
 cursor.blink_rest = 15      -- in the window, the seconds it blinks for once it last moved, up to 3600; 0, without end
 cursor.pane_unfocused = { shape = "none", color = "" } -- in a pane without the focus: none, block or underline
 cursor.window_unfocused = { shape = "", color = "" } -- in a window without it: those, bar or hollow; empty, as it is
 cursor.select = { color = "#bb9af7" } -- while you select with the keys; empty, as any other
+-- while you type to alterm, as a search or in the keys window; empty, as any other
+cursor.typing = { color = "#ff9e64" }
 -- what alterm.cursor_find lights up, and for how many milliseconds, 100 to 10000
 cursor.find = { pane = "#1c2630", lines = "#6b5300", time = 500 }
 

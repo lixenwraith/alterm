@@ -24,6 +24,14 @@ them, to go to one (`q`); the next tab with output unseen (`M-n`); the next layo
 tab to a place by its number (`.`); a message that goes by itself after a time (`display-time`); the directory of a pane
 to the clipboard, as tmux-yank's `Y`.
 
+## A window made smaller comes back maximized
+
+- Priority: P2
+- Affected files: `terminal/window`, `client/again.go`, `cmd/alterm/gui.go`
+
+With `maximized = true` every window is maximized behind `alterm update`, one made smaller too: nothing tells a client
+that its window is not. Closes with a window of terminal's that says it, which `client.Again` then hands on.
+
 ## A window that closes does not ask
 
 - Priority: P3

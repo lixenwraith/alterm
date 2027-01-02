@@ -148,7 +148,11 @@ func (v *VT) counts() [nlists]int {
 func (v *VT) Save(dst []byte, n int) []byte {
 	c := &codec{b: dst}
 	if n == 0 {
-		v.saveHead(c, &loading{count: v.counts(), begun: v.begun()})
+		begun := v.begun()
+		if v.alt == 1 && v.shape[1] != v.shape[0] { // the head has the main screen's
+			begun = append([]byte{'\x1b', '[', '0' + v.shape[1], ' ', 'q'}, begun...)
+		}
+		v.saveHead(c, &loading{count: v.counts(), begun: begun})
 		return c.b
 	}
 	first, last := 0, listShell
@@ -251,7 +255,7 @@ func (v *VT) saveHead(c *codec, l *loading) {
 	alternate := len(v.screens[1]) > 0
 	c.flags(4, &v.insert, &v.nowrap, &v.newline, &v.rewrap, &v.rewrapTo, &v.sides, &v.shield, &alternate)
 	num(c, 1, &v.extent)
-	num(c, 1, &v.shape)
+	num(c, 1, &v.shape[0])
 	num(c, 4, &v.last)
 	for _, p := range [...]*int{&v.top, &v.bot, &v.lft, &v.rgt} {
 		num(c, 4, p)
@@ -281,7 +285,7 @@ func (v *VT) saveHead(c *codec, l *loading) {
 		return
 	}
 	v.setStride(v.cols)
-	v.alt, l.shown = int(v.modes&core.ModeAltScreen/core.ModeAltScreen), v.rows
+	v.alt, v.shape[1], l.shown = int(v.modes&core.ModeAltScreen/core.ModeAltScreen), v.shape[0], v.rows
 	if alternate {
 		l.shown *= 2
 	}
@@ -290,7 +294,7 @@ func (v *VT) saveHead(c *codec, l *loading) {
 	c.need(uint64(history) <= v.lines && uint64(v.scrolled) <= v.lines && v.lines < lineMost && v.cleared <= v.lines)
 	v.since = v.numbering()       // unless a part says
 	v.lost = min(v.lost, v.lines) // past it, as a core once left it that took back lines from before
-	c.need(v.modes < core.ModeReverseScreen<<1 && (alternate || v.alt == 0) && v.shape <= 6 && v.last >= 0 && v.last <= utf8.MaxRune)
+	c.need(v.modes < core.ModeReverseScreen<<1 && (alternate || v.alt == 0) && v.shape[0] <= 6 && v.last >= 0 && v.last <= utf8.MaxRune)
 	c.need(v.x < v.cols && v.y < v.rows && v.bot < v.rows && (v.top < v.bot || v.top == 0 && v.rows == 1))
 	c.need(v.rgt <= v.cols && v.lft < v.rgt-1 || v.lft == 0 && v.rgt == v.cols)
 }

@@ -709,7 +709,7 @@ func (v *VT) show(alt bool) {
 		for len(v.screens[1]) < v.rows {
 			v.screens[1] = append(v.screens[1], v.blankRow())
 		}
-		v.keys[1], v.depth[1] = [16]uint8{}, 1
+		v.keys[1], v.depth[1], v.shape[1] = [16]uint8{}, 1, v.shape[0]
 	}
 	v.modes ^= core.ModeAltScreen
 	v.scr, v.wrapNext = v.screens[v.alt], false
