@@ -18,8 +18,7 @@ import (
 // Where no session outlasts its window, one that leaves takes along the group that it showed and no other window shows, and
 // the last one all there are, with the server; a command of the command line's takes none, nor does a client that was told to
 // come back as another binary, but where it is not back in time. Where they do outlast it none ends.
-func TestSessionsEndWithTheirWindow(t *testing.T) {
-	t.Parallel()
+func TestSessionsEndWithTheirWindow(t *testing.T) { // with none beside it, as its windows are to be back in time
 	const off = config.FeatureSessions
 	window := func(t *testing.T, s *server, groups ...string) *client {
 		c := dial(t, s.ln.Addr().String(), true)
@@ -170,12 +169,11 @@ func TestSessionsEndWithTheirWindow(t *testing.T) {
 		{"both, with sessions", 0, func(t *testing.T, _ *server, a, b, script *client) { script.nc.Close(); a.nc.Close(); b.nc.Close() }, nil, false},
 	} {
 		t.Run(of.name, func(t *testing.T) {
-			t.Parallel()
 			start, made := fakes(3)
 			var s *server
 			cfg := config.Default()
 			cfg.Off = of.off
-			path := serve(t, cfg, start, func(is *server) { s, is.backs = is, 500*time.Millisecond })
+			path := serve(t, cfg, start, func(is *server) { s, is.backs = is, 200*time.Millisecond })
 			a := window(t, s, "one", "two")
 			b := window(t, s, "three")
 			script := dial(t, path, true)

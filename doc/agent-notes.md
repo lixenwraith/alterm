@@ -559,6 +559,9 @@ techniques, a bullet each. Delete a note the code has since made impossible.
   had and would not take again was no race; a program that writes until the test ends writes more than a history holds; and
   `TestAClientsLastWordsAreAllThatFollowsIt` and `TestAHandOverUnderWayTakesNoOther` fail as a terminal's answer comes past
   the 2 s, and a command's past the 10, that are waited for it.
+- One case that fails by chance where its sisters never do is no slow machine: a window back before the server had seen it
+  leave failed one in some ten runs, and more time over it would have hidden that. A test whose time is the thing tested is not
+  `t.Parallel`: so it runs ahead of those that are, with nothing beside it.
 - A temporary directory's name has up to ten digits, and by how many a row that shows it breaks elsewhere: with seven, 1 of
   430, one broke at a blank, which a test that joins rows trimmed of theirs loses.
 - A test of `cmd/alterm` has the settings, the socket and the terminal by its process's environment, so `TestMain` runs each

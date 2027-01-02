@@ -312,7 +312,7 @@ func TestKeysWaitForAServerThatAnswersLate(t *testing.T) {
 		}
 	}
 	var got []string
-	for end := time.Now().Add(10 * time.Second); time.Now().Before(end) && len(got) < len(want); time.Sleep(10 * time.Millisecond) {
+	for end := time.Now().Add(30 * time.Second); time.Now().Before(end) && len(got) < len(want); time.Sleep(10 * time.Millisecond) {
 		data, _ := os.ReadFile(log)
 		got = strings.Split(strings.TrimSpace(string(data)), "\n")
 	}

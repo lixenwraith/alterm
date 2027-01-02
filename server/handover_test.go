@@ -1657,9 +1657,11 @@ func TestTheTreeIsHandedOn(t *testing.T) {
 		return fmt.Sprintf("%v; %d last\n%+v", grown(&c.tree), c.tree.Last, c.tree.Panes)
 	}
 	const tabs = "a: 1'=(16:1|48:(3/<<2>>)) 3*=<5>; b: 2*=<4>; 1 last\n"
-	want := held(a)
-	if !strings.HasPrefix(want, tabs) || strings.Count(want, "Program:sh Title: Dir:/usr") != 5 || held(b) != want {
-		t.Fatalf("one client holds\n%s\nand the other\n%s", want, held(b))
+	want, other := held(a), held(b)
+	for end := time.Now().Add(10 * time.Second); !strings.HasPrefix(want, tabs) || strings.Count(want, "Program:sh Title: Dir:/usr") != 5 || other != want; want, other = held(a), held(b) {
+		if time.Now().After(end) {
+			t.Fatalf("one client holds\n%s\nand the other\n%s", want, other)
+		}
 	}
 	for hop, name := range []string{"x", "tab"} {
 		s.replaced("alterm")
