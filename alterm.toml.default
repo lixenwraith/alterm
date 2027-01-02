@@ -38,9 +38,9 @@ palette = [
 [cursor] # programs ask for a shape; these say how each looks
 color = ""           # "#rrggbb"; empty, that of the text it is on, and nested the terminal's own
 # over that, a shape's own color, and the shape it is drawn as: block, underline or bar; empty, as it is
-block = { color = "#9ece6a", as = "" }
+block = { color = "#7dcfff", as = "" }
 underline = { color = "", as = "" }
-bar = { color = "#7dcfff", as = "" }
+bar = { color = "#9ece6a", as = "" }
 # the shape when a program asks for none: block, underline or bar; empty, a block, nested the terminal's own
 shape = "bar"
 blink = "program"    # whether it blinks: as its program asks, always or never

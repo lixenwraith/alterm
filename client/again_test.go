@@ -50,7 +50,7 @@ func TestAClientBecomesAnotherAsItIs(t *testing.T) {
 	}
 	pressed(t, c, "ctrl_= ctrl_=")
 	c.event(terminal.Event{Type: terminal.EventResize, Width: d.w, Height: d.h})
-	d.full = true
+	d.full, d.grown = true, true
 	for _, text := range []string{"a \"text\"\n", string(any), "\x00\xff"} {
 		c.keeps(text)
 	}
@@ -63,13 +63,13 @@ func TestAClientBecomesAnotherAsItIs(t *testing.T) {
 		t.Fatal(err)
 	}
 	again, err := ReadAgain(written(t, append([]byte("later = [1, 2]\n"), text...))) // with what a newer one would add
-	want := &Again{Group: "main", Cols: d.w, Rows: d.h, Cell: d.Cell(), TextSize: c.cfg.TextSize, Fullscreen: true, Kept: c.kept}
+	want := &Again{Group: "main", Cols: d.w, Rows: d.h, Cell: d.Cell(), TextSize: c.cfg.TextSize, Fullscreen: true, Maximized: new(true), Kept: c.kept}
 	if err != nil || !reflect.DeepEqual(again, want) || again.Cell == float64(again.TextSize) || len(want.Kept) != 3 {
 		if again == nil {
 			t.Fatal(err)
 		}
-		t.Errorf("it is %+v again with %d copies, alike %v; want %+v", Again{again.Group, again.Cols, again.Rows, again.Cell, again.TextSize, again.Fullscreen, nil}, len(again.Kept),
-			reflect.DeepEqual(again.Kept, want.Kept), Again{want.Group, want.Cols, want.Rows, want.Cell, want.TextSize, want.Fullscreen, nil})
+		t.Errorf("it is %+v again with %d copies, alike %v; want %+v", Again{again.Group, again.Cols, again.Rows, again.Cell, again.TextSize, again.Fullscreen, again.Maximized, nil}, len(again.Kept),
+			reflect.DeepEqual(again.Kept, want.Kept), Again{want.Group, want.Cols, want.Rows, want.Cell, want.TextSize, want.Fullscreen, want.Maximized, nil})
 	}
 	for _, text := range []string{"group = ", "kept = [\"no quotes\"]"} {
 		if again, err := ReadAgain(written(t, []byte(text))); err == nil {

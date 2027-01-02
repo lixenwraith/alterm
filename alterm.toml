@@ -38,10 +38,10 @@ palette = [
 [cursor] # programs ask for a shape; these say how each looks
 color = ""           # "#rrggbb"; empty, that of the text it is on, and nested the terminal's own
 # over that, a shape's own color, and the shape it is drawn as: block, underline or bar; empty, as it is.
-# bash's vi mode and Neovim ask for a bar to insert, here a light blue block, and for commands a block, a green one
-block = { color = "#9ece6a", as = "" }
+# bash's vi mode and Neovim ask for a bar to insert, here a green block, and for commands a block, a light blue one
+block = { color = "#7dcfff", as = "" }
 underline = { color = "", as = "" }
-bar = { color = "#7dcfff", as = "block" }
+bar = { color = "#9ece6a", as = "block" }
 # the shape when a program asks for none: block, underline or bar; empty, a block, nested the terminal's own
 shape = "bar"
 blink = "always"     # whether it blinks: as its program asks, always or never

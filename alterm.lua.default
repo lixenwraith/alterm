@@ -37,9 +37,9 @@ colors.palette = {
 -- cursor: programs ask for a shape; these say how each looks
 cursor.color = ""           -- "#rrggbb"; empty, that of the text it is on, and nested the terminal's own
 -- over that, a shape's own color, and the shape it is drawn as: block, underline or bar; empty, as it is
-cursor.block = { color = "#9ece6a", as = "" }
+cursor.block = { color = "#7dcfff", as = "" }
 cursor.underline = { color = "", as = "" }
-cursor.bar = { color = "#7dcfff", as = "" }
+cursor.bar = { color = "#9ece6a", as = "" }
 -- the shape when a program asks for none: block, underline or bar; empty, a block, nested the terminal's own
 cursor.shape = "bar"
 cursor.blink = "program"    -- whether it blinks: as its program asks, always or never

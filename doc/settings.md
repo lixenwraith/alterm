@@ -307,7 +307,7 @@ window_unfocused = { shape = "hollow" }
 - `color`, `""`: for every shape that your file gives none of its own. Empty is the color of the text it is on, and nested the
   terminal's own. A color that the program sets (OSC 12) goes before these.
 - `block`, `underline`, `bar`, each `{ color = "", as = "" }`: that shape's color, and the shape it is drawn as instead.
-  By default a block, as Neovim has in normal mode, is `"#9ece6a"`, and a bar, as it has to insert, `"#7dcfff"`.
+  By default a block, as Neovim has in normal mode, is `"#7dcfff"`, and a bar, as it has to insert, `"#9ece6a"`.
 - `select`, `{ color = "#bb9af7" }`: the cursor's color in
   [the mode that selects](usage.md#select-with-the-keys-and-search); empty, as any other.
 - `typing`, `{ color = "#ff9e64" }`: its color while you type a text to alterm, as a search, a name or in the keys window;
@@ -325,7 +325,7 @@ window_unfocused = { shape = "hollow" }
   cursor's row and column, and for how many milliseconds.
 
 A shell in vi mode can tell its modes by these. bash does with this in `~/.inputrc`, a bar to insert, a block for
-commands, and a bar with no vi mode:
+commands, and a bar in emacs mode:
 
 ```
 set show-mode-in-prompt on
@@ -334,8 +334,8 @@ set vi-cmd-mode-string "\1\e[2 q\2"
 set emacs-mode-string "\1\e[6 q\2"
 ```
 
-- bash then tells of `set -o vi` and `set +o vi` as you type them. Without these lines it tells of neither, and the cursor
-  stays as `shape` has it.
+- bash then tells of `set -o vi` and `set -o emacs` as you type them. Without these lines it tells of neither, and the cursor
+  stays as `shape` has it. `set +o vi` turns bash's line editing off, and its modes with that: it tells of nothing any more.
 - A user with no `~/.inputrc`, as root may be, has those of `/etc/inputrc`, on FreeBSD `/usr/local/etc/inputrc`.
 - What a full-screen program asked for, as Neovim, goes with it: the shell's own shape is back.
 - Nested, the terminal blinks its cursor, at its own speed, and a color is used where it takes OSC 12, as xterm, kitty,
