@@ -4,11 +4,14 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -672,5 +675,39 @@ func TestAStartGoesOnWithoutWhatIsRefused(t *testing.T) {
 		}
 		o.types("\x03")
 		o.shows(t, "ended 0")
+	}
+}
+
+// The help asked for, alterm's or a command's, is an answer, and in color on a terminal that has any and where color is not
+// refused: the same words as in a pipe, and there those alone. To who gives alterm what it does not take it is none.
+func TestTheHelpIsInColorOnATerminalAlone(t *testing.T) {
+	for _, args := range [][]string{{"-h"}, {"split", "-h"}, {"split", "-pane", "1", "--help"}, {"ls", "-help"}} {
+		plain, err := exec.Command(os.Args[0], args...).Output()
+		if err != nil || !bytes.HasPrefix(plain, []byte("usage: alterm ")) || !bytes.Contains(plain, []byte("\n    \t")) || bytes.ContainsRune(plain, 0x1b) {
+			t.Fatalf("%q in a pipe: %v\n%q", args, err, plain)
+		}
+		for with, inColor := range map[string]bool{"TERM=linux": true, "TERM=dumb": false, "NO_COLOR=1": false, "| cat": false} {
+			argv := slices.Concat(os.Args[:1], args)
+			if with == "| cat" { // and what it reads is the terminal yet
+				argv = append([]string{"sh", "-c", `"$0" "$@" | cat`}, argv...)
+			}
+			p, err := pty.Start(argv, "", 80, 24, with)
+			if err != nil {
+				t.Fatal(err)
+			}
+			said, _ := io.ReadAll(p)
+			p.Close()
+			said = bytes.ReplaceAll(said, []byte("\r\n"), []byte("\n"))
+			if words := regexp.MustCompile(`\x1b\[[0-9;]*m`).ReplaceAll(said, nil); !bytes.Equal(words, plain) || inColor == bytes.Equal(said, words) {
+				t.Errorf("%q on a terminal with %s, in color %v: %.200q, want %.200q", args, with, inColor, said, plain)
+			}
+		}
+	}
+	for _, args := range [][]string{{"-x"}, {"split", "-x"}, {"nothing"}} {
+		cmd := exec.Command(os.Args[0], args...)
+		cmd.Stderr = new(bytes.Buffer)
+		if out, err := cmd.Output(); cmd.ProcessState.ExitCode() != 2 || len(out) > 0 || !strings.Contains(fmt.Sprint(cmd.Stderr), "\nusage: alterm ") {
+			t.Errorf("%q: %v, %q, and on the standard error\n%s", args, err, out, cmd.Stderr)
+		}
 	}
 }

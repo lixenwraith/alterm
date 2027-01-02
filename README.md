@@ -108,7 +108,8 @@ make release   bin/alterm           both front ends
 make gui       bin/alterm-gui       the window wherever it is started
 make nested    bin/alterm-nested    the terminal alone: no window, no purego
 make core      bin/libaltcore.so    the core in Go as a C library: takes a C compiler
-make verify    the gates: every build, vet, the tests, what each build links,
+make verify    the gates, as GitHub runs them on Linux and on FreeBSD for each
+               pull request: every build, vet, the tests, what each build links,
                and where there is a C compiler the core's suite on its library
 ```
 
@@ -126,4 +127,5 @@ make verify    the gates: every build, vet, the tests, what each build links,
 - `config`: the settings and the paths. It reads `alterm.toml.default`, which `embed.go` beside that puts into alterm
 - `cmd/alterm`: the command
 - `bench`: the whole path's measurements
+- `internal/tested`: `go test`, and behind it what was skipped and why, for `make test`
 - `package`: what an install puts beside the binary

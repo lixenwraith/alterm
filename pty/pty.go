@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -72,7 +73,8 @@ type State struct {
 // held is far less, and more is another program writing to the terminal it left
 const drainMax = 1 << 20
 
-// Start runs argv in dir on a pseudo-terminal of cols by rows, with vars in its environment
+// Start runs argv in dir on a pseudo-terminal of cols by rows, with vars in its environment, in the place of what this
+// process has by their names
 func Start(argv []string, dir string, cols, rows int, vars ...string) (*PTY, error) {
 	if len(argv) == 0 {
 		return nil, errors.New("pty: no program to run")
@@ -98,7 +100,7 @@ func Start(argv []string, dir string, cols, rows int, vars ...string) (*PTY, err
 		return nil, err
 	}
 	watch()
-	if err = p.start(path, argv, &os.ProcAttr{Dir: dir, Env: append(env(os.Environ()), vars...), Files: []*os.File{slave, slave, slave},
+	if err = p.start(path, argv, &os.ProcAttr{Dir: dir, Env: env(os.Environ(), vars), Files: []*os.File{slave, slave, slave},
 		Sys: &syscall.SysProcAttr{Setsid: true, Setctty: true}}); err != nil {
 		master.Close()
 		return nil, err
@@ -450,9 +452,10 @@ var parentTerminal = [...]string{"TERM", "COLORTERM", "TERM_", "TERMINFO", "TERM
 	"INSIDE_EMACS", "KITTY_", "ALACRITTY_", "WEZTERM_", "GHOSTTY_", "KONSOLE_", "ITERM_", "LC_TERMINAL",
 	"LC_TERMINAL_VERSION", "WT_SESSION", "WT_PROFILE_ID", "ALTERM_SESSION", "ALTERM_OVER"}
 
-// env is environ without what named the parent's terminal, naming this one
-func env(environ []string) []string {
-	out := make([]string, 0, len(environ)+2)
+// env is environ without what named the parent's terminal, naming this one, and with vars in the place of its own: of two by
+// one name a shell takes the last, and a program in Go or Python the first
+func env(environ, vars []string) []string {
+	out := make([]string, 0, len(environ)+len(vars)+2)
 next:
 	for _, kv := range environ {
 		name, _, _ := strings.Cut(kv, "=")
@@ -463,5 +466,10 @@ next:
 		}
 		out = append(out, kv)
 	}
-	return append(out, "TERM=xterm-256color", "COLORTERM=truecolor")
+	out = append(out, "TERM=xterm-256color", "COLORTERM=truecolor")
+	for _, kv := range vars {
+		name, _, _ := strings.Cut(kv, "=")
+		out = slices.DeleteFunc(out, func(own string) bool { return strings.HasPrefix(own, name+"=") })
+	}
+	return append(out, vars...)
 }

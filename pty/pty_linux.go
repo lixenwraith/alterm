@@ -148,11 +148,14 @@ func (p *PTY) last(group, pid int) int {
 	}
 }
 
-// sleeps is whether process pid waits for something: its state is behind its name, in parentheses
-func sleeps(pid int) bool {
+// is is whether process pid is in a state, by the kernel's letter for that: it is behind its name, in parentheses
+func is(pid int, state string) bool {
 	b, _ := os.ReadFile(proc(pid) + "/stat")
-	return bytes.HasPrefix(b[bytes.LastIndexByte(b, ')')+1:], []byte(" S "))
+	return bytes.HasPrefix(b[bytes.LastIndexByte(b, ')')+1:], []byte(" "+state+" "))
 }
+
+// sleeps is whether process pid waits for something
+func sleeps(pid int) bool { return is(pid, "S") }
 
 // parent is the process that began pid, 0 where the kernel does not tell: behind its state
 func parent(pid int) int {
@@ -165,10 +168,11 @@ func parent(pid int) int {
 }
 
 // holds is whether process pid may read the terminal tty: that is its standard input, or open beside
-// its three, or the kernel does not tell, as of another user's
+// its three, or the kernel does not tell, as of another user's. One that has ended holds nothing, though the kernel tells that
+// to root alone until the program that began it asks how it ended, as a shell may not for as long as no key comes.
 func holds(pid int, tty string) bool {
 	fds, err := os.ReadDir(proc(pid) + "/fd")
-	return errors.Is(err, fs.ErrPermission) || slices.ContainsFunc(fds, func(f os.DirEntry) bool {
+	return errors.Is(err, fs.ErrPermission) && !is(pid, "Z") || slices.ContainsFunc(fds, func(f os.DirEntry) bool {
 		of, _ := os.Readlink(proc(pid) + "/fd/" + f.Name())
 		return (of == tty || of == "/dev/tty") && f.Name() != "1" && f.Name() != "2"
 	})

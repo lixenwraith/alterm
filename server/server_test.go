@@ -1842,8 +1842,9 @@ func TestAReadWithNoEchoIsTold(t *testing.T) {
 	if gen, err := exec.LookPath("ssh-keygen"); err == nil {
 		exec.Command(gen, "-q", "-t", "ed25519", "-N", "", "-f", filepath.Join(keys, "host")).Run()
 	}
-	sshd, _ := exec.LookPath("/usr/sbin/sshd")
-	os.WriteFile(filepath.Join(keys, "sshd"), []byte("HostKey "+keys+"/host\nPasswordAuthentication yes\nKbdInteractiveAuthentication no\n"), 0o600)
+	sshd := []string{"/usr/sbin/sshd", "-f", filepath.Join(keys, "sshd")}
+	os.WriteFile(sshd[2], []byte("HostKey "+keys+"/host\nPasswordAuthentication yes\nKbdInteractiveAuthentication no\n"), 0o600)
+	says, unserved := exec.Command(sshd[0], append(sshd[1:], "-t")...).CombinedOutput() // as one whose service never ran lacks a directory
 	fishes := []string{"env", "HOME=" + keys, "XDG_CONFIG_HOME=" + keys, "fish", "--no-config", "-i", "-C", `function fish_prompt; echo -n "here> "; end`}
 	for _, c := range []silent{
 		{"bash's read -s", "bash", []string{"bash", "-c", `read -s -p 'word: ' x; echo "[$x]"; read -p 'line: ' y; echo "<$y>"; read x`},
@@ -1851,7 +1852,7 @@ func TestAReadWithNoEchoIsTold(t *testing.T) {
 		{"a read that no prompt goes ahead of", "sh", []string{"sh", "-c", `echo here; sleep 0.5; stty -echo; touch "$0"; read x; stty echo; echo "[$x]"; read x`, filepath.Join(keys, "on")},
 			[]pause{{"here", false, ""}, {filepath.Join(keys, "on"), false, "a"}, {"", true, "bc\n"}, {"[abc]", false, "\n"}}, []bool{true, false}},
 		{"sudo", "sudo", asksAsAnother("sudo", "-k", "-p", "word: ", "true"), []pause{{"word:", true, ""}}, []bool{true}},
-		{"ssh", "ssh", []string{"ssh", "-F", "none", "-o", "ProxyCommand=" + sshd + " -i -f " + keys + "/sshd", "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null",
+		{"ssh", "ssh", []string{"ssh", "-F", "none", "-o", "ProxyCommand=" + strings.Join(sshd, " ") + " -i", "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null",
 			"-o", "PubkeyAuthentication=no", "nobody@here"}, []pause{{"password:", true, ""}}, []bool{true}},
 		{"bash", "bash", []string{"env", "PS1=here> ", "bash", "--norc", "--noprofile", "-i"},
 			[]pause{{"here>", false, "read -s x\r"}, {"", true, "abc\r"}, {"", false, "echo [$x]\r"}, {"[abc]", false, "cat\r"}, {"cat", false, "\x04"}}, []bool{true, false}},
@@ -1862,8 +1863,12 @@ func TestAReadWithNoEchoIsTold(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			if _, err := exec.LookPath(c.needs); err != nil || c.needs == "ssh" && sshd == "" {
+			if _, err := exec.LookPath(c.needs); err != nil {
 				t.Skip("no " + c.needs)
+			} else if c.needs == "ssh" && unserved != nil {
+				t.Skipf("no sshd to ask for a password: %v: %s", unserved, strings.TrimSpace(string(says)))
+			} else if asks := asksAsAnother("sudo", "-k", "-n", "true"); c.needs == "sudo" && exec.Command(asks[0], asks[1:]...).Run() == nil {
+				t.Skip("sudo asks for none")
 			}
 			a := dial(t, serve(t, config.Default(), nil), true)
 			var turns []bool

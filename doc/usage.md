@@ -151,6 +151,9 @@ alterm settings [-n]                     make the settings file, or add what you
                                          -n only says what it would do
 ```
 
+`alterm -h` lists them with those for a script, and `-h` behind one says what that takes: in color on a terminal, but with
+`NO_COLOR` set.
+
 A number is a session's, and anything else the name of a group. `-window` and `-nested` ahead of a command ask for one
 or the other, and `-config FILE` reads other settings. Those for a script are [below](#panes-by-a-script).
 

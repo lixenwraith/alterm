@@ -649,10 +649,23 @@ func (n *nested) ended() string {
 	return n.text()
 }
 
+// pid is the client's process: on FreeBSD the one that the session's leader, alterm's own there, began
+func (n *nested) pid() int {
+	n.t.Helper()
+	pid := n.p.State().Pid
+	if runtime.GOOS == "freebsd" {
+		out, err := exec.Command("pgrep", "-P", strconv.Itoa(pid)).Output()
+		if pid, _ = strconv.Atoi(strings.TrimSpace(string(out))); pid == 0 {
+			n.t.Fatalf("the leader of %s began %q: %v", n.name, out, err)
+		}
+	}
+	return pid
+}
+
 // runs waits for the client's process to be the binary named so, begun again or not
 func (n *nested) runs(name string, again bool) {
 	n.t.Helper()
-	pid, is := strconv.Itoa(n.p.State().Pid), ""
+	pid, is := strconv.Itoa(n.pid()), ""
 	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
 		out, _ := exec.Command("ps", "-ww", "-o", "args=", "-p", pid).Output()
 		if is = string(out); strings.HasPrefix(is, build(n.t, name)+" ") && strings.Contains(is, " -again ") == again {
@@ -706,7 +719,7 @@ func TestAnUpdateHasTheServerAndItsClientsBeThisAlterm(t *testing.T) {
 			n.until("anew")
 			all, _ := exec.Command("ps", "-ax", "-o", "ppid=", "-o", "stat=").Output()
 			for line := range strings.Lines(string(all)) {
-				if of := strings.Fields(line); len(of) == 2 && of[0] == strconv.Itoa(n.p.State().Pid) && strings.HasPrefix(of[1], "Z") {
+				if of := strings.Fields(line); len(of) == 2 && of[0] == strconv.Itoa(n.pid()) && strings.HasPrefix(of[1], "Z") {
 					t.Errorf("updated to %s a client has a process that ended for it yet", name)
 				}
 			}
@@ -803,12 +816,12 @@ func TestAServerOfOtherMessagesWaitsForItsWindows(t *testing.T) {
 			s := onStageWith(t, "unlined", "[features]\nsessions = false\n", "")
 			w := s.nests("unlined", "new", "sh", "-c", "echo kept; read x")
 			if w.until("kept"); !comes {
-				unix.Kill(w.p.State().Pid, unix.SIGSTOP)
+				unix.Kill(w.pid(), unix.SIGSTOP)
 			}
 			if s.replaced("brief"); comes {
 				w.runs("brief", true)
 			} else {
-				unix.Kill(w.p.State().Pid, unix.SIGKILL)
+				unix.Kill(w.pid(), unix.SIGKILL)
 			}
 			left := len(s.sessions("brief"))
 			if left != 1 {

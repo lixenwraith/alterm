@@ -68,17 +68,15 @@ macros, no `Ctrl+A` and no colors: zsh's highlighting and fish's suggestions are
 line. What was typed is lost with a client that is killed, where the shell had it. Each closes by itself, the press
 first (`view.Edited` knows the cell of each character).
 
-## FreeBSD is run in qemu alone
+## FreeBSD is run in virtual machines alone
 
 - Priority: P2
 - Affected files: `core/coretest/`, `server/`
 
-`make verify` passes on FreeBSD 15.1 in qemu under its own make, and the pty
-and server tests with `-race`, as root and as a user. The cases' check against
-tmux skips there with no tmux, and nothing is measured there but a terminal's
-reads and a session's start, under emulation, where its leader nearly doubles it.
-Closes with that check run on FreeBSD, and the benchmarks, bench and the start on
-bare metal (lixenwraith/scratch's `alterm-eval/bench.sh`).
+GitHub runs `make verify` on FreeBSD 15.1 for every pull request, with no window to open. The cases' check against tmux is
+skipped there, whose package wraps a pair another way, and nothing is measured there but a terminal's reads and a session's
+start, under emulation, where its leader nearly doubles it. Closes with that check run on FreeBSD, and the benchmarks,
+bench and the start on bare metal (lixenwraith/scratch's `alterm-eval/bench.sh`).
 
 ## What is selected is dropped on a new width
 

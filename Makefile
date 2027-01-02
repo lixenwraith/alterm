@@ -40,9 +40,12 @@ DEST = stage='$(DESTDIR)'; stage="$${stage%/}"; prefix='$(PREFIX)'; prefix="$${p
 ICON_CACHE = icons="$$dest/share/icons/hicolor"; [ -n '$(DESTDIR)' ] || [ ! -f "$$icons/icon-theme.cache" ] || \
 	gtk-update-icon-cache -q -t -f "$$icons" 2>/dev/null || touch "$$icons"
 
+# An expression of the reasons for which a test may be skipped, as 'sway|xdotool': for any other a run fails. With none all
+# may, and a run says at its end which were.
+SKIPS ?=
 # Most tests wait for a program, so more of them go at once than there are processors, and the longest suites begin ahead of
 # the rest. With more room from one collection to the next they take a third less of the processors.
-TEST := GOGC=400 $(GO) test -parallel 8 ./server ./core/clib ./client ./cmd/alterm ./...
+TEST := GOGC=400 $(GO) run ./internal/tested -skips '$(SKIPS)' $(GO) test -parallel 8 ./server ./core/clib ./client ./cmd/alterm ./...
 
 .DEFAULT_GOAL := help
 .NOTPARALLEL:
@@ -66,7 +69,7 @@ help:
 	@echo "           and with a C compiler the core's suite on bin/libaltcore.so"
 	@echo "  clean    Remove bin/"
 	@echo ""
-	@echo "Variables: TAGS, SIMD (auto, 1, 0), GO, GO_BUILDFLAGS, GO_LDFLAGS, PREFIX, DESTDIR"
+	@echo "Variables: TAGS, SIMD (auto, 1, 0), GO, GO_BUILDFLAGS, GO_LDFLAGS, PREFIX, DESTDIR, SKIPS"
 
 $(BIN_DIR):
 	mkdir -p $(BIN_DIR)

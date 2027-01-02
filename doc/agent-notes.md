@@ -492,6 +492,12 @@ techniques, a bullet each. Delete a note the code has since made impossible.
 
 ## Builds
 
+- A session's container lacks most of what `.github/workflows/gates.yml` installs, and is root's: install the same, and run
+  `make verify` as a plain user too, with `XDG_RUNTIME_DIR` set, as a desktop and GitHub have it. What root never saw: of a
+  variable that a program is given twice a shell takes the last, and Go and Python the first, so the tests' clients went to
+  that user's own server; and `/proc/<pid>/fd` of a process that has ended is root's alone until it is asked after.
+- vttest's walk takes 45 s, and beside the other suites it takes a pause of the program's for its end now and then. It is run
+  by hand, as `go test -run Vttest ./core/coretest`.
 - A test binary started in the background of a script (`&`) ignores SIGINT, and one under `nohup` SIGHUP: a window's
   test then waits for ever. `env --default-signal=INT,HUP` ahead of it has them back.
 - `make verify` under `nohup` waits for ever in `TestAWindowAskedToEndLeavesItsTabs`: a client heeds a SIGHUP
@@ -681,6 +687,9 @@ techniques, a bullet each. Delete a note the code has since made impossible.
 
 ## FreeBSD in a machine here
 
+- GitHub's job has it in minutes, by hardware: a machine here is for what that does not tell.
+- What a test starts on a terminal there is the child of the session's leader, which is alterm's own and what `State().Pid`
+  names: its arguments are the leader's (`nested.pid`).
 - The cloud image's `nuageinit` takes `users:` from `user-data`: root with a key,
   and a user of the test's own, reached by `ssh` for a login's environment.
   `su -m` keeps `HOME`, so a session started in it fails on root's home.

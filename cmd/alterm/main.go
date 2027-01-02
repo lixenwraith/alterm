@@ -7,8 +7,10 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -18,7 +20,9 @@ import (
 	"github.com/lixenwraith/alterm/config"
 	"github.com/lixenwraith/alterm/core"
 	"github.com/lixenwraith/alterm/server"
+	"github.com/lixenwraith/color"
 	"github.com/lixenwraith/terminal"
+	"github.com/lixenwraith/terminal/inline"
 	"golang.org/x/term"
 )
 
@@ -94,9 +98,10 @@ func main() {
 	again := flag.Int("again", 0, "(for alterm's own use, with a file's `descriptor`)")
 	file := flag.String("config", "", "read the settings from `file`, not\n"+config.Path()+", nor where there is none ./alterm.toml")
 	version := flag.Bool("version", false, "say which alterm this is, and which the server is that runs")
-	flag.Usage = usage
-	flag.Parse()
-	if *version {
+	flag.CommandLine.Init("alterm", flag.ContinueOnError)
+	flag.CommandLine.SetOutput(io.Discard) // as it would say what is wrong, and how alterm is given, both in one place
+	err := flag.CommandLine.Parse(os.Args[1:])
+	if *version && err == nil {
 		fmt.Println("alterm " + spoken())
 		if is := client.Server(config.Default()); is != "" {
 			fmt.Println("server " + is)
@@ -107,14 +112,18 @@ func main() {
 	if *serve {
 		args = nil // the server's own, where another starts it
 	}
-	v, ask, err := parse(args)
+	var v verb
+	var ask client.Ask
+	if err == nil {
+		v, ask, err = parse(args)
+	}
 	switch {
+	case errors.Is(err, flag.ErrHelp): // asked for, it is an answer as any, to be piped
+		help(os.Stdout, v)
+		return
 	case err != nil:
-		if fmt.Fprintln(os.Stderr, "alterm:", err); v.name != "" {
-			fmt.Fprintln(os.Stderr, "usage:", v)
-		} else {
-			usage()
-		}
+		fmt.Fprintln(os.Stderr, "alterm:", err)
+		help(os.Stderr, v)
 		os.Exit(2)
 	case *window && *nested:
 		fail(errors.New("-window and -nested are one or the other"))
@@ -176,13 +185,56 @@ func fail(err error) {
 // String is how v is given
 func (v verb) String() string { return strings.Join(strings.Fields("alterm "+v.name+" "+v.args), " ") }
 
-func usage() {
-	w := flag.CommandLine.Output()
-	fmt.Fprintln(w, "usage: alterm [-config file] [-window | -nested] [command]")
-	for _, v := range verbs {
-		fmt.Fprintf(w, "  %s\n    \t%s\n", v, strings.ReplaceAll(v.does, "\n", "\n    \t")) // as flag has its own
+// help writes to f how a command is given and what it does, or of none how alterm is, in color where f is a terminal
+func help(f *os.File, of verb) {
+	var b strings.Builder
+	says := func(ahead string, v verb) {
+		fmt.Fprintf(&b, "%s%s\n    \t%s\n", ahead, v, strings.ReplaceAll(v.does, "\n", "\n    \t")) // as flag has its own
 	}
-	flag.PrintDefaults()
+	if of.name != "" {
+		says("usage: ", of)
+	} else {
+		fmt.Fprintln(&b, "usage: alterm [-config file] [-window | -nested] [command]")
+		for _, v := range verbs {
+			says("  ", v)
+		}
+		flag.CommandLine.SetOutput(&b)
+		flag.PrintDefaults()
+	}
+	io.WriteString(f, colored(inline.New(f), b.String()))
+}
+
+// The help's colors, of the sixteen, for the terminal's theme to shade
+var (
+	headColor, verbColor    = inline.Style{}.Bold(), inline.FgANSI(color.ANSICyan).Bold()
+	optionColor, takenColor = inline.FgANSI(color.ANSIYellow), inline.FgANSI(color.ANSIGreen)
+)
+
+// colored is a text of help's as p's terminal shows it, and as it is where p has no color: in a line that says how something is
+// given a command, an option and what one takes, and in any other an option alone
+func colored(p *inline.Printer, text string) string {
+	asGiven, asSaid := regexp.MustCompile(`usage:|\balterm(?: [a-z]+)?|-?[a-z]+`), regexp.MustCompile(`\s-[a-z]+`)
+	var b strings.Builder
+	for line := range strings.Lines(text) {
+		words := asGiven
+		if strings.HasPrefix(line, "    ") {
+			words = asSaid
+		}
+		b.WriteString(words.ReplaceAllStringFunc(line, func(word string) string {
+			switch name, is := strings.CutPrefix(word, "alterm "); {
+			case is:
+				return "alterm " + p.Paint(name, verbColor)
+			case word == "alterm":
+				return word
+			case word == "usage:":
+				return p.Paint(word, headColor)
+			case strings.Contains(word, "-"):
+				return p.Paint(word, optionColor)
+			}
+			return p.Paint(word, takenColor)
+		}))
+	}
+	return b.String()
 }
 
 // parse is the verb args name, where there is one, and what it asks of the server
@@ -194,6 +246,8 @@ func parse(args []string) (verb, client.Ask, error) {
 	i := slices.IndexFunc(verbs[:], func(v verb) bool { return v.name == name })
 	if i < 0 {
 		return verb{}, client.Ask{}, fmt.Errorf("no command %q", name)
+	} else if len(args) > 0 && slices.Contains([]string{"-h", "-help", "--help"}, args[0]) { // one that takes no option too
+		return verbs[i], client.Ask{}, flag.ErrHelp
 	}
 	var ask client.Ask
 	if err := verbs[i].parse(&ask, args); err != nil {
